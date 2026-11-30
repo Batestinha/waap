@@ -10,10 +10,25 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
 import { buildHelpMessages } from '../src/adminBot/router/help';
 import type { TranslateFn } from '../src/platform/i18n';
+import type { TopologyCoverageProvider } from '../src/platform/governance/groups/topologyCoverage';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import { testMessageActor } from './identityAddressTestDouble';
 
 const GROUP_CHAT_ID = '120363427548927966@g.us';
+const COVERAGE_PLUGIN = 'vendor.coverage';
+
+/** A coverage plugin that answers like a plain inheritance rule: every root scope, enroll, copy the root's mode. */
+function inheritingCoverage(): TopologyCoverageProvider {
+  return {
+    decide: vi.fn(async ({ root }) => ({
+      kind: 'decided' as const,
+      pluginId: COVERAGE_PLUGIN,
+      decision: { scopeIds: root.attachedScopes.map((scope) => scope.id), enroll: true, managementMode: 'inherit-root' as const }
+    })),
+    readPolicy: vi.fn(async () => ({ enabled: true, authorized: true, pluginId: COVERAGE_PLUGIN })),
+    changePolicy: vi.fn(async ({ enabled }) => ({ enabled, authorized: enabled, pluginId: COVERAGE_PLUGIN }))
+  };
+}
 
 describe('group inspection commands', () => {
   it('registers visible bot-admin help entries only for eligible callers', () => {
@@ -344,19 +359,6 @@ describe('group inspection commands', () => {
           displayName: 'Ops Community'
         }))
       },
-      communityInheritancePolicy: {
-        upsert: vi.fn(async () => ({
-          communityGroupId: 'community-group',
-          enabled: false,
-          createdAt: observedAt,
-          updatedAt: observedAt,
-          communityGroup: {
-            id: 'community-group',
-            chatId: GROUP_CHAT_ID,
-            displayName: 'Ops Community'
-          }
-        }))
-      },
       scopeGroup: {
         updateMany,
         deleteMany,
@@ -366,7 +368,10 @@ describe('group inspection commands', () => {
     Object.assign(db, {
       $transaction: vi.fn(async (operation: (tx: typeof db) => Promise<unknown>) => operation(db))
     });
-    const manager = new GroupManager(db as never, { record: vi.fn(async () => undefined) } as never, 'test-bot', 'test-bot');
+    const changePolicy = vi.fn(async () => ({ enabled: false, authorized: false, pluginId: 'vendor.coverage', updatedAt: observedAt }));
+    const manager = new GroupManager(db as never, { record: vi.fn(async () => undefined) } as never, 'test-bot', 'test-bot', {
+      topologyCoverage: { decide: vi.fn(), readPolicy: vi.fn(), changePolicy }
+    });
 
     await expect(manager.setCommunityInheritanceEnabled(GROUP_CHAT_ID, false, 'admin@c.us')).resolves.toMatchObject({
       kind: 'updated',
@@ -376,13 +381,16 @@ describe('group inspection commands', () => {
       }
     });
 
+    expect(changePolicy).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, actorIdentityId: actorIdentity.id }));
     expect(updateMany).toHaveBeenCalledWith({
       where: {
         inheritedFromCommunityGroupId: 'community-group',
         directlyAttached: true
       },
       data: {
-        inheritedFromCommunityGroupId: null
+        inheritedFromCommunityGroupId: null,
+        derivedByPluginId: null,
+        derivedAt: null
       }
     });
     expect(deleteMany).toHaveBeenCalledWith({
@@ -405,12 +413,12 @@ describe('group inspection commands', () => {
         upsert: vi.fn(async () => ({
           id: 'child-group',
           chatId: GROUP_CHAT_ID,
-          communityPolicy: null
+          topologyCoverageGrants: []
         })),
         findUnique: vi.fn(async () => ({
           id: 'child-group',
           chatId: GROUP_CHAT_ID,
-          communityPolicy: null
+          topologyCoverageGrants: []
         }))
       },
       scopeGroup: {
@@ -469,7 +477,7 @@ describe('group inspection commands', () => {
               displayName: 'Ops Community',
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
-              communityPolicy: { enabled: true },
+              topologyCoverageGrants: [{ id: 'grant-1' }],
               scopes: []
             };
           }
@@ -503,7 +511,7 @@ describe('group inspection commands', () => {
         update: vi.fn(async () => ({}))
       }
     };
-    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
+    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot', { topologyCoverage: inheritingCoverage() });
 
     await expect(manager.detach('scope-community', communityChatId)).resolves.toBe(1);
 
@@ -1239,9 +1247,6 @@ describe('group inspection commands', () => {
               displayName: 'Ops Community',
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
-              communityPolicy: {
-                enabled: true
-              },
               scopes: [{
                 scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }
               }]
@@ -1282,7 +1287,7 @@ describe('group inspection commands', () => {
       }
     );
     const onGroupScopeCovered = vi.fn();
-    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', { onGroupScopeCovered });
+    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', { onGroupScopeCovered, topologyCoverage: inheritingCoverage() });
 
     await manager.discover(transport);
 
@@ -1299,9 +1304,11 @@ describe('group inspection commands', () => {
         scopeId: 'scope-community',
         groupId: 'child-group',
         directlyAttached: false,
-        inheritedFromCommunityGroupId: 'community-group'
+        inheritedFromCommunityGroupId: 'community-group',
+        derivedByPluginId: COVERAGE_PLUGIN,
+        derivedAt: expect.any(Date)
       },
-      update: { inheritedFromCommunityGroupId: 'community-group' }
+      update: { inheritedFromCommunityGroupId: 'community-group', derivedByPluginId: COVERAGE_PLUGIN }
     });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
       scopeId: 'scope-community',
@@ -1391,9 +1398,6 @@ describe('group inspection commands', () => {
               displayName: 'Ops Community',
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
-              communityPolicy: {
-                enabled: true
-              },
               scopes: [{
                 scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }
               }]
@@ -1402,20 +1406,6 @@ describe('group inspection commands', () => {
           return null;
         }),
         update: vi.fn(async () => ({}))
-      },
-      communityInheritancePolicy: {
-        upsert: vi.fn(async () => ({
-          communityGroupId: 'community-group',
-          enabled: true,
-          createdAt: observedAt,
-          updatedAt: observedAt,
-          communityGroup: {
-            id: 'community-group',
-            chatId: communityChatId,
-            displayName: 'Ops Community',
-            managementMode: ManagementMode.MANAGE
-          }
-        }))
       },
       scopeGroup: {
         findMany: vi.fn(async ({ where }: { where: { groupId?: string } }) =>
@@ -1429,7 +1419,7 @@ describe('group inspection commands', () => {
     Object.assign(db, {
       $transaction: vi.fn(async (operation: (tx: typeof db) => Promise<unknown>) => operation(db))
     });
-    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot');
+    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', { topologyCoverage: inheritingCoverage() });
 
     await manager.setCommunityInheritanceEnabled(communityChatId, true, 'admin@c.us');
 
@@ -1463,9 +1453,7 @@ describe('group inspection commands', () => {
         upsert: vi.fn(async () => ({
           id: 'community-group',
           chatId: communityChatId,
-          communityPolicy: {
-            enabled: true
-          }
+          topologyCoverageGrants: [{ id: 'grant-1' }]
         })),
         findMany: vi.fn(async () => [{
           id: 'child-group',
@@ -1499,9 +1487,6 @@ describe('group inspection commands', () => {
               displayName: 'Ops Community',
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
-              communityPolicy: {
-                enabled: true
-              },
               scopes: [{
                 scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }
               }]
@@ -1521,7 +1506,7 @@ describe('group inspection commands', () => {
         upsert: vi.fn(async () => ({}))
       }
     };
-    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot');
+    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', { topologyCoverage: inheritingCoverage() });
 
     await manager.setMode(communityChatId, ManagementMode.MANAGE);
 
@@ -1574,7 +1559,7 @@ describe('group inspection commands', () => {
               displayName: 'Ops Community',
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.OBSERVE,
-              communityPolicy: null
+              topologyCoverageGrants: []
             };
           }
           return null;
@@ -1597,7 +1582,9 @@ describe('group inspection commands', () => {
         { chatId: GROUP_CHAT_ID, displayName: 'Child From Parent', participantCount: 4, isDefaultSubgroup: true }
       ])
     };
-    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot');
+    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', {
+      topologyCoverage: { ...inheritingCoverage(), decide: vi.fn(async () => ({ kind: 'not-authorized' as const })) }
+    });
 
     await expect(manager.discover(transport as never)).resolves.toEqual([
       { chatId: GROUP_CHAT_ID, displayName: 'Child From Parent' }
@@ -1609,7 +1596,7 @@ describe('group inspection commands', () => {
         enrollmentStatus: { not: EnrollmentStatus.LEFT },
         OR: [
           { communityMetadata: { is: { isCommunity: true } } },
-          { communityPolicy: { isNot: null } }
+          { topologyCoverageGrants: { some: {} } }
         ]
       },
       select: {
@@ -1659,7 +1646,7 @@ describe('group inspection commands', () => {
               displayName: 'Launch Community',
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.OBSERVE,
-              communityPolicy: null
+              topologyCoverageGrants: []
             };
           }
           return null;
@@ -1737,9 +1724,6 @@ describe('group inspection commands', () => {
               displayName: 'Ops Community',
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
-              communityPolicy: {
-                enabled: true
-              },
               scopes: [{
                 scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }
               }]
@@ -1769,7 +1753,7 @@ describe('group inspection commands', () => {
         { chatId: GROUP_CHAT_ID, displayName: 'Child From Parent', participantCount: 4 }
       ])
     };
-    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot');
+    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', { topologyCoverage: inheritingCoverage() });
 
     await expect(manager.discover(transport as never)).resolves.toEqual([
       { chatId: GROUP_CHAT_ID, displayName: 'Child From Parent' }

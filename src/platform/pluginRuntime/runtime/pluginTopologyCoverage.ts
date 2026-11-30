@@ -17,7 +17,10 @@ export interface PluginTopologyCoverageProviderDeps {
     PluginEventDispatcher,
     'resolveTopologyCoverage' | 'readTopologyCoveragePolicy' | 'changeTopologyCoveragePolicy'
   > | undefined;
-  /** The plugin recorded as coverage owner for this binding, if any. */
+  /**
+   * The plugin that takes new grants: the binding's recorded choice, or the only
+   * loaded `group.topology` provider. Undefined when there is none or several.
+   */
   ownerPluginId: () => Promise<string | undefined>;
   timeoutMs?: number | undefined;
 }
@@ -119,7 +122,7 @@ export function createPluginTopologyCoverageProvider(deps: PluginTopologyCoverag
       const existing = await grantFor(input.root.id);
       const pluginId = existing?.pluginId ?? await deps.ownerPluginId();
       if (!pluginId) {
-        throw new Error('No plugin is recorded as the topology coverage owner for this account.');
+        throw new Error('No single installed plugin provides community inheritance for this account (group.topology).');
       }
       const dispatcher = deps.dispatcher();
       if (!dispatcher) {

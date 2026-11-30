@@ -129,7 +129,7 @@ describe('PluginCommunityOperations', () => {
       where: {
         runtimeBindingId: 'runtime-1',
         enrollmentStatus: 'ENROLLED',
-        communityPolicy: { is: { enabled: true } },
+        topologyCoverageGrants: { some: { enabled: true } },
         scopes: { some: { scopeId: 'scope-1', directlyAttached: true } }
       },
       orderBy: { chatId: 'asc' },

@@ -32,8 +32,8 @@ export async function commandDiscoveryRevision(
       UNION ALL SELECT 'edge', to_jsonb(x) FROM "ScopeGroup" x JOIN scopes s ON s.id = x."scopeId"
       UNION ALL SELECT 'community', jsonb_build_array(x."groupId", x."linkedParentChatId", x."isCommunity", x."isCommunityAnnounce", x."isHidden")
         FROM "GroupCommunityMetadata" x JOIN groups g ON g.id = x."groupId"
-      UNION ALL SELECT 'inherit', jsonb_build_array(x."communityGroupId", x.enabled)
-        FROM "CommunityInheritancePolicy" x JOIN groups g ON g.id = x."communityGroupId"
+      UNION ALL SELECT 'inherit', jsonb_build_array(x."rootGroupId", x."pluginId", x.enabled)
+        FROM "TopologyCoverageGrant" x JOIN groups g ON g.id = x."rootGroupId"
       UNION ALL SELECT 'membership', jsonb_build_array(x.plane, x."sourceKind", x."scopeId", x."groupId")
         FROM "IdentityAccessRecord" x WHERE x."runtimeBindingId" = ${bindingId} AND x."identityId" = ${actorId} AND x.active
       UNION ALL SELECT 'restriction', jsonb_build_array(x."pluginId", x.capability, x."scopeId", x."allowedGroupIds", x."endsAt")

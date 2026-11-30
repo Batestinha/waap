@@ -89,11 +89,7 @@ export function createPluginCommunityOperations(
     const group = await deps.db.groupRegistry.findFirst({
       where: {
         runtimeBindingId,
-        communityPolicy: {
-          is: {
-            enabled: true
-          }
-        },
+        topologyCoverageGrants: { some: { enabled: true } },
         scopes: {
           some: {
             scopeId,
@@ -144,11 +140,7 @@ export function createPluginCommunityOperations(
         where: {
           runtimeBindingId,
           enrollmentStatus: EnrollmentStatus.ENROLLED,
-          communityPolicy: {
-            is: {
-              enabled: true
-            }
-          },
+          topologyCoverageGrants: { some: { enabled: true } },
           scopes: {
             some: {
               scopeId,

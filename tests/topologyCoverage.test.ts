@@ -2,15 +2,13 @@ import { EnrollmentStatus, ManagementMode, ScopeKind } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { GroupManager } from '../src/platform/governance/groups/groupManager';
 import {
-  legacyTopologyCoverageDecision,
-  sameTopologyCoverageDecision,
+  TopologyCoverageProviderChoice,
   validateTopologyCoverageDecision,
-  type TopologyCoverageOwner,
   type TopologyCoverageProvider,
   type TopologyCoverageRoot
 } from '../src/platform/governance/groups/topologyCoverage';
+import { rootsWithRetiredInheritanceOnly } from '../src/platform/governance/groups/retiredInheritancePolicies';
 import { createPluginTopologyCoverageProvider } from '../src/platform/pluginRuntime/runtime/pluginTopologyCoverage';
-import { planTopologyCoverageMigration } from '../src/platform/governance/groups/topologyCoverageMigration';
 
 const ROOT_CHAT = '120363111111111111@g.us';
 const CHILD_CHAT = '120363222222222222@g.us';
@@ -28,36 +26,6 @@ const root: TopologyCoverageRoot = {
 };
 
 describe('topology coverage decisions', () => {
-  it('reproduces the legacy policy rule', () => {
-    const discovered = { enrollmentStatus: EnrollmentStatus.DISCOVERED };
-    expect(legacyTopologyCoverageDecision({ child: discovered, root, policy: null })).toBeUndefined();
-    expect(legacyTopologyCoverageDecision({ child: discovered, root, policy: { enabled: true } })).toEqual({
-      scopeIds: ['scope-community'],
-      enroll: true,
-      managementMode: 'inherit-root'
-    });
-    expect(legacyTopologyCoverageDecision({ child: discovered, root, policy: { enabled: false } })).toEqual({
-      scopeIds: [],
-      enroll: false,
-      managementMode: 'keep'
-    });
-    expect(legacyTopologyCoverageDecision({
-      child: { enrollmentStatus: EnrollmentStatus.IGNORED },
-      root,
-      policy: { enabled: true }
-    })?.scopeIds).toEqual([]);
-    expect(legacyTopologyCoverageDecision({
-      child: { enrollmentStatus: EnrollmentStatus.LEFT },
-      root,
-      policy: { enabled: true }
-    })).toBeUndefined();
-    expect(legacyTopologyCoverageDecision({
-      child: discovered,
-      root: { ...root, attachedScopes: [] },
-      policy: { enabled: true }
-    })?.scopeIds).toEqual([]);
-  });
-
   it('enforces the root scopes and blocked groups on plugin decisions', () => {
     const child = { enrollmentStatus: EnrollmentStatus.DISCOVERED };
     expect(validateTopologyCoverageDecision({ attachScopeIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' }, { child, root }))
@@ -73,19 +41,10 @@ describe('topology coverage decisions', () => {
       { child: { enrollmentStatus: EnrollmentStatus.LEFT }, root }
     )).toEqual({ ok: true, decision: { scopeIds: [], enroll: false, managementMode: 'keep' } });
   });
-
-  it('compares decisions by their effect', () => {
-    const covered = { scopeIds: ['b', 'a'], enroll: true, managementMode: 'inherit-root' as const };
-    expect(sameTopologyCoverageDecision(covered, { scopeIds: ['a', 'b'], enroll: true, managementMode: 'inherit-root' })).toBe(true);
-    expect(sameTopologyCoverageDecision(covered, { ...covered, enroll: false })).toBe(false);
-    expect(sameTopologyCoverageDecision({ scopeIds: [], enroll: false, managementMode: 'keep' }, { scopeIds: [], enroll: true, managementMode: 'inherit-root' })).toBe(true);
-    expect(sameTopologyCoverageDecision(undefined, undefined)).toBe(true);
-    expect(sameTopologyCoverageDecision(undefined, covered)).toBe(false);
-  });
 });
 
 function childDb(input: {
-  policy?: { enabled: boolean } | null;
+  rootGranted?: boolean;
   existingDerived?: Array<Record<string, unknown>>;
   childStatus?: EnrollmentStatus;
 } = {}) {
@@ -110,7 +69,7 @@ function childDb(input: {
             displayName: 'Ops Community',
             enrollmentStatus: EnrollmentStatus.ENROLLED,
             managementMode: ManagementMode.MANAGE,
-            communityPolicy: input.policy === undefined ? { enabled: true } : input.policy,
+            topologyCoverageGrants: input.rootGranted === false ? [] : [{ id: 'grant-1' }],
             scopes: root.attachedScopes.map((scope) => ({ scope }))
           };
         }
@@ -152,12 +111,6 @@ function childDb(input: {
         return {};
       })
     },
-    topologyCoverageShadowDecision: {
-      create: vi.fn(async (args: unknown) => {
-        writes.push({ op: 'shadow.create', args });
-        return {};
-      })
-    },
     topologyCoverageRequest: {
       create: vi.fn(async (args: unknown) => {
         writes.push({ op: 'request.create', args });
@@ -173,12 +126,11 @@ async function registerChild(manager: GroupManager) {
   await manager.registerCommunityAnnouncementGroup(ROOT_CHAT, CHILD_CHAT, 'Child');
 }
 
-function managerFor(db: unknown, owner: TopologyCoverageOwner, provider?: TopologyCoverageProvider, extra: Record<string, unknown> = {}) {
+function managerFor(db: unknown, provider?: TopologyCoverageProvider, extra: Record<string, unknown> = {}) {
   const audit = { record: vi.fn(async () => undefined) };
   const onGroupScopeCovered = vi.fn();
   const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', {
     onGroupScopeCovered,
-    topologyCoverageOwner: async () => owner,
     ...(provider ? { topologyCoverage: provider } : {}),
     ...extra
   });
@@ -193,15 +145,15 @@ function providerReturning(outcome: Awaited<ReturnType<TopologyCoverageProvider[
   };
 }
 
-describe('GroupManager coverage writers', () => {
+describe('GroupManager coverage writer', () => {
   it('applies a plugin decision through the host writer and records the plugin as source', async () => {
-    const { db, writes } = childDb({ policy: null });
+    const { db, writes } = childDb();
     const provider = providerReturning({
       kind: 'decided',
       pluginId: PLUGIN,
       decision: { scopeIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' }
     });
-    const { manager, onGroupScopeCovered } = managerFor(db, 'plugin', provider);
+    const { manager, onGroupScopeCovered } = managerFor(db, provider);
 
     await registerChild(manager);
 
@@ -220,7 +172,7 @@ describe('GroupManager coverage writers', () => {
   it('denies coverage when the provider fails and keeps existing links', async () => {
     const { db, writes } = childDb();
     const provider = providerReturning({ kind: 'denied', pluginId: PLUGIN, reason: 'timed out' });
-    const { manager, audit } = managerFor(db, 'plugin', provider);
+    const { manager, audit } = managerFor(db, provider);
 
     await registerChild(manager);
 
@@ -231,22 +183,20 @@ describe('GroupManager coverage writers', () => {
     }));
   });
 
-  it('leaves the links of a group the bot has left untouched under every writer', async () => {
-    for (const owner of ['legacy', 'shadow', 'plugin'] as const) {
-      const { db, writes } = childDb({ childStatus: EnrollmentStatus.LEFT });
-      const provider = providerReturning({ kind: 'decided', pluginId: PLUGIN, decision: { scopeIds: [], enroll: false, managementMode: 'keep' } });
-      const { manager } = managerFor(db, owner, provider);
+  it('leaves the links of a group the bot has left untouched', async () => {
+    const { db, writes } = childDb({ childStatus: EnrollmentStatus.LEFT });
+    const provider = providerReturning({ kind: 'decided', pluginId: PLUGIN, decision: { scopeIds: [], enroll: false, managementMode: 'keep' } });
+    const { manager } = managerFor(db, provider);
 
-      await registerChild(manager);
+    await registerChild(manager);
 
-      expect(writes).toEqual([]);
-      expect(provider.decide).not.toHaveBeenCalled();
-    }
+    expect(writes).toEqual([]);
+    expect(provider.decide).not.toHaveBeenCalled();
   });
 
-  it('ignores the legacy policy row once a plugin owns coverage', async () => {
-    const { db, writes } = childDb({ policy: { enabled: true } });
-    const { manager } = managerFor(db, 'plugin', providerReturning({ kind: 'not-authorized' }));
+  it('changes nothing for a root no plugin was authorized for', async () => {
+    const { db, writes } = childDb();
+    const { manager } = managerFor(db, providerReturning({ kind: 'not-authorized' }));
 
     await registerChild(manager);
 
@@ -255,7 +205,7 @@ describe('GroupManager coverage writers', () => {
 
   it('queues root work for the runtime when plugins are not loaded in this process', async () => {
     const { db, writes } = childDb();
-    const { manager } = managerFor(db, 'plugin');
+    const { manager } = managerFor(db);
 
     await registerChild(manager);
 
@@ -265,42 +215,13 @@ describe('GroupManager coverage writers', () => {
     }]);
   });
 
-  it('writes with the legacy rule in shadow mode and records the plugin answer without applying it', async () => {
-    const { db, writes } = childDb({ policy: { enabled: true } });
-    const provider = providerReturning({
-      kind: 'decided',
-      pluginId: PLUGIN,
-      decision: { scopeIds: ['scope-community', 'scope-standalone'], enroll: true, managementMode: 'inherit-root' }
-    });
-    const { manager } = managerFor(db, 'shadow', provider);
+  it('queues nothing for a root without any grant', async () => {
+    const { db, writes } = childDb({ rootGranted: false });
+    const { manager } = managerFor(db);
 
     await registerChild(manager);
 
-    expect(provider.decide).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true }));
-    const upserts = writes.filter((write) => write.op === 'scopeGroup.upsert');
-    expect(upserts).toHaveLength(1);
-    expect(upserts[0]!.args).toMatchObject({ create: { scopeId: 'scope-community' } });
-    expect((upserts[0]!.args as { create: Record<string, unknown> }).create.derivedByPluginId).toBeUndefined();
-    expect(db.topologyCoverageShadowDecision.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ matched: false, pluginId: PLUGIN, childGroupId: 'child-group', rootGroupId: 'root-group' })
-    });
-  });
-
-  it('records a matching shadow answer once per process', async () => {
-    const { db } = childDb({ policy: { enabled: true } });
-    const provider = providerReturning({
-      kind: 'decided',
-      pluginId: PLUGIN,
-      decision: { scopeIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' }
-    });
-    const { manager } = managerFor(db, 'shadow', provider);
-
-    await registerChild(manager);
-    await registerChild(manager);
-
-    expect(provider.decide).toHaveBeenCalledTimes(2);
-    expect(db.topologyCoverageShadowDecision.create).toHaveBeenCalledTimes(1);
-    expect(db.topologyCoverageShadowDecision.create).toHaveBeenCalledWith({ data: expect.objectContaining({ matched: true }) });
+    expect(writes).toEqual([]);
   });
 });
 
@@ -395,70 +316,35 @@ describe('plugin topology coverage provider', () => {
   });
 });
 
-describe('topology coverage migration plan', () => {
-  it('reports every policy, unmapped roots and derived-link drift', async () => {
-    const db = {
-      topologyCoverageOwnership: { findUnique: vi.fn(async () => null) },
-      communityInheritancePolicy: {
-        findMany: vi.fn(async () => [
-          {
-            id: 'policy-mapped',
-            enabled: true,
-            communityGroup: {
-              id: 'root-group',
-              chatId: ROOT_CHAT,
-              displayName: 'Ops Community',
-              managementMode: ManagementMode.MANAGE,
-              scopes: [{ scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE } }]
-            }
-          },
-          {
-            id: 'policy-unmapped',
-            enabled: true,
-            communityGroup: {
-              id: 'root-unmapped',
-              chatId: '120363999999999999@g.us',
-              displayName: 'Testing community',
-              managementMode: ManagementMode.MANAGE,
-              scopes: []
-            }
-          }
-        ])
-      },
-      scopeGroup: {
-        findMany: vi.fn(async () => [
-          { groupId: 'child-a', scopeId: 'scope-community', directlyAttached: true, inheritedFromCommunityGroupId: 'root-group' },
-          { groupId: 'child-left', scopeId: 'scope-community', directlyAttached: false, inheritedFromCommunityGroupId: 'root-group' },
-          { groupId: 'child-unlinked', scopeId: 'scope-community', directlyAttached: true, inheritedFromCommunityGroupId: 'root-group' }
-        ])
-      },
-      groupRegistry: {
-        findMany: vi.fn(async ({ where }: { where: { communityMetadata: { linkedParentChatId: string } } }) =>
-          where.communityMetadata.linkedParentChatId === ROOT_CHAT
-            ? [
-                { id: 'child-a', chatId: 'a@g.us', enrollmentStatus: EnrollmentStatus.ENROLLED },
-                { id: 'child-b', chatId: 'b@g.us', enrollmentStatus: EnrollmentStatus.DISCOVERED },
-                { id: 'child-c', chatId: 'c@g.us', enrollmentStatus: EnrollmentStatus.IGNORED },
-                { id: 'child-left', chatId: 'left@g.us', enrollmentStatus: EnrollmentStatus.LEFT }
-              ]
-            : [])
-      }
-    };
+describe('coverage provider choice', () => {
+  const dbWith = (pluginId: string | null | undefined) => ({
+    topologyCoverageOwnership: {
+      findUnique: vi.fn(async () => (pluginId === undefined ? null : { runtimeBindingId: 'test-bot', owner: 'plugin', pluginId }))
+    }
+  });
 
-    const plan = await planTopologyCoverageMigration(db as never, 'test-bot', PLUGIN);
+  it('uses the only loaded provider when the binding recorded no choice', async () => {
+    const choice = new TopologyCoverageProviderChoice(dbWith(undefined) as never, 'test-bot');
+    await expect(choice.pluginId(['vendor.coverage'])).resolves.toBe('vendor.coverage');
+    await expect(choice.pluginId([])).resolves.toBeUndefined();
+    await expect(choice.pluginId(['vendor.a', 'vendor.b'])).resolves.toBeUndefined();
+  });
 
-    expect(plan.owner).toBe('legacy');
-    expect(plan.derivedLinks).toBe(3);
-    expect(plan.overlappingExplicitLinks).toBe(2);
-    expect(plan.frozenLinks).toBe(1);
-    expect(plan.detachedSourceLinks).toBe(1);
-    expect(plan.policies).toEqual([
-      expect.objectContaining({ policyId: 'policy-mapped', unmapped: false, communityScopeIds: ['scope-community'], children: 4 }),
-      expect.objectContaining({ policyId: 'policy-unmapped', unmapped: true, communityScopeIds: [], children: 0 })
-    ]);
-    expect(plan.expectedLinks).toBe(2);
-    expect(plan.driftedChildren).toEqual([
-      { childGroupId: 'child-b', chatId: 'b@g.us', stored: [], expected: ['scope-community'] }
-    ]);
+  it('follows a recorded choice only while that plugin is loaded', async () => {
+    const choice = new TopologyCoverageProviderChoice(dbWith('vendor.b') as never, 'test-bot');
+    await expect(choice.pluginId(['vendor.a', 'vendor.b'])).resolves.toBe('vendor.b');
+    await expect(choice.pluginId(['vendor.a'])).resolves.toBeUndefined();
+  });
+});
+
+describe('retired host inheritance policies', () => {
+  it('reports enabled roots that never received a plugin grant', async () => {
+    const findMany = vi.fn(async () => [{ communityGroup: { chatId: ROOT_CHAT } }]);
+    await expect(rootsWithRetiredInheritanceOnly({ communityInheritancePolicy: { findMany } } as never, 'test-bot'))
+      .resolves.toEqual([ROOT_CHAT]);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { enabled: true, communityGroup: { runtimeBindingId: 'test-bot', topologyCoverageGrants: { none: { enabled: true } } } }
+    }));
+    await expect(rootsWithRetiredInheritanceOnly({} as never, 'test-bot')).resolves.toEqual([]);
   });
 });

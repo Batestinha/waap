@@ -6812,8 +6812,8 @@ function historyConsoleHarness(groups: Array<{ chatId: string; displayName: stri
       findMany: vi.fn(async ({ where }: { where: { parentScopeId: { in: string[] } } }) =>
         where.parentScopeId.in.includes('scope-1') ? [{ id: 'scope-child' }] : [])
     },
-    groupRegistry: { findMany: vi.fn(async ({ where }: { where: { communityPolicy?: unknown } }) =>
-      where.communityPolicy ? [] : groups) }
+    groupRegistry: { findMany: vi.fn(async ({ where }: { where: { topologyCoverageGrants?: unknown } }) =>
+      where.topologyCoverageGrants ? [] : groups) }
   } as never, appConfig({ WHATSAPP_ACCOUNT_ID: 'account-1', PLUGIN_DATABASE_DIR: makeTempDir() }));
   vi.spyOn(operations, 'databaseStatus').mockResolvedValue({ ok: true, connected: true, migrated: true });
   return operations;

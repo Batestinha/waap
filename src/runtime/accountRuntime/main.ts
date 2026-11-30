@@ -165,7 +165,8 @@ import { AssistantSemanticHumourWorker } from '../../platform/nlAssistant/palhac
 import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { createPluginTopologyCoverageProvider } from '../../platform/pluginRuntime/runtime/pluginTopologyCoverage';
-import { TopologyCoverageOwnershipReader } from '../../platform/governance/groups/topologyCoverage';
+import { TopologyCoverageProviderChoice } from '../../platform/governance/groups/topologyCoverage';
+import { rootsWithRetiredInheritanceOnly } from '../../platform/governance/groups/retiredInheritancePolicies';
 import { MemberStandingService } from '../../platform/governance/standing/memberStandingService';
 import { pluginMemberStandingsReader } from '../../platform/governance/standing/pluginMemberStandings';
 import { AccessRestrictionService, pluginAccessRestrictionsReader } from '../../platform/governance/access/accessRestrictionService';
@@ -513,15 +514,14 @@ async function main(): Promise<void> {
       newManagementMode: event.newManagementMode
     });
   };
-  const topologyCoverageOwnership = new TopologyCoverageOwnershipReader(prisma, config.RUNTIME_BINDING_ID);
+  const topologyCoverageProvider = new TopologyCoverageProviderChoice(prisma, config.RUNTIME_BINDING_ID);
   const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, {
     onGroupScopeCovered: dispatchGroupScopeCovered,
-    topologyCoverageOwner: async () => (await topologyCoverageOwnership.read()).owner,
     topologyCoverage: createPluginTopologyCoverageProvider({
       db: prisma,
       runtimeBindingId: config.RUNTIME_BINDING_ID,
       dispatcher: () => pluginEventDispatcher,
-      ownerPluginId: async () => (await topologyCoverageOwnership.read()).pluginId
+      ownerPluginId: async () => topologyCoverageProvider.pluginId(pluginEventDispatcher?.topologyCoverageProviderIds() ?? [])
     })
   });
   const pluginCommunityOperations = createPluginCommunityOperations({
@@ -1802,6 +1802,11 @@ async function main(): Promise<void> {
       });
       startGroupStateRefreshTimer();
       startTopologyCoverageRequestDrain();
+      void rootsWithRetiredInheritanceOnly(prisma, config.RUNTIME_BINDING_ID).then((roots) => {
+        if (roots.length > 0) {
+          logger.error({ roots }, 'Community roots kept only a retired host inheritance policy; they inherit nothing until an operator enables inheritance again');
+        }
+      }).catch((error) => logger.warn({ error: describeRuntimeError(error) }, 'Retired inheritance policy check failed'));
       logger.info({
         botWid: normalizedBotWid,
         source,
@@ -2145,7 +2150,7 @@ async function main(): Promise<void> {
     groupStateRefreshTimer.unref();
   };
 
-  // Root changes made by the console or worker while a plugin owns coverage.
+  // Root changes made by the console or worker, which have no plugins loaded.
   // Backs off from 30 s to 5 min while the queue stays empty.
   let topologyCoverageDrainTimer: ReturnType<typeof setTimeout> | undefined;
   const startTopologyCoverageRequestDrain = (delayMs = 1_000): void => {
@@ -2155,9 +2160,6 @@ async function main(): Promise<void> {
     topologyCoverageDrainTimer = setTimeout(() => {
       topologyCoverageDrainTimer = undefined;
       void (async () => {
-        if ((await topologyCoverageOwnership.read()).owner !== 'plugin') {
-          return;
-        }
         const handled = await groupManager.processTopologyCoverageRequests(transport).catch((error) => {
           logger.warn({ error: describeRuntimeError(error) }, 'Topology coverage request drain failed');
           return 0;

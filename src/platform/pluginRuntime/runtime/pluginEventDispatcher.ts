@@ -354,6 +354,14 @@ export class PluginEventDispatcher {
     }
   }
 
+  /** Loaded plugins that subscribe to `group.topology`, i.e. can decide derived coverage. */
+  topologyCoverageProviderIds(): string[] {
+    return this.deps.plugins
+      .filter((plugin) => (plugin.manifest.eventSubscriptions ?? []).includes('group.topology'))
+      .map((plugin) => plugin.manifest.pluginId)
+      .sort();
+  }
+
   /** Pre-routing coverage decision from one authorized plugin. */
   async resolveTopologyCoverage(
     pluginId: string,

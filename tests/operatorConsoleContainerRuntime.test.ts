@@ -721,7 +721,7 @@ describe('operator console container runtime catalog', () => {
           displayName: 'Topomare Community',
           scopeIds: ['scope-1'],
           communityMetadata: { isCommunity: true },
-          communityPolicy: { enabled: true }
+          coverageGrant: { enabled: true }
         },
         {
           id: 'announcements',
@@ -2859,7 +2859,7 @@ function fakeDb(seed: {
       isCommunity?: boolean | null | undefined;
       isCommunityAnnounce?: boolean | null | undefined;
     } | null | undefined;
-    communityPolicy?: {
+    coverageGrant?: {
       enabled: boolean;
     } | null | undefined;
   }> | undefined;
@@ -2933,7 +2933,7 @@ function fakeDb(seed: {
         isCommunity?: boolean | null | undefined;
         isCommunityAnnounce?: boolean | null | undefined;
       } | null | undefined;
-      communityPolicy?: {
+      coverageGrant?: {
         enabled: boolean;
       } | null | undefined;
     }>;
@@ -2979,7 +2979,7 @@ function fakeDb(seed: {
       managementMode: group.managementMode ?? 'MANAGE',
       scopeIds: group.scopeIds ?? [],
       ...(group.communityMetadata !== undefined ? { communityMetadata: group.communityMetadata } : {}),
-      ...(group.communityPolicy !== undefined ? { communityPolicy: group.communityPolicy } : {})
+      ...(group.coverageGrant !== undefined ? { coverageGrant: group.coverageGrant } : {})
     })),
     pluginInstallations: (seed.pluginInstallations ?? []).map((installation) => ({
       id: `installation-${installation.pluginId}`,
@@ -3404,7 +3404,7 @@ function fakeDb(seed: {
         return group ? groupRecord(group, {
           select: input.select,
           includeScopes: Boolean(input.include?.scopes),
-          includeCommunityPolicy: Boolean(input.include?.communityPolicy)
+          includeCoverageGrants: Boolean(input.include?.topologyCoverageGrants)
         }) : null;
       }
     },
@@ -3525,10 +3525,11 @@ function matchesGroupWhere(group: ReturnType<typeof fakeDb>['state']['groups'][n
   if (typeof where.enrollmentStatus === 'string' && group.enrollmentStatus !== where.enrollmentStatus) {
     return false;
   }
-  const communityPolicy = where.communityPolicy as { is?: { enabled?: boolean } } | undefined;
-  if (communityPolicy?.is) {
-    if (!group.communityPolicy) return false;
-    if (communityPolicy.is.enabled !== undefined && group.communityPolicy.enabled !== communityPolicy.is.enabled) return false;
+  // The seed's coverageGrant stands for the root's inheritance grant (TopologyCoverageGrant).
+  const grants = where.topologyCoverageGrants as { some?: { enabled?: boolean } } | undefined;
+  if (grants?.some) {
+    if (!group.coverageGrant) return false;
+    if (grants.some.enabled !== undefined && group.coverageGrant.enabled !== grants.some.enabled) return false;
   }
   const communityMetadata = where.communityMetadata as {
     is?: { linkedParentChatId?: string; isCommunity?: boolean; isCommunityAnnounce?: boolean };
@@ -3556,7 +3557,7 @@ function groupRecord(
   options: {
     select?: Record<string, boolean> | undefined;
     includeScopes?: boolean | undefined;
-    includeCommunityPolicy?: boolean | undefined;
+    includeCoverageGrants?: boolean | undefined;
   }
 ) {
   const record: Record<string, unknown> = {
@@ -3567,7 +3568,7 @@ function groupRecord(
     enrollmentStatus: group.enrollmentStatus,
     managementMode: group.managementMode,
     communityMetadata: group.communityMetadata ?? null,
-    communityPolicy: group.communityPolicy ?? null,
+    topologyCoverageGrants: group.coverageGrant ? [{ id: `grant:${group.id}`, ...group.coverageGrant }] : [],
     scopes: group.scopeIds.map((scopeId) => ({
       id: `${scopeId}:${group.id}`,
       scopeId,
@@ -3578,8 +3579,8 @@ function groupRecord(
   if (!options.includeScopes) {
     record.scopes = [];
   }
-  if (!options.includeCommunityPolicy) {
-    record.communityPolicy = null;
+  if (!options.includeCoverageGrants) {
+    record.topologyCoverageGrants = [];
   }
   if (!options.select) {
     return record;

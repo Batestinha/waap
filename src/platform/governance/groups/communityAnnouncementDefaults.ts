@@ -34,11 +34,7 @@ async function communityGroupWidForScope(input: {
   const policyGroup = await input.db.groupRegistry.findFirst({
     where: {
       runtimeBindingId: input.runtimeBindingId,
-      communityPolicy: {
-        is: {
-          enabled: true
-        }
-      },
+      topologyCoverageGrants: { some: { enabled: true } },
       scopes: {
         some: {
           scopeId: input.scopeId,

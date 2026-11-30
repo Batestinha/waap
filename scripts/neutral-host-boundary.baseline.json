@@ -8,21 +8,15 @@
   "src/platform/governance/authz/storedIntegrationScopeMembers.ts": {
     "community-plugin-id": 1
   },
-  "src/platform/governance/groups/communityAnnouncementDefaults.ts": {
-    "community-inheritance-policy": 1
-  },
   "src/platform/governance/groups/groupManager.ts": {
     "community-scope-kind": 2,
-    "community-inheritance-policy": 21
-  },
-  "src/platform/governance/groups/topologyCoverage.ts": {
-    "community-scope-kind": 1
+    "community-inheritance-policy": 2
   },
   "src/platform/governance/permissions/permissionManager.ts": {
     "community-plugin-id": 1
   },
   "src/platform/governance/scopes/scopeManager.ts": {
-    "community-inheritance-policy": 11
+    "community-inheritance-policy": 2
   },
   "src/platform/governance/standing/legacyStandingConfinements.ts": {
     "community-plugin-id": 1,
@@ -43,9 +37,6 @@
   "src/platform/jobs/processors.ts": {
     "community-plugin-id": 1,
     "member-standing": 8
-  },
-  "src/platform/nlAssistant/discoveryRevision.ts": {
-    "community-inheritance-policy": 1
   },
   "src/platform/operatorConsole/actionDefinitions.ts": {
     "community-plugin-id": 1,
@@ -77,17 +68,11 @@
     "community-plugin-id": 3,
     "community-inheritance-policy": 1
   },
-  "src/platform/operatorConsole/pluginConsoleGroupDirectory.ts": {
-    "community-inheritance-policy": 2
-  },
   "src/platform/operatorConsole/pluginStoreService.ts": {
     "community-plugin-id": 1
   },
   "src/platform/pluginRuntime/runtime/pluginActionExecutor.ts": {
     "member-standing": 7
-  },
-  "src/platform/pluginRuntime/runtime/pluginCommunityOperations.ts": {
-    "community-inheritance-policy": 2
   },
   "src/platform/pluginRuntime/runtime/pluginDeploymentConfig.ts": {
     "community-plugin-id": 2
