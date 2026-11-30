@@ -223,6 +223,11 @@ describe('assistant group task conversations', () => {
     expect(approvedFieldFits('question', 'decide-question', ['decide-question'])).toBe(false);
     // Two approved fields could name the step: only the exact one counts.
     expect(approvedFieldFits('decide-question', 'question', ['question', 'decide-question'])).toBe(false);
+    // Leading words count when no approved field fits by its trailing words.
+    expect(approvedFieldFits('outcome-enabled', 'outcome', ['question', 'outcome', 'ballotDelivery'])).toBe(true);
+    expect(approvedFieldFits('decide-question', 'decide', ['decide', 'question'])).toBe(false);
+    expect(approvedFieldFits('decide-question', 'question', ['decide', 'question'])).toBe(true);
+    expect(approvedFieldFits('outcome-enabled', 'outcome', ['outcome', 'outcomeEnabledNote'])).toBe(true);
   });
 
   it('combines the task policy with the commands it prepares', () => {
