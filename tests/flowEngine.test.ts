@@ -1,3 +1,4 @@
+import { commandConversationExecution } from '../src/adminBot/router/commandConversation';
 import { commandConversationDatabase } from './support/commandConversationDatabase';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatContext, FlowPromptStatus, FlowSessionStatus } from '@prisma/client';
@@ -142,6 +143,21 @@ describe('flow step resolution', () => {
     expect(fixture.transport.sentMessages[0]).toMatchObject({ chatId: 'group@g.us', payload: { text: 'core.conversation.continuePrivate' } });
     expect(fixture.transport.sentMessages.slice(1).every(item => item.chatId === 'owner@c.us')).toBe(true);
     expect(fixture.session.originChatId).toBe('group@g.us');
+  });
+
+  it('keeps a group-only flow in the group under a declared guided command conversation', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    const conversation = { id: 'guided-command', runtimeBindingId: 'runtime', actorIdentityId: 'owner',
+      originChatId: 'group@g.us', originContext: 'group' as const, originMessageId: 'invocation',
+      requesterChatId: 'owner@c.us', policy: { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' } as const };
+    const groupOnly: FlowDefinition = { ...definition, context: 'group',
+      interactionPolicy: { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' } };
+    await commandConversationExecution.run(conversation, () => fixture.engine.startFlow({ definition: groupOnly,
+      message: message('/group create', { chatId: 'group@g.us', context: 'group' }) }));
+    expect(fixture.session.chatId).toBe('group@g.us');
+    expect(fixture.session.commandConversationId ?? null).toBeNull();
+    expect(fixture.transport.sentMessages.every(item => item.chatId === 'group@g.us')).toBe(true);
+    expect(fixture.transport.sentMessages.some(item => (item.payload as { text?: string }).text === 'core.conversation.continuePrivate')).toBe(false);
   });
 
   it.each(['/skip', '.', '-', '🙂'])('skips an eligible delivered choice using %s', async (input) => {

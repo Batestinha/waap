@@ -63,6 +63,11 @@ that can also start from a hook or an external action. Use `interactionRole: 're
 only for shared participation in a published result, not to clarify the requester's
 command.
 
+A declared policy never moves a flow whose definition says `context: 'group'`. That flow
+and every prompt it opens stay outside the command conversation, in the group, as before.
+Make such a flow `either` or `private` before declaring a guided policy for the command
+that starts it.
+
 The host stores the conversation in `CommandConversation`:
 - the requester and the original chat;
 - the result audience;
