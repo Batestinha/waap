@@ -151,11 +151,16 @@ export async function checkWebCompatibility(
   return report;
 }
 
+/** How long a stopping console waits for an interrupted check before the rest of its shutdown proceeds. */
+const STOP_WAIT_MS = 5_000;
+
 export class WhatsAppWebCompatibilityMonitor {
   private readonly controller = new AbortController();
   private timer?: NodeJS.Timeout;
   private running?: Promise<void>;
-  constructor(private readonly db: PrismaClient, private readonly checks: Pick<Checks, 'probes' | 'viewport'>,
+  private currentOwner: string | undefined;
+  constructor(private readonly db: PrismaClient,
+    private readonly checks: Pick<Checks, 'probes' | 'viewport'> & Partial<Pick<Checks, 'published' | 'suites'>>,
     private readonly runtimes: {
       prepareCompatibilityRuntime(sessionId: string, owner: string, signal: AbortSignal): Promise<void>;
       restoreCompatibilityRuntime(sessionId: string, owner: string): Promise<void>;
@@ -169,7 +174,12 @@ export class WhatsAppWebCompatibilityMonitor {
   async stop(): Promise<void> {
     this.controller.abort();
     clearTimeout(this.timer);
-    await this.running;
+    // Release this process's lease at once. Otherwise a console stopped mid-check leaves it for the whole lifecycle
+    // budget (hours), and its replacement waits that long. An interrupted temporary runtime stays recorded, so the
+    // next owner still finishes that stop.
+    const owner = this.currentOwner;
+    if (owner) await this.db.botSetting.deleteMany({ where: { key: LEASE_KEY, valueJson: { path: ['owner'], equals: owner } } }).catch(() => undefined);
+    await Promise.race([this.running, new Promise(resolve => setTimeout(resolve, STOP_WAIT_MS).unref())]);
   }
 
   private schedule(delay: number): void {
@@ -204,6 +214,7 @@ export class WhatsAppWebCompatibilityMonitor {
       return { previous, targets, consoleImage, pendingStop: temporary && temporaryRuntimeSchema.parse(temporary.valueJson) };
     });
     if (claim.delay !== undefined) return claim.delay;
+    this.currentOwner = owner;
     try {
       if (claim.pendingStop) {
         const { sessionId, owner: previousOwner } = claim.pendingStop;
@@ -212,7 +223,7 @@ export class WhatsAppWebCompatibilityMonitor {
         if (account) delete account.issues.runtimeStop;
       }
       const report = await checkWebCompatibility(claim.previous!, claim.targets!, {
-        ...this.checks, published: publishedWebBuild, suites: runWebCompatibilitySuites,
+        ...this.checks, published: this.checks.published ?? publishedWebBuild, suites: this.checks.suites ?? runWebCompatibilitySuites,
         prepareRuntime: (sessionId, signal) => this.runtimes.prepareCompatibilityRuntime(sessionId, owner, signal),
         restoreRuntime: sessionId => this.runtimes.restoreCompatibilityRuntime(sessionId, owner)
       }, this.controller.signal, claim.consoleImage);
@@ -225,6 +236,7 @@ export class WhatsAppWebCompatibilityMonitor {
         await tx.botSetting.upsert({ where: { key: REPORT_KEY }, create: { key: REPORT_KEY, valueJson: value }, update: { valueJson: value } });
       });
     } finally {
+      if (this.currentOwner === owner) this.currentOwner = undefined;
       await this.db.botSetting.deleteMany({ where: { key: LEASE_KEY, valueJson: { path: ['owner'], equals: owner } } });
     }
     return 5 * 60_000;
