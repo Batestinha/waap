@@ -168,7 +168,7 @@ func TestRecoverySeparatesWhatsAppDisconnectFromProcessStall(t *testing.T) {
 
 func TestRecoveryMemoryAndIntentGate(t *testing.T) {
 	c, bindings, observer, executor, now := recoveryHarness(t)
-	observer.observation = RecoveryObservation{ContainerID: "live", Running: true, Health: true, Ready: true, MemoryCurrent: 960, MemoryLimit: 1000, MemoryAnon: 700}
+	observer.observation = RecoveryObservation{ContainerID: "live", Running: true, Health: true, Ready: true, MemoryCurrent: 960, MemoryLimit: 1000, MemoryAnon: 960}
 	executor.beforeGate = func() { bindings.eligible = false }
 	if err := c.Tick(context.Background()); err != nil {
 		t.Fatal(err)
@@ -192,6 +192,18 @@ func TestRecoveryMemoryAndIntentGate(t *testing.T) {
 	}
 	if executor.calls != 2 {
 		t.Fatal("proactive recycle did not resume after cooldown")
+	}
+}
+
+func TestRecoveryIgnoresPageCacheNearTheLimit(t *testing.T) {
+	c, bindings, observer, executor, _ := recoveryHarness(t)
+	// A just-started bot: the cgroup total is near the limit, but most of it is reclaimable cache.
+	observer.observation = RecoveryObservation{ContainerID: "live", Running: true, Health: true, Ready: true, MemoryCurrent: 980, MemoryLimit: 1000, MemoryAnon: 200}
+	if err := c.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if executor.calls != 0 {
+		t.Fatalf("page cache triggered a recycle of %s: calls=%d", bindings.binding.ID, executor.calls)
 	}
 }
 
