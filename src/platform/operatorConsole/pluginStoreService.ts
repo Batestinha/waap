@@ -39,6 +39,7 @@ import {
 } from '../pluginRuntime/manager/pluginManager';
 import {
   createDurablePluginRemovalCoordinator,
+  PLUGIN_RUNTIME_HEARTBEAT_FRESHNESS_MS,
   pluginRemovalStateSchema,
   type PluginRemovalCoordinator,
   type PluginRemovalPendingAccount,
@@ -116,6 +117,9 @@ export interface OperatorConsolePluginRuntimeActivationConsumer {
   loadedRevision: number | null;
   targetRevision: number;
   lastError: string | null;
+  /** The process reported a heartbeat within the freshness window and has not stopped. */
+  running: boolean;
+  heartbeatAt: string;
   pending: boolean;
 }
 
@@ -624,8 +628,12 @@ export class PluginStoreService {
       activationService.current(),
       activationService.listActivations(context ? { runtimeBindingId: context.runtimeBindingId } : {})
     ]);
+    const freshnessCutoff = (this.deps.now?.() ?? Date.now()) - PLUGIN_RUNTIME_HEARTBEAT_FRESHNESS_MS;
     const consumers = activations.map((activation): OperatorConsolePluginRuntimeActivationConsumer => {
-      const pending = Boolean(desired) && (
+      // A runtime the lifecycle broker stopped keeps its last row (often ACTIVE, no stoppedAt).
+      // It loads the desired revision when it next starts, so it is not waiting on this activation.
+      const running = activation.stoppedAt === null && activation.heartbeatAt.getTime() >= freshnessCutoff;
+      const pending = running && Boolean(desired) && (
         activation.state !== 'ACTIVE' ||
         activation.loadedRevision !== desired?.revision ||
         activation.targetRevision !== desired?.revision
@@ -640,6 +648,8 @@ export class PluginStoreService {
         loadedRevision: activation.loadedRevision,
         targetRevision: activation.targetRevision,
         lastError: activation.lastError,
+        running,
+        heartbeatAt: activation.heartbeatAt.toISOString(),
         pending
       };
     });

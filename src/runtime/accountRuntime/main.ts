@@ -3784,8 +3784,12 @@ async function main(): Promise<void> {
 
   activePluginRuntime.startMonitor(() => shutdown());
 
-  process.once('SIGINT', shutdown);
-  process.once('SIGTERM', shutdown);
+  // Keep listening after the first signal. dumb-init forwards a stop to the whole process group and the
+  // supervisor forwards it again, so this process gets SIGTERM twice; with a once-listener the second one
+  // took Node's default action and killed the runtime before it marked its drain, closed its workers or
+  // stopped Chromium (which then left a stale profile lock). shutdown() ignores repeats.
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
 
 void main().catch(async (error) => {

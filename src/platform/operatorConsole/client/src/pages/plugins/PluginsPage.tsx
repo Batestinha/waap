@@ -116,7 +116,7 @@ function PluginIcon({plugin}:{plugin:JsonRecord}):ReactElement {
   return <span className="plugin-store-icon"><Package size={26} />{plugin.iconUrl ? <img src={stringValue(plugin.iconUrl)} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.display='none'; }} /> : null}</span>;
 }
 
-function PluginRuntimeActivationPanel(props: {
+export function PluginRuntimeActivationPanel(props: {
   summary?: PluginStoreRuntimeActivationSummary | undefined;
 }): ReactElement {
   const summary = props.summary;
@@ -134,6 +134,8 @@ function PluginRuntimeActivationPanel(props: {
   }
 
   const noConsumers = summary.consumers.length === 0;
+  const notRunning = summary.consumers.filter((consumer) => !consumer.running).length;
+  const noneRunning = !noConsumers && notRunning === summary.consumers.length;
   const alert = summary.failed
     ? {
         type: 'error' as const,
@@ -146,16 +148,18 @@ function PluginRuntimeActivationPanel(props: {
           message: 'Plugin changes are being applied.',
           description: 'One or more runtime processes have not loaded the desired revision yet.'
         }
-      : noConsumers
+      : noConsumers || noneRunning
         ? {
             type: 'info' as const,
-            message: 'No plugin runtime consumers have reported yet.',
+            message: noConsumers ? 'No plugin runtime consumers have reported yet.' : 'No plugin runtime is running.',
             description: 'The desired revision will be loaded when an account runtime or standalone worker starts.'
           }
         : {
             type: 'success' as const,
             message: 'Plugin runtimes are up to date.',
-            description: 'Every reported runtime consumer has loaded the desired revision.'
+            description: notRunning
+              ? 'Every running runtime has loaded the desired revision. Runtimes that are not running load it when they start.'
+              : 'Every reported runtime consumer has loaded the desired revision.'
           };
 
   return (
@@ -171,7 +175,7 @@ function PluginRuntimeActivationPanel(props: {
           dataSource={summary.consumers}
           locale={{ emptyText: 'No runtime consumers have reported.' }}
           renderItem={(consumer) => (
-            <List.Item extra={<StatusTag value={consumer.state} />}>
+            <List.Item extra={<StatusTag value={consumer.running ? consumer.state : 'NOT RUNNING'} />}>
               <List.Item.Meta
                 title={consumer.label}
                 description={(
@@ -183,6 +187,14 @@ function PluginRuntimeActivationPanel(props: {
                       Loaded revision {consumer.loadedRevision ?? 'none'} · target revision {consumer.targetRevision}
                       {consumer.pending ? ` · waiting for revision ${summary.desiredRevision}` : ''}
                     </Typography.Text>
+                    {consumer.running ? null : (
+                      <Typography.Text type="secondary">
+                        Not running · last seen {formatActivationTime(consumer.heartbeatAt)}
+                        {consumer.loadedRevision !== summary.desiredRevision
+                          ? ` · loads revision ${summary.desiredRevision} when it starts`
+                          : ''}
+                      </Typography.Text>
+                    )}
                     {consumer.lastError ? <Typography.Text type="danger">{consumer.lastError}</Typography.Text> : null}
                   </Space>
                 )}

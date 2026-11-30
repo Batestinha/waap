@@ -9,6 +9,20 @@ const CHROMIUM_PROFILE_LOCK_FILES = [
   'DevToolsActivePort'
 ] as const;
 
+/**
+ * A launch that has just failed on the profile lock leaves its zygote helpers running for a moment. They carry
+ * --user-data-dir on their command line, so the cleanup waits this long for them to exit before it calls the
+ * profile active (11-30: Chromium 156 refused a stale lock and the immediate scan found the failed launch's own
+ * helpers, so the lock was never cleared).
+ */
+export const CHROMIUM_PROFILE_HELPER_SETTLE_MS = 5_000;
+const CHROMIUM_PROFILE_SCAN_INTERVAL_MS = 200;
+
+export interface ChromiumProfileLockCleanupOptions {
+  settleMs?: number | undefined;
+  scanIntervalMs?: number | undefined;
+}
+
 export interface ChromiumProfileLockCleanupResult {
   profileDir: string;
   removedFiles: string[];
@@ -28,10 +42,17 @@ export function isChromiumProfileLockError(error: unknown): boolean {
 }
 
 export async function cleanupStaleChromiumProfileLocks(
-  config: Pick<AppConfig, 'WA_LOCAL_AUTH_PATH' | 'WHATSAPP_SESSION_ID'>
+  config: Pick<AppConfig, 'WA_LOCAL_AUTH_PATH' | 'WHATSAPP_SESSION_ID'>,
+  options: ChromiumProfileLockCleanupOptions = {}
 ): Promise<ChromiumProfileLockCleanupResult> {
   const profileDir = localAuthSessionDir(config);
-  const activeProcessPids = await findProcessesUsingProfile(profileDir);
+  const deadline = Date.now() + (options.settleMs ?? CHROMIUM_PROFILE_HELPER_SETTLE_MS);
+  const scanIntervalMs = options.scanIntervalMs ?? CHROMIUM_PROFILE_SCAN_INTERVAL_MS;
+  let activeProcessPids = await findProcessesUsingProfile(profileDir);
+  while (activeProcessPids && activeProcessPids.length > 0 && Date.now() < deadline) {
+    await new Promise((resolveWait) => setTimeout(resolveWait, scanIntervalMs));
+    activeProcessPids = await findProcessesUsingProfile(profileDir);
+  }
   if (!activeProcessPids) {
     return {
       profileDir,

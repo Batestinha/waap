@@ -19,7 +19,9 @@ interface MembersState {
   counts: Record<MemberStatus, number>;
   pace: { batch: number; minutes: number; from: string; until: string };
   catchUp: { status: 'idle' | 'running' | 'stopped' | 'finished'; startedAt: string | null; finishedAt: string | null;
-    sent: number; skipped: number; left: number; candidates: number; hours: number };
+    sent: number; skipped: number; left: number; candidates: number; hours: number;
+    /** Onboarding 0.3.6+: the start returns at once and the messages are prepared in the background. */
+    preparing?: { done: number; total: number } | undefined };
   members: Array<{ identityId: string; name: string; status: MemberStatus; onboardedAt: string | null; late: boolean }>;
   membersTruncated: boolean;
 }
@@ -50,6 +52,8 @@ const plural = (count: number, one: string, many = one + 's') => `${count} ${cou
 /** The late welcome's sending time: a small send is "under an hour", never "about 0 hours". */
 const sendingTime = (hours: number) => hours < 1 ? 'under an hour' : `about ${hours === 1 ? '1 hour' : `${hours} hours`}`;
 const day = (iso: string | null) => iso ? iso.slice(0, 16).replace('T', ' ') : '';
+/** A members read costs one live roster read (about 4.5 s), so progress is re-read at most every 10 s. */
+const PREPARING_REFRESH_MS = 10_000;
 
 function OnboardingMembers({ endpoint, editEndpoint }: { endpoint: string; editEndpoint: string }) {
   const { message } = App.useApp();
@@ -65,6 +69,14 @@ function OnboardingMembers({ endpoint, editEndpoint }: { endpoint: string; editE
     }).catch(err => { if (!controller.signal.aborted) setError(errorMessage(err)); });
     return () => controller.abort();
   }, [endpoint, refresh]);
+  // While the messages are prepared (about 2.5 s a person), re-read now and then so the progress moves.
+  const preparing = state?.catchUp.preparing;
+  const preparingProgress = preparing ? `${preparing.done}/${preparing.total}` : '';
+  useEffect(() => {
+    if (!preparingProgress) return;
+    const timer = setTimeout(() => setRefresh(n => n + 1), PREPARING_REFRESH_MS);
+    return () => clearTimeout(timer);
+  }, [preparingProgress, refresh]);
   const submit = async (bodyJson: Record<string, unknown>, done: (result: Record<string, unknown>) => string) => {
     if (busy) return;
     setBusy(true);
@@ -85,8 +97,11 @@ function OnboardingMembers({ endpoint, editEndpoint }: { endpoint: string; editE
         <Typography.Text>{plural(state.counts.onboarded, 'person', 'people')} welcomed · {plural(waiting, 'person', 'people')} here before onboarding started</Typography.Text>
         <Typography.Text strong>Late welcome</Typography.Text>
         {catchUp.status === 'running' ? <>
-          <Typography.Text>Sending since {day(catchUp.startedAt)}: {catchUp.sent} sent, {catchUp.skipped} skipped, {catchUp.left} left.
-            {' '}{state.pace.batch} every {state.pace.minutes} minutes between {state.pace.from} and {state.pace.until}.</Typography.Text>
+          {catchUp.preparing
+            ? <Typography.Text>Preparing the messages since {day(catchUp.startedAt)}: {catchUp.preparing.done} of {plural(catchUp.preparing.total, 'person', 'people')} ready.
+              {' '}Sending starts when they are ready: {state.pace.batch} every {state.pace.minutes} minutes between {state.pace.from} and {state.pace.until}.</Typography.Text>
+            : <Typography.Text>Sending since {day(catchUp.startedAt)}: {catchUp.sent} sent, {catchUp.skipped} skipped, {catchUp.left} left.
+              {' '}{state.pace.batch} every {state.pace.minutes} minutes between {state.pace.from} and {state.pace.until}.</Typography.Text>}
           <Space><Popconfirm title="Stop the late welcome? People not reached yet can get it if you start it again." okText="Stop"
             onConfirm={() => submit({ operation: 'stopCatchUp' }, () => 'Late welcome stopped.')}>
             <Button danger disabled={busy}>Stop</Button>
@@ -99,7 +114,7 @@ function OnboardingMembers({ endpoint, editEndpoint }: { endpoint: string; editE
               {' '}{state.pace.batch} every {state.pace.minutes} minutes between {state.pace.from} and {state.pace.until}, {sendingTime(catchUp.hours)} of sending.</Typography.Text>
             <Space><Popconfirm title={`Send the late welcome to ${plural(catchUp.candidates, 'person', 'people')}?`} okText="Start"
               onConfirm={() => submit({ operation: 'startCatchUp', count: catchUp.candidates },
-                result => `Late welcome started for ${plural(Number(result.prepared ?? 0), 'person', 'people')}.`)}>
+                result => `Late welcome started for ${plural(Number(result.prepared ?? result.preparing ?? catchUp.candidates), 'person', 'people')}.`)}>
               <Button type="primary" disabled={busy}>Start late welcome</Button>
             </Popconfirm></Space>
           </> : <Typography.Text type="secondary">Everyone here has had the welcome.</Typography.Text>}
