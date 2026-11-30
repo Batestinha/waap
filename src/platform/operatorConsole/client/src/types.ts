@@ -82,6 +82,9 @@ export interface PluginStoreRuntimeActivationConsumer {
   loadedRevision: number | null;
   targetRevision: number;
   lastError: string | null;
+  /** False when the process stopped or its heartbeat is stale (for example a stopped test bot). */
+  running: boolean;
+  heartbeatAt: string;
   pending: boolean;
 }
 

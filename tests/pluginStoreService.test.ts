@@ -564,7 +564,7 @@ describe('PluginStoreService', () => {
         targetRevision: 7
       })
     );
-    const service = new PluginStoreService(store.db, config());
+    const service = new PluginStoreService(store.db, config(), { now: () => Date.parse('2026-08-06T12:00:20.000Z') });
 
     const response = await service.getStore({
       whatsAppAccountId: 'account-a',
@@ -585,6 +585,70 @@ describe('PluginStoreService', () => {
         loadedRevision: 6,
         targetRevision: 6,
         pending: true
+      })]
+    });
+  });
+
+  it('does not count a stopped or silent runtime as waiting for the desired revision', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    const state = (store as any).pluginRuntimeState as {
+      revision: any;
+      activations: any[];
+    };
+    state.revision = {
+      id: 'global',
+      revision: 7,
+      desiredFingerprint: 'desired-7',
+      reason: 'plugin.update',
+      changeMetadataJson: { pluginIds: ['vendor.weather'] },
+      requestedBy: OPERATOR_IDENTITY_ID,
+      requestedAt: new Date('2026-08-06T12:00:00.000Z'),
+      activateAfter: new Date('2026-08-06T12:00:05.000Z'),
+      createdAt: new Date('2026-08-06T11:00:00.000Z'),
+      updatedAt: new Date('2026-08-06T12:00:00.000Z')
+    };
+    state.activations.push(
+      // Stopped by the lifecycle broker: the row still says ACTIVE at the old revision, with no stoppedAt.
+      pluginRuntimeActivation('account-runtime:binding-a', 'binding-a', {
+        state: 'ACTIVE',
+        loadedRevision: 6,
+        targetRevision: 6,
+        heartbeatAt: new Date('2026-08-06T12:00:10.000Z')
+      }),
+      pluginRuntimeActivation('account-runtime:binding-b', 'binding-b', {
+        state: 'STOPPED',
+        loadedRevision: 6,
+        targetRevision: 7,
+        heartbeatAt: new Date('2026-08-06T12:09:50.000Z'),
+        stoppedAt: new Date('2026-08-06T12:09:50.000Z')
+      })
+    );
+    const service = new PluginStoreService(store.db, config(), { now: () => Date.parse('2026-08-06T12:10:00.000Z') });
+
+    const silent = await service.getStore({ whatsAppAccountId: 'account-a', runtimeBindingId: 'binding-a' });
+    const stopped = await service.getStore({ whatsAppAccountId: 'account-b', runtimeBindingId: 'binding-b' });
+
+    expect(silent.runtimeActivation).toMatchObject({
+      desiredRevision: 7,
+      pending: false,
+      failed: false,
+      consumers: [expect.objectContaining({
+        consumerKey: 'account-runtime:binding-a',
+        state: 'ACTIVE',
+        loadedRevision: 6,
+        running: false,
+        heartbeatAt: '2026-08-06T12:00:10.000Z',
+        pending: false
+      })]
+    });
+    expect(stopped.runtimeActivation).toMatchObject({
+      pending: false,
+      consumers: [expect.objectContaining({
+        consumerKey: 'account-runtime:binding-b',
+        state: 'STOPPED',
+        running: false,
+        pending: false
       })]
     });
   });
