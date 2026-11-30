@@ -67,17 +67,20 @@ The contract states what a declared alias means:
 
 ## Integration Manager 1.6.0
 
-- Map each alias's `interaction` to `interactionPolicy` in the metadata passed to
-  `replaceNamespaceAliasesAtomically`. The host then creates one `CommandConversation`
-  per invocation.
+- `/register` registers with the `interactionPolicy` that its alias declares in the last
+  synced catalog. The host then creates one `CommandConversation` per invocation.
+  Integration Manager no longer registers catalog aliases dynamically, and the core refuses
+  a duplicate registration, so a changed declaration takes effect at the plugin's next
+  start.
+- The connector holds an invocation to these rules (`workspaceConnectorInteractionIssues`)
+  only when both the host conversation and the alias declare the interaction.
 - When an invocation continues later (a prompt answer or a session continuation), keep
   `commandConversationId` in the stored session. Pass it to `promptChoice` for prompts
   created outside the command and prompt-lock handlers, so the notice and budget survive
   restarts.
-- Declare `workspace status` as immediate. `/register` and `workspace *` stay
-  undeclared until the remote declares the capabilities they dispatch to. A local
-  declaration would duplicate the remote's routing and could disagree with it. Today their
-  prompts are already private and requester-only.
+- Declare `workspace status` as immediate. `workspace *` stays undeclared, and app plugins
+  declare their own native commands (`/gallery`). A local declaration would duplicate the
+  remote's routing and could disagree with it.
 
 ## Rollout
 
