@@ -12,6 +12,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'whatsapp-accounts-providers': { workspace: 'accounts', label: 'Accounts', order: 1 },
   'container-runtime': { workspace: 'accounts', label: 'Runtime', order: 2 },
   'whatsapp-web': { workspace: 'accounts', label: 'WhatsApp Web', order: 3 },
+  crews: { workspace: 'accounts', label: 'Worker bots', order: 4 },
   'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10, home: true },
   'access-permissions': { workspace: 'whatsapp', label: 'Contacts & bot access', order: 11 },
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },

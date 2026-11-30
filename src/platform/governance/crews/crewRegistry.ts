@@ -1,0 +1,287 @@
+import { randomUUID } from 'node:crypto';
+import type { Prisma, PrismaClient } from '@prisma/client';
+
+/**
+ * Worker bots (user 11-30): an employer bot account with worker accounts that help it.
+ *
+ * Phase 1 is the crew record and the standby duty: a standby worker sends nothing, and the host shows how
+ * ready it is to take the employer's place (running, member and admin of the employer's managed groups,
+ * no config drift). Promotion reuses the scope account transfer (#186, "Move a community"); spreading
+ * private messages across the crew is phase 2. One crew document lives in BotSetting until crews earn
+ * their own tables.
+ */
+export const CREWS_SETTING_KEY = 'runtime.crews.v1';
+
+export type CrewDuty = 'standby';
+export const CREW_DUTIES: readonly CrewDuty[] = ['standby'];
+
+export interface CrewWorker {
+  bindingId: string;
+  duties: CrewDuty[];
+  addedAt: string;
+  addedBy: string;
+}
+
+export interface Crew {
+  id: string;
+  employerBindingId: string;
+  workers: CrewWorker[];
+  createdAt: string;
+  createdBy: string;
+}
+
+export interface CrewDocument {
+  version: 1;
+  crews: Crew[];
+}
+
+type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'scope' | '$transaction'>;
+type Audit = { record(input: { action: string; targetJson?: unknown; metadataJson?: unknown }): Promise<unknown> };
+
+export class CrewError extends Error {
+  readonly statusCode = 409;
+}
+
+export async function readCrews(db: Pick<PrismaClient, 'botSetting'>): Promise<CrewDocument> {
+  const row = await db.botSetting.findUnique({ where: { key: CREWS_SETTING_KEY } });
+  return parseCrewDocument(row?.valueJson);
+}
+
+export function parseCrewDocument(value: unknown): CrewDocument {
+  if (!value || typeof value !== 'object') return { version: 1, crews: [] };
+  const crews = Array.isArray((value as { crews?: unknown }).crews) ? (value as { crews: unknown[] }).crews : [];
+  return {
+    version: 1,
+    crews: crews.flatMap((crew): Crew[] => {
+      if (!crew || typeof crew !== 'object') return [];
+      const c = crew as Partial<Crew>;
+      if (typeof c.id !== 'string' || typeof c.employerBindingId !== 'string') return [];
+      return [{
+        id: c.id,
+        employerBindingId: c.employerBindingId,
+        createdAt: String(c.createdAt ?? ''),
+        createdBy: String(c.createdBy ?? ''),
+        workers: (Array.isArray(c.workers) ? c.workers : []).flatMap((worker): CrewWorker[] =>
+          worker && typeof worker.bindingId === 'string'
+            ? [{ bindingId: worker.bindingId, duties: (worker.duties ?? []).filter((duty) => CREW_DUTIES.includes(duty)),
+                addedAt: String(worker.addedAt ?? ''), addedBy: String(worker.addedBy ?? '') }]
+            : [])
+      }];
+    })
+  };
+}
+
+/** Which crew a binding belongs to and as what; a binding is in at most one crew. */
+export function crewRoleOf(document: CrewDocument, bindingId: string): { crew: Crew; role: 'employer' | 'worker' } | undefined {
+  for (const crew of document.crews) {
+    if (crew.employerBindingId === bindingId) return { crew, role: 'employer' };
+    if (crew.workers.some((worker) => worker.bindingId === bindingId)) return { crew, role: 'worker' };
+  }
+  return undefined;
+}
+
+export class CrewRegistry {
+  constructor(private readonly db: Db, private readonly audit: Audit, private readonly now: () => Date = () => new Date()) {}
+
+  /** Crews with each member's account and the workers' readiness, plus the bots that can join a crew. */
+  async overview() {
+    const document = await readCrews(this.db);
+    const bindings = await this.bindings();
+    const byId = new Map(bindings.map((binding) => [binding.id, binding]));
+    const crews = await Promise.all(document.crews.map(async (crew) => ({
+      ...crew,
+      employer: byId.get(crew.employerBindingId) ?? null,
+      workers: await Promise.all(crew.workers.map(async (worker) => ({
+        ...worker,
+        binding: byId.get(worker.bindingId) ?? null,
+        readiness: await this.readiness(crew.employerBindingId, worker.bindingId)
+      })))
+    })));
+    return {
+      crews,
+      available: bindings.filter((binding) => !crewRoleOf(document, binding.id)),
+      duties: CREW_DUTIES
+    };
+  }
+
+  async create(input: { employerBindingId: string; actor: string }) {
+    await this.requireBinding(input.employerBindingId);
+    return this.change('runtime.crew.created', input.actor, (document) => {
+      this.requireFree(document, input.employerBindingId);
+      const crew: Crew = { id: randomUUID(), employerBindingId: input.employerBindingId, workers: [],
+        createdAt: this.now().toISOString(), createdBy: input.actor };
+      document.crews.push(crew);
+      return { crewId: crew.id, employerBindingId: crew.employerBindingId };
+    });
+  }
+
+  async addWorker(input: { crewId: string; workerBindingId: string; duties?: readonly CrewDuty[] | undefined; actor: string }) {
+    await this.requireBinding(input.workerBindingId);
+    return this.change('runtime.crew.worker_added', input.actor, (document) => {
+      const crew = this.requireCrew(document, input.crewId);
+      this.requireFree(document, input.workerBindingId);
+      crew.workers.push({ bindingId: input.workerBindingId, duties: normalizeDuties(input.duties ?? ['standby']),
+        addedAt: this.now().toISOString(), addedBy: input.actor });
+      return { crewId: crew.id, workerBindingId: input.workerBindingId };
+    });
+  }
+
+  setDuties(input: { crewId: string; workerBindingId: string; duties: readonly CrewDuty[]; actor: string }) {
+    return this.change('runtime.crew.duties_changed', input.actor, (document) => {
+      const worker = this.requireWorker(this.requireCrew(document, input.crewId), input.workerBindingId);
+      worker.duties = normalizeDuties(input.duties);
+      return { crewId: input.crewId, workerBindingId: input.workerBindingId, duties: worker.duties };
+    });
+  }
+
+  removeWorker(input: { crewId: string; workerBindingId: string; reason: string; actor: string }) {
+    return this.change('runtime.crew.worker_removed', input.actor, (document) => {
+      const crew = this.requireCrew(document, input.crewId);
+      this.requireWorker(crew, input.workerBindingId);
+      crew.workers = crew.workers.filter((worker) => worker.bindingId !== input.workerBindingId);
+      return { crewId: crew.id, workerBindingId: input.workerBindingId, reason: input.reason };
+    });
+  }
+
+  /**
+   * After a worker took over the employer's communities ("Move a community"), it becomes the employer and the
+   * old employer becomes a standby worker. Refused while the old employer still owns a community.
+   */
+  async swapEmployer(input: { crewId: string; workerBindingId: string; reason: string; actor: string }) {
+    const document = await readCrews(this.db);
+    const crew = this.requireCrew(document, input.crewId);
+    this.requireWorker(crew, input.workerBindingId);
+    const owned = await this.ownedScopes(crew.employerBindingId);
+    if (owned.length) {
+      throw new CrewError(`Move the employer's communities to the worker first: ${owned.map((scope) => scope.name).join(', ')}.`);
+    }
+    return this.change('runtime.crew.employer_changed', input.actor, (current) => {
+      const target = this.requireCrew(current, input.crewId);
+      const previous = target.employerBindingId;
+      target.workers = target.workers.filter((worker) => worker.bindingId !== input.workerBindingId);
+      target.workers.push({ bindingId: previous, duties: ['standby'], addedAt: this.now().toISOString(), addedBy: input.actor });
+      target.employerBindingId = input.workerBindingId;
+      return { crewId: target.id, from: previous, to: input.workerBindingId, reason: input.reason };
+    });
+  }
+
+  remove(input: { crewId: string; reason: string; actor: string }) {
+    return this.change('runtime.crew.removed', input.actor, (document) => {
+      const crew = this.requireCrew(document, input.crewId);
+      if (crew.workers.length) throw new CrewError('Remove the crew\'s workers first.');
+      document.crews = document.crews.filter((candidate) => candidate.id !== crew.id);
+      return { crewId: crew.id, employerBindingId: crew.employerBindingId, reason: input.reason };
+    });
+  }
+
+  /**
+   * How ready a worker is to take the employer's place: running and recently ready, a member and admin of
+   * every group the employer manages, and no stored-config drift. Group state is the worker's own latest
+   * capability snapshot, so a stopped worker shows when each was last checked.
+   */
+  async readiness(employerBindingId: string, workerBindingId: string) {
+    const [worker, employerGroups, workerGroups, drift] = await Promise.all([
+      this.db.runtimeBinding.findUnique({ where: { id: workerBindingId }, select: { desiredRunning: true, lastReadyAt: true } }),
+      this.db.groupRegistry.findMany({
+        where: { runtimeBindingId: employerBindingId, enrollmentStatus: 'ENROLLED', managementMode: { in: ['MANAGE', 'ASSIST'] } },
+        select: { chatId: true, displayName: true }
+      }),
+      this.db.groupRegistry.findMany({
+        where: { runtimeBindingId: workerBindingId },
+        select: { chatId: true, capabilitySnapshots: { orderBy: { checkedAt: 'desc' }, take: 1,
+          select: { botIsMember: true, botIsAdmin: true, botIsSuperAdmin: true, checkedAt: true } } }
+      }),
+      this.db.botSetting.findUnique({ where: { key: `runtime.bindingConfigDrift.${workerBindingId}` } })
+    ]);
+    const snapshots = new Map(workerGroups.map((group) => [group.chatId, group.capabilitySnapshots[0]]));
+    const groups = employerGroups.map((group) => {
+      const snapshot = snapshots.get(group.chatId);
+      return {
+        chatId: group.chatId,
+        displayName: group.displayName,
+        member: snapshot?.botIsMember ?? false,
+        admin: Boolean(snapshot?.botIsAdmin || snapshot?.botIsSuperAdmin),
+        checkedAt: snapshot?.checkedAt?.toISOString() ?? null
+      };
+    });
+    const driftKeys = driftKeysOf(drift?.valueJson);
+    return {
+      running: worker?.desiredRunning ?? false,
+      lastReadyAt: worker?.lastReadyAt?.toISOString() ?? null,
+      groups: {
+        total: groups.length,
+        member: groups.filter((group) => group.member).length,
+        admin: groups.filter((group) => group.admin).length,
+        gaps: groups.filter((group) => !group.member || !group.admin)
+      },
+      configDrift: driftKeys,
+      ready: groups.every((group) => group.member && group.admin) && driftKeys.length === 0
+    };
+  }
+
+  private async change<T>(action: string, actor: string, mutate: (document: CrewDocument) => T): Promise<T> {
+    const result = await this.db.$transaction(async (tx) => {
+      // Serialises crew changes: the setting row is locked for the transaction.
+      await tx.$executeRaw`select pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
+      const document = await readCrews(tx);
+      const outcome = mutate(document);
+      const valueJson = document as unknown as Prisma.InputJsonValue;
+      await tx.botSetting.upsert({ where: { key: CREWS_SETTING_KEY },
+        create: { key: CREWS_SETTING_KEY, valueJson, description: 'Worker bot crews (employer + workers).' },
+        update: { valueJson } });
+      return outcome;
+    });
+    await this.audit.record({ action, targetJson: result, metadataJson: { actor } }).catch(() => undefined);
+    return result;
+  }
+
+  private bindings() {
+    return this.db.runtimeBinding.findMany({
+      where: { id: { startsWith: 'bot-' } },
+      select: { id: true, displayName: true, desiredRunning: true, lastReadyAt: true,
+        account: { select: { displayName: true, phoneNumber: true } } },
+      orderBy: { id: 'asc' }
+    });
+  }
+
+  private async requireBinding(bindingId: string) {
+    const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId }, select: { id: true } });
+    if (!binding) throw new CrewError(`Unknown bot account ${bindingId}.`);
+  }
+
+  private async ownedScopes(bindingId: string) {
+    const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId }, select: { whatsAppAccountId: true } });
+    if (!binding) return [];
+    return this.db.scope.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'GLOBAL' } }, select: { id: true, name: true } });
+  }
+
+  private requireFree(document: CrewDocument, bindingId: string) {
+    const existing = crewRoleOf(document, bindingId);
+    if (existing) throw new CrewError(`That bot is already the ${existing.role} of a crew.`);
+  }
+
+  private requireCrew(document: CrewDocument, crewId: string): Crew {
+    const crew = document.crews.find((candidate) => candidate.id === crewId);
+    if (!crew) throw new CrewError('Unknown crew.');
+    return crew;
+  }
+
+  private requireWorker(crew: Crew, bindingId: string): CrewWorker {
+    const worker = crew.workers.find((candidate) => candidate.bindingId === bindingId);
+    if (!worker) throw new CrewError('That bot is not a worker of this crew.');
+    return worker;
+  }
+}
+
+function normalizeDuties(duties: readonly CrewDuty[]): CrewDuty[] {
+  const unknown = duties.filter((duty) => !CREW_DUTIES.includes(duty));
+  if (unknown.length) throw new CrewError(`Unknown duties: ${unknown.join(', ')}.`);
+  return [...new Set(duties)];
+}
+
+function driftKeysOf(value: unknown): string[] {
+  if (!value || typeof value !== 'object') return [];
+  const keys = (value as { keys?: unknown; drift?: unknown }).keys ?? (value as { drift?: unknown }).drift;
+  if (Array.isArray(keys)) return keys.map((entry) => (typeof entry === 'string' ? entry : String((entry as { key?: unknown })?.key ?? ''))).filter(Boolean);
+  return [];
+}

@@ -891,6 +891,7 @@ export type OperatorConsolePageRenderer =
   | 'groups'
   | 'scopes'
   | 'scopeTransfer'
+  | 'crews'
   | 'pluginCatalog'
   | 'contacts'
   | 'conversations'

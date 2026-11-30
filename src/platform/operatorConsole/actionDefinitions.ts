@@ -14,6 +14,136 @@ function action(input: ActionInput): OperatorConsoleActionDescriptor {
 
 export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
+    id: 'crew.overview',
+    title: 'Read worker crews',
+    description: "Read each crew's employer bot and workers, how ready each worker is to take over, and the bots that can join a crew.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+      }
+    }
+  }),
+  action({
+    id: 'crew.create',
+    title: 'Create a crew',
+    description: "Make a bot the employer of a new crew. Nothing is sent and nothing changes for its communities.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        employerBindingId: { type: 'string', min: 1, required: true }
+      }
+    }
+  }),
+  action({
+    id: 'crew.worker.add',
+    title: 'Add a worker',
+    description: "Add a bot to a crew as a standby worker. A standby worker sends nothing; the crew shows how ready it is to take over.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        crewId: { type: 'string', min: 1, required: true },
+        workerBindingId: { type: 'string', min: 1, required: true },
+        duties: { type: 'array', items: { type: 'string' } }
+      }
+    }
+  }),
+  action({
+    id: 'crew.worker.duties',
+    title: 'Change worker duties',
+    description: "Change what a worker does for its employer.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        crewId: { type: 'string', min: 1, required: true },
+        workerBindingId: { type: 'string', min: 1, required: true },
+        duties: { type: 'array', items: { type: 'string' } }
+      }
+    }
+  }),
+  action({
+    id: 'crew.worker.remove',
+    title: 'Remove a worker',
+    description: "Take a bot out of its crew. Its own communities and settings are unchanged.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        crewId: { type: 'string', min: 1, required: true },
+        workerBindingId: { type: 'string', min: 1, required: true },
+        reason: { type: 'string', min: 1, required: true },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'crew.employer.swap',
+    title: 'Make a worker the employer',
+    description: "After a worker took over the employer's communities (Move a community), make it the employer; the old employer becomes a standby worker.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        crewId: { type: 'string', min: 1, required: true },
+        workerBindingId: { type: 'string', min: 1, required: true },
+        reason: { type: 'string', min: 1, required: true },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'crew.remove',
+    title: 'Remove a crew',
+    description: "Remove a crew that has no workers left.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        crewId: { type: 'string', min: 1, required: true },
+        reason: { type: 'string', min: 1, required: true },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+
+  action({
     id: 'scope.transfer.overview',
     title: 'Plan moving a community',
     description: "Read a community's current bot, the bots it can move to, the plan for a chosen bot, queued jobs and past moves with their steps.",

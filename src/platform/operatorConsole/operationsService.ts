@@ -140,6 +140,7 @@ import { logger } from '../logging/logger';
 import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
 import { ScopeTransferConsole } from './scopeTransferConsole';
+import { CrewRegistry, CREW_DUTIES, type CrewDuty } from '../governance/crews/crewRegistry';
 import { validatePluginManifest } from '../pluginRuntime/manifest';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { OperatorConsoleProviderMethodService } from './providerMethodService';
@@ -341,6 +342,13 @@ const actionSchemas = {
   groupScopeLink: z.object({ scopeId: z.string().min(1), chatId: groupChatIdSchema }),
   groupMode: z.object({ chatId: groupChatIdSchema, mode: z.nativeEnum(ManagementMode) }),
   groupChat: z.object({ chatId: groupChatIdSchema }),
+  crewCreate: z.object({ employerBindingId: z.string().trim().min(1) }),
+  crewWorker: z.object({ crewId: z.string().trim().min(1), workerBindingId: z.string().trim().min(1),
+    duties: z.array(z.enum(CREW_DUTIES as unknown as [CrewDuty, ...CrewDuty[]])).max(10).optional() }),
+  crewWorkerDuties: z.object({ crewId: z.string().trim().min(1), workerBindingId: z.string().trim().min(1),
+    duties: z.array(z.enum(CREW_DUTIES as unknown as [CrewDuty, ...CrewDuty[]])).max(10) }),
+  crewWorkerReason: z.object({ crewId: z.string().trim().min(1), workerBindingId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+  crewRemove: z.object({ crewId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   scopeTransferOverview: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1).optional() }),
   scopeTransferApply: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1), fingerprint: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   scopeTransferJobs: z.object({ transferId: z.string().trim().min(1), drop: z.array(z.string().trim().min(1)).max(50).default([]) }),
@@ -1926,6 +1934,17 @@ export class OperatorConsoleOperationsService {
   }
 
   private scopeTransferConsoleInstance: ScopeTransferConsole | undefined;
+  private crewRegistryInstance: CrewRegistry | undefined;
+
+  /** Worker crews (employer bot + workers); phase 1 is the record and the standby duty. */
+  private get crews(): CrewRegistry {
+    this.crewRegistryInstance ??= new CrewRegistry(this.db, new PrismaAuditLogger(this.db));
+    return this.crewRegistryInstance;
+  }
+
+  private get crewActor(): string {
+    return `operator-console:${this.operatorConsoleActorWid}`;
+  }
 
   /** The "Move community to another bot" steps (#186); the console has the database, Redis and plugin-data volume. */
   private get scopeTransfer(): ScopeTransferConsole {
@@ -1939,6 +1958,22 @@ export class OperatorConsoleOperationsService {
 
   private async executeImplementedOperatorConsoleAction(actionId: string, body: unknown): Promise<unknown> {
     switch (actionId) {
+      case 'crew.overview':
+        return this.crews.overview();
+      case 'crew.create':
+        return this.crews.create({ ...actionSchemas.crewCreate.parse(body), actor: this.crewActor });
+      case 'crew.worker.add': {
+        const input = actionSchemas.crewWorker.parse(body);
+        return this.crews.addWorker({ crewId: input.crewId, workerBindingId: input.workerBindingId, ...(input.duties ? { duties: input.duties } : {}), actor: this.crewActor });
+      }
+      case 'crew.worker.duties':
+        return this.crews.setDuties({ ...actionSchemas.crewWorkerDuties.parse(body), actor: this.crewActor });
+      case 'crew.worker.remove':
+        return this.crews.removeWorker({ ...actionSchemas.crewWorkerReason.parse(body), actor: this.crewActor });
+      case 'crew.employer.swap':
+        return this.crews.swapEmployer({ ...actionSchemas.crewWorkerReason.parse(body), actor: this.crewActor });
+      case 'crew.remove':
+        return this.crews.remove({ ...actionSchemas.crewRemove.parse(body), actor: this.crewActor });
       case 'scope.transfer.overview':
         return this.scopeTransfer.overview(actionSchemas.scopeTransferOverview.parse(body));
       case 'scope.transfer.apply':

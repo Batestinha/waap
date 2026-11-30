@@ -904,6 +904,20 @@ function scopesModule(): OperatorConsoleModule {
         navSection: NAV_SECTIONS.accountBot,
         runtimeContext: 'single-required',
         mutation: 'durable'
+      }, {
+        id: 'crews',
+        title: 'Worker bots',
+        navLabel: 'Worker bots',
+        description: 'Employer bots and the worker bots that stand by to take over their communities.',
+        path: '/bot/crews',
+        apiPath: '/api/v1/scopes/list',
+        renderer: 'crews',
+        order: 43,
+        navGroup: NAV_GROUPS.platform,
+        navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
+        navSection: NAV_SECTIONS.accountBot,
+        runtimeContext: 'hidden',
+        mutation: 'durable'
       }]
     },
     registerRoutes(server, deps) {

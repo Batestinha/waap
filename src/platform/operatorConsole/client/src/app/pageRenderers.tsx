@@ -9,6 +9,7 @@ import { NotificationCenterPage } from '../pages/notifications/NotificationCente
 import { OverviewPage } from '../pages/overview/OverviewPage';
 import { ScopesPage } from '../pages/groups/ScopesPage';
 import { ScopeTransferPage } from '../pages/groups/ScopeTransferPage';
+import { CrewsPage } from '../pages/runtime/CrewsPage';
 import { PluginsPage } from '../pages/plugins/PluginsPage';
 import { ContainerRuntimePage } from '../pages/runtime/ContainerRuntimePage';
 import { ControlsPage } from '../pages/runtime/ControlsPage';
@@ -36,6 +37,7 @@ const PAGE_RENDERERS = {
   groups: (props) => <GroupsMovedToChats {...props} />,
   scopes: (props) => <ScopesPage {...props} />,
   scopeTransfer: (props) => <ScopeTransferPage {...props} />,
+  crews: (props) => <CrewsPage {...props} />,
   pluginCatalog: (props) => <PluginsPage {...props} mode="catalog" />,
   permissions: (props) => <AccessPage {...props} />,
   language: (props) => <LanguagePage {...props} />,
