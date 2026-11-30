@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from 'puppeteer';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { saveViewerEvidence } from '../src/platform/webCompatibility/viewerEvidence';
+import { saveViewerEvidence, watchPageSignals } from '../src/platform/webCompatibility/viewerEvidence';
 
 function fakePage(url: string): Page {
   return {
@@ -43,6 +43,32 @@ describe('saveViewerEvidence', () => {
       error: 'Waiting for selector failed',
       signals: ['console.error: x']
     });
+  });
+
+  it('watches nothing on a page without an event emitter, so the journey still runs', () => {
+    const watch = watchPageSignals({ url: () => 'about:blank' } as unknown as Page);
+    expect(watch.signals).toEqual([]);
+    expect(() => watch.stop()).not.toThrow();
+  });
+
+  it('collects console errors, page errors and failed requests until stopped', () => {
+    const handlers = new Map<string, (value: unknown) => void>();
+    const page = {
+      on: (event: string, handler: (value: unknown) => void) => { handlers.set(event, handler); },
+      off: (event: string) => { handlers.delete(event); }
+    } as unknown as Page;
+    const watch = watchPageSignals(page);
+    handlers.get('console')?.({ type: () => 'error', text: () => 'Failed to load resource: 429' });
+    handlers.get('console')?.({ type: () => 'log', text: () => 'ignored' });
+    handlers.get('pageerror')?.(new Error('boom'));
+    handlers.get('requestfailed')?.({ url: () => 'https://static.whatsapp.net/rsrc.php?x=1', failure: () => ({ errorText: 'net::ERR_FAILED' }) });
+    expect(watch.signals).toEqual([
+      'console.error: Failed to load resource: 429',
+      'pageerror: boom',
+      'requestfailed: https://static.whatsapp.net/rsrc.php net::ERR_FAILED'
+    ]);
+    watch.stop();
+    expect(handlers.size).toBe(0);
   });
 
   it('keeps the latest 20 of each kind and leaves other kinds alone', async () => {

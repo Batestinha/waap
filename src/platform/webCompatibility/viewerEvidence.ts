@@ -4,10 +4,13 @@ import path from 'node:path';
 import type { ConsoleMessage, HTTPRequest, Page } from 'puppeteer';
 
 /**
- * A screenshot plus JSON of a failed viewer journey step, kept in the console's HOME volume
- * (the latest 20 per kind). The report keeps only the step name, so this is what a failure looked like.
+ * A screenshot plus JSON of a failed viewer journey step, kept in the console's HOME volume: the latest
+ * 20 failures per kind, each a .png and a .json (40 files). The report keeps only the step name, so this
+ * is what a failure looked like.
  */
 export async function saveViewerEvidence(page: Page, kind: string, data: Record<string, unknown>): Promise<void> {
+  // Test doubles without a screenshot leave no files behind.
+  if (typeof (page as unknown as { screenshot?: unknown }).screenshot !== 'function') return;
   const dir = path.join(process.env.HOME || tmpdir(), 'compat-evidence');
   await mkdir(dir, { recursive: true });
   const name = kind + '-' + new Date().toISOString().replace(/[:.]/g, '-');
@@ -20,6 +23,9 @@ export async function saveViewerEvidence(page: Page, kind: string, data: Record<
 /** Console errors, page errors and failed requests while a viewer journey runs (no query strings). */
 export function watchPageSignals(page: Page): { signals: string[]; stop: () => void } {
   const signals: string[] = [];
+  // A page without an event emitter (test doubles) has nothing to watch; the journey must still run.
+  const emitter = page as unknown as { on?: unknown; off?: unknown };
+  if (typeof emitter.on !== 'function' || typeof emitter.off !== 'function') return { signals, stop: () => undefined };
   const note = (kind: string, text: string) => {
     signals.push(kind + ': ' + text.replace(/\s+/g, ' ').trim().slice(0, 200));
     if (signals.length > 40) signals.shift();
