@@ -17,7 +17,11 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 while (!stopping) {
   child = spawn(process.execPath, ['--expose-gc', runtime], {
     stdio: 'inherit',
-    env: process.env
+    env: process.env,
+    // Its own process group. dumb-init signals the whole group of its child (this supervisor), and the
+    // runtime's helpers (Prisma's query engine, the whatsmeow daemon) share the runtime's group: a group
+    // signal killed them before the runtime could drain. This supervisor forwards each stop signal itself.
+    detached: true
   });
   const outcome = await new Promise((resolve) => {
     child.once('error', (error) => resolve({ error }));
