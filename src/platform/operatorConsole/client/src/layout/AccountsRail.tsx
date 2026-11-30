@@ -6,7 +6,7 @@ import { useAccountContext } from '../app/AccountContext';
 import { AccountAvatar } from '../components/AccountAvatar';
 import { navIcon } from '../components/NavigationIcon';
 import { AsyncBoundary } from '../components/AsyncState';
-import { accountSearchText, selectAccountRuntime, sessionIsActiveLinkState, type WhatsAppAccountGroup } from '../pages/sessions/accountModel';
+import { accountConnectionLabel, accountSearchText, selectAccountRuntime, sessionIsActiveLinkState, type WhatsAppAccountGroup } from '../pages/sessions/accountModel';
 
 export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean; onCollapse?: (() => void) | undefined; onConnect: () => void; onSelected: (settings: boolean) => void }) {
   const context = useAccountContext();
@@ -37,7 +37,7 @@ export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean
           const status = !runtime ? 'No bot' : running ? 'Running' : 'Stopped';
           const activeLink = sessionIsActiveLinkState(account.state) || account.providerLinks.some(link => link.status === 'LINKING');
           const needsLink = activeLink || !(account.whatsAppAccountWid || account.wid);
-          const connection = activeLink ? 'Linking' : needsLink ? 'Not linked' : account.state === 'READY' && running ? 'Connected' : 'Linked';
+          const connection = accountConnectionLabel({ activeLink, needsLink, loggedOut: Boolean(account.loggedOut), connected: account.state === 'READY' && running });
           return <div key={account.id} className={`operator-account-row ${selected ? 'is-selected' : ''}`}>
             <Tooltip title={props.collapsed ? `${account.displayLabel} · ${status}` : undefined} placement="right">
               <button type="button" className="operator-account-select" onClick={() => select(account)} aria-pressed={selected} aria-label={`${account.displayLabel}, ${connection}, ${status}`}>

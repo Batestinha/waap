@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { whatsAppSessionLoggedOutReason } from './whatsappLoggedOut';
 import { type ChildProcess, fork } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -1476,13 +1477,16 @@ export class OperatorConsoleWhatsAppLinkService {
       select: {
         wid: true,
         readyAt: true,
-        whatsAppAccountId: true
+        whatsAppAccountId: true,
+        state: true,
+        lastError: true
       }
     }).catch(() => null);
     if (!session) {
       return false;
     }
-    if (session.wid) {
+    // A device WhatsApp logged out keeps its saved WhatsApp ID; it is not linked, so pairing must not be skipped.
+    if (session.wid && !whatsAppSessionLoggedOutReason(session)) {
       await this.markProviderAlreadyLinked({
         sessionId,
         whatsAppAccountId: session.whatsAppAccountId,
@@ -1887,6 +1891,8 @@ async function sessionProviderViews(
     id: string;
     wid: string | null;
     localAuthPath: string;
+    state: WhatsAppSessionState;
+    lastError: string | null;
     providerLinks?: SessionProviderLinkRow[] | undefined;
   },
   managed: ManagedSessionLink | undefined,
@@ -1901,6 +1907,10 @@ async function sessionProviderViews(
   const baileysRuntime = runtimeProviders.get('baileys');
   const webRuntime = runtimeProviders.get('web');
   const whatsmeowActive = providerIsActive(managed, 'whatsmeow');
+  // Saved credentials are not a link once WhatsApp logged the device out (401/403/406): only linking again reconnects.
+  const whatsmeowLoggedOut = primaryProviderId === 'whatsmeow' && !whatsmeowActive && session.wid
+    ? whatsAppSessionLoggedOutReason(session)
+    : null;
   const baileysActive = providerIsActive(managed, 'baileys');
   const webActive = providerIsActive(managed, 'web');
   const baileysAuthPath = whatsappSessionBaileysAuthPath(session.id);
@@ -1921,13 +1931,16 @@ async function sessionProviderViews(
     ['whatsmeow', providerView({
       providerId: 'whatsmeow',
       primaryProviderId,
-      status: providerLinkStatus(Boolean(session.wid), whatsmeowActive, managed?.mode),
-      linked: Boolean(session.wid),
+      status: whatsmeowLoggedOut ? 'logged_out' : providerLinkStatus(Boolean(session.wid), whatsmeowActive, managed?.mode),
+      linked: Boolean(session.wid) && !whatsmeowLoggedOut,
       active: whatsmeowActive,
-      canLink: !session.wid,
+      canLink: !session.wid || Boolean(whatsmeowLoggedOut),
       canRequestPairingCode: true,
       canUnlink: Boolean(session.wid),
-      ...(session.wid ? { userWid: session.wid } : {})
+      ...(session.wid ? { userWid: session.wid } : {}),
+      ...(whatsmeowLoggedOut ? {
+        message: `WhatsApp logged this linked device out (${whatsmeowLoggedOut}). Restarting the bot will not reconnect it: link the phone again.`
+      } : {})
     })],
     ['baileys', providerView({
       providerId: 'baileys',

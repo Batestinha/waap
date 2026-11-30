@@ -195,6 +195,8 @@ export interface AccountRuntimeState extends AccountRuntimeMetadata {
   whatsAppSessionWid: string | null;
   whatsAppSessionState: string | null;
   whatsAppSessionLastReadyAt: string | null;
+  /** WhatsApp logged the linked device out (401/403/406); only linking the phone again reconnects it. */
+  whatsAppSessionLoggedOut?: boolean | undefined;
   runtimeBindingDisplayName: string | null;
   whatsappSession: WhatsappSessionState;
   settings: AccountRuntimeSettings;
@@ -227,6 +229,8 @@ export interface WhatsAppSessionSummary {
   whatsAppSessionWid: string | null;
   whatsAppSessionState: string | null;
   whatsAppSessionLastReadyAt: string | null;
+  /** WhatsApp logged the linked device out (401/403/406); only linking the phone again reconnects it. */
+  whatsAppSessionLoggedOut?: boolean | undefined;
 }
 
 export interface WhatsAppProviderLinkSummary {
