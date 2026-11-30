@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { ElementHandle, Page } from 'puppeteer';
+import type { ConsoleMessage, ElementHandle, HTTPRequest, Page } from 'puppeteer';
 import { runtimeBrowsers } from '../operatorConsole/whatsappWebRuntime';
 import { atCompactSizes, checkControl, control, fits, waitForDismissal } from './panelControls';
 
@@ -128,12 +128,31 @@ async function stickers(page: Page): Promise<void> {
 }
 
 /** A screenshot of a failed attachment preview, kept in the console's HOME volume (latest 10). */
-async function saveAttachmentEvidence(page: Page): Promise<void> {
+async function saveAttachmentEvidence(page: Page, signals: string[]): Promise<void> {
   const dir = path.join(process.env.HOME || tmpdir(), 'compat-evidence');
   await mkdir(dir, { recursive: true });
-  await page.screenshot({ path: path.join(dir, 'attachment-' + new Date().toISOString().replace(/[:.]/g, '-') + '.png') });
-  const shots = (await readdir(dir)).filter(name => name.startsWith('attachment-') && name.endsWith('.png')).sort();
-  for (const old of shots.slice(0, -10)) await rm(path.join(dir, old), { force: true });
+  const name = 'attachment-' + new Date().toISOString().replace(/[:.]/g, '-');
+  await writeFile(path.join(dir, name + '.json'), JSON.stringify({ url: page.url().split('?')[0], signals }, null, 2));
+  await page.screenshot({ path: path.join(dir, name + '.png') });
+  const kept = (await readdir(dir)).filter(entry => entry.startsWith('attachment-')).sort();
+  for (const old of kept.slice(0, -20)) await rm(path.join(dir, old), { force: true });
+}
+
+/** Console errors, page errors and failed requests while the attachment preview opens (no query strings). */
+function watchPageSignals(page: Page): { signals: string[]; stop: () => void } {
+  const signals: string[] = [];
+  const note = (kind: string, text: string) => {
+    signals.push(kind + ': ' + text.replace(/\s+/g, ' ').trim().slice(0, 200));
+    if (signals.length > 40) signals.shift();
+  };
+  const withoutQuery = (url: string) => { try { const parsed = new URL(url); return parsed.origin + parsed.pathname.slice(0, 100); } catch { return url.split('?')[0]!.slice(0, 120); } };
+  const onConsole = (message: ConsoleMessage) => { if (message.type() === 'error' || message.type() === 'warn') note('console.' + message.type(), message.text()); };
+  const onPageError = (error: unknown) => note('pageerror', error instanceof Error ? error.message : String(error));
+  const onRequestFailed = (request: HTTPRequest) => note('requestfailed', withoutQuery(request.url()) + ' ' + (request.failure()?.errorText ?? ''));
+  page.on('console', onConsole);
+  page.on('pageerror', onPageError);
+  page.on('requestfailed', onRequestFailed);
+  return { signals, stop: () => { page.off('console', onConsole); page.off('pageerror', onPageError); page.off('requestfailed', onRequestFailed); } };
 }
 
 /** The preview decodes a 32×24 PNG; under host load the remote viewer can need longer than the page's 15 s default. */
@@ -143,6 +162,7 @@ async function attachmentPreview(page: Page, locale: FixtureLocale, stage: (name
   // A remote Chromium file chooser resolves paths in its own container.
   const files = runtimeBrowsers.get(page.browser())?.files ?? tmpdir();
   const dir = await mkdtemp(path.join(files, 'wabp-preview-'));
+  const watch = watchPageSignals(page);
   try {
     const file = path.join(dir, 'fixture.png');
     await writeFile(file, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGOQi1pKU8QwasGoBaMWjFowasGoBaMWjFowNCwAAOvKVy5LtIxwAAAAAElFTkSuQmCC', 'base64'));
@@ -174,8 +194,9 @@ async function attachmentPreview(page: Page, locale: FixtureLocale, stage: (name
           'canvas elements ' + document.querySelectorAll(canvasSelector + ' canvas').length,
           ...(notices.length ? ['notices: ' + notices.join(' | ')] : [])
         ].join(', ');
-      }, editor, canvas).catch(() => 'editor state unreadable'));
-      await saveAttachmentEvidence(page).catch(() => undefined);
+      }, editor, canvas).catch(() => 'editor state unreadable')
+        + (watch.signals.length ? ' · last page signals: ' + watch.signals.slice(-3).join(' ; ') : ' · no page errors or failed requests'));
+      await saveAttachmentEvidence(page, [...watch.signals]).catch(() => undefined);
       throw error;
     }
     await atCompactSizes(page, async () => {
@@ -191,7 +212,10 @@ async function attachmentPreview(page: Page, locale: FixtureLocale, stage: (name
     // Resolve its exact accessible name at click time, scoped to the discard sheet.
     await page.locator('[role="dialog"] ::-p-aria([name="' + locale.discard + '"][role="button"])').click();
     await waitForDismissal(page, editor);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally {
+    watch.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 export async function checkChatPanels(page: Page, locale: FixtureLocale, stage: (s: string) => void): Promise<void> {
