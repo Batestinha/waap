@@ -1,1 +1,1 @@
-export const PLUGIN_CORE_API_VERSION = '0.3.43';
+export const PLUGIN_CORE_API_VERSION = '0.3.44';

@@ -76,7 +76,7 @@ export function createPluginOperatorCapabilities(input: {
       if (!group || group.groupId !== request.groupId) {
         throw Object.assign(new Error('Operator plugin action group is not covered by the selected scope.'), { statusCode: 403 });
       }
-      await input.actions.executeMany({ pluginId: input.manifest.pluginId, manifest: input.manifest,
+      return input.actions.executeMany({ pluginId: input.manifest.pluginId, manifest: input.manifest,
         scopeId: request.scopeId, actorIdentityId: request.actorIdentityId,
         groupId: group.groupId, groupWid: group.groupWid, managementMode: group.managementMode, actions: request.actions });
     }

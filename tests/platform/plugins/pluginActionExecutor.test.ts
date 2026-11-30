@@ -112,6 +112,32 @@ describe('PluginActionExecutor', () => {
     expect(currentBotSendOrigin()).toBeUndefined();
   });
 
+  it('returns each action\'s outcome in order so a caller can tell what failed', async () => {
+    const transport = new MockTransportAdapter();
+    let calls = 0;
+    const sendText = transport.sendText.bind(transport);
+    transport.sendText = (async (...args: Parameters<MockTransportAdapter['sendText']>) => {
+      calls += 1;
+      if (calls === 2) throw new Error('not-acceptable');
+      return sendText(...args);
+    }) as MockTransportAdapter['sendText'];
+    const executor = executorFor({ transport, audit: auditMock() });
+    const outcomes = await executor.executeMany({ ...baseInput([]), actions: [
+      { type: 'message.sendText', chatId: 'group@g.us', text: 'one' },
+      { type: 'message.sendText', chatId: 'group@g.us', text: 'two' },
+      { type: 'group.removeParticipant', groupWid: 'group@g.us', userWid: 'x@c.us', reason: 'test' },
+      { type: 'not.an.action' } as never
+    ] });
+    expect(outcomes.map((outcome) => [outcome.type, outcome.status])).toEqual([
+      ['message.sendText', 'executed'],
+      ['message.sendText', 'failed'],
+      ['group.removeParticipant', 'rejected'],
+      ['not.an.action', 'rejected']
+    ]);
+    expect(outcomes[1]?.reason).toContain('not-acceptable');
+    expect(outcomes[2]?.reason).toContain('not declared');
+  });
+
   it('keeps a scheduled cause of the same plugin and takes the source message as the trigger', async () => {
     const transport = new MockTransportAdapter();
     const seen: unknown[] = [];

@@ -18,7 +18,8 @@ export interface PluginOperatorCapabilities {
   getCurrentBotIdentityId(): string | undefined;
   resolveCoveredGroup(scopeId: string, groupWid: string): Promise<PluginCoveredGroup | undefined>;
   readExecutedActions(input: { scopeId: string; actionType: string }): Promise<Array<{ id: string; groupId: string | null; targetJson: unknown }>>;
-  executeActions(input: { scopeId: string; actorIdentityId: string; groupId: string; groupWid: string; actions: PluginAction[] }): Promise<void>;
+  /** Core API 0.3.44: resolves with each action's outcome, in order (earlier hosts resolved with nothing). */
+  executeActions(input: { scopeId: string; actorIdentityId: string; groupId: string; groupWid: string; actions: PluginAction[] }): Promise<import('./actions').PluginActionOutcome[]>;
 }
 
 export interface PluginOperatorActionContext extends PluginHookContext {

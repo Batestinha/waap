@@ -165,6 +165,9 @@ function actionSendOrigin(input: {
   });
 }
 
+/** What happened to one action of a batch (also audited as plugin.action.<status>). */
+export type PluginActionOutcome = import('../../../../packages/plugin-sdk/src/actions').PluginActionOutcome;
+
 export class PluginActionExecutor {
   constructor(private readonly deps: PluginActionExecutorDeps) {}
 
@@ -176,26 +179,31 @@ export class PluginActionExecutor {
     });
   }
 
-  async executeMany(input: Omit<ExecutePluginActionInput, 'action'> & { actions: PluginAction[] }): Promise<void> {
+  /** Runs the actions in order; each one's outcome is returned (and audited) so a caller can tell what failed. */
+  async executeMany(input: Omit<ExecutePluginActionInput, 'action'> & { actions: PluginAction[] }): Promise<PluginActionOutcome[]> {
     // Every message these actions send belongs to the plugin, whoever asked for the actions.
-    await withBotSendOrigin(actionSendOrigin(input), async () => {
+    return withBotSendOrigin(actionSendOrigin(input), async () => {
       const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
+      const outcomes: PluginActionOutcome[] = [];
       for (const action of input.actions) {
         throwIfAborted(input.signal);
-        await this.executeOne({ ...input, action }, fallbackBatch);
+        outcomes.push(await this.executeOne({ ...input, action }, fallbackBatch));
       }
       await this.flushTextAndDocumentGroupFallbacks(fallbackBatch, input.signal);
+      return outcomes;
     });
   }
 
   private async executeOne(
     input: ExecutePluginActionInput,
     fallbackBatch: PendingTextAndDocumentGroupFallback[]
-  ): Promise<void> {
+  ): Promise<PluginActionOutcome> {
     throwIfAborted(input.signal);
+    const type = String((input.action as { type?: unknown }).type ?? '');
+    const rejected = (reason: string): PluginActionOutcome => ({ type, status: 'rejected', reason });
     if (!isKnownPluginAction(input.action)) {
       await this.audit(input, 'rejected', 'Unknown plugin action type');
-      return;
+      return rejected('Unknown plugin action type');
     }
 
     const mode = input.managementMode ?? 'MANAGE';
@@ -203,7 +211,7 @@ export class PluginActionExecutor {
       const reason = `Action ${input.action.type} is not allowed in ${mode} mode`;
       await this.audit(input, 'rejected', reason);
       abortActionBatch(input.action, reason);
-      return;
+      return rejected(reason);
     }
 
     const quotedInput = this.withSourceMessageQuote(input);
@@ -213,7 +221,7 @@ export class PluginActionExecutor {
         const reason = `Dangerous action ${quotedInput.action.type} is not declared in plugin manifest`;
         await this.audit(quotedInput, 'rejected', reason);
         abortActionBatch(quotedInput.action, reason);
-        return;
+        return rejected(reason);
       }
 
       const capabilityCheck = await this.checkCapabilities(quotedInput);
@@ -221,7 +229,7 @@ export class PluginActionExecutor {
       if (!capabilityCheck.ok) {
         await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
         abortActionBatch(quotedInput.action, capabilityCheck.reason);
-        return;
+        return rejected(capabilityCheck.reason);
       }
     }
 
@@ -232,7 +240,7 @@ export class PluginActionExecutor {
         if (!capabilityCheck.ok) {
           await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
           abortActionBatch(quotedInput.action, capabilityCheck.reason);
-          return;
+          return rejected(capabilityCheck.reason);
         }
       }
 
@@ -253,10 +261,11 @@ export class PluginActionExecutor {
       throwIfAborted(input.signal);
       const result = await this.executeKnownAction(resolvedInput, fallbackBatch);
       if (result.deferredGroupFallback) {
-        return;
+        return { type, status: 'deferred' };
       }
       await this.audit(resolvedInput, 'executed');
       throwIfAborted(input.signal);
+      return { type, status: 'executed' };
     } catch (error) {
       if (isAssistantCancellation(error)) {
         throw error;
@@ -264,10 +273,12 @@ export class PluginActionExecutor {
       if (error instanceof PluginActionBatchAbortError) {
         throw error;
       }
-      await this.audit(quotedInput, 'failed', error instanceof Error ? error.message : String(error));
+      const reason = error instanceof Error ? error.message : String(error);
+      await this.audit(quotedInput, 'failed', reason);
       if (abortsActionBatch(quotedInput.action)) {
         throw error;
       }
+      return { type, status: 'failed', reason };
     }
   }
 

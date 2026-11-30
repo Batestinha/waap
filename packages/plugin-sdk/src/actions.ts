@@ -525,3 +525,13 @@ export function isKnownPluginAction(value: unknown): value is PluginAction {
     KNOWN_PLUGIN_ACTION_TYPES.has((value as { type: string }).type)
   );
 }
+
+/**
+ * Core API 0.3.44: the outcome of one action in a batch, in order. `deferred` means a group fallback was
+ * queued for after the batch. Rejections and failures are also audited as plugin.action.<status>.
+ */
+export interface PluginActionOutcome {
+  type: string;
+  status: 'executed' | 'deferred' | 'rejected' | 'failed';
+  reason?: string | undefined;
+}
