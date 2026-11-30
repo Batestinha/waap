@@ -483,10 +483,16 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
       (async () => engine.workflowActions ? engine.workflowActions.list(run.state.principal) : [])().catch(() => []),
       targetGroups()
     ]);
+    // Tells the model where its words now arrive, so it does not speak as if it were still in the group.
+    const conversation = continuation.conversation;
+    const conversations = (engine as Partial<Pick<FlowEngine, 'commandConversations'>>).commandConversations;
+    const continuesPrivately = Boolean(conversation && conversations && conversation.originContext === 'group'
+      && conversation.policy.conversationAudience === 'requester' && await conversations.movedToPrivate(conversation).catch(() => false));
     return { ...base,
       ...(actions.length ? { workflowActions: actions.map((action) => ({ actionId: action.actionId, version: action.version,
         pluginId: action.pluginId, inputSchema: action.inputSchema })) } : {}),
-      ...(groups.length ? { targetGroups: groups.map((group) => ({ name: group.displayName, groupWid: group.groupWid })) } : {}) };
+      ...(groups.length ? { targetGroups: groups.map((group) => ({ name: group.displayName, groupWid: group.groupWid })) } : {}),
+      ...(continuesPrivately ? { taskConversation: { continuesIn: 'requester_private_chat' as const } } : {}) };
   };
   const persist = async (stage: string = run.status) => {
     updateTaskDiagnostics(run, continuation, stage);
@@ -743,9 +749,17 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
     const resumed = continuation.history.length > 0;
     const remainingTurns = (input.config.maxWorkflowTurns ?? 32) - continuation.history.length;
     if (remainingTurns <= 0) {
-      run.status = 'awaiting_input';
+      if (Object.values(continuation.receipts).some((receipt) => receipt.status === 'pending')) {
+        run.status = 'awaiting_input';
+        await persist();
+        return { kind: 'stopped', text: taskText(context, 'paused'), history: continuation.history };
+      }
+      // Out of turns the task cannot advance any more: end it plainly and release the flows it holds,
+      // so the requester can start them again themselves.
+      if (run.state.approvedDigest) await engine.cancelAssistantWorkflow(run.id, actorIdentityId);
+      run.status = 'cancelled';
       await persist();
-      return { kind: 'stopped', text: taskText(context, 'paused'), history: continuation.history };
+      return { kind: 'stopped', text: taskText(context, 'turnLimit'), history: continuation.history };
     }
     const response = await runAssistant({ ...input,
       context: await taskModelContext(input.context),
@@ -890,7 +904,10 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
             if (!field) throw new Error('This field needs a new proposal and requester confirmation');
             const snapshot = await engine.inspectAssistantWorkflow(owner(answer.step));
             const prompt = snapshot.inputs.find((candidate) => candidate.id === answer.id && candidate.type === answer.type);
-            if (!prompt || (prompt.stepId ?? prompt.purpose) !== (field.sourceField ?? field.field)) throw new Error('Approved field does not match this prompt');
+            const approvedFields = step!.inputs.map((candidate) => candidate.sourceField ?? candidate.field);
+            if (!prompt || !approvedFieldFits(prompt.stepId ?? prompt.purpose, field.sourceField ?? field.field, approvedFields)) {
+              throw new Error('Approved field does not match this prompt');
+            }
             if (field.choice && (field.choice.promptId !== prompt.id || field.choice.revision !== prompt.revision)) {
               throw new Error('The confirmed menu has changed; prepare an updated proposal');
             }
@@ -1112,6 +1129,23 @@ export async function assistantTaskResultChat(engine: FlowEngine | undefined, ru
   const conversation = run ? taskContinuation(run).conversation : undefined;
   if (!conversations || !conversation || conversation.originContext !== 'group' || conversation.policy.resultAudience !== 'requester') return undefined;
   return await conversations.movedToPrivate(conversation) ? conversation.requesterChatId : undefined;
+}
+
+/**
+ * Whether an approved field names this prompt. A proposal written before its flow started may name a step
+ * by its trailing words ("question" for "decide-question", "ballotDelivery" for "ballot-delivery"); that
+ * counts only when no other approved field of the step fits the prompt as well.
+ */
+export function approvedFieldFits(promptField: string, approved: string, approvedFields: readonly string[]): boolean {
+  if (promptField === approved) return true;
+  const words = (field: string) => field.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const target = words(promptField);
+  const fits = (field: string) => {
+    const candidate = words(field);
+    return candidate.length > 0 && candidate.length <= target.length
+      && candidate.every((word, index) => word === target[target.length - candidate.length + index]);
+  };
+  return fits(approved) && new Set(approvedFields.filter(fits)).size === 1;
 }
 
 /** The message a reply about this task quotes; an answer given privately is not a group message. */

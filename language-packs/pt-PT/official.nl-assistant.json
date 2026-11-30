@@ -25,6 +25,7 @@
   "official.nl-assistant.task.expired": "A confirmação expirou. Envia um novo pedido se ainda quiseres avançar.",
   "official.nl-assistant.task.cancel": "Cancelar",
   "official.nl-assistant.task.busy": "Esta tarefa já está a ser processada.",
+  "official.nl-assistant.task.turnLimit": "Usei todos os passos que esta tarefa pode dar antes de a terminar, por isso parei-a e fechei o que tinha iniciado. Mais nada vai mudar; pede-me outra vez se ainda a quiseres.",
   "official.nl-assistant.task.paused": "A tarefa está guardada, mas ainda não terminou. Preciso de resolver os dados em falta ou verificar uma operação pendente antes de continuar.",
   "official.nl-assistant.task.continuation": "Esclarecimento ou continuação do pedido",
   "official.nl-assistant.task.revise": "Corrigir a proposta",

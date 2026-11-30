@@ -1,7 +1,7 @@
 import { commandConversationExecution } from '../src/adminBot/router/commandConversation';
 import { commandConversationDatabase } from './support/commandConversationDatabase';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChatContext, FlowPromptStatus, FlowSessionStatus } from '@prisma/client';
+import { ChatContext, FlowPromptStatus, FlowSessionStatus, Prisma } from '@prisma/client';
 import { isDeepStrictEqual } from 'node:util';
 import { FlowEngine, resolveFlowStepInput } from '../src/adminBot/flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
@@ -1245,6 +1245,53 @@ describe('flow step resolution', () => {
       data: { status: FlowSessionStatus.CANCELLED }
     });
     expect(db.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the requester stop an assistant-owned flow from their private chat only', async () => {
+    const transport = new MockTransportAdapter();
+    const session = {
+      id: 'flow-session-assistant',
+      runtimeBindingId: 'runtime-1',
+      flowType: definition.flowType,
+      status: FlowSessionStatus.ACTIVE as FlowSessionStatus,
+      chatId: 'owner@c.us',
+      identityId: 'identity:owner@c.us',
+      stateJson: { ...state, data: { __assistantWorkflow: { runId: 'workflow-1' } } },
+      expiresAt: new Date(Date.now() + 10 * 60_000)
+    };
+    const lookups: Array<Record<string, unknown>> = [];
+    const db: any = {
+      flowSession: {
+        findMany: vi.fn(async ({ where }: { where: any }) => {
+          lookups.push(where.stateJson);
+          return 'not' in where.stateJson && session.status === FlowSessionStatus.ACTIVE ? [session] : [];
+        }),
+        updateMany: vi.fn(async ({ where, data }: { where: any; data: any }) => {
+          if (where.id !== session.id || where.status !== session.status) return { count: 0 };
+          Object.assign(session, data);
+          return { count: 1 };
+        })
+      },
+      flowPrompt: { updateMany: vi.fn(async () => ({ count: 0 })) }
+    };
+    db.$transaction = vi.fn(async (operation: (transaction: typeof db) => Promise<unknown>) => operation(db));
+    const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1', undefined, undefined,
+      new IdentityAddressTestDouble());
+
+    // In a group the assistant's flow is left to its workflow.
+    await expect(engine.cancelActiveFlow(message('/cancel', { chatId: 'group@g.us', context: 'group' }))).resolves.toBeUndefined();
+    expect(session.status).toBe(FlowSessionStatus.ACTIVE);
+    expect(lookups).toEqual([{ path: ['data', '__assistantWorkflow'], equals: Prisma.AnyNull }]);
+
+    // In the requester's private chat it is found after the ordinary flows.
+    await expect(engine.cancelActiveFlow(message('/cancel'))).resolves.toMatchObject({
+      id: 'flow-session-assistant',
+      status: FlowSessionStatus.CANCELLED
+    });
+    expect(lookups.slice(1)).toEqual([
+      { path: ['data', '__assistantWorkflow'], equals: Prisma.AnyNull },
+      { path: ['data', '__assistantWorkflow'], not: Prisma.AnyNull }
+    ]);
   });
 
   it('rolls back the session cancellation when prompt cancellation fails', async () => {

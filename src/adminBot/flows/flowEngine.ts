@@ -2056,7 +2056,10 @@ export class FlowEngine {
   }
 
   async cancelActiveFlow(message: NormalizedMessage, context?: FlowLookupContext | undefined): Promise<FlowSessionSnapshot | undefined> {
-    const session = await this.findLatestActiveSession(message, context);
+    // In their own private chat the requester may also stop a flow an assistant task drives for them:
+    // a task that stalls would otherwise hold their one private flow until it expires.
+    const session = await this.findLatestActiveSession(message, context)
+      ?? (message.context === 'private' ? await this.findLatestActiveSession(message, context, { assistantOwned: true }) : null);
     if (!session) {
       return undefined;
     }
@@ -2208,7 +2211,8 @@ export class FlowEngine {
     await this.applyFlowResolution(session, definition, state, resolution);
   }
 
-  private async findLatestActiveSession(message: NormalizedMessage, context?: FlowLookupContext | undefined) {
+  private async findLatestActiveSession(message: NormalizedMessage, context?: FlowLookupContext | undefined,
+    options: { assistantOwned?: boolean } = {}) {
     const actorAddress = context?.actor
       ? requireStableIdentityAddress(context.actor)
       : await this.identityAddresses.resolveStableIdentity(message.senderWid);
@@ -2221,7 +2225,9 @@ export class FlowEngine {
         identityId: actorAddress.identityId,
         // Assistant-owned menus are advanced through their workflow. Treating
         // one as a regular chat menu would swallow replies to the assistant.
-        stateJson: { path: ['data', ASSISTANT_FLOW_OWNER], equals: Prisma.AnyNull },
+        stateJson: options.assistantOwned
+          ? { path: ['data', ASSISTANT_FLOW_OWNER], not: Prisma.AnyNull }
+          : { path: ['data', ASSISTANT_FLOW_OWNER], equals: Prisma.AnyNull },
         ...(message.context === 'group' ? { chatId: message.chatId } : {})
       },
       orderBy: [

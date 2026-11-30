@@ -2766,12 +2766,13 @@ async function main(): Promise<void> {
     }
 
     const scopeId = cancelledRuns[0]?.scopeId ?? cancelledFlows.find((flow) => flow.scopeId)?.scopeId ?? scopeIds[0];
-    const locale = await i18n.resolveLocale({
-      message,
-      actor,
-      ...(scopeId ? { scopeId } : {})
-    });
-    const t = i18n.translator(locale.locale, locale.languagePackScopes);
+    // With no scope to read language packs from, a private reply speaks the requester's own language.
+    const t = !scopeId && message.context === 'private'
+      ? await i18n.translatorForIdentity(actorIdentityId)
+      : await (async () => {
+        const locale = await i18n.resolveLocale({ message, actor, ...(scopeId ? { scopeId } : {}) });
+        return i18n.translator(locale.locale, locale.languagePackScopes);
+      })();
     const pluginSummary = pluginCancellationSummary(pluginCancellationResults);
     const responseTexts = [
       ...(cancelledFlows.length > 0 ? [t('core.flow.cancelled')] : []),

@@ -79,6 +79,8 @@ export interface AssistantContext {
   workflowActions?: AssistantWorkflowActionSummary[] | undefined;
   /** Groups a task requested from a private chat may act in. */
   targetGroups?: AssistantTargetGroupSummary[] | undefined;
+  /** A group task whose conversation has moved to the requester's private chat. */
+  taskConversation?: { continuesIn: 'requester_private_chat' } | undefined;
   tools: AssistantToolDescriptor[];
   plugins: AssistantPluginSummary[];
   commands: AssistantCommandSummary[];

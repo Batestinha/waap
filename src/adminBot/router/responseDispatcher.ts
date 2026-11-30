@@ -41,6 +41,8 @@ export async function dispatchCommandResponse(input: {
   commandConversation?: CommandConversationContext | undefined;
   conversations?: CommandConversationService | undefined;
   t?: TranslateFn | undefined;
+  /** The requester's translator for the private-handoff notice; tests inject one. */
+  noticeTranslator?: ((identityId: string) => Promise<TranslateFn>) | undefined;
 }): Promise<void> {
   const pluginId = input.metadata.pluginId;
   // A plugin command's reply is that plugin's message, also when the outbox sends it later.
@@ -72,9 +74,9 @@ async function dispatchResolvedCommandResponse(input: Parameters<typeof dispatch
     ? conversationAudienceChat(conversation, response.audience ?? conversation.policy.resultAudience)
     : resolveConversationChatId(input.message, input.metadata.conversation, input.actor));
   if (conversation && conversation.originContext === 'group' && isPrivateWid(chatId)) {
-    const i18n = new I18nService({ db: prisma });
-    const locale = input.t ? undefined : await i18n.resolveLocale({ message: input.message, ...(input.actor ? { actor: input.actor } : {}) });
-    const t = input.t ?? i18n.translator(locale!.locale, locale!.languagePackScopes);
+    // The notice speaks the requester's language, as the transport and flow handoffs do.
+    const translator = input.noticeTranslator ?? ((identityId: string) => new I18nService({ db: prisma }).translatorForIdentity(identityId));
+    const t = input.t ?? await translator(conversation.actorIdentityId);
     await (input.conversations ?? new CommandConversationService()).beforePrivateDelivery(conversation, chatId, input.transport, t);
   }
   const text = await new UserLabelService().render(response.text, input.transport);
