@@ -84,12 +84,27 @@ broker authenticates peer UID 62003, resolves the binding through the
 production Tailscale console sidecar is retired; `wabp.topomare.de` remains
 Central-authenticated through the shared gateway.
 
+When automatic recovery finds a bot container that has exited, the broker also
+reads `wabp_lifecycle_planned_recycles_v1`, the only other view its role may
+select. It contains the latest account-runtime process per binding and that
+process's recycle announcement. A process that exits for a newer plugin runtime
+revision records the announcement just before it asks to shut down. The restart
+is then logged as `reason=plugin_revision` instead of `unexpected_exit`, but only
+if all of these hold:
+
+- the announcing process started inside the exited container;
+- the announcement is under two minutes old and moves to a newer revision;
+- the process recorded its graceful stop after announcing.
+
+In every other case, including a missing view, the label stays
+`unexpected_exit`. The label never changes attempts, backoff or incidents.
+
 After a fresh PostgreSQL restore and application migration, run the staged
 `ops/portability/provision-lifecycle-role.py` as root with the documented
 root-only admin/password files. PostgreSQL roles and ACLs are cluster-global
 and are intentionally absent from the authoritative `pg_dump --no-privileges`
 archive. The provisioner therefore recreates and normalizes both lifecycle
-roles and the view grant, rotates the login to SCRAM, proves the exact
+roles and the view grants, rotates the login to SCRAM, proves the exact
 read-only membership/ownership boundary, and only then installs the broker's
 mode-0400 URL credential. An existing different output credential is rejected
 before the database password is changed; rotation requires an explicit

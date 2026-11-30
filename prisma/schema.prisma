@@ -1389,17 +1389,22 @@ model PluginRuntimeActivation {
 }
 
 model PluginRuntimeDrainAck {
-  id                String                    @id @default(cuid())
-  consumerKey       String
-  consumerKind      PluginRuntimeConsumerKind
-  runtimeBindingId  String?
-  whatsAppAccountId String?
-  processInstanceId String
-  startedAt         DateTime
-  heartbeatAt       DateTime
-  drainingAt        DateTime?
-  stoppedAt         DateTime?
-  createdAt         DateTime                  @default(now())
+  id                  String                    @id @default(cuid())
+  consumerKey         String
+  consumerKind        PluginRuntimeConsumerKind
+  runtimeBindingId    String?
+  whatsAppAccountId   String?
+  processInstanceId   String
+  startedAt           DateTime
+  heartbeatAt         DateTime
+  drainingAt          DateTime?
+  stoppedAt           DateTime?
+  /// Set just before this process exits for a newer plugin runtime revision, so the
+  /// lifecycle broker can label that exit as planned (wabp_lifecycle_planned_recycles_v1).
+  recycleFromRevision Int?
+  recycleRevision     Int?
+  recycleRequestedAt  DateTime?
+  createdAt           DateTime                  @default(now())
 
   @@unique([consumerKey, processInstanceId])
   @@index([runtimeBindingId, stoppedAt])

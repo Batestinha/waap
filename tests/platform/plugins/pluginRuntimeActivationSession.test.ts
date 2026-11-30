@@ -145,6 +145,99 @@ describe('PluginRuntimeActivationSession', () => {
     }), expect.stringContaining('graceful process recycle'));
     expect(session.snapshot().activationPending).toBe(true);
   });
+
+  it('records the planned recycle on its own process before asking to exit', async () => {
+    const loaded = revision({ revision: 259, desiredFingerprint: 'loaded-259' });
+    const desired = revision({ revision: 260, desiredFingerprint: 'desired-260', activateAfter: new Date('2026-08-06T09:59:59.000Z') });
+    const order: string[] = [];
+    const service = {
+      ensure: vi.fn(async () => ({ desired: loaded, revisionChanged: false, scheduleChanged: false, coalesced: true })),
+      markLoading: vi.fn(async () => ({})),
+      current: vi.fn(async () => desired),
+      heartbeat: vi.fn(async () => ({})),
+      markRecycleRequested: vi.fn(async () => { order.push('announce'); })
+    };
+    const session = await PluginRuntimeActivationSession.begin({
+      db: installationDb([]) as never,
+      consumerKey: 'account-runtime:binding-1',
+      consumerKind: PluginRuntimeConsumerKind.ACCOUNT_RUNTIME,
+      runtimeBindingId: 'binding-1',
+      processInstanceId: 'process-1',
+      logger: { info: vi.fn(), warn: vi.fn() },
+      service: service as never
+    });
+    const recycle = vi.fn(async () => { order.push('recycle'); });
+
+    session.startMonitor(recycle, { pollIntervalMs: 60_000 });
+    await vi.waitFor(() => expect(recycle).toHaveBeenCalledOnce());
+    session.stopMonitor();
+
+    expect(service.markRecycleRequested).toHaveBeenCalledWith({
+      consumerKey: 'account-runtime:binding-1',
+      processInstanceId: 'process-1',
+      fromRevision: 259,
+      toRevision: 260
+    });
+    expect(order).toEqual(['announce', 'recycle']);
+  });
+
+  it('still recycles when the planned-recycle record cannot be written', async () => {
+    const loaded = revision({ revision: 2, desiredFingerprint: 'loaded-2' });
+    const desired = revision({ revision: 3, desiredFingerprint: 'desired-3', activateAfter: new Date('2026-08-06T09:59:59.000Z') });
+    const service = {
+      ensure: vi.fn(async () => ({ desired: loaded, revisionChanged: false, scheduleChanged: false, coalesced: true })),
+      markLoading: vi.fn(async () => ({})),
+      current: vi.fn(async () => desired),
+      heartbeat: vi.fn(async () => ({})),
+      markRecycleRequested: vi.fn(async () => { throw new Error('column "recycleRevision" does not exist'); })
+    };
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const session = await PluginRuntimeActivationSession.begin({
+      db: installationDb([]) as never,
+      consumerKey: 'account-runtime:binding-1',
+      consumerKind: PluginRuntimeConsumerKind.ACCOUNT_RUNTIME,
+      runtimeBindingId: 'binding-1',
+      processInstanceId: 'process-1',
+      logger,
+      service: service as never
+    });
+    const recycle = vi.fn(async () => undefined);
+
+    session.startMonitor(recycle, { pollIntervalMs: 60_000 });
+    await vi.waitFor(() => expect(recycle).toHaveBeenCalledWith(desired));
+    session.stopMonitor();
+
+    expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ consumerKey: 'account-runtime:binding-1' }),
+      expect.stringContaining('report the exit as unexpected'));
+  });
+
+  it('does not announce a recycle that does not move to a newer revision', async () => {
+    const loaded = revision({ revision: 5, desiredFingerprint: 'loaded-5' });
+    const desired = revision({ revision: 5, desiredFingerprint: 'changed-5', activateAfter: new Date('2026-08-06T09:59:59.000Z') });
+    const service = {
+      ensure: vi.fn(async () => ({ desired: loaded, revisionChanged: false, scheduleChanged: false, coalesced: true })),
+      markLoading: vi.fn(async () => ({})),
+      current: vi.fn(async () => desired),
+      heartbeat: vi.fn(async () => ({})),
+      markRecycleRequested: vi.fn(async () => undefined)
+    };
+    const session = await PluginRuntimeActivationSession.begin({
+      db: installationDb([]) as never,
+      consumerKey: 'account-runtime:binding-1',
+      consumerKind: PluginRuntimeConsumerKind.ACCOUNT_RUNTIME,
+      runtimeBindingId: 'binding-1',
+      processInstanceId: 'process-1',
+      logger: { info: vi.fn(), warn: vi.fn() },
+      service: service as never
+    });
+    const recycle = vi.fn(async () => undefined);
+
+    session.startMonitor(recycle, { pollIntervalMs: 60_000 });
+    await vi.waitFor(() => expect(recycle).toHaveBeenCalledOnce());
+    session.stopMonitor();
+
+    expect(service.markRecycleRequested).not.toHaveBeenCalled();
+  });
 });
 
 describe('plugin runtime inventory fingerprints', () => {

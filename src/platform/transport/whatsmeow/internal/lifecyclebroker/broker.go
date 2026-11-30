@@ -281,6 +281,56 @@ FROM public.wabp_lifecycle_runtime_bindings_v1 WHERE runtime_binding_id = $1`, e
 	return nil
 }
 
+// PlannedRecycle is the latest account-runtime process the bot recorded for a binding
+// (wabp_lifecycle_planned_recycles_v1). The recycle fields are zero when that process
+// never announced a plugin-revision recycle.
+type PlannedRecycle struct {
+	ProcessStartedAt    time.Time
+	RecycleFromRevision int64
+	RecycleRevision     int64
+	RecycleRequestedAt  time.Time
+	StoppedAt           time.Time
+}
+
+// PlannedRecycleSource is optional. Without it, or when it fails, exits keep the
+// unexpected_exit label.
+type PlannedRecycleSource interface {
+	PlannedRecycle(context.Context, string) (PlannedRecycle, bool, error)
+}
+
+// PlannedRecycle reads the optional planned-recycle view. A missing row is not an error;
+// a missing view or grant is, and the caller keeps the unexpected_exit label.
+func (p PostgresBindings) PlannedRecycle(ctx context.Context, bindingID string) (PlannedRecycle, bool, error) {
+	var result PlannedRecycle
+	var processStartedAt, requestedAt, stoppedAt sql.NullTime
+	var fromRevision, revision sql.NullInt64
+	err := p.DB.QueryRowContext(ctx, `SELECT process_started_at, recycle_from_revision, recycle_revision, recycle_requested_at, stopped_at
+FROM public.wabp_lifecycle_planned_recycles_v1 WHERE runtime_binding_id = $1`, bindingID).Scan(
+		&processStartedAt, &fromRevision, &revision, &requestedAt, &stoppedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return result, false, nil
+	}
+	if err != nil {
+		return result, false, fmt.Errorf("read planned recycle: %w", err)
+	}
+	if processStartedAt.Valid {
+		result.ProcessStartedAt = processStartedAt.Time.UTC()
+	}
+	if fromRevision.Valid {
+		result.RecycleFromRevision = fromRevision.Int64
+	}
+	if revision.Valid {
+		result.RecycleRevision = revision.Int64
+	}
+	if requestedAt.Valid {
+		result.RecycleRequestedAt = requestedAt.Time.UTC()
+	}
+	if stoppedAt.Valid {
+		result.StoppedAt = stoppedAt.Time.UTC()
+	}
+	return result, true, nil
+}
+
 func (p PostgresBindings) ResolveBinding(ctx context.Context, bindingID string) (string, error) {
 	var envFile string
 	err := p.DB.QueryRowContext(

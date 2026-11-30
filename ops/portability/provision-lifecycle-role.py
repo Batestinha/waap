@@ -284,6 +284,15 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM wabp_lifecycle_broker;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM wabp_lifecycle_agent;
 GRANT USAGE ON SCHEMA public TO wabp_lifecycle_broker;
 GRANT SELECT ON public.wabp_lifecycle_runtime_bindings_v1 TO wabp_lifecycle_broker;
+-- Optional label source (migration 20261130100000); the broker works without it.
+DO $$
+BEGIN
+  IF to_regclass('public.wabp_lifecycle_planned_recycles_v1') IS NOT NULL THEN
+    REVOKE ALL ON public.wabp_lifecycle_planned_recycles_v1 FROM PUBLIC;
+    GRANT SELECT ON public.wabp_lifecycle_planned_recycles_v1 TO wabp_lifecycle_broker;
+  END IF;
+END
+$$;
 GRANT wabp_lifecycle_broker TO wabp_lifecycle_agent;
 
 SET password_encryption = 'scram-sha-256';
