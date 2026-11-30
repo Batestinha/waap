@@ -1,0 +1,144 @@
+{
+  "images": {
+    "docker": {
+      "architectures": {
+        "amd64": {
+          "compose": "5.8.0",
+          "created": "2026-11-24T23:58:34.084579816Z",
+          "digest": "sha256:2e7e18e61525a6ea49792681dfcdcb0676a10c25ce66b876ff0ba47bd44dd102",
+          "version": "29.10.1"
+        },
+        "arm64": {
+          "compose": "5.8.0",
+          "created": "2026-11-24T23:58:48.881185381Z",
+          "digest": "sha256:b78a25fa65ae16d99fcb692b29d34fe73a229af7b41e2383befda4af7ec51af4",
+          "version": "29.10.1"
+        }
+      },
+      "reference": "docker.io/library/docker@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25",
+      "version": "29.10.1"
+    },
+    "go": {
+      "architectures": {
+        "amd64": {
+          "created": "2026-11-24T06:15:24.71314403Z",
+          "digest": "sha256:66c04b389c4b0a2e0f0d51f3a37de0109650887a321b2a3b8cd9f573d7490a01",
+          "version": "1.26.11"
+        },
+        "arm64": {
+          "created": "2026-11-24T06:13:33.177876343Z",
+          "digest": "sha256:098d9994f4d6a2bda01e81082cdd51e705ca768b3d6b316a9ad8d21d1da32252",
+          "version": "1.26.11"
+        }
+      },
+      "reference": "docker.io/library/golang@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52",
+      "version": "1.26.11"
+    },
+    "node": {
+      "architectures": {
+        "amd64": {
+          "created": "2026-11-24T04:43:18.975333819Z",
+          "digest": "sha256:d20a7b8b4184bf74fe77499b5460a3d69e582bc733d50287e40c3fe791764851",
+          "version": "22.23.5"
+        },
+        "arm64": {
+          "created": "2026-11-24T04:47:28.586789307Z",
+          "digest": "sha256:dbfc182a6fa77abdfded8170166d26879e4ed30401683c2e46f1acd5ba55805d",
+          "version": "22.23.5"
+        }
+      },
+      "reference": "docker.io/library/node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb",
+      "version": "22.23.5"
+    }
+  },
+  "npm": {
+    "@ant-design/pro-components": "2.8.10",
+    "@dnd-kit/core": "6.3.1",
+    "@dnd-kit/modifiers": "6.0.1",
+    "@dnd-kit/sortable": "7.0.2",
+    "@dnd-kit/utilities": "3.2.2",
+    "@emotion/react": "11.14.0",
+    "@emotion/styled": "11.14.1",
+    "@fastify/cors": "11.4.3",
+    "@lexical/history": "0.50.0",
+    "@lexical/plain-text": "0.50.0",
+    "@lexical/react": "0.50.0",
+    "@mui/icons-material": "9.5.0",
+    "@mui/material": "9.5.0",
+    "@prisma/client": "6.19.3",
+    "@refinedev/antd": "6.0.3",
+    "@refinedev/core": "5.0.12",
+    "@refinedev/react-router": "2.0.4",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "antd": "5.29.3",
+    "bullmq": "5.81.6",
+    "chrono-node": "2.10.3",
+    "dotenv": "17.4.2",
+    "fastify": "5.12.8",
+    "ioredis": "5.11.1",
+    "lexical": "0.50.0",
+    "lucide-react": "1.84.0",
+    "patch-package": "8.0.1",
+    "pino": "9.14.0",
+    "prisma": "6.19.3",
+    "puppeteer": "24.38.0",
+    "qrcode-terminal": "0.12.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router-dom": "7.18.7",
+    "sharp": "0.35.6",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "3.2.7",
+    "whatsapp-web.js": "1.34.8",
+    "zod": "3.25.76"
+  },
+  "os": {
+    "archivePackages": {
+      "libpq5:amd64": "16.16-1.pgdg12+1",
+      "libpq5:arm64": "16.16-1.pgdg12+1",
+      "postgresql-client-16:amd64": "16.16-1.pgdg12+1",
+      "postgresql-client-16:arm64": "16.16-1.pgdg12+1",
+      "postgresql-client-common:all": "297.pgdg12+1"
+    },
+    "packages": {
+      "ca-certificates": "20250419~deb12u2",
+      "chromium": "156.0.8078.114-1~deb12u1",
+      "dbus-daemon": "1.14.10-1~deb12u1",
+      "dumb-init": "1.2.5-2",
+      "ffmpeg": "7:5.1.9-0+deb12u1",
+      "fonts-liberation": "1:1.07.4-11",
+      "fonts-noto-color-emoji": "2.042-0+deb12u1",
+      "gir1.2-gst-plugins-bad-1.0": "1.22.0-4+deb12u8",
+      "gir1.2-gst-plugins-base-1.0": "1.22.0-3+deb12u7",
+      "gstreamer1.0-nice": "0.1.21-1",
+      "gstreamer1.0-plugins-bad": "1.22.0-4+deb12u8",
+      "gstreamer1.0-plugins-good": "1.22.0-5+deb12u4",
+      "gstreamer1.0-pulseaudio": "1.22.0-5+deb12u4",
+      "gstreamer1.0-tools": "1.22.0-2+deb12u1",
+      "gstreamer1.0-x": "1.22.0-3+deb12u7",
+      "libjemalloc2": "5.3.0-1",
+      "pulseaudio": "16.1+dfsg1-2+b1",
+      "pulseaudio-utils": "16.1+dfsg1-2+b1",
+      "python3-gi": "3.42.2-3+b1",
+      "python3-xlib": "0.33-2",
+      "redis-tools": "5:7.0.15-1~deb12u10",
+      "xvfb": "2:21.1.7-3+deb12u13"
+    },
+    "snapshot": "20261129T000000Z"
+  },
+  "schemaVersion": 1,
+  "sourceHashes": {
+    "package-lock.json": "517eb8e4c8335cfd9727948e4ed3ef6c5877646462fba74a27bd7c58e1c4cd2c",
+    "package.json": "b4706f65f0dbca8bec69dc6c2c85296eda0e756fcb09c37b34c7adfcfbe89918",
+    "packages/plugin-sdk/package-lock.json": "dd9c50de7c3df7dba8afed850f97d59194c8eaab080e2ef9d8a5f90d69d5091e",
+    "packages/plugin-sdk/package.json": "25c3ef997578bbfe54930ec9c35ccf6948a0f59709d44297a50d34f89e02cc61",
+    "src/platform/transport/whatsmeow/go.mod": "9037d557724a58b1f6c19afe2e77c7cdbdb7eea038cae7b5af6211d980cb48e8",
+    "src/platform/transport/whatsmeow/go.sum": "61df8a0cad2f326b9877d0c4037a59c7c4b14c2fc9d779b0d1b881bc7851a2f0"
+  }
+}
