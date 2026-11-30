@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Alert, App, Button, Card, Descriptions, Empty, Form, Input, InputNumber, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Form, Input, InputNumber, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import {
   consoleViewActionUrl,
@@ -124,7 +124,8 @@ function fieldInput(field: ConsoleViewField): ReactElement {
     case 'number': return <InputNumber aria-label={field.label} className="full-width" />;
     case 'switch': return <Switch aria-label={field.label} />;
     case 'select': return <Select aria-label={field.label} options={field.options ?? []} />;
-    case 'multiselect': return <Select mode="multiple" aria-label={field.label} options={field.options ?? []} />;
+    // A short fixed list (weekdays, for example) reads best as checkboxes.
+    case 'multiselect': return <Checkbox.Group aria-label={field.label} options={field.options ?? []} />;
     case 'time': return <Input type="time" aria-label={field.label} />;
     default: return <Input aria-label={field.label} />;
   }
