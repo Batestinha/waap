@@ -161,7 +161,8 @@ export class PluginExternalActionRegistry {
         metadataJson: {
           access: record.declaration.access,
           scope: record.declaration.scope,
-          status,
+          // A timed-out handler may still finish, so the audit does not record it as a plain failure.
+          status: status === 'failed' && (error as { timedOut?: unknown } | undefined)?.timedOut === true ? 'timed_out' : status,
           ...(error ? { reason: error instanceof Error ? error.message : String(error) } : {})
         }
       });
@@ -187,10 +188,12 @@ export class PluginExternalActionRegistry {
         new Promise<T>((_, reject) => {
           timeout = setTimeout(() => {
             controller.abort();
-            reject(externalActionError(
+            // The handler is only signalled, not stopped: a change it was making may still complete.
+            reject(Object.assign(externalActionError(
               504,
-              `Plugin external action timed out after ${timeoutMs}ms: ${actionId}`
-            ));
+              `Plugin external action ${actionId} did not finish within ${timeoutMs}ms. It may still be running and `
+                + 'finish later: check its result before trying it again.'
+            ), { timedOut: true }));
           }, timeoutMs);
         })
       ]);

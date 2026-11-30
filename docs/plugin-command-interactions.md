@@ -122,6 +122,16 @@ The plugin's own publications, such as an event announcement or a poll, still go
 their groups. Commands the assistant runs keep their own interaction handling unless they
 declare a policy; then they continue the task's conversation.
 
+Once the conversation has moved, the model is told that its words reach the requester
+privately. It then neither writes "here in the group" nor asks for a quote and a mention.
+
+A question that only takes free text accepts any reply, numbers included.
+
+A person has one active private flow at a time, and a flow the assistant drives for them
+counts. So that a stalled task cannot hold that flow:
+- In their private chat, `/cancel` also stops a flow the assistant runs for them.
+- A task that runs out of turns says so plainly, stops, and closes the flows it started.
+
 A task requested in a private chat is unchanged.
 
 ## Proposed classifications for migration

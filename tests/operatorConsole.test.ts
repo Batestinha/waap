@@ -16,6 +16,8 @@ import { OperatorConsoleModuleRegistry } from '../src/platform/operatorConsole/m
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
 import {
   OperatorConsoleOperationsService,
+  PLUGIN_CONSOLE_ACTION_STILL_RUNNING,
+  PLUGIN_CONSOLE_ACTION_WAIT_MS,
   durableDismantleResultComplete
 } from '../src/platform/operatorConsole/operationsService';
 import { runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/runtimeBridgeClient';
@@ -5623,6 +5625,49 @@ describe('operator console', () => {
       expect(actionSignal?.aborted).toBe(true);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('stops waiting on a plugin console action before the gateway does and says it may still finish', async () => {
+    vi.useFakeTimers();
+    let actionSignal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: URL, init?: RequestInit) => {
+      if (String(url).includes('/internal/runtime/status')) {
+        return new Response(JSON.stringify(runtimeBridgeStatusFixture('docker-local', 'docker-local', 'docker-local')),
+          { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      actionSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        actionSignal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+    }));
+    const operations = new OperatorConsoleOperationsService({} as never, {
+      WHATSAPP_SESSION_ID: 'docker-local', RUNTIME_BINDING_ID: 'docker-local', WHATSAPP_ACCOUNT_ID: 'docker-local',
+      MEDIA_STORAGE_DIR: '/tmp/operator-console-test-media'
+    } as never, process.cwd(), {
+      operatorConsoleOwnerUserId: TEST_CONSOLE_OWNER_USER_ID,
+      identityAddresses: operatorConsoleIdentityAddresses(),
+      runtimeBridgeTarget: () => ({ whatsAppSessionId: 'docker-local', runtimeBindingId: 'docker-local',
+        whatsAppAccountId: 'docker-local', appBaseUrl: 'http://localhost:3000', token: 'bridge-token' })
+    });
+    const internal = operations as unknown as {
+      executeRuntimeBridgeAction(actionId: string, body: unknown, envFile: string, options: Record<string, unknown>): Promise<unknown>;
+    };
+
+    try {
+      const started = internal.executeRuntimeBridgeAction('official.onboarding.editMembers', { operation: 'startCatchUp' },
+        '.env.docker-local', { timeoutMs: PLUGIN_CONSOLE_ACTION_WAIT_MS, stillRunningOnTimeout: true });
+      const rejection = expect(started).rejects.toMatchObject({ statusCode: 504, message: PLUGIN_CONSOLE_ACTION_STILL_RUNNING });
+      await vi.advanceTimersByTimeAsync(PLUGIN_CONSOLE_ACTION_WAIT_MS - 1);
+      expect(actionSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await rejection;
+      expect(actionSignal?.aborted).toBe(true);
+      // Shorter than the public gateway's 100 seconds, so the console's answer reaches the browser.
+      expect(PLUGIN_CONSOLE_ACTION_WAIT_MS).toBeLessThan(100_000);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
     }
   });
 

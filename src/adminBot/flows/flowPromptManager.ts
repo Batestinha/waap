@@ -1858,7 +1858,9 @@ function parseFlowPromptReply(
     const skip = visibleOptions.find(option => option.control === 'skip');
     if (skip) return { ok: true, selectedOptions: [skip] };
   }
-  if (freeTextOption && label && parsed.error.code === 'unrecognized') {
+  // A prompt that only takes free text treats every non-empty reply as that text, numbers included:
+  // its question may list numbered choices of its own (an assistant question does).
+  if (freeTextOption && label && (parsed.error.code === 'unrecognized' || !visibleOptions.length)) {
     return { ok: true, selectedOptions: [{ ...freeTextOption, label }] };
   }
   return parsed;

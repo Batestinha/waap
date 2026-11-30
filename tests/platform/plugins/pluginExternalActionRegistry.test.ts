@@ -118,6 +118,21 @@ describe('PluginExternalActionRegistry', () => {
     expect(observedSignal?.aborted).toBe(true);
   });
 
+  it('reports a timed-out change as possibly still running, not as a plain failure', async () => {
+    const audit = auditMock();
+    const registry = registryFor(new Set(['vendor.callback']), managerMock(true), audit);
+    registry.register({ manifest: manifest({
+      externalActions: [{ actionId: 'vendor.callback.update', access: 'mutation', scope: 'scope', timeoutMs: 5 }]
+    }) }, [{ ...registration(), actionId: 'vendor.callback.update', resolveScopeId: () => 'scope-1',
+      // Ignores its signal, as a long preparation does: the change completes after the caller gave up.
+      handler: async () => { await new Promise((resolve) => setTimeout(resolve, 30)); return { text: 'done late' }; } }]);
+
+    await expect(registry.execute('vendor.callback.update', { value: 'slow' })).rejects.toMatchObject({
+      statusCode: 504, message: expect.stringContaining('may still be running and finish later') });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.externalAction.failed',
+      metadataJson: expect.objectContaining({ status: 'timed_out' }) }));
+  });
+
   it('requires registrations to match declarations and scope semantics', () => {
     const loaded = new Set(['vendor.callback']);
     expect(() => registryFor(loaded, managerMock(false)).register(

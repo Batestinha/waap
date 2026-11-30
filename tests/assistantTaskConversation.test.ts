@@ -5,7 +5,7 @@ import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { StaticAssistantToolRegistry, type AssistantToolContext } from '../src/platform/nlAssistant/tools';
 import type { AssistantModelTurn } from '../src/platform/nlAssistant/assistant';
 import {
-  ASSISTANT_TASK_INPUT_PURPOSE, acceptPrivateTaskAnswer, assistantInteractionPolicy, assistantTaskQuotedMessageId, assistantTaskResultChat,
+  ASSISTANT_TASK_INPUT_PURPOSE, acceptPrivateTaskAnswer, approvedFieldFits, assistantInteractionPolicy, assistantTaskQuotedMessageId, assistantTaskResultChat,
   runConfirmedAssistant, taskContinuation
 } from '../src/plugins/official/nl-assistant/taskWorkflow';
 import { CommandConversationService, commandConversationExecution } from '../src/adminBot/router/commandConversation';
@@ -43,17 +43,18 @@ function fixture(chatId = 'group@g.us') {
     descriptor: { name: 'test.create', description: 'Create a request', inputSchema: {}, outputSchema: {}, mutation: 'durable', dangerous: false, approval: 'never' },
     inputSchema: z.object({ target: z.string() }), outputSchema: z.unknown(), run: () => ({ content: {} })
   }]);
+  const modelInputs: unknown[] = [];
   const run = (turns: AssistantModelTurn[], existing?: Awaited<ReturnType<typeof store.get>>, workerPass = false) => runConfirmedAssistant({
     question: context.message.body, context: context.context, config: context.assistantConfig, workerPass,
     toolContext: context, registry, run: existing, tools: registry.list().map((tool) => tool.descriptor),
-    model: { decide: vi.fn(async () => turns.shift() ?? { kind: 'final', text: 'Done.' }) },
+    model: { decide: vi.fn(async (input: unknown) => { modelInputs.push(input); return turns.shift() ?? { kind: 'final', text: 'Done.' }; }) },
     executeTool: vi.fn(), executeApproved: vi.fn()
   });
   const answer = async (id: string, body: string) => {
     context.message = { ...context.message, id, body };
     return (await store.list())[0]!;
   };
-  return { store, engine, context, run, answer, promptChoice, enqueueWorkflowRun, acknowledgePromptLock };
+  return { store, engine, context, run, answer, promptChoice, enqueueWorkflowRun, acknowledgePromptLock, modelInputs };
 }
 
 function lock(flowPromptId: string, subjectId: string, label: string, voterIdentityId = 'requester'): FlowPromptLock {
@@ -76,6 +77,9 @@ describe('assistant group task conversations', () => {
     expect(conversation).toMatchObject({ originChatId: 'group@g.us', originContext: 'group', originMessageId: 'request',
       policy: { kind: 'brief', conversationAudience: 'requester', resultAudience: 'invoking_chat' } });
     expect(conversation.requesterChatId).not.toBe('group@g.us');
+    // The engine's delivery of that private question announces the move in the group.
+    await f.engine.commandConversations.beforePrivateDelivery(conversation, conversation.requesterChatId,
+      { sendText: vi.fn(async () => ({ messageId: 'notice' })) } as never, ((key: string) => key) as never);
     expect(f.promptChoice.mock.calls[0]![0]).toMatchObject({ commandConversationId: conversation.id,
       purpose: ASSISTANT_TASK_INPUT_PURPOSE, subjectId: task.id, question: 'What time?',
       recipientWids: [conversation.requesterChatId], eligibleVoterIdentityIds: ['requester'], freeTextOption: { id: 'answer' } });
@@ -104,6 +108,10 @@ describe('assistant group task conversations', () => {
     expect(f.promptChoice).toHaveBeenCalledTimes(2);
     expect(f.promptChoice.mock.calls[1]![0]).toMatchObject({ purpose: ASSISTANT_TASK_INPUT_PURPOSE, question: 'How many people?' });
     expect((await f.store.get(task.id))!.state.principal.chatId).toBe('group@g.us');
+    // Only the pass after the move is told that its words now reach the requester privately.
+    const told = f.modelInputs.map((input) => JSON.stringify(input).includes('"taskConversation":{"continuesIn":"requester_private_chat"}'));
+    expect(told[0]).toBe(false);
+    expect(told.at(-1)).toBe(true);
   });
 
   it('acknowledges an answer to a question that is no longer open without resuming the task', async () => {
@@ -190,6 +198,31 @@ describe('assistant group task conversations', () => {
     expect(await assistantTaskResultChat(f.engine as never, task.id)).toBe(conversation.requesterChatId);
     // Without conversation support the result keeps its chat.
     expect(await assistantTaskResultChat({ workflowRuns: f.store } as never, task.id)).toBeUndefined();
+  });
+
+  it('ends a task that runs out of turns plainly instead of leaving it paused', async () => {
+    const f = fixture();
+    await f.run([{ kind: 'clarify', question: 'Which Saturday?' }]);
+    const task = await f.answer('answer-1', 'The 6th');
+    f.context.assistantConfig = parseAssistantConfig({ enabled: true, requireConfirmation: false, maxWorkflowTurns: 1 });
+    const cancelAssistantWorkflow = vi.fn(async () => undefined);
+    Object.assign(f.engine, { cancelAssistantWorkflow });
+    expect(await f.run([{ kind: 'final', text: 'Not reached.' }], task)).toMatchObject({
+      kind: 'stopped', text: expect.stringContaining('I used every step this task may take') });
+    expect((await f.store.get(task.id))!.status).toBe('cancelled');
+    // Nothing was approved, so the task holds no flows to release.
+    expect(cancelAssistantWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('matches an approved field to a flow step by its trailing words only when that is unambiguous', () => {
+    expect(approvedFieldFits('decide-question', 'decide-question', ['decide-question'])).toBe(true);
+    expect(approvedFieldFits('decide-question', 'question', ['purpose', 'question', 'options'])).toBe(true);
+    expect(approvedFieldFits('ballot-delivery', 'ballotDelivery', ['question', 'ballotDelivery'])).toBe(true);
+    expect(approvedFieldFits('decide-question', 'options', ['question', 'options'])).toBe(false);
+    expect(approvedFieldFits('decide-question', 'tion', ['tion'])).toBe(false);
+    expect(approvedFieldFits('question', 'decide-question', ['decide-question'])).toBe(false);
+    // Two approved fields could name the step: only the exact one counts.
+    expect(approvedFieldFits('decide-question', 'question', ['question', 'decide-question'])).toBe(false);
   });
 
   it('combines the task policy with the commands it prepares', () => {

@@ -42,6 +42,29 @@ describe('dispatchCommandResponse', () => {
     expect(transport.sentMessages.every(item => !(item.payload as { privateDeliveryFallback?: unknown }).privateDeliveryFallback)).toBe(true);
   });
 
+  it('writes the private-handoff notice in the requester\'s language', async () => {
+    const transport = new MockTransportAdapter();
+    const conversations = new CommandConversationService(commandConversationDatabase());
+    const noticeTranslator = vi.fn(async () => ((key: string) => `pt-PT:${key}`) as TranslateFn);
+    await dispatchCommandResponse({
+      message: normalizedMessage({ chatId: 'group@g.us', context: 'group' }),
+      metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_same_chat', mutation: 'none', pluginId: 'test.plugin' }),
+      response: { kind: 'text', text: 'Could not start' },
+      transport, conversations, noticeTranslator,
+      commandConversation: {
+        id: 'conversation-2', runtimeBindingId: 'runtime', actorIdentityId: 'identity-user',
+        originChatId: 'group@g.us', originContext: 'group', originMessageId: 'message-2',
+        requesterChatId: 'user@c.us', requesterMentionWid: 'user@c.us',
+        policy: { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' }
+      }
+    });
+    expect(noticeTranslator).toHaveBeenCalledWith('identity-user');
+    expect(transport.sentMessages.map(item => [item.chatId, (item.payload as { text?: string }).text])).toEqual([
+      ['group@g.us', 'pt-PT:core.conversation.continuePrivate'],
+      ['user@c.us', 'Could not start']
+    ]);
+  });
+
   it('leaves an undeclared group command on its profile, with its private fallback', async () => {
     const transport = new MockTransportAdapter();
     await dispatchCommandResponse({

@@ -1022,6 +1022,35 @@ describe('FlowPromptManager', () => {
     });
   });
 
+  it('takes a numbered reply as text when the prompt only accepts free text', async () => {
+    const fixture = createFlowPromptFixture();
+    const transport = new MockTransportAdapter();
+
+    await fixture.manager.prompt({
+      purpose: 'test.question',
+      subjectId: 'subject-1',
+      question: 'Which do you prefer?\n1. Vote in the group\n2. Vote privately',
+      options: [],
+      freeTextOption: { id: 'answer' },
+      recipientWids: ['owner@c.us'],
+      eligibleVoterIdentityIds: ['identity:owner@c.us'],
+      selectionRule: PollSelectionRule.SINGLE
+    }, transport);
+
+    const result = await fixture.manager.observePlainReply({
+      chatId: 'owner@c.us',
+      voterWid: 'owner@c.us',
+      body: '1',
+      transport
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      locked: true,
+      lock: { selectedOptions: [{ id: 'answer', label: '1', isFreeText: true }] }
+    });
+  });
+
   it('passes quoted slash commands through without changing free-text prompts', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter();
