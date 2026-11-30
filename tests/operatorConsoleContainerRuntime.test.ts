@@ -1267,6 +1267,40 @@ describe('operator console container runtime catalog', () => {
     expect(commands).toHaveLength(0);
   });
 
+  it('puts the previous always-on intent back when a broker start or restart fails', async () => {
+    const db = fakeDb();
+    db.state.runtimeBindings.push({
+      id: 'binding-a', whatsAppSessionId: 'session-a', whatsAppAccountId: 'account-a',
+      envFile: '.env.bot-a', appPort: 3210, appBaseUrl: 'http://wabp-binding-a-bot:3210',
+      autoRecoverEnabled: false, desiredRunning: false
+    });
+    const seen: Array<{ action: string; desired: boolean | undefined }> = [];
+    const broker: LifecycleBroker = {
+      request: async (action, runtimeBindingId) => {
+        seen.push({ action, desired: db.state.runtimeBindings[0]?.desiredRunning });
+        if (action === 'status') {
+          return { schemaVersion: 'topomare.wabp.lifecycle-result.v1', action, runtimeBindingId, requestId: 'test-request',
+            status: 'succeeded', exitCode: 0, output: JSON.stringify({ schemaVersion: 1, runtimeBindingId, health: false, ready: false }) };
+        }
+        throw new Error('runtime start could not be prepared');
+      }
+    };
+    const { accountRuntimes } = fixtureInstances({
+      envFile: '.env.bot-a', db, lifecycleBroker: broker,
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nWABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot\nAPP_BASE_URL=http://wabp-binding-a-bot:3210\n',
+      healthResponding: async () => false
+    });
+    await expect(accountRuntimes.startBot('.env.bot-a')).rejects.toThrow('could not be prepared');
+    expect(db.state.runtimeBindings[0]).toMatchObject({ desiredRunning: false });
+    await expect(accountRuntimes.restartBot('.env.bot-a')).rejects.toThrow('could not be prepared');
+    expect(db.state.runtimeBindings[0]).toMatchObject({ desiredRunning: false });
+    // The intent was recorded while the broker worked, as recovery needs.
+    expect(seen.filter(({ action }) => action !== 'status').every(({ desired }) => desired === true)).toBe(true);
+    db.state.runtimeBindings[0]!.desiredRunning = true;
+    await expect(accountRuntimes.restartBot('.env.bot-a')).rejects.toThrow('could not be prepared');
+    expect(db.state.runtimeBindings[0]).toMatchObject({ desiredRunning: true });
+  });
+
   it('records always-on intent before broker start and stop actions', async () => {
     const db = fakeDb();
     db.state.runtimeBindings.push({
