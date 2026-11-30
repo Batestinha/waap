@@ -175,6 +175,7 @@ export interface PluginEventDispatcherDeps {
   setGroupSubject?: NonNullable<PluginRuntimeContext['setGroupSubject']> | undefined;
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
   contactCapabilitiesFor?: ((plugin: BotPlugin) => NonNullable<PluginRuntimeContext['contacts']>) | undefined;
+  privateDeliveryStatusFor?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/private-delivery').PluginPrivateDeliveryStatus) | undefined;
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
   mediaStoreFactory?: ((pluginId: string) => PluginMediaStore) | undefined;
   databaseRegistryFactory?: ((plugin: BotPlugin) => PluginDatabaseRegistry | undefined) | undefined;
@@ -1179,6 +1180,7 @@ export class PluginEventDispatcher {
       ...(this.deps.hostPollsFor ? this.deps.hostPollsFor(plugin) : {}),
       queue: this.deps.queue,
       enqueuePluginJob: (input: PluginJobInput) => enqueuePluginJob(this.deps.queue, { ...input, pluginId }),
+      ...(this.deps.privateDeliveryStatusFor ? { privateDeliveryStatus: this.deps.privateDeliveryStatusFor(pluginId) } : {}),
       ...(this.deps.identityAccessFactory ? { identityAccess: this.deps.identityAccessFactory(pluginId) } : {}),
       i18n: this.deps.i18n,
       ...(messageAttachmentStore ? {

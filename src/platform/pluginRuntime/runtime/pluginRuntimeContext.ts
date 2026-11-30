@@ -131,6 +131,8 @@ export interface PluginRuntimeContext {
   services?: PluginServiceCaller | undefined;
   queue: BotJobQueue;
   enqueuePluginJob?(input: import('../../../../packages/plugin-sdk/src/jobs').PluginJobInput): Promise<void>;
+  /** Core API 0.3.42: where the plugin's own queued private messages stand. */
+  privateDeliveryStatus?: import('../../../../packages/plugin-sdk/src/private-delivery').PluginPrivateDeliveryStatus | undefined;
   i18n: I18nService;
   messageSlotsWithAttachments?: IntegrationRuntimeContext<unknown>['messageSlotsWithAttachments'];
   flowEngine?: FlowEngine | undefined;

@@ -53,6 +53,7 @@ import {
 } from '../../platform/config/runtimeConfig';
 import { ensureRuntimeBinding } from '../../platform/tenancy/accountTenant';
 import { recordBindingConfigDrift } from '../../platform/config/bindingConfigDriftRecord';
+import { createPrivateDeliveryStatus } from '../../platform/outbox/privateDeliveryStatus';
 import { logger } from '../../platform/logging/logger';
 import { createServer, defaultRuntimeStatus, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
 import {
@@ -1390,6 +1391,8 @@ async function main(): Promise<void> {
     getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid)
   });
   pluginEventDispatcher = new PluginEventDispatcher({
+    privateDeliveryStatusFor: (pluginId) => createPrivateDeliveryStatus({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID, pluginId,
+      enabledFor: (scopeId) => pluginManager.isEnabled(pluginId, scopeId) }),
     commandDiscovery,
     messageAttachmentStore: new MessageAttachmentStore(prisma, config.WHATSAPP_ACCOUNT_ID),
     hostPollsFor,

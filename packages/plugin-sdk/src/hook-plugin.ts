@@ -27,6 +27,8 @@ export interface PluginHookContext extends ServicePluginContext {
   memberScopeFor?: import('./hook-plugin').PluginMemberScopeFor | undefined;
   listEnabledScopes?: (() => Promise<Array<{ scopeId: string }>>) | undefined;
   enqueuePluginJob?: ((input: PluginJobInput) => Promise<unknown>) | undefined;
+  /** Core API 0.3.42: where the plugin's own queued private messages stand (WABP paces them). */
+  privateDeliveryStatus?: import('./private-delivery').PluginPrivateDeliveryStatus | undefined;
   coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
   /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
   memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;

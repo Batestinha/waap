@@ -18,6 +18,7 @@ the one path every transport method takes.
 | --- | --- | --- |
 | Contact | The person has written to the bot privately at least once (archived private message). | Spacing only. |
 | Requester | The person invoked a command or the assistant in the last 6 hours, but never wrote privately. | Spacing and the hourly limit. |
+| Newcomer | The person joined or was added to a group the bot manages or enrolled, within the newcomer window (default 24 hours). | Spacing, the hourly limit and the daily newcomer budget (Standard: 15). |
 | First contact | Everyone else. | Every limit, and a pause after rate limits. |
 
 Group chats, broadcast lists and newsletters aren't private messages and aren't limited here (group
@@ -46,6 +47,7 @@ Nothing is sent. The router throws `PrivateMessageHeldError` (`code: 'private_me
 - `throttle-pause`
 - `hourly-limit`
 - `first-contact-daily-limit`
+- `newcomer-daily-limit`
 - `first-contact-spacing`
 - `per-contact-daily-limit`
 - `spacing`
@@ -60,6 +62,25 @@ Nothing is sent. The router throws `PrivateMessageHeldError` (`code: 'private_me
 
 If the shared state in Redis can't be read, contacts still get replies and everyone else is held for
 5 minutes.
+
+## Paced delivery for plugins
+
+Plugins never pace private messages themselves: they queue them, and WABP sends each one as soon as
+the account's limits allow. A burst of 60 welcomes simply takes as long as the budget needs.
+
+- Queue with `message.sendText` and an `idempotencyKey` (one per recipient and purpose), so a re-run
+  never sends twice.
+- **`deliverBy`** (Core API 0.3.42, ISO time): when a message is still held and the hold would end
+  after this time, it isn't worth sending late. WABP then posts it in `privateDeliveryFallback`'s
+  group with the person mentioned, or drops it if there is no fallback. Either way the row fails
+  with a clear reason and is audited as `outbox.private_message_expired`.
+- **`privateDeliveryStatus(scopeId, keys)`** (hook context, Core API 0.3.42) reads where the
+  plugin's own messages stand: `queued`, `held` (with `nextAttemptAt`), `retrying`, `sent`, `failed`,
+  `fell-back`, `expired` or `unknown`. A panel can show progress without the plugin keeping its own
+  copy. It reads only rows that plugin queued in that scope.
+
+Spreading a burst over several accounts (worker bots) builds on this queue; plugins won't need to
+change.
 
 ## Designing features with this in mind
 

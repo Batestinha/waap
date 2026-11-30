@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.52",
+  "version": "0.3.53",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -351,6 +351,10 @@
     "./contacts": {
       "types": "./dist/contacts.d.ts",
       "default": "./dist/contacts.js"
+    },
+    "./private-delivery": {
+      "types": "./dist/private-delivery.d.ts",
+      "default": "./dist/private-delivery.js"
     }
   },
   "typesVersions": {

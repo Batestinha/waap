@@ -1,3 +1,4 @@
+import { formatPrivateDeliveryFallbackText, normalizePrivateDeliveryFallback } from '../transport/privateDeliveryFallback';
 import { isDeepStrictEqual } from 'node:util';
 import { isPrivateMessageHeldError, type PrivateMessageHeldError } from '../transport/privateMessageSafety';
 import type { OperatorContent } from '../operatorConsole/whatsappOperations';
@@ -44,6 +45,8 @@ export type OutboxPayload =
       quotePolicy?: QuotePolicy | undefined;
       quotedMessageId?: string | undefined;
       privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
+      /** Past this time a message the private-message guard still holds expires (falls back or is dropped). */
+      deliverBy?: string | undefined;
       /** Which part of the account queued this message, restored when it is sent. */
       origin?: BotSendOrigin | undefined;
     }
@@ -346,11 +349,13 @@ export class OutboxService {
    * claim took, wait until the hold ends, and keep the chat's later messages behind it so their order holds.
    */
   private async holdForPrivateMessageSafety(
-    row: { id: string; chatId: string; attempts: number; createdAt: Date; deliveryClass: OutboxDeliveryClass; lastError: string | null },
+    row: { id: string; dedupeKey: string; chatId: string; attempts: number; createdAt: Date; deliveryClass: OutboxDeliveryClass; lastError: string | null; payloadJson: OutboxMessage['payloadJson'] },
     held: PrivateMessageHeldError,
     selectedAt: Date
   ): Promise<OutboxDeliveryTurnResult> {
     const retryAt = new Date(Math.max(held.retryAt.getTime(), selectedAt.getTime() + 1_000));
+    const expired = await this.expireHeldPastDeadline(row, held, retryAt);
+    if (expired) return expired;
     await this.db.outboxMessage.update({
       where: { id: row.id },
       data: { status: OutboxStatus.RETRYING, attempts: row.attempts, nextAttemptAt: retryAt, lastError: held.message }
@@ -382,6 +387,50 @@ export class OutboxService {
       nextAttemptAt: retryAt,
       error: held.message
     };
+  }
+
+  /**
+   * A held private message whose `deliverBy` passes before the hold ends is no longer worth sending:
+   * it goes to its fallback group as a mention of the person (if the sender gave one), or is dropped.
+   * Either way it is audited and leaves the private queue, so a burst never arrives days late.
+   */
+  private async expireHeldPastDeadline(
+    row: { id: string; dedupeKey: string; chatId: string; attempts: number; createdAt: Date; deliveryClass: OutboxDeliveryClass; payloadJson: OutboxMessage['payloadJson'] },
+    held: PrivateMessageHeldError,
+    retryAt: Date
+  ): Promise<OutboxDeliveryTurnResult | undefined> {
+    const payload = readOutboxPayload(row);
+    if (payload.kind !== 'text' || !payload.deliverBy) return undefined;
+    const deadline = new Date(payload.deliverBy);
+    if (Number.isNaN(deadline.getTime()) || retryAt <= deadline) return undefined;
+    const fallback = normalizePrivateDeliveryFallback(payload.privateDeliveryFallback);
+    if (fallback) {
+      await this.enqueue({
+        dedupeKey: `${row.dedupeKey}:deliver-by-fallback`,
+        chatId: fallback.chatId,
+        deliveryClass: row.deliveryClass,
+        payload: {
+          kind: 'text',
+          text: formatPrivateDeliveryFallbackText(payload.text, fallback.mentionedWids),
+          mentionedWids: fallback.mentionedWids,
+          ...(fallback.quotePolicy ? { quotePolicy: fallback.quotePolicy } : {}),
+          ...(fallback.quotedMessageId ? { quotedMessageId: fallback.quotedMessageId } : {}),
+          ...(payload.origin ? { origin: payload.origin } : {})
+        }
+      });
+    }
+    const error = fallback
+      ? 'Private message passed its deliver-by time while held; posted in the group as a mention instead.'
+      : 'Private message passed its deliver-by time while held; dropped.';
+    await this.db.outboxMessage.update({ where: { id: row.id }, data: { status: OutboxStatus.FAILED, nextAttemptAt: null, lastError: error } });
+    await this.audit.record({
+      action: 'outbox.private_message_expired',
+      targetJson: { outboxId: row.id, chatId: row.chatId },
+      metadataJson: { deliverBy: deadline.toISOString(), heldUntil: retryAt.toISOString(), reason: held.reason, audience: held.audience,
+        ...(fallback ? { fellBackTo: fallback.chatId } : {}) }
+    }).catch(() => undefined);
+    return { kind: 'failed', outboxId: row.id, deliveryClass: row.deliveryClass, attempts: row.attempts,
+      dwellMs: Math.max(0, this.now().getTime() - row.createdAt.getTime()), error };
   }
 
   async retryOutboxMessage(input: { id: string; actorIdentityId?: string | undefined }): Promise<OutboxRetryResult> {

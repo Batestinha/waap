@@ -580,7 +580,8 @@ export class PluginActionExecutor {
             ...(action.inlineMentions ? { inlineMentions: true } : {}),
             ...(action.mentionAll ? { mentionAll: true } : {}),
             ...(action.groupMentions?.length ? { groupMentions: action.groupMentions } : {}),
-              ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
+              ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {}),
+              ...(action.deliverBy ? { deliverBy: validDeliverBy(action.deliverBy) } : {})
             }
           });
         } else {
@@ -1428,4 +1429,11 @@ function requiredFallbackQuotePolicy(
     ? fallback.quotePolicy.messageId
     : fallback.quotedMessageId ?? sourceMessageId ?? source.id;
   return requiredQuotePolicy(messageId, source.chatId, 'same-group-plugin-fallback') as Extract<QuotePolicy, { mode: 'required' }>;
+}
+
+/** `deliverBy` must be a real time; a typo would otherwise hold a message forever or drop it at once. */
+function validDeliverBy(value: string): string {
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) throw new Error('message.sendText deliverBy must be an ISO date-time.');
+  return at.toISOString();
 }

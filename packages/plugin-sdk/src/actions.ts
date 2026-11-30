@@ -30,6 +30,13 @@ export type PluginAction =
       quotedMessageId?: string | undefined;
       requiredRemoteChatId?: string | undefined;
       privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
+      /**
+       * Core API 0.3.42. ISO time after which a private message that WABP's rate limits are still
+       * holding is no longer worth sending (a welcome, a reminder). WABP then posts it in
+       * `privateDeliveryFallback`'s group with the person mentioned, or drops it, and audits either.
+       * Paced, queued delivery is WABP's: plugins never pace private messages themselves.
+       */
+      deliverBy?: string | undefined;
       abortBatchOnFailure?: boolean | undefined;
     }
   | {

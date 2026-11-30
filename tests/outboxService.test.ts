@@ -564,6 +564,52 @@ describe('OutboxService private message safety holds', () => {
     });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'outbox.private_message_held' }));
   });
+
+  const held = () => new PrivateMessageHeldError({ retryAt: new Date('2026-09-02T10:00:00.000Z'), reason: 'newcomer-daily-limit', audience: 'newcomer' });
+
+  it('posts a held private message in its fallback group once the hold would pass its deliver-by time', async () => {
+    const row = outboxRow({ chatId: 'person@lid', dedupeKey: 'plugin:p:s:welcome-1', payloadJson: {
+      kind: 'text', text: 'Bem-vindo!', deliverBy: '2026-09-01T18:00:00.000Z',
+      privateDeliveryFallback: { chatId: 'group@g.us', mentionedWids: ['351900000000@s.whatsapp.net'] }
+    } });
+    const db = { outboxMessage: { ...sendDb(row).outboxMessage, upsert: vi.fn(async () => ({ id: 'fallback-1', deliveryClass: row.deliveryClass, status: OutboxStatus.PENDING })) } };
+    const audit = { record: vi.fn(async () => undefined) };
+    const transport = transportMock();
+    vi.mocked(transport.sendText).mockRejectedValueOnce(held());
+
+    await expect(outboxService(db, { audit }).sendNext(transport)).resolves.toMatchObject({ kind: 'failed', outboxId: row.id });
+    expect(db.outboxMessage.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { dedupeKey: 'plugin:p:s:welcome-1:deliver-by-fallback' }
+    }));
+    const created = vi.mocked(db.outboxMessage.upsert).mock.calls[0]![0] as unknown as { create: { chatId: string; payloadJson: { text: string; mentionedWids: string[] } } };
+    expect(created.create.chatId).toBe('group@g.us');
+    expect(created.create.payloadJson).toMatchObject({ text: '@351900000000 Bem-vindo!', mentionedWids: ['351900000000@s.whatsapp.net'] });
+    expect(db.outboxMessage.update).toHaveBeenCalledWith({ where: { id: row.id }, data: expect.objectContaining({
+      status: OutboxStatus.FAILED, lastError: expect.stringContaining('posted in the group') }) });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'outbox.private_message_expired',
+      metadataJson: expect.objectContaining({ fellBackTo: 'group@g.us', reason: 'newcomer-daily-limit' }) }));
+  });
+
+  it('drops a held private message past its deliver-by time when it has no fallback', async () => {
+    const row = outboxRow({ chatId: 'person@lid', payloadJson: { kind: 'text', text: 'Lembrete', deliverBy: '2026-09-01T18:00:00.000Z' } });
+    const db = { outboxMessage: { ...sendDb(row).outboxMessage, upsert: vi.fn() } };
+    const transport = transportMock();
+    vi.mocked(transport.sendText).mockRejectedValueOnce(held());
+
+    await expect(outboxService(db).sendNext(transport)).resolves.toMatchObject({ kind: 'failed' });
+    expect(db.outboxMessage.upsert).not.toHaveBeenCalled();
+    expect(db.outboxMessage.update).toHaveBeenCalledWith({ where: { id: row.id }, data: expect.objectContaining({
+      status: OutboxStatus.FAILED, lastError: expect.stringContaining('dropped') }) });
+  });
+
+  it('keeps holding a message whose deliver-by time is after the hold ends', async () => {
+    const row = outboxRow({ chatId: 'person@lid', payloadJson: { kind: 'text', text: 'Olá', deliverBy: '2026-09-03T00:00:00.000Z' } });
+    const db = sendDb(row);
+    const transport = transportMock();
+    vi.mocked(transport.sendText).mockRejectedValueOnce(held());
+
+    await expect(outboxService(db).sendNext(transport)).resolves.toMatchObject({ kind: 'retry-scheduled' });
+  });
 });
 
 function outboxService(
