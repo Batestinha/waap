@@ -170,7 +170,7 @@ export async function planScopeAccountTransfer(db: Db, input: { scopeId: string;
   const outboxInFlight = await db.outboxMessage.count({ where: { runtimeBindingId: from.bindingId, chatId: { in: chatIds }, status: { in: ['PENDING', 'RETRYING'] } } });
   if (outboxInFlight) blockers.push(`${outboxInFlight} outgoing message(s) to the scope's chats are still pending on the source; let them finish or cancel them first.`);
   notes.push('After apply, start the target runtime before opening the scope in the console: the console routes scope pages and plugin operations through the owning account.');
-  notes.push("WhatsApp sees the target bot as a new sender: the private-message guard treats every member as a first contact, so guided commands that continue in a private chat are held for most members for a while. Start them in the group, or accept the delay. Contacts are not copied: that would bypass the guard.");
+  notes.push("WhatsApp sees the target bot as a new sender. Its private-message guard starts empty: someone who runs a command becomes a requester for a few hours and only waits behind the hourly new-chat budget, but unsolicited private messages (newcomer welcomes, private reminders, nudges) to people who never wrote to the target bot are capped as first contacts per day. Contacts are not copied: that would bypass the guard.");
   notes.push("Plugin jobs and plugin databases move in their own steps (jobs: stop the source first; databases: each plugin's onScopeTransfer).");
 
   const sourceScoped = { runtimeBindingId: from.bindingId, scopeId: scope.id };
