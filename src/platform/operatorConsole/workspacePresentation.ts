@@ -20,6 +20,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'platform-language': { workspace: 'settings', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'settings', label: 'Bot replies', order: 32 },
   scopes: { workspace: 'settings', label: 'Shared settings', order: 35 },
+  'scope-transfer': { workspace: 'settings', label: 'Move a community', order: 36 },
   'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40 },
   'operator-overview': { workspace: 'operations', label: 'Diagnostics', order: 41 }
 };
