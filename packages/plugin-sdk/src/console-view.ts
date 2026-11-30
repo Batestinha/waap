@@ -26,8 +26,9 @@ export interface ConsoleViewAction {
 export interface ConsoleViewField {
   key: string;
   label: string;
-  kind: 'text' | 'textarea' | 'number' | 'switch' | 'select';
-  value?: string | number | boolean | null | undefined;
+  /** `time` is HH:MM local time; `multiselect` holds a list of option values. */
+  kind: 'text' | 'textarea' | 'number' | 'switch' | 'select' | 'multiselect' | 'time';
+  value?: string | number | boolean | string[] | null | undefined;
   options?: Array<{ value: string; label: string }> | undefined;
   help?: string | undefined;
   required?: boolean | undefined;
@@ -59,7 +60,8 @@ export type ConsoleViewParseResult = { ok: true; view: ConsoleView } | { ok: fal
 const TONES = new Set(['default', 'muted', 'success', 'warning', 'error', 'info']);
 const ALERT_TONES = new Set(['info', 'success', 'warning', 'error']);
 const ACTION_TONES = new Set(['default', 'primary', 'danger']);
-const FIELD_KINDS = new Set(['text', 'textarea', 'number', 'switch', 'select']);
+const FIELD_KINDS = new Set(['text', 'textarea', 'number', 'switch', 'select', 'multiselect', 'time']);
+const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 const KEY = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 
 class ViewError extends Error {}
@@ -153,9 +155,12 @@ function block(raw: unknown, where: string, endpoints: ReadonlySet<string>): Con
           const opt = record(o, `${where}.fields[${index}].options[${i}]`);
           return { value: text(opt.value, `${where}.fields[${index}].options[${i}].value`)!, label: text(opt.label, `${where}.fields[${index}].options[${i}].label`)! };
         });
-        if (kind === 'select' && !options?.length) throw new ViewError(`${where}.fields[${index}] needs options`);
+        if ((kind === 'select' || kind === 'multiselect') && !options?.length) throw new ViewError(`${where}.fields[${index}] needs options`);
         const v = f.value;
-        if (v !== undefined && v !== null && typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new ViewError(`${where}.fields[${index}].value is not a field value`);
+        if (kind === 'multiselect') {
+          if (v !== undefined && (!Array.isArray(v) || v.some((item) => typeof item !== 'string'))) throw new ViewError(`${where}.fields[${index}].value must be a list of option values`);
+        } else if (v !== undefined && v !== null && typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new ViewError(`${where}.fields[${index}].value is not a field value`);
+        if (kind === 'time' && typeof v === 'string' && !TIME.test(v)) throw new ViewError(`${where}.fields[${index}].value must be HH:MM`);
         return { key: key(f.key, `${where}.fields[${index}].key`), label: text(f.label, `${where}.fields[${index}].label`)!, kind: kind as ConsoleViewField['kind'],
           ...(v !== undefined ? { value: v as ConsoleViewField['value'] } : {}), ...(options ? { options } : {}),
           ...(f.help !== undefined ? { help: text(f.help, `${where}.fields[${index}].help`)! } : {}), ...(f.required === true ? { required: true } : {}) };

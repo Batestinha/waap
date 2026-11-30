@@ -45,6 +45,14 @@ describe('console-view.v1', () => {
     expect(() => consoleViewActionUrl(template, { scopeId: 's' })).toThrow('unfilled placeholder');
   });
 
+  it('accepts weekday lists and local times, and refuses malformed ones', () => {
+    const form = (fields: unknown[]) => ({ kind: 'console-view.v1', blocks: [{ type: 'form', id: 'w', fields, submit: { label: 'Add', endpoint: 'save' } }] });
+    const days = { key: 'days', label: 'Days', kind: 'multiselect', value: ['1', '5'], options: [{ value: '1', label: 'Mon' }, { value: '5', label: 'Fri' }] };
+    expect(parseConsoleView(form([days, { key: 'opens', label: 'Opens', kind: 'time', value: '09:30' }]), endpoints).ok).toBe(true);
+    expect(parseConsoleView(form([{ ...days, value: 'Mon' }]), endpoints).ok).toBe(false);
+    expect(parseConsoleView(form([{ key: 'opens', label: 'Opens', kind: 'time', value: '25:00' }]), endpoints).ok).toBe(false);
+  });
+
   it('shows empty and boolean cells as text', () => {
     expect([cellText(null), cellText(undefined), cellText(true), cellText(false), cellText(3)]).toEqual(['—', '—', 'Yes', 'No', '3']);
   });

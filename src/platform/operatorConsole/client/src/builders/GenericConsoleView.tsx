@@ -124,6 +124,8 @@ function fieldInput(field: ConsoleViewField): ReactElement {
     case 'number': return <InputNumber aria-label={field.label} className="full-width" />;
     case 'switch': return <Switch aria-label={field.label} />;
     case 'select': return <Select aria-label={field.label} options={field.options ?? []} />;
+    case 'multiselect': return <Select mode="multiple" aria-label={field.label} options={field.options ?? []} />;
+    case 'time': return <Input type="time" aria-label={field.label} />;
     default: return <Input aria-label={field.label} />;
   }
 }
