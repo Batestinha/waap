@@ -15,6 +15,7 @@ import { api, errorMessage, withQueryParams } from '../api/client';
 import { useOptionalPageData } from '../app/hooks';
 import { AsyncBoundary } from '../components/AsyncState';
 import { stringValue } from '../components/value';
+import { useIsPhone } from '../components/modern';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
 
 /**
@@ -51,6 +52,7 @@ function ConsoleViewBody(props: { view: ConsoleView; endpoints: Record<string, s
 
 function ViewBlock(props: { block: ConsoleViewBlock; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement | null {
   const { block } = props;
+  const phone = useIsPhone();
   switch (block.type) {
     case 'heading': return <Typography.Title level={5} style={{ margin: 0 }}>{block.text}</Typography.Title>;
     case 'text': { const type = textType(block.tone); return <Typography.Paragraph {...(type ? { type } : {})} style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{block.text}</Typography.Paragraph>; }
@@ -59,12 +61,23 @@ function ViewBlock(props: { block: ConsoleViewBlock; endpoints: Record<string, s
       key: String(index), label: item.label,
       children: item.tone && item.tone !== 'default' && item.tone !== 'muted' ? <Tag color={tagColor(item.tone)}>{String(item.value)}</Tag> : String(item.value)
     }))} />;
-    case 'table': return <Space direction="vertical" className="full-width">
+    // On a phone each row becomes a card of label/value pairs, so nothing wraps mid-value.
+    case 'table': return phone ? <Space direction="vertical" className="full-width">
+      {block.rows.length === 0 ? <Empty description={block.emptyText ?? 'Nothing here yet.'} /> : null}
+      {block.rows.map((row) => <Card key={row.id} size="small">
+        <Descriptions size="small" column={1} items={block.columns.map((column) => ({ key: column.key, label: column.label,
+          children: <span style={{ whiteSpace: 'nowrap' }}>{cellText(row.cells[column.key])}</span> }))} />
+        {row.actions?.length ? <Space wrap style={{ marginTop: 8 }}>{row.actions.map((action, index) =>
+          <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} size="small" />)}</Space> : null}
+      </Card>)}
+      {block.truncated ? <Typography.Text type="secondary">Only the first {block.rows.length} rows are shown.</Typography.Text> : null}
+    </Space> : <Space direction="vertical" className="full-width">
       <Table size="small" rowKey="id" pagination={block.rows.length > 20 ? { pageSize: 20 } : false} scroll={{ x: true }}
         locale={{ emptyText: <Empty description={block.emptyText ?? 'Nothing here yet.'} /> }}
         dataSource={block.rows}
         columns={[
-          ...block.columns.map((column) => ({ key: column.key, title: column.label, render: (_: unknown, row: typeof block.rows[number]) => cellText(row.cells[column.key]) })),
+          ...block.columns.map((column) => ({ key: column.key, title: <span style={{ whiteSpace: 'nowrap' }}>{column.label}</span>,
+            render: (_: unknown, row: typeof block.rows[number]) => cellText(row.cells[column.key]) })),
           ...(block.rows.some((row) => row.actions?.length) ? [{ key: '__actions', title: '', render: (_: unknown, row: typeof block.rows[number]) =>
             <Space wrap>{(row.actions ?? []).map((action, index) => <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} size="small" />)}</Space> }] : [])
         ]} />
@@ -84,7 +97,10 @@ function ViewForm(props: { block: Extract<ConsoleViewBlock, { type: 'form' }>; e
   return <Form form={form} layout="vertical" initialValues={initial}
     onFinish={(values: Record<string, unknown>) => void run(props.block.submit, values)}>
     {props.block.fields.map((field) => <Form.Item key={field.key} name={field.key} label={field.label} {...(field.help ? { extra: field.help } : {})}
-      valuePropName={field.kind === 'switch' ? 'checked' : 'value'} rules={field.required ? [{ required: true, message: `${field.label} is required.` }] : []}>
+      valuePropName={field.kind === 'switch' ? 'checked' : 'value'} rules={[
+        ...(field.required ? [{ required: true, message: `${field.label} is required.` }] : []),
+        ...(field.kind === 'time' ? [{ pattern: TIME_24H, message: `${field.label}: use 24-hour HH:MM, for example 09:30 or 21:00.` }] : [])
+      ]}>
       {fieldInput(field)}
     </Form.Item>)}
     <Button htmlType="submit" type={props.block.submit.tone === 'primary' ? 'primary' : 'default'} danger={props.block.submit.tone === 'danger'}>{props.block.submit.label}</Button>
@@ -126,10 +142,13 @@ function fieldInput(field: ConsoleViewField): ReactElement {
     case 'select': return <Select aria-label={field.label} options={field.options ?? []} />;
     // A short fixed list (weekdays, for example) reads best as checkboxes.
     case 'multiselect': return <Checkbox.Group aria-label={field.label} options={field.options ?? []} />;
-    case 'time': return <Input type="time" aria-label={field.label} />;
+    // Always 24 h (HH:MM), like stored values and the table; the browser's picker follows the OS clock.
+    case 'time': return <Input inputMode="numeric" placeholder="HH:MM" maxLength={5} aria-label={field.label} style={{ maxWidth: 140 }} />;
     default: return <Input aria-label={field.label} />;
   }
 }
+
+export const TIME_24H = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
 export function cellText(value: ConsoleViewCell | undefined): string {
   if (value === null || value === undefined) return '—';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CONSOLE_VIEW_LIMITS, consoleViewActionUrl, parseConsoleView } from '../packages/plugin-sdk/src/console-view';
-import { cellText } from '../src/platform/operatorConsole/client/src/builders/GenericConsoleView';
+import { cellText, TIME_24H } from '../src/platform/operatorConsole/client/src/builders/GenericConsoleView';
 
 const endpoints = ['state', 'terminate', 'save'];
 const view = {
@@ -55,5 +55,10 @@ describe('console-view.v1', () => {
 
   it('shows empty and boolean cells as text', () => {
     expect([cellText(null), cellText(undefined), cellText(true), cellText(false), cellText(3)]).toEqual(['—', '—', 'Yes', 'No', '3']);
+  });
+
+  it('accepts only 24-hour HH:MM in time fields', () => {
+    expect(['00:00', '09:30', '12:00', '23:59'].every(value => TIME_24H.test(value))).toBe(true);
+    expect(['9:30', '24:00', '12:60', '11:00 PM', '12h00'].some(value => TIME_24H.test(value))).toBe(false);
   });
 });
