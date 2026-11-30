@@ -38,6 +38,7 @@ import {
   ScopeKind,
   type PrismaClient
 } from '@prisma/client';
+import { createKeyedResultCache } from './keyedResultCache';
 import { z, ZodError } from 'zod';
 import { MessageAttachmentStore, messageSlotAttachmentSchema } from '../delivery/messageAttachmentStore';
 import { pluginPackageManifestSchema } from '../pluginRuntime/manager/pluginPackageManifest';
@@ -3532,9 +3533,28 @@ export class OperatorConsoleOperationsService {
     };
   }
 
+  /**
+   * The inventory loads and verifies every installed plugin and builds a full command router (8-13 s measured on
+   * the live host); settings pages ask for it once per command-family control. It is shared per runtime binding
+   * until the installed plugin rows change, for at most two minutes.
+   */
   async commandInventory(input: unknown = {}): Promise<OperatorConsoleCommandSummary[]> {
     const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
     const selectedConfig = this.configForRuntime(context);
+    const installed = await (this.db.pluginInstallation as Partial<PrismaClient['pluginInstallation']> | undefined)?.findMany?.({
+      where: { status: { in: ['INSTALLED', 'REMOVING'] } },
+      select: { id: true, pluginId: true, version: true, status: true, checksumSha256: true, trustLevel: true, updatedAt: true },
+      orderBy: [{ pluginId: 'asc' }, { id: 'asc' }]
+    }) ?? [];
+    const key = JSON.stringify([context.runtimeBindingId, pluginLoadPolicyFromConfig(selectedConfig),
+      installed.map(row => [row.id, row.pluginId, row.version, row.status, row.checksumSha256, row.trustLevel,
+        row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt ?? '')])]);
+    return this.commandInventoryCache.get(key, () => this.buildCommandInventory(context, selectedConfig));
+  }
+
+  private readonly commandInventoryCache = createKeyedResultCache<OperatorConsoleCommandSummary[]>({ ttlMs: 2 * 60_000, maxEntries: 8 });
+
+  private async buildCommandInventory(context: SelectedRuntimeContext, selectedConfig: AppConfig): Promise<OperatorConsoleCommandSummary[]> {
     const loadedPlugins = await this.loadedPluginsForCommandInventory(selectedConfig);
     const router = new CommandRouter(new CommandGuard(this.db, context.whatsAppAccountId, context.runtimeBindingId));
     const i18n = new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId });
