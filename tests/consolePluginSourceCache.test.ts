@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearConsolePluginSourceCache, loadConsolePluginSource, warmConsolePluginSources } from '../src/platform/operatorConsole/consolePluginSource';
+import { clearConsolePluginSourceCache, loadConsolePluginSource, loadVerifiedInstallation, warmConsolePluginSources } from '../src/platform/operatorConsole/consolePluginSource';
 
 const { loadInstallation } = vi.hoisted(() => ({ loadInstallation: vi.fn() }));
 vi.mock('../src/platform/pluginRuntime/manager/pluginRuntimeLoader', () => ({
@@ -57,5 +57,14 @@ describe('console plugin sources', () => {
     await expect(warmConsolePluginSources(source, config)).resolves.toBe(1);
     await loadConsolePluginSource(source, config, 'fixture.garden');
     expect(loadInstallation).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares verified loads with the command inventory loader, which verifies each artifact once too', async () => {
+    const loader = { loadInstallation: vi.fn(async () => record) } as never;
+    await loadVerifiedInstallation(row() as never, loader, { allowLocalDev: false });
+    await loadVerifiedInstallation(row() as never, loader, { allowLocalDev: false });
+    await loadVerifiedInstallation(row({ installedPath: '/srv/dev/fixture.garden' }) as never, loader, { allowLocalDev: false });
+    await loadVerifiedInstallation(row({ installedPath: '/srv/dev/fixture.garden' }) as never, loader, { allowLocalDev: false });
+    expect((loader as unknown as { loadInstallation: { mock: { calls: unknown[] } } }).loadInstallation.mock.calls).toHaveLength(3);
   });
 });

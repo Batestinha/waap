@@ -39,6 +39,7 @@ import {
   type PrismaClient
 } from '@prisma/client';
 import { createKeyedResultCache } from './keyedResultCache';
+import { loadVerifiedInstallation } from './consolePluginSource';
 import { z, ZodError } from 'zod';
 import { MessageAttachmentStore, messageSlotAttachmentSchema } from '../delivery/messageAttachmentStore';
 import { pluginPackageManifestSchema } from '../pluginRuntime/manager/pluginPackageManifest';
@@ -3644,10 +3645,13 @@ export class OperatorConsoleOperationsService {
 
   private async loadedPluginsForCommandInventory(selectedConfig: AppConfig): Promise<BotPlugin[]> {
     try {
+      const policy = pluginLoadPolicyFromConfig(selectedConfig);
+      // Reuse the console's verified loads of immutable artifacts instead of hashing every plugin again.
       const runtime = await new PluginRuntimeLoader({
         db: this.db,
         bundledPlugins: BUNDLED_PLUGIN_SOURCES,
-        policy: pluginLoadPolicyFromConfig(selectedConfig)
+        policy,
+        loadInstallationWith: (installation, loader) => loadVerifiedInstallation(installation, loader, policy)
       }).loadPlugins();
       return runtime.plugins;
     } catch {
