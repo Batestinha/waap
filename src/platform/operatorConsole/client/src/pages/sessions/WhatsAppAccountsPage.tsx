@@ -460,6 +460,7 @@ function SessionLinkingPanel(props: {
         const canCancel = data.session?.active && data.session.state !== 'UNLINKING';
         return (
           <Space direction="vertical" size="large" className="full-width whatsapp-link-panel">
+            <BindingConfigDriftAlert account={props.account} />
             <AccountRuntimeAlert account={props.account} session={data.session} />
             <PrimaryWhatsAppLinkPanel
               account={props.account}
@@ -499,6 +500,22 @@ function SessionLinkingPanel(props: {
         );
       }}
     </AsyncBoundary>
+  );
+}
+
+/** A runtime's env file and RuntimeBindingConfig row disagree: a platform role may be missing. */
+function BindingConfigDriftAlert(props: { account: WhatsAppAccountGroup }): ReactElement | null {
+  const drifted = props.account.runtimes.filter((runtime) => runtime.bindingConfigDrift?.keys.length);
+  if (!drifted.length) return null;
+  return (
+    <Alert
+      type="error"
+      showIcon
+      message="This bot's configuration file and its stored settings disagree."
+      description={drifted.map((runtime) => `${runtime.runtimeBindingDisplayName ?? runtime.runtimeBindingId}: `
+        + `${runtime.bindingConfigDrift!.keys.join(', ')}. The bot follows the stored settings while its launcher follows the file, `
+        + 'so a role such as login codes or the workspace connector can be missing. Starting it from the console is refused until they agree.').join(' ')}
+    />
   );
 }
 

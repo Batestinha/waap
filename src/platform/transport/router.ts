@@ -503,7 +503,12 @@ class TransportRouterCore {
     }
     // Every private message passes the account's private message safety first, whoever sends it.
     const privateChatId = this.privateMessageSafety ? privateSendTargetChatId(methodName, args) : undefined;
-    if (privateChatId) await this.privateMessageSafety!.admit(privateChatId);
+    if (privateChatId) {
+      const sendOptions = methodName === 'sendText' ? args[2] as { sensitiveContent?: unknown } | undefined : undefined;
+      await this.privateMessageSafety!.admit(privateChatId, {
+        sensitiveContent: typeof sendOptions?.sensitiveContent === 'string' ? sendOptions.sensitiveContent : undefined
+      });
+    }
     try {
       return await this.groupControlGovernor.run(
         methodName,

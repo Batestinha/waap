@@ -1299,6 +1299,40 @@ describe('operator console container runtime catalog', () => {
     ]);
   });
 
+  it('refuses a console start or restart while the env and RuntimeBindingConfig row disagree on role keys', async () => {
+    const db = fakeDb({
+      runtimeBindingConfig: {
+        configJson: { TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '', START_ON_OPERATOR_CONSOLE_BOOT: true },
+        updatedAt: new Date('2026-11-30T15:00:00Z'), importedFromEnvAt: null
+      }
+    });
+    db.state.runtimeBindings.push({
+      id: 'binding-a', whatsAppSessionId: 'session-a', whatsAppAccountId: 'account-a',
+      envFile: '.env.bot-a', appPort: 3210, appBaseUrl: 'http://wabp-binding-a-bot:3210',
+      autoRecoverEnabled: false, desiredRunning: false
+    });
+    const actions: string[] = [];
+    const broker: LifecycleBroker = {
+      request: async (action, runtimeBindingId) => {
+        actions.push(action);
+        return { schemaVersion: 'topomare.wabp.lifecycle-result.v1', action, runtimeBindingId, requestId: 'test-request',
+          status: 'succeeded', exitCode: 0,
+          output: action === 'status' ? JSON.stringify({ schemaVersion: 1, runtimeBindingId, health: false, ready: false }) : '' };
+      }
+    };
+    const { accountRuntimes } = fixtureInstances({
+      envFile: '.env.bot-a', db, lifecycleBroker: broker,
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nWABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot\nAPP_BASE_URL=http://wabp-binding-a-bot:3210\n'
+        + 'START_ON_OPERATOR_CONSOLE_BOOT=false\nTOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE=/run/wabp-topomare-mfa/runtime-release-receipt.json\n',
+      healthResponding: async () => false
+    });
+    await expect(accountRuntimes.startBot('.env.bot-a'))
+      .rejects.toThrow('disagree on START_ON_OPERATOR_CONSOLE_BOOT, TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE');
+    await expect(accountRuntimes.restartBot('.env.bot-a')).rejects.toThrow('RuntimeBindingConfig row disagree');
+    expect(actions.filter((action) => action !== 'status')).toEqual([]);
+    expect(db.state.runtimeBindings[0]?.desiredRunning).toBe(false);
+  });
+
   it('restores only a runtime it started, including after a console restart or a failed stop', async () => {
     const db = fakeDb();
     const binding = { id: 'binding-a', whatsAppSessionId: 'session-a', whatsAppAccountId: 'account-a',

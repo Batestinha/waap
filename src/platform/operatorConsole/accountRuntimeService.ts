@@ -81,6 +81,8 @@ import {
   RuntimeBridgeClientError
 } from './runtimeBridgeClient';
 import { pluginRemovalStateSchema } from '../pluginRuntime/manager/pluginRemovalState';
+import { bindingConfigDrift, bindingConfigDriftMessage, bindingConfigDriftSettingKey } from '../config/bindingConfigDrift';
+import type { BindingConfigDriftFlag } from '../config/bindingConfigDriftRecord';
 import {
   UnixLifecycleBrokerClient,
   type LifecycleBroker
@@ -1773,6 +1775,19 @@ export class OperatorConsoleAccountRuntimeService {
     if (!this.lifecycleBroker) {
       throw new Error('Lifecycle broker is unavailable.');
     }
+    if (action === 'start' || action === 'restart') {
+      // The launcher picks the role overlays from the env file, the runtime follows the row: refuse a
+      // console-initiated launch while they disagree, so a role is never silently dropped.
+      const row = await this.db.runtimeBindingConfig.findUnique({
+        where: { runtimeBindingId: metadata.runtimeBindingId }, select: { configJson: true }
+      });
+      const drifted = bindingConfigDrift(this.readEnvMap(envFile), row?.configJson);
+      if (drifted.length) {
+        const message = bindingConfigDriftMessage(metadata.runtimeBindingId, drifted);
+        this.appendRuntimeLog(envFile, message);
+        throw lifecycleConflict(message);
+      }
+    }
     const runtime = this.ensureRuntime(envFile);
     const generation = runtime.generation + 1;
     runtime.generation = generation;
@@ -2384,8 +2399,9 @@ export class OperatorConsoleAccountRuntimeService {
     whatsAppSessionLastReadyAt: string | null;
     whatsAppSessionLoggedOut: boolean;
     runtimeBindingDisplayName: string | null;
+    bindingConfigDrift: BindingConfigDriftFlag | null;
   }> {
-    const [session, runtimeBinding] = await Promise.all([
+    const [session, runtimeBinding, drift] = await Promise.all([
       this.db.whatsAppSession.findUnique({
         where: { id: whatsAppSessionId },
         select: {
@@ -2413,9 +2429,12 @@ export class OperatorConsoleAccountRuntimeService {
           desiredRunning: true,
           account: { select: { displayName: true, wid: true, phoneNumber: true } }
         }
-      })
+      }),
+      // Written by the runtime itself at startup when its env and RuntimeBindingConfig row disagree.
+      this.db.botSetting.findUnique({ where: { key: bindingConfigDriftSettingKey(runtimeBindingId) } }).catch(() => null)
     ]);
     const phoneNumber = session?.account?.phoneNumber ?? runtimeBinding?.account.phoneNumber ?? null;
+    const driftValue = drift?.valueJson as Partial<BindingConfigDriftFlag> | null | undefined;
     return {
       autoRecoverEnabled: runtimeBinding?.autoRecoverEnabled ?? false,
       desiredRunning: runtimeBinding?.desiredRunning ?? false,
@@ -2430,7 +2449,10 @@ export class OperatorConsoleAccountRuntimeService {
       whatsAppSessionState: session?.state ?? null,
       whatsAppSessionLastReadyAt: dateString(session?.readyAt),
       whatsAppSessionLoggedOut: Boolean(session && whatsAppSessionLoggedOutReason(session)),
-      runtimeBindingDisplayName: runtimeBinding?.displayName ?? null
+      runtimeBindingDisplayName: runtimeBinding?.displayName ?? null,
+      bindingConfigDrift: Array.isArray(driftValue?.keys) && driftValue.keys.length
+        ? { keys: driftValue.keys.filter((key): key is string => typeof key === 'string'), detectedAt: String(driftValue.detectedAt ?? '') }
+        : null
     };
   }
 

@@ -207,7 +207,11 @@ function pruned(state: PrivateMessageSafetyState, now: number, policy: PrivateMe
  */
 export function decidePrivateMessage(
   previous: PrivateMessageSafetyState,
-  input: { chatId: string; isContact: boolean; now: number; jitterMs: number; policy: PrivateMessageSafetyPolicy }
+  input: {
+    chatId: string; isContact: boolean; now: number; jitterMs: number; policy: PrivateMessageSafetyPolicy;
+    /** Login codes: the account-wide spacing wait would outlast their delivery deadline. Holds still apply. */
+    skipSpacing?: boolean | undefined;
+  }
 ): { state: PrivateMessageSafetyState; outcome: PrivateMessageSafetyOutcome } {
   const { chatId, now, policy } = input;
   const state = pruned(previous, now, policy);
@@ -236,7 +240,7 @@ export function decidePrivateMessage(
       }
     }
   }
-  if (state.lastSendAt !== undefined) {
+  if (state.lastSendAt !== undefined && !input.skipSpacing) {
     const allowedAt = state.lastSendAt + policy.privateSpacingMs + Math.max(0, Math.floor(input.jitterMs));
     if (allowedAt > now) return { state, outcome: { kind: 'wait', untilMs: allowedAt, audience } };
   }
@@ -373,7 +377,10 @@ export class PrivateMessageSafety {
   }
 
   /** Waits out short spacing; throws PrivateMessageHeldError when the message must not go now. */
-  async admit(chatId: string): Promise<PrivateMessageAudience> {
+  async admit(chatId: string, options: { sensitiveContent?: string | undefined } = {}): Promise<PrivateMessageAudience> {
+    // An authentication code (and its explanation) has its own recipient and account limits in the MFA
+    // service and must arrive within seconds; it skips only the spacing wait and still counts as a send.
+    const skipSpacing = options.sensitiveContent === 'authentication-code';
     const policy = validatePrivateMessageSafetyPolicy({ ...await this.options.policy() });
     const isContact = await this.isKnownContact(chatId);
     const jitterMs = Math.floor(this.random() * (policy.spacingJitterMs + 1));
@@ -382,7 +389,7 @@ export class PrivateMessageSafety {
       let outcome: PrivateMessageSafetyOutcome;
       try {
         outcome = await this.options.store.update(this.options.accountId, (state) => {
-          const decided = decidePrivateMessage(state, { chatId, isContact, now: this.now(), jitterMs, policy });
+          const decided = decidePrivateMessage(state, { chatId, isContact, now: this.now(), jitterMs, policy, skipSpacing });
           return { state: decided.state, result: decided.outcome };
         });
       } catch (error) {

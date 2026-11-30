@@ -12,17 +12,20 @@ independent of the Piwigo Gallery plugin and is never exposed through
 Production Keycloak calls the canonical private TLS URL:
 
 ```text
-https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp
-https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-password-recovery-otp
+https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-login-otp
+https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-password-recovery-otp
 ```
 
 The deployable gateway prerequisite is the separately reviewed Topomare release
 containing `ops/gateway/render-caddy.mjs`, `ops/gateway/policy.mjs`, and
-`ops/gateway/policy.v1.json`. That contract owns the private `:8443` TLS listener,
+`ops/gateway/policy.v1.json`. That contract owns the private TLS listener for
+`mfa-delivery.internal.topomare.de` on the canonical port 443 (Keycloak reaches it
+over the host's private address; the earlier `:8443` listener is only a retained
+legacy rollback, and `image_manifest.py` accepts either origin in a receipt),
 permits only these exact `POST` routes, preserves `Authorization` and
 `Idempotency-Key`, and proxies to `http://127.0.0.1:3220`. It denies all other
 methods and paths and has no public or `wabp.topomare.de` route. Do not substitute
-a prose-only reverse-proxy rule, port 443, or another hostname.
+a prose-only reverse-proxy rule or another hostname.
 
 The bearer file contains the same 16–4096 byte visible-ASCII token mounted into
 Keycloak, but it is a separately mounted receiver copy. The fingerprint file
@@ -208,7 +211,7 @@ Create the receipt before runtime launch with the verified WABP release tool:
 python3 ops/release/image_manifest.py mfa-receipt \
   --manifest <reviewed-image-manifest.json> --manifest-sha256 <sha256:digest> \
   --mode production --repo-root <wabp-repository> --env-file <selected-account-env> \
-  --delivery-url https://mfa-delivery.internal.topomare.de:8443/v1/whatsapp/topomare-login-otp \
+  --delivery-url https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-login-otp \
   --release-id <reviewed-release-id> --version <reviewed-deployment-semver> \
   --output /etc/topomare/wabp/mfa/account-a/runtime-release-receipt.json
 ```
@@ -248,7 +251,7 @@ release-bound and contains only
 not release evidence. The mounted receipt's component evidence fixes request
 schema 2, both purpose-bound delivery routes and idempotency formats, accepted
 locales `pt-PT` and `en`, authorization mode, formats, 300-second expiry, 204
-success, the exact `:8443` delivery URLs, and the image-manifest digest.
+success, the exact delivery URLs, and the image-manifest digest.
 
 Restart only the selected runtime. Validate through the Topomare release smoke
 workflow with a non-production identity that the canonical route returns 204

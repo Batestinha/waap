@@ -52,6 +52,7 @@ import {
   resolveRuntimeAdminTokenForStartup
 } from '../../platform/config/runtimeConfig';
 import { ensureRuntimeBinding } from '../../platform/tenancy/accountTenant';
+import { recordBindingConfigDrift } from '../../platform/config/bindingConfigDriftRecord';
 import { logger } from '../../platform/logging/logger';
 import { createServer, defaultRuntimeStatus, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
 import {
@@ -320,6 +321,7 @@ async function main(): Promise<void> {
     BOT_INTERNAL_ADMIN_TOKEN: resolveRuntimeAdminTokenForStartup(loadedEnv)
   });
   await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
+  await recordBindingConfigDrift(prisma, config.RUNTIME_BINDING_ID, loadedEnv);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
   const memberStandings = new MemberStandingService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);

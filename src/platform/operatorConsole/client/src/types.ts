@@ -308,6 +308,8 @@ export interface WhatsAppSessionSummary {
   whatsAppSessionLastReadyAt: string | null;
   /** WhatsApp logged the linked device out (401/403/406); only linking the phone again reconnects it. */
   whatsAppSessionLoggedOut?: boolean | undefined;
+  /** The runtime found its env file and RuntimeBindingConfig row disagree on these role keys. */
+  bindingConfigDrift?: { keys: string[]; detectedAt: string } | null | undefined;
 }
 
 export interface WhatsAppProviderLinkSummary {

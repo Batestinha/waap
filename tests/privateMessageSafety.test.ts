@@ -131,6 +131,39 @@ describe('PrivateMessageSafety', () => {
     return { guard, sleeps, advance: (ms: number) => { now += ms; } };
   }
 
+  it('sends a login code and its explanation back to back under the Standard policy, still counting both', async () => {
+    const { guard, sleeps } = safety({ known: ['member@lid'] });
+    await expect(guard.admit('member@lid', { sensitiveContent: 'authentication-code' })).resolves.toBe('contact');
+    await expect(guard.admit('member@lid', { sensitiveContent: 'authentication-code' })).resolves.toBe('contact');
+    expect(sleeps).toEqual([]);
+    // An ordinary private message right after still waits the account-wide spacing.
+    await expect(guard.admit('member@lid')).resolves.toBe('contact');
+    expect(sleeps).toEqual([policy.privateSpacingMs]);
+  });
+
+  it('keeps the holds for login codes: only the spacing wait is skipped', () => {
+    let state = emptyPrivateMessageSafetyState();
+    state = { ...state, pauseUntil: T0 + HOUR };
+    expect(decidePrivateMessage(state, { chatId: 'stranger@lid', isContact: false, now: T0, jitterMs: 0, policy, skipSpacing: true }).outcome)
+      .toEqual({ kind: 'hold', untilMs: T0 + HOUR, reason: 'throttle-pause', audience: 'first-contact' });
+    const sent = decidePrivateMessage(emptyPrivateMessageSafetyState(), { chatId: 'a@lid', isContact: true, now: T0, jitterMs: 0, policy, skipSpacing: true });
+    expect(sent.state.lastSendAt).toBe(T0);
+  });
+
+  it('passes the send options of an authentication code from the router to the safety check', async () => {
+    const admit = vi.fn(async () => 'contact' as const);
+    const adapter = new MockTransportAdapter();
+    vi.spyOn(adapter, 'sendText').mockResolvedValue({ messageId: 'm1' } as never);
+    const transport = createTransportRouter([{ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }], {
+      identityAddresses: { resolveDeliveryAddress: async (wid: string) => wid, resolveGroupParticipantAddress: async (wid: string) => wid, resolveMentionAddress: async (wid: string) => wid },
+      groupControlGovernor: createTestGroupControlGovernorRuntime(),
+      privateMessageSafety: { admit, noteSendFailure: vi.fn(), markRequester: vi.fn(), close: vi.fn() } as never
+    });
+    await transport.sendText('member@lid', 'code', { sensitiveContent: 'authentication-code' });
+    await transport.sendText('member@lid', 'hello');
+    expect(admit.mock.calls).toEqual([['member@lid', { sensitiveContent: 'authentication-code' }], ['member@lid', { sensitiveContent: undefined }]]);
+  });
+
   it('waits out the short spacing inline and holds a second first contact', async () => {
     const { guard, sleeps } = safety({ known: ['friend@lid'] });
     await expect(guard.admit('a@lid')).resolves.toBe('first-contact');
