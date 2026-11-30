@@ -57,11 +57,16 @@ type ReqCreateGroup struct {
 // See ReqCreateGroup for parameters.
 func (cli *Client) CreateGroup(ctx context.Context, req ReqCreateGroup) (*types.GroupInfo, error) {
 	participantNodes := make([]waBinary.Node, len(req.Participants), len(req.Participants)+1)
-	// TODO member_share_group_history_mode
-	participantNodes = append(participantNodes, waBinary.Node{
-		Tag:     "member_add_mode",
-		Content: string(cmp.Or(req.MemberAddMode, types.GroupMemberAddModeAllMember)),
-	})
+	// WABP: a community (parent) create sends exactly the nodes it sent before the 11-26 rebase. WhatsApp
+	// answers 400 bad-request to a parent carrying member_add_mode, ephemeral expiration=0 and an explicit
+	// group_join state=off (communities have their own approval default and no disappearing messages).
+	if !req.IsParent || req.MemberAddMode != "" {
+		// TODO member_share_group_history_mode
+		participantNodes = append(participantNodes, waBinary.Node{
+			Tag:     "member_add_mode",
+			Content: string(cmp.Or(req.MemberAddMode, types.GroupMemberAddModeAllMember)),
+		})
+	}
 	for i, participant := range req.Participants {
 		participant = participant.ToNonAD()
 		var participantPN types.JID
@@ -120,7 +125,7 @@ func (cli *Client) CreateGroup(ctx context.Context, req ReqCreateGroup) (*types.
 				"trigger":    "1", // TODO what's this?
 			},
 		})
-	} else {
+	} else if !req.IsParent {
 		participantNodes = append(participantNodes, waBinary.Node{
 			Tag:   "ephemeral",
 			Attrs: waBinary.Attrs{"expiration": 0},
@@ -130,13 +135,15 @@ func (cli *Client) CreateGroup(ctx context.Context, req ReqCreateGroup) (*types.
 	if req.IsJoinApprovalRequired {
 		approvalState = "on"
 	}
-	participantNodes = append(participantNodes, waBinary.Node{
-		Tag: "membership_approval_mode",
-		Content: []waBinary.Node{{
-			Tag:   "group_join",
-			Attrs: waBinary.Attrs{"state": approvalState},
-		}},
-	})
+	if !req.IsParent || req.IsJoinApprovalRequired {
+		participantNodes = append(participantNodes, waBinary.Node{
+			Tag: "membership_approval_mode",
+			Content: []waBinary.Node{{
+				Tag:   "group_join",
+				Attrs: waBinary.Attrs{"state": approvalState},
+			}},
+		})
+	}
 	createAttrs := waBinary.Attrs{}
 	if req.Name != "" {
 		createAttrs["subject"] = req.Name
@@ -279,8 +286,10 @@ func (cli *Client) GetGroupRequestParticipants(ctx context.Context, jid types.JI
 	participants := make([]types.GroupParticipantRequest, len(requestParticipants))
 	for i, req := range requestParticipants {
 		participants[i] = types.GroupParticipantRequest{
-			JID:         req.AttrGetter().JID("jid"),
-			RequestedAt: req.AttrGetter().UnixTime("request_time"),
+			JID:           req.AttrGetter().JID("jid"),
+			RequestedAt:   req.AttrGetter().UnixTime("request_time"),
+			RequestMethod: req.AttrGetter().OptionalString("request_method"),
+			Attributes:    stringAttrs(req.Attrs),
 		}
 	}
 	return participants, nil
@@ -1160,4 +1169,20 @@ func (cli *Client) SetGroupMemberAddMode(ctx context.Context, jid types.JID, mod
 // Deprecated: duplicate of SetGroupTopic
 func (cli *Client) SetGroupDescription(ctx context.Context, jid types.JID, description string) error {
 	return cli.SetGroupTopic(ctx, jid, "", "", description)
+}
+
+// stringAttrs keeps a node's attributes as strings (WABP: request details WhatsApp may add later).
+func stringAttrs(attrs waBinary.Attrs) map[string]string {
+	out := make(map[string]string, len(attrs))
+	for key, value := range attrs {
+		switch typed := value.(type) {
+		case string:
+			out[key] = typed
+		case types.JID:
+			out[key] = typed.String()
+		default:
+			out[key] = fmt.Sprint(typed)
+		}
+	}
+	return out
 }

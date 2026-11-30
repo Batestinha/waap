@@ -1221,6 +1221,10 @@ export interface NormalizedParticipantChangeEvent {
     | 'membership_rejected'
     | 'unknown';
   timestamp: Date;
+  /** Membership requests: how it was made, as WhatsApp says (for example `invite_link`, `non_admin_add`). */
+  requestMethod?: string | undefined;
+  /** Membership requests: names of the attributes WhatsApp sent (diagnostics; never values). */
+  requestAttributeKeys?: string[] | undefined;
   raw?: unknown | undefined;
 }
 
@@ -1377,7 +1381,7 @@ export interface TransportAdapter {
     chatId: string,
     options?: GroupParticipantSnapshotOptions
   ): Promise<GroupParticipantSnapshot>;
-  getGroupMembershipRequests?(chatId: string): Promise<Array<{wid: string; requestedAt: string}>>;
+  getGroupMembershipRequests?(chatId: string): Promise<GroupMembershipRequest[]>;
   joinGroupByInvite?(inviteLink: string): Promise<{chatId: string; status: 'joined' | 'requested'}>;
   getGroupCapabilities(chatId: string, options?: GroupControlReadOptions): Promise<GroupCapabilities>;
   canSendGroupHistoryBundle(chatId: string): Promise<boolean>;
@@ -1461,4 +1465,14 @@ export interface TransportAppStateStatus {
   recoveryCompletedAt?: string | undefined;
   recoveryVersion?: number | undefined;
   recoveryError?: string | undefined;
+}
+
+/** A pending request to join a group (Core API 0.3.43 adds how it was made). */
+export interface GroupMembershipRequest {
+  wid: string;
+  requestedAt: string;
+  /** For example `invite_link`, `non_admin_add` or `linked_group_join`, when WhatsApp says. */
+  requestMethod?: string | undefined;
+  /** Names of the attributes WhatsApp sent on the request (diagnostics). */
+  attributeKeys?: string[] | undefined;
 }

@@ -999,6 +999,31 @@ describe('PluginEventDispatcher', () => {
     }));
   });
 
+  it('tells plugins how a membership request was made', async () => {
+    const seen: unknown[] = [];
+    const dispatcher = dispatcherFor({
+      plugins: [{
+        manifest: manifest('gate.plugin', ['participant.change']),
+        registerHooks: () => ({ async onParticipantChange(event) { seen.push(event); } })
+      }],
+      manager: managerMock({ enabled: { 'gate.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      audit: auditMock()
+    });
+    await dispatcher.dispatchParticipantChange({
+      event: { id: 'req-1', chatId: 'group@g.us', actorWid: 'member@c.us', affectedWids: ['new@c.us'], action: 'membership_request',
+        requestMethod: 'non_admin_add', requestAttributeKeys: ['request_method'], timestamp: new Date() },
+      botIdentityIds: []
+    });
+    await dispatcher.dispatchParticipantChange({
+      event: { id: 'join-9', chatId: 'group@g.us', affectedWids: ['new@c.us'], action: 'join', requestMethod: 'invite_link', timestamp: new Date() },
+      botIdentityIds: []
+    });
+    expect(seen[0]).toMatchObject({ action: 'membership_request', requestMethod: 'non_admin_add' });
+    expect(seen[1]).toMatchObject({ action: 'join' });
+    expect(seen[1]).not.toHaveProperty('requestMethod');
+  });
+
   it('lets an enabled plugin favourite stickers on the bot account and audits it', async () => {
     const setFavoriteStickers = vi.fn(async (files: unknown[]) => ({ count: files.length }));
     const audit = auditMock();

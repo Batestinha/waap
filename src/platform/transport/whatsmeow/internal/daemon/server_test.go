@@ -99,6 +99,27 @@ func TestGroupMembershipRequestNotifications(t *testing.T) {
 	}
 }
 
+func TestMembershipRequestCarriesRequestMethod(t *testing.T) {
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	adder := types.NewJID("111111111111111", types.HiddenUserServer)
+	requester := types.NewJID("222222222222222", types.HiddenUserServer)
+	event := &events.GroupInfo{JID: group, Sender: &adder, Timestamp: time.Unix(123, 0), UnknownChanges: []*waBinary.Node{{
+		Tag:     "created_membership_requests",
+		Attrs:   waBinary.Attrs{"request_method": "non_admin_add"},
+		Content: []waBinary.Node{{Tag: "participant", Attrs: waBinary.Attrs{"jid": requester, "phone_number": types.NewJID("351900000000", types.DefaultUserServer)}}},
+	}}}
+	changes := new(Server).normalizeGroupInfoParticipantChanges(event)
+	if len(changes) != 1 || changes[0].RequestMethod != "non_admin_add" || changes[0].ActorWid != adder.String() ||
+		!reflect.DeepEqual(changes[0].AffectedWIDs, []string{requester.String()}) ||
+		!reflect.DeepEqual(changes[0].RequestAttributeKeys, []string{"participant.jid", "participant.phone_number", "request_method"}) {
+		t.Fatalf("unexpected request notification: %+v", changes)
+	}
+	join := &events.GroupInfo{JID: group, Sender: &adder, Timestamp: time.Unix(124, 0), Join: []types.JID{requester}}
+	if changes := new(Server).normalizeGroupInfoParticipantChanges(join); len(changes) != 1 || changes[0].RequestMethod != "" || changes[0].RequestAttributeKeys != nil {
+		t.Fatalf("a join must not carry request details: %+v", changes)
+	}
+}
+
 func TestEventsStreamFlushesInitialComment(t *testing.T) {
 	server := NewServer(Config{})
 	httpServer := httptest.NewServer(server.Handler())

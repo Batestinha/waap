@@ -828,6 +828,10 @@ type NormalizedParticipantChangeEvent struct {
 	AffectedWIDs []string `json:"affectedWids"`
 	Action       string   `json:"action"`
 	Timestamp    string   `json:"timestamp"`
+	// Membership requests only: how the request was made (for example invite_link or non_admin_add) and the
+	// names of the attributes WhatsApp sent on the request (names only; values can identify people).
+	RequestMethod        string   `json:"requestMethod,omitempty"`
+	RequestAttributeKeys []string `json:"requestAttributeKeys,omitempty"`
 }
 
 type ChatMessagesResponse struct {

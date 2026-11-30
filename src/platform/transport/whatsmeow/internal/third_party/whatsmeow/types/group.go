@@ -167,4 +167,8 @@ type GroupLinkChange struct {
 type GroupParticipantRequest struct {
 	JID         JID
 	RequestedAt time.Time
+	// WABP: how the request was made (for example invite_link or non_admin_add), when WhatsApp says.
+	RequestMethod string
+	// WABP: every attribute of the request node, for details WhatsApp may add later.
+	Attributes map[string]string
 }

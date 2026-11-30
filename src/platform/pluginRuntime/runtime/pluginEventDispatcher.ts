@@ -673,6 +673,11 @@ export class PluginEventDispatcher {
       : receivedAt;
     const botIdentityIds = [...new Set(input.botIdentityIds.map((identityId) => identityId.trim()).filter(Boolean))];
     const scopes = await this.resolveGroupScopes(input.event.chatId);
+    if (input.event.action === 'membership_request') {
+      // Attribute names only: they show what WhatsApp reports about a request without logging who.
+      this.deps.logger.info({ chatId: input.event.chatId, requestMethod: input.event.requestMethod ?? null,
+        requestAttributeKeys: input.event.requestAttributeKeys ?? [], hasActor: Boolean(input.event.actorWid) }, 'Group membership request received');
+    }
     await this.dispatchToPlugins({
       subscription: 'participant.change',
       hookName: 'onParticipantChange',
@@ -692,7 +697,8 @@ export class PluginEventDispatcher {
         ...(actorIdentity ? { actorIdentity } : {}),
         affectedIdentities,
         botIdentityIds,
-        action: input.event.action
+        action: input.event.action,
+        ...(input.event.action === 'membership_request' && input.event.requestMethod ? { requestMethod: input.event.requestMethod } : {})
       })
     });
   }

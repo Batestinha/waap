@@ -22,6 +22,8 @@ export interface PluginHookContext extends ServicePluginContext {
   contacts?: import('./contacts').PluginContactCapabilities | undefined;
   dataStore?: import('./data-store').PluginDataStore | undefined;
   getGroupParticipants?: ((wid: string) => Promise<import('./transport').GroupParticipant[]>) | undefined;
+  /** Pending requests to join a group the plugin's scope covers (approve or reject with group actions). */
+  getGroupMembershipRequests?: ((wid: string) => Promise<import('./transport').GroupMembershipRequest[]>) | undefined;
   getCurrentBotWid?: (() => Promise<string | undefined>) | undefined;
   /** Community or standalone scope that owns member preferences and editions. */
   memberScopeFor?: import('./hook-plugin').PluginMemberScopeFor | undefined;

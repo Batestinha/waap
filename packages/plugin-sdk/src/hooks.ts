@@ -110,6 +110,12 @@ export interface PluginParticipantChangeEvent extends PluginBaseEvent {
     | 'membership_approved'
     | 'membership_rejected'
     | 'unknown';
+  /**
+   * Core API 0.3.43, `membership_request` only: how the request was made, as WhatsApp says (for example
+   * `invite_link`, or `non_admin_add` when a member tried to add the person; `actorIdentity` is then the
+   * member who tried).
+   */
+  requestMethod?: string | undefined;
 }
 
 export interface PluginGroupScopeCoveredEvent extends PluginBaseEvent {

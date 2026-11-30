@@ -4588,6 +4588,7 @@ func (s *Server) normalizeGroupInfoParticipantChanges(event *events.GroupInfo) [
 		timestamp = time.Now()
 	}
 	changes := make([]rpc.NormalizedParticipantChangeEvent, 0, 4)
+	requesters, requestInfo := membershipRequestDetails(event)
 	for _, input := range []struct {
 		action string
 		wids   []types.JID
@@ -4596,7 +4597,7 @@ func (s *Server) normalizeGroupInfoParticipantChanges(event *events.GroupInfo) [
 		{action: "leave", wids: event.Leave},
 		{action: "promote", wids: event.Promote},
 		{action: "demote", wids: event.Demote},
-		{action: "membership_request", wids: membershipRequestParticipants(event)},
+		{action: "membership_request", wids: requesters},
 	} {
 		affected := jidStrings(input.wids)
 		if len(affected) == 0 {
@@ -4611,6 +4612,10 @@ func (s *Server) normalizeGroupInfoParticipantChanges(event *events.GroupInfo) [
 			Action:       input.action,
 			Timestamp:    timestamp.UTC().Format(time.RFC3339Nano),
 		})
+		if input.action == "membership_request" {
+			changes[len(changes)-1].RequestMethod = requestInfo.method
+			changes[len(changes)-1].RequestAttributeKeys = requestInfo.keys
+		}
 	}
 	return changes
 }

@@ -1363,7 +1363,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     };
   }
 
-  getGroupMembershipRequests(chatId: string): Promise<Array<{wid:string;requestedAt:string}>> {
+  getGroupMembershipRequests(chatId: string): Promise<import('../../../packages/plugin-sdk/src/transport').GroupMembershipRequest[]> {
     return this.request('GET', `/v1/groups/${encodeURIComponent(chatId)}/requests`, undefined, WHATSMEOW_GROUP_READ_REQUEST_TIMEOUT_MS);
   }
 
