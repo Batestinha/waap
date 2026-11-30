@@ -248,6 +248,12 @@ func (c *RecoveryController) tickBinding(ctx context.Context, binding RecoveryBi
 		return err
 	}
 	now := c.now()
+	if !binding.AutoRecoverEnabled {
+		// No crash recovery without auto-recover. But a planned plugin-revision recycle is the host's own
+		// restart of a bot the operator wants running, so it comes back (a stopped worker would otherwise
+		// stay down after every plugin install).
+		return c.recoverPlannedRecycleOnly(ctx, binding, state, observation, now)
+	}
 	if planned, ok := c.Executor.(interface{ PlannedLifecycle(string) bool }); ok && planned.PlannedLifecycle(binding.ID) {
 		state.LastObservedAt = now
 		state.Health, state.Ready = observation.Health, observation.Ready
@@ -339,6 +345,43 @@ func (c *RecoveryController) tickBinding(ctx context.Context, binding RecoveryBi
 	} else {
 		state.LastOutcome = "restarted"
 		c.logf("recovery binding=%s attempt=%d reason=%s outcome=restarted", binding.ID, len(state.Attempts), reason)
+	}
+	return c.save(state)
+}
+
+func (c *RecoveryController) recoverPlannedRecycleOnly(ctx context.Context, binding RecoveryBinding, state RecoveryState, observation RecoveryObservation, now time.Time) error {
+	if observation.Running {
+		return nil
+	}
+	if planned, ok := c.Executor.(interface{ PlannedLifecycle(string) bool }); ok && planned.PlannedLifecycle(binding.ID) {
+		return nil
+	}
+	if state.ContainerID == observation.ContainerID && state.LastReason == "plugin_revision" {
+		// Already restarted this exited container once (or tried): never loop on it.
+		return nil
+	}
+	if c.exitReason(ctx, binding.ID, observation, now) != "plugin_revision" {
+		return nil
+	}
+	state.LastObservedAt = now
+	state.ContainerID = observation.ContainerID
+	state.LastReason, state.LastOutcome, state.LastAttemptAt = "plugin_revision", "restarting", now
+	state.Attempts = append(state.Attempts, now)
+	if err := c.save(state); err != nil {
+		return err
+	}
+	c.logf("recovery binding=%s attempt=%d reason=plugin_revision auto_recover=false outcome=started", binding.ID, len(state.Attempts))
+	attemptCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	code, output, executeErr := c.Executor.ExecuteRecovery(attemptCtx, binding.ID, binding.EnvFile, func(locked context.Context) error {
+		return c.Bindings.RecoveryEligible(locked, binding)
+	})
+	if executeErr != nil || code != 0 {
+		state.LastOutcome = "failed"
+		c.logf("recovery binding=%s reason=plugin_revision auto_recover=false outcome=failed exit=%d error=%q output=%q", binding.ID, code, executeErr, bounded(output))
+	} else {
+		state.LastOutcome = "restarted"
+		c.logf("recovery binding=%s reason=plugin_revision auto_recover=false outcome=restarted", binding.ID)
 	}
 	return c.save(state)
 }

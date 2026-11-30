@@ -160,3 +160,35 @@ func TestDockerTimeTreatsZeroAndInvalidAsUnknown(t *testing.T) {
 		}
 	}
 }
+
+func TestPlannedRecycleBringsBackABotWithoutAutoRecover(t *testing.T) {
+	c, planned, observer, executor, _ := plannedHarness(t)
+	planned.binding.AutoRecoverEnabled = false
+	state := tickAndState(t, c)
+	if executor.calls != 1 || state.LastReason != "plugin_revision" || state.LastOutcome != "restarted" {
+		t.Fatalf("calls=%d state=%+v", executor.calls, state)
+	}
+	// The same exited container is never restarted twice.
+	if tickAndState(t, c); executor.calls != 1 {
+		t.Fatalf("restarted the same container again: calls=%d", executor.calls)
+	}
+	// A crash (no planned recycle) of a bot without auto-recover is left alone.
+	observer.observation.ContainerID = "new"
+	planned.found = false
+	if tickAndState(t, c); executor.calls != 1 {
+		t.Fatalf("recovered a crash without auto-recover: calls=%d", executor.calls)
+	}
+}
+
+func TestBotWithoutAutoRecoverIsNeverRecoveredWhileRunningOrUnhealthy(t *testing.T) {
+	c, planned, observer, executor, _ := plannedHarness(t)
+	planned.binding.AutoRecoverEnabled = false
+	observer.observation.Running = true
+	observer.observation.Health = false
+	for i := 0; i < 4; i++ {
+		tickAndState(t, c)
+	}
+	if executor.calls != 0 || planned.lookups != 0 {
+		t.Fatalf("calls=%d lookups=%d", executor.calls, planned.lookups)
+	}
+}

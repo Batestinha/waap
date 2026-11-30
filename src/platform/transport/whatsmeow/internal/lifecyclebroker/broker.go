@@ -248,7 +248,7 @@ type RecoveryBinding struct {
 
 func (p PostgresBindings) ListRecoveryBindings(ctx context.Context) ([]RecoveryBinding, error) {
 	rows, err := p.DB.QueryContext(ctx, `SELECT runtime_binding_id, env_file, app_port, auto_recover_enabled, desired_running
-FROM public.wabp_lifecycle_runtime_bindings_v1 WHERE auto_recover_enabled AND desired_running`)
+FROM public.wabp_lifecycle_runtime_bindings_v1 WHERE desired_running`)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +275,9 @@ FROM public.wabp_lifecycle_runtime_bindings_v1 WHERE runtime_binding_id = $1`, e
 	if err != nil {
 		return fmt.Errorf("recheck recovery binding: %w", err)
 	}
-	if current != expected || !current.AutoRecoverEnabled || !current.DesiredRunning {
+	// A binding without auto-recover is listed only for planned plugin-revision recycles (recovery.go
+	// tickBinding); the recheck refuses if the operator changed its intent or settings since.
+	if current != expected || !current.DesiredRunning {
 		return errors.New("automatic recovery canceled by changed operator intent or binding")
 	}
 	return nil
