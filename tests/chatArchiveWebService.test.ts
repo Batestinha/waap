@@ -49,7 +49,7 @@ describe('archive web service authorization', () => {
     db.waChat.findMany.mockResolvedValue([{ chatId: 'retained@g.us', id: 'chat-1' }]);
     const choices = [{ scopeId: 'scope', chatIds: groups.map(group => group.chatId) }];
     expect(await service.navigationChats('identity', choices)).toEqual({ scope: { 'retained@g.us': 'chat-1' } });
-    expect(db.waChat.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { runtimeBindingId: 'runtime', context: 'GROUP', chatId: { in: ['retained@g.us'] } } }));
+    expect(db.waChat.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { runtimeBindingId: { in: ['runtime'] }, context: 'GROUP', chatId: { in: ['retained@g.us'] } } }));
     db.waChat.findFirst.mockResolvedValue({ id: 'chat-1', chatId: 'retained@g.us', context: 'GROUP', displayName: 'Held', group: null });
     db.waMessageSearchDocument.findFirst.mockResolvedValue({ id: 'held-sticker', timestamp: now, messageType: 'sticker',
       fromMe: false, bodyText: '', message: { waMsgId: 'one', payloadJson: null, media: [] } } as never);
@@ -97,6 +97,8 @@ describe('archive web service authorization', () => {
       { id: 'old-chat', chatId: 'group@g.us', runtimeBindingId: 'old-bot', context: 'GROUP', displayName: 'Group', group: null },
       { id: 'new-chat', chatId: 'group@g.us', runtimeBindingId: 'runtime', context: 'GROUP', displayName: 'Group', group: null }
     ]);
+    db.waMessageSearchDocument.groupBy.mockResolvedValue([{ chatId: 'group@g.us', _count: { _all: 3 },
+      _min: { timestamp: new Date('2026-08-01') }, _max: { timestamp: new Date('2026-11-30T17:00:00Z') } }] as never);
     const result = await service.read(request({ op: 'chats', selection: { scopeId: 'scope' } }));
     expect(db.waChatArchiveScopeLink.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { scopeId: 'scope' } });
     expect(db.waChat.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { runtimeBindingId: { in: ['old-bot', 'runtime'] } } });
