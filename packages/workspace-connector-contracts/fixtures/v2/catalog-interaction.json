@@ -1,0 +1,83 @@
+{
+  "protocolVersion": 2,
+  "workspaceId": "topomare",
+  "workspaceLabel": "Topo & Maré",
+  "revision": 8,
+  "aliases": [
+    {
+      "namespace": "gallery",
+      "capabilityId": "gallery.media.upload.v1",
+      "contexts": [
+        "private",
+        "group"
+      ],
+      "descriptionByLocale": {
+        "en": "Upload original media to Gallery",
+        "pt-PT": "Carregar multimédia original para a Galeria"
+      },
+      "usageByLocale": {
+        "en": "/gallery upload",
+        "pt-PT": "/gallery upload"
+      },
+      "interaction": {
+        "kind": "guided",
+        "conversationAudience": "requester",
+        "resultAudience": "requester"
+      }
+    },
+    {
+      "namespace": "register",
+      "capabilityId": "account.registration.v1",
+      "contexts": [
+        "private",
+        "group"
+      ],
+      "descriptionByLocale": {
+        "en": "Register or rejoin Topomare for this group",
+        "pt-PT": "Registar ou voltar a aderir ao Topomare neste grupo"
+      },
+      "usageByLocale": {
+        "en": "/register",
+        "pt-PT": "/register"
+      },
+      "interaction": {
+        "kind": "guided",
+        "conversationAudience": "requester",
+        "resultAudience": "requester"
+      }
+    }
+  ],
+  "capabilities": [
+    {
+      "capabilityId": "gallery.media.upload.v1",
+      "interfaces": [
+        "interactive",
+        "ambient"
+      ],
+      "maximumPayloadBytes": 67108864,
+      "mediaMimeTypes": [
+        "image/jpeg",
+        "image/png"
+      ],
+      "cancellationSupported": true
+    },
+    {
+      "capabilityId": "account.registration.v1",
+      "interfaces": [
+        "interactive"
+      ],
+      "maximumPayloadBytes": 16384,
+      "mediaMimeTypes": [],
+      "cancellationSupported": true
+    }
+  ],
+  "ambientTriggers": [
+    {
+      "triggerId": "gallery.media-dump-hint.v1",
+      "capabilityId": "gallery.media.upload.v1",
+      "eventType": "whatsapp.media-album.v1",
+      "delaySeconds": 2
+    }
+  ],
+  "digestSha256": "89c6bff7600cdca0759283659625df95493482b280c9c0ede8b2ebb19d485548"
+}
