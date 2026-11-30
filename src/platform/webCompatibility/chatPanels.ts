@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { ConsoleMessage, ElementHandle, HTTPRequest, Page } from 'puppeteer';
+import type { ElementHandle, Page } from 'puppeteer';
 import { runtimeBrowsers } from '../operatorConsole/whatsappWebRuntime';
 import { atCompactSizes, checkControl, control, fits, waitForDismissal } from './panelControls';
+import { saveViewerEvidence, watchPageSignals } from './viewerEvidence';
 
 export const fixtureLocales = [
   { language: 'en', locale: 'en_GB', all: 'All', discard: 'Discard' },
@@ -127,34 +128,6 @@ async function stickers(page: Page): Promise<void> {
   await waitForDismissal(page, panel);
 }
 
-/** A screenshot of a failed attachment preview, kept in the console's HOME volume (latest 10). */
-async function saveAttachmentEvidence(page: Page, signals: string[]): Promise<void> {
-  const dir = path.join(process.env.HOME || tmpdir(), 'compat-evidence');
-  await mkdir(dir, { recursive: true });
-  const name = 'attachment-' + new Date().toISOString().replace(/[:.]/g, '-');
-  await writeFile(path.join(dir, name + '.json'), JSON.stringify({ url: page.url().split('?')[0], signals }, null, 2));
-  await page.screenshot({ path: path.join(dir, name + '.png') });
-  const kept = (await readdir(dir)).filter(entry => entry.startsWith('attachment-')).sort();
-  for (const old of kept.slice(0, -20)) await rm(path.join(dir, old), { force: true });
-}
-
-/** Console errors, page errors and failed requests while the attachment preview opens (no query strings). */
-function watchPageSignals(page: Page): { signals: string[]; stop: () => void } {
-  const signals: string[] = [];
-  const note = (kind: string, text: string) => {
-    signals.push(kind + ': ' + text.replace(/\s+/g, ' ').trim().slice(0, 200));
-    if (signals.length > 40) signals.shift();
-  };
-  const withoutQuery = (url: string) => { try { const parsed = new URL(url); return parsed.origin + parsed.pathname.slice(0, 100); } catch { return url.split('?')[0]!.slice(0, 120); } };
-  const onConsole = (message: ConsoleMessage) => { if (message.type() === 'error' || message.type() === 'warn') note('console.' + message.type(), message.text()); };
-  const onPageError = (error: unknown) => note('pageerror', error instanceof Error ? error.message : String(error));
-  const onRequestFailed = (request: HTTPRequest) => note('requestfailed', withoutQuery(request.url()) + ' ' + (request.failure()?.errorText ?? ''));
-  page.on('console', onConsole);
-  page.on('pageerror', onPageError);
-  page.on('requestfailed', onRequestFailed);
-  return { signals, stop: () => { page.off('console', onConsole); page.off('pageerror', onPageError); page.off('requestfailed', onRequestFailed); } };
-}
-
 /** The preview decodes a 32×24 PNG; under host load the remote viewer can need longer than the page's 15 s default. */
 const ATTACHMENT_DECODE_TIMEOUT_MS = 30_000;
 
@@ -196,7 +169,7 @@ async function attachmentPreview(page: Page, locale: FixtureLocale, stage: (name
         ].join(', ');
       }, editor, canvas).catch(() => 'editor state unreadable')
         + (watch.signals.length ? ' · last page signals: ' + watch.signals.slice(-3).join(' ; ') : ' · no page errors or failed requests'));
-      await saveAttachmentEvidence(page, [...watch.signals]).catch(() => undefined);
+      await saveViewerEvidence(page, 'attachment', { signals: [...watch.signals] }).catch(() => undefined);
       throw error;
     }
     await atCompactSizes(page, async () => {

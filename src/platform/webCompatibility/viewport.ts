@@ -8,6 +8,7 @@ import type { TransportPrivateProbeHealthReport } from '../transport/transportTy
 import { buildSchema } from './report';
 import { checkGroupInfo } from './groupInfo';
 import { checkChatPanels, checkContactInfo, checkLanguage, fixtureLocales, viewerUrl } from './chatPanels';
+import { saveViewerEvidence, watchPageSignals } from './viewerEvidence';
 import { checkLocalizedDocument, localizedNavigation } from './viewerLanguage';
 
 export interface ViewportResult {
@@ -34,6 +35,8 @@ export async function checkLinkedViewport(input: {
   groupName?: string | undefined;
 }): Promise<ViewportResult> {
   const page = (await input.browser.pages())[0] ?? await input.browser.newPage();
+  // Page errors and failed requests for the whole journey, saved with the screenshot if a step fails.
+  const watch = watchPageSignals(page);
   // The native editor can retain a beforeunload guard after its discard sheet
   // closes. The fixture owns this tab and explicitly navigates between locales.
   const leaveDraft = (dialog: Dialog) => {
@@ -145,10 +148,19 @@ export async function checkLinkedViewport(input: {
       }
     }
     return result('passed', '');
-  } catch {
+  } catch (error) {
     input.signal.throwIfAborted();
+    if (matched) {
+      // The report keeps only the step name; keep what the page showed when that step failed.
+      await saveViewerEvidence(page, 'stage', {
+        stage,
+        error: (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 300),
+        signals: [...watch.signals]
+      }).catch(() => undefined);
+    }
     return result(matched ? 'failed' : 'unavailable', matched ? stage : 'The linked test browser could not be opened or verified.');
   } finally {
+    watch.stop();
     if (input.groupName) page.off('dialog', leaveDraft);
     await navigation?.close();
     adapter?.close();
