@@ -127,8 +127,10 @@ services:
       ASSISTANT_SUBSCRIPTION_URL: http://wabp-assistant-subscription:8787
       ASSISTANT_SUBSCRIPTION_TOKEN_FILE: /run/piwigo-wabp/assistant-subscription-token
       # Keep both V8 generations below the container ceiling so Prisma, native
-      # buffers, and response serialization retain deterministic headroom.
-      NODE_OPTIONS: "--max-old-space-size=192 --max-semi-space-size=8"
+      # buffers, response serialization and the on-demand Chromium retain headroom.
+      # 192 MiB ran out on 2026-11-30 22:55Z (heap ~190 MiB after 2 h, then a plugin
+      # install): the console died with exit 134 and, with restart "no", stayed down.
+      NODE_OPTIONS: "--max-old-space-size=512 --max-semi-space-size=8"
       MALLOC_ARENA_MAX: "2"
       MALLOC_TRIM_THRESHOLD_: "65536"
       WABP_RUNTIME_CONFIG_ROOT: /runtime-bindings

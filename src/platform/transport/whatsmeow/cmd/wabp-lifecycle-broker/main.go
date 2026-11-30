@@ -173,6 +173,14 @@ func main() {
 		Executor:       executor,
 		RecoveryStatus: recovery.Status,
 	}
+	// The operator console runs with restart "no" and the host sentinel leaves WABP recovery to WABP,
+	// so the broker starts it again after a crash (console_recovery.go).
+	console := &lifecyclebroker.ConsoleWatchdog{
+		Observe: lifecyclebroker.DockerConsoleObserver("whatsapp-bot-platform"),
+		Start:   lifecyclebroker.DockerStartContainer,
+		TryLock: lifecyclebroker.TryLifecycleLock,
+		Logf:    log.Printf,
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go func() {
@@ -181,6 +189,9 @@ func main() {
 		for {
 			if err := recovery.Tick(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("recovery observation failed: %v", err)
+			}
+			if err := console.Tick(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("console_recovery observation failed: %v", err)
 			}
 			select {
 			case <-ctx.Done():
