@@ -22,6 +22,7 @@ import {
   getOutboxQueueName
 } from '../outbox/outboxDeliveryQueue';
 import { createRuntimeTransport } from '../transport/factory';
+import { archivedPrivateContactLookup } from '../transport/privateMessageSafety';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../governance/owners/ownerManager';
 import { PermissionManager } from '../governance/permissions/permissionManager';
@@ -90,7 +91,9 @@ async function main(): Promise<void> {
   const runtimeTransport = createRuntimeTransport(config, {
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     identityAddresses,
-    groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy()
+    groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy(),
+    privateMessagePolicy: () => runtimeConfig.cachedPrivateMessageSafetyPolicy(),
+    isKnownPrivateContact: archivedPrivateContactLookup(prisma, config.RUNTIME_BINDING_ID)
   });
   identityAddresses.bindSource(runtimeTransport);
   // Classified command conversations announce a private handoff before any private send.

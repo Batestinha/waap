@@ -73,6 +73,7 @@ import {
   getOutboxQueueName
 } from '../../platform/outbox/outboxDeliveryQueue';
 import { createRuntimeTransport } from '../../platform/transport/factory';
+import { archivedPrivateContactLookup, markPrivateMessageRequester } from '../../platform/transport/privateMessageSafety';
 import { commandConversationTransport } from '../../adminBot/router/commandConversationTransport';
 import {
   mentionsFromWids,
@@ -335,6 +336,8 @@ async function main(): Promise<void> {
     isIngressOpen: () => inboundIngress.isOpen(),
     methodPolicy: await runtimeConfig.providerMethodPolicy(),
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy(),
+    privateMessagePolicy: () => runtimeConfig.cachedPrivateMessageSafetyPolicy(),
+    isKnownPrivateContact: archivedPrivateContactLookup(prisma, config.RUNTIME_BINDING_ID),
     identityAddresses
   });
   identityAddresses.bindSource(runtimeTransport);
@@ -1369,6 +1372,8 @@ async function main(): Promise<void> {
   );
   const assistantTools: AssistantTool[] = [];
   router.onAccepted((input) => helpNavigationPrompt.acceptCommand(input));
+  // Someone who invokes a command may be answered privately for a while without counting as a first contact.
+  router.onAccepted(async (input) => { await markPrivateMessageRequester(input.actor.identityAddress.deliveryChatId); });
   const hostPollsFor = (plugin: (typeof loadedPlugins)[number]) => createHostPollCapabilities({
     pluginId: plugin.manifest.pluginId, manifest: plugin.manifest,
     platform: { transport }, audit: new PrismaAuditLogger(prisma),

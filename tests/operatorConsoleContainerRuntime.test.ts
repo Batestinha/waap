@@ -873,16 +873,22 @@ describe('operator console container runtime catalog', () => {
   it('applies complete account traffic presets atomically and rejects unknown selections', async () => {
     const db = fakeDb();
     const { service } = fixture({ db });
+    const groupPacing = () => db.state.runtimeSettingsByKey.get('transport.groupControlGovernor')?.valueJson;
+    const privateLimits = () => db.state.runtimeSettingsByKey.get('transport.privateMessageSafety')?.valueJson;
     for (const preset of [...TRAFFIC_PRESETS].reverse()) {
       const result = await service.applyTrafficPreset({ ...SELECTED_RUNTIME, presetId: preset.id });
-      expect(db.state.runtimeSetting?.valueJson).toEqual(preset.values);
-      expect(result.controls).toHaveLength(8);
+      expect(groupPacing()).toEqual(preset.values);
+      expect(privateLimits()).toEqual(preset.privateValues);
+      // 8 group pacing controls and 11 private message controls.
+      expect(result.controls).toHaveLength(19);
     }
-    expect(db.$executeRaw).toHaveBeenCalledTimes(3);
+    // One transaction per preset, locking both settings.
+    expect(db.$executeRaw).toHaveBeenCalledTimes(6);
     await expect(service.applyTrafficPreset({ ...SELECTED_RUNTIME, presetId: 'unknown' })).rejects.toThrow('Unknown traffic preset');
     await expect(service.applyTrafficPreset({ presetId: 'standard' })).rejects.toThrow();
-    expect(db.state.runtimeSetting?.valueJson).toEqual(TRAFFIC_PRESETS[0]!.values);
-    expect(db.$executeRaw).toHaveBeenCalledTimes(3);
+    expect(groupPacing()).toEqual(TRAFFIC_PRESETS[0]!.values);
+    expect(privateLimits()).toEqual(TRAFFIC_PRESETS[0]!.privateValues);
+    expect(db.$executeRaw).toHaveBeenCalledTimes(6);
   });
 
   it('rejects invalid ports and editing deployment-owned secret configuration', async () => {
@@ -2877,6 +2883,8 @@ function fakeDb(seed: {
   const state: {
     runtimeBindingConfig: typeof seed.runtimeBindingConfig;
     runtimeSetting: typeof seed.runtimeSetting;
+    /** Runtime settings written by key; `runtimeSetting` mirrors the latest write or the seed. */
+    runtimeSettingsByKey: Map<string, NonNullable<typeof seed.runtimeSetting>>;
     globalRuntimeSetting: typeof seed.globalRuntimeSetting;
     botSetting?: { valueJson: unknown; updatedAt: Date } | undefined;
     whatsAppSessions: Array<{
@@ -2955,6 +2963,7 @@ function fakeDb(seed: {
   } = {
     runtimeBindingConfig: seed.runtimeBindingConfig ?? null,
     runtimeSetting: seed.runtimeSetting ?? null,
+    runtimeSettingsByKey: new Map(),
     globalRuntimeSetting: seed.globalRuntimeSetting ?? null,
     whatsAppSessions: [],
     whatsAppAccounts: seed.whatsAppAccounts ?? [],
@@ -3294,15 +3303,22 @@ function fakeDb(seed: {
       }
     },
     runtimeSetting: {
-      findUnique: async () => state.runtimeSetting,
+      findUnique: async (input?: { where?: { whatsAppAccountId_key?: { key?: string } } }) => {
+        const key = input?.where?.whatsAppAccountId_key?.key;
+        if (key && state.runtimeSettingsByKey.has(key)) return state.runtimeSettingsByKey.get(key);
+        return state.runtimeSettingsByKey.size ? null : state.runtimeSetting;
+      },
       findFirst: async () => state.globalRuntimeSetting,
-      upsert: async (input: { create: { valueJson: Record<string, unknown> }; update: { valueJson: Record<string, unknown> } }) => {
-        state.runtimeSetting = {
+      upsert: async (input: { where?: { whatsAppAccountId_key?: { key?: string } }; create: { valueJson: Record<string, unknown> }; update: { valueJson: Record<string, unknown> } }) => {
+        const record = {
           valueJson: input.update.valueJson ?? input.create.valueJson,
           updatedAt: new Date('2026-06-16T12:00:00Z'),
           importedFromEnvAt: null
         };
-        return state.runtimeSetting;
+        const key = input.where?.whatsAppAccountId_key?.key;
+        if (key) state.runtimeSettingsByKey.set(key, record);
+        state.runtimeSetting = record;
+        return record;
       }
     },
     botSetting: {

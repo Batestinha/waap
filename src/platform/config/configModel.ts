@@ -18,9 +18,16 @@ import {
   validatePolicy as validateGroupControlGovernorPolicy,
   type GroupControlGovernorPolicy
 } from '../transport/groupControlGovernor';
+import {
+  DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
+  PRIVATE_MESSAGE_SAFETY_BOUNDS,
+  validatePrivateMessageSafetyPolicy,
+  type PrivateMessageSafetyPolicy
+} from '../transport/privateMessageSafety';
 
 export const CHAT_ARCHIVE_POLICY_SETTING_KEY = 'chatArchive.policy';
 export const GROUP_CONTROL_GOVERNOR_SETTING_KEY = 'transport.groupControlGovernor';
+export const PRIVATE_MESSAGE_SAFETY_SETTING_KEY = 'transport.privateMessageSafety';
 export const READ_RECEIPT_POLICY_SETTING_KEY = 'transport.readReceipts';
 
 export type GroupReadReceiptMode = 'none' | 'scoped' | 'all';
@@ -150,6 +157,21 @@ const groupControlGovernorPolicySchema = z.object({
   maxEligibilityWaitMs: z.number().int().min(0).max(60_000).optional()
 }).strict();
 
+const privateMessageSafetyPolicySchema = z.object(Object.fromEntries(
+  (Object.entries(PRIVATE_MESSAGE_SAFETY_BOUNDS) as Array<[keyof PrivateMessageSafetyPolicy, { min: number; max: number }]>)
+    .map(([key, bounds]) => [key, z.number().int().min(bounds.min).max(bounds.max).optional()])
+) as Record<keyof PrivateMessageSafetyPolicy, z.ZodOptional<z.ZodNumber>>).strict();
+
+/** Missing values take the conservative defaults; values outside the hard bounds are refused. */
+export function privateMessageSafetyPolicyFromSetting(value: unknown): PrivateMessageSafetyPolicy {
+  const configured = isRecord(value) ? privateMessageSafetyPolicySchema.parse(value) : {};
+  const policy = { ...DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY } as PrivateMessageSafetyPolicy;
+  for (const [key, entry] of Object.entries(configured) as Array<[keyof PrivateMessageSafetyPolicy, number | undefined]>) {
+    if (entry !== undefined) policy[key] = entry;
+  }
+  return validatePrivateMessageSafetyPolicy(policy);
+}
+
 const readReceiptPolicySchema = z.object({
   groups: z.enum(['none', 'scoped', 'all']).optional(),
   privateChats: z.enum(['none', 'scoped-members', 'all']).optional()
@@ -189,6 +211,9 @@ export function validateRuntimeSettingValue(key: string, value: unknown): void {
   if (key === CHAT_ARCHIVE_POLICY_SETTING_KEY) chatArchivePolicyInputSchema.parse(value);
   if (key === GROUP_CONTROL_GOVERNOR_SETTING_KEY) {
     groupControlGovernorPolicyFromSetting(value);
+  }
+  if (key === PRIVATE_MESSAGE_SAFETY_SETTING_KEY) {
+    privateMessageSafetyPolicyFromSetting(value);
   }
   if (key === READ_RECEIPT_POLICY_SETTING_KEY) {
     readReceiptPolicyFromSetting(value);
@@ -241,6 +266,8 @@ export class RuntimeConfigService {
     expiresAtMs: number;
   } | undefined;
   private groupControlGovernorPolicyLoad: Promise<GroupControlGovernorPolicy> | undefined;
+  private privateMessageSafetyPolicyCache: { value: PrivateMessageSafetyPolicy; expiresAtMs: number } | undefined;
+  private privateMessageSafetyPolicyLoad: Promise<PrivateMessageSafetyPolicy> | undefined;
   private readReceiptPolicyCache: { value: ReadReceiptPolicy; expiresAtMs: number } | undefined;
   private readReceiptPolicyLoad: Promise<ReadReceiptPolicy> | undefined;
 
@@ -338,6 +365,32 @@ export class RuntimeConfigService {
       this.chatArchivePolicyLoad = undefined;
     }
     return parsed;
+  }
+
+  async privateMessageSafetyPolicy(): Promise<PrivateMessageSafetyPolicy> {
+    const setting = await this.findSetting(PRIVATE_MESSAGE_SAFETY_SETTING_KEY);
+    return privateMessageSafetyPolicyFromSetting(setting?.valueJson);
+  }
+
+  /** Cached like the group-control policy; an unreadable setting keeps the conservative defaults. */
+  async cachedPrivateMessageSafetyPolicy(): Promise<PrivateMessageSafetyPolicy> {
+    const ttlMs = this.hotCacheTtlMs();
+    const now = this.now();
+    if (ttlMs > 0 && this.privateMessageSafetyPolicyCache && this.privateMessageSafetyPolicyCache.expiresAtMs > now) {
+      return this.privateMessageSafetyPolicyCache.value;
+    }
+    if (this.privateMessageSafetyPolicyLoad) return this.privateMessageSafetyPolicyLoad;
+    const load = this.privateMessageSafetyPolicy()
+      .catch(() => ({ ...DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY }))
+      .then((policy) => {
+        this.privateMessageSafetyPolicyCache = { value: policy, expiresAtMs: this.now() + Math.max(ttlMs, 0) };
+        return policy;
+      })
+      .finally(() => {
+        if (this.privateMessageSafetyPolicyLoad === load) this.privateMessageSafetyPolicyLoad = undefined;
+      });
+    this.privateMessageSafetyPolicyLoad = load;
+    return load;
   }
 
   async groupControlGovernorPolicy(): Promise<GroupControlGovernorPolicy> {

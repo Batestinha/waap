@@ -1,4 +1,5 @@
 import { discoverAssistantCommands } from '../../../platform/nlAssistant/discoveryCache';
+import { markPrivateMessageRequester } from '../../../platform/transport/privateMessageSafety';
 import { discoverAssistantTools } from '../../../platform/nlAssistant/tools';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
@@ -476,6 +477,8 @@ export async function askAssistantHelp(
 
 export async function askAssistant(input: AssistantConversationInput): Promise<AssistantConversationResult> {
   if (isDelegatedCommandRunning()) return { text: '', reply: false, pluginActions: [] };
+  // Whoever asks the assistant may be answered privately without counting as a first contact.
+  await markPrivateMessageRequester(input.actor.identityAddress?.deliveryChatId);
   if (input.helpSnapshot && isAssistantHelpQuery(input.question)) {
     return askAssistantFromHelpCatalog(input);
   }

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { markPrivateMessageRequester } from '../../transport/privateMessageSafety';
 import { z } from 'zod';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
@@ -237,6 +238,8 @@ export class TopomareProviderSignInNoticeService {
 
     const timeoutMs = this.input.sendTimeoutMs ?? TOPOMARE_PROVIDER_SIGN_IN_NOTICE_SEND_TIMEOUT_MS;
     let result: OutboundSendResult;
+    // The notice answers the person's own sign-in: it isn't an unsolicited first contact.
+    await markPrivateMessageRequester(address.deliveryChatId);
     try {
       result = await this.input.transport.sendText(address.deliveryChatId, text, {
         idempotencyKey: `${sendKeyPrefix}:${idempotencyKey}`,

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { isPrivateMessageHeldError, type PrivateMessageHeldError } from '../transport/privateMessageSafety';
 import type { OperatorContent } from '../operatorConsole/whatsappOperations';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -304,6 +305,9 @@ export class OutboxService {
       await this.wait(OUTBOX_SEND_DELAY_MS);
       return result;
     } catch (error) {
+      if (isPrivateMessageHeldError(error)) {
+        return this.holdForPrivateMessageSafety(row, error, selectedAt);
+      }
       const failedAt = this.now();
       const errorMessage = error instanceof Error ? error.message : String(error);
       // Manual sends require inspection after any ambiguous failure before an explicit retry.
@@ -335,6 +339,49 @@ export class OutboxService {
         ? { kind: 'retry-scheduled', ...common, nextAttemptAt }
         : { kind: 'failed', ...common };
     }
+  }
+
+  /**
+   * The account's private message safety held this message: nothing was sent. Give back the attempt the
+   * claim took, wait until the hold ends, and keep the chat's later messages behind it so their order holds.
+   */
+  private async holdForPrivateMessageSafety(
+    row: { id: string; chatId: string; attempts: number; createdAt: Date; deliveryClass: OutboxDeliveryClass; lastError: string | null },
+    held: PrivateMessageHeldError,
+    selectedAt: Date
+  ): Promise<OutboxDeliveryTurnResult> {
+    const retryAt = new Date(Math.max(held.retryAt.getTime(), selectedAt.getTime() + 1_000));
+    await this.db.outboxMessage.update({
+      where: { id: row.id },
+      data: { status: OutboxStatus.RETRYING, attempts: row.attempts, nextAttemptAt: retryAt, lastError: held.message }
+    });
+    await this.db.outboxMessage.updateMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId: row.chatId,
+        id: { not: row.id },
+        status: { in: [OutboxStatus.PENDING, OutboxStatus.RETRYING] },
+        createdAt: { gte: row.createdAt },
+        OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lt: retryAt } }]
+      },
+      data: { status: OutboxStatus.RETRYING, nextAttemptAt: retryAt }
+    });
+    if (!row.lastError?.startsWith('Private message held')) {
+      await this.audit.record({
+        action: 'outbox.private_message_held',
+        targetJson: { outboxId: row.id, chatId: row.chatId },
+        metadataJson: { reason: held.reason, audience: held.audience, retryAt: retryAt.toISOString() }
+      }).catch(() => undefined);
+    }
+    return {
+      kind: 'retry-scheduled',
+      outboxId: row.id,
+      deliveryClass: row.deliveryClass,
+      attempts: row.attempts,
+      dwellMs: Math.max(0, selectedAt.getTime() - row.createdAt.getTime()),
+      nextAttemptAt: retryAt,
+      error: held.message
+    };
   }
 
   async retryOutboxMessage(input: { id: string; actorIdentityId?: string | undefined }): Promise<OutboxRetryResult> {

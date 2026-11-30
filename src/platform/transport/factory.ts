@@ -20,6 +20,12 @@ import {
   type GroupControlGovernorPolicy
 } from './groupControlGovernor';
 import { createRedisGroupControlCooldownStore } from './redisGroupControlCooldownStore';
+import {
+  createRedisPrivateMessageSafetyStore,
+  PrivateMessageSafety,
+  setActivePrivateMessageSafety,
+  type PrivateMessageSafetyPolicy
+} from './privateMessageSafety';
 import { logger } from '../logging/logger';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 
@@ -28,6 +34,10 @@ export interface CreateRuntimeTransportOptions {
   createNewWhatsmeowDevice?: boolean | undefined;
   isIngressOpen?: (() => boolean) | undefined;
   groupControlPolicy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
+  /** Account-wide private message limits. Every runtime that sends for an account must pass these. */
+  privateMessagePolicy?: (() => PrivateMessageSafetyPolicy | Promise<PrivateMessageSafetyPolicy>) | undefined;
+  /** Whether the person has ever written to this account privately. */
+  isKnownPrivateContact?: ((chatId: string) => Promise<boolean>) | undefined;
   webFeatureEventMode?: TransportProviderBinding['eventMode'] | undefined;
   providerEventModes?: Partial<Record<string, TransportProviderBinding['eventMode']>> | undefined;
   methodPolicy?: TransportProviderMethodPolicy | undefined;
@@ -64,6 +74,16 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     }),
     cooldownPersistence.close
   );
+  const privateMessageSafety = options.privateMessagePolicy && options.isKnownPrivateContact
+    ? new PrivateMessageSafety({
+        accountId: config.WHATSAPP_ACCOUNT_ID,
+        store: createRedisPrivateMessageSafetyStore(config.REDIS_URL),
+        policy: options.privateMessagePolicy,
+        isKnownContact: options.isKnownPrivateContact,
+        logger
+      })
+    : undefined;
+  setActivePrivateMessageSafety(privateMessageSafety);
   return createTransportRouter([
     createWhatsmeowTransportProvider(
       new WhatsmeowRpcAdapter(config, {
@@ -95,6 +115,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     methodPolicy: options.methodPolicy,
     identityAddresses: options.identityAddresses,
     groupControlGovernor,
+    privateMessageSafety,
     closeNativeGroupMutationPacer: () => featureNativeGroupMutations.close()
   });
 }
