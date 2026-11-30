@@ -163,6 +163,9 @@ services:
       - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"
     command: ["node", "scripts/account-runtime-supervisor.mjs"]
     restart: unless-stopped
+    # A stop drains the runtime: the job workers finish their active job, the outbox its in-flight send,
+    # then the transport and Chromium stop. Docker's default 10 s before SIGKILL can cut that short.
+    stop_grace_period: 30s
     profiles:
       - account-runtime
     networks:
