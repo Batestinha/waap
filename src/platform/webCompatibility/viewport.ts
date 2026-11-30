@@ -59,7 +59,9 @@ export async function checkLinkedViewport(input: {
     return false;
   };
   try {
-    page.setDefaultTimeout(15_000);
+    // The viewer runs at a 2-CPU cap; on 11-30 it was throttled for ~27 s across both fixtures' journeys, and
+    // waits at the 15 s default failed at different stages (attachment decoding, sticker picker).
+    page.setDefaultTimeout(30_000);
     const agent = await input.browser.userAgent();
     await page.setUserAgent(agent.replace('HeadlessChrome/', 'Chrome/'));
     await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
