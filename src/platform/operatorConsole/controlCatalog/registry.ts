@@ -19,6 +19,7 @@ import { MessageCatalogService, messageTextDefinitions, namespacedCatalog } from
 import type { MessageCatalog } from '../../i18n/types';
 import { messageCatalogControl } from './messageCatalogControls';
 import { configuredTextTranslationProvider, translateChangedConfiguredText, translateConfiguredText } from '../../i18n/configuredTextTranslation';
+import { sourceSeededTextInLocale } from '../../i18n/seededTextLocale';
 import type { TranslationProvider } from '../../i18n/languagePackTranslation';
 import { BUNDLED_OFFICIAL_PLUGINS, BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
 import { getPluginManifest, PLUGIN_MANIFESTS } from '../../pluginRuntime/registry';
@@ -525,10 +526,11 @@ export class ControlCatalogService {
       });
     }
     await this.assertScopeBelongsToInstance(scopeId, runtime.whatsAppAccountId);
-    const [defaultValue, dynamicOptions] = await Promise.all([
+    const [contextualDefault, dynamicOptions] = await Promise.all([
       this.contextualPluginDefaultValue(descriptor, runtime, scopeId, staticDefaultValue),
       this.dynamicOptionsForPluginControl(descriptor, runtime, scopeId)
     ]);
+    const defaultValue = await this.seededDefaultInScopeLocale(descriptor.storage.pluginId, scopeId, contextualDefault, context, session);
     const row = await this.db.pluginInstance.findUnique({
       where: {
         pluginId_scopeId: {
@@ -874,8 +876,8 @@ export class ControlCatalogService {
     // first-time setup where no stored control value exists yet.
     if (getPath(next, descriptor.storage.path) === undefined && Object.hasOwn(context, 'expectedValue')) {
       const defaults = await this.pluginDefaultConfig(descriptor.storage.pluginId);
-      const fallback = await this.contextualPluginDefaultValue(descriptor, runtime, scopeId,
-        getPath(defaults, descriptor.storage.path) ?? descriptor.defaultValue);
+      const fallback = await this.seededDefaultInScopeLocale(descriptor.storage.pluginId, scopeId,
+        await this.contextualPluginDefaultValue(descriptor, runtime, scopeId, getPath(defaults, descriptor.storage.path) ?? descriptor.defaultValue), context);
       setPath(next, descriptor.storage.path, structuredClone(fallback));
     }
     if (descriptor.ui.dynamicOptions?.source === 'workspace-capabilities' && value !== undefined) {
@@ -915,12 +917,13 @@ export class ControlCatalogService {
     if (!isRecord(parsed)) {
       throw httpError(400, `Plugin ${descriptor.storage.pluginId} config schema must resolve to an object.`);
     }
+    // Text this scope has not stored yet is a seed: it starts in the scope's language.
+    const scopeLocale = manifest.configuration?.localizedText ? await this.scopeLocale(context) : undefined;
+    if (scopeLocale) sourceSeededTextInLocale(parsed, existing?.configJson ?? undefined, scopeLocale);
     if (manifest.configuration?.configuredMessages && manifest.configuration.localizedText) {
-      const i18n = new I18nService({ db: this.db, whatsAppAccountId: runtime.whatsAppAccountId });
-      await i18n.loadInstalledLanguagePacks();
       const translation = {
         config: parsed, namespace: manifest.pluginId,
-        scopeLocale: (await i18n.resolveScopeLocale(scopeId)).locale,
+        scopeLocale: scopeLocale!,
         provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime))
       };
       if (context.fieldPath) {
@@ -929,7 +932,7 @@ export class ControlCatalogService {
           fieldPath: [...descriptor.storage.path.split('.'), ...context.fieldPath] });
       } else {
         await translateChangedConfiguredText({ ...translation,
-          previous: manifest.configSchema.parse(cloneJsonRecord(existing?.configJson)) as Record<string, unknown> });
+          previous: seededPrevious(manifest.configSchema.parse(cloneJsonRecord(existing?.configJson)) as Record<string, unknown>, existing?.configJson, scopeLocale!) });
       }
       // Validate translated lengths, template syntax and allowed variables too.
       parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(parsed), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
@@ -1040,6 +1043,16 @@ export class ControlCatalogService {
       }
     }
     throw httpError(404, `Unknown scope: ${scopeId}`);
+  }
+
+  /** A default shown or stored for a scope starts in the scope's language when the plugin ships it. */
+  private async seededDefaultInScopeLocale(pluginId: string, scopeId: string, value: unknown, context: ControlReadContext, session?: PluginManifestReadSession): Promise<unknown> {
+    if (value === undefined || value === null || typeof value !== 'object') return value;
+    const manifest = await this.pluginManifest(pluginId, session);
+    if (!manifest?.configuration?.localizedText) return value;
+    const seeded = structuredClone(value);
+    sourceSeededTextInLocale(seeded, undefined, await this.scopeLocale({ ...context, scopeId }));
+    return seeded;
   }
 
   private async pluginDefaultConfig(pluginId: string, session?: PluginManifestReadSession): Promise<Record<string, unknown>> {
@@ -1395,4 +1408,10 @@ function httpError(statusCode: number, message: string): Error & { statusCode: n
 function isDerivedClockControl(control: ControlDescriptor, manifestFor: (pluginId: string) => PluginManifest | undefined): boolean {
   return control.storage.kind === 'plugin-scope-config'
     && (manifestFor(control.storage.pluginId)?.scopeClock?.timezoneConfigPaths.includes(control.storage.path) ?? false);
+}
+
+/** Compare edits against the stored config as the editor showed it, seeds in the scope's language. */
+function seededPrevious(previous: Record<string, unknown>, stored: unknown, scopeLocale: string): Record<string, unknown> {
+  sourceSeededTextInLocale(previous, stored ?? undefined, scopeLocale);
+  return previous;
 }

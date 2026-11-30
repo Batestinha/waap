@@ -4,6 +4,7 @@ import { workspaceDependency, managerId } from './workspacePluginCutover';
 import { assertCommunityAdminPredecessorNotInstallable } from './retiredCommunityAdminPlugins';
 import { configuredTextLocale } from '../../i18n/configuredTextContext';
 import { I18nService } from '../../i18n/i18nService';
+import { sourceSeededTextInLocale } from '../../i18n/seededTextLocale';
 import { preserveLocalizedTextTree, resolveLocalizedTextTree } from '../../../../packages/plugin-sdk/src/configuration';
 import { importPluginModule } from './pluginModule';
 import { currentScopeClockContext } from '../../governance/scopes/scopeClockContext';
@@ -969,6 +970,14 @@ export class PluginManager {
     }
   }
 
+  /** Text a scope has not stored yet is a seed: it starts in the scope's language when the plugin ships it. */
+  private async seedTextInScopeLocale(manifest: { configuration?: { localizedText?: boolean | undefined } | undefined }, scopeId: string, config: unknown, stored: unknown): Promise<void> {
+    if (!manifest.configuration?.localizedText || !config || typeof config !== 'object') return;
+    const i18n = new I18nService({ db: this.db, whatsAppAccountId: this.whatsAppAccountId });
+    await i18n.loadInstalledLanguagePacks();
+    sourceSeededTextInLocale(config, stored ?? undefined, (await i18n.resolveScopeLocale(scopeId)).locale);
+  }
+
   async setEnabled(pluginId: string, scopeId: string, enabled: boolean): Promise<void> {
     await this.assertScopeBelongsToInstance(scopeId);
     const manifest = this.getManifest(pluginId);
@@ -985,6 +994,7 @@ export class PluginManager {
       where: { pluginId_scopeId: { pluginId, scopeId } }
     });
     const configJson = configWithEnablement(manifest.configSchema.parse({}), current?.configJson, enabled) as Prisma.InputJsonObject;
+    await this.seedTextInScopeLocale(manifest, scopeId, configJson, current?.configJson);
     await this.db.pluginInstance.upsert({
       where: { pluginId_scopeId: { pluginId, scopeId } },
       create: {
@@ -1015,6 +1025,7 @@ export class PluginManager {
     const parsed = manifest.scopeClock?.timezoneConfigPaths.length
       ? preserveStoredScopeClockDefaults(await this.resolvedConfig(manifest, scopeId, asConfigRecord(config), undefined, true), manifest.scopeClock, asConfigRecord(current?.configJson))
       : manifest.configSchema.parse(config);
+    await this.seedTextInScopeLocale(manifest, scopeId, parsed, current?.configJson);
     await this.db.pluginInstance.upsert({
       where: { pluginId_scopeId: { pluginId, scopeId } },
       create: {

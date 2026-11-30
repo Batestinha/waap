@@ -535,6 +535,41 @@ describe('operator console container runtime catalog', () => {
     expect(value).toMatchObject({ effectiveValue: false, source: 'db', dbOverride: false });
   });
 
+  it('starts unsaved plugin wording in the scope language, so a first edit is stored as the original', async () => {
+    const db = fakeDb({
+      scopeLocales: { 'scope-1': 'pt-PT' },
+      scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
+      pluginInstallations: [{
+        pluginId: 'official.community-events',
+        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/community-events/wa-plugin.json'), 'utf8'))
+      }]
+    });
+    const { service } = fixture({ db });
+    const controlId = 'plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.template';
+    const initial = await service.controlValue(controlId, { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const seeded = initial.effectiveValue as { $text: Record<string, string>; defaultLocale: string };
+    expect(initial.source).toBe('default');
+    expect(seeded.defaultLocale).toBe('pt-PT');
+    expect(seeded.$text['pt-PT']).not.toBe(seeded.$text.en);
+
+    await service.patchControl(controlId, {
+      ...SELECTED_RUNTIME, scopeId: 'scope-1', fieldPath: ['$text', 'pt-PT'],
+      expectedValue: seeded.$text['pt-PT'], value: 'Vou guiar-te na criação do evento.', translateFromSource: true
+    });
+    const stored = db.state.pluginInstances[0]?.configJson as {
+      messages: { defaultLocale: string };
+      eventProfiles: Array<{ label: { defaultLocale: string } }>;
+      subgroupSuggestionConversion: { preFlowNotice: { template: unknown } };
+    };
+    // The test provider copies the source wording into every other language.
+    expect(stored.subgroupSuggestionConversion.preFlowNotice.template).toEqual({
+      $text: { 'pt-PT': 'Vou guiar-te na criação do evento.', en: 'Vou guiar-te na criação do evento.' },
+      defaultLocale: 'pt-PT'
+    });
+    expect(stored.messages.defaultLocale).toBe('pt-PT');
+    expect(stored.eventProfiles.every(profile => profile.label.defaultLocale === 'pt-PT')).toBe(true);
+  });
+
   it('patches top-level plugin enabled controls through plugin scope enablement', async () => {
     const db = fakeDb({
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
@@ -2789,6 +2824,7 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 }
 
 function fakeDb(seed: {
+  scopeLocales?: Record<string, string> | undefined;
   runtimeBindingConfig?: { configJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
   runtimeSetting?: { valueJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
   globalRuntimeSetting?: { valueJson: Record<string, unknown>; updatedAt: Date; importedFromEnvAt: Date | null } | null;
@@ -3423,7 +3459,11 @@ function fakeDb(seed: {
       findMany: async () => []
     },
     localePreference: {
-      findUnique: async () => null
+      findUnique: async (input: { where: { whatsAppAccountId_subjectKind_subjectId: { subjectKind: string; subjectId: string } } }) => {
+        const key = input.where.whatsAppAccountId_subjectKind_subjectId;
+        const locale = key.subjectKind === 'SCOPE' ? seed.scopeLocales?.[key.subjectId] : undefined;
+        return locale ? { locale, subjectId: key.subjectId } : null;
+      }
     },
     pluginInstallation: {
       findFirst: async (input: { where?: { pluginId?: string | undefined; status?: string | undefined }; orderBy?: unknown }) =>
