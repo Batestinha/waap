@@ -1,7 +1,7 @@
 # Interaction policies for integration commands (proposal)
 
-Status: proposal, 2026-11-30. Follows #149 (command audiences). Integration Manager 1.6.0
-ships it once the remote side agrees.
+Status: agreed with Integration Manager's owner, 2026-11-30. Follows #149 (command
+audiences). Integration Manager 1.6.0 ships it once the remote catalog declares aliases.
 
 ## Problem
 
@@ -56,6 +56,12 @@ The contract states what a declared alias means:
    the remote sends them. `current` means the conversation's current chat, so it is
    private once the conversation has moved.
 4. **Undeclared aliases keep today's behaviour exactly.**
+5. **Granted reach stays private.** A member acting through granted reach
+   (`privateManagedTarget.acceptsGrantedReach`) has left every group of the scope. A
+   declared invocation for them must never route a private exchange to an `origin` or
+   `scope_chat` group. `fallback: "none"` keeps it private. Reach only decides what the
+   member may target, in the command guard; the declared policy decides where the
+   exchange goes after that.
 
 ## Integration Manager 1.6.0
 
@@ -67,13 +73,15 @@ The contract states what a declared alias means:
   created outside the command and prompt-lock handlers, so the notice and budget survive
   restarts.
 - Declare `workspace status` as immediate. `/register` and `workspace *` stay
-  undeclared until the remote declares the capabilities they dispatch to. Their routing
-  is the remote's.
+  undeclared until the remote declares the capabilities they dispatch to. A local
+  declaration would duplicate the remote's routing and could disagree with it. Today their
+  prompts are already private and requester-only.
 
 ## Rollout
 
 1. Contract: add the optional field. It is additive, so the protocol stays v2.
-2. Remote: declare `interaction` on aliases whose workflows already avoid group
+2. Remote, in the Workspace platform repository (the owner of the workspace-connector v2
+   contract there): declare `interaction` on aliases whose workflows already avoid group
    fallbacks. Start with registration and gallery upload, both guided with the requester.
 3. Integration Manager 1.6.0: map the field. Requires core API ^0.3.39.
 4. Live check: a group alias invocation gets the host's notice, then asks privately, with
