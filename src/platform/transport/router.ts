@@ -50,7 +50,7 @@ import {
   OUTBOUND_DOCUMENT_MAX_BYTES
 } from './transportFileLoader';
 import type { GroupControlGovernorRuntime } from './groupControlGovernor';
-import { privateSendTargetChatId, type PrivateMessageSafety, HOST_AUTHENTICATION_CODE_SEND } from './privateMessageSafety';
+import { privateSendTargetChatId, type PrivateMessageSafety, HOST_AUTHENTICATION_CODE_SEND, CREW_RESERVED_PRIVATE_SEND } from './privateMessageSafety';
 
 export const TRANSPORT_PROVIDER_STATUS_TIMEOUT_MS = 2_000;
 
@@ -503,8 +503,9 @@ class TransportRouterCore {
     }
     // Every private message passes the account's private message safety first, whoever sends it.
     const privateChatId = this.privateMessageSafety ? privateSendTargetChatId(methodName, args) : undefined;
-    if (privateChatId) {
-      const sendOptions = methodName === 'sendText' ? args[2] as Record<PropertyKey, unknown> | undefined : undefined;
+    const sendOptions = privateChatId && methodName === 'sendText' ? args[2] as Record<PropertyKey, unknown> | undefined : undefined;
+    // A crew-reserved send already counted against this account's budget when its employer chose it.
+    if (privateChatId && sendOptions?.[CREW_RESERVED_PRIVATE_SEND] !== true) {
       await this.privateMessageSafety!.admit(privateChatId, {
         hostAuthenticationCode: sendOptions?.[HOST_AUTHENTICATION_CODE_SEND] === true
       });

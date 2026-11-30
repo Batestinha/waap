@@ -242,6 +242,47 @@ export function hostAuthenticationCodeSend(): { [HOST_AUTHENTICATION_CODE_SEND]:
   return { [HOST_AUTHENTICATION_CODE_SEND]: true };
 }
 
+/**
+ * A private send whose budget was already reserved on this account's state (by its crew employer choosing it
+ * as the sender, see reservePrivateSend). The router skips admission for it; nothing else may set it.
+ */
+export const CREW_RESERVED_PRIVATE_SEND: unique symbol = Symbol('wabp.crew-reserved-private-send');
+
+export function crewReservedPrivateSend(): { [CREW_RESERVED_PRIVATE_SEND]: true } {
+  return { [CREW_RESERVED_PRIVATE_SEND]: true };
+}
+
+/** Who the person is to this account right now (contact, requester, newcomer or first contact), without changing anything. */
+export async function peekPrivateAudience(input: {
+  store: PrivateMessageSafetyStore; accountId: string; chatId: string; isContact: boolean; now: number;
+}): Promise<PrivateMessageAudience> {
+  if (input.isContact) return 'contact';
+  return input.store.update(input.accountId, (state) => ({
+    state,
+    result: (state.requesters[input.chatId] ?? 0) > input.now ? 'requester'
+      : (state.newcomers?.[input.chatId] ?? 0) > input.now ? 'newcomer' : 'first-contact'
+  }));
+}
+
+/**
+ * Counts one private send against an account's budget if its limits allow it right now (spacing included),
+ * and reports the audience; otherwise changes nothing and returns undefined. `newcomer` first records the
+ * person as a newcomer on that account (they joined a group the crew manages).
+ */
+export async function reservePrivateSend(input: {
+  store: PrivateMessageSafetyStore; accountId: string; chatId: string; isContact: boolean; now: number;
+  policy: PrivateMessageSafetyPolicy; newcomer?: boolean | undefined;
+}): Promise<PrivateMessageAudience | undefined> {
+  const policy = validatePrivateMessageSafetyPolicy({ ...input.policy });
+  return input.store.update(input.accountId, (state) => {
+    const seeded = input.newcomer && !input.isContact ? markPrivateNewcomer(state, input.chatId, input.now, policy) : state;
+    const decided = decidePrivateMessage(seeded, { chatId: input.chatId, isContact: input.isContact, now: input.now, jitterMs: 0, policy });
+    return decided.outcome.kind === 'send'
+      ? { state: decided.state, result: decided.outcome.audience }
+      : { state, result: undefined };
+  });
+}
+
 export function decidePrivateMessage(
   previous: PrivateMessageSafetyState,
   input: {

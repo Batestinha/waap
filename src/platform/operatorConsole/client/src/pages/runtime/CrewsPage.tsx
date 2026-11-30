@@ -23,7 +23,7 @@ const ACTION = (id: string) => `/api/v1/operator-console/actions/${id}`;
 const label = (binding: Binding | null | undefined, fallback = '—') => binding
   ? `${binding.account?.displayName ?? binding.displayName ?? binding.id}${binding.account?.phoneNumber ? ` (${binding.account.phoneNumber})` : ''}`
   : fallback;
-const DUTY_LABELS: Record<string, string> = { standby: 'Standby (ready to take over)' };
+const DUTY_LABELS: Record<string, string> = { standby: 'Standby (ready to take over)', privateMessages: 'Share private messages (sends some of the employer\'s background private messages, within its own limits)' };
 
 async function run<T>(id: string, body: Record<string, unknown>): Promise<T> {
   const response = await api<{ result: T }>(ACTION(id), { method: 'POST', bodyJson: body });

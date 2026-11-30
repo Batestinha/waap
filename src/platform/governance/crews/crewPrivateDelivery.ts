@@ -1,0 +1,171 @@
+import { createHash } from 'node:crypto';
+import { OutboxDeliveryClass, OutboxStatus, type OutboxMessage, type Prisma, type PrismaClient } from '@prisma/client';
+import { RuntimeConfigService } from '../../config/configModel';
+import {
+  archivedPrivateContactLookup,
+  peekPrivateAudience,
+  reservePrivateSend,
+  type PrivateMessageSafetyPolicy,
+  type PrivateMessageSafetyStore
+} from '../../transport/privateMessageSafety';
+import { crewRoleOf, readCrews } from './crewRegistry';
+
+/**
+ * Worker bots, phase 2: the employer's background private messages are spread across its crew.
+ *
+ * At send time the employer (which still checks the plugin's delivery guard) picks the sender for each
+ * recipient: someone who already talks to the employer stays with it; anyone else gets a stable order over
+ * the employer and its "private messages" workers (a worker the person already wrote to goes first), and the
+ * first member whose own limits allow a send right now is reserved and sends it. A worker therefore sends
+ * within seconds of the hand-off, under its own budget; the crew multiplies capacity, never one number's rate.
+ * When nobody can send now, the message stays with the employer and waits as before.
+ */
+export const CREW_HANDOFF_SUFFIX = ':crew';
+/** A handed-off message the worker has not sent within this long goes back to the employer. */
+export const CREW_HANDOFF_RECLAIM_MS = 10 * 60_000;
+const CREW_CACHE_MS = 30_000;
+const POLICY_CACHE_MS = 60_000;
+const READY_STATES = new Set(['READY']);
+
+export type CrewRoute =
+  | { kind: 'employer' }
+  | { kind: 'worker'; workerBindingId: string; outboxId: string };
+
+export interface CrewReservationMarker {
+  /** The binding whose budget was reserved; only that binding may skip admission for this row. */
+  bindingId: string;
+  employerBindingId: string;
+  reservedAt: string;
+}
+
+type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'runtimeSetting' | 'waMessage' | 'outboxMessage'>;
+
+interface Member { bindingId: string; accountId: string }
+
+export class CrewPrivateDelivery {
+  private crewCache: { at: number; workers: Member[] } | undefined;
+  private readonly policies = new Map<string, { at: number; policy: PrivateMessageSafetyPolicy }>();
+
+  constructor(private readonly options: {
+    db: Db;
+    store: PrivateMessageSafetyStore;
+    employer: Member;
+    wakeWorker: (workerBindingId: string, outboxId: string) => Promise<void>;
+    now?: (() => number) | undefined;
+  }) {}
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
+  }
+
+  /** Whether this row may be spread at all: a background, unattached private text. */
+  static eligible(row: Pick<OutboxMessage, 'chatId' | 'deliveryClass'>, payload: { kind: string; messageSlot?: unknown }): boolean {
+    return payload.kind === 'text' && !payload.messageSlot && row.deliveryClass === OutboxDeliveryClass.BACKGROUND
+      && (row.chatId.endsWith('@lid') || row.chatId.endsWith('@s.whatsapp.net') || row.chatId.endsWith('@c.us'));
+  }
+
+  /**
+   * Picks and reserves the sender for one private message, or returns undefined when nobody in the crew can
+   * send it now (the employer then admits it as usual, which holds it). The payload is the employer's, already
+   * past its delivery guard.
+   */
+  async route(row: OutboxMessage, payload: Record<string, unknown>): Promise<CrewRoute | undefined> {
+    const workers = await this.shareWorkers();
+    if (!workers.length) return undefined;
+    const now = this.now();
+    const employer = this.options.employer;
+    const employerIsContact = await archivedPrivateContactLookup(this.options.db, employer.bindingId)(row.chatId);
+    const audience = await peekPrivateAudience({ store: this.options.store, accountId: employer.accountId, chatId: row.chatId, isContact: employerIsContact, now });
+    // Someone who talks to the employer stays with it (its replies and commands live there).
+    if (audience === 'contact' || audience === 'requester') return undefined;
+
+    const contacts = new Set<string>();
+    for (const worker of workers) {
+      if (await archivedPrivateContactLookup(this.options.db, worker.bindingId)(row.chatId)) contacts.add(worker.bindingId);
+    }
+    const order = [employer, ...workers]
+      .map((member) => ({ member, contact: contacts.has(member.bindingId), rank: rendezvous(row.chatId, member.bindingId) }))
+      .sort((a, b) => Number(b.contact) - Number(a.contact) || b.rank.localeCompare(a.rank));
+    for (const { member, contact } of order) {
+      const reserved = await reservePrivateSend({
+        store: this.options.store, accountId: member.accountId, chatId: row.chatId, isContact: member === employer ? employerIsContact : contact,
+        now, policy: await this.policyFor(member.accountId), newcomer: audience === 'newcomer'
+      }).catch(() => undefined);
+      if (!reserved) continue;
+      if (member === employer) return { kind: 'employer' };
+      const outboxId = await this.handOff(row, payload, member, now);
+      return { kind: 'worker', workerBindingId: member.bindingId, outboxId };
+    }
+    return undefined;
+  }
+
+  /** Handed-off messages a worker didn't pick up in time (stopped, unlinked) come back to the employer; returns their ids. */
+  async reclaimStale(): Promise<string[]> {
+    const cutoff = new Date(this.now() - CREW_HANDOFF_RECLAIM_MS);
+    const stale = await this.options.db.outboxMessage.findMany({
+      // Only rows the worker never claimed: a claimed row may be mid-send, and a second send would duplicate it.
+      where: { dedupeKey: { endsWith: CREW_HANDOFF_SUFFIX }, status: OutboxStatus.PENDING, attempts: 0, createdAt: { lt: cutoff },
+        payloadJson: { path: ['crewReservation', 'employerBindingId'], equals: this.options.employer.bindingId } },
+      select: { id: true, dedupeKey: true }
+    });
+    const reclaimed: string[] = [];
+    for (const handoff of stale) {
+      const originalKey = handoff.dedupeKey.slice(0, -CREW_HANDOFF_SUFFIX.length);
+      const original = await this.options.db.outboxMessage.findUnique({ where: { dedupeKey: originalKey }, select: { id: true } });
+      if (!original) continue;
+      const taken = await this.options.db.outboxMessage.updateMany({
+        where: { id: handoff.id, status: OutboxStatus.PENDING, attempts: 0 },
+        data: { status: OutboxStatus.FAILED, nextAttemptAt: null, lastError: 'Not sent by the crew worker in time; back with the employer.' }
+      });
+      if (taken.count !== 1) continue;
+      await this.options.db.outboxMessage.update({ where: { id: original.id },
+        data: { status: OutboxStatus.RETRYING, nextAttemptAt: new Date(this.now()), lastError: null, sentAt: null } });
+      reclaimed.push(original.id);
+    }
+    return reclaimed;
+  }
+
+  private async handOff(row: OutboxMessage, payload: Record<string, unknown>, worker: Member, now: number): Promise<string> {
+    const { deliveryGuard: _checkedByEmployer, ...rest } = payload;
+    const crewReservation: CrewReservationMarker = { bindingId: worker.bindingId, employerBindingId: this.options.employer.bindingId, reservedAt: new Date(now).toISOString() };
+    const handoff = await this.options.db.outboxMessage.upsert({
+      where: { dedupeKey: row.dedupeKey + CREW_HANDOFF_SUFFIX },
+      create: { runtimeBindingId: worker.bindingId, dedupeKey: row.dedupeKey + CREW_HANDOFF_SUFFIX, chatId: row.chatId,
+        payloadJson: { ...rest, crewReservation } as unknown as Prisma.InputJsonValue, deliveryClass: row.deliveryClass, status: OutboxStatus.PENDING },
+      update: {}
+    });
+    await this.options.wakeWorker(worker.bindingId, handoff.id).catch(() => undefined);
+    return handoff.id;
+  }
+
+  private async shareWorkers(): Promise<Member[]> {
+    const now = this.now();
+    if (this.crewCache && now - this.crewCache.at < CREW_CACHE_MS) return this.crewCache.workers;
+    const document = await readCrews(this.options.db);
+    const membership = crewRoleOf(document, this.options.employer.bindingId);
+    const ids = membership?.role === 'employer'
+      ? membership.crew.workers.filter((worker) => worker.duties.includes('privateMessages')).map((worker) => worker.bindingId)
+      : [];
+    const bindings = ids.length ? await this.options.db.runtimeBinding.findMany({
+      where: { id: { in: ids }, desiredRunning: true },
+      select: { id: true, whatsAppAccountId: true, whatsAppSession: { select: { state: true } } }
+    }) : [];
+    const workers = bindings.filter((binding) => READY_STATES.has(String(binding.whatsAppSession?.state)))
+      .map((binding) => ({ bindingId: binding.id, accountId: binding.whatsAppAccountId }));
+    this.crewCache = { at: now, workers };
+    return workers;
+  }
+
+  private async policyFor(accountId: string): Promise<PrivateMessageSafetyPolicy> {
+    const cached = this.policies.get(accountId);
+    if (cached && this.now() - cached.at < POLICY_CACHE_MS) return cached.policy;
+    const policy = await new RuntimeConfigService(this.options.db as unknown as PrismaClient, accountId).privateMessageSafetyPolicy();
+    this.policies.set(accountId, { at: this.now(), policy });
+    return policy;
+  }
+}
+
+/** Highest-random-weight order: stable per recipient, and only that member's share moves when one leaves. */
+function rendezvous(chatId: string, bindingId: string): string {
+  return createHash('sha256').update(`${chatId}\u0000${bindingId}`).digest('hex');
+}

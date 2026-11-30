@@ -38,7 +38,24 @@ describe('privateDeliveryStatus', () => {
       { idempotencyKey: 'g', state: 'queued' },
       { idempotencyKey: 'h', state: 'unknown' }
     ]);
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ runtimeBindingId: 'runtime-1' }) }));
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { OR: [
+      expect.objectContaining({ runtimeBindingId: 'runtime-1' }), expect.objectContaining({ dedupeKey: expect.anything() })
+    ] } }));
+  });
+
+  it('follows a message the employer handed to a crew worker', async () => {
+    const { read } = status([
+      { dedupeKey: key('w'), status: OutboxStatus.SENT, lastError: 'Handed to crew worker bot-wa-tb1' },
+      { dedupeKey: key('w') + ':crew', status: OutboxStatus.SENT, sentAt: at('2026-09-01T10:00:03.000Z') },
+      { dedupeKey: key('x'), status: OutboxStatus.SENT, lastError: 'Handed to crew worker bot-wa-tb1' },
+      { dedupeKey: key('x') + ':crew', status: OutboxStatus.RETRYING, nextAttemptAt: at('2026-09-01T11:00:00.000Z'), lastError: 'Private message held: spacing' },
+      { dedupeKey: key('y'), status: OutboxStatus.SENT, lastError: 'Handed to crew worker bot-wa-tb1' }
+    ]);
+    await expect(read('scope-1', ['w', 'x', 'y'])).resolves.toEqual([
+      { idempotencyKey: 'w', state: 'sent', sentAt: '2026-09-01T10:00:03.000Z' },
+      { idempotencyKey: 'x', state: 'held', nextAttemptAt: '2026-09-01T11:00:00.000Z' },
+      { idempotencyKey: 'y', state: 'queued' }
+    ]);
   });
 
   it('reads nothing in a scope where the plugin is not enabled', async () => {

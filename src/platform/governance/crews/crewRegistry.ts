@@ -12,8 +12,9 @@ import type { Prisma, PrismaClient } from '@prisma/client';
  */
 export const CREWS_SETTING_KEY = 'runtime.crews.v1';
 
-export type CrewDuty = 'standby';
-export const CREW_DUTIES: readonly CrewDuty[] = ['standby'];
+/** standby: ready to take over, sends nothing. privateMessages: sends a share of the employer's background private messages. */
+export type CrewDuty = 'standby' | 'privateMessages';
+export const CREW_DUTIES: readonly CrewDuty[] = ['standby', 'privateMessages'];
 
 export interface CrewWorker {
   bindingId: string;

@@ -1,6 +1,7 @@
 import { formatPrivateDeliveryFallbackText, normalizePrivateDeliveryFallback } from '../transport/privateDeliveryFallback';
 import { isDeepStrictEqual } from 'node:util';
-import { isPrivateMessageHeldError, type PrivateMessageHeldError } from '../transport/privateMessageSafety';
+import { crewReservedPrivateSend, isPrivateMessageHeldError, type PrivateMessageHeldError } from '../transport/privateMessageSafety';
+import { CrewPrivateDelivery, type CrewReservationMarker, type CrewRoute } from '../governance/crews/crewPrivateDelivery';
 import type { OperatorContent } from '../operatorConsole/whatsappOperations';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -47,6 +48,8 @@ export type OutboxPayload =
       privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
       /** Past this time a message the private-message guard still holds expires (falls back or is dropped). */
       deliverBy?: string | undefined;
+      /** Set on a message the crew employer handed to this worker after reserving the worker's budget. */
+      crewReservation?: CrewReservationMarker | undefined;
       /** Which part of the account queued this message, restored when it is sent. */
       origin?: BotSendOrigin | undefined;
     }
@@ -105,6 +108,8 @@ export type OutboxDeliveryTurnResult =
 
 export interface OutboxServiceOptions {
   allowPluginDelivery?: (guard: NonNullable<Extract<OutboxPayload, { kind: 'text' }>['deliveryGuard']>, recipient: string) => Promise<boolean>;
+  /** Worker bots: picks and reserves the crew member that sends a background private text (see CrewPrivateDelivery). */
+  crewRoute?: ((row: OutboxMessage, payload: Record<string, unknown>) => Promise<CrewRoute | undefined>) | undefined;
   now?: (() => Date) | undefined;
   sleep?: ((ms: number) => Promise<void>) | undefined;
   wake?: ((input: { outboxId: string; reason: string }) => Promise<void>) | undefined;
@@ -133,6 +138,7 @@ export class OutboxService {
   private consecutiveInteractiveSends = 0;
   private readonly now: () => Date;
   private readonly allowPluginDelivery: OutboxServiceOptions['allowPluginDelivery'];
+  private readonly crewRoute: OutboxServiceOptions['crewRoute'];
   private readonly wait: (ms: number) => Promise<void>;
   private readonly wake?: ((input: { outboxId: string; reason: string }) => Promise<void>) | undefined;
 
@@ -143,6 +149,7 @@ export class OutboxService {
     options: OutboxServiceOptions = {}
   ) {
     this.allowPluginDelivery = options.allowPluginDelivery;
+    this.crewRoute = options.crewRoute;
     this.now = options.now ?? (() => new Date());
     this.wait = options.sleep ?? sleep;
     this.wake = options.wake;
@@ -271,6 +278,7 @@ export class OutboxService {
 
     try {
       const receipt = await this.deliver(row, transport);
+      if (isCrewHandoff(receipt)) return this.recordCrewHandoff(row, receipt, claimedAttempts);
       const sentAt = this.now();
       await this.db.outboxMessage.update({
         where: { id: row.id },
@@ -433,6 +441,18 @@ export class OutboxService {
       dwellMs: Math.max(0, this.now().getTime() - row.createdAt.getTime()), error };
   }
 
+  /** The employer handed this message to a crew worker: it is done here, and the worker's row carries it on. */
+  private async recordCrewHandoff(row: OutboxMessage, receipt: CrewHandoffReceipt, attempts: number): Promise<OutboxDeliveryTurnResult> {
+    const route = receipt[CREW_HANDOFF];
+    const sentAt = this.now();
+    await this.db.outboxMessage.update({ where: { id: row.id },
+      data: { status: OutboxStatus.SENT, sentAt, nextAttemptAt: null, lastError: `${CREW_HANDOFF_NOTE}${route.workerBindingId}` } });
+    await this.audit.record({ action: 'outbox.crew_handoff', targetJson: { outboxId: row.id, chatId: row.chatId },
+      metadataJson: { workerBindingId: route.workerBindingId, workerOutboxId: route.outboxId } }).catch(() => undefined);
+    return { kind: 'sent', outboxId: row.id, deliveryClass: row.deliveryClass, attempts, createdAt: row.createdAt, sentAt,
+      dwellMs: Math.max(0, sentAt.getTime() - row.createdAt.getTime()) };
+  }
+
   async retryOutboxMessage(input: { id: string; actorIdentityId?: string | undefined }): Promise<OutboxRetryResult> {
     const row = await this.db.outboxMessage.findUnique({
       where: { id: input.id }
@@ -581,12 +601,12 @@ export class OutboxService {
     };
   }
 
-  private async deliver(row: OutboxMessage, transport: TransportAdapter): Promise<OutboundSendResult | void> {
+  private async deliver(row: OutboxMessage, transport: TransportAdapter): Promise<OutboundSendResult | CrewHandoffReceipt | void> {
     const payload = readOutboxPayload(row);
     return withBotSendOrigin(outboxSendOrigin(payload), () => this.deliverPayload(row, payload, transport));
   }
 
-  private async deliverPayload(row: OutboxMessage, payload: OutboxPayload, transport: TransportAdapter): Promise<OutboundSendResult | void> {
+  private async deliverPayload(row: OutboxMessage, payload: OutboxPayload, transport: TransportAdapter): Promise<OutboundSendResult | CrewHandoffReceipt | void> {
     if (payload.kind === 'text' && payload.deliveryGuard) {
       if (!this.allowPluginDelivery) throw new Error('Private delivery check unavailable.');
       if (row.chatId.endsWith('@g.us') || payload.privateDeliveryFallback || !await this.allowPluginDelivery(payload.deliveryGuard, row.chatId)) {
@@ -625,7 +645,16 @@ export class OutboxService {
       return transport.sendMedia(row.chatId,file,{...options,caption:content.caption,sticker:content.kind === 'sticker',voice:content.voice,gif:content.gif,viewOnce:content.viewOnce});
     }
     if (payload.kind === 'text') {
+      // Worker bots: a crew-reserved send already counted against this binding's limits; otherwise the employer
+      // may hand an eligible background private text to a worker whose limits allow it now (guard checked above).
+      let reserved = isFreshCrewReservation(payload.crewReservation, row.runtimeBindingId, this.now());
+      if (!reserved && !payload.crewReservation && this.crewRoute && CrewPrivateDelivery.eligible(row, payload)) {
+        const route = await this.crewRoute(row, payload as unknown as Record<string, unknown>);
+        if (route?.kind === 'worker') return { [CREW_HANDOFF]: route };
+        reserved = route?.kind === 'employer';
+      }
       return transport.sendText(row.chatId, payload.text, {
+        ...(reserved ? crewReservedPrivateSend() : {}),
         ...(payload.messageSlot ? { messageSlot: payload.messageSlot } : {}),
         ...(payload.urlPreview ? { urlPreview: payload.urlPreview } : {}),
         ...(payload.idempotencyKey ? { idempotencyKey: payload.idempotencyKey } : {}),
@@ -651,6 +680,23 @@ export class OutboxService {
       ? Math.min(INTERACTIVE_FAIRNESS_BURST, this.consecutiveInteractiveSends + 1)
       : 0;
   }
+}
+
+const CREW_HANDOFF: unique symbol = Symbol('wabp.outbox.crew-handoff');
+/** lastError of an employer row handed to a crew worker; privateDeliveryStatus follows it to the worker's row. */
+export const CREW_HANDOFF_NOTE = 'Handed to crew worker ';
+const CREW_RESERVATION_FRESH_MS = 5 * 60_000;
+type CrewHandoffReceipt = { [CREW_HANDOFF]: Extract<CrewRoute, { kind: 'worker' }> };
+
+function isCrewHandoff(value: unknown): value is CrewHandoffReceipt {
+  return typeof value === 'object' && value !== null && CREW_HANDOFF in value;
+}
+
+/** Only the binding the employer reserved may skip admission, and only soon after the reservation. */
+function isFreshCrewReservation(marker: CrewReservationMarker | undefined, runtimeBindingId: string, now: Date): boolean {
+  if (!marker || marker.bindingId !== runtimeBindingId) return false;
+  const at = Date.parse(marker.reservedAt);
+  return Number.isFinite(at) && now.getTime() - at >= 0 && now.getTime() - at <= CREW_RESERVATION_FRESH_MS;
 }
 
 function readOutboxPayload(row: Pick<OutboxMessage, 'payloadJson'>): OutboxPayload {

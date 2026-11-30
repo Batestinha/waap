@@ -3,6 +3,9 @@ import type { PluginPrivateDeliveryStatus, PrivateDeliveryStatus } from '../../.
 
 const MAX_KEYS = 500;
 const FALLBACK_SUFFIX = ':deliver-by-fallback';
+/** Worker bots: an employer row handed to a crew worker continues as `<key>:crew` on the worker's binding. */
+const CREW_SUFFIX = ':crew';
+const CREW_HANDOFF_NOTE = 'Handed to crew worker ';
 
 /**
  * A plugin's view of its own queued private messages (Core API 0.3.42). It reads only outbox rows the
@@ -20,15 +23,20 @@ export function createPrivateDeliveryStatus(input: {
     if (!keys.length || !await input.enabledFor(scopeId)) return keys.map((idempotencyKey) => ({ idempotencyKey, state: 'unknown' }));
     const prefix = `plugin:${input.pluginId}:${scopeId}:`;
     const dedupeKeys = keys.flatMap((key) => [prefix + key, prefix + key + FALLBACK_SUFFIX]);
+    const crewKeys = keys.flatMap((key) => [prefix + key + CREW_SUFFIX, prefix + key + CREW_SUFFIX + FALLBACK_SUFFIX]);
     const rows = await input.db.outboxMessage.findMany({
-      where: { runtimeBindingId: input.runtimeBindingId, dedupeKey: { in: dedupeKeys } },
+      where: { OR: [{ runtimeBindingId: input.runtimeBindingId, dedupeKey: { in: dedupeKeys } }, { dedupeKey: { in: crewKeys } }] },
       select: { dedupeKey: true, status: true, nextAttemptAt: true, sentAt: true, lastError: true }
     });
     const byKey = new Map(rows.map((row) => [row.dedupeKey, row]));
     return keys.map((idempotencyKey): PrivateDeliveryStatus => {
-      const row = byKey.get(prefix + idempotencyKey);
-      if (!row) return { idempotencyKey, state: 'unknown' };
-      const fallback = byKey.get(prefix + idempotencyKey + FALLBACK_SUFFIX);
+      const own = byKey.get(prefix + idempotencyKey);
+      if (!own) return { idempotencyKey, state: 'unknown' };
+      const handedOff = own.status === OutboxStatus.SENT && own.lastError?.startsWith(CREW_HANDOFF_NOTE);
+      const base = prefix + idempotencyKey + (handedOff ? CREW_SUFFIX : '');
+      const row = handedOff ? byKey.get(base) : own;
+      if (!row) return { idempotencyKey, state: 'queued' };
+      const fallback = byKey.get(base + FALLBACK_SUFFIX);
       const at = (date: Date | null) => (date ? { sentAt: date.toISOString() } : {});
       const next = (date: Date | null) => (date ? { nextAttemptAt: date.toISOString() } : {});
       switch (row.status) {

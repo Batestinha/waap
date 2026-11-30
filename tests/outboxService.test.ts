@@ -541,6 +541,55 @@ describe('OutboxService enqueue and payload behavior', () => {
 });
 
 
+describe('OutboxService crew hand-off', () => {
+  it('hands an eligible private text to the crew worker the router picked and records it', async () => {
+    const row = outboxRow({ chatId: 'person@lid' });
+    const db = sendDb(row);
+    const audit = { record: vi.fn(async () => undefined) };
+    const crewRoute = vi.fn(async () => ({ kind: 'worker' as const, workerBindingId: 'bot-wa-tb1', outboxId: 'handoff-1' }));
+    const transport = transportMock();
+    const service = new OutboxService(db as never, audit as never, 'runtime-1', { now: () => SELECTED_AT, sleep: async () => undefined, crewRoute });
+
+    await expect(service.sendNext(transport)).resolves.toMatchObject({ kind: 'sent', outboxId: row.id });
+    expect(transport.sendText).not.toHaveBeenCalled();
+    expect(db.outboxMessage.update).toHaveBeenCalledWith({ where: { id: row.id }, data: expect.objectContaining({
+      status: OutboxStatus.SENT, lastError: 'Handed to crew worker bot-wa-tb1' }) });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'outbox.crew_handoff',
+      metadataJson: { workerBindingId: 'bot-wa-tb1', workerOutboxId: 'handoff-1' } }));
+  });
+
+  it('sends a crew-reserved row without admitting it again, only on the reserved binding', async () => {
+    const { CREW_RESERVED_PRIVATE_SEND } = await import('../src/platform/transport/privateMessageSafety');
+    for (const [bindingId, reserved] of [['runtime-1', true], ['bot-other', false]] as const) {
+      const row = outboxRow({ chatId: 'person@lid', payloadJson: { kind: 'text', text: 'Olá',
+        crewReservation: { bindingId, employerBindingId: 'bot-wa-giz', reservedAt: SELECTED_AT.toISOString() } } });
+      const crewRoute = vi.fn();
+      const transport = transportMock();
+      const service = new OutboxService(sendDb(row) as never, { record: vi.fn(async () => undefined) } as never, 'runtime-1',
+        { now: () => SELECTED_AT, sleep: async () => undefined, crewRoute });
+      await service.sendNext(transport);
+      const options = vi.mocked(transport.sendText).mock.calls[0]![2] as Record<PropertyKey, unknown>;
+      expect(options[CREW_RESERVED_PRIVATE_SEND] === true).toBe(reserved);
+      expect(crewRoute).not.toHaveBeenCalled();
+    }
+  });
+
+  it('sends on the employer, reserved, when the router picks the employer; groups never reach the router', async () => {
+    const { CREW_RESERVED_PRIVATE_SEND } = await import('../src/platform/transport/privateMessageSafety');
+    const crewRoute = vi.fn(async () => ({ kind: 'employer' as const }));
+    for (const chatId of ['person@lid', 'group@g.us']) {
+      const row = outboxRow({ chatId });
+      const transport = transportMock();
+      const service = new OutboxService(sendDb(row) as never, { record: vi.fn(async () => undefined) } as never, 'runtime-1',
+        { now: () => SELECTED_AT, sleep: async () => undefined, crewRoute });
+      await service.sendNext(transport);
+      const options = vi.mocked(transport.sendText).mock.calls[0]![2] as Record<PropertyKey, unknown>;
+      expect(options[CREW_RESERVED_PRIVATE_SEND] === true).toBe(chatId === 'person@lid');
+    }
+    expect(crewRoute).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('OutboxService private message safety holds', () => {
   it('gives back the attempt, waits until the hold ends and keeps the chat order', async () => {
     const retryAt = new Date('2026-09-01T10:20:00.000Z');

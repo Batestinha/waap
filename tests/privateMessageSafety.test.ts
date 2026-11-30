@@ -16,6 +16,7 @@ import {
   notePrivateThrottle,
   privateSendTargetChatId,
   hostAuthenticationCodeSend,
+  crewReservedPrivateSend,
   type PrivateMessageSafetyState
 } from '../src/platform/transport/privateMessageSafety';
 import { privateMessageSafetyPolicyFromSetting } from '../src/platform/config/configModel';
@@ -220,6 +221,22 @@ describe('PrivateMessageSafety', () => {
     await transport.sendText('member@lid', 'code', { sensitiveContent: 'authentication-code', ...hostAuthenticationCodeSend() });
     await transport.sendText('member@lid', 'label only', { sensitiveContent: 'authentication-code' });
     expect(admit.mock.calls).toEqual([['member@lid', { hostAuthenticationCode: true }], ['member@lid', { hostAuthenticationCode: false }]]);
+  });
+
+  it('skips admission only for an in-process crew-reserved send', async () => {
+    const admit = vi.fn(async () => 'first-contact' as const);
+    const adapter = new MockTransportAdapter();
+    vi.spyOn(adapter, 'sendText').mockResolvedValue({ messageId: 'm1' } as never);
+    const transport = createTransportRouter([{ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }], {
+      identityAddresses: { resolveDeliveryAddress: async (wid: string) => wid, resolveGroupParticipantAddress: async (wid: string) => wid, resolveMentionAddress: async (wid: string) => wid },
+      groupControlGovernor: createTestGroupControlGovernorRuntime(),
+      privateMessageSafety: { admit, noteSendFailure: vi.fn(), markRequester: vi.fn(), close: vi.fn() } as never
+    });
+    await transport.sendText('member@lid', 'reserved', { ...crewReservedPrivateSend() });
+    // Across a JSON bridge (plugins) the marker cannot arrive, so nobody outside the host can skip admission.
+    await transport.sendText('member@lid', 'forged', JSON.parse(JSON.stringify({ ...crewReservedPrivateSend() })));
+    expect(admit.mock.calls.map(([chatId]) => chatId)).toEqual(['member@lid']);
+    expect(adapter.sendText).toHaveBeenCalledTimes(2);
   });
 
   it('waits out the short spacing inline and holds a second first contact', async () => {

@@ -71,11 +71,14 @@ import {
   createOutboxDeliveryQueue,
   createOutboxDeliveryWorker,
   createOutboxWakeCallback,
+  enqueueOutboxWake,
   enqueueOutboxWakeIfNeeded,
-  getOutboxQueueName
+  getOutboxQueueName,
+  type OutboxDeliveryQueue
 } from '../../platform/outbox/outboxDeliveryQueue';
+import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivateDelivery';
 import { createRuntimeTransport } from '../../platform/transport/factory';
-import { archivedPrivateContactLookup, markPrivateMessageNewcomer, markPrivateMessageRequester } from '../../platform/transport/privateMessageSafety';
+import { archivedPrivateContactLookup, createRedisPrivateMessageSafetyStore, markPrivateMessageNewcomer, markPrivateMessageRequester } from '../../platform/transport/privateMessageSafety';
 import { commandConversationTransport } from '../../adminBot/router/commandConversationTransport';
 import {
   mentionsFromWids,
@@ -425,12 +428,28 @@ async function main(): Promise<void> {
   const queue = createJobQueue(config);
   const assistantContinuationQueue = createAssistantContinuationQueue(config);
   const outboxQueue = createOutboxDeliveryQueue(config);
+  // Worker bots: background private texts may be sent by a crew worker whose limits allow it now.
+  const crewWorkerQueues = new Map<string, OutboxDeliveryQueue>();
+  const crewPrivateDelivery = new CrewPrivateDelivery({
+    db: prisma,
+    store: createRedisPrivateMessageSafetyStore(config.REDIS_URL),
+    employer: { bindingId: config.RUNTIME_BINDING_ID, accountId: config.WHATSAPP_ACCOUNT_ID },
+    wakeWorker: async (workerBindingId, outboxId) => {
+      let queue = crewWorkerQueues.get(workerBindingId);
+      if (!queue) {
+        queue = createOutboxDeliveryQueue({ REDIS_URL: config.REDIS_URL, RUNTIME_BINDING_ID: workerBindingId });
+        crewWorkerQueues.set(workerBindingId, queue);
+      }
+      await enqueueOutboxWake(queue, { reason: 'crew-handoff', idempotencyKey: `message:${outboxId}` });
+    }
+  });
   const outbox = new OutboxService(
     prisma,
     new PrismaAuditLogger(prisma),
     config.RUNTIME_BINDING_ID,
     {
       wake: createOutboxWakeCallback(outboxQueue),
+      crewRoute: (row, payload) => crewPrivateDelivery.route(row, payload),
       allowPluginDelivery: async (guard, recipient) => {
         if (!await pluginManager.isEnabled(guard.pluginId, guard.scopeId)) return false;
         const result = await pluginServiceRegistry.forPlugin(guard.pluginId).call<{ allowed: boolean }>({
@@ -441,6 +460,13 @@ async function main(): Promise<void> {
       }
     }
   );
+  const crewReclaimWake = createOutboxWakeCallback(outboxQueue);
+  const crewReclaimTimer = setInterval(() => {
+    void crewPrivateDelivery.reclaimStale()
+      .then((ids) => Promise.all(ids.map((outboxId) => crewReclaimWake({ outboxId, reason: 'crew-reclaimed' }))))
+      .catch((error) => logger.warn({ error }, 'Crew hand-off reclaim failed'));
+  }, 2 * 60_000);
+  crewReclaimTimer.unref?.();
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, undefined, chatReadConfinements);
   const archiveGroupUrl = chatArchiveWebConfig ? createChatArchiveGroupUrlResolver({ db: prisma,
