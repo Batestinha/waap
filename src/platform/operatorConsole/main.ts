@@ -10,6 +10,8 @@ import { createDefaultOperatorConsoleModules } from './defaultModules';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { prisma } from '../db/prisma';
+import { loadConfig } from '../config/runtimeConfig';
+import { warmConsolePluginSources } from './consolePluginSource';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
 
 async function main(): Promise<void> {
@@ -39,6 +41,12 @@ async function main(): Promise<void> {
 
   await server.listen({ host: config.host, port: config.port });
   compatibility.start();
+  // Verify and load every installed plugin once in the background, so the first settings page after a release
+  // reads them warm instead of hashing each plugin's artifact on the operator's request.
+  setTimeout(() => {
+    void warmConsolePluginSources(prisma, loadConfig()).then((count) => accountRuntimes.appendLauncherLog(
+      `[operator-console] Verified ${count} installed plugin package${count === 1 ? '' : 's'} for the console.`)).catch(() => undefined);
+  }, 5_000).unref();
   accountRuntimes.appendLauncherLog(`Operator console: ${config.publicOrigin}`);
   if (restoredRuntimeEnvFiles) {
     accountRuntimes.appendLauncherLog(`[operator-console] Restored ${restoredRuntimeEnvFiles} runtime binding env file${restoredRuntimeEnvFiles === 1 ? '' : 's'} from database.`);
