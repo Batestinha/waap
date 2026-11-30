@@ -28,6 +28,11 @@ export interface PluginDataAdoptionPlan {
   toAccountId: string;
   source: PluginDataCensus;
   target: PluginDataCensus;
+  /** Latest applied data version per plugin in each account's ledger (PluginDataMigration). */
+  dataVersions: Record<string, { source: string | null; target: string | null }>;
+  /** Database migrations the target's files have and the adopted source files lack: the target's
+   * startup applies them to the adopted copies. */
+  pendingOnAdoptedFiles: Array<{ plugin: string; database: string; migrations: string[] }>;
   blockers: string[];
 }
 
@@ -77,15 +82,62 @@ async function stoppedBlockers(db: PrismaClient, accountIds: readonly string[]):
   return bindings.filter((binding) => binding.desiredRunning).map((binding) => `Stop ${binding.id} first: plugin databases are copied while no runtime has them open.`);
 }
 
+function appliedMigrations(file: string): Set<string> | undefined {
+  let db: RawSqlite | undefined;
+  try {
+    db = openReadOnly(file);
+    return new Set(db.prepare('SELECT name FROM _plugin_database_migrations').all().map((row) => String(row.name)));
+  } catch {
+    return undefined;
+  } finally {
+    db?.close();
+  }
+}
+
+async function latestDataVersions(db: PrismaClient, accountId: string): Promise<Map<string, string>> {
+  const rows = await db.pluginDataMigration.findMany({ where: { whatsAppAccountId: accountId, status: 'APPLIED' },
+    orderBy: [{ appliedAt: 'desc' }], select: { pluginId: true, toDataVersion: true } });
+  const latest = new Map<string, string>();
+  for (const row of rows) if (!latest.has(row.pluginId)) latest.set(row.pluginId, row.toDataVersion);
+  return latest;
+}
+
 export async function planPluginDataAdoption(db: PrismaClient, input: {
   rootDir: string; fromAccountId: string; toAccountId: string; watchScopeIds?: readonly string[] | undefined;
 }): Promise<PluginDataAdoptionPlan> {
   const watch = input.watchScopeIds ?? [];
+  const blockers = await stoppedBlockers(db, [input.fromAccountId, input.toAccountId]);
+  // The data-migration ledger stays with each account, so both must stand at the same version.
+  const [sourceVersions, targetVersions] = await Promise.all([latestDataVersions(db, input.fromAccountId), latestDataVersions(db, input.toAccountId)]);
+  const dataVersions: PluginDataAdoptionPlan['dataVersions'] = {};
+  for (const pluginId of [...new Set([...sourceVersions.keys(), ...targetVersions.keys()])].sort()) {
+    const source = sourceVersions.get(pluginId) ?? null;
+    const target = targetVersions.get(pluginId) ?? null;
+    dataVersions[pluginId] = { source, target };
+    if (source !== target) blockers.push(`${pluginId}: the source account's data is at version ${source ?? 'none'}, the target's at ${target ?? 'none'}; align them first.`);
+  }
+  // Operator migrations never run at startup: an adopted file must already have every one the installed
+  // version declares.
+  const installed = await db.pluginInstallation.findMany({ where: { status: 'INSTALLED' }, select: { pluginId: true, packageManifestJson: true } });
+  const pendingOnAdoptedFiles: PluginDataAdoptionPlan['pendingOnAdoptedFiles'] = [];
+  for (const row of installed) {
+    const databases = ((row.packageManifestJson as { databases?: Array<{ name: string; operatorMigrations?: string[] }> } | null)?.databases) ?? [];
+    for (const database of databases) {
+      const file = (account: string) => path.join(input.rootDir, account, row.pluginId, `${database.name}.sqlite`);
+      const source = appliedMigrations(file(input.fromAccountId));
+      if (!source) continue;
+      const missing = (database.operatorMigrations ?? []).filter((name) => !source.has(name));
+      if (missing.length) blockers.push(`${row.pluginId}/${database.name}: the source file lacks operator migration(s) ${missing.join(', ')}.`);
+      const target = appliedMigrations(file(input.toAccountId));
+      const pending = target ? [...target].filter((name) => !source.has(name)).sort() : [];
+      if (pending.length) pendingOnAdoptedFiles.push({ plugin: row.pluginId, database: database.name, migrations: pending });
+    }
+  }
   return {
     rootDir: input.rootDir, fromAccountId: input.fromAccountId, toAccountId: input.toAccountId,
     source: await accountCensus(input.rootDir, input.fromAccountId, watch),
     target: await accountCensus(input.rootDir, input.toAccountId, watch),
-    blockers: await stoppedBlockers(db, [input.fromAccountId, input.toAccountId])
+    dataVersions, pendingOnAdoptedFiles, blockers
   };
 }
 
@@ -93,7 +145,7 @@ export interface PluginDataAdoptionReceipt { targetDir: string; backupDir: strin
 
 /** Sets the target account's plugin data aside under <root>/.adoption-backups/ and copies the source's in. */
 export async function adoptPluginDatabases(db: PrismaClient, input: { rootDir: string; fromAccountId: string; toAccountId: string; label: string; now?: Date | undefined }): Promise<PluginDataAdoptionReceipt> {
-  const blockers = await stoppedBlockers(db, [input.fromAccountId, input.toAccountId]);
+  const { blockers } = await planPluginDataAdoption(db, input);
   if (blockers.length) throw new Error(blockers.join(' '));
   const at = (input.now ?? new Date()).toISOString();
   const sourceDir = path.join(input.rootDir, input.fromAccountId);
@@ -114,11 +166,14 @@ export async function restorePluginDatabaseBackup(input: { receipt: PluginDataAd
 }
 
 /** Jobs the queue still holds for a scope; active jobs can't move and block. */
-export interface ScopeJobPlan { movable: number; active: number; byPlugin: Record<string, number> }
+export interface ScopeJobPlan { movable: number; active: number; byPlugin: Record<string, number>; byType: Record<string, number> }
 
 type BotQueue = Pick<Queue, 'getJobs' | 'add'>;
 type QueuedJob = { id?: string | undefined; name: string; data: { type?: string; payload?: Record<string, unknown> }; opts: JobsOptions; timestamp: number; delay: number; remove(): Promise<void> };
 const MOVABLE_STATES = ['delayed', 'waiting', 'paused', 'prioritized'] as const;
+
+/** `pluginId:jobName`, the unit an operator can choose to drop instead of move. */
+const jobType = (job: QueuedJob) => `${String(job.data.payload?.pluginId)}:${String(job.data.payload?.jobName)}`;
 
 const forScope = (job: QueuedJob, scopeIds: ReadonlySet<string>) =>
   job.name === 'plugin.job' && typeof job.data?.payload?.scopeId === 'string' && scopeIds.has(job.data.payload.scopeId);
@@ -128,8 +183,12 @@ export async function planScopeJobs(source: BotQueue, scopeIds: readonly string[
   const movable = ((await source.getJobs([...MOVABLE_STATES])) as unknown as QueuedJob[]).filter((job) => forScope(job, scopes));
   const active = ((await source.getJobs(['active'])) as unknown as QueuedJob[]).filter((job) => forScope(job, scopes));
   const byPlugin: Record<string, number> = {};
-  for (const job of movable) byPlugin[String(job.data.payload?.pluginId)] = (byPlugin[String(job.data.payload?.pluginId)] ?? 0) + 1;
-  return { movable: movable.length, active: active.length, byPlugin };
+  const byType: Record<string, number> = {};
+  for (const job of movable) {
+    byPlugin[String(job.data.payload?.pluginId)] = (byPlugin[String(job.data.payload?.pluginId)] ?? 0) + 1;
+    byType[jobType(job)] = (byType[jobType(job)] ?? 0) + 1;
+  }
+  return { movable: movable.length, active: active.length, byPlugin, byType };
 }
 
 /**
@@ -137,14 +196,25 @@ export async function planScopeJobs(source: BotQueue, scopeIds: readonly string[
  * same job ID with its remaining delay and options, then removed from the source. Group ids are mapped
  * to the target's registry. A command conversation belongs to the source bot's chat and is dropped.
  */
-export async function moveScopeJobs(input: { source: BotQueue; target: BotQueue; scopeIds: readonly string[]; groupMap: ReadonlyMap<string, string>; now?: Date | undefined }): Promise<{ moved: number; skipped: number }> {
+export async function moveScopeJobs(input: {
+  source: BotQueue; target: BotQueue; scopeIds: readonly string[]; groupMap: ReadonlyMap<string, string>;
+  /** `pluginId:jobName` types removed from the source instead of moved (recorded in the result). */
+  drop?: ReadonlySet<string> | undefined;
+  now?: Date | undefined;
+}): Promise<{ moved: number; skipped: number; dropped: Array<{ id: string | undefined; type: string }> }> {
   const plan = await planScopeJobs(input.source, input.scopeIds);
   if (plan.active) throw new Error(`${plan.active} job(s) of the scope are running on the source; stop the source runtime first.`);
   const now = (input.now ?? new Date()).getTime();
   const scopes = new Set(input.scopeIds);
   let moved = 0;
   let skipped = 0;
+  const dropped: Array<{ id: string | undefined; type: string }> = [];
   for (const job of ((await input.source.getJobs([...MOVABLE_STATES])) as unknown as QueuedJob[]).filter((item) => forScope(item, scopes))) {
+    if (input.drop?.has(jobType(job))) {
+      await job.remove();
+      dropped.push({ id: job.id, type: jobType(job) });
+      continue;
+    }
     const { commandConversation: _conversation, ...payload } = job.data.payload ?? {};
     if (typeof payload.groupId === 'string') payload.groupId = input.groupMap.get(payload.groupId) ?? payload.groupId;
     const { delay: _delay, repeat, jobId: _jobId, ...opts } = job.opts;
@@ -157,7 +227,7 @@ export async function moveScopeJobs(input: { source: BotQueue; target: BotQueue;
     await job.remove();
     moved += 1;
   }
-  return { moved, skipped };
+  return { moved, skipped, dropped };
 }
 
 /** What a copy of a scope (made before transfers existed) was used for, before it is removed. */

@@ -45,6 +45,8 @@ export interface ScopeTransferPlan {
   to: ScopeTransferEndpoint;
   groups: ScopeTransferGroupPlan[];
   coverageGrants: Array<{ rootChatId: string; pluginId: string; enabled: boolean; targetExists: boolean }>;
+  /** Plugins enabled for the scope: they follow it and act through the target bot after apply. */
+  enabledPlugins: string[];
   rekeyed: Record<string, number>;
   /** Rebuilt by the target's participant sync. */
   dropped: { identityAccessRecords: number };
@@ -73,6 +75,8 @@ export interface ScopeTransferReceipt {
   remappedGroupIdFields: Array<{ table: 'AccessRestriction'; id: string; previous: unknown }>;
   personality?: { id: string; botIdentityId: string } | undefined;
   droppedAccessRecords: number;
+  /** Plugins enabled for the scope at apply: from now on they act through the target bot. */
+  enabledPlugins: string[];
 }
 
 type Db = PrismaClient;
@@ -200,6 +204,8 @@ export async function planScopeAccountTransfer(db: Db, input: { scopeId: string;
     to: { accountId: to.accountId, bindingId: to.bindingId },
     groups,
     coverageGrants,
+    enabledPlugins: (await db.pluginInstance.findMany({ where: { scopeId: scope.id, enabled: true }, select: { pluginId: true }, orderBy: { pluginId: 'asc' } }))
+      .map((row) => row.pluginId),
     rekeyed: {
       localePreference: localeSource, languagePacks: packs, pluginIdentityConfigs: identityConfigs,
       assistantPersonality: targetPersonality ? 0 : personality, accessRestrictions: restrictions,
@@ -242,7 +248,7 @@ export async function applyScopeAccountTransfer(db: Db, input: {
     const receipt: ScopeTransferReceipt = {
       transferId: record.id, appliedAt: now.toISOString(), createdTargetGroupIds: [], groupMap: {}, updatedTargetGroups: [], observedSourceGroups: [],
       scopeGroupMoves: [], createdGrantIds: [], disabledSourceGrantIds: [], rekeyedIds: {},
-      remappedGroupIdFields: [], droppedAccessRecords: 0
+      remappedGroupIdFields: [], droppedAccessRecords: 0, enabledPlugins: plan.enabledPlugins
     };
 
     // 1. Groups: the target binding's registry row for each chat, with the source's enrollment and mode.

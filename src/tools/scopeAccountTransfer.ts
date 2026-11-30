@@ -9,7 +9,7 @@
  *   … data-plan  --from-account <id> --to-account <id> [--watch <scopeId,…>]   plugin databases of both accounts
  *   … data-adopt --from-account <id> --to-account <id> --label <name>        target adopts the source's plugin data (backup kept)
  *   … jobs-plan  --from-binding <id> --scope <id>
- *   … jobs-move  --transfer <id>                                            the scope's queued plugin jobs to the target queue
+ *   … jobs-move  --transfer <id> [--drop <pluginId:jobName,…>]              the scope's queued plugin jobs to the target queue
  *   … copy-activity --scope <copy id> --since <ISO>
  *   … copy-remove   --copy <copy id> --into <scope id> --actor <who> --reason <why>
  *
@@ -51,7 +51,8 @@ async function main(): Promise<void> {
       label: { type: 'string' },
       since: { type: 'string' },
       copy: { type: 'string' },
-      into: { type: 'string' }
+      into: { type: 'string' },
+      drop: { type: 'string' }
     }
   });
   const command = positionals[0];
@@ -89,7 +90,8 @@ async function main(): Promise<void> {
         const receipt = transfer.receiptJson as { groupMap?: Record<string, string> } | null;
         const [source, target] = [queue(transfer.fromBindingId), queue(transfer.toBindingId)];
         try {
-          result = await moveScopeJobs({ source, target, scopeIds: [transfer.scopeId], groupMap: new Map(Object.entries(receipt?.groupMap ?? {})) });
+          result = await moveScopeJobs({ source, target, scopeIds: [transfer.scopeId], groupMap: new Map(Object.entries(receipt?.groupMap ?? {})),
+            drop: new Set((values.drop ?? '').split(',').map((type) => type.trim()).filter(Boolean)) });
         } finally { await Promise.all([source.close(), target.close()]); }
       }
     } else if (command === 'copy-activity') {
