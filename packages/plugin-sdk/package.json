@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.51",
+  "version": "0.3.52",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -107,6 +107,10 @@
     "./access-restrictions": {
       "types": "./dist/access-restrictions.d.ts",
       "default": "./dist/access-restrictions.js"
+    },
+    "./console-view": {
+      "types": "./dist/console-view.d.ts",
+      "default": "./dist/console-view.js"
     },
     "./newcomer-guide": {
       "types": "./dist/newcomer-guide.d.ts",
@@ -417,6 +421,9 @@
       ],
       "access-restrictions": [
         "dist/access-restrictions.d.ts"
+      ],
+      "console-view": [
+        "dist/console-view.d.ts"
       ],
       "newcomer-guide": [
         "dist/newcomer-guide.d.ts"
