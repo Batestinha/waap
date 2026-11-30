@@ -348,7 +348,14 @@ func memoryRecycleReason(observation RecoveryObservation, state *RecoveryState, 
 		state.HighMemorySince = time.Time{}
 		return ""
 	}
-	if observation.MemoryCurrent*100 >= observation.MemoryLimit*95 {
+	// memory.current includes page cache the kernel reclaims on its own: a just-started bot reading its
+	// files fills it, which is not pressure. Critical means anonymous memory near the limit; the raw
+	// total only counts when the anon figure is unavailable.
+	pressure := observation.MemoryAnon
+	if pressure == 0 {
+		pressure = observation.MemoryCurrent
+	}
+	if pressure*100 >= observation.MemoryLimit*95 {
 		return "memory_critical"
 	}
 	if observation.MemoryCurrent*100 >= observation.MemoryLimit*85 && observation.MemoryAnon*2 >= observation.MemoryCurrent {
