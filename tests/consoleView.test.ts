@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import { CONSOLE_VIEW_LIMITS, consoleViewActionUrl, parseConsoleView } from '../packages/plugin-sdk/src/console-view';
+import { cellText } from '../src/platform/operatorConsole/client/src/builders/GenericConsoleView';
+
+const endpoints = ['state', 'terminate', 'save'];
+const view = {
+  kind: 'console-view.v1', title: 'Events',
+  blocks: [
+    { type: 'heading', text: 'Upcoming' },
+    { type: 'stats', items: [{ label: 'Open', value: 3, tone: 'success' }, { label: 'Window', value: '09:00–21:00' }] },
+    { type: 'table', columns: [{ key: 'title', label: 'Event' }, { key: 'members', label: 'Going' }],
+      rows: [{ id: 'e1', cells: { title: 'Sintra', members: 7 }, actions: [{ label: 'End', endpoint: 'terminate', params: { eventId: 'e1' },
+        confirm: { title: 'End the event?' }, tone: 'danger' }] }] },
+    { type: 'form', id: 'hours', fields: [{ key: 'from', label: 'From', kind: 'text', value: '09:00', required: true },
+      { key: 'on', label: 'Enabled', kind: 'switch', value: true }, { key: 'mode', label: 'Mode', kind: 'select', value: 'a', options: [{ value: 'a', label: 'A' }] }],
+      submit: { label: 'Save', endpoint: 'save', tone: 'primary' } },
+    { type: 'alert', tone: 'warning', title: 'Calendar disconnected' }
+  ]
+};
+
+describe('console-view.v1', () => {
+  it('accepts a view that only acts through the panel endpoints', () => {
+    const parsed = parseConsoleView(view, endpoints);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.view.blocks.map(block => block.type)).toEqual(['heading', 'stats', 'table', 'form', 'alert']);
+  });
+
+  it('refuses an action on an endpoint the panel did not declare', () => {
+    const bad = { ...view, blocks: [{ type: 'actions', items: [{ label: 'Leak', endpoint: 'elsewhere' }] }] };
+    expect(parseConsoleView(bad, endpoints)).toEqual({ ok: false, reason: expect.stringContaining("not one of the panel's endpoints") });
+  });
+
+  it('refuses unknown blocks, cells outside the columns, oversized lists and markup-free gaps', () => {
+    expect(parseConsoleView({ ...view, blocks: [{ type: 'html', html: '<script>' }] }, endpoints).ok).toBe(false);
+    expect(parseConsoleView({ ...view, blocks: [{ type: 'table', columns: [{ key: 'a', label: 'A' }], rows: [{ id: 'r', cells: { b: 1 } }] }] }, endpoints).ok).toBe(false);
+    expect(parseConsoleView({ ...view, blocks: Array.from({ length: CONSOLE_VIEW_LIMITS.blocks + 1 }, () => ({ type: 'heading', text: 'x' })) }, endpoints).ok).toBe(false);
+    expect(parseConsoleView({ kind: 'console-view.v2', blocks: [] }, endpoints).ok).toBe(false);
+    expect(parseConsoleView({ ...view, blocks: [{ type: 'form', id: 'f', fields: [{ key: 'k', label: 'K', kind: 'select' }], submit: { label: 'S', endpoint: 'save' } }] }, endpoints).ok).toBe(false);
+  });
+
+  it('fills an action URL from the console context and its own params, and refuses unfilled placeholders', () => {
+    const template = '/api/v1/plugins/vendor.events/:scopeId/operations/terminate?eventId=:eventId';
+    expect(consoleViewActionUrl(template, { scopeId: 'scope 1' }, { eventId: 'e/1' }))
+      .toBe('/api/v1/plugins/vendor.events/scope%201/operations/terminate?eventId=e%2F1');
+    expect(() => consoleViewActionUrl(template, { scopeId: 's' })).toThrow('unfilled placeholder');
+  });
+
+  it('shows empty and boolean cells as text', () => {
+    expect([cellText(null), cellText(undefined), cellText(true), cellText(false), cellText(3)]).toEqual(['—', '—', 'Yes', 'No', '3']);
+  });
+});
