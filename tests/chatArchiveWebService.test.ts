@@ -109,6 +109,26 @@ describe('archive web service authorization', () => {
     expect(groupByWhere).toContain('"runtimeBindingId":"runtime"');
   });
 
+  it("opens a moved community's transcript through an archive reader for both bots", async () => {
+    const moved = new Date('2026-11-30T15:26:45Z');
+    const { db, archive, exporter, service } = harness(undefined, { windows: [
+      { chatId: 'retired@g.us', runtimeBindingId: 'old-bot', validFrom: null, validUntil: moved },
+      { chatId: 'retired@g.us', runtimeBindingId: 'runtime', validFrom: moved, validUntil: null }
+    ] });
+    const forReadBindings = vi.fn(() => archive);
+    (archive as unknown as { forReadBindings: typeof forReadBindings }).forReadBindings = forReadBindings;
+    const timestamp = new Date('2026-08-03T10:00:00Z');
+    db.waMessageSearchDocument.findMany.mockResolvedValue([{ id: 'old-message', timestamp, paginationTimestamp: timestamp }] as never);
+    archive.getMessageDetail.mockResolvedValue({ searchDocumentId: 'old-message', waMessageId: 'row', waMsgId: 'raw',
+      chatId: 'retired@g.us', authorIdentity: { identityId: 'alex', displayName: 'Alex', wids: [] },
+      fromMe: false, timestamp, messageType: 'chat', bodyText: 'From the old bot', hasMedia: false, media: [], mentions: [], reactions: [] });
+    exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html/>') });
+    await service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }));
+    expect(db.waChat.findFirst.mock.calls[0]?.[0]).toMatchObject({ where: { runtimeBindingId: { in: ['old-bot', 'runtime'] } } });
+    expect(forReadBindings).toHaveBeenCalledWith(['old-bot', 'runtime']);
+    expect(archive.getMessageDetail).toHaveBeenCalled();
+  });
+
   it.each(['view', 'media-view'] as const)('loads avatars only for the authorized %s page', async op => {
     const { db, archive, exporter, service } = harness();
     const timestamp = new Date('2026-08-03T10:00:00Z');

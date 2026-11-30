@@ -1584,7 +1584,7 @@ export class ChatArchiveService {
     if (input.searchDocumentIds.length > 100) throw new TypeError('At most 100 chat previews are supported.');
     if (!input.searchDocumentIds.length) return [];
     const rows = await this.db.waMessageSearchDocument.findMany({
-      where: { runtimeBindingId: this.runtimeBindingId, id: { in: uniqueStrings(input.searchDocumentIds) }, redactedAt: null,
+      where: { runtimeBindingId: this.readBindingFilter(), id: { in: uniqueStrings(input.searchDocumentIds) }, redactedAt: null,
         AND: [expirationPredicate({ now: input.now }), await this.sensitiveMessageExclusion(),
           { message: { is: { archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] } } } }] },
       select: { id: true, chatId: true, timestamp: true, authorWid: true, fromMe: true, bodyText: true, messageType: true,
@@ -1675,7 +1675,7 @@ export class ChatArchiveService {
     }
     const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
     return {
-      runtimeBindingId: this.runtimeBindingId,
+      runtimeBindingId: this.readBindingFilter(),
       redactedAt: null,
       AND: [
         searchPredicate(query, input.mode ?? 'literal'),
@@ -2001,7 +2001,7 @@ export class ChatArchiveService {
     const mentionedWid = input.mentionedWid?.trim();
 
     return {
-      runtimeBindingId: this.runtimeBindingId,
+      runtimeBindingId: this.readBindingFilter(),
       redactedAt: null,
       AND: [
         communityRootExclusion,
@@ -2061,7 +2061,7 @@ export class ChatArchiveService {
       db.waObjectStateEvent?.findMany
         ? db.waObjectStateEvent.findMany({
             where: {
-              runtimeBindingId: this.runtimeBindingId,
+              runtimeBindingId: this.readBindingFilter(),
               occurredAt: eventWindow
             },
             select: { targetWaMsgId: true },
@@ -2071,7 +2071,7 @@ export class ChatArchiveService {
       db.waMessageReaction?.findMany
         ? db.waMessageReaction.findMany({
             where: {
-              runtimeBindingId: this.runtimeBindingId,
+              runtimeBindingId: this.readBindingFilter(),
               reactedAt: eventWindow
             },
             select: { targetWaMsgId: true },
@@ -2110,12 +2110,12 @@ export class ChatArchiveService {
     };
     const [reaction, state] = await Promise.all([
       db.waMessageReaction?.findFirst({
-        where: { runtimeBindingId: this.runtimeBindingId, message: { chatId } },
+        where: { runtimeBindingId: this.readBindingFilter(), message: { chatId } },
         orderBy: [{ reactedAt: 'desc' }, { id: 'desc' }],
         select: { id: true, reactedAt: true }
       }) ?? null,
       db.waObjectStateEvent?.findFirst({
-        where: { runtimeBindingId: this.runtimeBindingId, targetMessage: { chatId } },
+        where: { runtimeBindingId: this.readBindingFilter(), targetMessage: { chatId } },
         orderBy: [{ occurredAt: 'desc' }, { sourceWaMsgId: 'desc' }],
         select: { sourceWaMsgId: true, occurredAt: true }
       }) ?? null
@@ -2657,7 +2657,7 @@ export class ChatArchiveService {
     const notExpired = { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] };
     const rows = await this.db.waMessageMedia.findMany({
       where: {
-        runtimeBindingId: this.runtimeBindingId,
+        runtimeBindingId: this.readBindingFilter(),
         redactedAt: null,
         storageKey: { not: null },
         ...notExpired,
@@ -2696,7 +2696,7 @@ export class ChatArchiveService {
   /** Downloads an archived sticker only when it is visible and belongs to the given chat. */
   async getVisibleStickerMessageDownload(chatId: string, messageId: string, now: Date = new Date()): Promise<ChatArchiveMediaDownload | null> {
     const media = await this.db.waMessageMedia.findFirst({
-      where: { runtimeBindingId: this.runtimeBindingId, storageKey: { not: null }, redactedAt: null,
+      where: { runtimeBindingId: this.readBindingFilter(), storageKey: { not: null }, redactedAt: null,
         message: { is: { chatId, waMsgId: messageId, messageType: 'sticker' } } },
       orderBy: { id: 'asc' },
       select: { id: true }
@@ -2708,12 +2708,32 @@ export class ChatArchiveService {
    * Pack WebP rows belong to sticker_pack messages. The sticker listing stays sticker-only. */
   async getVisibleStickerDownload(chatId: string, mediaId: string, now: Date = new Date()): Promise<(ChatArchiveMediaDownload & { messageId: string }) | null> {
     const owner = await this.db.waMessageMedia.findFirst({
-      where: { id: mediaId, runtimeBindingId: this.runtimeBindingId, message: { is: { chatId, messageType: { in: ['sticker', 'sticker_pack'] } } } },
+      where: { id: mediaId, runtimeBindingId: this.readBindingFilter(), message: { is: { chatId, messageType: { in: ['sticker', 'sticker_pack'] } } } },
       select: { message: { select: { waMsgId: true } } }
     });
     if (!owner) return null;
     const download = await this.getMediaDownload(mediaId, now);
     return download && download.chatId === chatId ? { ...download, messageId: owner.message.waMsgId } : null;
+  }
+
+  private readBindings?: readonly string[] | undefined;
+
+  /**
+   * A read-only view of this archive across `runtimeBindingIds`: the bindings a community was linked
+   * through (after a move between bot accounts). Only lookups follow the set; writes, pruning and
+   * redaction stay on this binding. Callers pass bindings they already authorized, and still narrow
+   * every read by chat and validity window.
+   */
+  forReadBindings(runtimeBindingIds: readonly string[]): this {
+    const ids = [...new Set(runtimeBindingIds.filter(Boolean))];
+    if (ids.length <= 1 && (!ids.length || ids[0] === this.runtimeBindingId)) return this;
+    const view = Object.create(this) as this;
+    view.readBindings = ids;
+    return view;
+  }
+
+  private readBindingFilter(): string | { in: string[] } {
+    return this.readBindings?.length ? { in: [...this.readBindings] } : this.runtimeBindingId;
   }
 
   /**
@@ -2779,7 +2799,7 @@ export class ChatArchiveService {
     const identityIdByWid = new Map(avatarRefs.map((ref) => [ref.wid, ref.identityId]));
     const rows = await this.db.waArchiveAvatar.findMany({
       where: {
-        runtimeBindingId: this.runtimeBindingId,
+        runtimeBindingId: this.readBindingFilter(),
         wid: { in: avatarRefs.map((ref) => ref.wid) },
         storageKey: { not: null },
         mimeType: { not: null }
@@ -2831,7 +2851,7 @@ export class ChatArchiveService {
     const identities = await this.identityAddresses.resolvePersistedStableIdentities(ids.filter(id => !id.endsWith('@g.us')));
     const aliases = new Map(identities.map(({ wid, resolution }) => [wid, this.identityAddresses.contactLookupAddresses(resolution)]));
     const addresses = uniqueStrings(ids.flatMap(id => [id, ...(aliases.get(id) ?? [])]));
-    const rows = await this.db.waArchiveAvatar.findMany({ where: { runtimeBindingId: this.runtimeBindingId, wid: { in: addresses }, storageKey: { not: null }, mimeType: { not: null } },
+    const rows = await this.db.waArchiveAvatar.findMany({ where: { runtimeBindingId: this.readBindingFilter(), wid: { in: addresses }, storageKey: { not: null }, mimeType: { not: null } },
       select: { wid: true, storageKey: true, mimeType: true }, orderBy: { refreshedAt: 'desc' } });
     const byAddress = new Map(rows.map(row => [row.wid, row]));
     const loaded = new Map<string, string>(); const result = new Map<string, string>(); let budget = 2 * 1024 * 1024;
@@ -3226,7 +3246,7 @@ export class ChatArchiveService {
           whatsAppAccountId: this.whatsAppAccountId
         },
         group: {
-          runtimeBindingId: this.runtimeBindingId
+          runtimeBindingId: this.readBindingFilter()
         }
       },
       select: {
@@ -3298,7 +3318,7 @@ export class ChatArchiveService {
       db.groupRegistry?.findMany
         ? db.groupRegistry.findMany({
             where: {
-              runtimeBindingId: this.runtimeBindingId,
+              runtimeBindingId: this.readBindingFilter(),
               ...(candidates.length > 0 ? { chatId: { in: candidates } } : {}),
               communityMetadata: {
                 is: {
@@ -3316,7 +3336,7 @@ export class ChatArchiveService {
                 ? { linkedParentChatId: { in: candidates } }
                 : { linkedParentChatId: { not: null } }),
               group: {
-                runtimeBindingId: this.runtimeBindingId
+                runtimeBindingId: this.readBindingFilter()
               }
             },
             select: { linkedParentChatId: true }
@@ -3360,7 +3380,7 @@ export class ChatArchiveService {
   private groupChatWhere(chatId: string): Prisma.GroupRegistryWhereUniqueInput {
     return {
       runtimeBindingId_chatId: {
-        runtimeBindingId: this.runtimeBindingId,
+        runtimeBindingId: this.readBindingFilter(),
         chatId
       }
     };
@@ -3375,7 +3395,7 @@ export class ChatArchiveService {
       ? await Promise.all([
         this.db.waMessageReaction.findMany({
           where: {
-            runtimeBindingId: this.runtimeBindingId,
+            runtimeBindingId: this.readBindingFilter(),
             targetWaMsgId: { in: targetMessageIds },
             removed: false,
             emoji: { not: '' },
@@ -3399,7 +3419,7 @@ export class ChatArchiveService {
         (typeof (this.db as unknown as { waObjectStateEvent?: { findMany?: unknown } }).waObjectStateEvent?.findMany === 'function'
           ? this.db.waObjectStateEvent.findMany({
           where: {
-            runtimeBindingId: this.runtimeBindingId,
+            runtimeBindingId: this.readBindingFilter(),
             targetWaMsgId: { in: targetMessageIds },
             occurredAt: { lte: objectStateAsOf }
           },

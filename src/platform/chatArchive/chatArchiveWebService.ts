@@ -34,6 +34,8 @@ interface Window {
   validFrom: Date | null;
   validUntil: Date | null;
 }
+type WebArchiveReader = Pick<ChatArchiveService, 'getMessageDetail' | 'getMessageDetails' | 'getMediaDownload' | 'avatarDataUrlsForMessages' | 'messagePreviewsById' | 'conversationAvatarDataUrls' | 'visibleTimelineTargetWaMsgIds' | 'latestChatActivity'>;
+
 /** The bindings a set of windows reads from (the serving bot and, after a move, the earlier ones). */
 function windowBindings(windows: readonly Window[]): string[] {
   return [...new Set(windows.map(window => window.runtimeBindingId))];
@@ -69,7 +71,7 @@ export class ChatArchiveWebService {
   setArchivedStickerHost(host: ArchivedStickerHost): void { this.archivedStickers = host; }
   constructor(private readonly options: {
     db: PrismaClient;
-    archive: Pick<ChatArchiveService, 'getMessageDetail' | 'getMessageDetails' | 'getMediaDownload' | 'avatarDataUrlsForMessages' | 'messagePreviewsById' | 'conversationAvatarDataUrls' | 'visibleTimelineTargetWaMsgIds' | 'latestChatActivity'>;
+    archive: WebArchiveReader & { forReadBindings?(runtimeBindingIds: readonly string[]): WebArchiveReader };
     exporter: Pick<ChatArchiveExportService, 'exportAuthorizedMessages'>;
     scopePluginId?: string;
     externalAccess?: (scopeId: string) => Promise<boolean>;
@@ -255,7 +257,7 @@ export class ChatArchiveWebService {
       const row = await this.options.db.waMessageMedia.findFirst({ where: { id: request.mediaId, runtimeBindingId: { in: windowBindings(windows) }, redactedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], message: { is: { searchDocument: { is: where } } } }, select: { id: true, sizeBytes: true } });
       if (!row) throw notFound();
       if (row.sizeBytes && row.sizeBytes > MAX_BINARY_BYTES) throw new ChatArchiveWebError(413, 'media_too_large', 'This file is too large for a browser download.');
-      const media = await this.options.archive.getMediaDownload(row.id, now, windowBindings(windows));
+      const media = await this.archiveFor(windows).getMediaDownload(row.id, now, windowBindings(windows));
       if (!media || media.chatId !== chat.chatId) throw notFound();
       if (media.buffer.length > MAX_BINARY_BYTES) throw new ChatArchiveWebError(413, 'media_too_large', 'This file is too large for a browser download.');
       await this.assertStillAuthorized(request, windows, authorization);
@@ -274,7 +276,7 @@ export class ChatArchiveWebService {
     for (let offset = 0; offset < rows.length; offset += 100) {
       details.push(...await this.details(rows.slice(offset, offset + 100), chat, windows, base, now, request.until));
     }
-    const avatarDataUrls = await this.options.archive.avatarDataUrlsForMessages([...details].reverse(), {
+    const avatarDataUrls = await this.archiveFor(windows).avatarDataUrlsForMessages([...details].reverse(), {
       maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS,
       prioritizeMessageOrder: true
     });
@@ -364,6 +366,11 @@ export class ChatArchiveWebService {
     const identities = new Set(identityIds);
     const current = await Promise.all(scopes.map(async scope => ({ scope, members: await this.options.currentMemberIdentityIdsForScope!(scope.id) })));
     return { scopes: current.filter(item => item.members.some(id => identities.has(id))).map(item => item.scope), privateAddresses, identityIds };
+  }
+
+  /** The archive reader for these windows' bindings (the serving bot and, after a move, the earlier ones). */
+  private archiveFor(windows: readonly Window[]): WebArchiveReader {
+    return this.options.archive.forReadBindings?.(windowBindings(windows)) ?? this.options.archive;
   }
 
   private async windows(selection: ChatArchiveWebSelection, grants: Grants, now: Date): Promise<Window[]> {
@@ -464,10 +471,10 @@ export class ChatArchiveWebService {
       })));
       ids.push(...rows.flatMap(row => row ? [row.id] : []));
     }
-    const previews = await this.options.archive.messagePreviewsById({ searchDocumentIds: ids, now });
+    const previews = await this.archiveFor(windows).messagePreviewsById({ searchDocumentIds: ids, now });
     const previewsByChat = new Map(previews.map(preview => [preview.chatId, preview]));
     const avatarIds = [...new Set(page.flatMap(item => { const record = records.find(record => record.id === item.id)!; return [record.chatId, parentFor(record) ?? ''].filter(Boolean); }))];
-    const avatars = await this.options.archive.conversationAvatarDataUrls(avatarIds);
+    const avatars = await this.archiveFor(windows).conversationAvatarDataUrls(avatarIds);
     const enriched = page.map(item => {
       const preview = previewsByChat.get(records.find(record => record.id === item.id)!.chatId);
       const record = records.find(record => record.id === item.id)!;
@@ -506,7 +513,7 @@ export class ChatArchiveWebService {
     if (request.op === 'view') {
       // Opening history must not export the entire conversation. Reuse the exact
       // rich renderer on this authorized page, including its safe embedded media.
-      const avatarDataUrls = await this.options.archive.avatarDataUrlsForMessages(details, {
+      const avatarDataUrls = await this.archiveFor(windows).avatarDataUrlsForMessages(details, {
         maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
       });
       const document = await this.options.exporter.exportAuthorizedMessages({
@@ -530,7 +537,7 @@ export class ChatArchiveWebService {
     const items = { ...metadata, items: details.map(detail => this.project(detail, chat.id, PREVIEW_CHARACTERS, now)) };
     if (request.pageSize !== 1 || cursor || request.query || order !== 'desc') return items;
     const head = page[0];
-    const activity = await this.options.archive.latestChatActivity({
+    const activity = await this.archiveFor(windows).latestChatActivity({
       chatId: chat.chatId,
       ...(head ? { message: { id: head.id, at: head.paginationTimestamp } } : {})
     });
@@ -545,7 +552,7 @@ export class ChatArchiveWebService {
     if (!request.since && !request.until) return where;
     const since = request.since ? new Date(request.since) : undefined;
     const until = request.until ? new Date(request.until) : undefined;
-    const targets = await this.options.archive.visibleTimelineTargetWaMsgIds({
+    const targets = await this.archiveFor(windows).visibleTimelineTargetWaMsgIds({
       ...(since ? { since } : {}),
       ...(until ? { until } : {})
     });
@@ -588,7 +595,7 @@ export class ChatArchiveWebService {
     if (backward) page.reverse();
     const details = await this.details(page, chat, windows, await this.predicate(windows, now), now, request.until);
     const mediaDetails = await this.withUnavailableMedia(details, now);
-    const avatarDataUrls = await this.options.archive.avatarDataUrlsForMessages(mediaDetails, {
+    const avatarDataUrls = await this.archiveFor(windows).avatarDataUrlsForMessages(mediaDetails, {
       maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
     });
     const document = await this.options.exporter.exportAuthorizedMessages({
@@ -689,7 +696,7 @@ export class ChatArchiveWebService {
     }
     const byId = new Map<string, ChatArchiveSearchResult>();
     for (const group of groups.values()) {
-      for (const detail of await this.options.archive.getMessageDetails({ chatId: chat.chatId,
+      for (const detail of await this.archiveFor(windows).getMessageDetails({ chatId: chat.chatId,
         searchDocumentIds: group.rows.map(row => row.id), includeExpired: false, includeCommunityRootGroups: true, now, stateAsOf: group.cutoff })) byId.set(detail.searchDocumentId, detail);
     }
     return byId;
