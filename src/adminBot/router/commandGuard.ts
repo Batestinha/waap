@@ -17,7 +17,7 @@ import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../platfor
 import type { MessageParams } from '../../platform/i18n';
 import { capabilityIsAvailable, nestedConfigBoolean } from './helpAvailability';
 import type { PrivateCommandReachSource } from '../../platform/governance/access/privateCommandReach';
-import { hostPrivateCommandReach, legacyAcceptsGrantedReach } from '../../platform/governance/standing/legacyStandingConfinements';
+import { hostPrivateCommandReach } from '../../platform/governance/access/privateCommandReach';
 import {
   matchPrivateManagedTargets,
   privateManagedTargetSelection,
@@ -590,7 +590,7 @@ export class CommandGuard {
           qualifyWithCommunity: Boolean(spec.qualifyWithCommunity),
           enabledFor: (candidatePluginId, scopeId) => this.isPluginEnabled(candidatePluginId, scopeId)
         });
-        if (spec.acceptsGrantedReach === true || legacyAcceptsGrantedReach(pluginId, context.command.namespace)) {
+        if (spec.acceptsGrantedReach === true) {
           const held = await this.grantedReachTargets(actor.identityId, pluginId);
           const heldScopes = new Set(held.map(target => target.scopeId));
           logicalTargets = [...logicalTargets.filter(target => !heldScopes.has(target.scopeId)), ...held];

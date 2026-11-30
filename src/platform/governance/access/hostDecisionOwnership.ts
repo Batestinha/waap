@@ -1,20 +1,17 @@
 import type { PrismaClient } from '@prisma/client';
 
-export const HOST_DECISION_OWNERS = ['legacy', 'shadow', 'plugin'] as const;
-export type HostDecisionOwner = (typeof HOST_DECISION_OWNERS)[number];
-
-/** Access decisions whose writer can move from host rules to a plugin, one at a time. */
+/** Access decisions that plugins take and the host enforces. */
 export const HOST_DECISIONS = ['chat-archive.read', 'private-commands'] as const;
 export type HostDecision = (typeof HOST_DECISIONS)[number];
 
 export interface HostDecisionOwnershipState {
-  owner: HostDecisionOwner;
+  /** The one plugin whose records count, when the binding recorded a choice. */
   pluginId?: string | undefined;
 }
 
 /**
- * Who writes one decision for one binding. Read once per process, so an ownership switch takes
- * effect when the bot and worker restart. A database without the table reads as legacy.
+ * Which plugin's records a binding uses for one decision. Without a recorded choice every plugin's
+ * records for the capability count, which is never wider than any one of them. Read once per process.
  */
 export class HostDecisionOwnershipReader {
   private cached: Promise<HostDecisionOwnershipState> | undefined;
@@ -37,11 +34,10 @@ export class HostDecisionOwnershipReader {
     const delegate = (this.db as PrismaClient & {
       hostDecisionOwnership?: PrismaClient['hostDecisionOwnership'] | undefined;
     }).hostDecisionOwnership;
-    if (!delegate) return { owner: 'legacy' };
+    if (!delegate) return {};
     const row = await delegate.findUnique({
       where: { runtimeBindingId_decision: { runtimeBindingId: this.runtimeBindingId, decision: this.decision } }
     });
-    const owner = HOST_DECISION_OWNERS.find((candidate) => candidate === row?.owner) ?? 'legacy';
-    return { owner, ...(row?.pluginId ? { pluginId: row.pluginId } : {}) };
+    return row?.pluginId ? { pluginId: row.pluginId } : {};
   }
 }

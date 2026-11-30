@@ -114,7 +114,6 @@ export interface PluginCommandContext {
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   listEnabledScopes?: PluginRuntimeContext['listEnabledScopes'] | undefined;
-  memberStandingsForScope?: PluginRuntimeContext['memberStandingsForScope'] | undefined;
   accessRestrictionsForScope?: PluginRuntimeContext['accessRestrictionsForScope'] | undefined;
   permissionHoldersForScope?: PluginRuntimeContext['permissionHoldersForScope'] | undefined;
   memberScopeFor?: PluginRuntimeContext['memberScopeFor'] | undefined;
@@ -248,7 +247,6 @@ export interface PluginServiceRegistrationContext {
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
-  memberStandingsForScope?: PluginRuntimeContext['memberStandingsForScope'] | undefined;
   accessRestrictionsForScope?: PluginRuntimeContext['accessRestrictionsForScope'] | undefined;
   permissionHoldersForScope?: PluginRuntimeContext['permissionHoldersForScope'] | undefined;
   memberScopeFor?: PluginRuntimeContext['memberScopeFor'] | undefined;

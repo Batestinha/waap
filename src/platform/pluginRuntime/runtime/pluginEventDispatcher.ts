@@ -72,7 +72,6 @@ import {
   resolvePluginParticipantIdentities
 } from './pluginParticipantIdentity';
 import { projectPluginPollVote } from './pluginPollVoteIdentity';
-import { pluginMemberStandingsReader } from '../../governance/standing/pluginMemberStandings';
 import { pluginAccessRestrictionsReader } from '../../governance/access/accessRestrictionService';
 import type {
   PluginTopologyCoverageEnvelope,
@@ -218,7 +217,6 @@ export interface PluginEventDispatcherDeps {
   communityParentGroupWidForGroup?: NonNullable<PluginRuntimeContext['communityParentGroupWidForGroup']> | undefined;
   isCommunityChildGroup?: NonNullable<PluginRuntimeContext['isCommunityChildGroup']> | undefined;
   coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
-  memberStandings?: Pick<import('../../governance/standing/memberStandingService').MemberStandingService, 'activeStandingsForScope'> | undefined;
   accessRestrictions?: Pick<import('../../governance/access/accessRestrictionService').AccessRestrictionService, 'ownForScope'> | undefined;
   /** Builds the newcomer guide for one plugin; the plugin id limits it to the plugin's enabled scopes. */
   privateTextReceipt?: (pluginId: string) => NonNullable<PluginRuntimeContext['privateTextReceipt']>;
@@ -1305,13 +1303,6 @@ export class PluginEventDispatcher {
         : {}),
       ...(this.deps.archivedCoveredGroup ? { archivedCoveredGroup: this.deps.archivedCoveredGroup } : {}),
       ...(this.deps.recordedScopeMember ? { recordedScopeMember: this.deps.recordedScopeMember } : {}),
-      ...(this.deps.memberStandings
-        ? { memberStandingsForScope: pluginMemberStandingsReader({
-          enabledFor: scopeId => this.deps.pluginManager.isEnabled(pluginId, scopeId),
-          standings: this.deps.memberStandings,
-          listEnabledScopes: () => this.deps.pluginManager.listEnabledScopes(pluginId)
-        }) }
-        : {}),
       ...(this.deps.accessRestrictions
         ? { accessRestrictionsForScope: pluginAccessRestrictionsReader({
           pluginId,

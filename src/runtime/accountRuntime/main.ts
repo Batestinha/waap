@@ -174,10 +174,9 @@ import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/plugin
 import { createPluginTopologyCoverageProvider } from '../../platform/pluginRuntime/runtime/pluginTopologyCoverage';
 import { TopologyCoverageProviderChoice } from '../../platform/governance/groups/topologyCoverage';
 import { rootsWithRetiredInheritanceOnly } from '../../platform/governance/groups/retiredInheritancePolicies';
-import { MemberStandingService } from '../../platform/governance/standing/memberStandingService';
-import { pluginMemberStandingsReader } from '../../platform/governance/standing/pluginMemberStandings';
 import { AccessRestrictionService, pluginAccessRestrictionsReader } from '../../platform/governance/access/accessRestrictionService';
-import { hostChatReadConfinements, hostPrivateCommandReach, legacyAcceptsGrantedReach } from '../../platform/governance/standing/legacyStandingConfinements';
+import { hostChatReadConfinements } from '../../platform/governance/access/chatReadConfinements';
+import { hostPrivateCommandReach } from '../../platform/governance/access/privateCommandReach';
 import { privateCommandAllowed } from '../../platform/governance/access/privateCommandReach';
 import {
   PluginRuntimeActivationSession,
@@ -332,10 +331,9 @@ async function main(): Promise<void> {
   await recordBindingConfigDrift(prisma, config.RUNTIME_BINDING_ID, loadedEnv);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
-  const memberStandings = new MemberStandingService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const accessRestrictions = new AccessRestrictionService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
-  const chatReadConfinements = hostChatReadConfinements(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, new PrismaAuditLogger(prisma));
-  const privateCommandReach = hostPrivateCommandReach(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, new PrismaAuditLogger(prisma));
+  const chatReadConfinements = hostChatReadConfinements(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const privateCommandReach = hostPrivateCommandReach(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const inboundIngress = new RuntimeIngressDrain(false);
   const transportAccount = await prisma.whatsAppAccount.findUniqueOrThrow({
     where: { id: config.WHATSAPP_ACCOUNT_ID },
@@ -639,7 +637,6 @@ async function main(): Promise<void> {
     transport,
     queue,
     audit: new PrismaAuditLogger(prisma),
-    memberStandings,
     accessRestrictions,
     outbox,
     groups: groupManager,
@@ -1531,7 +1528,6 @@ async function main(): Promise<void> {
     },
     recordedScopeMember: (scopeId, identityId) =>
       recordedScopeMember(prisma, config.RUNTIME_BINDING_ID, scopeId, identityId),
-    memberStandings,
     accessRestrictions,
     newcomerGuideFor,
     privateTextReceipt: pluginId => pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
@@ -2948,11 +2944,6 @@ async function main(): Promise<void> {
       memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(pluginId, id)),
       currentMemberIdentityIdsForScope: (scopeId) =>
         freshScopeMembers(scopeId),
-      memberStandingsForScope: pluginMemberStandingsReader({
-        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId),
-        standings: memberStandings,
-        listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
-      }),
       accessRestrictionsForScope: pluginAccessRestrictionsReader({
         pluginId, restrictions: accessRestrictions,
         enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
@@ -3069,11 +3060,6 @@ async function main(): Promise<void> {
       memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(pluginId, id)),
       currentMemberIdentityIdsForScope: (scopeId) =>
         freshScopeMembers(scopeId),
-      memberStandingsForScope: pluginMemberStandingsReader({
-        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId),
-        standings: memberStandings,
-        listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId)
-      }),
       accessRestrictionsForScope: pluginAccessRestrictionsReader({
         pluginId, restrictions: accessRestrictions,
         enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
@@ -3580,7 +3566,6 @@ async function main(): Promise<void> {
                 identityId: actorAddress.identityId,
                 commands: router.listCommands(),
                 reach: privateCommandReach,
-                acceptsGrantedReach: legacyAcceptsGrantedReach,
                 archiveReach: async () => (await chatReadConfinements.confinementsFor([actorAddress.identityId]))
                   .some(row => row.allowedGroupIds.length > 0)
               });

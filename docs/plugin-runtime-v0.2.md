@@ -60,50 +60,13 @@ Plugins request side effects by returning controlled actions such as `message.se
 
 The executor audits every action as `plugin.action.executed`, `plugin.action.rejected`, or `plugin.action.failed`. Document-send audits summarize filename, MIME type, and size instead of storing document buffers. `message.sendSticker` (core API 0.3.15) sends an `image/webp` file as a native WhatsApp sticker: it takes no caption or mentions, and transports reject non-WebP files instead of degrading them to images. `message.sendStickerPack` (core API 0.3.17; up to 60 stickers from 0.3.18, previously 30) sends WebP stickers as one native WhatsApp user-created sticker pack: the whatsmeow daemon builds the pack layout (a store-only zip, without data descriptors so Android can read it, of `base64(sha256).webp` stickers with `/` replaced by `-`, plus the first sticker as tray icon, uploaded as `sticker-pack`, and a 252px 2×2 JPEG chat-card thumbnail uploaded as `thumbnail-sticker-pack` with the same media key). From core API 0.3.19 the host makes every pack sticker meet WhatsApp's pack rules first: it scales it onto a transparent 512×512 canvas and recompresses it to at most 100 KB (still) or 500 KB (animated), thinning animated stickers to every other frame with doubled delays when quality alone is not enough; compliant stickers pass through unchanged and conversions are cached by content hash. Only whatsmeow implements `sendStickerPack`; on other transports the action fails and is audited, so plugins should keep a single-sticker option. Dangerous actions must be declared in `manifest.dangerousActions` and pass bot capability checks before transport mutation.
 
-## Member Standings
+## Member Standings (retired)
 
-Core API 0.3.24 adds `member.setStanding` and `member.clearStanding`, two dangerous actions that record a moderation standing for one identity in the executing plugin's own scope:
+Core API 0.3.24 added `member.setStanding` and `member.clearStanding`, and `context.memberStandingsForScope(scopeId)`. WABP no longer keeps moderation state:
 
-- `member.setStanding { identityId, standing: 'suspended' | 'expelled', caseRef, endsAt?, reason }` records one case. Replaying the same case is a no-op. Recording a case ends any other active standing of that identity in the scope.
-- `member.clearStanding { identityId, caseRef, reason }` ends the standing of one case.
+- Both actions now fail, and the host provides no `memberStandingsForScope`. The SDK still declares them, but only so that older plugins still validate.
+- A moderation plugin keeps its own cases and publishes them to other plugins as a read service. Group Administration 1.5.0 and later does this through `official.community-admin.standings.v1`.
+- Consumers decide what a case means for them. Examples: Chat Archive for archive reads, Integration Manager for registration and membership projections, Onboarding for withholding welcomes.
+- They enforce that through host decisions such as `access.restrict` (capabilities `chat-archive.read` and `private-commands`).
 
-A standing never changes WhatsApp membership and grants no group membership or permission. Plugins remove and re-add members with the ordinary group actions, and should emit `member.setStanding` first: a suspension captures the groups the identity belongs to at that moment. Both actions require `MANAGE` mode and a `dangerousActions` declaration, and are audited like every other action. `context.memberStandingsForScope(scopeId)` lists the active standings of a scope where the plugin is enabled.
-
-What a standing means is decided by the host, not the plugin. In WABP:
-
-- Chat archive reads keep a suspended identity's access to its scopes, and to the groups it belonged to when the suspension started (hidden community groups included). An expelled identity reads nothing of the scope, including groups the bot has left.
-- Workspace Connector publishes suspended identities in the membership directory's optional `suspendedIdentityIds`. The Topomare platform lets them keep reading the chat archive there, while claims, roles and gallery access follow members only.
-
-## Newcomer Guide And Linked Accounts
-
-Core API 0.3.25 adds two read-only capabilities for onboarding plugins:
-
-- `context.newcomerGuideFor({ scopeId, identityId, groupId?, groupWid?, maxEntries?, includeFamilies?, excludeFamilies? })` returns a short member guide for a scope where the plugin is enabled. The host renders it from the same help data as `/help`: only commands an ordinary member of that scope can use, in the identity's language. Pass the group the newcomer joined, because group commands are only listed with a group context. Families are help family keys.
-- `context.identityAccess.hasLinkedAccount(identityId)` tells whether the identity has a verified, unrevoked sign-in link with the runtime's own configured issuer. The plugin never sees the issuer; without one configured, it is always false.
-
-## Permission Holders
-
-Core API 0.3.26 adds `context.permissionHoldersForScope({ scopeId, permission })` to hook, command and integration contexts. It is read-only. It lists who may use one of the plugin's own declared permissions (`requiredPermissions`) in a scope where the plugin is enabled. Each holder has an `identityId` and `via`, the ways they hold it, in this order: `owner`, `subowner`, `bot-admin`, `exception`, `role`.
-
-The rules are the same as the host's command check:
-- the account owner, active subowners and active bot-admin access records always hold it;
-- operators can allow anyone else in that scope with an exception or a role, for example on the console's Access page;
-- a deny exception in the scope leaves the identity out.
-
-Use it to reach the people an operator chose. For example, a moderation plugin sends reports to whoever may moderate. Plugin jobs in the worker don't receive it.
-
-## Management Modes
-
-- `OBSERVE`: only `audit.record` and `plugin.enqueueJob`.
-- `ASSIST`: also allows `message.sendText`, `message.sendPoll`, `message.sendScheduledEvent`, `message.sendDocument`, `message.sendMedia`, `message.sendSticker`, `message.sendStickerPack`, and `message.sendTextAndDocument`.
-- `MANAGE`: allows declared dangerous actions when capabilities permit.
-
-This lets future moderation or onboarding plugins run in observation mode first, then assist an admin, then manage the group only when explicitly configured.
-
-## Jobs
-
-Use the `plugin.enqueueJob` action for delayed or scheduled work. The job name must appear in `manifest.backgroundJobs`; the worker dispatches `plugin.job` to the target plugin's `onPluginJob` hook.
-
-## Moderation Plugin Shape
-
-A moderation plugin subscribes to `message` and `participant.change`, keeps flood/link counters in the ephemeral store, records observations through audit actions, sends warnings in `ASSIST`, and requests deletion, removal and member standings only in `MANAGE` with the corresponding `dangerousActions` declared. It works over whatever groups its scope covers (`coveredGroupsForScope`), whether that is a community or standalone groups.
+A moderation plugin subscribes to `message` and `participant.change`, keeps flood/link counters in the ephemeral store, records observations through audit actions, sends warnings in `ASSIST`, and requests deletion and removal only in `MANAGE` with the corresponding `dangerousActions` declared. It works over whatever groups its scope covers (`coveredGroupsForScope`), whether that is a community or standalone groups.

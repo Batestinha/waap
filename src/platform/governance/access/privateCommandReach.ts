@@ -1,10 +1,8 @@
 import type { PrismaClient } from '@prisma/client';
-import type { AuditLogger } from '../../audit/auditLog';
 import { AccessRestrictionService } from './accessRestrictionService';
 import { HostDecisionOwnershipReader } from './hostDecisionOwnership';
 
 export const PRIVATE_COMMANDS = 'private-commands' as const;
-export const REACH_SHADOW_MISMATCH_ACTION = 'access.reach.shadow-mismatch';
 
 /** One scope a plugin's private commands may target for an identity, membership or not. */
 export interface PrivateCommandReach {
@@ -17,62 +15,33 @@ export interface PrivateCommandReachSource {
   reachFor(identityId: string, pluginId: string): Promise<PrivateCommandReach[]>;
 }
 
-export type LegacyPrivateCommandReach = (identityId: string, pluginId: string) => Promise<PrivateCommandReach[]>;
-
 /**
- * Chooses the writer recorded for the binding, as for archive reads: host rules (legacy), host
- * rules compared with the owning plugin's records (shadow), or only the owning plugin's records.
- * A plugin's records grant reach to that plugin's own commands only.
+ * Reach a plugin recorded for `private-commands` grants that plugin's own commands only. When the
+ * binding recorded one plugin for the decision, only that plugin's records count.
  */
 export function createPrivateCommandReach(deps: {
   db: PrismaClient;
   whatsAppAccountId: string;
   runtimeBindingId: string;
-  legacy: LegacyPrivateCommandReach;
   ownership?: Pick<HostDecisionOwnershipReader, 'read'> | undefined;
   restrictions?: Pick<AccessRestrictionService, 'confinementsForIdentities'> | undefined;
-  audit?: Pick<AuditLogger, 'record'> | undefined;
 }): PrivateCommandReachSource {
   const ownership = deps.ownership ?? new HostDecisionOwnershipReader(deps.db, deps.runtimeBindingId, PRIVATE_COMMANDS);
   const restrictions = deps.restrictions ?? new AccessRestrictionService(deps.db, deps.whatsAppAccountId, deps.runtimeBindingId);
-  const reported = new Set<string>();
-  const recorded = async (identityId: string, pluginId: string): Promise<PrivateCommandReach[]> =>
-    (await restrictions.confinementsForIdentities(PRIVATE_COMMANDS, [identityId], pluginId))
-      .filter((row) => row.allowedGroupIds.length > 0)
-      .map((row) => ({ scopeId: row.scopeId, allowedGroupIds: row.allowedGroupIds }));
   return {
     async reachFor(identityId, pluginId) {
-      const state = await ownership.read();
-      if (state.owner === 'plugin') {
-        if (!state.pluginId) throw new Error('The private command reach owner is recorded without a plugin.');
-        return state.pluginId === pluginId ? recorded(identityId, pluginId) : [];
-      }
-      const legacy = await deps.legacy(identityId, pluginId);
-      if (state.owner === 'shadow' && state.pluginId === pluginId) {
-        try {
-          const expected = reachSignature(legacy);
-          const actual = reachSignature(await recorded(identityId, pluginId));
-          const key = `${identityId}|${expected}|${actual}`;
-          if (expected !== actual && !reported.has(key)) {
-            reported.add(key);
-            await deps.audit?.record({
-              action: REACH_SHADOW_MISMATCH_ACTION,
-              targetJson: { decision: PRIVATE_COMMANDS, identityIds: [identityId] },
-              metadataJson: { pluginId, legacy: JSON.parse(expected), plugin: JSON.parse(actual) }
-            });
-          }
-        } catch {
-          // Shadow comparison never changes what the host enforces.
-        }
-      }
-      return legacy;
+      const recorded = (await ownership.read()).pluginId;
+      if (recorded && recorded !== pluginId) return [];
+      return (await restrictions.confinementsForIdentities(PRIVATE_COMMANDS, [identityId], pluginId))
+        .filter((row) => row.allowedGroupIds.length > 0)
+        .map((row) => ({ scopeId: row.scopeId, allowedGroupIds: row.allowedGroupIds }));
     }
   };
 }
 
-/** Reach is compared by scope: the legacy rule names no group, the plugin names the member's groups. */
-export function reachSignature(reach: readonly PrivateCommandReach[]): string {
-  return JSON.stringify([...new Set(reach.map((row) => row.scopeId))].sort());
+/** The private command reach source each process builds for one binding. */
+export function hostPrivateCommandReach(db: PrismaClient, whatsAppAccountId: string, runtimeBindingId: string): PrivateCommandReachSource {
+  return createPrivateCommandReach({ db, whatsAppAccountId, runtimeBindingId });
 }
 
 /** Does a private message from an identity the bot would otherwise ignore reach a command? */

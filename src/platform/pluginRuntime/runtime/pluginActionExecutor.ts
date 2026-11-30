@@ -43,7 +43,6 @@ import {
   textDocumentGroupFallbackKey
 } from './groupFallbackFormatting';
 import { reconcileAndLinkRequiredCommunitySubgroupCreator } from './requiredCommunitySubgroupCreator';
-import type { MemberStandingService } from '../../governance/standing/memberStandingService';
 
 const ASSISTANT_PLUGIN_ID = 'official.nl-assistant';
 
@@ -59,7 +58,6 @@ export interface PluginActionExecutorDeps {
   queue: BotJobQueue;
   audit: AuditLogger;
   /** Core API 0.3.24: records moderation standings requested by `member.*` actions. */
-  memberStandings?: Pick<MemberStandingService, 'setStanding' | 'clearStanding'> | undefined;
   /** Core API 0.3.36: records access restrictions requested by `access.*` actions. */
   accessRestrictions?: Pick<import('../../governance/access/accessRestrictionService').AccessRestrictionService, 'restrict' | 'release'> | undefined;
   outbox?: OutboxService | undefined;
@@ -325,13 +323,6 @@ export class PluginActionExecutor {
       throw new Error('Access restrictions are unavailable in this runtime.');
     }
     return this.deps.accessRestrictions;
-  }
-
-  private requireMemberStandings(): NonNullable<PluginActionExecutorDeps['memberStandings']> {
-    if (!this.deps.memberStandings) {
-      throw new Error('Member standings are unavailable in this runtime.');
-    }
-    return this.deps.memberStandings;
   }
 
   private allowedByMode(input: ExecutePluginActionInput, mode: ManagementMode): boolean {
@@ -979,27 +970,11 @@ export class PluginActionExecutor {
       case 'contact.saveToAddressBook':
         await this.deps.transport.saveContactToAddressBook(action.wid, action.contactName);
         return {};
-      case 'member.setStanding': {
-        const standings = this.requireMemberStandings();
-        await standings.setStanding({
-          pluginId: input.pluginId,
-          scopeId: input.scopeId,
-          identityId: action.identityId,
-          standing: action.standing,
-          caseRef: action.caseRef,
-          reason: action.reason,
-          ...(action.endsAt ? { endsAt: new Date(action.endsAt) } : {})
-        });
-        return {};
-      }
+      case 'member.setStanding':
       case 'member.clearStanding':
-        await this.requireMemberStandings().clearStanding({
-          pluginId: input.pluginId,
-          scopeId: input.scopeId,
-          identityId: action.identityId,
-          caseRef: action.caseRef
-        });
-        return {};
+        // WABP keeps no moderation state: the moderating plugin keeps its own cases and publishes them
+        // to other plugins itself (Group Administration 1.5.0 and later).
+        throw new Error('Member standings are retired; the plugin that moderates keeps its own cases.');
       case 'access.restrict': {
         const restrictions = this.requireAccessRestrictions();
         await restrictions.restrict({

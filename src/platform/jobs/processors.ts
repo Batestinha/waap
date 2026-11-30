@@ -1,7 +1,6 @@
 import { createFreshScopeMembershipReader } from '../governance/authz/freshScopeMembership';
-import { pluginMemberStandingsReader } from '../governance/standing/pluginMemberStandings';
 import { AccessRestrictionService, pluginAccessRestrictionsReader } from '../governance/access/accessRestrictionService';
-import { hostChatReadConfinements } from '../governance/standing/legacyStandingConfinements';
+import { hostChatReadConfinements } from '../governance/access/chatReadConfinements';
 import { ChatArchiveAccessService } from '../chatArchive/chatArchiveAccessService';
 import { authorizeArrivalArchive, deliveryPlanner } from '../chatArchive/archiveCourier';
 import { pluginTextReceipt } from '../outbox/pluginTextReceipt';
@@ -27,7 +26,6 @@ import type { TransportAdapter } from '../transport/transportTypes';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../governance/owners/ownerManager';
 import { PermissionManager } from '../governance/permissions/permissionManager';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
-import { MemberStandingService } from '../governance/standing/memberStandingService';
 import { createDurablePluginRemovalCoordinator } from '../pluginRuntime/manager/pluginRemovalState';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
 import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
@@ -77,7 +75,6 @@ async function main(): Promise<void> {
   await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
-  const memberStandings = new MemberStandingService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const accessRestrictions = new AccessRestrictionService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
     mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
@@ -264,7 +261,7 @@ async function main(): Promise<void> {
     onGroupUnreadable: groupWid => logger.warn({ groupWid }, 'Scope membership left out a group the bot is not a member of'),
   });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, undefined,
-    hostChatReadConfinements(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, new PrismaAuditLogger(prisma)));
+    hostChatReadConfinements(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID));
   const hostPollsFor = (plugin: (typeof pluginRuntime.plugins)[number]) => createHostPollCapabilities({
     pluginId: plugin.manifest.pluginId, manifest: plugin.manifest,
     platform: { transport }, audit: new PrismaAuditLogger(prisma),
@@ -296,7 +293,6 @@ async function main(): Promise<void> {
       services: pluginServiceRegistry.forPlugin(pluginId),
       memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(pluginId, id)),
       currentMemberIdentityIdsForScope: freshScopeMembers,
-      memberStandingsForScope: pluginMemberStandingsReader({ enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId), standings: memberStandings, listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId) }),
       accessRestrictionsForScope: pluginAccessRestrictionsReader({ pluginId, restrictions: accessRestrictions, enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId) }),
       privateTextReceipt: pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
       identityAccess: new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
@@ -361,7 +357,6 @@ async function main(): Promise<void> {
     currentMemberIdentityIdsForScope: freshScopeMembers,
     privateTextReceipt: pluginId => pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
     hostPollsFor,
-    memberStandings,
     accessRestrictions,
     identityAccessFactory: (pluginId) => new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
     plugins: pluginRuntime.plugins,
@@ -377,7 +372,6 @@ async function main(): Promise<void> {
       transport,
       queue,
       audit: new PrismaAuditLogger(prisma),
-      memberStandings,
       accessRestrictions,
       outbox,
       groups: groupManager,

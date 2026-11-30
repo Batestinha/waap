@@ -1,6 +1,5 @@
 import { EnrollmentStatus } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { legacyStandingConfinements } from '../src/platform/governance/standing/legacyStandingConfinements';
 import { ChatArchiveAccessService } from '../src/platform/chatArchive';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
@@ -184,12 +183,18 @@ function accessService(
   return new ChatArchiveAccessService(db as never, 'bot-a', 'bot-a', new IdentityAddressTestDouble([
     { wid: 'admin@c.us', identityId: 'identity-admin' },
     { wid: 'member@c.us', identityId: 'identity-member' }
-  ]), { confinementsFor: legacyStandingConfinements({
-    activeStandingsForIdentities: async () => standings.map((standing) => ({
-      ...standing, identityId: 'identity-member', pluginId: 'test.moderation', caseRef: 'case', startedAt: new Date()
-    })),
-    scopeTreeIds: async (scopeId: string) => [scopeId]
-  }) });
+  ]), {
+    // What a moderation plugin records through access.restrict: a suspension keeps the groups held
+    // when it started, an expulsion keeps nothing of the scope.
+    confinementsFor: async () => standings.map((standing) => ({
+      scopeId: standing.scopeId,
+      scopeIds: [standing.scopeId],
+      identityId: 'identity-member',
+      allowedGroupIds: standing.standing === 'suspended' ? [...standing.retainedGroupIds] : [],
+      pluginId: 'test.moderation',
+      ref: 'case'
+    }))
+  });
 }
 
 function accessDbHarness(input: {

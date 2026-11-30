@@ -21,7 +21,6 @@ const scannedRoots = ['src'];
 /** Explicitly scoped migration adapters and retired-plugin bookkeeping. */
 const migrationAdapters = [
   'src/platform/governance/groups/retiredInheritancePolicies.ts',
-  'src/platform/governance/access/accessOwnershipMigration.ts',
   'src/platform/pluginRuntime/manager/communityAdminMigration.ts',
   'src/platform/pluginRuntime/manager/communityAdminRelease.ts',
   'src/platform/pluginRuntime/manager/officialPluginIdMigration.ts',

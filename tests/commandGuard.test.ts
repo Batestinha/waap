@@ -286,12 +286,12 @@ describe('CommandGuard private plugin managed target authorization', () => {
       .resolves.toMatchObject({ allowed: true, scopeId: 'held-scope', groupWid: 'a@g.us' });
   });
 
-  it('keeps registration open to suspended members of plugins released before Core API 0.3.39 (legacy rule)', async () => {
+  it('grants held reach only to commands that declare they accept it, whichever plugin owns them', async () => {
     const { guard, metadata } = reachHarness([{ scopeId: 'held-scope', allowedGroupIds: [] }]);
     const registration = context();
     registration.command.namespace = 'register';
-    await expect(guard.authorize(registration, metadata('official.integration-manager'))).resolves.toMatchObject({ allowed: true, scopeId: 'held-scope' });
-    await expect(guard.authorize(context(), metadata('official.integration-manager'))).resolves.toMatchObject({ allowed: false });
+    // No host rule names a registration plugin: an unmarked command gets no granted reach.
+    await expect(guard.authorize(registration, metadata('official.integration-manager'))).resolves.toMatchObject({ allowed: false });
     await expect(guard.authorize(registration, metadata('official.relay'))).resolves.toMatchObject({ allowed: false });
   });
 

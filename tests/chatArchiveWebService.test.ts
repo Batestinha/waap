@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { chatArchiveWebRequestSchema } from '../src/platform/chatArchive/chatArchiveWebContracts';
 import { ChatArchiveWebService } from '../src/platform/chatArchive/chatArchiveWebService';
-import { legacyStandingConfinements } from '../src/platform/governance/standing/legacyStandingConfinements';
+import type { AccessConfinement } from '../src/platform/governance/access/accessRestrictionService';
 const actor = { issuer: 'https://id.example/realms/topomare', subject: 'subject', topomareUserId: '2d6f9204-3713-4f98-8b7d-4d94762bde88' };
 const request = (extra: object) => ({ schemaVersion: 1, actor, ...extra });
 function harness(
@@ -11,7 +11,7 @@ function harness(
     windows?: Array<Record<string, unknown>>;
     groups?: Array<Record<string, unknown>>;
     now?: Date;
-    memberStandings?: Parameters<typeof legacyStandingConfinements>[0];
+    confinements?: AccessConfinement[];
   } = {}
 ) {
   const db = {
@@ -34,7 +34,7 @@ function harness(
     avatarDataUrlsForMessages: vi.fn(async () => new Map<string, string>())
   };
   const exporter = { exportAuthorizedMessages: vi.fn() };
-  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.memberStandings ? { confinements: { confinementsFor: legacyStandingConfinements(access.memberStandings) } } : {}), ...(access.now ? { now: () => access.now! } : {}) });
+  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}) });
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {
@@ -42,9 +42,9 @@ describe('archive web service authorization', () => {
     const now = new Date('2026-08-01T12:00:00Z');
     const groups = [{ id: 'retained', chatId: 'retained@g.us' }, { id: 'other', chatId: 'other@g.us' }]
       .map(group => ({ ...group, communityMetadata: null, accessRecords: [{ id: 'stale' }], participantsSyncedAt: now, participantSyncStatus: 'fetched' }));
-    const standings = { activeStandingsForIdentities: async () => [{ scopeId: 'scope', standing: 'suspended', retainedGroupIds: ['retained'] }],
-      scopeTreeIds: async () => ['scope'] };
-    const { service, db } = harness(async () => ['identity'], { now, groups, memberStandings: standings as never,
+    // A suspension recorded by a moderation plugin keeps the groups held when it started.
+    const confinements = [{ scopeId: 'scope', scopeIds: ['scope'], identityId: 'identity', allowedGroupIds: ['retained'], pluginId: 'test.moderation', ref: 'case' }];
+    const { service, db } = harness(async () => ['identity'], { now, groups, confinements,
       windows: groups.map(group => ({ chatId: group.chatId, validFrom: null, validUntil: null })) });
     db.waChat.findMany.mockResolvedValue([{ chatId: 'retained@g.us', id: 'chat-1' }]);
     const choices = [{ scopeId: 'scope', chatIds: groups.map(group => group.chatId) }];

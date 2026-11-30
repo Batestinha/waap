@@ -11,7 +11,7 @@ import type { ChatArchiveScopePolicy } from './chatArchiveService';
 import { canReadCommunityArchiveGroup } from './chatArchiveGroupAccess';
 import { applyConfinements } from '../governance/access/accessRestrictionService';
 import type { ChatReadConfinementSource } from '../governance/access/chatReadConfinements';
-import { hostChatReadConfinements } from '../governance/standing/legacyStandingConfinements';
+import { hostChatReadConfinements } from '../governance/access/chatReadConfinements';
 
 export type ChatArchiveReadableChatSet =
   | { kind: 'all'; reason: 'bot-admin' }
