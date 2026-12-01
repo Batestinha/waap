@@ -58,6 +58,7 @@ export function archiveCourier(input: {
     canGet: (id, scopeId) => access('get', id, scopeId),
     async preference(scopeId, identityId, value) {
       if (!(await memberScopes(identityId)).some(scope => scope.id === scopeId)) throw new Error('No active Courier membership in this scope.');
+      const courierId = courier();
       const offer = input.plugins.listManifests().find(m => m.pluginId === courierId)?.memberSubscriptions?.find(o => o.id === 'history');
       if (offer && input.memberSubscriptions) {
         const key = courierId + '.' + offer.id;
@@ -73,7 +74,7 @@ export function archiveCourier(input: {
       return value;
     },
     async send(scopeId, chatId, recipientWid, requestId) {
-      const result = await input.actions.execute(manualSend, { scopeId, chatId, recipientWids: [recipientWid], requestId }) as {
+      const result = await input.actions.execute(courier() + '.manualSend', { scopeId, chatId, recipientWids: [recipientWid], requestId }) as {
         results?: Array<{ status?: string; sent?: boolean; messageId?: string; deliveryChatId?: string; omitted?: boolean; skipped?: boolean; failed?: boolean }>;
       };
       return result.results?.some(row => row.deliveryChatId && !row.omitted && !row.skipped && !row.failed) === true;
@@ -104,12 +105,12 @@ export function authorizeArrivalArchive(input: {
       const decision = await input.planner?.(pluginId, { scopeId, sourceChatId: chatId, recipientIdentityId: identityId, recipientWid: wid }) ?? 'unavailable';
       if (decision !== 'unavailable') return decision === 'allowed';
     }
-    return legacyCourierRule(input, scopeId, identityId);
+    return legacyCourierRule(input, pluginId, scopeId, identityId);
   };
 }
 
-/** Historical rule for planners released before Core API 0.3.39. Retired with them. */
-async function legacyCourierRule(input: Pick<Parameters<typeof authorizeArrivalArchive>[0], 'plugins' | 'memberScope'>, scopeId: string, identityId: string): Promise<boolean> {
+/** Historical rule for planners released before Core API 0.3.39 (the courier that planned the delivery). Retired with them. */
+async function legacyCourierRule(input: Pick<Parameters<typeof authorizeArrivalArchive>[0], 'plugins' | 'memberScope'>, courierId: string, scopeId: string, identityId: string): Promise<boolean> {
   if (!await input.plugins.isEnabled(courierId, scopeId)) return false;
   const owner = await input.memberScope(scopeId);
   const settings = (await input.plugins.resolveConfig(courierId, scopeId)).config;
