@@ -3763,7 +3763,7 @@ export class OperatorConsoleOperationsService {
     return {
       router: input.router,
       permissions: input.permissionManager,
-      config: pluginDeploymentConfig(input.selectedConfig, pluginId, input.plugin.manifest.dependencies),
+      config: pluginDeploymentConfig(input.selectedConfig, pluginId, input.plugin.manifest),
       flowEngine: input.flowEngine,
       queue: {} as never,
       i18n: input.i18n,

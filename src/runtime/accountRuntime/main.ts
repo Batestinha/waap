@@ -2901,7 +2901,7 @@ async function main(): Promise<void> {
       logger: logger.child({ pluginId }),
       router,
       permissions: permissionManager,
-      config: pluginDeploymentConfig(config, pluginId, plugin.manifest.dependencies),
+      config: pluginDeploymentConfig(config, pluginId, plugin.manifest),
       flowEngine,
       queue,
       i18n,
@@ -3024,7 +3024,7 @@ async function main(): Promise<void> {
     const context: PluginServiceRegistrationContext = {
       pluginId,
       manifest: plugin.manifest,
-      config: pluginDeploymentConfig(config, pluginId, plugin.manifest.dependencies),
+      config: pluginDeploymentConfig(config, pluginId, plugin.manifest),
       flowEngine,
       logger: logger.child({ pluginId }),
       audit: new PrismaAuditLogger(prisma),

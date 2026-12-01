@@ -23,9 +23,11 @@ describe('Workspace activation', () => {
     const config = { workspaceConnectorOidcClientSecret: 'fixture', WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE: '/fixture' } as AppConfig;
     expect(pluginDeploymentConfig(config, 'official.integration-manager')).toBe(config);
     expect(pluginDeploymentConfig(config, owner.pluginId)).toEqual({});
-    const legacy = pluginDeploymentConfig(config, 'official.community-events', [{ pluginId: 'official.workspace-connector' }]);
+    const legacy = pluginDeploymentConfig(config, 'official.community-events', { dependencies: [{ pluginId: 'official.workspace-connector' }] });
     expect(legacy.workspaceConnectorOidcClientSecret).toBeTruthy();
     expect(JSON.stringify(legacy)).not.toContain('fixture');
+    // Any plugin that declares the registration contract owns the credential, whatever its id (Core API 0.3.47).
+    expect(pluginDeploymentConfig(config, 'vendor.registrar', { hostContracts: [{ contract: 'host.workspace-registration.v1' }] })).toBe(config);
   });
 });
 
