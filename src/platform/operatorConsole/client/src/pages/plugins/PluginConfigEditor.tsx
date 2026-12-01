@@ -9,7 +9,7 @@ import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { hasConfigPath, mergeConfigPaths, mergeTranslatedTextField, valueAtConfigPath } from '../../app/pluginConfigAutosave';
 import { queueControlMutation } from '../../api/controlMutations';
 import { OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
-import { showBuilderPanel } from './builderPanels';
+import { declaredBuilderIds, showBuilderPanel } from './builderPanels';
 import type { OperatorControlBuilderSaveOptions } from '../../builders/operatorControlBuilderRegistry';
 import { SchemaForm } from '../../components/SchemaForm';
 import { ConfiguredTextContext, configuredTextFields, textAt, type TextDraft } from '../../components/ConfiguredTextContext';
@@ -176,6 +176,7 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
   });
   const active = sections.find(section => section.id === settingsParams.get('section') || section.title === settingsParams.get('section'))?.id ?? sections[0]?.id ?? '';
   const seenBuilders = new Set<string>();
+  const declaredBuilders = declaredBuilderIds(props.controls.map(control => control.descriptor));
   const tabItems = sections.filter(section => section.controlIds.some(id => props.controls.some(control => control.descriptor.id === id)) || pluginControls.some(control => control.descriptor.ui.textDefinitions?.some(definition => definition.placement?.sectionId === section.id))).map(section => {
     const integration = integrations.find(item => item.id === section.id);
     const statusLabel = { missing: 'Peer unavailable', incompatible: 'Peer version is incompatible',
@@ -197,7 +198,7 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
           </div>];
         }
         // Declared panels stay distinct and cover their builder's config-path repeats (showBuilderPanel).
-        const showBuilder = showBuilderPanel(seenBuilders, control.descriptor);
+        const showBuilder = showBuilderPanel(seenBuilders, control.descriptor, declaredBuilders);
         if (!showBuilder && control.descriptor.ui.widget === 'builder') return [];
         return [renderControl(control, showBuilder)];
       })}

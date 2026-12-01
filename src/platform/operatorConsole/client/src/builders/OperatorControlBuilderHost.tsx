@@ -2465,7 +2465,8 @@ function OfficialEventsCardsPanel(props: {
   const [assigningCalendarEventId, setAssigningCalendarEventId] = useState('');
   const [replayingCalendarHintEventId, setReplayingCalendarHintEventId] = useState('');
   const [retryingCancellationCleanupEventId, setRetryingCancellationCleanupEventId] = useState('');
-  const statePath = props.scopeId && props.runtimeBindingId
+  // A control without the state endpoint (a metadata gap) shows no state rather than blanking the page (12-01).
+  const statePath = props.scopeId && props.runtimeBindingId && props.control.descriptor.ui.builderEndpoints?.state
     ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
     : null;
   const state = useOptionalPageData<JsonRecord>(statePath, props.refreshKey, props.onAuthLost);
@@ -3061,7 +3062,8 @@ function SendGroupHistoryPreparePanel(props: {
   const [preflightResults, setPreflightResults] = useState<Record<string, JsonRecord[]>>({});
   const [preflightLoadingChatId, setPreflightLoadingChatId] = useState('');
   const preflightRevision = useRef(0);
-  const statePath = props.scopeId && props.runtimeBindingId
+  // A control without the state endpoint (a metadata gap) shows no state rather than blanking the page (12-01).
+  const statePath = props.scopeId && props.runtimeBindingId && props.control.descriptor.ui.builderEndpoints?.state
     ? withQueryParams(builderEndpoint(props.control, 'state', { scopeId: props.scopeId }), { runtimeBindingId: props.runtimeBindingId })
     : null;
   const state = useOptionalPageData<JsonRecord>(statePath, props.refreshKey, props.onAuthLost);

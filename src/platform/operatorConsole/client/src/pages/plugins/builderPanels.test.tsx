@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { showBuilderPanel, type BuilderPanelDescriptor } from './builderPanels';
+import { declaredBuilderIds, showBuilderPanel, type BuilderPanelDescriptor } from './builderPanels';
 
 const shown = (descriptors: BuilderPanelDescriptor[]) => {
   const seen = new Set<string>();
@@ -35,6 +35,18 @@ describe('builder panels on a plugin settings page', () => {
       control('plugin.official.onboarding.members', { widget: 'builder', builderId, builderEndpoints: { view: '/b' } }),
       control('plugin.official.onboarding.news', { widget: 'builder', builderId, builderEndpoints: { view: '/c' } })
     ]).map(([, show]) => show)).toEqual([true, true, true]);
+  });
+
+  it('hides endpoint-less controls of a declared builder even when they come before the declared panel', () => {
+    const builderId = 'official.send-group-history.prepare-history.v1';
+    const descriptors = [
+      control('formats', { widget: 'builder', builderId }),
+      control('enabled', { widget: 'builder', builderId, builderEndpoints: { state: '/s' } }),
+      control('introText', { widget: 'builder', builderId })
+    ];
+    const seen = new Set<string>();
+    const declared = declaredBuilderIds(descriptors);
+    expect(descriptors.map(descriptor => showBuilderPanel(seen, descriptor, declared))).toEqual([false, true, false]);
   });
 
   it('drops the repeats of a config-path builder and always shows controls without a builder', () => {
