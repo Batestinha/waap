@@ -131,12 +131,15 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
       descriptionKey: 'core.help.description.groupNewScope'
     }
   }, async ({ message, command, t }) => {
-    const kind = command.args[0] as ScopeKind | undefined;
+    // MEMBER_COLLECTION: a group bundle whose people are its members (what the retired community kind meant).
+    const requested = command.args[0];
+    const memberCollection = requested === 'MEMBER_COLLECTION';
+    const kind = (memberCollection ? ScopeKind.GROUP_BUNDLE : requested) as ScopeKind | undefined;
     const name = command.args.slice(1).join(' ');
     if (!kind || !Object.values(ScopeKind).includes(kind) || !name) {
-      return { handled: true, text: t('core.group.usageNewScope', { kinds: Object.values(ScopeKind).join('|') }), messageSlot: { key: 'core.group.usageNewScope' } };
+      return { handled: true, text: t('core.group.usageNewScope', { kinds: [...Object.values(ScopeKind), 'MEMBER_COLLECTION'].join('|') }), messageSlot: { key: 'core.group.usageNewScope' } };
     }
-    const scopeId = await groups.newScope(message.senderWid, kind, name);
+    const scopeId = await groups.newScope(message.senderWid, kind, name, { memberCollection });
     return { handled: true, text: t('core.group.scopeCreated', { scopeId }), messageSlot: { key: 'core.group.scopeCreated' } };
   });
 

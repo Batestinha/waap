@@ -29,7 +29,7 @@ database('plugin permission holders with PostgreSQL', () => {
     const owner = await person('owner');
     await db.whatsAppAccount.create({ data: { id, sessions: { create: { id, localAuthPath: `/unused/${id}`, wid: owner.wid } } } });
     await db.runtimeBinding.create({ data: { id, whatsAppAccountId: id, whatsAppSessionId: id } });
-    const scope = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'COMMUNITY_LIKE', name: 'Moderated',
+    const scope = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'Moderated',
       pluginInstances: { create: { pluginId, enabled: true } } } });
     const other = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'STANDALONE_GROUP', name: 'Elsewhere',
       pluginInstances: { create: { pluginId, enabled: true } } } });

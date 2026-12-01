@@ -911,14 +911,13 @@ export class GroupManager {
     return status;
   }
 
-  async newScope(actorWid: string, kind: ScopeKind, name: string): Promise<string> {
+  /** `memberCollection`: the people in its groups are its members (one welcome per person, member preferences). */
+  async newScope(actorWid: string, kind: ScopeKind, name: string, options: { memberCollection?: boolean } = {}): Promise<string> {
     await ensureWhatsAppAccount(this.db, this.whatsAppAccountId);
     const actor = await this.identityAddresses.ensureIdentity(actorWid);
-    // The retired community kind (12-01) still works as a request: an ordinary collection whose people are members.
-    const memberCollection = kind === ScopeKind.COMMUNITY_LIKE;
+    const memberCollection = options.memberCollection === true;
     const scope = await this.db.scope.create({
-      data: { whatsAppAccountId: this.whatsAppAccountId, kind: memberCollection ? ScopeKind.GROUP_BUNDLE : kind, name, createdByIdentityId: actor.id,
-        memberCollection }
+      data: { whatsAppAccountId: this.whatsAppAccountId, kind, name, createdByIdentityId: actor.id, memberCollection }
     });
     await this.audit.record({
       actorIdentityId: actor.id,

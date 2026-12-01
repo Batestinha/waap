@@ -144,7 +144,7 @@ describe('CrewRegistry', () => {
 
   it('shows the employer\'s communities, the login-code sender and what each worker sent in the last 24 h', async () => {
     const { db } = fakeDb({
-      scopesByAccount: { [`acct-${GIZ}`]: [{ id: 's1', name: 'Topo & Maré', kind: 'COMMUNITY_LIKE' }] },
+      scopesByAccount: { [`acct-${GIZ}`]: [{ id: 's1', name: 'Topo & Maré', kind: 'GROUP_BUNDLE' }] },
       crewOutbox: [
         { runtimeBindingId: TB1, status: 'SENT', _count: { _all: 3 } },
         { runtimeBindingId: TB1, status: 'PENDING', _count: { _all: 1 } },
@@ -161,7 +161,7 @@ describe('CrewRegistry', () => {
       config: { configJson: { ACCOUNT_RUNTIME_HOST_PORT: id === GIZ ? '3220' : '3222' } } }))) as never);
     const overview = await crews.overview();
     const crew = overview.crews[0]!;
-    expect(crew.communities).toEqual([{ id: 's1', name: 'Topo & Maré', kind: 'COMMUNITY_LIKE' }]);
+    expect(crew.communities).toEqual([{ id: 's1', name: 'Topo & Maré', kind: 'GROUP_BUNDLE' }]);
     expect(crew.employer).toMatchObject({ id: GIZ, linked: true, sendsLoginCodes: true });
     expect(crew.activity).toMatchObject({ expiredToGroup: 4, workers: [{ bindingId: TB1, sent: 3, waiting: 1, backWithEmployer: 2 }] });
     expect(crew.workers[0]).toMatchObject({ bindingId: TB1, ownsCommunities: 0, binding: { linked: true, sendsLoginCodes: false } });

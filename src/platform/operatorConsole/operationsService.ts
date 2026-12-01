@@ -339,7 +339,7 @@ type ChatArchiveMediaParams = z.infer<typeof chatArchiveMediaParamsSchema>;
 
 const actionSchemas = {
   groupStatus: z.object({ chatId: groupChatIdSchema }),
-  groupNewScope: z.object({ kind: z.nativeEnum(ScopeKind), name: z.string().trim().min(1) }),
+  groupNewScope: z.object({ kind: z.nativeEnum(ScopeKind), name: z.string().trim().min(1), memberCollection: z.boolean().optional() }),
   groupScopeLink: z.object({ scopeId: z.string().min(1), chatId: groupChatIdSchema }),
   groupMode: z.object({ chatId: groupChatIdSchema, mode: z.nativeEnum(ManagementMode) }),
   groupChat: z.object({ chatId: groupChatIdSchema }),
@@ -2013,7 +2013,8 @@ export class OperatorConsoleOperationsService {
       case 'group.newScope': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.groupNewScope.parse(body);
-        const scopeId = await this.groupManagerForRuntime(context).newScope(this.operatorConsoleActorWid, input.kind, input.name);
+        const scopeId = await this.groupManagerForRuntime(context).newScope(this.operatorConsoleActorWid, input.kind, input.name,
+          { memberCollection: input.memberCollection });
         return { scopeId };
       }
       case 'group.attach': {

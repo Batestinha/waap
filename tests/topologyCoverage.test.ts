@@ -19,7 +19,7 @@ const root: TopologyCoverageRoot = {
   displayName: 'Ops Community',
   managementMode: ManagementMode.MANAGE,
   attachedScopes: [
-    { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE, memberCollection: true },
+    { id: 'scope-community', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE, memberCollection: true },
     { id: 'scope-standalone', name: 'Solo', kind: ScopeKind.STANDALONE_GROUP, memberCollection: false }
   ]
 };
@@ -297,7 +297,7 @@ describe('plugin topology coverage provider', () => {
       root: {
         groupId: 'root-group',
         attachedScopes: [
-          { scopeId: 'scope-community', name: 'Ops', collectionKind: ScopeKind.COMMUNITY_LIKE },
+          { scopeId: 'scope-community', name: 'Ops', collectionKind: ScopeKind.GROUP_BUNDLE },
           { scopeId: 'scope-standalone', name: 'Solo', collectionKind: ScopeKind.STANDALONE_GROUP }
         ]
       }

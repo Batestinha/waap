@@ -94,7 +94,6 @@ enum OwnerOtpSessionStatus {
 
 enum ScopeKind {
   GLOBAL
-  COMMUNITY_LIKE
   GROUP_BUNDLE
   STANDALONE_GROUP
   SINGLE_GROUP
@@ -767,7 +766,7 @@ model Scope {
   kind                    ScopeKind
   name                    String
   /// People in any group of this collection count as its members (one welcome per person, member preferences,
-  /// community inheritance). Replaces the COMMUNITY_LIKE kind as the marker; every COMMUNITY_LIKE scope has it.
+  /// community inheritance). Replaced the retired community kind (dropped 12-01 by 20261201120000).
   memberCollection        Boolean                     @default(false)
   createdByIdentityId     String?
   createdAt               DateTime                    @default(now())

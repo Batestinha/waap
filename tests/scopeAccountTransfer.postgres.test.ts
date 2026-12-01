@@ -35,7 +35,7 @@ database('scope account transfer with PostgreSQL', () => {
 
   async function community(source: Awaited<ReturnType<typeof account>>) {
     const tag = randomUUID();
-    const scope = await db.scope.create({ data: { whatsAppAccountId: source.accountId, kind: 'COMMUNITY_LIKE', name: 'Community',
+    const scope = await db.scope.create({ data: { whatsAppAccountId: source.accountId, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'Community',
       pluginInstances: { create: { pluginId: 'test.events', enabled: true, configJson: { kept: true } } } } });
     const root = await db.groupRegistry.create({ data: { runtimeBindingId: source.bindingId, chatId: `${tag}-root@g.us`, displayName: 'Root',
       enrollmentStatus: 'ENROLLED', managementMode: 'MANAGE', communityMetadata: { create: { isCommunity: true, metadataSource: 'test', metadataKeysJson: [] } } } });
@@ -141,7 +141,7 @@ database('scope account transfer with PostgreSQL', () => {
     const source = await account('copy-source');
     const target = await account('copy-target');
     const { scope, root } = await community(source);
-    const copy = await db.scope.create({ data: { whatsAppAccountId: target.accountId, kind: 'COMMUNITY_LIKE', name: 'Community',
+    const copy = await db.scope.create({ data: { whatsAppAccountId: target.accountId, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'Community',
       pluginInstances: { create: { pluginId: 'test.events', enabled: true } } } });
     const targetRoot = await db.groupRegistry.create({ data: { runtimeBindingId: target.bindingId, chatId: root.chatId, displayName: 'Root',
       enrollmentStatus: 'ENROLLED', managementMode: 'MANAGE', scopes: { create: { scopeId: copy.id, directlyAttached: true } } } });

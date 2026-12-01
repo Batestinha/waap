@@ -31,7 +31,7 @@ describe('PluginScopeResolver', () => {
       scope: {
         findMany: vi.fn(async () => [
           { id: 'child-scope', name: 'Subgroup', kind: 'GROUP', memberCollection: false },
-          { id: 'community-scope', name: 'Community', kind: 'COMMUNITY_LIKE', memberCollection: true }
+          { id: 'community-scope', name: 'Community', kind: 'GROUP_BUNDLE', memberCollection: true }
         ]),
         findFirst: vi.fn(async ({ where }: { where: { id: string } }) => {
           const parentScopeIdById: Record<string, string | null> = {

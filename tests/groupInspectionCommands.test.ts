@@ -276,7 +276,7 @@ describe('group inspection commands', () => {
         communityChatId: GROUP_CHAT_ID,
         communityName: 'Ops Community',
         enabled: true,
-        inheritedScopes: [{ id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }],
+        inheritedScopes: [{ id: 'scope-community', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE }],
         updatedAt: new Date('2026-06-10T04:00:00.000Z')
       }
     }));
@@ -286,7 +286,7 @@ describe('group inspection commands', () => {
         communityChatId: GROUP_CHAT_ID,
         communityName: 'Ops Community',
         enabled: false,
-        inheritedScopes: [{ id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }],
+        inheritedScopes: [{ id: 'scope-community', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE }],
         updatedAt: new Date('2026-06-10T05:00:00.000Z')
       }
     }));
@@ -1248,7 +1248,7 @@ describe('group inspection commands', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               scopes: [{
-                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE, memberCollection: true }
+                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE, memberCollection: true }
               }]
             };
           }
@@ -1399,7 +1399,7 @@ describe('group inspection commands', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               scopes: [{
-                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE, memberCollection: true }
+                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE, memberCollection: true }
               }]
             };
           }
@@ -1410,7 +1410,7 @@ describe('group inspection commands', () => {
       scopeGroup: {
         findMany: vi.fn(async ({ where }: { where: { groupId?: string } }) =>
           where.groupId === 'community-group'
-            ? [{ scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE } }]
+            ? [{ scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE } }]
             : [{ id: 'link-1', scopeId: 'scope-community', directlyAttached: false, inheritedFromCommunityGroupId: 'community-group' }]
         ),
         upsert: vi.fn(async () => ({}))
@@ -1488,7 +1488,7 @@ describe('group inspection commands', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               scopes: [{
-                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE, memberCollection: true }
+                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE, memberCollection: true }
               }]
             };
           }
@@ -1725,7 +1725,7 @@ describe('group inspection commands', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               scopes: [{
-                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE, memberCollection: true }
+                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE, memberCollection: true }
               }]
             };
           }

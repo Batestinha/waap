@@ -1,7 +1,4 @@
 {
-  "src/platform/governance/groups/groupManager.ts": {
-    "community-scope-kind": 1
-  },
   "src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx": {
     "community-plugin-id": 11
   },

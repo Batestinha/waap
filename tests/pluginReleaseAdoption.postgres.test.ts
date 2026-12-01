@@ -58,7 +58,7 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
     await db.$executeRawUnsafe('TRUNCATE "WhatsAppAccount", "WaIdentity", "PluginInstallation", "PluginDataMigration", "PluginDataRecord", "BotSetting", "RuntimeSetting" CASCADE');
     await db.whatsAppAccount.create({ data: { id: 'fixture-account', displayName: 'Adoption fixture' } });
     await db.waIdentity.create({ data: { id: 'fixture-identity', wid: 'fixture-identity@lid' } });
-    await db.scope.create({ data: { id: 'fixture-scope', whatsAppAccountId: 'fixture-account', kind: 'COMMUNITY_LIKE', name: 'Preserved fixture', timezone: 'Europe/Lisbon' } });
+    await db.scope.create({ data: { id: 'fixture-scope', whatsAppAccountId: 'fixture-account', kind: 'GROUP_BUNDLE', memberCollection: true, name: 'Preserved fixture', timezone: 'Europe/Lisbon' } });
     await db.pluginInstance.create({ data: { id: 'preserved-instance', pluginId: poll.packageManifest.pluginId, scopeId: 'fixture-scope', enabled: true,
       configJson: { enabled: true, unknownLegacyField: { keep: ['exactly', 7] }, messages: { resultTemplate: 'Custom {question}' } } } });
     await db.pluginIdentityConfig.create({ data: { id: 'preserved-override', whatsAppAccountId: 'fixture-account', pluginId: poll.packageManifest.pluginId,

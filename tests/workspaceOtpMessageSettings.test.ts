@@ -14,7 +14,7 @@ function setup(scopes: Array<{ id: string; kind: ScopeKind }>, configs: Record<s
 
 describe('account OTP message settings', () => {
   it('uses an existing community scope when the account has no Global scope', async () => {
-    const fixture = setup([{ id: 'community', kind: 'COMMUNITY_LIKE' }], {
+    const fixture = setup([{ id: 'community', kind: 'GROUP_BUNDLE' }], {
       community: { otpCodeSeparate: true, otpLoginExplanation: 'Custom explanation' }
     });
     expect(await fixture.run()).toMatchObject({ otpCodeSeparate: true, otpLoginExplanation: 'Custom explanation' });
@@ -23,7 +23,7 @@ describe('account OTP message settings', () => {
     ] });
   });
   it('prefers the account Global scope over group overrides', async () => {
-    const fixture = setup([{ id: 'community', kind: 'COMMUNITY_LIKE' }, { id: 'global', kind: 'GLOBAL' }], {
+    const fixture = setup([{ id: 'community', kind: 'GROUP_BUNDLE' }, { id: 'global', kind: 'GLOBAL' }], {
       community: { otpCodeSeparate: true }, global: { otpCodeSeparate: false }
     });
     expect((await fixture.run()).otpCodeSeparate).toBe(false);
@@ -31,20 +31,20 @@ describe('account OTP message settings', () => {
     expect(fixture.resolveConfig).toHaveBeenCalledWith('official.integration-manager', 'global');
   });
   it('accepts matching private-delivery settings across multiple enabled scopes', async () => {
-    const fixture = setup([{ id: 'one', kind: 'COMMUNITY_LIKE' }, { id: 'two', kind: 'SINGLE_GROUP' }], {
+    const fixture = setup([{ id: 'one', kind: 'GROUP_BUNDLE' }, { id: 'two', kind: 'SINGLE_GROUP' }], {
       one: { otpCodeSeparate: true, allowedCapabilities: ['one'] },
       two: { otpCodeSeparate: true, allowedCapabilities: ['two'] }
     });
     expect((await fixture.run()).otpCodeSeparate).toBe(true);
   });
   it('rejects conflicting account-wide modes instead of picking an arbitrary scope', async () => {
-    const fixture = setup([{ id: 'one', kind: 'COMMUNITY_LIKE' }, { id: 'two', kind: 'SINGLE_GROUP' }], {
+    const fixture = setup([{ id: 'one', kind: 'GROUP_BUNDLE' }, { id: 'two', kind: 'SINGLE_GROUP' }], {
       one: { otpCodeSeparate: true }, two: { otpCodeSeparate: false }
     });
     await expect(fixture.run()).rejects.toThrow('must match');
   });
   it('ignores inactive explanation overrides while combined mode is selected', async () => {
-    const fixture = setup([{ id: 'one', kind: 'COMMUNITY_LIKE' }, { id: 'two', kind: 'SINGLE_GROUP' }], {
+    const fixture = setup([{ id: 'one', kind: 'GROUP_BUNDLE' }, { id: 'two', kind: 'SINGLE_GROUP' }], {
       one: { otpLoginExplanation: 'Unused' }, two: {}
     });
     expect((await fixture.run()).otpCodeSeparate).toBe(false);

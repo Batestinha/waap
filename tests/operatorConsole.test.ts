@@ -4490,7 +4490,7 @@ describe('operator console', () => {
 
     const rename = vi.spyOn(ScopeManager.prototype, 'renameScope').mockResolvedValue({
       id: 'scope-1',
-      kind: ScopeKind.COMMUNITY_LIKE,
+      kind: ScopeKind.GROUP_BUNDLE,
       previousName: 'Old scope',
       name: 'New scope'
     });

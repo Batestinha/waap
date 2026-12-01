@@ -110,12 +110,12 @@ describe('ScopeManager.renameScope', () => {
       scope: {
         findFirst: vi.fn(async () => ({
           id: 'scope-1',
-          kind: ScopeKind.COMMUNITY_LIKE,
+          kind: ScopeKind.GROUP_BUNDLE,
           name: 'Old name'
         })),
         update: vi.fn(async () => ({
           id: 'scope-1',
-          kind: ScopeKind.COMMUNITY_LIKE,
+          kind: ScopeKind.GROUP_BUNDLE,
           name: 'New name'
         }))
       }
@@ -126,7 +126,7 @@ describe('ScopeManager.renameScope', () => {
 
     expect(result).toEqual({
       id: 'scope-1',
-      kind: ScopeKind.COMMUNITY_LIKE,
+      kind: ScopeKind.GROUP_BUNDLE,
       previousName: 'Old name',
       name: 'New name'
     });

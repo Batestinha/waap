@@ -36,7 +36,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await db.runtimeBinding.create({ data: { id, whatsAppAccountId: id, whatsAppSessionId: id } });
     const actor = { issuer, subject: id, topomareUserId: randomUUID() };
     await db.federatedSubjectLink.create({ data: { ...actor, identityId: identity.id, verifiedAt: past } });
-    const scope = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'COMMUNITY_LIKE', name: 'My community', pluginInstances: { create: { pluginId: 'official.workspace-connector', enabled: true } } } });
+    const scope = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'My community', pluginInstances: { create: { pluginId: 'official.workspace-connector', enabled: true } } } });
     const memberGroup = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: `${id}-member@g.us`, displayName: 'Current membership', enrollmentStatus: 'ENROLLED', scopes: { create: { scopeId: scope.id } } } });
     const membership = await db.identityAccessRecord.create({ data: { runtimeBindingId: id, identityId: identity.id, plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: memberGroup.id, active: true } });
     const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: `${id}-archive@g.us`, displayName: 'History', enrollmentStatus: 'ENROLLED', scopes: { create: { scopeId: scope.id } } } });

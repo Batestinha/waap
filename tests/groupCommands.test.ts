@@ -34,6 +34,18 @@ describe('group management commands', () => {
     expect(health?.metadata.help?.usage).toBe('/gm health [chatId|--group chatId]');
   });
 
+  it('creates a member collection as a group bundle; the retired community kind is refused', async () => {
+    const { router, newScope } = createHarness();
+    const transport = new MockTransportAdapter();
+    await route(router, '/gm new-scope MEMBER_COLLECTION Topo', privateMessage(), transport);
+    expect(newScope).toHaveBeenLastCalledWith('admin@c.us', 'GROUP_BUNDLE', 'Topo', { memberCollection: true });
+    await route(router, '/gm new-scope GROUP_BUNDLE Ops', privateMessage(), transport);
+    expect(newScope).toHaveBeenLastCalledWith('admin@c.us', 'GROUP_BUNDLE', 'Ops', { memberCollection: false });
+    await expect(route(router, '/gm new-scope COMMUNITY_LIKE Old', privateMessage(), transport))
+      .resolves.toMatchObject({ handled: true, response: { text: expect.stringContaining('MEMBER_COLLECTION') } });
+    expect(newScope).toHaveBeenCalledTimes(2);
+  });
+
   it('enrolls an explicit group chat id from private chat', async () => {
     const { router, addCurrentGroup, syncGroupCommunityMetadata, syncCurrentGroupMembers } = createHarness();
     const transport = new MockTransportAdapter();
@@ -182,6 +194,7 @@ function createHarness(): {
   markLeft: ReturnType<typeof vi.fn>;
   setMode: ReturnType<typeof vi.fn>;
   health: ReturnType<typeof vi.fn>;
+  newScope: ReturnType<typeof vi.fn>;
 } {
   const addCurrentGroup = vi.fn(async () => 'scope-1');
   const syncGroupCommunityMetadata = vi.fn(async () => null);
@@ -190,6 +203,7 @@ function createHarness(): {
   const markLeft = vi.fn(async () => undefined);
   const setMode = vi.fn(async () => undefined);
   const health = vi.fn(async () => 'healthy');
+  const newScope = vi.fn(async () => 'scope-new');
   const router = new CommandRouter({
     authorize: async () => ({ allowed: true }),
     enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
@@ -202,7 +216,8 @@ function createHarness(): {
     attach,
     markLeft,
     setMode,
-    health
+    health,
+    newScope
   } as unknown as GroupManager);
 
   return {
@@ -213,7 +228,8 @@ function createHarness(): {
     attach,
     markLeft,
     setMode,
-    health
+    health,
+    newScope
   };
 }
 

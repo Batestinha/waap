@@ -93,7 +93,7 @@ database('assistant budgets with PostgreSQL', () => {
   it('keeps a scope local when it or any ancestor says so, and the scope manager sets and clears the rule', async () => {
     const id = `ai-locality-${randomUUID()}`; accounts.push(id);
     await db.whatsAppAccount.create({ data: { id, sessions: { create: { id, localAuthPath: `/unused/${id}` } } } });
-    const parent = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'COMMUNITY_LIKE', name: 'Community' } });
+    const parent = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'Community' } });
     const child = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'SINGLE_GROUP', name: 'Group', parentScopeId: parent.id } });
     const manager = new ScopeManager(db, id);
     await expect(resolveAssistantScopeLocality(db, child.id)).resolves.toBe('any');
