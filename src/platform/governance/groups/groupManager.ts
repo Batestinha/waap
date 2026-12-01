@@ -1381,6 +1381,12 @@ export class GroupManager {
     }
   }
 
+  /**
+   * The registry name mirrors WhatsApp's group name. A rename made in WhatsApp itself (a person on their phone,
+   * 2026-11-30: «Atualizações de Topo & Maré» → «Atualizações de Magnélson») reaches it here, from the metadata
+   * sync; before, only a placeholder name was ever filled in, so plugins and the console kept the old name.
+   * Same rows as setGroupSubject: the registry, the chat and the open archive scope links.
+   */
   private async backfillGroupDisplayName(
     groupId: string,
     chatId: string,
@@ -1392,14 +1398,23 @@ export class GroupManager {
     }
     const group = await this.db.groupRegistry.findUnique({
       where: { id: groupId },
-      select: { displayName: true }
+      select: { displayName: true, runtimeBindingId: true }
     });
-    if (!group || !isPlaceholderGroupDisplayName(group.displayName, chatId)) {
+    if (!group || group.displayName === normalized) {
       return;
     }
-    await this.db.groupRegistry.update({
-      where: { id: groupId },
-      data: { displayName: normalized }
+    if (!isPlaceholderGroupDisplayName(group.displayName, chatId)) {
+      logger.info({ chatId, groupId }, 'Group renamed in WhatsApp; following the new name');
+    }
+    await this.db.$transaction(async (tx) => {
+      await Promise.all([
+        tx.groupRegistry.update({ where: { id: groupId }, data: { displayName: normalized } }),
+        tx.waChat.updateMany({ where: { runtimeBindingId: group.runtimeBindingId, chatId }, data: { displayName: normalized } }),
+        tx.waChatArchiveScopeLink.updateMany({
+          where: { runtimeBindingId: group.runtimeBindingId, chatId, validUntil: null },
+          data: { displayName: normalized }
+        })
+      ]);
     });
   }
 
