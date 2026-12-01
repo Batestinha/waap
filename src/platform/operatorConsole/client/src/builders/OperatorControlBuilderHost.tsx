@@ -17,7 +17,6 @@ import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, E
 import { Copy, ExternalLink, Eye, EyeOff, GripVertical, History, Play, Plus, RefreshCw, Search, Settings, ShieldAlert, Trash2, Upload } from 'lucide-react';
 import { AssistantPersonalityPanel } from './AssistantPersonalityPanel';
 import { AssistantAccountsPanel } from './AssistantAccountsPanel';
-import { UpdateEditionsPanel } from './UpdateEditionsPanel';
 import { StickerGalleryPanel } from './StickerGalleryPanel';
 import { useOptionalPageData } from '../app/hooks';
 import { ApiError, api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
@@ -363,10 +362,6 @@ registerOperatorControlBuilder('official.poll-assistant.creation-presets.v1', (p
   <PollAssistantCreationPresetsBuilder {...props} />
 ));
 
-registerOperatorControlBuilder('official.poll-assistant.working-hours.v1', (props) => (
-  <PollAssistantWorkingHoursBuilder {...props} />
-));
-
 registerOperatorControlBuilder('official.community-events.adoption.v1', (props) => (
   <OfficialEventsAdoptionPanel
     control={props.control}
@@ -402,8 +397,6 @@ registerOperatorControlBuilder('official.send-group-history.prepare-history.v1',
     onConfigSaved={props.onConfigSaved}
   />
 ));
-
-registerOperatorControlBuilder('official.onboarding.editions.v1', props => <UpdateEditionsPanel {...props} />);
 
 registerOperatorControlBuilder('official.sticker-thief.gallery.v1', (props) => (
   <StickerGalleryPanel
@@ -516,199 +509,6 @@ function uniqueBuilderControls(controls: ControlValueResponse[]): ControlValueRe
 
 function builderContextValue(context: JsonRecord, key: string): string {
   return stringValue(context[key]);
-}
-
-interface PollWorkingHoursWindowDraft {
-  days: number[];
-  start: string;
-  end: string;
-}
-
-interface PollWorkingHoursDraft {
-  windows: PollWorkingHoursWindowDraft[];
-}
-
-const POLL_WEEKDAY_OPTIONS = [
-  { label: 'Sun', value: 0 },
-  { label: 'Mon', value: 1 },
-  { label: 'Tue', value: 2 },
-  { label: 'Wed', value: 3 },
-  { label: 'Thu', value: 4 },
-  { label: 'Fri', value: 5 },
-  { label: 'Sat', value: 6 }
-];
-
-function PollAssistantWorkingHoursBuilder(
-  props: OperatorControlBuilderProps
-): ReactElement {
-  const { message } = App.useApp();
-  const initial = useMemo(() => pollWorkingHoursDraft(props.config), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [draft, setDraft] = useState(initial);
-  const draftRef = useRef(draft);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
-  const baseline = useRef(JSON.stringify(initial));
-  const dirty = JSON.stringify(draft) !== baseline.current;
-  useEffect(() => { draftRef.current = draft; }, [draft]);
-  useOperatorDraftActivity({ dirty, saving });
-
-  const save = useCallback(async (next: PollWorkingHoursDraft, successMessage = '') => {
-    try {
-      validatePollWorkingHours(next);
-      const serialized = JSON.stringify(next);
-      if (serialized === baseline.current) return;
-      setSaving(true);
-      const currentSchedule = asRecord(props.config.automationWorkingHours);
-      await props.onConfigSaved(
-        {
-          ...props.config,
-          automationWorkingHours: { ...currentSchedule, windows: next.windows }
-        },
-        successMessage,
-        { reloadControls: false, changedConfigPaths: ['automationWorkingHours.windows'] }
-      );
-      baseline.current = serialized;
-      setSaveError('');
-    } catch (error) {
-      const detail = errorMessage(error);
-      setSaveError(detail);
-      if (successMessage) message.error(detail);
-    } finally {
-      setSaving(false);
-    }
-  }, [message, props]);
-
-  const update = (
-    updater: (current: PollWorkingHoursDraft) => PollWorkingHoursDraft,
-    commit = true
-  ) => {
-    const next = updater(draftRef.current);
-    draftRef.current = next;
-    setDraft(next);
-    if (commit) void save(next);
-  };
-
-  return (
-    <Card title="Automation working-hours windows">
-      <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-        <Typography.Text type="secondary">
-          Automated polls publish and arm first-response deadlines only inside these local-time windows. An end time earlier than its start continues into the following day.
-        </Typography.Text>
-        {saveError ? <Alert type="error" showIcon message="Working hours were not saved" description={saveError} /> : null}
-        {saving ? <Typography.Text type="secondary">Saving…</Typography.Text> : null}
-        <BuilderItemList>
-          {draft.windows.map((window, index) => (
-            <BuilderItemCard key={index}>
-              <Space direction="vertical" style={{ width: '100%' }}>
-                <BuilderSection
-                  title={`Window ${index + 1}`}
-                  description={window.start > window.end ? 'Continues into the following day' : 'Same-day window'}
-                  extra={(
-                    <Button
-                      danger
-                      type="text"
-                      icon={<Trash2 size={15} />}
-                      aria-label={`Delete working-hours window ${index + 1}`}
-                      disabled={draft.windows.length === 1}
-                      onClick={() => update((current) => ({
-                        ...current,
-                        windows: current.windows.filter((_candidate, candidateIndex) => candidateIndex !== index)
-                      }), true)}
-                    />
-                  )}
-                >
-                  <Typography.Text type="secondary">
-                    Select each local weekday on which this window opens.
-                  </Typography.Text>
-                </BuilderSection>
-                <Checkbox.Group
-                  options={POLL_WEEKDAY_OPTIONS}
-                  value={window.days}
-                  onChange={(days) => update((current) => ({
-                    ...current,
-                    windows: current.windows.map((candidate, candidateIndex) => candidateIndex === index
-                      ? { ...candidate, days: days.map(Number).sort((left, right) => left - right) }
-                      : candidate)
-                  }))}
-                />
-                <div className="builder-grid-two">
-                  <label>
-                    <span>Opens</span>
-                    <Input
-                      type="time"
-                      value={window.start}
-                      onChange={(event) => update((current) => ({
-                        ...current,
-                        windows: current.windows.map((candidate, candidateIndex) => candidateIndex === index
-                          ? { ...candidate, start: event.target.value }
-                          : candidate)
-                      }), false)}
-                      onBlur={() => void save(draftRef.current)}
-                    />
-                  </label>
-                  <label>
-                    <span>Closes</span>
-                    <Input
-                      type="time"
-                      value={window.end}
-                      onChange={(event) => update((current) => ({
-                        ...current,
-                        windows: current.windows.map((candidate, candidateIndex) => candidateIndex === index
-                          ? { ...candidate, end: event.target.value }
-                          : candidate)
-                      }), false)}
-                      onBlur={() => void save(draftRef.current)}
-                    />
-                  </label>
-                </div>
-              </Space>
-            </BuilderItemCard>
-          ))}
-        </BuilderItemList>
-        <Button
-          icon={<Plus size={15} />}
-          onClick={() => update((current) => ({
-            ...current,
-            windows: [...current.windows, { days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00' }]
-          }), true)}
-        >
-          Add window
-        </Button>
-      </Space>
-    </Card>
-  );
-}
-
-function pollWorkingHoursDraft(config: JsonRecord): PollWorkingHoursDraft {
-  const schedule = asRecord(config.automationWorkingHours);
-  const windows = asArray(schedule.windows).flatMap((value) => {
-    const window = asRecord(value);
-    const days = asArray(window.days).map(Number).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
-    const start = stringValue(window.start);
-    const end = stringValue(window.end);
-    return days.length > 0 && /^\d{2}:\d{2}$/.test(start) && /^\d{2}:\d{2}$/.test(end)
-      ? [{ days, start, end }]
-      : [];
-  });
-  return {
-    windows: windows.length > 0 ? windows : [
-      { days: [0, 1, 2, 3, 4], start: '12:00', end: '23:00' },
-      { days: [5, 6], start: '12:00', end: '01:00' }
-    ]
-  };
-}
-
-function validatePollWorkingHours(schedule: PollWorkingHoursDraft): void {
-  if (schedule.windows.length < 1 || schedule.windows.length > 28) {
-    throw new Error('Configure between 1 and 28 working-hours windows.');
-  }
-  for (const [index, window] of schedule.windows.entries()) {
-    if (window.days.length < 1) throw new Error(`Window ${index + 1} needs at least one weekday.`);
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(window.start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(window.end)) {
-      throw new Error(`Window ${index + 1} needs valid opening and closing times.`);
-    }
-    if (window.start === window.end) throw new Error(`Window ${index + 1} cannot span a full day.`);
-  }
 }
 
 function PollAssistantCreationPresetsBuilder(
@@ -1881,10 +1681,6 @@ function PiwigoPermissionSelector(props: {
       />
     </Space>
   );
-}
-
-function secretConfigured(control: ControlValueResponse | undefined): boolean {
-  return asRecord(control?.effectiveValue).configured === true;
 }
 
 function EventsProfileCalendarSubscription(props: {
@@ -5114,10 +4910,6 @@ function EventsCalendarHintBuilder(props: {
       </Space>
     </BuilderSection>
   );
-}
-
-function controlById(controls: ControlValueResponse[], id: string): ControlValueResponse | undefined {
-  return controls.find((control) => control.descriptor.id === id);
 }
 
 interface SendGroupHistoryGroupOption {
