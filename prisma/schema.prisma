@@ -644,6 +644,39 @@ model WaContactSnapshot {
 }
 
 // Account-local address book. Legacy WaContactSnapshot is retained as provenance only.
+/// Operator-console sign-in accounts of the built-in (local) provider. Unused
+/// when the console signs in through an external provider.
+model OperatorConsoleAccount {
+  id                String                   @id @default(cuid())
+  username          String                   @unique
+  /// scrypt$N$r$p$salt$hash (base64url); never the password itself.
+  passwordHash      String
+  role              String                   @default("owner")
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  passwordChangedAt DateTime                 @default(now())
+  disabledAt        DateTime?
+  sessions          OperatorConsoleSession[]
+}
+
+/// A signed-in browser of a local account. Only SHA-256 digests of the session
+/// and CSRF tokens are stored.
+model OperatorConsoleSession {
+  id            String                 @id @default(cuid())
+  accountId     String
+  account       OperatorConsoleAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  tokenHash     String                 @unique
+  csrfTokenHash String
+  createdAt     DateTime               @default(now())
+  lastSeenAt    DateTime               @default(now())
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  userAgent     String?
+
+  @@index([accountId])
+  @@index([expiresAt])
+}
+
 model OperatorConsoleAttachment {
   id               String   @id
   runtimeBindingId String

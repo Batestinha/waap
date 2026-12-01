@@ -33,8 +33,8 @@ export function createOperatorAuthProvider(input: {
     },
     async getIdentity() {
       return {
-        id: input.session.topomareUserId,
-        name: 'Topomare owner',
+        id: input.session.operatorId,
+        name: input.session.displayName,
         product: input.manifest.product.name,
         remoteMode: input.manifest.remote.mode
       };

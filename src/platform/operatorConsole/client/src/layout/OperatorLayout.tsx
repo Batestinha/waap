@@ -3,9 +3,10 @@ import { WabpMark } from '../components/WabpMark';
 import type { ReactElement, ReactNode } from 'react';
 import { useState } from 'react';
 import { Button, Divider, Drawer, Grid, Layout, Menu, Space, Typography } from 'antd';
-import { ArrowLeft, Home, LogOut, Menu as MenuIcon } from 'lucide-react';
+import { ArrowLeft, Home, KeyRound, LogOut, Menu as MenuIcon } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
+import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
+import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import { pageIdForPath, routeForPage } from '../app/paths';
 import { useAccountContext } from '../app/AccountContext';
 import { TopContextBar } from './TopContextBar';
@@ -22,10 +23,13 @@ export function OperatorLayout(props: {
   pages: OperatorConsolePageDescriptor[];
   refresh: () => void;
   logout: () => void;
+  session?: OperatorConsoleSession | undefined;
   runtimeContext: RuntimeContextSelection;
   children: ReactNode;
 }): ReactElement {
   const [accountsCollapsed, setAccountsCollapsed] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const localSignIn = props.session?.provider === 'local';
   const [sectionsCollapsed, setSectionsCollapsed] = useState(false);
   const [mobileNav, setMobileNav] = useState<'accounts' | 'sections' | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -99,10 +103,12 @@ export function OperatorLayout(props: {
           {isMobile && selected ? <Button type="text" className="operator-mobile-account" onClick={() => setMobileNav('accounts')} aria-label="Open accounts"><AccountAvatar name={selected.displayLabel} src={selected.profilePictureUrl} size={28} /><span>{selected.displayLabel}</span></Button> : null}
           {machineRead ? null : <NotificationBell pages={props.pages} isMobile={isMobile} />}
           <Divider type="vertical" className="operator-header-divider" />
-          <Button type="text" icon={<Home size={18} />} href="/api/v1/auth/hub" aria-label={authCopy().hub}>{isMobile ? null : authCopy().hub}</Button>
+          {localSignIn ? <Button type="text" icon={<KeyRound size={18} />} onClick={() => setPasswordOpen(true)} aria-label="Change password">{isMobile ? null : props.session?.displayName}</Button>
+            : <Button type="text" icon={<Home size={18} />} href="/api/v1/auth/hub" aria-label={authCopy().hub}>{isMobile ? null : authCopy().hub}</Button>}
           <Button type="text" icon={<LogOut size={18} />} onClick={props.logout} aria-label={authCopy().logout}>{isMobile ? null : authCopy().logout}</Button>
         </Space>
       </Header>
+      {localSignIn ? <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} /> : null}
       <Content className="operator-content">
         {activePage?.runtimeContext === 'internal-multi' ? <div className="operator-page-scope">All accounts</div> : null}
         {activePage?.workspace && localPages.length > 0 && (localPages.length > 1 || activePage.navHidden) ? <nav className="operator-local-nav" aria-label={`${activePage.workspace.label} navigation`}>

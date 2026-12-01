@@ -5,17 +5,23 @@ export const SIGNED_OUT_EVENT = "topomare:signed-out";
 export function authenticationLocale(): AuthenticationLocale {
   return document.documentElement.lang.startsWith("en") ? "en" : "pt-PT";
 }
+let productLabel = "WABP";
+/** The sign-in provider's product name shown on sign-in and sign-out buttons. */
+export function setAuthProductLabel(label: string): void {
+  productLabel = label || "WABP";
+}
 export function authCopy(locale = authenticationLocale()) {
+  const product = productLabel;
   return locale === "en" ? {
     checking: "Checking access…", failed: "Could not check your session",
     loop: "Sign-in did not complete. Enable cookies and try again.",
-    signedOut: "Signed out of Topo & Maré", login: "Sign in to Topo & Maré",
-    hub: "Go to the Hub", logout: "Sign out of Topo & Maré", denied: "Access denied",
+    signedOut: `Signed out of ${product}`, login: `Sign in to ${product}`,
+    hub: "Go to the Hub", logout: `Sign out of ${product}`, denied: "Access denied",
   } : {
     checking: "A verificar o acesso…", failed: "Não foi possível verificar a sua sessão",
     loop: "Não foi possível concluir a entrada. Ative os cookies e tente novamente.",
-    signedOut: "Sessão terminada em Topo & Maré", login: "Entrar em Topo & Maré",
-    hub: "Ir para o Hub", logout: "Sair de Topo & Maré", denied: "Acesso negado",
+    signedOut: `Sessão terminada em ${product}`, login: `Entrar em ${product}`,
+    hub: "Ir para o Hub", logout: `Sair de ${product}`, denied: "Acesso negado",
   };
 }
 export function loginUrl(prefix: string, locale = authenticationLocale()): string {

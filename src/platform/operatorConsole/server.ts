@@ -11,13 +11,10 @@ import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, ty
 import { z } from 'zod';
 import type { OperatorConsoleConfig, OperatorConsoleFrontendStatus } from './types';
 import {
-  viewerSessionKey,
-  OperatorConsoleAuth,
   OperatorConsoleAuthenticationError,
-  type OperatorConsoleAuthBrokerKind,
-  type OperatorConsoleAuthBrokerResponse,
+  type OperatorConsoleAuthProvider,
   type OperatorConsolePrincipal
-} from './auth';
+} from './authProvider';
 import { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import { OperatorConsoleOperationsService } from './operationsService';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
@@ -60,7 +57,7 @@ type OperatorConsoleControlValue = Awaited<ReturnType<ControlCatalogService['con
 
 export interface OperatorConsoleServerDeps {
   config: OperatorConsoleConfig;
-  auth: OperatorConsoleAuth;
+  auth: OperatorConsoleAuthProvider;
   accountRuntimes: OperatorConsoleAccountRuntimeService;
   operations: OperatorConsoleOperationsService;
   registry: OperatorConsoleModuleRegistry;
@@ -98,15 +95,17 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     if (!requestOrigin) {
       return reply.code(400).send({ error: 'Untrusted request host.' });
     }
-    const brokerRoute = browserAuthBrokerRoute(request);
+    const brokerRoute = deps.auth.browserAuthRoute(request);
     assertTrustedOrigin(request, requestOrigin, {
       allowCrossSiteNavigation:
-        brokerRoute?.kind === 'callback' || !request.url.startsWith('/api/')
+        brokerRoute?.allowCrossSiteNavigation === true || !request.url.startsWith('/api/')
     });
     if (brokerRoute) {
-      if ((brokerRoute.kind === 'logout' || brokerRoute.kind === 'workspace-logout')) {
+      if (brokerRoute.requiresCsrf) {
         deps.auth.requireCsrf(request);
-        whatsappWeb.disconnectSession(viewerSessionKey(request));
+      }
+      if (brokerRoute.signsOut) {
+        whatsappWeb.disconnectSession(deps.auth.viewerSessionKey(request));
       }
       return;
     }
@@ -174,13 +173,13 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.post(personalityEndpoint, request => deps.operations.assistantPersonality.preview(personalityContext(request), request.body));
   server.patch(personalityEndpoint, request => deps.operations.assistantPersonality.update(personalityContext(request),
-    request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).topomareUserId));
+    request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
 
-  server.post('/api/v1/whatsapp/group-join',request => deps.operations.operatorJoinGroup(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
+  server.post('/api/v1/whatsapp/group-join',request => deps.operations.operatorJoinGroup(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.get('/api/v1/whatsapp/capabilities', request => deps.operations.operatorCapabilities(request.query));
   server.get('/api/v1/whatsapp/message-menu',request=>deps.operations.operatorMessageMenu(request.query));
-  server.get('/api/v1/whatsapp/sticker-send', request => deps.operations.operatorStickerSendOffer(request.query, requireAuthenticatedPrincipal(authenticatedPrincipals, request).topomareUserId));
-  server.post('/api/v1/whatsapp/sticker-send', request => deps.operations.operatorStickerSend(request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).topomareUserId));
+  server.get('/api/v1/whatsapp/sticker-send', request => deps.operations.operatorStickerSendOffer(request.query, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
+  server.post('/api/v1/whatsapp/sticker-send', request => deps.operations.operatorStickerSend(request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
   server.get('/api/v1/whatsapp/stickers/favorites',request=>deps.operations.operatorFavoriteStickers(request.query));
   server.get('/api/v1/whatsapp/stickers/favorites/:stickerId/image',async(request,reply)=>{
     const image=await deps.operations.operatorFavoriteStickerImage({...request.query as object,...request.params as object});
@@ -188,11 +187,11 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.post('/api/v1/whatsapp/stickers/favorites/:stickerId/attachment',request=>deps.operations.operatorFavoriteStickerAttachment({...request.body as object,...request.params as object}));
   server.get('/api/v1/whatsapp/contact-access',request=>deps.operations.operatorContactAccessDetail(request.query));
-  server.post('/api/v1/whatsapp/contact-access', request => deps.operations.operatorContactAccess(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
+  server.post('/api/v1/whatsapp/contact-access', request => deps.operations.operatorContactAccess(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.get('/api/v1/whatsapp/contacts', request => deps.operations.operatorContacts(request.query));
-  server.post('/api/v1/whatsapp/contact-actions', request => deps.operations.operatorContactAction(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
-  server.post('/api/v1/whatsapp/chat-actions', request => deps.operations.operatorChatAction(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
-  server.post('/api/v1/whatsapp/messages', request => deps.operations.operatorSend(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).topomareUserId));
+  server.post('/api/v1/whatsapp/contact-actions', request => deps.operations.operatorContactAction(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
+  server.post('/api/v1/whatsapp/chat-actions', request => deps.operations.operatorChatAction(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
+  server.post('/api/v1/whatsapp/messages', request => deps.operations.operatorSend(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.get('/api/v1/whatsapp/delivery', request => deps.operations.operatorDelivery(request.query));
   server.addContentTypeParser('application/octet-stream', (_request,payload,done) => done(null,payload));
   server.post('/api/v1/whatsapp/attachments',{bodyLimit:OPERATOR_UPLOAD_LIMIT},request => deps.operations.operatorUpload(request.query,request.body as Readable));
@@ -224,29 +223,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
 
   server.get('/health', async () => ({ ok: true, service: 'operator-console' }));
-  server.get('/api/v1/auth/login', async (request, reply) =>
-    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
-      kind: 'login',
-      centralPath: '/v1/auth/login'
-    })));
-  server.get('/api/v1/auth/callback', async (request, reply) =>
-    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
-      kind: 'callback',
-      centralPath: '/v1/auth/callback'
-    })));
-  server.post('/api/v1/auth/logout', async (request, reply) =>
-    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
-      kind: 'logout',
-      centralPath: '/v1/auth/logout'
-    })));
-  server.get('/api/v1/auth/hub', async (request, reply) =>
-    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
-      kind: 'hub', centralPath: '/v1/auth/hub'
-    })));
-  server.post('/api/v1/auth/logout/workspace', async (request, reply) =>
-    sendBrowserAuthBrokerResponse(reply, await deps.auth.brokerBrowserAuthRequest(request, {
-      kind: 'workspace-logout', centralPath: '/v1/auth/logout/workspace'
-    })));
+  deps.auth.registerRoutes(server);
   server.get('/api/v1/health', async () => ({ ok: true, service: 'operator-console' }));
   server.get('/api/settings', async () => deps.accountRuntimes.launcherState());
   server.get('/api/v1/operator-console/session', async (request) =>
@@ -319,14 +296,14 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     return deps.operations.executeOperatorConsoleAction(actionId, request.body ?? {});
   });
 
-  const viewerOwner = (req: FastifyRequest) => requireAuthenticatedPrincipal(authenticatedPrincipals, req).topomareUserId;
+  const viewerOwner = (req: FastifyRequest) => requireAuthenticatedPrincipal(authenticatedPrincipals, req).operatorId;
   const requireViewer = (req: FastifyRequest, data: unknown) =>
-    whatsappWeb.requireViewer(data, viewerOwner(req), viewerSessionKey(req), req.headers['x-wabp-viewer']);
+    whatsappWeb.requireViewer(data, viewerOwner(req), deps.auth.viewerSessionKey(req), req.headers['x-wabp-viewer']);
   server.get('/api/v1/whatsapp-web/stream', (req, reply) => {
     const owner = viewerOwner(req);
-    return whatsappWeb.stream(req, reply, owner, viewerSessionKey(req), async () => {
+    return whatsappWeb.stream(req, reply, owner, deps.auth.viewerSessionKey(req), async () => {
       const principal = await deps.auth.authenticateRequest(req);
-      return principal.permissions.full && principal.topomareUserId === owner;
+      return principal.permissions.full && principal.operatorId === owner;
     });
   });
   server.post('/api/v1/whatsapp-web/control', req => { requireViewer(req, req.body); return whatsappWeb.setControl(req.body); });
@@ -624,39 +601,3 @@ function requireAuthenticatedPrincipal(
   return principal;
 }
 
-interface BrowserAuthBrokerRoute {
-  kind: OperatorConsoleAuthBrokerKind;
-}
-
-function browserAuthBrokerRoute(request: FastifyRequest): BrowserAuthBrokerRoute | null {
-  const pathname = request.url.split('?', 1)[0];
-  if (request.method === 'GET' && pathname === '/api/v1/auth/hub') return { kind: 'hub' };
-  if (request.method === 'POST' && pathname === '/api/v1/auth/logout/workspace') return { kind: 'workspace-logout' };
-  if (request.method === 'GET' && pathname === '/api/v1/auth/login') {
-    return { kind: 'login' };
-  }
-  if (request.method === 'GET' && pathname === '/api/v1/auth/callback') {
-    return { kind: 'callback' };
-  }
-  if (request.method === 'POST' && pathname === '/api/v1/auth/logout') {
-    return { kind: 'logout' };
-  }
-  return null;
-}
-
-function sendBrowserAuthBrokerResponse(
-  reply: FastifyReply,
-  response: OperatorConsoleAuthBrokerResponse
-): FastifyReply {
-  reply.code(response.statusCode);
-  if (response.contentType) {
-    reply.header('Content-Type', response.contentType);
-  }
-  if (response.location) {
-    reply.header('Location', response.location);
-  }
-  if (response.setCookies.length > 0) {
-    reply.header('Set-Cookie', response.setCookies);
-  }
-  return response.body.length > 0 ? reply.send(response.body) : reply.send();
-}

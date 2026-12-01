@@ -1,3 +1,4 @@
+import { operatorAuditSubject } from './authProvider';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
@@ -233,7 +234,7 @@ export class AssistantPersonalityService {
         await tx.auditLog.create({ data: {
           action: 'operator_console.assistant.personality', scopeId: context.scopeId,
           targetJson: { runtimeBindingId: context.runtimeBindingId, botIdentityId: change.botIdentityId, scopeId: context.scopeId },
-          metadataJson: { source: 'operator-console', topomareUserId: operatorPrincipalId, previousMode: state.mode, operation: change.mode, ...(semanticMode && { semanticMode }), ...batch }
+          metadataJson: { source: 'operator-console', ...operatorAuditSubject(operatorPrincipalId), previousMode: state.mode, operation: change.mode, ...(semanticMode && { semanticMode }), ...batch }
         } });
         return readState(tx, context);
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 });

@@ -3468,3 +3468,5 @@ button.m-row-main { cursor:pointer; }
   .crews-page .crew-select { max-width:none; }
   .crews-page .ant-statistic-content { font-size:20px; }
 }
+.login-local-form { width:100%; text-align:left; }
+.login-local-alert { width:100%; text-align:left; }

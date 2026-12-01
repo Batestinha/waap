@@ -1,18 +1,32 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { Agent, request as httpRequest, type RequestOptions } from 'node:http';
-import type { FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   OPERATOR_CONSOLE_SESSION_URL,
   TOPOMARE_BROWSER_CONTROL_ORIGIN
 } from './config';
 import type { OperatorConsoleConfig } from './types';
+import {
+  OPERATOR_CONSOLE_APPLICATION_KEY,
+  OperatorConsoleAuthenticationError,
+  type OperatorConsoleAuthDescriptor,
+  type OperatorConsoleAuthProvider,
+  type OperatorConsoleBrowserAuthRoute,
+  type OperatorConsoleOwner,
+  type OperatorConsolePrincipal
+} from './authProvider';
+
+export {
+  OPERATOR_CONSOLE_APPLICATION_KEY,
+  OperatorConsoleAuthenticationError,
+  type OperatorConsolePrincipal
+} from './authProvider';
 
 export const TOPOMARE_SESSION_COOKIE = '__Host-topomare-session' as const;
 export const TOPOMARE_CSRF_COOKIE = '__Host-topomare-csrf' as const;
 export const TOPOMARE_LOGIN_COOKIE = '__Host-topomare-login' as const;
 export const TOPOMARE_CSRF_HEADER = 'x-topomare-csrf' as const;
-export const OPERATOR_CONSOLE_APPLICATION_KEY = 'operator-console' as const;
 
 const opaqueTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
@@ -28,19 +42,6 @@ const operatorConsoleSessionSchema = z.object({
     full: z.boolean()
   }).strict()
 }).strict();
-
-export interface OperatorConsolePrincipal {
-  schemaVersion: 1;
-  applicationKey: typeof OPERATOR_CONSOLE_APPLICATION_KEY;
-  origin: string;
-  topomareUserId: string;
-  authorizationKind: 'owner' | 'machine-e2e';
-  accountStatus: 'ACTIVE';
-  permissions: {
-    launch: true;
-    full: boolean;
-  };
-}
 
 export type OperatorConsoleAuthBrokerKind = 'login' | 'callback' | 'logout' | 'workspace-logout' | 'hub';
 
@@ -192,23 +193,56 @@ const operatorConsoleCentralFetch = createOperatorConsoleCentralFetch({
   agent: operatorConsoleCentralAgent
 });
 
-export class OperatorConsoleAuthenticationError extends Error {
-  constructor(
-    readonly statusCode: 401 | 403 | 503,
-    message: string,
-    readonly code?: string
-  ) {
-    super(message);
-    this.name = 'OperatorConsoleAuthenticationError';
-  }
-}
+/** The Topomare Central session-projection provider. */
+export class OperatorConsoleAuth implements OperatorConsoleAuthProvider {
+  readonly kind = 'topomare-session' as const;
+  readonly owner: OperatorConsoleOwner;
+  private readonly ownerTopomareUserId: string;
+  private readonly sessionProjectionUrl: string;
 
-export class OperatorConsoleAuth {
   constructor(
     private readonly config: OperatorConsoleConfig,
     private readonly fetchImpl: typeof fetch = operatorConsoleCentralFetch,
     _now: () => number = Date.now
-  ) {}
+  ) {
+    if (!config.ownerTopomareUserId || !config.sessionProjectionUrl) {
+      throw new Error('The Topomare session provider needs the console owner and the Central session projection URL.');
+    }
+    this.ownerTopomareUserId = config.ownerTopomareUserId;
+    this.sessionProjectionUrl = config.sessionProjectionUrl;
+    this.owner = topomareOperatorConsoleOwner(config.ownerTopomareUserId);
+  }
+
+  async describe(): Promise<OperatorConsoleAuthDescriptor> {
+    return { provider: this.kind, productLabel: 'Topo & Maré', hub: true };
+  }
+
+  viewerSessionKey(request: FastifyRequest): string {
+    return viewerSessionKey(request);
+  }
+
+  browserAuthRoute(request: FastifyRequest): OperatorConsoleBrowserAuthRoute | null {
+    const kind = topomareBrowserAuthRouteKind(request);
+    if (!kind) return null;
+    const signsOut = kind === 'logout' || kind === 'workspace-logout';
+    return { kind, requiresCsrf: signsOut, signsOut, allowCrossSiteNavigation: kind === 'callback' };
+  }
+
+  registerRoutes(server: FastifyInstance): void {
+    const routes: Array<[method: 'GET' | 'POST', path: string, kind: OperatorConsoleAuthBrokerKind,
+      centralPath: Parameters<OperatorConsoleAuth['brokerBrowserAuthRequest']>[1]['centralPath']]> = [
+      ['GET', '/api/v1/auth/login', 'login', '/v1/auth/login'],
+      ['GET', '/api/v1/auth/callback', 'callback', '/v1/auth/callback'],
+      ['POST', '/api/v1/auth/logout', 'logout', '/v1/auth/logout'],
+      ['GET', '/api/v1/auth/hub', 'hub', '/v1/auth/hub'],
+      ['POST', '/api/v1/auth/logout/workspace', 'workspace-logout', '/v1/auth/logout/workspace']
+    ];
+    for (const [method, url, kind, centralPath] of routes) {
+      server.route({ method, url, handler: async (request, reply) =>
+        sendBrowserAuthBrokerResponse(reply, await this.brokerBrowserAuthRequest(request, { kind, centralPath })) });
+    }
+    server.get('/api/v1/auth/provider', async () => this.describe());
+  }
 
   async authenticateRequest(request: FastifyRequest): Promise<OperatorConsolePrincipal> {
     const origin = this.originForHost(request.headers.host);
@@ -233,7 +267,7 @@ export class OperatorConsoleAuth {
   ): Promise<OperatorConsolePrincipal> {
     let response: Response;
     try {
-      response = await this.fetchImpl(this.config.sessionProjectionUrl, {
+      response = await this.fetchImpl(this.sessionProjectionUrl, {
         method: 'GET',
         headers: {
           accept: 'application/json',
@@ -275,12 +309,17 @@ export class OperatorConsoleAuth {
       if (
         principal.origin !== origin ||
         (principal.authorizationKind === 'owner' &&
-          (principal.topomareUserId !== this.config.ownerTopomareUserId || !principal.permissions.full)) ||
-        (principal.authorizationKind === 'machine-e2e' && principal.topomareUserId === this.config.ownerTopomareUserId)
+          (principal.topomareUserId !== this.ownerTopomareUserId || !principal.permissions.full)) ||
+        (principal.authorizationKind === 'machine-e2e' && principal.topomareUserId === this.ownerTopomareUserId)
       ) {
         throw new Error('central session projection does not match the authorized console principal and origin');
       }
-      return principal;
+      return {
+        ...principal,
+        provider: this.kind,
+        operatorId: principal.topomareUserId,
+        displayName: principal.authorizationKind === 'owner' ? this.owner.displayName : 'Machine browser'
+      };
     } catch {
       throw new OperatorConsoleAuthenticationError(
         503,
@@ -300,7 +339,7 @@ export class OperatorConsoleAuth {
     if (!origin) {
       throw new OperatorConsoleAuthenticationError(503, 'Topomare authentication is unavailable.');
     }
-    const target = new URL(this.config.sessionProjectionUrl);
+    const target = new URL(this.sessionProjectionUrl);
     target.pathname = input.centralPath;
     target.search = request.url.includes('?') ? request.url.slice(request.url.indexOf('?')) : '';
     target.hash = '';
@@ -381,6 +420,44 @@ export class OperatorConsoleAuth {
 
 export function operatorConsoleActorWid(topomareUserId: string): string {
   return `topomare-${z.string().uuid().parse(topomareUserId)}@system`;
+}
+
+export function topomareOperatorConsoleOwner(topomareUserId: string): OperatorConsoleOwner {
+  return {
+    provider: 'topomare-session',
+    actorWid: operatorConsoleActorWid(topomareUserId),
+    displayName: 'Topomare owner',
+    auditSubject: { topomareUserId },
+    topomareUserId
+  };
+}
+
+function topomareBrowserAuthRouteKind(request: FastifyRequest): OperatorConsoleAuthBrokerKind | 'provider' | null {
+  const pathname = request.url.split('?', 1)[0];
+  if (request.method === 'GET' && pathname === '/api/v1/auth/provider') return 'provider';
+  if (request.method === 'GET' && pathname === '/api/v1/auth/hub') return 'hub';
+  if (request.method === 'POST' && pathname === '/api/v1/auth/logout/workspace') return 'workspace-logout';
+  if (request.method === 'GET' && pathname === '/api/v1/auth/login') return 'login';
+  if (request.method === 'GET' && pathname === '/api/v1/auth/callback') return 'callback';
+  if (request.method === 'POST' && pathname === '/api/v1/auth/logout') return 'logout';
+  return null;
+}
+
+function sendBrowserAuthBrokerResponse(
+  reply: FastifyReply,
+  response: OperatorConsoleAuthBrokerResponse
+): FastifyReply {
+  reply.code(response.statusCode);
+  if (response.contentType) {
+    reply.header('Content-Type', response.contentType);
+  }
+  if (response.location) {
+    reply.header('Location', response.location);
+  }
+  if (response.setCookies.length > 0) {
+    reply.header('Set-Cookie', response.setCookies);
+  }
+  return response.body.length > 0 ? reply.send(response.body) : reply.send();
 }
 
 export function readCookie(cookieHeader: string | undefined, name: string): string | null {

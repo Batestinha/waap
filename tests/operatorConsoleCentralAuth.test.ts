@@ -219,6 +219,9 @@ describe('operator-console central authorization boundary', () => {
       applicationKey: 'operator-console',
       origin: canonicalOrigin,
       topomareUserId: ownerUserId,
+      provider: 'topomare-session',
+      operatorId: ownerUserId,
+      displayName: 'Topomare owner',
       authorizationKind: 'owner',
       accountStatus: 'ACTIVE',
       permissions: { launch: true, full: true }

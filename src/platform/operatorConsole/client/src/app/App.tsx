@@ -1,6 +1,6 @@
 import { AccountContextProvider } from './AccountContext';
 import { sessionDrafts } from './sessionDrafts';
-import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, resetLoginAttempt } from "../api/browser-auth";
+import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, resetLoginAttempt, setAuthProductLabel } from "../api/browser-auth";
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Refine } from '@refinedev/core';
@@ -122,6 +122,7 @@ function OperatorConsoleApp(): ReactElement {
         resetLoginAttempt();
         lastManifest.current = nextManifest;
         setManifest(nextManifest);
+        setAuthProductLabel(nextSession.provider === 'local' ? 'WABP' : 'Topo & Maré');
         setSession(nextSession);
         setAuthenticated(true);
       } catch (error) {
@@ -280,6 +281,7 @@ function OperatorConsoleApp(): ReactElement {
           pages={pages}
           refresh={refreshAll}
           logout={() => void authProvider.logout({})}
+          session={session}
           runtimeContext={accountRuntimeSelection}
         >
           <WhatsAppWebOverlayProvider runtimeContext={accountRuntimeSelection}>

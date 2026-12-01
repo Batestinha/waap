@@ -3,8 +3,25 @@ import { OPERATOR_CONSOLE_FRONTEND_BUILD_ID } from '../buildInfo';
 
 const FRONTEND_BUILD_REQUEST_HEADER = 'x-operator-console-frontend-build-id';
 const FRONTEND_STALE_RESPONSE_HEADER = 'x-operator-console-frontend-stale';
-const TOPOMARE_CSRF_COOKIE = '__Host-topomare-csrf';
-const TOPOMARE_CSRF_HEADER = 'x-topomare-csrf';
+// CSRF double-submit pairs: [cookie set by the sign-in provider, header the server expects].
+const CSRF_COOKIE_HEADERS: ReadonlyArray<readonly [cookie: string, header: string]> = [
+  ['__Host-topomare-csrf', 'x-topomare-csrf'],
+  ['__Host-wabp-csrf', 'x-wabp-csrf'],
+  ['wabp-csrf', 'x-wabp-csrf']
+];
+
+/** Adds the signed-in browser's CSRF header to a mutation's headers. */
+export function applyCsrfHeader(headers: Headers): Headers {
+  if (CSRF_COOKIE_HEADERS.some(([, header]) => headers.has(header))) return headers;
+  for (const [cookie, header] of CSRF_COOKIE_HEADERS) {
+    const token = readBrowserCookie(cookie);
+    if (token) {
+      headers.set(header, token);
+      break;
+    }
+  }
+  return headers;
+}
 
 type FrontendStaleHandler = () => void;
 
@@ -47,11 +64,8 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   if (OPERATOR_CONSOLE_FRONTEND_BUILD_ID) {
     headers.set(FRONTEND_BUILD_REQUEST_HEADER, OPERATOR_CONSOLE_FRONTEND_BUILD_ID);
   }
-  if (isMutationMethod(requestOptions.method) && !headers.has(TOPOMARE_CSRF_HEADER)) {
-    const csrfToken = readBrowserCookie(TOPOMARE_CSRF_COOKIE);
-    if (csrfToken) {
-      headers.set(TOPOMARE_CSRF_HEADER, csrfToken);
-    }
+  if (isMutationMethod(requestOptions.method)) {
+    applyCsrfHeader(headers);
   }
 
   const requestInit: RequestInit = {

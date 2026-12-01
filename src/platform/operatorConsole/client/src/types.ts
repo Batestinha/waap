@@ -107,13 +107,27 @@ export interface OperatorConsoleSession {
   schemaVersion: 1;
   applicationKey: 'operator-console';
   origin: string;
-  topomareUserId: string;
+  /** Sign-in provider that authenticated this browser. */
+  provider: 'local' | 'topomare-session';
+  /** Stable principal id within the provider. */
+  operatorId: string;
+  displayName: string;
+  /** Topomare provider only. */
+  topomareUserId?: string;
   authorizationKind: 'owner' | 'machine-e2e';
   accountStatus: 'ACTIVE';
   permissions: {
     launch: true;
     full: boolean;
   };
+}
+
+/** GET /api/v1/auth/provider: what the sign-in page should offer (no session needed). */
+export interface OperatorConsoleAuthDescriptor {
+  provider: 'local' | 'topomare-session';
+  productLabel: string;
+  hub: boolean;
+  setupRequired?: boolean;
 }
 
 export interface LauncherState {

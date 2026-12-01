@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, Input, Modal, Popover, Space } from 'antd';
 import { Accessibility, Maximize, ClipboardCopy, Camera } from 'lucide-react';
 import { viewerApi, viewerHeaders } from './viewerConnection';
-import { withQueryParams } from '../../api/client';
+import { applyCsrfHeader, withQueryParams } from '../../api/client';
 
 const route = '/api/v1/whatsapp-web/integration';
 export function viewerTool<T>(viewerId: string, action: string, data = {}) {
@@ -44,8 +44,7 @@ export function WhatsAppWebTools({ viewerId, controller, surface }: { viewerId: 
   }
   async function image(action: 'screenshot' | 'image') {
     const headers = viewerHeaders(viewerId, { 'content-type': 'application/json' });
-    const csrf = document.cookie.split('; ').find(c => c.startsWith('__Host-topomare-csrf='))?.split('=')[1];
-    if (csrf) headers.set('x-topomare-csrf', csrf);
+    applyCsrfHeader(headers);
     const png = fetch(route, { method: 'POST', headers, credentials: 'same-origin', cache: 'no-store',
       body: JSON.stringify({ viewerId, action }) }).then(async response => {
       if (!response.ok) throw new Error(action === 'image' ? 'Copy an image in WhatsApp first.' : 'Screenshot unavailable.');

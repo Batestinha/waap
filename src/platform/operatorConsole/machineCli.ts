@@ -1,4 +1,5 @@
 import { prisma } from '../db/prisma';
+import { LOCAL_OPERATOR_CONSOLE_OWNER } from './authProvider';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
 import { loadOperatorConsoleConfig } from './config';
 import { OperatorConsoleOperationsService } from './operationsService';
@@ -11,7 +12,8 @@ async function main(): Promise<void> {
   const command = parseMachineCommand(process.argv.slice(2));
   const operations = new OperatorConsoleOperationsService(prisma, undefined, undefined, {
     publicOrigin: config.publicOrigin,
-    operatorConsoleOwnerUserId: config.ownerTopomareUserId
+    operatorConsoleOwnerUserId: config.ownerTopomareUserId,
+    ...(config.authProvider === 'local' ? { operatorConsoleOwner: LOCAL_OPERATOR_CONSOLE_OWNER } : {})
   });
   const result = command.kind === 'plugin-update'
     ? await operations.machineUpdatePlugin(command)

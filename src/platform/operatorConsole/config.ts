@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import type { OperatorConsoleConfig } from './types';
+import type { OperatorConsoleAuthProviderKind } from './authProvider';
 import { parseBoolean, parsePort, parsePositiveInt } from './envFile';
 
 export const WABP_CONSOLE_CANONICAL_ORIGIN = 'https://wabp.topomare.de' as const;
@@ -9,14 +10,28 @@ export const TOPOMARE_BROWSER_CONTROL_ORIGIN = 'http://topomare-central-api:3200
 export const OPERATOR_CONSOLE_SESSION_URL =
   `${TOPOMARE_BROWSER_CONTROL_ORIGIN}${OPERATOR_CONSOLE_SESSION_PATH}` as const;
 
+// The Topomare provider is pinned to its one reviewed deployment.
+const topomareSessionEnvSchema = z.object({
+  TOPOMARE_OPERATOR_CONSOLE_ORIGIN: z.literal(WABP_CONSOLE_CANONICAL_ORIGIN),
+  TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: z.string().uuid(),
+  TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: z.literal(OPERATOR_CONSOLE_SESSION_URL)
+});
+
+export const DEFAULT_LOCAL_CONSOLE_PORT = 3100;
+
 const operatorConsoleEnvSchema = z.object({
   WABP_RUNTIME_CONFIG_ROOT: z.string().optional(),
   WABP_MACHINE_READ_RUNTIME_BINDING_ID: z.string().trim().max(200).optional(),
   OPERATOR_CONSOLE_HOST: z.string().optional(),
   OPERATOR_CONSOLE_PORT: z.string().optional(),
-  TOPOMARE_OPERATOR_CONSOLE_ORIGIN: z.literal(WABP_CONSOLE_CANONICAL_ORIGIN),
-  TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: z.string().uuid(),
-  TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: z.literal(OPERATOR_CONSOLE_SESSION_URL),
+  WABP_CONSOLE_AUTH_PROVIDER: z.preprocess(
+    (value) => typeof value === 'string' && value.trim() === '' ? undefined : value,
+    z.enum(['local', 'topomare-session']).optional()
+  ),
+  WABP_CONSOLE_PUBLIC_ORIGINS: z.string().optional(),
+  TOPOMARE_OPERATOR_CONSOLE_ORIGIN: z.string().optional(),
+  TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: z.string().optional(),
+  TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: z.string().optional(),
   TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS: z.string().optional(),
   TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS: z.string().optional(),
   OPERATOR_CONSOLE_ALLOW_BROAD_BIND: z.string().optional(),
@@ -52,14 +67,22 @@ export function loadOperatorConsoleConfig(input: {
   const allowBroadBind = parseBoolean(env.OPERATOR_CONSOLE_ALLOW_BROAD_BIND, false);
   assertAllowedBind({ host, allowBroadBind });
 
-  const publicOrigin = env.TOPOMARE_OPERATOR_CONSOLE_ORIGIN;
+  const authProvider = selectAuthProvider(env);
+  const topomare = authProvider === 'topomare-session' ? topomareSessionEnvSchema.parse(env) : null;
+  const allowedOrigins = topomare
+    ? [topomare.TOPOMARE_OPERATOR_CONSOLE_ORIGIN]
+    : localPublicOrigins(env.WABP_CONSOLE_PUBLIC_ORIGINS, port);
+  const publicOrigin = allowedOrigins[0]!;
   return {
     machineReadRuntimeBindingId: env.WABP_MACHINE_READ_RUNTIME_BINDING_ID || undefined,
     host,
     port,
     publicOrigin,
-    ownerTopomareUserId: env.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID,
-    sessionProjectionUrl: env.TOPOMARE_OPERATOR_CONSOLE_SESSION_URL,
+    authProvider,
+    ...(topomare ? {
+      ownerTopomareUserId: topomare.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID,
+      sessionProjectionUrl: topomare.TOPOMARE_OPERATOR_CONSOLE_SESSION_URL
+    } : {}),
     sessionProjectionTimeoutMs: parsePositiveInt(
       env.TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS,
       3_000
@@ -70,7 +93,7 @@ export function loadOperatorConsoleConfig(input: {
     ),
     remoteEnabled: true,
     requireAuth: true,
-    allowedOrigins: [publicOrigin],
+    allowedOrigins,
     allowBroadBind,
     maxBodyBytes: parsePositiveInt(rawEnv.OPERATOR_CONSOLE_MAX_BODY_BYTES, 64 * 1024),
     repoRoot: input.repoRoot,
@@ -83,6 +106,44 @@ export function loadOperatorConsoleConfig(input: {
       kill: parsePositiveInt(rawEnv.OPERATOR_CONSOLE_KILL_STOP_MS, 1000)
     }
   };
+}
+
+/**
+ * An explicit WABP_CONSOLE_AUTH_PROVIDER wins. Without one, a configured
+ * Topomare console owner selects the Topomare provider (existing deployments
+ * keep their sign-in); anything else signs in with local accounts.
+ */
+export function selectAuthProvider(env: {
+  WABP_CONSOLE_AUTH_PROVIDER?: OperatorConsoleAuthProviderKind | undefined;
+  TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID?: string | undefined;
+}): OperatorConsoleAuthProviderKind {
+  if (env.WABP_CONSOLE_AUTH_PROVIDER) return env.WABP_CONSOLE_AUTH_PROVIDER;
+  return env.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID?.trim() ? 'topomare-session' : 'local';
+}
+
+/**
+ * Origins the local provider serves: an exact, comma-separated list of
+ * scheme://host[:port] values (no paths). Defaults to the loopback addresses on
+ * the console port, which is what a fresh `docker compose up` publishes.
+ */
+export function localPublicOrigins(raw: string | undefined, port: number): string[] {
+  const values = (raw ?? '').split(',').map((value) => value.trim()).filter(Boolean);
+  const origins = values.length
+    ? values
+    : [`http://localhost:${port}`, `http://127.0.0.1:${port}`];
+  return [...new Set(origins.map((value) => {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      throw new Error(`WABP_CONSOLE_PUBLIC_ORIGINS has an invalid origin: ${value}`);
+    }
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password
+      || (url.pathname !== '/' && url.pathname !== '') || url.search || url.hash || value.endsWith('/')) {
+      throw new Error(`WABP_CONSOLE_PUBLIC_ORIGINS entries must be bare http(s) origins: ${value}`);
+    }
+    return url.origin;
+  }))];
 }
 
 export function isLoopbackHost(host: string): boolean {

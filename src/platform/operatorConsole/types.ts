@@ -67,8 +67,12 @@ export interface OperatorConsoleConfig {
   host: string;
   port: number;
   publicOrigin: string;
-  ownerTopomareUserId: string;
-  sessionProjectionUrl: string;
+  /** Sign-in provider; see authProvider.ts. */
+  authProvider?: 'local' | 'topomare-session' | undefined;
+  /** Topomare provider only. */
+  ownerTopomareUserId?: string | undefined;
+  /** Topomare provider only. */
+  sessionProjectionUrl?: string | undefined;
   sessionProjectionTimeoutMs: number;
   authBrokerTimeoutMs: number;
   remoteEnabled: boolean;

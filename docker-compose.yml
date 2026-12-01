@@ -265,9 +265,15 @@ services:
       OPERATOR_CONSOLE_HOST: ${OPERATOR_CONSOLE_HOST:-0.0.0.0}
       OPERATOR_CONSOLE_PORT: ${OPERATOR_CONSOLE_PORT:-3100}
       OPERATOR_CONSOLE_ALLOW_BROAD_BIND: ${OPERATOR_CONSOLE_ALLOW_BROAD_BIND:-true}
+      # Built-in sign-in by default. List every address you open the console at
+      # (LAN IP, Tailscale name, reverse-proxy domain) as bare origins.
+      WABP_CONSOLE_AUTH_PROVIDER: ${WABP_CONSOLE_AUTH_PROVIDER:-}
+      WABP_CONSOLE_PUBLIC_ORIGINS: ${WABP_CONSOLE_PUBLIC_ORIGINS:-}
       START_ON_OPERATOR_CONSOLE_BOOT: ${START_ON_OPERATOR_CONSOLE_BOOT:-false}
     ports:
-      - "127.0.0.1:${OPERATOR_CONSOLE_PORT:-3100}:${OPERATOR_CONSOLE_PORT:-3100}"
+      # Loopback only by default; set OPERATOR_CONSOLE_PUBLISH_IP (e.g. a LAN or
+      # Tailscale address) to reach the console from other machines.
+      - "${OPERATOR_CONSOLE_PUBLISH_IP:-127.0.0.1}:${OPERATOR_CONSOLE_PORT:-3100}:${OPERATOR_CONSOLE_PORT:-3100}"
     volumes:
       - whatsapp-web-ipc:/run/wabp-web
       - whatsapp-auth:/app/data/wwebjs_auth

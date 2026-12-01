@@ -147,7 +147,8 @@ import { CrewRegistry, CREW_DUTIES, type CrewDuty } from '../governance/crews/cr
 import { validatePluginManifest } from '../pluginRuntime/manifest';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { OperatorConsoleProviderMethodService } from './providerMethodService';
-import { operatorConsoleActorWid } from './auth';
+import { topomareOperatorConsoleOwner } from './auth';
+import { LOCAL_OPERATOR_CONSOLE_OWNER, type OperatorConsoleOwner } from './authProvider';
 import { withAssistantAcknowledgement, type MachineCommand } from './machineCommand';
 import { WABP_CONSOLE_CANONICAL_ORIGIN } from './config';
 import {
@@ -721,7 +722,10 @@ interface PrivateHistoryCandidateIdentityDetails {
 interface OperatorConsoleOperationsServiceDeps {
   runtimeBridgeTarget?: ((envFile?: string | undefined) => RuntimeBridgeActionTarget) | undefined;
   publicOrigin?: string | undefined;
+  /** Topomare provider: the owner's Topomare user UUID (kept for existing callers). */
   operatorConsoleOwnerUserId?: string | undefined;
+  /** The console owner; defaults from operatorConsoleOwnerUserId, the Topomare env, or the local owner. */
+  operatorConsoleOwner?: OperatorConsoleOwner | undefined;
   identityAddresses?: Pick<IdentityAddressService, 'ensureIdentity' | 'resolveStableIdentity'> | undefined;
   nativeControlOperations?: NativeControlOperationService | undefined;
 }
@@ -757,7 +761,7 @@ export class OperatorConsoleOperationsService {
   private readonly runtimeConfig: RuntimeConfigService;
   private readonly providerMethods: OperatorConsoleProviderMethodService;
   private readonly identityAddresses: Pick<IdentityAddressService, 'ensureIdentity' | 'resolveStableIdentity'>;
-  private readonly operatorConsoleOwnerUserId: string;
+  private readonly operatorConsoleOwner: OperatorConsoleOwner;
   private readonly operatorConsoleActorWid: string;
   private readonly nativeControlOperations: NativeControlOperationService;
   private readonly migratedOfficialPluginRuntimeIds = new Set<string>();
@@ -852,10 +856,8 @@ export class OperatorConsoleOperationsService {
     this.runtimeConfig = new RuntimeConfigService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.providerMethods = new OperatorConsoleProviderMethodService(db, repoRoot);
     this.identityAddresses = deps.identityAddresses ?? new IdentityAddressService(db);
-    this.operatorConsoleOwnerUserId = z.string().uuid().parse(
-      deps.operatorConsoleOwnerUserId ?? process.env.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID
-    );
-    this.operatorConsoleActorWid = operatorConsoleActorWid(this.operatorConsoleOwnerUserId);
+    this.operatorConsoleOwner = resolveOperatorConsoleOwner(deps);
+    this.operatorConsoleActorWid = this.operatorConsoleOwner.actorWid;
     this.nativeControlOperations = deps.nativeControlOperations ?? new NativeControlOperationRunner(this.db, {
       execute: (operation) => this.executeDurableNativeControlOperation(operation),
       isComplete: durableDismantleResultComplete,
@@ -965,9 +967,12 @@ export class OperatorConsoleOperationsService {
     return {text:detail.bodyText,actions,message:{id:detail.searchDocumentId,providerMessageId:detail.waMsgId,chatId:body.chatId,sender,senderName,text:detail.bodyText,fromMe:detail.fromMe}};
   }
 
-  private async linkedIdentityIds(topomareUserId: string): Promise<string[]> {
+  private async linkedIdentityIds(operatorPrincipalId: string): Promise<string[]> {
+    // Federated identity links exist only for Topomare principals (a user UUID).
+    const topomareUserId = z.string().uuid().safeParse(operatorPrincipalId);
+    if (!topomareUserId.success) return [];
     const links = await this.db.federatedSubjectLink.findMany({
-      where: { topomareUserId, revokedAt: null },
+      where: { topomareUserId: topomareUserId.data, revokedAt: null },
       select: { identityId: true }
     });
     return [...new Set(links.map((link) => link.identityId))];
@@ -3868,7 +3873,7 @@ export class OperatorConsoleOperationsService {
       },
       metadataJson: {
         source: 'operator-console',
-        topomareUserId: this.operatorConsoleOwnerUserId,
+        ...this.operatorConsoleOwner.auditSubject,
         operation: input.clear ? 'clear' : 'set',
         sensitiveValueOmitted: input.sensitive
       }
@@ -3887,7 +3892,7 @@ export class OperatorConsoleOperationsService {
       targetJson: { actionId, ...target },
       metadataJson: {
         source: 'operator-console',
-        topomareUserId: this.operatorConsoleOwnerUserId,
+        ...this.operatorConsoleOwner.auditSubject,
         inputKeys: body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : []
       }
     });
@@ -3896,7 +3901,7 @@ export class OperatorConsoleOperationsService {
   private async ensureOperatorConsoleActorIdentityId(): Promise<string> {
     const actor = await this.identityAddresses.ensureIdentity(
       this.operatorConsoleActorWid,
-      'Topomare owner'
+      this.operatorConsoleOwner.displayName
     );
     return actor.id;
   }
@@ -4755,4 +4760,13 @@ function parseArchiveFormat(value: string | undefined): ChatArchiveExportFormat 
 function operatorConsoleArchiveMediaUrl(mediaId: string, runtimeBindingId: string): string {
   const query = new URLSearchParams({ runtimeBindingId, disposition: 'inline' });
   return `/api/v1/chat/archive/media/${encodeURIComponent(mediaId)}/download?${query.toString()}`;
+}
+
+function resolveOperatorConsoleOwner(deps: OperatorConsoleOperationsServiceDeps): OperatorConsoleOwner {
+  if (deps.operatorConsoleOwner) return deps.operatorConsoleOwner;
+  const topomareUserId = deps.operatorConsoleOwnerUserId
+    ?? (process.env.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID?.trim() || undefined);
+  return topomareUserId
+    ? topomareOperatorConsoleOwner(z.string().uuid().parse(topomareUserId))
+    : LOCAL_OPERATOR_CONSOLE_OWNER;
 }

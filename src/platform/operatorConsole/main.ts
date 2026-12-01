@@ -1,7 +1,7 @@
 import { WhatsAppWebCompatibilityMonitor } from '../webCompatibility/monitor';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { loadOperatorConsoleConfig } from './config';
-import { OperatorConsoleAuth } from './auth';
+import { createOperatorConsoleAuth } from './authFactory';
 import { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import { OperatorConsoleOperationsService } from './operationsService';
 import { createOperatorConsoleServer } from './server';
@@ -10,6 +10,7 @@ import { createDefaultOperatorConsoleModules } from './defaultModules';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { prisma } from '../db/prisma';
+import { LOCAL_OPERATOR_CONSOLE_OWNER } from './authProvider';
 import { loadConfig } from '../config/runtimeConfig';
 import { warmConsolePluginSources } from './consolePluginSource';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
@@ -18,8 +19,11 @@ async function main(): Promise<void> {
   const repoRoot = process.cwd();
   assertContainerRuntime('Operator console', 'docker compose up operator-console');
   const config = loadOperatorConsoleConfig({ repoRoot, env: process.env });
-  const auth = new OperatorConsoleAuth(config);
   const accountRuntimes = new OperatorConsoleAccountRuntimeService(config);
+  const auth = await createOperatorConsoleAuth(config, prisma, (line) => {
+    accountRuntimes.appendLauncherLog(line);
+    console.log(line);
+  });
   const restoredRuntimeEnvFiles = await accountRuntimes.restoreMissingRuntimeBindingEnvFiles();
   const reconciledRuntimeEnvFiles = await accountRuntimes.reconcileSharedRuntimeDeploymentEnvFiles();
   const whatsappLinks = new OperatorConsoleWhatsAppLinkService(config, accountRuntimes);
@@ -29,7 +33,8 @@ async function main(): Promise<void> {
   const operations = new OperatorConsoleOperationsService(prisma, undefined, undefined, {
     runtimeBridgeTarget: (envFile) => accountRuntimes.runtimeBridgeTarget(envFile),
     publicOrigin: config.publicOrigin,
-    operatorConsoleOwnerUserId: config.ownerTopomareUserId
+    operatorConsoleOwnerUserId: config.ownerTopomareUserId,
+    ...(config.authProvider === 'local' ? { operatorConsoleOwner: LOCAL_OPERATOR_CONSOLE_OWNER } : {})
   });
   const compatibility = new WhatsAppWebCompatibilityMonitor(prisma, {
     probes: sessionId => operations.webCompatibilityProbeReport(sessionId),
@@ -80,6 +85,7 @@ async function main(): Promise<void> {
     await whatsappLinks.shutdown();
     await whatsappWeb.shutdown();
     await accountRuntimes.shutdown();
+    auth.close?.();
     await server.close();
     await prisma.$disconnect();
   };

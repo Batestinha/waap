@@ -27,6 +27,7 @@ x-topomare-integration-environment: &topomare-integration-environment
   PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: ${PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE:-}
 
 x-topomare-operator-console-environment: &topomare-operator-console-environment
+  WABP_CONSOLE_AUTH_PROVIDER: topomare-session
   PIWIGO_WABP_NETWORK: ${PIWIGO_WABP_NETWORK:-}
   PIWIGO_WABP_CONFIG_DIR: ${PIWIGO_WABP_CONFIG_DIR:-}
   PIWIGO_WABP_CONFIG_GID: ${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}
