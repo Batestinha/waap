@@ -315,14 +315,9 @@ describe('operator console', () => {
         dangerous: true
       })
     ]));
-    expect(manifest.modules.find((module) => module.id === 'plugins')?.actions).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        id: 'official.send-group-history.ensureArchivePolicy',
-        title: 'Ensure archive policy',
-        domain: 'official-plugin-settings',
-        runtime: 'operator-console'
-      })
-    ]));
+    // The courier's archive-policy operation is reached through the shared plugin operation route, not a host action.
+    expect(manifest.modules.find((module) => module.id === 'plugins')?.actions?.map((row) => row.id))
+      .not.toContain('official.send-group-history.ensureArchivePolicy');
     const scopesModule = manifest.modules.find((module) => module.id === 'scopes');
     expect(scopesModule).toBeTruthy();
     const groupsModule = manifest.modules.find((module) => module.id === 'groups');
@@ -4073,7 +4068,6 @@ describe('operator console', () => {
     expect(app).toContain('sortArchiveChatSections(archiveChatSections(groupTree.data, chats), chatSort)');
     expect(app).toContain('Retired Children Groups');
     expect(app).toContain('Retired Standalone Groups');
-    expect(actions).toContain("id: 'official.send-group-history.ensureArchivePolicy'");
     expect(controls).toContain("builderId: 'official.send-group-history.prepare-history.v1'");
     expect(controls).toContain("control('exemptGroupChatIds'");
     expect(controls).toContain("control('historyDays'");

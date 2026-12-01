@@ -5,9 +5,6 @@
   "src/platform/governance/permissions/permissionManager.ts": {
     "community-plugin-id": 1
   },
-  "src/platform/operatorConsole/actionDefinitions.ts": {
-    "community-plugin-id": 1
-  },
   "src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx": {
     "community-plugin-id": 11
   },
@@ -24,7 +21,7 @@
     "community-plugin-id": 4
   },
   "src/platform/operatorConsole/operationsService.ts": {
-    "community-plugin-id": 3
+    "community-plugin-id": 1
   },
   "src/platform/operatorConsole/pluginStoreService.ts": {
     "community-plugin-id": 1

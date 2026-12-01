@@ -2468,8 +2468,6 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.pluginScope.parse(body);
         return { text: await (await this.pluginStore.createPluginManager(context)).status(input.pluginId, input.scopeId) };
       }
-      case 'official.send-group-history.ensureArchivePolicy':
-        return this.ensureSendGroupHistoryPolicy(body ?? {});
       case 'plugin.verify':
         return this.verifyPlugin(actionSchemas.pluginId.parse(body));
       case 'plugin.trust':
@@ -3587,10 +3585,6 @@ export class OperatorConsoleOperationsService {
   /** One collected sticker as the plugin stored it, checked for inline display. */
 
   /** Onboarding's Members card: status, the one-time late welcome, and resending the welcome to one member. */
-
-  async ensureSendGroupHistoryPolicy(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.send-group-history', 'ensureSendGroupHistoryPolicy', input);
-  }
 
   private operatorConsolePublicOrigin(): string {
     return this.deps.publicOrigin ?? WABP_CONSOLE_CANONICAL_ORIGIN;
