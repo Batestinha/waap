@@ -195,10 +195,13 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
               onMessage={(type, content) => void message[type](content)} />
           </div>];
         }
+        // A config-path builder edits the whole config once, so its repeats are dropped. A declared panel (it has its own
+        // endpoints, e.g. every generic.console-view.v1 panel) is a distinct view: keep each one (onboarding 0.6.6, 12-01).
         const builder = control.descriptor.ui.builderId;
-        const showBuilder = !builder || !seenBuilders.has(builder);
+        const builderKey = builder && control.descriptor.ui.widget === 'builder' && control.descriptor.ui.builderEndpoints ? `${builder}#${control.descriptor.id}` : builder;
+        const showBuilder = !builderKey || !seenBuilders.has(builderKey);
         if (!showBuilder && control.descriptor.ui.widget === 'builder') return [];
-        if (builder) seenBuilders.add(builder);
+        if (builderKey) seenBuilders.add(builderKey);
         return [renderControl(control, showBuilder)];
       })}
       <ConfiguredTextSlot sectionId={section.id} />
