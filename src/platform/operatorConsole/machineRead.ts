@@ -50,9 +50,7 @@ function readableControls(source: Record<string, unknown>): Map<string, { name: 
     const controls = Array.isArray(object(manifest.operatorConsole).controls) ? (object(manifest.operatorConsole).controls as unknown[]).map(object) : [];
     const labelled = controls.filter(control => typeof control.path === 'string' && typeof control.section === 'string' && typeof control.label === 'string');
     const declared = labelled.filter(control => control.machineRead === true);
-    const chosen = declared.length ? declared.map(control => ({ control, strings: new Set(
-      (Array.isArray(object(control.ui).options) ? (object(control.ui).options as unknown[]) : []).map(object)
-        .flatMap(option => typeof option.value === 'string' ? [option.value] : [])) }))
+    const chosen = declared.length ? declared.map(control => ({ control, strings: declaredStrings(control) }))
       : pluginId === LEGACY_MACHINE_READ.pluginId
         ? labelled.filter(control => LEGACY_MACHINE_READ.paths.has(control.path as string)).map(control => ({ control, strings: LEGACY_MACHINE_READ.strings }))
         : [];
@@ -61,6 +59,13 @@ function readableControls(source: Record<string, unknown>): Map<string, { name: 
       controls: chosen.map(({ control, strings }) => ({ path: control.path as string, section: control.section as string, label: control.label as string, strings })) });
   }
   return result;
+}
+
+/** A declared control's allowed string values: its ui.options and its schema.enum (plain strings or { value }). */
+function declaredStrings(control: Record<string, unknown>): Set<string> {
+  const values = (list: unknown) => (Array.isArray(list) ? list : [])
+    .flatMap(entry => typeof entry === 'string' ? [entry] : typeof object(entry).value === 'string' ? [object(entry).value as string] : []);
+  return new Set([...values(object(control.ui).options), ...values(object(control.schema).enum)]);
 }
 
 /** Plugins whose settings the machine reader may show. */

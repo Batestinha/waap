@@ -26,12 +26,14 @@ describe('scoped community administration settings for the browser reader', () =
     const input = { installations: [{ pluginId, status:'INSTALLED', trustLevel:'OFFICIAL', packageManifestJson:{ name:'Rules', operatorConsole:{controls:[
       { path:'mode', label:'Mode', section:'General', machineRead:true, ui:{ options:[{ value:'strict', label:'Strict' }] } },
       { path:'limit', label:'Limit', section:'General', machineRead:true },
+      { path:'policy', label:'Policy', section:'General', machineRead:true, schema:{ enum:[{ value:'leave' }, 'require'] } },
       { path:'secret', label:'Secret', section:'General' }
-    ]}} }], instances:[{ pluginId, scopeId:'s1', configJson:{ mode:'strict', limit:5, secret:'x' } },
+    ]}} }], instances:[{ pluginId, scopeId:'s1', configJson:{ mode:'strict', limit:5, secret:'x', policy:'require' } },
       { pluginId, scopeId:'s2', configJson:{ mode:'free text', limit:5 } }], plugins:[] };
     expect([...machineReadablePlugins(input)]).toEqual([pluginId]);
     expect(machineReadPluginStore(input, 's1', pluginId)).toMatchObject({ settingsPluginName:'Rules', settings:[
-      { section:'General', label:'Mode', value:'strict' }, { section:'General', label:'Limit', value:5 }] });
+      { section:'General', label:'Mode', value:'strict' }, { section:'General', label:'Limit', value:5 },
+      { section:'General', label:'Policy', value:'require' }] });
     expect(machineReadPluginStore(input, 's2', pluginId).settings?.[0]).toEqual({ section:'General', label:'Mode' });
   });
   it('drops the legacy list once Group Administration declares its own, and shows only readable settings pages', () => {

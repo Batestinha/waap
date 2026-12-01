@@ -198,7 +198,7 @@ export const operatorConsolePluginControlSchema = z.object({
   relatedActionIds: z.array(z.string().min(1)).default([]),
   /**
    * Core API 0.3.48: the read-only machine reader (monitoring login) may show this setting's label and its scalar
-   * scope value: a boolean, a safe integer, or one of the control's declared options. Nothing else is ever shown.
+   * scope value: a boolean, a safe integer, or one of the control's declared values (ui.options or schema.enum).
    */
   machineRead: z.boolean().optional()
 }).strict().superRefine((control, ctx) => {
