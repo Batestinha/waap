@@ -29,6 +29,31 @@ describe('plugin registry index', () => {
     });
   });
 
+  it('skips one version this host cannot read instead of failing the whole index', async () => {
+    const future = versionEntry({ version: '2.0.0', roles: [{ key: 'admin', labelKey: 'a', descriptionKey: 'b',
+      permissions: ['x'], fromANewerCore: true }] });
+    const index = registryIndex({ versions: [versionEntry({ version: '1.2.3' }), future] });
+    const other = { ...index.plugins[0], pluginId: 'vendor.other', name: 'Other' };
+    const skipped: unknown[] = [];
+    const loaded = await loadPluginRegistryIndex(registryFile({ ...index, plugins: [...index.plugins, other] }),
+      { onSkipped: entry => skipped.push(entry) });
+    expect(loaded.plugins.map(plugin => [plugin.pluginId, plugin.versions.map(version => version.version)]))
+      .toEqual([['vendor.plugin', ['1.2.3']], ['vendor.other', ['1.2.3']]]);
+    expect(skipped).toEqual([
+      expect.objectContaining({ pluginId: 'vendor.plugin', version: '2.0.0' }),
+      expect.objectContaining({ pluginId: 'vendor.other', version: '2.0.0' })
+    ]);
+  });
+
+  it('leaves out a plugin with no readable version and still fails a broken index header', async () => {
+    const skipped: unknown[] = [];
+    const loaded = await loadPluginRegistryIndex(registryFile(registryIndex({ versions: [versionEntry({ version: 'nope' })] })),
+      { onSkipped: entry => skipped.push(entry) });
+    expect(loaded.plugins).toEqual([]);
+    expect(skipped).toContainEqual({ pluginId: 'vendor.plugin', reason: 'no readable version' });
+    await expect(loadPluginRegistryIndex(registryFile({ ...registryIndex(), schemaVersion: 2 }))).rejects.toThrow();
+  });
+
   it('reads unsigned archives and normalizes retired signing metadata without using a publisher key', async () => {
     const legacy = versionEntry({ source: { kind: 'signed_bundle', uri: 'https://example.test/old.tgz' },
       signature: { algorithm: 'retired', keyId: 'missing-publisher', signature: 'unused' } });

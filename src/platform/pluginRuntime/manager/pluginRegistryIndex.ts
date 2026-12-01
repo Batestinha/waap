@@ -184,6 +184,8 @@ export interface RegistryVersionSelection {
 
 export interface RegistryIndexLoaderOptions {
   fetchImpl?: typeof fetch | undefined;
+  /** Told about each entry left out because this host cannot read it. */
+  onSkipped?: ((entry: SkippedRegistryEntry) => void) | undefined;
 }
 
 export async function loadPluginRegistryIndex(
@@ -193,7 +195,61 @@ export async function loadPluginRegistryIndex(
   const raw = source.startsWith('https://') || source.startsWith('http://')
     ? await readHttpRegistryIndex(source, options.fetchImpl ?? fetch)
     : await readFile(localRegistryPath(source), 'utf8');
-  return pluginRegistryIndexSchema.parse(JSON.parse(raw));
+  return parsePluginRegistryIndex(JSON.parse(raw), options.onSkipped);
+}
+
+export interface SkippedRegistryEntry {
+  pluginId: string;
+  /** Absent when the whole plugin entry was unusable. */
+  version?: string | undefined;
+  reason: string;
+}
+
+/**
+ * Parses a registry index, skipping the entries this host cannot read instead of failing the whole index. A
+ * version published for a newer Core API may use declarations this host's schema rejects (a 0.3.46 host and a role
+ * with `administrator`, 12-01); that one version is left out, and the rest of the store keeps working. Plugins with no
+ * readable version, and replacements naming a skipped plugin, are left out the same way.
+ */
+export function parsePluginRegistryIndex(
+  input: unknown,
+  onSkipped?: ((entry: SkippedRegistryEntry) => void) | undefined
+): PluginRegistryIndex {
+  const strict = pluginRegistryIndexSchema.safeParse(input);
+  if (strict.success) return strict.data;
+  const record = input && typeof input === 'object' ? input as Record<string, unknown> : {};
+  const plugins: unknown[] = [];
+  for (const raw of Array.isArray(record.plugins) ? record.plugins : []) {
+    const entry = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+    const pluginId = typeof entry.pluginId === 'string' ? entry.pluginId : '(unknown)';
+    const versions = (Array.isArray(entry.versions) ? entry.versions : []).filter((version) => {
+      const candidate = registryPluginSchema.safeParse({ ...entry, supersededBy: undefined, versions: [version] });
+      if (candidate.success) return true;
+      const label = version && typeof version === 'object' && typeof (version as { version?: unknown }).version === 'string'
+        ? (version as { version: string }).version : undefined;
+      onSkipped?.({ pluginId, version: label, reason: issueSummary(candidate.error) });
+      return false;
+    });
+    if (!versions.length) {
+      onSkipped?.({ pluginId, reason: 'no readable version' });
+      continue;
+    }
+    plugins.push({ ...entry, versions });
+  }
+  const readable = new Set(plugins.map((entry) => (entry as { pluginId: string }).pluginId));
+  const kept = plugins.filter((entry) => {
+    const target = (entry as { supersededBy?: unknown }).supersededBy;
+    if (typeof target !== 'string' || readable.has(target)) return true;
+    onSkipped?.({ pluginId: (entry as { pluginId: string }).pluginId, reason: `replacement ${target} is not readable` });
+    return false;
+  });
+  // Index-level problems (schema version, name, date, replacement chains) still fail the index as before.
+  return pluginRegistryIndexSchema.parse({ ...record, plugins: kept });
+}
+
+function issueSummary(error: z.ZodError): string {
+  const issue = error.issues[0];
+  return issue ? `${issue.path.join('.') || '(entry)'}: ${issue.message}` : 'invalid';
 }
 
 export async function loadPluginRegistryIndexes(

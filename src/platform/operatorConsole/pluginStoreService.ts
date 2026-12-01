@@ -810,11 +810,15 @@ export class PluginStoreService {
   private async readRegistryIndexForSource(source: OperatorConsoleRegistrySource): Promise<RegistryLoadResult> {
     const checkedAt = new Date(this.deps.now?.() ?? Date.now());
     try {
+      const skipped: string[] = [];
       const index = await loadPluginRegistryIndex(source.url, {
         fetchImpl: (input, init) => (this.deps.fetchImpl ?? fetch)(input, {
           ...init, signal: AbortSignal.timeout(CONSOLE_REGISTRY_TIMEOUT_MS)
-        })
+        }),
+        onSkipped: (entry) => skipped.push(`${entry.pluginId}${entry.version ? `@${entry.version}` : ''} (${entry.reason})`)
       });
+      // The store still works; the note says which entries this host could not read (usually: made for a newer core).
+      const note = skipped.length ? `Skipped ${skipped.length} entr${skipped.length === 1 ? 'y' : 'ies'} this host cannot read: ${skipped.join('; ')}`.slice(0, 1000) : null;
       const status: OperatorConsoleRegistryStatus = {
         ...source,
         ok: true,
@@ -822,9 +826,9 @@ export class PluginStoreService {
         registryName: index.registryName,
         lastCheckedAt: checkedAt.toISOString(),
         lastStatus: 'ok',
-        lastError: null
+        lastError: note
       };
-      await this.persistRegistryStatus(source, checkedAt, 'ok', null);
+      await this.persistRegistryStatus(source, checkedAt, 'ok', note);
       return { source, status, index };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
