@@ -19,7 +19,7 @@ function health(build = firstBuild, includeMetadata = true) {
   ] };
 }
 function checks() {
-  return { published: vi.fn(async () => firstBuild), suites: vi.fn(async (): Promise<string[]> => []),
+  return { published: vi.fn(async () => firstBuild), suites: vi.fn(async (): Promise<Array<string | { name: string; output: string }>> => []),
     prepareRuntime: vi.fn(async (_sessionId: string, _signal: AbortSignal) => {}),
     restoreRuntime: vi.fn(async (_sessionId: string) => {}),
     probes: vi.fn(async (): Promise<unknown> => health()),
@@ -193,6 +193,14 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     const next = await checkWebCompatibility(first, targets, runners, signal);
     expect(next.accounts[0]?.viewportLanguages).toEqual(['en', 'pt']);
     expect(compatibilityIncidents(next).map(i => i.detail)).toContain('Web build ' + firstBuild + ' · es · sticker picker');
+  });
+
+  it('puts the last output of a suite that failed twice into its incident', async () => {
+    const runners = checks();
+    runners.suites.mockResolvedValue([{ name: 'authenticated Chromium viewer', output: 'Error: overlay did not appear within 15000 ms' }]);
+    const state = await checkWebCompatibility(emptyReport(), [], runners, signal);
+    expect(state.issues['suite:authenticated Chromium viewer']).toContain('failed twice');
+    expect(state.issues['suite:authenticated Chromium viewer']).toContain('Last output:\nError: overlay did not appear within 15000 ms');
   });
 
   it('uses public builds without a linked session, retries failed suites and preserves outcomes if the feed is unavailable', async () => {

@@ -3,7 +3,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { PRIVATE_PROBES } from '../transport/privateProbes';
 import { applyProbeReport, buildSchema, emptyReport, HOUR, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type AccountReport, type Report, type Target } from './report';
-import { runWebCompatibilitySuites } from './suites';
+import { runWebCompatibilitySuites, type WebCompatibilitySuiteFailure } from './suites';
 import type { ViewportResult } from './viewport';
 import { LEASE_KEY, leaseSchema, monitorLock, TEMPORARY_RUNTIME_KEY, temporaryRuntimeSchema } from './runtime';
 
@@ -17,7 +17,8 @@ interface Checks {
   published(): Promise<string>;
   probes(sessionId: string): Promise<unknown>;
   viewport(sessionId: string, signal: AbortSignal, checkIdleProbes: boolean, groupName?: string): Promise<ViewportResult>;
-  suites(signal: AbortSignal): Promise<string[]>;
+  /** Failed suites; plain names are accepted from callers that have no output. */
+  suites(signal: AbortSignal): Promise<Array<string | WebCompatibilitySuiteFailure>>;
 }
 
 async function checkAccount(account: AccountReport, checks: Checks, signal: AbortSignal, observed: Set<string>): Promise<void> {
@@ -139,8 +140,12 @@ export async function checkWebCompatibility(
       report.suitesCheckedAt = Date.now();
       delete report.issues.runner;
       for (const key of previousFailures) delete report.issues[key];
-      for (const name of failures) report.issues['suite:' + name] = 'Offline regression failed · ' + name +
-        (observed.size ? ' · Web builds ' + [...observed].join(', ') : '');
+      for (const failure of failures) {
+        const { name, output } = typeof failure === 'string' ? { name: failure, output: '' } : failure;
+        report.issues['suite:' + name] = 'Offline regression failed twice · ' + name +
+          (observed.size ? ' · Web builds ' + [...observed].join(', ') : '') +
+          (output ? '\nLast output:\n' + output : '');
+      }
       if (!failures.length) report.testedBuilds = [...new Set([...report.testedBuilds, ...observed])].slice(-32);
     } catch {
       signal.throwIfAborted();

@@ -461,7 +461,8 @@ async function browserIntegrationsJourney(operator: Page, remote: Page) {
 async function main() {
   if (!process.argv.includes('--journey')) {
     for (const key of ['viewer contracts', 'keyboard', 'compact layout', 'touch', 'files and clipboard', 'workspace', 'Back navigation']) {
-      assert.ok(await runWebCompatibilitySuite(webCompatibilitySuites[key]!, AbortSignal.timeout(150_000)), key);
+      const run = await runWebCompatibilitySuite(webCompatibilitySuites[key]!, AbortSignal.timeout(150_000));
+      assert.ok(run.ok, `${key}\n${run.output}`);
     }
   }
   await journey(!process.argv.includes('--jpeg'));
