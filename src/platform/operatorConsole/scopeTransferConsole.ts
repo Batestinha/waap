@@ -5,8 +5,7 @@ import {
   applyScopeAccountTransfer,
   planScopeAccountTransfer,
   rollbackScopeAccountTransfer,
-  type ScopeTransferReceipt
-} from '../governance/scopes/scopeAccountTransfer';
+  type ScopeTransferReceipt, type ScopeTransferHostRoles } from '../governance/scopes/scopeAccountTransfer';
 import {
   adoptPluginDatabases,
   moveScopeJobs,
@@ -34,7 +33,9 @@ const stepsKey = (transferId: string) => `scopeTransfer.steps.${transferId}`;
 export class ScopeTransferConsole {
   constructor(
     private readonly db: PrismaClient,
-    private readonly options: { redisUrl: string; pluginDatabaseDir: string; actor: () => string }
+    private readonly options: { redisUrl: string; pluginDatabaseDir: string; actor: () => string;
+      /** Each binding's host roles (env + binding row), so a move cannot strand an archive website or the login-code sender. */
+      hostRoles?: ((bindingId: string) => Promise<ScopeTransferHostRoles | undefined>) | undefined }
   ) {}
 
   /** Everything the page shows for one scope: owner, candidate bots, the plan for a chosen target, and past transfers with their step state. */
@@ -52,7 +53,7 @@ export class ScopeTransferConsole {
       select: { id: true, status: true, fromBindingId: true, toBindingId: true, actor: true, reason: true, createdAt: true, receiptJson: true }
     });
     const steps = await this.stepsFor(transfers.map((transfer) => transfer.id));
-    const plan = input.toBindingId ? await planScopeAccountTransfer(this.db, { scopeId: scope.id, toBindingId: input.toBindingId }) : null;
+    const plan = input.toBindingId ? await planScopeAccountTransfer(this.db, { scopeId: scope.id, toBindingId: input.toBindingId, hostRoles: this.options.hostRoles }) : null;
     const jobs = owner[0] ? await this.withQueue(owner[0].id, (queue) => planScopeJobs(queue, [scope.id])).catch(() => null) : null;
     return {
       scope,
@@ -67,7 +68,7 @@ export class ScopeTransferConsole {
   }
 
   apply(input: { scopeId: string; toBindingId: string; fingerprint: string; reason: string }) {
-    return applyScopeAccountTransfer(this.db, { ...input, actor: this.options.actor() });
+    return applyScopeAccountTransfer(this.db, { ...input, actor: this.options.actor(), hostRoles: this.options.hostRoles });
   }
 
   rollback(input: { transferId: string; reason: string }) {

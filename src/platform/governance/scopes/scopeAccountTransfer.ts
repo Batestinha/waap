@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { HOST_CONTRACTS, LEGACY_PROVIDERS, type HostContractManifest } from '../../pluginRuntime/hostContracts';
 import { moveScopeArchivePolicy, restoreScopeArchivePolicy, type ArchivePolicyTransferReceipt } from '../../chatArchive/archivePolicyTransfer';
 import { EnrollmentStatus, ManagementMode, Prisma, type PrismaClient } from '@prisma/client';
 
@@ -84,6 +85,16 @@ export interface ScopeTransferReceipt {
 
 type Db = PrismaClient;
 
+/** A scope where a workspace-registration owner (declared host contract, else the legacy owners) is enabled. */
+async function isRegistrationScope(db: Db, scopeId: string): Promise<boolean> {
+  const installations = await db.pluginInstallation.findMany({ where: { status: 'INSTALLED' }, select: { pluginId: true, packageManifestJson: true } });
+  const manifests = installations.map((row) => ({ pluginId: row.pluginId,
+    hostContracts: ((row.packageManifestJson as { hostContracts?: unknown } | null)?.hostContracts ?? []) as HostContractManifest['hostContracts'] }));
+  const declared = manifests.filter((manifest) => (manifest.hostContracts ?? []).some((entry) => entry.contract === HOST_CONTRACTS.workspaceRegistration));
+  const owners = declared.length ? declared.map((manifest) => manifest.pluginId) : LEGACY_PROVIDERS.workspaceRegistration.map((entry) => entry.pluginId);
+  return (await db.pluginInstance.count({ where: { scopeId, pluginId: { in: owners }, enabled: true } })) > 0;
+}
+
 async function endpointFor(db: Db, bindingId: string): Promise<ScopeTransferEndpoint & { desiredRunning: boolean; botIdentityId: string | null }> {
   const binding = await db.runtimeBinding.findUnique({
     where: { id: bindingId },
@@ -93,7 +104,23 @@ async function endpointFor(db: Db, bindingId: string): Promise<ScopeTransferEndp
   return { accountId: binding.whatsAppAccountId, bindingId: binding.id, desiredRunning: binding.desiredRunning, botIdentityId: binding.account?.identityId ?? null };
 }
 
-export async function planScopeAccountTransfer(db: Db, input: { scopeId: string; toBindingId: string }): Promise<ScopeTransferPlan> {
+/**
+ * Roles a bot holds through its host configuration (env file and binding row), not its database. A scope these
+ * roles name cannot simply leave: 12-01 the T&M move left the source with an archive website listing a scope it no
+ * longer owned (startup refused) and a login-code/registration sender with no registration scope (logins down).
+ */
+export interface ScopeTransferHostRoles {
+  /** Scopes the bot's members' archive website serves (active mode only). */
+  chatArchiveScopeIds: string[];
+  /** The bot is the login-code (MFA) and workspace-registration sender. */
+  registrationSender: boolean;
+}
+
+export async function planScopeAccountTransfer(db: Db, input: {
+  scopeId: string; toBindingId: string;
+  /** The console's view of each binding's host roles; absent in tools without access to the env files. */
+  hostRoles?: ((bindingId: string) => Promise<ScopeTransferHostRoles | undefined>) | undefined;
+}): Promise<ScopeTransferPlan> {
   const scope = await db.scope.findUnique({ where: { id: input.scopeId }, select: { id: true, name: true, whatsAppAccountId: true } });
   if (!scope) throw new Error(`Unknown scope: ${input.scopeId}`);
   const sourceBinding = await db.runtimeBinding.findUnique({ where: { whatsAppAccountId: scope.whatsAppAccountId }, select: { id: true } });
@@ -105,6 +132,19 @@ export async function planScopeAccountTransfer(db: Db, input: { scopeId: string;
   if (from.bindingId === to.bindingId) blockers.push('The scope already belongs to the target account.');
   if (from.desiredRunning) blockers.push(`Stop the source runtime ${from.bindingId} first: its bot must not act on the scope while it moves.`);
   if (!to.botIdentityId) blockers.push(`The target account ${to.accountId} has no linked bot identity.`);
+  if (input.hostRoles && from.bindingId !== to.bindingId) {
+    const roles = await input.hostRoles(from.bindingId).catch(() => undefined);
+    if (!roles) {
+      notes.push(`The source's host roles could not be read; check its archive website and login-code sender settings before applying.`);
+    } else {
+      if (roles.chatArchiveScopeIds.includes(scope.id)) {
+        blockers.push(`The source bot's members' archive website serves this scope (TOPOMARE_CHATARCHIVE_SCOPE_IDS): move the website role to the target first, or the source bot cannot start after the move.`);
+      }
+      if (roles.registrationSender && await isRegistrationScope(db, scope.id)) {
+        blockers.push(`The source bot is the login-code and registration sender and this scope is one of its registration scopes: move the platform roles (login-code sender, workspace connector, registration provisioner) to the target first, or login codes and registration stop.`);
+      }
+    }
+  }
 
   const links = await db.scopeGroup.findMany({
     where: { scopeId: scope.id },
@@ -234,6 +274,8 @@ export async function applyScopeAccountTransfer(db: Db, input: {
   actor: string;
   reason: string;
   now?: Date | undefined;
+  /** The same host-role view the plan used (the fingerprint covers its blockers and notes). */
+  hostRoles?: ((bindingId: string) => Promise<ScopeTransferHostRoles | undefined>) | undefined;
 }): Promise<ScopeTransferReceipt> {
   const plan = await planScopeAccountTransfer(db, input);
   if (plan.fingerprint !== input.fingerprint) throw new Error('The scope changed since the plan was made. Plan again and review it.');

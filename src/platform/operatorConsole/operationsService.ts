@@ -20,6 +20,7 @@ import { createPluginConsoleContext } from './pluginConsoleContext';
 import { validatePluginConfigurationMetadata } from '../../../packages/plugin-sdk/src/configuration';
 import { scopeTimezoneSchema } from '../governance/scopes/scopeClock';
 import type { Dirent } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { AccountProfilePictureService } from './accountProfilePicture';
 import {
   readdir,
@@ -27,6 +28,7 @@ import {
 } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
+import { readEnvMap } from './envFile';
 import {
   ChatContext as PrismaChatContext,
   EnrollmentStatus,
@@ -1959,9 +1961,31 @@ export class OperatorConsoleOperationsService {
     this.scopeTransferConsoleInstance ??= new ScopeTransferConsole(this.db, {
       redisUrl: this.config.REDIS_URL,
       pluginDatabaseDir: this.config.PLUGIN_DATABASE_DIR,
-      actor: () => `operator-console:${this.operatorConsoleActorWid}`
+      actor: () => `operator-console:${this.operatorConsoleActorWid}`,
+      hostRoles: (bindingId) => this.bindingHostRoles(bindingId)
     });
     return this.scopeTransferConsoleInstance;
+  }
+
+  /** A binding's host roles from its env file with its RuntimeBindingConfig row on top (the row wins at startup). */
+  private async bindingHostRoles(bindingId: string): Promise<{ chatArchiveScopeIds: string[]; registrationSender: boolean } | undefined> {
+    const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId }, select: { envFile: true } });
+    if (!binding?.envFile) return undefined;
+    const root = path.resolve(process.env.WABP_RUNTIME_CONFIG_ROOT || this.repoRoot);
+    const envPath = path.resolve(root, binding.envFile);
+    // A missing file must read as unknown (a note), never as "no roles" through the example env fallback.
+    if (!existsSync(envPath)) return undefined;
+    const env = readEnvMap(envPath, path.join(this.repoRoot, '.env.docker.example'));
+    const row = await this.db.runtimeBindingConfig.findUnique({ where: { runtimeBindingId: bindingId }, select: { configJson: true } });
+    const merged: Record<string, string> = { ...env };
+    for (const [key, value] of Object.entries((row?.configJson ?? {}) as Record<string, unknown>)) {
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') merged[key] = String(value);
+    }
+    const value = (key: string) => (merged[key] ?? '').trim().replace(/^"(.*)"$/, '$1');
+    const chatArchiveScopeIds = value('TOPOMARE_CHATARCHIVE_MODE') === 'active'
+      ? value('TOPOMARE_CHATARCHIVE_SCOPE_IDS').split(',').map((id) => id.trim()).filter(Boolean) : [];
+    return { chatArchiveScopeIds,
+      registrationSender: Boolean(value('TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE') || value('WORKSPACE_CONNECTOR_INSTALLATION_ID')) };
   }
 
   private async executeImplementedOperatorConsoleAction(actionId: string, body: unknown): Promise<unknown> {
