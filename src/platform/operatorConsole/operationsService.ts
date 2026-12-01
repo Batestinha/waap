@@ -1927,7 +1927,10 @@ export class OperatorConsoleOperationsService {
       actionId === 'whatsapp.transport.unpair' ||
       actionId === 'whatsapp.account.displayName.set' ||
       actionId === 'official.address-book-sync.backfill' ||
-      actionId === 'official.sticker-thief.reimportArchive'
+      actionId === 'official.sticker-thief.reimportArchive' ||
+      // The runtime's participant schemas are strict: send only the group and participant fields.
+      actionId === 'group.participants.add' ||
+      actionId === 'group.participants.promote'
       ? runtimeBridgeActionBody(actionBody)
       : actionBody;
     const result = action.runtime === 'bot'
