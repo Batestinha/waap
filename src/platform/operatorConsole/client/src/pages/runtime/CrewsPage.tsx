@@ -1,34 +1,48 @@
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
-import { Alert, App, Button, Card, Checkbox, Empty, Input, List, Select, Space, Tag, Typography } from 'antd';
-import { ArrowRightLeft, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { Alert, App, Button, Card, Collapse, Empty, Input, List, Select, Space, Statistic, Steps, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { ArrowRightLeft, ExternalLink, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, errorMessage } from '../../api/client';
 
 /**
- * Worker bots: an employer bot and the workers that help it (phase 1: standby workers). Every change is an
- * operator-console action (removals and the employer swap are dangerous and confirmed); the page arranges
- * them and shows each worker's readiness to take over, so the CLI and the page do the same thing.
+ * Worker bots (user 11-30, redesigned 12-01): an employer bot and the workers that help it. Tabs for the crew at a
+ * glance, a guided takeover (move each community to the worker with Move a community, then make it the employer) and
+ * what the crew did in the last 24 h. Every change is an operator-console action; removals and the employer swap are
+ * dangerous and ask for their reason in the confirmation itself.
  */
-type Binding = { id: string; displayName: string | null; desiredRunning?: boolean; lastReadyAt?: string | null;
-  account?: { displayName: string | null; phoneNumber: string | null } | null };
-type Readiness = {
-  running: boolean; lastReadyAt: string | null; ready: boolean; configDrift: string[];
-  groups: { total: number; member: number; admin: number; unknown: number;
-    gaps: Array<{ chatId: string; displayName: string; state: 'known' | 'unknown'; member: boolean; admin: boolean; checkedAt: string | null }> };
-};
-type Worker = { bindingId: string; duties: string[]; addedAt: string; binding: Binding | null; readiness: Readiness };
-type Crew = { id: string; employerBindingId: string; employer: Binding | null; workers: Worker[]; createdAt: string };
+type Binding = { id: string; displayName: string | null; desiredRunning?: boolean; lastReadyAt?: string | null; linked?: boolean;
+  sendsLoginCodes?: boolean; account?: { displayName: string | null; phoneNumber: string | null } | null };
+type Gap = { chatId: string; displayName: string; state: 'known' | 'unknown'; member: boolean; admin: boolean; checkedAt: string | null };
+type Readiness = { running: boolean; lastReadyAt: string | null; ready: boolean; configDrift: string[];
+  groups: { total: number; member: number; admin: number; unknown: number; gaps: Gap[] } };
+type Worker = { bindingId: string; duties: string[]; addedAt: string; binding: Binding | null; readiness: Readiness; ownsCommunities: number };
+type Community = { id: string; name: string; kind: string };
+type Activity = { since: string; expiredToGroup: number; workers: Array<{ bindingId: string; sent: number; waiting: number; backWithEmployer: number }> };
+type Crew = { id: string; employerBindingId: string; employer: Binding | null; workers: Worker[]; communities: Community[]; activity: Activity; createdAt: string };
 type Overview = { crews: Crew[]; available: Binding[]; duties: string[] };
 
 const ACTION = (id: string) => `/api/v1/operator-console/actions/${id}`;
+const TRANSFER_PATH = '/bot/scopes/transfer';
+const nameOf = (binding: Binding | null | undefined, fallback = '—') => binding ? binding.account?.displayName ?? binding.displayName ?? binding.id : fallback;
 const label = (binding: Binding | null | undefined, fallback = '—') => binding
-  ? `${binding.account?.displayName ?? binding.displayName ?? binding.id}${binding.account?.phoneNumber ? ` (${binding.account.phoneNumber})` : ''}`
-  : fallback;
-const DUTY_LABELS: Record<string, string> = { standby: 'Standby (ready to take over)', privateMessages: 'Share private messages (sends some of the employer\'s background private messages, within its own limits)' };
+  ? `${nameOf(binding)}${binding.account?.phoneNumber ? ` (${binding.account.phoneNumber})` : ''}` : fallback;
+const DUTIES: Record<string, { title: string; help: string }> = {
+  standby: { title: 'Standby', help: 'Ready to take over: kept in the employer\'s groups, sends nothing.' },
+  privateMessages: { title: 'Share private messages', help: 'Sends some of the employer\'s background private messages, within its own limits, so no single number sends in bulk.' }
+};
 
 async function run<T>(id: string, body: Record<string, unknown>): Promise<T> {
   const response = await api<{ result: T }>(ACTION(id), { method: 'POST', bodyJson: body });
   return response.result;
+}
+
+function BotTags(props: { binding: Binding | null | undefined; running?: boolean | undefined }): ReactElement {
+  const running = props.running ?? props.binding?.desiredRunning ?? false;
+  return <Space size={4} wrap>
+    <Tag color={running ? 'success' : 'default'}>{running ? 'Running' : 'Stopped'}</Tag>
+    {props.binding?.linked === false ? <Tag color="warning">Not linked</Tag> : null}
+    {props.binding?.sendsLoginCodes ? <Tooltip title="This bot is the Topomare login-code sender (port 3220)."><Tag color="purple">Sends login codes</Tag></Tooltip> : null}
+  </Space>;
 }
 
 export function CrewsPage(props: RoutedPageProps): ReactElement {
@@ -38,7 +52,8 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
   const [busy, setBusy] = useState<string | null>(null);
   const [employer, setEmployer] = useState<string | undefined>();
   const [adding, setAdding] = useState<Record<string, string | undefined>>({});
-  const [reason, setReason] = useState('');
+  const [takeover, setTakeover] = useState<Record<string, string | undefined>>({});
+  const reasonRef = useRef('');
 
   const load = useCallback(async () => {
     setError(null);
@@ -46,106 +61,174 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
   }, []);
   useEffect(() => { void load(); }, [load, props.refreshKey]);
 
-  const step = async (id: string, body: Record<string, unknown>, confirm?: { title: string; content: string }) => {
-    const go = async () => {
-      setBusy(id);
-      try {
-        await run(id, { ...body, ...(confirm ? { confirm: true } : {}) });
-        message.success('Done');
-        await load();
-      } catch (failure) { message.error(errorMessage(failure)); } finally { setBusy(null); }
-    };
-    if (!confirm) return go();
-    modal.confirm({ title: confirm.title, content: confirm.content, okButtonProps: { danger: true }, onOk: go });
+  const act = async (id: string, body: Record<string, unknown>) => {
+    setBusy(id);
+    try { await run(id, body); message.success('Done'); await load(); } catch (failure) { message.error(errorMessage(failure)); } finally { setBusy(null); }
+  };
+  /** Dangerous actions: the reason is asked for in the confirmation and kept in the audit log. */
+  const confirmWithReason = (id: string, body: Record<string, unknown>, title: string, content: string) => {
+    reasonRef.current = '';
+    modal.confirm({
+      title, icon: <ShieldAlert size={20} />, okText: 'Confirm', okButtonProps: { danger: true },
+      content: <Space direction="vertical" className="full-width">
+        <Typography.Paragraph>{content}</Typography.Paragraph>
+        <Input.TextArea autoFocus rows={2} placeholder="Reason (kept in the audit log)" onChange={event => { reasonRef.current = event.target.value; }} />
+      </Space>,
+      onOk: async () => {
+        const reason = reasonRef.current.trim();
+        if (!reason) { message.error('Give a reason.'); throw new Error('reason required'); }
+        await act(id, { ...body, reason, confirm: true });
+      }
+    });
+  };
+  const setDuty = (crew: Crew, worker: Worker, duty: string, on: boolean) => {
+    const duties = on ? [...new Set([...worker.duties, duty])] : worker.duties.filter(value => value !== duty);
+    const apply = () => act('crew.worker.duties', { crewId: crew.id, workerBindingId: worker.bindingId, duties });
+    if (duty === 'privateMessages' && on) {
+      modal.confirm({ title: `Let ${nameOf(worker.binding)} send private messages for ${nameOf(crew.employer)}?`,
+        content: 'Some of the employer\'s background private messages (welcomes, reminders) will go out from this worker\'s number, counted against the worker\'s own daily limits. Replies to them arrive at the worker.',
+        okText: 'Share private messages', onOk: apply });
+      return;
+    }
+    void apply();
   };
 
+  const crews = overview?.crews ?? [];
   const available = (overview?.available ?? []).map(binding => ({ value: binding.id, label: label(binding) }));
-  const why = reason.trim();
 
-  return (
-    <Space direction="vertical" size="large" className="full-width">
-      <Card title="Worker bots" extra={<Button icon={<RefreshCw size={16} />} onClick={() => void load()}>Refresh</Button>}>
-        <Space direction="vertical" className="full-width">
-          <Typography.Paragraph type="secondary">
-            An employer bot runs the communities. Its workers stand by: they send nothing, and this page shows how ready each is to take over
-            (running, member and admin of every group the employer manages, no stored-setting drift). To take over, move the communities to the
-            worker with Move a community, then make the worker the employer here.
-          </Typography.Paragraph>
-          <Space wrap>
-            <Select style={{ width: '100%', maxWidth: 320 }} placeholder="Employer bot" options={available} {...(employer ? { value: employer } : {})} onChange={setEmployer} />
-            <Button type="primary" icon={<Plus size={16} />} disabled={!employer} loading={busy === 'crew.create'}
-              onClick={() => void step('crew.create', { employerBindingId: employer }).then(() => setEmployer(undefined))}>Create crew</Button>
-          </Space>
-          <Input placeholder="Reason for removals and swaps (kept in the audit log)" value={reason} onChange={event => setReason(event.target.value)} />
-          {error ? <Alert type="error" showIcon message={error} /> : null}
-        </Space>
-      </Card>
-
-      {overview && !overview.crews.length ? <Empty description="No crews yet. Choose an employer bot to create one." /> : null}
-
-      {(overview?.crews ?? []).map(crew => (
-        <Card key={crew.id} title={<Space>Employer: {label(crew.employer, crew.employerBindingId)}</Space>}
-          extra={<Button danger icon={<Trash2 size={16} />} disabled={Boolean(crew.workers.length) || !why} loading={busy === 'crew.remove'}
-            onClick={() => void step('crew.remove', { crewId: crew.id, reason: why },
-              { title: 'Remove this crew?', content: 'The crew record is removed; the employer bot and its communities are unchanged.' })}>Remove crew</Button>}>
-          <List
-            dataSource={crew.workers}
-            locale={{ emptyText: 'No workers yet.' }}
-            renderItem={worker => {
-              const readiness = worker.readiness;
-              return (
-                <List.Item>
-                  <Space direction="vertical" className="full-width">
-                    <Space wrap>
-                      <Typography.Text strong>{label(worker.binding, worker.bindingId)}</Typography.Text>
-                      {readiness.ready ? <Tag color="green">Ready to take over</Tag> : <Tag color="orange">Not ready</Tag>}
-                      {readiness.running ? <Tag>Running</Tag> : <Tag>Stopped</Tag>}
-                    </Space>
-                    <Checkbox.Group value={worker.duties}
-                      options={(overview?.duties ?? []).map(duty => ({ value: duty, label: DUTY_LABELS[duty] ?? duty }))}
-                      onChange={duties => void step('crew.worker.duties', { crewId: crew.id, workerBindingId: worker.bindingId, duties: duties as string[] })} />
-                    <Typography.Text>
-                      Groups the employer manages: {readiness.groups.total} · member of {readiness.groups.member} · admin of {readiness.groups.admin}
-                      {readiness.groups.unknown ? ` · not checked yet ${readiness.groups.unknown}` : ''}
-                      {readiness.lastReadyAt ? ` · last ready ${new Date(readiness.lastReadyAt).toLocaleString()}` : ''}
-                    </Typography.Text>
-                    {readiness.configDrift.length
-                      ? <Alert type="warning" showIcon message={`Stored settings disagree with its environment: ${readiness.configDrift.join(', ')}`} />
-                      : <Typography.Text type="secondary">Stored settings match its environment.</Typography.Text>}
-                    {readiness.groups.gaps.length ? (
-                      <List size="small" header="Missing membership or admin" dataSource={readiness.groups.gaps} renderItem={gap => (
-                        <List.Item>
-                          <Space wrap>{gap.displayName}
-                            {gap.state === 'unknown' ? <Tag>Not checked yet</Tag> : null}
-                            {gap.state === 'known' && !gap.member ? <Tag color="red">Not a member</Tag> : null}
-                            {gap.state === 'known' && gap.member && !gap.admin ? <Tag color="orange">Not admin</Tag> : null}
-                            {gap.checkedAt ? <Typography.Text type="secondary">checked {new Date(gap.checkedAt).toLocaleString()}</Typography.Text> : null}
-                          </Space>
-                        </List.Item>
-                      )} />
-                    ) : null}
-                    <Space wrap>
-                      <Button icon={<ArrowRightLeft size={16} />} disabled={!why} loading={busy === 'crew.employer.swap'}
-                        onClick={() => void step('crew.employer.swap', { crewId: crew.id, workerBindingId: worker.bindingId, reason: why },
-                          { title: `Make ${label(worker.binding, worker.bindingId)} the employer?`,
-                            content: 'Only after its communities moved to it (Move a community). The current employer becomes a standby worker.' })}>Make employer</Button>
-                      <Button danger icon={<Trash2 size={16} />} disabled={!why} loading={busy === 'crew.worker.remove'}
-                        onClick={() => void step('crew.worker.remove', { crewId: crew.id, workerBindingId: worker.bindingId, reason: why },
-                          { title: `Remove ${label(worker.binding, worker.bindingId)} from the crew?`, content: 'Its own communities and settings are unchanged.' })}>Remove</Button>
-                    </Space>
-                  </Space>
-                </List.Item>
-              );
-            }} />
-          <Space wrap style={{ marginTop: 12 }}>
-            <Select style={{ width: '100%', maxWidth: 320 }} placeholder="Add a worker bot" options={available} {...(adding[crew.id] ? { value: adding[crew.id] } : {})}
-              onChange={value => setAdding(current => ({ ...current, [crew.id]: value }))} />
-            <Button icon={<Plus size={16} />} disabled={!adding[crew.id]} loading={busy === 'crew.worker.add'}
-              onClick={() => void step('crew.worker.add', { crewId: crew.id, workerBindingId: adding[crew.id], duties: ['standby'] })
-                .then(() => setAdding(current => ({ ...current, [crew.id]: undefined })))}>Add worker</Button>
-          </Space>
-        </Card>
-      ))}
+  const crewCard = (crew: Crew) => <Card key={crew.id} className="crew-card" title={<Space wrap>{label(crew.employer, crew.employerBindingId)}<Tag color="blue">Employer</Tag></Space>}
+    extra={<Tooltip title={crew.workers.length ? 'Remove its workers first.' : undefined}>
+      <Button danger icon={<Trash2 size={16} />} aria-label="Remove crew" disabled={Boolean(crew.workers.length)} loading={busy === 'crew.remove'}
+        onClick={() => confirmWithReason('crew.remove', { crewId: crew.id }, 'Remove this crew?', 'The crew record is removed; the bots and their communities are unchanged.')} />
+    </Tooltip>}>
+    <Space direction="vertical" className="full-width" size="middle">
+      <BotTags binding={crew.employer} />
+      <div>
+        <Typography.Text type="secondary">Runs {crew.communities.length} {crew.communities.length === 1 ? 'community' : 'communities'}</Typography.Text>
+        <div className="crew-tags">{crew.communities.map(community => <Tag key={community.id}>{community.name}</Tag>)}</div>
+      </div>
+      <List itemLayout="vertical" dataSource={crew.workers} locale={{ emptyText: 'No workers yet. Add one below.' }}
+        renderItem={worker => {
+          const readiness = worker.readiness;
+          const gaps = readiness.groups.gaps;
+          return <List.Item className="crew-worker">
+            <Space direction="vertical" className="full-width" size={6}>
+              <Space wrap>
+                <Typography.Text strong>{label(worker.binding, worker.bindingId)}</Typography.Text>
+                <Tag>Worker</Tag>
+                {readiness.ready ? <Tag color="green">Ready to take over</Tag> : <Tag color="orange">Not ready</Tag>}
+              </Space>
+              <BotTags binding={worker.binding} running={readiness.running} />
+              <Typography.Text type="secondary">
+                In the employer's groups: member {readiness.groups.member}/{readiness.groups.total} · admin {readiness.groups.admin}/{readiness.groups.total}
+                {readiness.groups.unknown ? ` · not checked yet ${readiness.groups.unknown}` : ''}
+              </Typography.Text>
+              {gaps.length || readiness.configDrift.length ? <Collapse ghost size="small" items={[{ key: 'gaps', label: `What is missing (${gaps.length + (readiness.configDrift.length ? 1 : 0)})`, children:
+                <Space direction="vertical" className="full-width">
+                  {readiness.configDrift.length ? <Alert type="warning" showIcon message={`Stored settings disagree with its environment: ${readiness.configDrift.join(', ')}`} /> : null}
+                  {gaps.map(gap => <Space key={gap.chatId} wrap>{gap.displayName}
+                    {gap.state === 'unknown' ? <Tag>Not checked yet</Tag> : !gap.member ? <Tag color="red">Not a member</Tag> : <Tag color="orange">Not admin</Tag>}
+                  </Space>)}
+                </Space> }]} /> : null}
+              <Space direction="vertical" size={4}>
+                {(overview?.duties ?? []).map(duty => <Space key={duty} align="start">
+                  <Switch size="small" checked={worker.duties.includes(duty)} loading={busy === 'crew.worker.duties'} aria-label={DUTIES[duty]?.title ?? duty}
+                    onChange={on => setDuty(crew, worker, duty, on)} />
+                  <span><Typography.Text>{DUTIES[duty]?.title ?? duty}</Typography.Text><br /><Typography.Text type="secondary">{DUTIES[duty]?.help}</Typography.Text></span>
+                </Space>)}
+              </Space>
+              <Button danger icon={<Trash2 size={16} />} loading={busy === 'crew.worker.remove'}
+                onClick={() => confirmWithReason('crew.worker.remove', { crewId: crew.id, workerBindingId: worker.bindingId },
+                  `Remove ${nameOf(worker.binding)} from the crew?`, 'Its own communities and settings are unchanged.')}>Remove from crew</Button>
+            </Space>
+          </List.Item>;
+        }} />
+      <Space wrap className="full-width">
+        <Select className="crew-select" placeholder="Add a worker bot" options={available} showSearch optionFilterProp="label"
+          {...(adding[crew.id] ? { value: adding[crew.id] } : {})} onChange={value => setAdding(current => ({ ...current, [crew.id]: value }))} />
+        <Button icon={<Plus size={16} />} disabled={!adding[crew.id]} loading={busy === 'crew.worker.add'}
+          onClick={() => void act('crew.worker.add', { crewId: crew.id, workerBindingId: adding[crew.id], duties: ['standby'] })
+            .then(() => setAdding(current => ({ ...current, [crew.id]: undefined })))}>Add worker</Button>
+      </Space>
     </Space>
-  );
+  </Card>;
+
+  const takeoverCard = (crew: Crew) => {
+    const workerId = takeover[crew.id] ?? crew.workers[0]?.bindingId;
+    const worker = crew.workers.find(candidate => candidate.bindingId === workerId);
+    const left = crew.communities.length;
+    const step = !worker ? 0 : left ? 1 : crew.employer?.sendsLoginCodes ? 2 : 3;
+    return <Card key={crew.id} className="crew-card" title={`Take over from ${nameOf(crew.employer)}`}>
+      {!crew.workers.length ? <Empty description="This crew has no worker to take over." /> : <Space direction="vertical" className="full-width" size="middle">
+        <Select className="crew-select" value={workerId} onChange={value => setTakeover(current => ({ ...current, [crew.id]: value }))}
+          options={crew.workers.map(candidate => ({ value: candidate.bindingId, label: label(candidate.binding, candidate.bindingId) }))} aria-label="Worker that takes over" />
+        <Steps direction="vertical" size="small" current={step} items={[
+          { title: 'Choose the worker', description: worker ? `${nameOf(worker.binding)} · ${worker.readiness.ready ? 'ready' : 'not ready yet: see What is missing on the Crew tab'}` : undefined },
+          { title: `Move the communities (${left} left)`, description: left ? <List size="small" dataSource={crew.communities} renderItem={community =>
+            <List.Item actions={[<Button key="move" size="small" icon={<ExternalLink size={14} />}
+              href={`${TRANSFER_PATH}?runtimeBindingId=${encodeURIComponent(crew.employerBindingId)}&scopeId=${encodeURIComponent(community.id)}&toBindingId=${encodeURIComponent(workerId ?? '')}`}>Move</Button>]}>
+              {community.name}</List.Item>} /> : 'Every community now runs on the worker.' },
+          { title: 'Platform roles', description: crew.employer?.sendsLoginCodes
+            ? <Alert type="warning" showIcon message={`${nameOf(crew.employer)} sends Topomare login codes. Move the login-code sender to ${nameOf(worker?.binding)} before stopping it (runbook: port 3220 sender role).`} />
+            : 'The employer holds no platform role the worker would need.' },
+          { title: 'Make it the employer', description: <Tooltip title={left ? 'Move every community first.' : undefined}>
+            <Button type="primary" icon={<ArrowRightLeft size={16} />} disabled={!worker || left > 0} loading={busy === 'crew.employer.swap'}
+              onClick={() => worker && confirmWithReason('crew.employer.swap', { crewId: crew.id, workerBindingId: worker.bindingId },
+                `Make ${nameOf(worker.binding)} the employer?`, `${nameOf(crew.employer)} becomes its standby worker.`)}>Make employer</Button>
+          </Tooltip> }
+        ]} />
+      </Space>}
+    </Card>;
+  };
+
+  const activityCard = (crew: Crew) => <Card key={crew.id} className="crew-card" title={`${nameOf(crew.employer)}'s crew, last 24 hours`}>
+    <Space direction="vertical" className="full-width">
+      {crew.activity.workers.length ? crew.activity.workers.map(row => {
+        const worker = crew.workers.find(candidate => candidate.bindingId === row.bindingId);
+        return <div key={row.bindingId} className="crew-activity">
+          <Typography.Text strong>{nameOf(worker?.binding, row.bindingId)}</Typography.Text>
+          <Space size="large" wrap>
+            <Statistic title="Sent for the employer" value={row.sent} />
+            <Statistic title="Waiting" value={row.waiting} />
+            <Statistic title="Back with the employer" value={row.backWithEmployer} />
+          </Space>
+        </div>;
+      }) : <Typography.Text type="secondary">No workers.</Typography.Text>}
+      <Typography.Text type="secondary">Private messages that missed their deadline and went to the group instead (all bots): {crew.activity.expiredToGroup}</Typography.Text>
+    </Space>
+  </Card>;
+
+  const setup = <Card title="New crew">
+    <Space direction="vertical" className="full-width">
+      <Typography.Paragraph type="secondary">
+        An employer bot runs the communities; its workers stand by to take over and can share its private messages. A bot belongs to at most one crew.
+      </Typography.Paragraph>
+      <Space wrap className="full-width">
+        <Select className="crew-select" placeholder="Employer bot" options={available} showSearch optionFilterProp="label" {...(employer ? { value: employer } : {})} onChange={setEmployer} />
+        <Button type="primary" icon={<Plus size={16} />} disabled={!employer} loading={busy === 'crew.create'}
+          onClick={() => void act('crew.create', { employerBindingId: employer }).then(() => setEmployer(undefined))}>Create crew</Button>
+      </Space>
+    </Space>
+  </Card>;
+
+  return <Space direction="vertical" size="large" className="full-width crews-page">
+    <Space className="full-width" style={{ justifyContent: 'space-between' }} wrap>
+      <Typography.Title level={4} style={{ margin: 0 }}>Worker bots</Typography.Title>
+      <Button icon={<RefreshCw size={16} />} onClick={() => void load()}>Refresh</Button>
+    </Space>
+    {error ? <Alert type="error" showIcon message={error} /> : null}
+    <Tabs items={[
+      { key: 'crew', label: 'Crew', children: <Space direction="vertical" size="large" className="full-width">
+        {overview && !crews.length ? <Empty description="No crews yet." /> : null}
+        {crews.map(crewCard)}
+        {setup}
+      </Space> },
+      { key: 'takeover', label: 'Take over', children: <Space direction="vertical" size="large" className="full-width">
+        {crews.length ? crews.map(takeoverCard) : <Empty description="Create a crew first." />}
+      </Space> },
+      { key: 'activity', label: 'Activity', children: <Space direction="vertical" size="large" className="full-width">
+        {crews.length ? crews.map(activityCard) : <Empty description="No crews yet." />}
+      </Space> }
+    ]} />
+  </Space>;
 }

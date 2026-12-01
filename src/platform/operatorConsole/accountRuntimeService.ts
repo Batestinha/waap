@@ -31,10 +31,12 @@ import type {
   LauncherState,
   ManagedExitState,
   RuntimeBridgeStatus,
+  RuntimeContextBot,
   RuntimeContextState,
   WhatsappConnectionState,
   WhatsappSessionState
 } from './types';
+import { crewRoleOf, readCrews, type CrewDocument } from '../governance/crews/crewRegistry';
 import {
   accountRuntimeNetworkAlias,
   whatsappSessionBaileysAuthPath,
@@ -375,7 +377,7 @@ export class OperatorConsoleAccountRuntimeService {
 
   async runtimeContext(): Promise<RuntimeContextState> {
     const runtimes = await Promise.all(this.listEnvFiles().map((envFile) => this.runtimeState(envFile)));
-    const bots = runtimes.map((runtime) => ({
+    const bots: RuntimeContextBot[] = runtimes.map((runtime) => ({
       runtimeBindingId: runtime.runtimeBindingId,
       label: runtimeContextLabel(runtime),
       envFile: runtime.envFile,
@@ -390,6 +392,12 @@ export class OperatorConsoleAccountRuntimeService {
       managed: runtime.bot.managed,
       task: runtime.bot.task
     }));
+    // The account rail nests workers under their employer; a crew read that fails only drops the nesting.
+    const crews: CrewDocument = await readCrews(this.db).catch((): CrewDocument => ({ version: 1, crews: [] }));
+    for (const bot of bots) {
+      const membership = crewRoleOf(crews, bot.runtimeBindingId);
+      if (membership) bot.crew = { role: membership.role, crewId: membership.crew.id, employerBindingId: membership.crew.employerBindingId };
+    }
     return {
       bots,
       counts: {

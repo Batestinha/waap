@@ -16,6 +16,28 @@ export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean
   const accounts = normalized ? context.accounts.filter(account => accountSearchText(account).toLocaleLowerCase().includes(normalized)) : context.accounts;
   const settingsOpen = location.pathname === context.settingsPage?.path;
   const select = (account: WhatsAppAccountGroup, settings = false) => { context.selectAccount(account, settings); props.onSelected(settings || account.runtimeCount === 0); };
+  // Worker bots sit under their employer (Accounts → Worker bots); a search shows a flat list.
+  const bots = context.runtimeContext.state?.bots ?? [];
+  const crewOf = (account: WhatsAppAccountGroup) => {
+    const runtime = selectAccountRuntime(account.runtimes);
+    return bots.find(candidate => candidate.runtimeBindingId === runtime?.runtimeBindingId)?.crew;
+  };
+  const bindingOf = (account: WhatsAppAccountGroup) => selectAccountRuntime(account.runtimes)?.runtimeBindingId;
+  const ordered: Array<{ account: WhatsAppAccountGroup; worker: boolean }> = (() => {
+    if (normalized) return accounts.map(account => ({ account, worker: crewOf(account)?.role === 'worker' }));
+    const listed = new Set(accounts.map(bindingOf).filter(Boolean));
+    const nested = (account: WhatsAppAccountGroup) => {
+      const crew = crewOf(account);
+      return crew?.role === 'worker' && listed.has(crew.employerBindingId);
+    };
+    return accounts.filter(account => !nested(account)).flatMap(account => {
+      const crew = crewOf(account);
+      const workers = crew?.role === 'employer'
+        ? accounts.filter(candidate => nested(candidate) && crewOf(candidate)?.employerBindingId === bindingOf(account))
+        : [];
+      return [{ account, worker: false }, ...workers.map(worker => ({ account: worker, worker: true }))];
+    });
+  })();
   return <nav className={`operator-account-rail ${props.collapsed ? 'is-collapsed' : ''}`} aria-label="WhatsApp accounts">
     <div className="operator-account-rail-heading">
       {!props.collapsed ? <Typography.Text strong>{context.settingsPage?.accountNavigation?.label ?? 'Accounts'}</Typography.Text> : null}
@@ -29,8 +51,9 @@ export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean
     {!props.collapsed && context.accounts.length >= 6 ? <Input aria-label="Find an account" placeholder="Find an account" prefix={<Search size={14} />} value={query} allowClear onChange={event => setQuery(event.target.value)} /> : null}
     <AsyncBoundary state={context.state}>
       {() => <div className="operator-account-list">
-        {accounts.map(account => {
+        {ordered.map(({ account, worker }) => {
           const selected = account.id === context.selectedAccount?.id;
+          const crew = crewOf(account);
           const runtime = selectAccountRuntime(account.runtimes);
           const bot = context.runtimeContext.state?.bots.find(candidate => candidate.runtimeBindingId === runtime?.runtimeBindingId);
           const running = bot?.running ?? Boolean(runtime?.bot.running);
@@ -38,15 +61,19 @@ export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean
           const activeLink = sessionIsActiveLinkState(account.state) || account.providerLinks.some(link => link.status === 'LINKING');
           const needsLink = activeLink || !(account.whatsAppAccountWid || account.wid);
           const connection = accountConnectionLabel({ activeLink, needsLink, loggedOut: Boolean(account.loggedOut), connected: account.state === 'READY' && running });
-          return <div key={account.id} className={`operator-account-row ${selected ? 'is-selected' : ''}`}>
-            <Tooltip title={props.collapsed ? `${account.displayLabel} · ${status}` : undefined} placement="right">
-              <button type="button" className="operator-account-select" onClick={() => select(account)} aria-pressed={selected} aria-label={`${account.displayLabel}, ${connection}, ${status}`}>
+          return <div key={account.id} className={`operator-account-row ${selected ? 'is-selected' : ''} ${worker ? 'is-crew-worker' : ''}`}>
+            <Tooltip title={props.collapsed ? `${account.displayLabel} · ${status}${crew ? ` · ${crew.role === 'employer' ? 'employer' : 'worker'}` : ''}` : undefined} placement="right">
+              <button type="button" className="operator-account-select" onClick={() => select(account)} aria-pressed={selected}
+                aria-label={`${account.displayLabel}, ${connection}, ${status}${crew ? `, ${crew.role === 'employer' ? 'employer of a crew' : 'worker bot'}` : ''}`}>
                 <AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} />
                 {!props.collapsed ? <span className="operator-account-copy">
                   <span className="operator-account-name">{account.displayLabel}</span>
                   <span className="operator-account-phone">{account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber ?? 'Linking a phone'}</span>
                   <span className="operator-account-connection">{connection}</span>
-                  <Tag className="operator-account-status" color={runtime ? running ? 'success' : 'error' : 'default'}>{status}</Tag>
+                  <span className="operator-account-tags">
+                    <Tag className="operator-account-status" color={runtime ? running ? 'success' : 'error' : 'default'}>{status}</Tag>
+                    {crew ? <Tag className="operator-account-crew">{crew.role === 'employer' ? 'Employer' : 'Worker'}</Tag> : null}
+                  </span>
                 </span> : <span className={`operator-account-dot ${runtime ? running ? 'is-running' : 'is-stopped' : ''}`} aria-label={status} />}
               </button>
             </Tooltip>

@@ -42,7 +42,8 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
   const scopes = useOptionalPageData<Array<{ id: string; name: string }>>(
     runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const [scopeId, setScopeId] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get('scopeId') ?? undefined);
-  const [toBindingId, setToBindingId] = useState<string | undefined>();
+  // Worker bots → Take over links here with the community and the worker already chosen.
+  const [toBindingId, setToBindingId] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get('toBindingId') ?? undefined);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);

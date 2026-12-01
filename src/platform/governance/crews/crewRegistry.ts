@@ -36,7 +36,7 @@ export interface CrewDocument {
   crews: Crew[];
 }
 
-type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'identityAccessRecord' | 'scope' | '$transaction'>;
+type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'identityAccessRecord' | 'scope' | 'outboxMessage' | 'auditLog' | '$transaction'>;
 type Audit = { record(input: { action: string; targetJson?: unknown; metadataJson?: unknown }): Promise<unknown> };
 
 export class CrewError extends Error {
@@ -124,20 +124,55 @@ export class CrewRegistry {
     const document = await readCrews(this.db);
     const bindings = await this.bindings();
     const byId = new Map(bindings.map((binding) => [binding.id, binding]));
-    const crews = await Promise.all(document.crews.map(async (crew) => ({
-      ...crew,
-      employer: byId.get(crew.employerBindingId) ?? null,
-      workers: await Promise.all(crew.workers.map(async (worker) => ({
-        ...worker,
-        binding: byId.get(worker.bindingId) ?? null,
-        readiness: await this.readiness(crew.employerBindingId, worker.bindingId)
-      })))
-    })));
+    const since = new Date(Date.now() - 86_400_000);
+    const crews = await Promise.all(document.crews.map(async (crew) => {
+      const workerIds = crew.workers.map((worker) => worker.bindingId);
+      const [communities, workerScopes, activity, expired] = await Promise.all([
+        this.ownedScopeSummaries(crew.employerBindingId),
+        Promise.all(workerIds.map(async (id) => [id, (await this.ownedScopeSummaries(id)).length] as const)),
+        workerIds.length ? this.db.outboxMessage.groupBy({
+          by: ['runtimeBindingId', 'status'],
+          where: { runtimeBindingId: { in: workerIds }, dedupeKey: { endsWith: ':crew' }, createdAt: { gte: since } },
+          _count: { _all: true }
+        }) : Promise.resolve([]),
+        this.db.auditLog.count({ where: { action: 'outbox.private_message_expired', createdAt: { gte: since } } })
+      ]);
+      const ownedByWorker = new Map(workerScopes);
+      const counts = (id: string, status: string) =>
+        (activity as Array<{ runtimeBindingId: string; status: string; _count: { _all: number } }>)
+          .filter((row) => row.runtimeBindingId === id && row.status === status).reduce((sum, row) => sum + row._count._all, 0);
+      return {
+        ...crew,
+        employer: byId.get(crew.employerBindingId) ?? null,
+        communities,
+        activity: {
+          since: since.toISOString(),
+          expiredToGroup: expired,
+          workers: workerIds.map((id) => ({ bindingId: id, sent: counts(id, 'SENT'), waiting: counts(id, 'PENDING') + counts(id, 'RETRYING'),
+            backWithEmployer: counts(id, 'FAILED') }))
+        },
+        workers: await Promise.all(crew.workers.map(async (worker) => ({
+          ...worker,
+          binding: byId.get(worker.bindingId) ?? null,
+          ownsCommunities: ownedByWorker.get(worker.bindingId) ?? 0,
+          readiness: await this.readiness(crew.employerBindingId, worker.bindingId)
+        })))
+      };
+    }));
     return {
       crews,
       available: bindings.filter((binding) => !crewRoleOf(document, binding.id)),
       duties: CREW_DUTIES
     };
+  }
+
+  /** The communities and groups (non-global scopes) a bot account runs. */
+  private async ownedScopeSummaries(bindingId: string): Promise<Array<{ id: string; name: string; kind: string }>> {
+    const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId }, select: { whatsAppAccountId: true } });
+    if (!binding) return [];
+    const scopes = await this.db.scope.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'GLOBAL' } },
+      select: { id: true, name: true, kind: true }, orderBy: { name: 'asc' } });
+    return scopes.map((scope) => ({ id: scope.id, name: scope.name, kind: String(scope.kind) }));
   }
 
   async create(input: { employerBindingId: string; actor: string }) {
@@ -290,9 +325,16 @@ export class CrewRegistry {
     return this.db.runtimeBinding.findMany({
       where: { id: { startsWith: 'bot-' } },
       select: { id: true, displayName: true, desiredRunning: true, lastReadyAt: true,
-        account: { select: { displayName: true, phoneNumber: true } } },
+        account: { select: { displayName: true, phoneNumber: true } },
+        whatsAppSession: { select: { state: true } },
+        config: { select: { configJson: true } } },
       orderBy: { id: 'asc' }
-    });
+    }).then((rows) => rows.map(({ config, whatsAppSession, ...binding }) => ({
+      ...binding,
+      linked: String(whatsAppSession?.state) === 'READY',
+      // Port 3220 is the attested Topomare login-code sender (wabp-port-3220-sender-role); only one bot holds it.
+      sendsLoginCodes: String((config?.configJson as Record<string, unknown> | null | undefined)?.ACCOUNT_RUNTIME_HOST_PORT ?? '') === '3220'
+    })));
   }
 
   private async requireBinding(bindingId: string) {

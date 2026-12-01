@@ -275,6 +275,7 @@ export interface RuntimeContextBot {
   running: boolean;
   managed: boolean;
   task: string | null;
+  crew?: { role: 'employer' | 'worker'; crewId: string; employerBindingId: string } | undefined;
 }
 
 export interface RuntimeContextState {

@@ -6,11 +6,13 @@ const GIZ = 'bot-wa-giz';
 const TB1 = 'bot-wa-tb1';
 
 function fakeDb(input: {
-  scopesByAccount?: Record<string, Array<{ id: string; name: string }>>;
+  scopesByAccount?: Record<string, Array<{ id: string; name: string; kind?: string }>>;
   groups?: Array<{ runtimeBindingId: string; chatId: string; displayName: string; enrollmentStatus?: string; managementMode?: string;
     participantsSyncedAt?: Date | null; snapshot?: { botIsMember: boolean; botIsAdmin: boolean; botIsSuperAdmin?: boolean; checkedAt: Date } }>;
   roster?: Array<{ groupId: string; sourceKind: string }>;
   drift?: Record<string, string[]>;
+  crewOutbox?: Array<{ runtimeBindingId: string; status: string; _count: { _all: number } }>;
+  expired?: number;
 } = {}) {
   const settings = new Map<string, unknown>();
   for (const [binding, keys] of Object.entries(input.drift ?? {})) settings.set(`runtime.bindingConfigDrift.${binding}`, { keys, detectedAt: 'x' });
@@ -40,6 +42,8 @@ function fakeDb(input: {
             participantsSyncedAt: group.participantsSyncedAt ?? null, capabilitySnapshots: group.snapshot ? [group.snapshot] : [] })))
     },
     identityAccessRecord: { findMany: vi.fn(async () => (input.roster ?? []).map((record) => ({ ...record, lastSeenAt: new Date('2026-11-30T19:05:00Z') }))) },
+    outboxMessage: { groupBy: vi.fn(async () => input.crewOutbox ?? []) },
+    auditLog: { count: vi.fn(async () => input.expired ?? 0) },
     $transaction: vi.fn()
   };
   db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(db));
@@ -136,6 +140,32 @@ describe('CrewRegistry', () => {
     ]);
     expect(await crewWorkersOf(db as never, TB1)).toEqual([]);
     expect(await crewWorkersOf(db as never, 'bot-none')).toEqual([]);
+  });
+
+  it('shows the employer\'s communities, the login-code sender and what each worker sent in the last 24 h', async () => {
+    const { db } = fakeDb({
+      scopesByAccount: { [`acct-${GIZ}`]: [{ id: 's1', name: 'Topo & Maré', kind: 'COMMUNITY_LIKE' }] },
+      crewOutbox: [
+        { runtimeBindingId: TB1, status: 'SENT', _count: { _all: 3 } },
+        { runtimeBindingId: TB1, status: 'PENDING', _count: { _all: 1 } },
+        { runtimeBindingId: TB1, status: 'FAILED', _count: { _all: 2 } }
+      ],
+      expired: 4
+    });
+    const crews = new CrewRegistry(db as never, { record: vi.fn(async () => undefined) });
+    const { crewId } = await crews.create({ employerBindingId: GIZ, actor });
+    await crews.addWorker({ crewId, workerBindingId: TB1, actor });
+    db.runtimeBinding.findMany.mockImplementation((async () => [MAG, GIZ, TB1].map((id) => ({ id, whatsAppAccountId: `acct-${id}`, displayName: id,
+      desiredRunning: id !== TB1, lastReadyAt: null, account: { displayName: id.toUpperCase(), phoneNumber: null },
+      whatsAppSession: { state: id === MAG ? 'DISCONNECTED' : 'READY' },
+      config: { configJson: { ACCOUNT_RUNTIME_HOST_PORT: id === GIZ ? '3220' : '3222' } } }))) as never);
+    const overview = await crews.overview();
+    const crew = overview.crews[0]!;
+    expect(crew.communities).toEqual([{ id: 's1', name: 'Topo & Maré', kind: 'COMMUNITY_LIKE' }]);
+    expect(crew.employer).toMatchObject({ id: GIZ, linked: true, sendsLoginCodes: true });
+    expect(crew.activity).toMatchObject({ expiredToGroup: 4, workers: [{ bindingId: TB1, sent: 3, waiting: 1, backWithEmployer: 2 }] });
+    expect(crew.workers[0]).toMatchObject({ bindingId: TB1, ownsCommunities: 0, binding: { linked: true, sendsLoginCodes: false } });
+    expect(overview.available.map((binding) => [binding.id, binding.linked])).toEqual([[MAG, false]]);
   });
 
   it('ignores malformed stored crews', () => {
