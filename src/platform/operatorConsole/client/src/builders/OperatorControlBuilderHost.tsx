@@ -1,3 +1,4 @@
+import { registerStructuredPermissionRenderer } from './StructuredListEditor';
 import { ConfiguredTextContext, configuredTextTarget, ConfiguredTextOwnerContext, ConfiguredTextPath, resolveSourceTextTree, type TextPath } from '../components/ConfiguredTextContext';
 import { ConfiguredTextSlot } from '../components/ConfiguredTextEditors';
 import { Link } from 'react-router-dom';
@@ -232,6 +233,12 @@ interface EventCalendarSaveRequest {
 }
 
 registerOperatorControlBuilder('generic.operation-permissions.v1', props => <PluginOperationPermissions {...props} />);
+// generic.structured-list.v1 permission fields use the same permission editor, for the plugin's own action.
+registerStructuredPermissionRenderer((permission) => <PluginActionPermissionAssignment pluginId={permission.pluginId}
+  profileKey={permission.itemKey} profilePermissionAction={permission.savedAction} draftPermissionAction={permission.action} label={permission.label}
+  scopeMemberAccess={permission.memberAccess ?? false} scopeId={stringValue(permission.context.scopeId)}
+  runtimeBindingId={stringValue(permission.context.runtimeBindingId)} refreshKey={permission.refreshKey} onAuthLost={permission.onAuthLost}
+  scopeMemberAccessSaving={false} onScopeMemberAccessChange={permission.onMemberAccessChange ?? (async () => {})} onBeforeApply={permission.onBeforeApply} />);
 registerOperatorControlBuilder('generic.message-catalog.v1', props => <MessageCatalogBuilder {...props} />);
 
 registerOperatorControlBuilder('official.community-events.calendars.v1', props => <OfficialEventsCalendarBuilder {...props} />);
@@ -1797,7 +1804,8 @@ function OfficialEventsProfileBuilder(props: {
             </div>
 
             <BuilderSection title="Event creation access">
-              <EventsProfilePermissionAssignment
+              <PluginActionPermissionAssignment
+                pluginId={stringValue(asRecord((props.control.descriptor as unknown as JsonRecord).storage).pluginId)}
                 profileKey={stringValue(selected.id)}
                 profilePermissionAction={eventProfilePermissionAction(selected)}
                 draftPermissionAction={eventProfilePermissionActionFromDraft(draft)}
@@ -2209,7 +2217,8 @@ function OfficialEventsProfileBuilder(props: {
   );
 }
 
-function EventsProfilePermissionAssignment(props: {
+function PluginActionPermissionAssignment(props: {
+  pluginId: string;
   profileKey: string;
   profilePermissionAction: string;
   draftPermissionAction: string;
@@ -2280,7 +2289,7 @@ function EventsProfilePermissionAssignment(props: {
           <>
             <DesiredPermissionSelector
               action={permission.draftAction}
-              pluginId="official.community-events"
+              pluginId={props.pluginId}
               scopeMemberAccess={props.scopeMemberAccess}
               scopeAccess={inventory}
               previousAction={previousAction}

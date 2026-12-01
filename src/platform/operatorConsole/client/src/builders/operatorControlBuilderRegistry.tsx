@@ -9,6 +9,7 @@ import { asRecord, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
 import { GenericConsoleView } from './GenericConsoleView';
 import { GenericConfiguredMessagesBuilder } from './GenericConfiguredMessagesBuilder';
+import { StructuredListEditor } from './StructuredListEditor';
 
 export interface OperatorControlBuilderSaveOptions {
   fieldEdit?: { controlId: string; fieldPath: Array<string | number>; fieldGuards?: Array<{ path: Array<string | number>; expectedValue: string }>; translateFromSource?: boolean; sourceLocale?: string; expectedValue: unknown; value: unknown } | undefined;
@@ -43,6 +44,7 @@ registerOperatorControlBuilder('generic.endpoint-action-panel.v1', (props) => <G
 // Core API 0.3.41: plugin views drawn by the host (console-view.v1).
 registerOperatorControlBuilder('generic.console-view.v1', (props) => <GenericConsoleView {...props} />);
 registerOperatorControlBuilder('generic.configured-messages.v1', (props) => <GenericConfiguredMessagesBuilder {...props} />);
+registerOperatorControlBuilder('generic.structured-list.v1', (props) => <StructuredListEditor {...props} />);
 registerOperatorControlBuilder('generic.endpoint-status-card.v1', (props) => <GenericEndpointStatusCard {...props} />);
 
 function GenericEndpointActionPanel(props: OperatorControlBuilderProps): ReactElement {

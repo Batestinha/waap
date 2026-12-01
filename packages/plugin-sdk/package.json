@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.62",
+  "version": "0.3.63",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -359,6 +359,10 @@
     "./configured-text": {
       "types": "./dist/configured-text.d.ts",
       "default": "./dist/configured-text.js"
+    },
+    "./structured-list": {
+      "types": "./dist/structured-list.d.ts",
+      "default": "./dist/structured-list.js"
     }
   },
   "typesVersions": {
@@ -617,6 +621,9 @@
       ],
       "configured-text": [
         "dist/configured-text.d.ts"
+      ],
+      "structured-list": [
+        "dist/structured-list.d.ts"
       ]
     }
   },

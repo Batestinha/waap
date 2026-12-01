@@ -1,0 +1,280 @@
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { Alert, App, Button, Card, Empty, Input, InputNumber, Popconfirm, Select, Space, Switch, Typography } from 'antd';
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import {
+  parseStructuredListLayout,
+  structuredGet,
+  structuredSet,
+  structuredTemplate,
+  type StructuredField,
+  type StructuredItem,
+  type StructuredListLayout,
+  type StructuredOption
+} from '../../../../../../packages/plugin-sdk/src/structured-list';
+import { preserveLocalizedTextTree } from '../../../../../../packages/plugin-sdk/src/configured-text';
+import { api, errorMessage, withQueryParams } from '../api/client';
+import { useOptionalPageData } from '../app/hooks';
+import { AsyncBoundary } from '../components/AsyncState';
+import { resolveSourceTextTree } from '../components/ConfiguredTextContext';
+import { BuilderTokenTemplateInput } from '../components/GuidedBuilder';
+import { StringListInput } from '../components/SchemaForm';
+import { asArray, asRecord, stringValue, type JsonRecord } from '../components/value';
+import { GenericConsoleView } from './GenericConsoleView';
+import { parseTextCapabilities, textPathKey } from './GenericConfiguredMessagesBuilder';
+import type { TextEditorCapabilities } from './ConfiguredMessagesBuilder';
+import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
+
+/**
+ * generic.structured-list.v1 (Core API 0.3.52): edits a plugin configuration value that is a list of objects with a
+ * layout the plugin serves from its `layout` endpoint (structured-list.v1). Token pickers of template fields come from
+ * the optional `capabilities` endpoint (as generic.configured-messages.v1); `permission` fields use the host's
+ * permission editor for the plugin's own action; a section `panel` embeds the plugin's console view for a saved item.
+ * The whole list saves through the ordinary configuration save, which validates it against the plugin's schema.
+ */
+
+type Item = Record<string, unknown>;
+type Path = Array<string | number>;
+export type PermissionRenderer = (props: { pluginId: string; action: string; savedAction: string; label: string; itemKey: string;
+  context: JsonRecord; refreshKey: number; onAuthLost: () => void; onBeforeApply: () => Promise<boolean>;
+  memberAccess?: boolean | undefined; onMemberAccessChange?: ((enabled: boolean) => Promise<void>) | undefined }) => ReactElement;
+
+let permissionRenderer: PermissionRenderer | undefined;
+/** The builder host registers its permission editor here (it owns the permission inventory components). */
+export function registerStructuredPermissionRenderer(renderer: PermissionRenderer): void { permissionRenderer = renderer; }
+
+const endpointUrl = (template: string | undefined, context: JsonRecord, extra: Record<string, string> = {}) => {
+  if (!template) return null;
+  const values: Record<string, string> = { scopeId: stringValue(context.scopeId), ...extra };
+  const url = template.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, (match, name: string) => Object.hasOwn(values, name) ? encodeURIComponent(values[name]!) : match);
+  return /:[A-Za-z]/.test(url.replace(/^[a-z]+:\/\//i, '')) ? null : withQueryParams(url, { runtimeBindingId: stringValue(context.runtimeBindingId) });
+};
+
+export function controlConfigPath(props: OperatorControlBuilderProps): string {
+  const storage = asRecord((props.control.descriptor as unknown as JsonRecord).storage);
+  return stringValue(storage.path, stringValue((props.control.descriptor as unknown as JsonRecord).path));
+}
+export function controlPluginId(props: OperatorControlBuilderProps): string {
+  return stringValue(asRecord((props.control.descriptor as unknown as JsonRecord).storage).pluginId);
+}
+
+export function StructuredListEditor(props: OperatorControlBuilderProps): ReactElement {
+  const endpoints = props.control.descriptor.ui.builderEndpoints ?? {};
+  const layoutState = useOptionalPageData<unknown>(endpointUrl(endpoints.layout, props.context), props.refreshKey, props.onAuthLost);
+  const capabilitiesState = useOptionalPageData<unknown>(endpointUrl(endpoints.capabilities, props.context), props.refreshKey, props.onAuthLost);
+  return <AsyncBoundary state={layoutState}>{(raw) => {
+    const parsed = parseStructuredListLayout(raw, Object.keys(endpoints));
+    if (!parsed.ok) return <Alert type="error" showIcon message="This editor sent a layout the console cannot show" description={parsed.reason} />;
+    const capabilities = capabilitiesState.data ? parseTextCapabilities(capabilitiesState.data) : undefined;
+    return <StructuredListBody {...props} layout={parsed.layout} endpoints={endpoints}
+      capabilities={new Map((capabilities?.texts ?? []).map((text) => [textPathKey(text.path), text]))} />;
+  }}</AsyncBoundary>;
+}
+
+function uniqueId(items: Item[], idPath: string, base: string): string {
+  const taken = new Set(items.map((item) => String(structuredGet(item, idPath) ?? '')));
+  let n = items.length + 1;
+  while (taken.has(`${base}-${n}`)) n += 1;
+  return `${base}-${n}`;
+}
+
+function StructuredListBody(props: OperatorControlBuilderProps & { layout: StructuredListLayout; endpoints: Record<string, string>;
+  capabilities: Map<string, TextEditorCapabilities & { path: Path }> }): ReactElement {
+  const { message } = App.useApp();
+  const configPath = controlConfigPath(props);
+  const source = useMemo(() => asArray(asRecord(resolveSourceTextTree(props.config))[configPath]).map(asRecord) as Item[], [props.config, configPath]);
+  const [draft, setDraft] = useState<Item[]>(source);
+  const [selected, setSelected] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const savedIds = useMemo(() => new Set(source.map((item) => String(structuredGet(item, props.layout.item.idPath) ?? ''))), [source, props.layout.item.idPath]);
+  useEffect(() => { setDraft(source); setSelected((current) => Math.min(current, Math.max(0, source.length - 1))); }, [source]);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(source);
+  const item = draft[selected];
+  const itemId = item ? String(structuredGet(item, props.layout.item.idPath) ?? '') : '';
+  const save = async (next = draft): Promise<boolean> => {
+    setSaving(true);
+    try {
+      await props.onConfigSaved(asRecord(preserveLocalizedTextTree({ ...props.config, [configPath]: next }, props.config)), `${props.layout.item.noun} saved.`,
+        { reloadControls: false, changedConfigPaths: [configPath] });
+      setError(''); return true;
+    } catch (reason) { setError(errorMessage(reason)); return false; }
+    finally { setSaving(false); }
+  };
+  const update = (next: Item) => setDraft((current) => current.map((row, index) => index === selected ? next : row));
+  const add = () => {
+    const id = uniqueId(draft, props.layout.item.idPath, props.layout.item.noun.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+    const row = structuredSet(structuredClone(props.layout.item.newItem) as Item, props.layout.item.idPath, id);
+    setDraft((current) => [...current, row]); setSelected(draft.length);
+  };
+  const remove = () => {
+    if (draft.length <= (props.layout.item.minItems ?? 0)) { message.error(`Keep at least ${props.layout.item.minItems} ${props.layout.item.noun.toLowerCase()}.`); return; }
+    const next = draft.filter((_row, index) => index !== selected);
+    setDraft(next); setSelected(Math.max(0, selected - 1));
+  };
+  const textPrefix: Path = [configPath, selected];
+  return <Space direction="vertical" size="middle" className="full-width structured-list-editor">
+    <Space wrap>
+      <Select aria-label={props.layout.item.noun} style={{ minWidth: 280 }} value={draft.length ? selected : undefined} placeholder={`No ${props.layout.item.noun.toLowerCase()}`}
+        options={draft.map((row, index) => ({ value: index, label: `${String(structuredGet(row, props.layout.item.labelPath) || structuredGet(row, props.layout.item.idPath) || `${props.layout.item.noun} ${index + 1}`)}${savedIds.has(String(structuredGet(row, props.layout.item.idPath) ?? '')) ? '' : ' (new)'}` }))}
+        onChange={(value: number) => setSelected(value)} />
+      <Button icon={<Plus size={15} />} onClick={add}>Add {props.layout.item.noun.toLowerCase()}</Button>
+      {item ? <Popconfirm title={`Remove this ${props.layout.item.noun.toLowerCase()}?`} description="It is removed when you save." onConfirm={remove}>
+        <Button danger icon={<Trash2 size={15} />}>Remove</Button></Popconfirm> : null}
+      <Button type="primary" disabled={!dirty} loading={saving} onClick={() => void save()}>Save</Button>
+      {dirty ? <Button disabled={saving} onClick={() => setDraft(source)}>Discard changes</Button> : null}
+    </Space>
+    {dirty ? <Alert type="info" showIcon message="Unsaved changes" description="Save to apply them; the plugin checks the whole list when saving." /> : null}
+    {error ? <Alert type="error" showIcon message="Not saved" description={error} /> : null}
+    {!item ? <Empty description={`No ${props.layout.item.noun.toLowerCase()} yet.`} /> : props.layout.sections.map((section, sectionIndex) =>
+      <Card key={sectionIndex} size="small" title={section.title}>
+        <Space direction="vertical" size="middle" className="full-width">
+          {section.help ? <Typography.Text type="secondary">{section.help}</Typography.Text> : null}
+          {section.fields.map((field) => <FieldEditor key={field.path} field={field} value={item} saved={savedIds.has(itemId)} root={item}
+            onChange={update} textPath={[...textPrefix]} parentIds={[itemId]} capabilities={props.capabilities} endpoints={props.endpoints}
+            builder={props} savedItem={source.find((row) => String(structuredGet(row, props.layout.item.idPath) ?? '') === itemId)} onBeforeApply={() => dirty ? save() : Promise.resolve(true)} />)}
+          {section.panel && savedIds.has(itemId) ? <SectionPanel {...props} panel={section.panel} item={item} /> : null}
+          {section.panel && !savedIds.has(itemId) ? <Typography.Text type="secondary">Save this {props.layout.item.noun.toLowerCase()} first.</Typography.Text> : null}
+        </Space>
+      </Card>)}
+  </Space>;
+}
+
+function SectionPanel(props: OperatorControlBuilderProps & { panel: NonNullable<StructuredListLayout['sections'][number]['panel']>; endpoints: Record<string, string>; item: Item }): ReactElement {
+  const params = Object.fromEntries(Object.entries(props.panel.params ?? {}).map(([key, template]) => [key, structuredTemplate(template, props.item) ?? '']));
+  const template = props.endpoints[props.panel.endpoint] ?? '';
+  const state = template.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, (match, name: string) => Object.hasOwn(params, name) ? encodeURIComponent(params[name]!) : match);
+  // The embedded view acts only through the control's own endpoints, as any console view.
+  const control = { ...props.control, descriptor: { ...props.control.descriptor, ui: { ...props.control.descriptor.ui, builderEndpoints: { ...props.endpoints, state } } } };
+  return <GenericConsoleView {...props} control={control} />;
+}
+
+interface FieldProps {
+  field: StructuredField; value: Item; root: Item; saved: boolean; onChange: (next: Item) => void; textPath: Path; parentIds: string[];
+  capabilities: Map<string, TextEditorCapabilities & { path: Path }>; endpoints: Record<string, string>; builder: OperatorControlBuilderProps;
+  savedItem?: Item | undefined; onBeforeApply: () => Promise<boolean>;
+}
+
+function optionsFor(field: StructuredField, item: Item): StructuredOption[] {
+  if (field.options) return field.options;
+  if (!field.optionsFrom) return [];
+  return asArray(structuredGet(item, field.optionsFrom.list)).map(asRecord).map((row) => {
+    const value = String(structuredGet(row, field.optionsFrom!.value) ?? '');
+    return { value, label: String(structuredGet(row, field.optionsFrom!.label ?? field.optionsFrom!.value) || value) };
+  }).filter((option) => option.value);
+}
+
+export function fieldVisible(field: StructuredField, item: Item): boolean {
+  if (!field.visibleWhen) return true;
+  const current = structuredGet(item, field.visibleWhen.path);
+  return field.visibleWhen.values.some((value) => value === current || String(value) === String(current ?? ''));
+}
+
+function FieldEditor(props: FieldProps): ReactElement | null {
+  const { field, value } = props;
+  if (!fieldVisible(field, value)) return null;
+  const current = structuredGet(value, field.path);
+  const set = (next: unknown) => props.onChange(structuredSet(value, field.path, next));
+  const label = <Typography.Text strong>{field.label}</Typography.Text>;
+  const help = field.help ? <Typography.Text type="secondary">{field.help}</Typography.Text> : null;
+  const fixed = Boolean(field.fixedOnceSaved && props.saved);
+  if (field.kind === 'list' && field.item) return <ListEditor {...props} item={field.item} />;
+  if (field.kind === 'template') {
+    const textPath: Path = [...props.textPath, ...field.path.split('.'), '$text'];
+    const caps = props.capabilities.get(textPathKey(textPath));
+    return <BuilderTokenTemplateInput label={field.label} value={stringValue(current)} variables={caps?.variables ?? []} multiline
+      templateDialect={caps?.dialect ?? 'conditional-values-v2'} {...(caps?.mentions ? { mentions: caps.mentions } : {})}
+      {...(caps?.activation ? { templateActivation: caps.activation } : {})} {...(caps?.maxLength ? { maxLength: caps.maxLength } : {})}
+      onChange={(text: string) => set(text)} onCommit={(text: string) => set(text)} />;
+  }
+  if (field.kind === 'permission' && field.action) {
+    const action = structuredTemplate(field.action, value);
+    const savedAction = props.savedItem ? structuredTemplate(field.action, props.savedItem) : undefined;
+    if (!permissionRenderer) return null;
+    return <Space direction="vertical" className="full-width">{label}{help}
+      {action && props.saved && savedAction ? permissionRenderer({ pluginId: controlPluginId(props.builder), action, savedAction, label: field.label,
+        itemKey: props.parentIds.join('/'), context: props.builder.context, refreshKey: props.builder.refreshKey, onAuthLost: props.builder.onAuthLost,
+        onBeforeApply: props.onBeforeApply,
+        ...(field.memberAccessPath ? { memberAccess: structuredGet(value, field.memberAccessPath) === true,
+          onMemberAccessChange: async (enabled: boolean) => { set(enabled); } } : {}) })
+        : <Typography.Text type="secondary">Save first to manage who has {action ?? 'this permission'}.</Typography.Text>}
+    </Space>;
+  }
+  let input: ReactElement;
+  switch (field.kind) {
+    case 'textarea': input = <Input.TextArea aria-label={field.label} autoSize={{ minRows: 2, maxRows: 10 }} value={stringValue(current)} disabled={fixed}
+      placeholder={field.placeholder} onChange={(event) => set(event.target.value)} />; break;
+    case 'number': input = <InputNumber aria-label={field.label} value={typeof current === 'number' ? current : null} disabled={fixed}
+      {...(field.min !== undefined ? { min: field.min } : {})} {...(field.max !== undefined ? { max: field.max } : {})} {...(field.unit ? { addonAfter: field.unit } : {})}
+      onChange={(next) => set(next ?? undefined)} />; break;
+    case 'switch': input = <Switch aria-label={field.label} checked={current === true} disabled={fixed} onChange={(next) => set(next)} />; break;
+    case 'select': input = <Select aria-label={field.label} style={{ minWidth: 240 }} value={current === undefined || current === null || current === '' ? undefined : String(current)}
+      allowClear placeholder={field.placeholder ?? 'Select'} disabled={fixed} options={optionsFor(field, value)} onChange={(next?: string) => set(next ?? '')} />; break;
+    case 'multiselect': input = <Select mode="multiple" aria-label={field.label} style={{ minWidth: 240 }} value={asArray(current).map(String)} disabled={fixed}
+      options={optionsFor(field, value)} onChange={(next: string[]) => set(next)} />; break;
+    case 'string-list': input = <StringListInput value={asArray(current).map(String)} disabled={fixed} placeholder={field.placeholder}
+      onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
+    case 'time': input = <Input aria-label={field.label} inputMode="numeric" placeholder="HH:MM" maxLength={5} style={{ maxWidth: 140 }} value={stringValue(current)}
+      disabled={fixed} onChange={(event) => set(event.target.value)} />; break;
+    default: input = <Input aria-label={field.label} value={current === undefined || current === null ? '' : String(current)} disabled={fixed}
+      placeholder={field.placeholder} onChange={(event) => set(event.target.value)} />;
+  }
+  return <Space direction="vertical" size={4} className="full-width">
+    {label}{input}{help}
+    {fixed && field.rename ? <RenameValue {...props} from={String(current ?? '')} /> : null}
+  </Space>;
+}
+
+function RenameValue(props: FieldProps & { from: string }): ReactElement {
+  const { message } = App.useApp();
+  const [to, setTo] = useState('');
+  const [busy, setBusy] = useState(false);
+  const url = endpointUrl(props.endpoints[props.field.rename!], props.builder.context);
+  const run = async () => {
+    if (!url || !to.trim() || to.trim() === props.from) return;
+    setBusy(true);
+    try {
+      // ids: the saved item ids from the outer list inwards (e.g. [profileId] for a question key); from/to: the value.
+      await api(url, { method: 'POST', bodyJson: { ids: props.parentIds.slice(0, -1).length ? props.parentIds.slice(0, -1) : props.parentIds,
+        from: props.from, to: to.trim(), runtimeBindingId: stringValue(props.builder.context.runtimeBindingId) } });
+      message.success(`${props.field.label} renamed.`); setTo(''); props.builder.onChanged();
+    } catch (reason) { message.error(errorMessage(reason)); }
+    finally { setBusy(false); }
+  };
+  return <Space wrap><Input aria-label={`New ${props.field.label}`} placeholder={`Rename ${props.from} to…`} value={to} onChange={(event) => setTo(event.target.value)} style={{ maxWidth: 240 }} />
+    <Popconfirm title={`Rename ${props.from} to ${to.trim()}?`} description="Saved events and templates that use it are updated." onConfirm={() => void run()} disabled={!to.trim()}>
+      <Button loading={busy} disabled={!to.trim() || to.trim() === props.from}>Rename</Button></Popconfirm></Space>;
+}
+
+function ListEditor(props: FieldProps & { item: StructuredItem }): ReactElement {
+  const rows = asArray(structuredGet(props.value, props.field.path)).map(asRecord) as Item[];
+  const savedRows = asArray(props.savedItem ? structuredGet(props.savedItem, props.field.path) : []).map(asRecord) as Item[];
+  const savedIds = new Set(savedRows.map((row) => String(structuredGet(row, props.item.idPath) ?? '')));
+  const set = (next: Item[]) => props.onChange(structuredSet(props.value, props.field.path, next));
+  const move = (index: number, delta: number) => {
+    const next = [...rows]; const [row] = next.splice(index, 1); next.splice(index + delta, 0, row!); set(next);
+  };
+  return <Space direction="vertical" size="small" className="full-width">
+    <Typography.Text strong>{props.field.label}</Typography.Text>
+    {props.field.help ? <Typography.Text type="secondary">{props.field.help}</Typography.Text> : null}
+    {rows.map((row, index) => {
+      const rowId = String(structuredGet(row, props.item.idPath) ?? '');
+      return <Card key={`${index}:${rowId}`} size="small" title={String(structuredGet(row, props.item.labelPath) || rowId || `${props.item.noun} ${index + 1}`)}
+        extra={<Space>
+          {props.item.orderable ? <><Button size="small" aria-label="Move up" icon={<ArrowUp size={14} />} disabled={index === 0} onClick={() => move(index, -1)} />
+            <Button size="small" aria-label="Move down" icon={<ArrowDown size={14} />} disabled={index === rows.length - 1} onClick={() => move(index, 1)} /></> : null}
+          <Popconfirm title={`Remove this ${props.item.noun.toLowerCase()}?`} disabled={rows.length <= (props.item.minItems ?? 0)}
+            onConfirm={() => set(rows.filter((_row, candidate) => candidate !== index))}>
+            <Button size="small" danger aria-label={`Remove ${props.item.noun}`} icon={<Trash2 size={14} />} disabled={rows.length <= (props.item.minItems ?? 0)} />
+          </Popconfirm></Space>}>
+        <Space direction="vertical" size="middle" className="full-width">
+          {props.item.fields.map((field) => <FieldEditor key={field.path} {...props} field={field} value={row} saved={savedIds.has(rowId)}
+            savedItem={savedRows.find((saved) => String(structuredGet(saved, props.item.idPath) ?? '') === rowId)}
+            textPath={[...props.textPath, ...props.field.path.split('.'), index]} parentIds={[...props.parentIds, rowId]}
+            onChange={(next) => set(rows.map((candidate, candidateIndex) => candidateIndex === index ? next : candidate))} />)}
+        </Space>
+      </Card>;
+    })}
+    <Button icon={<Plus size={15} />} onClick={() => set([...rows, structuredSet(structuredClone(props.item.newItem) as Item, props.item.idPath,
+      uniqueId(rows, props.item.idPath, props.item.noun.toLowerCase().replace(/[^a-z0-9]+/g, '')))])}>Add {props.item.noun.toLowerCase()}</Button>
+  </Space>;
+}
