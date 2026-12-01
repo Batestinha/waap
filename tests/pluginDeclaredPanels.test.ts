@@ -61,13 +61,13 @@ describe('plugin-declared console panels', () => {
     expect(() => pluginPackageManifestSchema.parse(manifest({ operatorConsole: { panels: [{ ...panel, builderId: 'other.plugin.events.v1' }] } }))).toThrow();
   });
 
-  it('keeps the historical Events panel only for Community Events packages that declare no panel', () => {
-    const legacy = pluginPackageManifestSchema.parse(manifest({
-      pluginId: 'official.community-events', messageNamespace: 'official.community-events', descriptionKey: 'official.community-events.description',
-      consoleOperations: [{ ...operations[0], operationId: 'official.community-events.officialEventsForScope' }], operatorConsole: {}
+  it('renders every declared operation permission on the generic card, with no plugin special-cased', () => {
+    const parsed = pluginPackageManifestSchema.parse(manifest({
+      operationPermissions: [{ id: 'vendor.events.upload', action: 'events.upload', title: 'Upload', description: 'Upload photos.', defaultAccess: 'explicit' }],
+      operatorConsole: {}
     }));
-    expect(installedPluginPanelDescriptors(legacy as never).map(row => row.id)).toEqual(['plugin.official.community-events.eventsPanel']);
-    const declared = pluginPackageManifestSchema.parse(manifest({ operatorConsole: {} }));
-    expect(installedPluginPanelDescriptors(declared as never)).toEqual([]);
+    const [permissions] = installedPluginPanelDescriptors(parsed as never);
+    expect(permissions).toMatchObject({ id: 'plugin.vendor.events.operationPermissions', ui: { builderId: 'generic.operation-permissions.v1' } });
+    expect(permissions?.defaultValue).toEqual([expect.objectContaining({ action: 'events.upload' })]);
   });
 });

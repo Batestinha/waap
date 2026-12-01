@@ -43,6 +43,9 @@ const bundledPluginManifests = [
 
 const rules = [
   { id: 'community-plugin-id', pattern: /official\.(community-[a-z-]+|onboarding[a-z-]*|send-group-history|archive-courier|workspace-calendar|integration-manager|poll-assistant)\b/g },
+  // Integration plugins (gallery, chat archive): measured since 12-01; the host keeps their deployment
+  // integration (upload callback contract, archive web service) until the portability work moves it.
+  { id: 'integration-plugin-id', pattern: /official\.(piwigo-gallery|chat-archive)\b|['"]piwigo-gallery\.[a-z-]+['"]/g },
   { id: 'community-scope-kind', pattern: /\bCOMMUNITY_LIKE\b/g },
   { id: 'community-inheritance-policy', pattern: /\b[Cc]ommunityInheritancePolicy\b|\bcommunityPolicy\b/g },
   { id: 'member-standing', pattern: /\b[Mm]emberStanding\w*/g }

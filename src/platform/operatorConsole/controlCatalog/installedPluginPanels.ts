@@ -2,13 +2,10 @@ import type { PluginPackageManifest } from '../../pluginRuntime/manager/pluginPa
 import { defineControl } from './define';
 import type { ControlDescriptor } from './types';
 import type { OperatorConsolePluginPanel } from '../../pluginRuntime/manager/pluginOperatorConsoleMetadata';
-import { legacyInstalledPluginPanels } from './legacyInstalledPluginPanels';
 
-// Panels are not config paths. Plugins declare them (operatorConsole.panels); packages released
-// before that keep the host's historical panel through the legacy adapter.
+// Panels are not config paths: plugins declare them (operatorConsole.panels).
 export function installedPluginPanelDescriptors(manifest: PluginPackageManifest): ControlDescriptor[] {
-  // Gallery upload permissions are rendered alongside the account binding.
-  const operations = (manifest.operationPermissions ?? []).filter(operation => operation.action !== 'piwigo-gallery.upload');
+  const operations = manifest.operationPermissions ?? [];
   const permissions = operations.length ? [defineControl({
     id: `plugin.${manifest.pluginId}.operationPermissions`, label: 'Permissions',
     description: 'Choose who may use each operation.',
@@ -22,13 +19,10 @@ export function installedPluginPanelDescriptors(manifest: PluginPackageManifest)
     auditExemptReason: 'Changes use the audited permission reconciliation action.',
     relatedCommandIds: [], relatedActionIds: []
   })] : [];
-  const declared = manifest.operatorConsole.panels ?? [];
-  const panels = declared.length
-    ? declared
-      .filter((panel) => manifest.consoleOperations.some((operation) =>
-        operation.operationId === `${manifest.pluginId}.${panel.stateOperation}` && operation.access === 'read'))
-      .map((panel) => declaredPanelDescriptor(manifest, panel))
-    : legacyInstalledPluginPanels(manifest);
+  const panels = (manifest.operatorConsole.panels ?? [])
+    .filter((panel) => manifest.consoleOperations.some((operation) =>
+      operation.operationId === `${manifest.pluginId}.${panel.stateOperation}` && operation.access === 'read'))
+    .map((panel) => declaredPanelDescriptor(manifest, panel));
   return [...permissions, ...panels];
 }
 

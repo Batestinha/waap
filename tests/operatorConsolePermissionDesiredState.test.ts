@@ -59,24 +59,11 @@ describe('operator-console desired permission editors', () => {
     expect(toggle).toContain('modal.confirm');
     expect(toggle).toContain("okText: nextValue ? 'Enable access' : 'Disable access'");
     expect(toggle).toContain('Explicit user grants remain unchanged.');
-    expect(builderHost.match(/<EffectiveScopeMembershipToggle/g)).toHaveLength(3);
+    expect(builderHost.match(/<EffectiveScopeMembershipToggle/g)).toHaveLength(2);
     expect(builderHost).toContain('Allow active managed-scope members to use the assistant');
-    expect(builderHost).toContain('Allow active managed-scope members to upload');
     expect(builderHost).not.toContain('Allow active managed-scope members to download');
     expect(builderHost).toContain('Allow active managed-scope members to create this event type');
     expect(builderHost).not.toContain('Allow current and future scope members');
   });
 
-  it('persists each Piwigo managed-scope toggle as an idempotent sibling-safe path', () => {
-    const gallery = sourceBetween(
-      'function PiwigoGalleryAccessPanel',
-      'function PiwigoPermissionSelector'
-    );
-
-    expect(gallery).toContain('accessDraftRef');
-    expect(gallery).toContain('pendingAccessKeysRef');
-    expect(gallery).toContain('...nextDraft');
-    expect(gallery).toContain('changedConfigPaths: [`access.${key}`]');
-    expect(gallery).toContain('pendingAccessKeysRef.current.delete(key)');
-  });
 });

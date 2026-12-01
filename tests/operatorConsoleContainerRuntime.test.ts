@@ -339,25 +339,6 @@ describe('operator console container runtime catalog', () => {
     expect(retried.effectiveValue).toBeTypeOf('number');
   }, PLUGIN_PACKAGE_LOAD_TIMEOUT_MS);
 
-  it('restores the read-only Events panel only while its installed plugin declares the scoped events operation', async () => {
-    const metadata = JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/community-events/wa-plugin.json'), 'utf8'));
-    const db = fakeDb({ pluginInstallations: [{ pluginId: 'official.community-events', packageManifestJson: metadata }] });
-    const { service } = fixture({ db });
-    const descriptor = await service.getControlDescriptor('plugin.official.community-events.eventsPanel');
-
-    expect(descriptor).toMatchObject({
-      label: 'Events', configurable: false, storage: { kind: 'internal' },
-      ui: { builderId: 'official.community-events.events.v1', builderEndpoints: {
-        state: '/api/v1/plugins/official.community-events/:scopeId/operations/officialEventsForScope'
-      } }
-    });
-    await expect(service.patchControl(descriptor.id, { ...SELECTED_RUNTIME, scopeId: 'scope-1', value: {} }))
-      .rejects.toThrow('not configurable');
-
-    metadata.consoleOperations = metadata.consoleOperations.filter((operation: { operationId: string }) =>
-      operation.operationId !== 'official.community-events.officialEventsForScope');
-    expect((await service.listControls()).some((control) => control.id === descriptor.id)).toBe(false);
-  });
 
   // These integrations rehash real signed packages before each runtime import.
   it('patches installed official plugin controls with verified installed manifests', async () => {

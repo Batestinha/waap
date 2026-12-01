@@ -23,7 +23,6 @@ import {
 } from './operatorControlBuilderRegistry';
 
 const ASSISTANT_ALLOWED_PERMISSION = 'assistant.allowed';
-const PIWIGO_UPLOAD_PERMISSION = 'piwigo-gallery.upload';
 registerOperatorControlBuilder('generic.operation-permissions.v1', props => <PluginOperationPermissions {...props} />);
 // generic.structured-list.v1 permission fields use the same permission editor, for the plugin's own action.
 registerStructuredPermissionRenderer((permission) => <PluginActionPermissionAssignment pluginId={permission.pluginId}
@@ -56,18 +55,6 @@ registerOperatorControlBuilder('official.nl-assistant.accounts.v1', (props) => (
 
 registerOperatorControlBuilder('official.nl-assistant.access.v1', (props) => (
   <NlAssistantAccessPanel
-    config={props.config}
-    scopeId={builderContextValue(props.context, 'scopeId')}
-    runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
-    refreshKey={props.refreshKey}
-    onAuthLost={props.onAuthLost}
-    onChanged={props.onChanged}
-    onConfigSaved={props.onConfigSaved}
-  />
-));
-
-registerOperatorControlBuilder('official.piwigo-gallery.access.v1', (props) => (
-  <PiwigoGalleryAccessPanel
     config={props.config}
     scopeId={builderContextValue(props.context, 'scopeId')}
     runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
@@ -555,169 +542,6 @@ function NlAssistantAccessPanel(props: {
         </AsyncBoundary>
       </Space>
     </Card>
-  );
-}
-
-type PiwigoScopeAccessKey = 'allowScopeMemberUploads';
-type PiwigoScopeAccessDraft = Record<PiwigoScopeAccessKey, boolean>;
-
-function PiwigoGalleryAccessPanel(props: {
-  config: JsonRecord;
-  scopeId: string;
-  runtimeBindingId: string;
-  refreshKey: number;
-  onAuthLost: () => void;
-  onChanged: () => void;
-  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
-}): ReactElement {
-
-  const [localRefresh, setLocalRefresh] = useState(0);
-  const initialAccess = (): PiwigoScopeAccessDraft => ({
-    allowScopeMemberUploads: asRecord(props.config.access).allowScopeMemberUploads === true
-  });
-  const [allowScopeMemberUploads, setAllowScopeMemberUploads] = useState(() => initialAccess().allowScopeMemberUploads);
-  const accessDraftRef = useRef<PiwigoScopeAccessDraft>(initialAccess());
-  const pendingAccessKeysRef = useRef(new Set<PiwigoScopeAccessKey>());
-  const permissions = useOptionalPageData<JsonRecord>(
-    props.runtimeBindingId && props.scopeId
-      ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId, scopeId: props.scopeId })
-      : null,
-    props.refreshKey + localRefresh,
-    props.onAuthLost
-  );
-
-  useEffect(() => {
-    const access = asRecord(props.config.access);
-    const nextDraft = { ...accessDraftRef.current };
-    if (!pendingAccessKeysRef.current.has('allowScopeMemberUploads')) {
-      nextDraft.allowScopeMemberUploads = access.allowScopeMemberUploads === true;
-    }
-    accessDraftRef.current = nextDraft;
-    setAllowScopeMemberUploads(nextDraft.allowScopeMemberUploads);
-  }, [props.config]);
-
-  const inventory = asRecord(permissions.data?.scopeAccess);
-  const inventoryLoading = permissions.loading;
-  const inventoryError = permissions.error;
-  const overrideRows = asArray(permissions.data?.overrides).map(asRecord)
-    .filter((override) =>
-      stringValue(override.scopeId) === props.scopeId &&
-      stringValue(override.permissionAction) === PIWIGO_UPLOAD_PERMISSION
-    );
-  const accounts = eventPermissionAccounts(inventory, overrideRows, props.scopeId);
-
-  const saveScopeMemberAccess = async (key: PiwigoScopeAccessKey, nextValue: boolean): Promise<void> => {
-    const previousValue = accessDraftRef.current[key];
-    const nextDraft = { ...accessDraftRef.current, [key]: nextValue };
-    accessDraftRef.current = nextDraft;
-    pendingAccessKeysRef.current.add(key);
-    setAllowScopeMemberUploads(nextValue);
-    try {
-      await props.onConfigSaved({
-        ...props.config,
-        access: {
-          ...asRecord(props.config.access),
-          ...nextDraft
-        }
-      }, '', {
-        reloadControls: false,
-        changedConfigPaths: [`access.${key}`]
-      });
-    } catch (error) {
-      if (accessDraftRef.current[key] === nextValue) {
-        accessDraftRef.current = { ...accessDraftRef.current, [key]: previousValue };
-        setAllowScopeMemberUploads(previousValue);
-      }
-      throw error;
-    } finally {
-      pendingAccessKeysRef.current.delete(key);
-    }
-  };
-
-  return (
-    <Card title="Gallery access">
-      <Space direction="vertical" size="large" className="full-width">
-        {inventoryError ? <Alert type="error" showIcon message="Unable to load accounts" description={inventoryError} /> : null}
-        <AsyncBoundary state={permissions}>
-          {() => (
-            <>
-              <PiwigoPermissionSelector
-                title="Upload access"
-                description="People who may start and finalize gallery uploads."
-                permissionAction={PIWIGO_UPLOAD_PERMISSION}
-                reason="Piwigo gallery upload access"
-                accounts={accounts}
-                overrides={overrideRows}
-                scopeId={props.scopeId}
-                runtimeBindingId={props.runtimeBindingId}
-                inventoryLoading={inventoryLoading}
-                scopeMemberChecked={allowScopeMemberUploads}
-                scopeAccess={inventory}
-                onScopeMemberChange={(nextValue) => saveScopeMemberAccess('allowScopeMemberUploads', nextValue)}
-                onChanged={() => {
-                  permissions.reload();
-                  props.onChanged();
-                  setLocalRefresh((value) => value + 1);
-                }}
-              />
-              {!accounts.length ? (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={inventoryLoading ? 'Loading accounts' : 'No scoped accounts found'}
-                />
-              ) : null}
-            </>
-          )}
-        </AsyncBoundary>
-      </Space>
-    </Card>
-  );
-}
-
-function PiwigoPermissionSelector(props: {
-  title: string;
-  description: string;
-  permissionAction: string;
-  reason: string;
-  accounts: JsonRecord[];
-  overrides: JsonRecord[];
-  scopeId: string;
-  runtimeBindingId: string;
-  inventoryLoading: boolean;
-  scopeMemberChecked: boolean;
-  scopeAccess: JsonRecord;
-  onScopeMemberChange: (nextValue: boolean) => Promise<void>;
-  onChanged: () => void;
-}): ReactElement {
-  return (
-    <Space direction="vertical" size={8} className="event-permission-inline full-width">
-      <Space direction="vertical" size={0}>
-        <Typography.Text strong>{props.title}</Typography.Text>
-        <Typography.Text type="secondary">{props.description}</Typography.Text>
-        <Typography.Text type="secondary">{props.permissionAction}</Typography.Text>
-      </Space>
-      <DesiredPermissionSelector
-        action={props.permissionAction}
-        pluginId="official.piwigo-gallery"
-        scopeMemberAccess={props.scopeMemberChecked}
-        scopeAccess={props.scopeAccess}
-        accounts={props.accounts}
-        overrides={props.overrides}
-        scopeId={props.scopeId}
-        runtimeBindingId={props.runtimeBindingId}
-        inventoryLoading={props.inventoryLoading}
-        subjectLabel={props.title}
-        reason={props.reason}
-        successMessage={`${props.title} saved.`}
-        onApplied={props.onChanged}
-      />
-      <EffectiveScopeMembershipToggle
-        checked={props.scopeMemberChecked}
-        label="Allow active managed-scope members to upload"
-        successMessage={`${props.title} managed-scope access saved.`}
-        onChange={props.onScopeMemberChange}
-      />
-    </Space>
   );
 }
 

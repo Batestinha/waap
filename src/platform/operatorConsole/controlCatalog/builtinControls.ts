@@ -436,7 +436,7 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'APP_PORT', reason: 'Internal runtime HTTP port used by container wiring.', order: 940, schema: { type: 'number', unit: 'port', min: 1, max: 65535 }, defaultValue: 3000 }),
   internalBootstrapEnv({ key: 'ACCOUNT_RUNTIME_HOST_PORT', reason: 'Loopback host port assigned by the account-runtime lifecycle and reviewed release topology.', order: 945, schema: { type: 'number', unit: 'port', min: 1, max: 65535 } }),
   internalBootstrapEnv({ key: 'APP_BASE_URL', reason: 'Internal runtime base URL used by runtime bridge wiring.', order: 950, schema: { type: 'string', format: 'url' }, defaultValue: 'http://localhost:3000' }),
-  internalBootstrapEnv({ key: 'PIWIGO_GALLERY_DEFAULT_BASE_URL', reason: 'Internal deployment URL used by official.piwigo-gallery.', order: 960, schema: { type: 'string', format: 'url' } }),
+  internalBootstrapEnv({ key: 'PIWIGO_GALLERY_DEFAULT_BASE_URL', reason: 'Internal deployment URL of the Piwigo gallery integration.', order: 960, schema: { type: 'string', format: 'url' } }),
   internalBootstrapEnv({ key: 'TOPOMARE_OIDC_ISSUER', reason: 'Canonical Topomare OIDC issuer used by the Gallery service client.', order: 961, schema: { type: 'string', format: 'url' } }),
   internalBootstrapEnv({ key: 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID', reason: 'Topomare OIDC client id used by the WABP Gallery service identity.', order: 962 }),
   internalBootstrapEnv({ key: 'TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE', reason: 'Absolute file containing the Topomare WABP Gallery service OIDC client secret.', order: 963 }),
