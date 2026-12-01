@@ -170,10 +170,6 @@ enum KnownAccessPlane {
 
 /// Moderation standing of an identity in a scope. Host features decide what each standing
 /// means for them (for example, read-only history for SUSPENDED, nothing for EXPELLED).
-enum MemberStandingKind {
-  SUSPENDED
-  EXPELLED
-}
 
 enum KnownAccessSourceKind {
   OWNER
@@ -433,7 +429,6 @@ model RuntimeBinding {
   config                     RuntimeBindingConfig?
   groups                     GroupRegistry[]
   accessRecords              IdentityAccessRecord[]
-  memberStandings            MemberStanding[]
   accessRestrictions         AccessRestriction[]
   pluginQuotaUsages          PluginQuotaUsage[]
   groupDiscoverySuppressions GroupDiscoverySuppression[]
@@ -575,7 +570,6 @@ model WaIdentity {
   pluginQuotaUsages           PluginQuotaUsage[]
   auditLogs                   AuditLog[]                  @relation("AuditActor")
   accessRecords               IdentityAccessRecord[]
-  memberStandings             MemberStanding[]
   accessRestrictions          AccessRestriction[]
   actionRateLimits            ActionRateLimit[]
   flowPromptsLocked           FlowPrompt[]                @relation("FlowPromptLockedBy")
@@ -789,7 +783,6 @@ model Scope {
   flowSessions            FlowSession[]
   auditLogs               AuditLog[]
   accessRecords           IdentityAccessRecord[]
-  memberStandings         MemberStanding[]
   accessRestrictions      AccessRestriction[]
 
   @@index([whatsAppAccountId])
@@ -816,7 +809,6 @@ model GroupRegistry {
   inheritedScopeLinks    ScopeGroup[]                @relation("ScopeGroupInheritanceSource")
   topologyCoverageGrants TopologyCoverageGrant[]
   communityMetadata      GroupCommunityMetadata?
-  communityPolicy        CommunityInheritancePolicy?
   capabilitySnapshots    GroupCapabilitySnapshot[]
   chatArchive            WaChat?
   auditLogs              AuditLog[]
@@ -865,16 +857,6 @@ model GroupCommunityMetadata {
   @@index([isCommunityAnnounce])
 }
 
-model CommunityInheritancePolicy {
-  id               String        @id @default(cuid())
-  communityGroupId String        @unique
-  enabled          Boolean       @default(false)
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
-  communityGroup   GroupRegistry @relation(fields: [communityGroupId], references: [id], onDelete: Cascade)
-
-  @@index([enabled])
-}
 
 model IdentityAccessRecord {
   id               String                @id @default(cuid())
@@ -2139,31 +2121,6 @@ model SensitiveMessageSuppression {
   @@unique([runtimeBindingId, providerMessageId])
 }
 
-/// A plugin-recorded standing for one identity in one scope. Removal from WhatsApp groups is a
-/// separate plugin action; this row only tells host features how to treat the identity meanwhile.
-model MemberStanding {
-  id               String             @id @default(cuid())
-  runtimeBindingId String
-  scopeId          String
-  identityId       String
-  standing         MemberStandingKind
-  pluginId         String
-  caseRef          String
-  reason           String
-  /// GroupRegistry ids the identity actively belonged to when a suspension started.
-  retainedGroupIds Json               @default("[]")
-  startedAt        DateTime           @default(now())
-  endsAt           DateTime?
-  endedAt          DateTime?
-  active           Boolean            @default(true)
-  binding          RuntimeBinding     @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  scope            Scope              @relation(fields: [scopeId], references: [id], onDelete: Cascade)
-  identity         WaIdentity         @relation(fields: [identityId], references: [id], onDelete: Cascade)
-
-  @@unique([runtimeBindingId, pluginId, caseRef])
-  @@index([runtimeBindingId, scopeId, active])
-  @@index([runtimeBindingId, identityId, active])
-}
 
 /// A scope moved to another bot account (scopeAccountTransfer.ts). The plan the operator reviewed and
 /// the receipt of every row the transfer changed, so it can be reversed.

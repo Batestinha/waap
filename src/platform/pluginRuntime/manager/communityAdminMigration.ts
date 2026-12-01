@@ -23,7 +23,8 @@ const targetAction = (old: string) => oldActions[old] === 'plugin.configure' ? '
 const actions = [...new Set([...Object.keys(oldActions), ...Object.keys(oldActions).map(targetAction)])];
 const owners = [...predecessors, adminId];
 export const backupKeyPrefix = 'host.community-admin.merge.v1.';
-const ownerTables = ['PluginInstance', 'PluginIdentityConfig', 'PluginDataRecord', 'PluginDataMigration', 'PluginQuotaUsage', 'MemberStanding'] as const;
+// MemberStanding was dropped on 12-01 (host keeps no moderation state); the merge no longer carries it.
+const ownerTables = ['PluginInstance', 'PluginIdentityConfig', 'PluginDataRecord', 'PluginDataMigration', 'PluginQuotaUsage'] as const;
 const accessTables = ['Permission', 'RolePermission', 'PermissionOverride'] as const;
 type Table = typeof ownerTables[number] | typeof accessTables[number];
 export type Row = { id: string } & Record<string, unknown>;
@@ -103,7 +104,6 @@ export function validateState(state: Rows) {
   for (const group of grouped(state.PluginDataMigration, ['whatsAppAccountId','toDataVersion'])) {
     if (group.length > 1 || group.some(row => row.status !== 'APPLIED')) throw new Error('Reconcile outstanding or overlapping plugin data migrations.');
   }
-  if (grouped(state.MemberStanding, ['runtimeBindingId','caseRef']).some(group => group.length > 1)) throw new Error('Overlapping member case references.');
   for (const table of ['RolePermission','PermissionOverride'] as const) {
     for (const group of permissionGroups(state, table)) {
       if (group.some(row => row.effect !== group[0]!.effect || row.expiresAt !== group[0]!.expiresAt)) {
@@ -132,7 +132,6 @@ export async function applyMergedState(tx: Tx, state: Rows, validateConfig: (con
     }
   }
   for (const owner of predecessors) await migrateCommunityAdminOwner(tx, owner);
-  await tx.memberStanding.updateMany({ where: { pluginId: { in: predecessors } }, data: { pluginId: adminId } });
   const permissionIds = new Map(state.Permission.map(r => [String(r.action), r.id]));
   for (const action of new Set(Object.keys(oldActions).map(targetAction))) {
     if (permissionIds.has(action)) continue;
@@ -202,19 +201,13 @@ export async function restoreChangedRows(tx: Tx, before: Rows, after: Rows) {
     for (const id of new Set([...old.keys(), ...post.keys()])) {
       const original = old.get(id), published = post.get(id);
       if (isDeepStrictEqual(original, published)) continue;
-      if (table === 'MemberStanding' && original && published && now.get(id)?.pluginId === adminId) {
-        await tx.memberStanding.update({ where: { id }, data: { pluginId: String(original.pluginId) } });
-        continue;
-      }
       if (!isDeepStrictEqual(now.get(id), published)) throw new Error('State changed after cutover in ' + table + '. Keep the current release until reconciled.');
       if (published) drop.push(id);
       if (original) restore.push(original);
     }
-    // Newly created cases remain reversible: SQLite and host standings both return to moderation.
     if (ownerTables.some(t => t === table)) for (const row of live[table]) {
       if (row.pluginId !== adminId || post.has(row.id)) continue;
-      if (table !== 'MemberStanding') throw new Error('New ' + table + ' records need reconciliation before rollback.');
-      await tx.memberStanding.update({ where: { id: row.id }, data: { pluginId: predecessors[0]! } });
+      throw new Error('New ' + table + ' records need reconciliation before rollback.');
     }
     changes.set(table, { drop, restore });
   }

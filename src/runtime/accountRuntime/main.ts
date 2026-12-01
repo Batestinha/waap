@@ -173,7 +173,6 @@ import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { createPluginTopologyCoverageProvider } from '../../platform/pluginRuntime/runtime/pluginTopologyCoverage';
 import { TopologyCoverageProviderChoice } from '../../platform/governance/groups/topologyCoverage';
-import { rootsWithRetiredInheritanceOnly } from '../../platform/governance/groups/retiredInheritancePolicies';
 import { AccessRestrictionService, pluginAccessRestrictionsReader } from '../../platform/governance/access/accessRestrictionService';
 import { hostChatReadConfinements } from '../../platform/governance/access/chatReadConfinements';
 import { hostPrivateCommandReach } from '../../platform/governance/access/privateCommandReach';
@@ -1833,11 +1832,6 @@ async function main(): Promise<void> {
       startGroupStateRefreshTimer();
       startTopologyCoverageRequestDrain();
       startScopeTransferNotices();
-      void rootsWithRetiredInheritanceOnly(prisma, config.RUNTIME_BINDING_ID).then((roots) => {
-        if (roots.length > 0) {
-          logger.error({ roots }, 'Community roots kept only a retired host inheritance policy; they inherit nothing until an operator enables inheritance again');
-        }
-      }).catch((error) => logger.warn({ error: describeRuntimeError(error) }, 'Retired inheritance policy check failed'));
       logger.info({
         botWid: normalizedBotWid,
         source,

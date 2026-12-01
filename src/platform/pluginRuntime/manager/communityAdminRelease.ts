@@ -92,7 +92,7 @@ export function reviewSummary(r: Review) {
     scopes: grouped(r.before.PluginInstance, ['scopeId']).map(rows => ({ scopeId: rows[0]!.scopeId,
       previous: rows.map(r => r.pluginId), enabled: combinedConfig(rows, true).enabled })),
     counts: Object.fromEntries(Object.entries(r.before).map(([table, rows]) => [table,rows.length])),
-    activeStandings: r.before.MemberStanding.filter(s => s.active === true).length, activeSubgroupFlows: r.flows.length,
+    activeSubgroupFlows: r.flows.length,
     lockedPrompts: r.flows.reduce((n,f) => n + f.prompts.filter(p => p.lockedByIdentityId).length,0),
     sourceBackedPortuguesePacks: r.languagePacks.length, databaseDirectories: r.moves.length };
 }

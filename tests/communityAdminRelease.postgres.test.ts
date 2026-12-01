@@ -57,8 +57,6 @@ describe.skipIf(!database || !archives)('Community administration release agains
       const clash = await db.permissionOverride.create({ data: { identityId,scopeId,permissionId: otherPerm.id,effect: 'ALLOW' } });
       await expect(reviewCommunityAdmin(db,accounts)).rejects.toThrow('Conflicting grants');
       await db.permissionOverride.delete({ where: { id: clash.id } });
-      const standing = await db.memberStanding.create({ data: { pluginId: predecessors[0]!, runtimeBindingId: binding, scopeId,
-        identityId, standing: 'SUSPENDED', caseRef: 'case-1', reason: 'fixture' } });
       const flow = await db.flowSession.create({ data: { runtimeBindingId: binding,scopeId,identityId,chatId:'fixture@g.us',
         flowType:'official.community-subgroups.create.fixture', stateJson:{ currentStepId:'confirm' }, expiresAt: new Date(Date.now()+3600000) } });
       const lockedPrompt = await db.flowPrompt.create({ data: {
@@ -75,7 +73,7 @@ describe.skipIf(!database || !archives)('Community administration release agains
       sqlite.close();
       const inode = (await stat(path.join(previousDir,'moderation.sqlite'))).ino;
       const reviewed = await reviewCommunityAdmin(db,accounts);
-      expect(reviewed).toMatchObject({ activeStandings:1, activeSubgroupFlows:1, lockedPrompts:1, databaseDirectories:1, sourceBackedPortuguesePacks:1 });
+      expect(reviewed).toMatchObject({ activeSubgroupFlows:1, lockedPrompts:1, databaseDirectories:1, sourceBackedPortuguesePacks:1 });
       expect(await db.pluginInstallation.count({ where: {status:'INSTALLED'} })).toBe(4);
       await expect(activateCommunityAdmin(db,accounts,packages,'0'.repeat(64))).rejects.toThrow('changed since the dry run');
       const receipt = await activateCommunityAdmin(db,accounts,packages,reviewed.reviewSha256);
@@ -89,7 +87,6 @@ describe.skipIf(!database || !archives)('Community administration release agains
       expect(await db.rolePermission.findUniqueOrThrow({where:{id:granted.id},include:{permission:true}})).toMatchObject({permission:{action:'plugin.community-admin.moderate'}});
       expect((await db.roleAssignment.findUniqueOrThrow({where:{id:assigned.id}})).roleId).toBe(role.id);
       expect((await db.pluginDataRecord.findUniqueOrThrow({where:{id:draft.id}})).pluginId).toBe(adminId);
-      expect((await db.memberStanding.findUniqueOrThrow({where:{id:standing.id}})).pluginId).toBe(adminId);
       expect(await db.pluginInstallation.count({where:{pluginId:{in:predecessors},status:'INSTALLED'}})).toBe(0);
       expect((await stat(path.join(currentDir,'moderation.sqlite'))).ino).toBe(inode);
       const switched = new DatabaseSync(path.join(currentDir,'moderation.sqlite'));

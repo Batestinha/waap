@@ -7,7 +7,6 @@ import {
   type TopologyCoverageProvider,
   type TopologyCoverageRoot
 } from '../src/platform/governance/groups/topologyCoverage';
-import { rootsWithRetiredInheritanceOnly } from '../src/platform/governance/groups/retiredInheritancePolicies';
 import { createPluginTopologyCoverageProvider } from '../src/platform/pluginRuntime/runtime/pluginTopologyCoverage';
 
 const ROOT_CHAT = '120363111111111111@g.us';
@@ -334,17 +333,5 @@ describe('coverage provider choice', () => {
     const choice = new TopologyCoverageProviderChoice(dbWith('vendor.b') as never, 'test-bot');
     await expect(choice.pluginId(['vendor.a', 'vendor.b'])).resolves.toBe('vendor.b');
     await expect(choice.pluginId(['vendor.a'])).resolves.toBeUndefined();
-  });
-});
-
-describe('retired host inheritance policies', () => {
-  it('reports enabled roots that never received a plugin grant', async () => {
-    const findMany = vi.fn(async () => [{ communityGroup: { chatId: ROOT_CHAT } }]);
-    await expect(rootsWithRetiredInheritanceOnly({ communityInheritancePolicy: { findMany } } as never, 'test-bot'))
-      .resolves.toEqual([ROOT_CHAT]);
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { enabled: true, communityGroup: { runtimeBindingId: 'test-bot', topologyCoverageGrants: { none: { enabled: true } } } }
-    }));
-    await expect(rootsWithRetiredInheritanceOnly({} as never, 'test-bot')).resolves.toEqual([]);
   });
 });
