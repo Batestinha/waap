@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { archiveLineage } from '../src/platform/chatArchive/chatArchiveLineage';
+import { archiveLineage, archiveView } from '../src/platform/chatArchive/chatArchiveLineage';
 
 const T1 = new Date('2026-11-30T15:26:00Z');
 const T2 = new Date('2026-12-01T12:30:00Z');
@@ -56,17 +56,18 @@ describe('archive lineage (takeover = the predecessor\'s archive comes with it)'
 import { ChatArchiveService } from '../src/platform/chatArchive/chatArchiveService';
 
 describe('archive reads follow the lineage', () => {
-  const service = (lineage?: () => Promise<Array<{ runtimeBindingId: string; from?: Date; until?: Date }>>) =>
+  type View = { segments: Array<{ runtimeBindingId: string; from?: Date; until?: Date }>; extraBindings: string[]; primaryGroupChatIds: string[] };
+  const service = (lineage?: () => Promise<View>) =>
     new ChatArchiveService({} as never, 'acct-giz', { runtimeBindingId: 'giz', mediaStore: { read: async () => null } as never, ...(lineage ? { lineage } : {}) }) as unknown as {
       messageOwnerWhere(): Promise<unknown>; readBindingFilter(): unknown };
 
   it('reads only its own messages without a succession', async () => {
     await expect(service().messageOwnerWhere()).resolves.toEqual({ runtimeBindingId: 'giz' });
-    await expect(service(async () => [{ runtimeBindingId: 'giz' }]).messageOwnerWhere()).resolves.toEqual({ runtimeBindingId: 'giz' });
+    await expect(service(async () => ({ segments: [{ runtimeBindingId: 'giz' }], extraBindings: [], primaryGroupChatIds: [] })).messageOwnerWhere()).resolves.toEqual({ runtimeBindingId: 'giz' });
   });
 
   it('takes group history from whoever was employer in each period, and private chats from every bot', async () => {
-    const archive = service(async () => [{ runtimeBindingId: 'giz', from: T1 }, { runtimeBindingId: 'mag', until: T1 }]);
+    const archive = service(async () => ({ segments: [{ runtimeBindingId: 'giz', from: T1 }, { runtimeBindingId: 'mag', until: T1 }], extraBindings: [], primaryGroupChatIds: [] }));
     await expect(archive.messageOwnerWhere()).resolves.toEqual({ OR: [
       { runtimeBindingId: { in: ['giz', 'mag'] }, NOT: { chatId: { endsWith: '@g.us' } } },
       { runtimeBindingId: 'giz', chatId: { endsWith: '@g.us' }, timestamp: { gte: T1 } },
@@ -74,5 +75,36 @@ describe('archive reads follow the lineage', () => {
     ] });
     // Reads keyed by message or media (reactions, media, avatars) then cover both bots.
     expect(archive.readBindingFilter()).toEqual({ in: ['giz', 'mag'] });
+  });
+});
+
+describe('a crew shares one archive', () => {
+  function crewDb() {
+    return {
+      ...db([{ from: 'mag', to: 'giz', at: T1 }], { giz: 2, mag: 0 }),
+      botSetting: { findUnique: vi.fn(async () => ({ valueJson: { version: 1, crews: [
+        { id: 'c1', employerBindingId: 'giz', createdAt: '', createdBy: '', workers: [{ bindingId: 'tb1', duties: ['standby'], addedAt: '', addedBy: '' }] }
+      ] } })) },
+      waChat: { findMany: vi.fn(async () => [{ chatId: 'tm@g.us' }, { chatId: 'tm@g.us' }, { chatId: 'solo@g.us' }]) }
+    };
+  }
+
+  it('gives every member the employer chain plus the other members, the same view for employer and worker', async () => {
+    const forEmployer = await archiveView(crewDb() as never, 'giz');
+    const forWorker = await archiveView(crewDb() as never, 'tb1');
+    expect(forEmployer).toEqual({
+      segments: [{ runtimeBindingId: 'giz', from: T1 }, { runtimeBindingId: 'mag', until: T1 }],
+      extraBindings: ['tb1'],
+      primaryGroupChatIds: ['tm@g.us', 'solo@g.us']
+    });
+    expect(forWorker).toEqual(forEmployer);
+  });
+
+  it('reads a worker\'s group copies only for groups the employer chain never saw', async () => {
+    const archive = new ChatArchiveService({} as never, 'acct-tb1', { runtimeBindingId: 'tb1', mediaStore: { read: async () => null } as never,
+      lineage: async () => archiveView(crewDb() as never, 'tb1') }) as unknown as { messageOwnerWhere(): Promise<{ OR: unknown[] }> };
+    const where = await archive.messageOwnerWhere();
+    expect(where.OR).toContainEqual({ runtimeBindingId: { in: ['tb1'] }, chatId: { endsWith: '@g.us', notIn: ['tm@g.us', 'solo@g.us'] } });
+    expect(where.OR).toContainEqual({ runtimeBindingId: { in: ['giz', 'mag', 'tb1'] }, NOT: { chatId: { endsWith: '@g.us' } } });
   });
 });

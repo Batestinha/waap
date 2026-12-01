@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
+import { crewRoleOf, readCrews } from '../governance/crews/crewRegistry';
 
 /**
  * Archive succession (user 12-01: "a takeover should imply also taking over the prior employer's recorded chat
@@ -71,4 +72,32 @@ export async function archiveLineage(db: Db, runtimeBindingId: string): Promise<
 /** Every bot in a lineage (for reads keyed by message, media or person rather than by time). */
 export function lineageBindings(segments: readonly ArchiveLineageSegment[]): string[] {
   return [...new Set(segments.map((segment) => segment.runtimeBindingId))];
+}
+
+/**
+ * The archive a bot reads (user 12-01: "make the crew all have access to each others archive's as a part of being
+ * a crew"). In a crew every member reads the same crew archive: group history from the employer's chain (whoever
+ * was the employer in each period), a worker's group copies only for groups that chain never saw, and every
+ * member's private chats. Outside a crew it is the bot's own chain.
+ */
+export interface ArchiveView {
+  segments: ArchiveLineageSegment[];
+  /** Crew members outside `segments`: their private chats, and groups the segments' bots never saw. */
+  extraBindings: string[];
+  /** Group chats the segments' bots have; extra bindings' copies of these are left out. */
+  primaryGroupChatIds: string[];
+}
+
+export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'waChat'>, runtimeBindingId: string): Promise<ArchiveView> {
+  const membership = crewRoleOf(await readCrews(db), runtimeBindingId);
+  const anchor = membership ? membership.crew.employerBindingId : runtimeBindingId;
+  const segments = await archiveLineage(db, anchor);
+  const chain = new Set(lineageBindings(segments));
+  const crewBindings = membership ? [membership.crew.employerBindingId, ...membership.crew.workers.map((worker) => worker.bindingId)] : [runtimeBindingId];
+  const extraBindings = [...new Set([...crewBindings, runtimeBindingId])].filter((bindingId) => !chain.has(bindingId));
+  const primaryGroupChatIds = extraBindings.length
+    ? [...new Set((await db.waChat.findMany({ where: { runtimeBindingId: { in: [...chain] }, chatId: { endsWith: '@g.us' } }, select: { chatId: true } }))
+      .map((chat) => chat.chatId))]
+    : [];
+  return { segments, extraBindings, primaryGroupChatIds };
 }

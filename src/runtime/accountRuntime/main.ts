@@ -79,7 +79,7 @@ import {
 import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivateDelivery';
 import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
 import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
-import { archiveLineage } from '../../platform/chatArchive/chatArchiveLineage';
+import { archiveView } from '../../platform/chatArchive/chatArchiveLineage';
 import { ScopeTransferNotices } from '../../platform/governance/scopes/scopeTransferNotices';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import { archivedPrivateContactLookup, createRedisPrivateMessageSafetyStore, markPrivateMessageNewcomer, markPrivateMessageRequester } from '../../platform/transport/privateMessageSafety';
@@ -391,7 +391,7 @@ async function main(): Promise<void> {
     archiveShadowStore: runtimeTransport,
     identityAddresses,
     // A bot that took over reads its predecessors' archive too (user 12-01).
-    lineage: () => archiveLineage(prisma, config.RUNTIME_BINDING_ID)
+    lineage: () => archiveView(prisma, config.RUNTIME_BINDING_ID)
   });
   // Copy the login sender before slot or archive wrappers can replace it.
   // A failed isolation check leaves WhatsApp up and does not register login.

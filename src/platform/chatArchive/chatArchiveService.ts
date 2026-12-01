@@ -5,7 +5,7 @@ export { type ChatArchiveSkipReason, type ChatArchiveScopePolicy, type ChatArchi
 import { createHash, randomUUID } from 'node:crypto';
 import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
-import { lineageBindings, type ArchiveLineageSegment } from './chatArchiveLineage';
+import { lineageBindings, type ArchiveView } from './chatArchiveLineage';
 import { prisma } from '../db/prisma';
 import {
   isPollVoteEvent,
@@ -77,8 +77,8 @@ export interface ChatArchiveServiceOptions {
   runtimeBindingId?: string | undefined;
   archiveShadowStore?: Pick<TransportAdapter, 'deleteArchiveShadows'> | undefined;
   identityAddresses?: Pick<IdentityAddressService, 'contactLookupAddresses' | 'resolvePersistedStableIdentities'> | undefined;
-  /** Archive succession (chatArchiveLineage.ts): the bots whose archive this bot took over, by period. */
-  lineage?: (() => Promise<ArchiveLineageSegment[]>) | undefined;
+  /** Archive succession and crew sharing (chatArchiveLineage.ts): whose archive this bot reads. */
+  lineage?: (() => Promise<ArchiveView>) | undefined;
 }
 
 export type ChatArchiveWriteResult =
@@ -2330,7 +2330,7 @@ export class ChatArchiveService {
     if (chatIds.length === 0) {
       return [];
     }
-    const lineage = lineageBindings(await this.lineage());
+    const lineage = this.viewBindings(await this.lineage());
     const chatRows = await this.db.waChat.findMany({
       where: {
         runtimeBindingId: lineage.length > 1 ? { in: lineage } : this.runtimeBindingId,
@@ -2734,18 +2734,26 @@ export class ChatArchiveService {
   }
 
   private readBindings?: readonly string[] | undefined;
-  private lineageSource?: (() => Promise<ArchiveLineageSegment[]>) | undefined;
-  private lineageCache?: { at: number; segments: ArchiveLineageSegment[] } | undefined;
+  private lineageSource?: (() => Promise<ArchiveView>) | undefined;
+  private lineageCache?: { at: number; view: ArchiveView } | undefined;
 
-  /** This bot's archive lineage, cached for a minute; just this bot when there is no succession. */
-  private async lineage(): Promise<ArchiveLineageSegment[]> {
-    if (!this.lineageSource) return [{ runtimeBindingId: this.runtimeBindingId }];
+  private ownView(): ArchiveView {
+    return { segments: [{ runtimeBindingId: this.runtimeBindingId }], extraBindings: [], primaryGroupChatIds: [] };
+  }
+
+  /** Whose archive this bot reads, cached for a minute; just this bot without succession or crew. */
+  private async lineage(): Promise<ArchiveView> {
+    if (!this.lineageSource) return this.ownView();
     const now = Date.now();
     if (!this.lineageCache || now - this.lineageCache.at > 60_000) {
-      const segments = await this.lineageSource().catch(() => this.lineageCache?.segments ?? [{ runtimeBindingId: this.runtimeBindingId }]);
-      this.lineageCache = { at: now, segments: segments.length ? segments : [{ runtimeBindingId: this.runtimeBindingId }] };
+      const view = await this.lineageSource().catch(() => this.lineageCache?.view ?? this.ownView());
+      this.lineageCache = { at: now, view: view.segments.length ? view : this.ownView() };
     }
-    return this.lineageCache.segments;
+    return this.lineageCache.view;
+  }
+
+  private viewBindings(view: ArchiveView): string[] {
+    return [...new Set([...lineageBindings(view.segments), ...view.extraBindings])];
   }
 
   /**
@@ -2755,14 +2763,19 @@ export class ChatArchiveService {
    */
   private async messageOwnerWhere(): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
     if (this.readBindings?.length) return { runtimeBindingId: this.readBindingFilter() };
-    const segments = await this.lineage();
+    const view = await this.lineage();
+    const segments = view.segments;
     const only = segments[0];
-    if (segments.length === 1 && only && only.runtimeBindingId === this.runtimeBindingId && !only.from && !only.until) {
+    if (segments.length === 1 && only && only.runtimeBindingId === this.runtimeBindingId && !only.from && !only.until && !view.extraBindings.length) {
       return { runtimeBindingId: this.runtimeBindingId };
     }
     return {
       OR: [
-        { runtimeBindingId: { in: lineageBindings(segments) }, NOT: { chatId: { endsWith: '@g.us' } } },
+        { runtimeBindingId: { in: this.viewBindings(view) }, NOT: { chatId: { endsWith: '@g.us' } } },
+        ...(view.extraBindings.length ? [{
+          runtimeBindingId: { in: view.extraBindings },
+          chatId: { endsWith: '@g.us', ...(view.primaryGroupChatIds.length ? { notIn: view.primaryGroupChatIds } : {}) }
+        }] : []),
         ...segments.map((segment) => ({
           runtimeBindingId: segment.runtimeBindingId,
           chatId: { endsWith: '@g.us' },
@@ -2797,7 +2810,7 @@ export class ChatArchiveService {
   private readBindingFilter(): string | { in: string[] } {
     if (this.readBindings?.length) return { in: [...this.readBindings] };
     // Reads keyed by message, media or person follow every bot of the lineage (messages were chosen above).
-    const lineage = this.lineageCache ? lineageBindings(this.lineageCache.segments) : [];
+    const lineage = this.lineageCache ? this.viewBindings(this.lineageCache.view) : [];
     return lineage.length > 1 ? { in: lineage } : this.runtimeBindingId;
   }
 
@@ -2810,7 +2823,7 @@ export class ChatArchiveService {
       where: {
         id: mediaId,
         // An explicit set (the members' website) or this bot's lineage: a successor opens its predecessors' media.
-        runtimeBindingId: { in: runtimeBindingIds?.length ? [...runtimeBindingIds] : lineageBindings(await this.lineage()) },
+        runtimeBindingId: { in: runtimeBindingIds?.length ? [...runtimeBindingIds] : this.viewBindings(await this.lineage()) },
         redactedAt: null,
         storageKey: { not: null },
         OR: [

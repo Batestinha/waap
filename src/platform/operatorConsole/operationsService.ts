@@ -1,5 +1,5 @@
 import { compatibilityIncidents, fixtureGroupName, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type Target } from '../webCompatibility/report';
-import { archiveLineage } from '../chatArchive/chatArchiveLineage';
+import { archiveView } from '../chatArchive/chatArchiveLineage';
 import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymentConfig';
 import { cleanupOperatorAttachments } from './operatorAttachmentStore';
 import { operatorGroupJoinSchema } from './whatsappOperations';
@@ -823,7 +823,7 @@ export class OperatorConsoleOperationsService {
     this.chatArchive = new ChatArchiveService(db, config.WHATSAPP_ACCOUNT_ID, {
       mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
       runtimeBindingId: config.RUNTIME_BINDING_ID,
-      lineage: () => archiveLineage(db, config.RUNTIME_BINDING_ID)
+      lineage: () => archiveView(db, config.RUNTIME_BINDING_ID)
     });
     this.chatArchiveAccess = new ChatArchiveAccessService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.chatArchiveExporter = new ChatArchiveExportService(this.chatArchive, this.chatArchiveAccess);
@@ -2659,7 +2659,7 @@ export class OperatorConsoleOperationsService {
     return new ChatArchiveService(this.db, context.whatsAppAccountId, {
       mediaStore: new LocalChatArchiveMediaStore(this.config.MEDIA_STORAGE_DIR),
       runtimeBindingId: context.runtimeBindingId,
-      lineage: () => archiveLineage(this.db, context.runtimeBindingId)
+      lineage: () => archiveView(this.db, context.runtimeBindingId)
     });
   }
 
