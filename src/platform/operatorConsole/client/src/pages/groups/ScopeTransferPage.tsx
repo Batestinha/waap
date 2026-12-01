@@ -32,7 +32,7 @@ const label = (binding: Binding | undefined) => binding
   ? `${binding.account?.displayName ?? binding.displayName ?? binding.id}${binding.account?.phoneNumber ? ` (${binding.account.phoneNumber})` : ''}`
   : '—';
 
-/** "official.community-events:event.weatherForecast" → "Community events · event weather forecast": readable on a phone. */
+/** "official.some-plugin:job.dailyDigest" → "Some plugin · job daily digest": readable on a phone. */
 function jobLabel(type: string): string {
   const [plugin = '', job = ''] = type.split(':');
   const words = (value: string) => value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[._-]+/g, ' ').trim().toLowerCase();
