@@ -1083,7 +1083,7 @@ describe('PluginActionExecutor', () => {
     const executor = executorFor({ transport, audit, knownGroupSettings: { read: vi.fn(async () => known), record } });
 
     const outcomes = await executor.executeMany({
-      ...baseInput(['group.setMembershipApprovalMode']),
+      ...baseInput(['group.setMembershipApprovalMode', 'group.lockMessages']),
       managementMode: 'MANAGE',
       actions: [
         { type: 'group.setMembershipApprovalMode', groupWid: 'group@g.us', enabled: true, reason: 'gate' },
