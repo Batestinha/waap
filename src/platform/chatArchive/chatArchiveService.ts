@@ -1679,10 +1679,12 @@ export class ChatArchiveService {
       return null;
     }
     const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
+    const owner = await this.ownerClauses();
     return {
+      ...owner.top,
       redactedAt: null,
       AND: [
-        await this.messageOwnerWhere(),
+        ...owner.and,
         searchPredicate(query, input.mode ?? 'literal'),
         communityRootExclusion,
         expirationPredicate(input),
@@ -2006,10 +2008,12 @@ export class ChatArchiveService {
     const authorWid = input.authorWid?.trim();
     const mentionedWid = input.mentionedWid?.trim();
 
+    const owner = await this.ownerClauses();
     return {
+      ...owner.top,
       redactedAt: null,
       AND: [
-        await this.messageOwnerWhere(),
+        ...owner.and,
         communityRootExclusion,
         expirationPredicate(input),
         await this.sensitiveMessageExclusion(),
@@ -2303,10 +2307,12 @@ export class ChatArchiveService {
     if (input.chatIds !== undefined && requestedChatIds.length === 0) {
       return [];
     }
+    const owner = await this.ownerClauses();
     const where: Prisma.WaMessageSearchDocumentWhereInput = {
+      ...owner.top,
       redactedAt: null,
       AND: [
-        await this.messageOwnerWhere(),
+        ...owner.and,
         expirationPredicate(input),
         await this.sensitiveMessageExclusion(),
         ...(requestedChatIds.length > 0 ? [{ chatId: { in: requestedChatIds } }] : [])
@@ -2780,6 +2786,12 @@ export class ChatArchiveService {
     const view = Object.create(this) as this;
     view.readBindings = ids;
     return view;
+  }
+
+  /** The owner condition as before (a top-level runtimeBindingId) unless a lineage needs an OR clause. */
+  private async ownerClauses(): Promise<{ top: Prisma.WaMessageSearchDocumentWhereInput; and: Prisma.WaMessageSearchDocumentWhereInput[] }> {
+    const owner = await this.messageOwnerWhere();
+    return owner.OR ? { top: {}, and: [owner] } : { top: owner, and: [] };
   }
 
   private readBindingFilter(): string | { in: string[] } {
