@@ -1,7 +1,7 @@
 import { workspaceDependency, managerId } from './workspacePluginCutover';
 import { validateWorkspaceOwners } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
 import { importPluginModule } from './pluginModule';
-import { isDeepStrictEqual } from 'node:util';
+import { installedPackageMatchesRecord } from './installedPackageRecord';
 import { verifyImmutablePluginDirectory } from './pluginPackageSource';
 import { registerPluginConfigControls } from '../runtime/pluginConfigControls';
 import { pluginPackageControlDescriptors } from '../../operatorConsole/controlCatalog/pluginPackageControls';
@@ -106,7 +106,7 @@ export class PluginRuntimeLoader {
         seen.add(record.plugin.manifest.pluginId);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
-        logger.warn({ error, pluginId: installation.pluginId }, 'Plugin runtime load failed');
+        logger.warn({ error, reason, pluginId: installation.pluginId }, 'Plugin runtime load failed');
         skipped.push({ pluginId: installation.pluginId, reason });
       }
     }
@@ -134,7 +134,7 @@ export class PluginRuntimeLoader {
     if (!installation.installedPath) {
       return undefined;
     }
-    const packageManifest = pluginPackageManifestSchema.parse(installation.packageManifestJson);
+    let packageManifest = pluginPackageManifestSchema.parse(installation.packageManifestJson);
     if (!isPackageCompatibleWithCore(packageManifest)) {
       return undefined;
     }
@@ -146,7 +146,11 @@ export class PluginRuntimeLoader {
       await verifyImmutablePluginDirectory({ packageDir: installation.installedPath, pluginId: installation.pluginId,
         version: installation.version, checksumSha256: installation.checksumSha256 });
       const storedPackage = await readPluginPackageManifest(installation.installedPath);
-      if (!isDeepStrictEqual(storedPackage, packageManifest)) throw new Error('Installed plugin package metadata changed');
+      // Fields an older installing host could not record (a newer manifest field) may differ; nothing else may.
+      if (!installedPackageMatchesRecord(storedPackage, packageManifest, installation.packageManifestJson)) {
+        throw new Error('Installed plugin package metadata changed');
+      }
+      packageManifest = storedPackage;
     }
     const entrypoint = await resolvePluginEntrypoint(installation.installedPath, packageManifest.entrypoint);
     const moduleValue = await importPluginModule(entrypoint);
