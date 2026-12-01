@@ -32,3 +32,19 @@ export function ensureInstanceSecretKey(env: NodeJS.ProcessEnv = process.env, lo
   log(`[wabp] Created this installation's credential-encryption key at ${file}. Back it up with the database: stored credentials cannot be read without it.`);
   return true;
 }
+
+/**
+ * Console-to-bot calls carry an internal token. A standalone installation keeps it in the instance-data
+ * volume next to the encryption key; deployments that configure BOT_INTERNAL_ADMIN_TOKEN(_FILE) keep theirs.
+ */
+export function ensureInstanceBotAdminToken(env: NodeJS.ProcessEnv = process.env, log: (line: string) => void = console.log): boolean {
+  if (env.BOT_INTERNAL_ADMIN_TOKEN?.trim()) return false;
+  const file = env.BOT_INTERNAL_ADMIN_TOKEN_FILE?.trim();
+  if (!file || existsSync(file) || !file.startsWith('/app/data/instance/')) return false;
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o750 });
+  writeFileSync(file, `${randomBytes(32).toString('base64url')}\n`, { mode: 0o600, flag: 'wx' });
+  chmodSync(file, 0o600);
+  if (process.getuid?.() === 0) chownSync(file, APP_UID, APP_UID);
+  log(`[wabp] Created this installation's internal bot token at ${file}.`);
+  return true;
+}

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ensureInstanceSecretKey, withSecretEncryptionKeyFromFile } from '../src/platform/config/instanceSecret';
+import { ensureInstanceBotAdminToken, ensureInstanceSecretKey, withSecretEncryptionKeyFromFile } from '../src/platform/config/instanceSecret';
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -30,5 +30,11 @@ describe('instance credential-encryption key', () => {
     const env = { SECRET_ENCRYPTION_KEY: 'configured-key-000000', SECRET_ENCRYPTION_KEY_FILE: file };
     expect(ensureInstanceSecretKey(env, () => undefined)).toBe(false);
     expect(withSecretEncryptionKeyFromFile(env).SECRET_ENCRYPTION_KEY).toBe('configured-key-000000');
+  });
+
+  it('creates the internal bot token only inside the instance-data volume and only when none is configured', () => {
+    expect(ensureInstanceBotAdminToken({ BOT_INTERNAL_ADMIN_TOKEN: 'configured', BOT_INTERNAL_ADMIN_TOKEN_FILE: '/app/data/instance/x' }, () => undefined)).toBe(false);
+    expect(ensureInstanceBotAdminToken({ BOT_INTERNAL_ADMIN_TOKEN_FILE: '/run/piwigo-wabp/wabp-bot-admin-token.txt' }, () => undefined)).toBe(false);
+    expect(ensureInstanceBotAdminToken({ BOT_INTERNAL_ADMIN_TOKEN_FILE: '' }, () => undefined)).toBe(false);
   });
 });

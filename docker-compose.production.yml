@@ -6,6 +6,7 @@
 # archive website). The standalone base file carries none of these; this
 # overlay restores them for the Topomare production deployment.
 x-topomare-integration-environment: &topomare-integration-environment
+  BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-}
   PIWIGO_WABP_NETWORK: ${PIWIGO_WABP_NETWORK:-}
   PIWIGO_WABP_CONFIG_DIR: ${PIWIGO_WABP_CONFIG_DIR:-}
   PIWIGO_WABP_CONFIG_GID: ${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}
