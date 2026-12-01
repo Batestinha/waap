@@ -9,6 +9,7 @@ import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { hasConfigPath, mergeConfigPaths, mergeTranslatedTextField, valueAtConfigPath } from '../../app/pluginConfigAutosave';
 import { queueControlMutation } from '../../api/controlMutations';
 import { OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
+import { showBuilderPanel } from './builderPanels';
 import type { OperatorControlBuilderSaveOptions } from '../../builders/operatorControlBuilderRegistry';
 import { SchemaForm } from '../../components/SchemaForm';
 import { ConfiguredTextContext, configuredTextFields, textAt, type TextDraft } from '../../components/ConfiguredTextContext';
@@ -195,13 +196,9 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
               onMessage={(type, content) => void message[type](content)} />
           </div>];
         }
-        // A config-path builder edits the whole config once, so its repeats are dropped. A declared panel (it has its own
-        // endpoints, e.g. every generic.console-view.v1 panel) is a distinct view: keep each one (onboarding 0.6.6, 12-01).
-        const builder = control.descriptor.ui.builderId;
-        const builderKey = builder && control.descriptor.ui.widget === 'builder' && control.descriptor.ui.builderEndpoints ? `${builder}#${control.descriptor.id}` : builder;
-        const showBuilder = !builderKey || !seenBuilders.has(builderKey);
+        // Declared panels stay distinct and cover their builder's config-path repeats (showBuilderPanel).
+        const showBuilder = showBuilderPanel(seenBuilders, control.descriptor);
         if (!showBuilder && control.descriptor.ui.widget === 'builder') return [];
-        if (builderKey) seenBuilders.add(builderKey);
         return [renderControl(control, showBuilder)];
       })}
       <ConfiguredTextSlot sectionId={section.id} />
