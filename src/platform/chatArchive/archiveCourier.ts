@@ -3,8 +3,7 @@ import type { PrivateManagedTargetResolver } from '../../adminBot/router/private
 import type { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import type { PluginExternalActionRegistry } from '../pluginRuntime/runtime/pluginExternalActionRegistry';
 
-const courierId = 'official.send-group-history';
-const manualSend = courierId + '.manualSend';
+import { historyCourierId } from '../pluginRuntime/hostContracts';
 
 export function archiveCourier(input: {
   memberSubscriptions?: import('../pluginRuntime/runtime/memberSubscriptions').MemberSubscriptions;
@@ -20,9 +19,12 @@ export function archiveCourier(input: {
   webChats: ArchiveOptions['webChats'];
   webLink: ArchiveOptions['webLink'];
 }): ArchiveOptions {
-  const supportsPreferences = () => input.actions.handles(manualSend) && input.plugins.listManifests().some(manifest =>
-    manifest.pluginId === courierId && Object.hasOwn(manifest.configSchema.safeParse({}).data ?? {}, 'automaticHistory'));
+  // Neutral host: the courier is whichever plugin declares the history-courier contract (hostContracts.ts).
+  const courier = () => historyCourierId(input.plugins.listManifests()) ?? '';
+  const supportsPreferences = () => { const courierId = courier(); const manualSend = courierId + '.manualSend'; return Boolean(courierId) && input.actions.handles(manualSend) && input.plugins.listManifests().some(manifest =>
+    manifest.pluginId === courierId && Object.hasOwn(manifest.configSchema.safeParse({}).data ?? {}, 'automaticHistory')); };
   const access = async (operation: 'get' | 'send', identityId: string, scopeId?: string) => {
+    const courierId = courier();
     const declared = input.plugins.listManifests().find(manifest => manifest.pluginId === courierId)
       ?.operationPermissions?.find(row => row.id === courierId + '.' + operation);
     if (!scopeId || !declared) return operation === 'get' || await input.isBotAdmin(identityId);
@@ -33,6 +35,7 @@ export function archiveCourier(input: {
   };
   const memberScopes: ArchiveOptions['memberScopes'] = async (identityId, groupWid) => {
     if (!supportsPreferences()) return [];
+    const courierId = courier();
     const targets = await input.targets.list({ actorIdentityId: identityId, pluginId: courierId, collapseCommunities: true,
       enabledFor: (id, scope) => input.plugins.isEnabled(id, scope),
       available: async target => (await input.plugins.resolveConfig(courierId, target.scopeId)).config.enabled === true });

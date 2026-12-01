@@ -9,8 +9,15 @@ export const HOST_CONTRACTS = {
   /** Owns workspace registration (scope policies, connector installation). */
   workspaceRegistration: 'host.workspace-registration.v1',
   /** Decides archive-website access per scope and feature (service method `resolve`). */
-  chatArchiveAccess: 'host.chat-archive.access.v1'
+  chatArchiveAccess: 'host.chat-archive.access.v1',
+  /** Delivers archived group history to members (manual send, member preferences, automatic history). */
+  historyCourier: 'host.history-courier.v1'
 } as const;
+
+/** The history courier's plugin id (legacy fallback: the official one). */
+export function historyCourierId(manifests: readonly HostContractManifest[]): string | undefined {
+  return hostContractProvider(manifests, HOST_CONTRACTS.historyCourier, [{ pluginId: 'official.send-group-history' }])?.pluginId;
+}
 
 export interface HostContractManifest {
   pluginId: string;

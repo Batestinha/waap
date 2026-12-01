@@ -81,7 +81,7 @@ import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivate
 import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
 import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
 import { archiveView } from '../../platform/chatArchive/chatArchiveLineage';
-import { HOST_CONTRACTS, hostContractProvider } from '../../platform/pluginRuntime/hostContracts';
+import { HOST_CONTRACTS, historyCourierId, hostContractProvider } from '../../platform/pluginRuntime/hostContracts';
 import { ScopeTransferNotices } from '../../platform/governance/scopes/scopeTransferNotices';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import { archivedPrivateContactLookup, createRedisPrivateMessageSafetyStore, markPrivateMessageNewcomer, markPrivateMessageRequester } from '../../platform/transport/privateMessageSafety';
@@ -641,7 +641,7 @@ async function main(): Promise<void> {
     authorizeArrivalArchive: authorizeArrivalArchive({ plugins: pluginManager,
       covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),
       identityId: async wid => (await identityAddresses.resolveStableIdentity(wid)).identityId,
-      memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
+      memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(historyCourierId(loadedPlugins.map((plugin) => plugin.manifest)) ?? '', id)),
       canRead: canReadArchive, planner: deliveryPlanner(() => pluginEventDispatcher) }),
     transport,
     queue,
@@ -3310,7 +3310,7 @@ async function main(): Promise<void> {
   registerSubscriptions(router, memberSubscriptions, input => helpNavigationPrompt.start(input));
   registerChatArchiveCommands(router, {
     options: archiveCourier({ memberSubscriptions, targets: privateManagedTargetResolver, plugins: pluginManager, actions: pluginExternalActionRegistry,
-      memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
+      memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(historyCourierId(loadedPlugins.map((plugin) => plugin.manifest)) ?? '', id)),
       isBotAdmin: identityId => identityAccess.hasPlaneForIdentity({ identityId, plane: 'bot_admin' }),
       explainAccess: input => pluginPolicy.explainIdentity(input),
       webChats: async (id, choices) => {

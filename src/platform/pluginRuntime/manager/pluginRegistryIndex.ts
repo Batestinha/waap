@@ -1,4 +1,5 @@
 import { workspaceCapabilitySchema } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
+import { PLUGIN_HOST_CONTRACT_PATTERN } from '../manifest';
 import { memberSubscriptionSchema, validateMemberSubscriptions } from '../../../../packages/plugin-sdk/src/member-subscriptions';
 import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperations } from '../../../../packages/plugin-sdk/src/console-operations';
 import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
@@ -65,6 +66,9 @@ export const registryPluginVersionSchema = z.object({
   workspaceCapabilities: z.array(workspaceCapabilitySchema).optional(),
   memberSubscriptions: z.array(memberSubscriptionSchema).optional(),
   services: z.array(pluginServiceDeclarationSchema).default([]),
+  // Core API 0.3.47: host contracts the plugin fulfils (neutral host; see hostContracts.ts).
+  hostContracts: z.array(z.object({ contract: z.string().regex(PLUGIN_HOST_CONTRACT_PATTERN), serviceId: z.string().optional(),
+    priority: z.number().int().min(-100).max(100).optional() })).default([]),
   workflowActions: z.array(workflowActionDeclarationSchema).optional(),
   dependencies: z.array(pluginDependencySchema).optional(),
   integrations: z.array(pluginIntegrationSchema).optional(),

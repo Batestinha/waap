@@ -1,4 +1,5 @@
 import { createFreshScopeMembershipReader } from '../governance/authz/freshScopeMembership';
+import { historyCourierId } from '../pluginRuntime/hostContracts';
 import { knownGroupSettingsStore } from '../pluginRuntime/runtime/groupSettingsInEffect';
 import { archiveView } from '../chatArchive/chatArchiveLineage';
 import { AccessRestrictionService, pluginAccessRestrictionsReader } from '../governance/access/accessRestrictionService';
@@ -369,7 +370,7 @@ async function main(): Promise<void> {
       authorizeArrivalArchive: authorizeArrivalArchive({ plugins: pluginManager,
         covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),
         identityId: async wid => (await identityAddresses.resolveStableIdentity(wid)).identityId,
-        memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled('official.send-group-history', id)),
+        memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(historyCourierId(pluginRuntime.plugins.map((plugin) => plugin.manifest)) ?? '', id)),
         canRead: async (wid, chatId) => chatArchiveAccess.canReadChat(wid, chatId, await runtimeConfig.chatArchivePolicy(config)),
         planner: deliveryPlanner(() => deliveryEvents) }),
       transport,
