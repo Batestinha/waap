@@ -4,7 +4,7 @@ import { createChatArchiveGroupUrlResolver } from '../src/platform/chatArchive/c
 function harness(chat: { id: string; groupId: string | null } | null = { id: 'archive-chat', groupId: 'group' }, scope: { id: string } | null = { id: 'workspace' }) {
   const db = { waChat: { findFirst: vi.fn(async () => chat) }, scope: { findMany: vi.fn(async () => scope ? [scope] : []) } };
   const resolve = createChatArchiveGroupUrlResolver({ db: db as never,
-    runtimeBindingId: 'runtime', whatsAppAccountId: 'account', publicUrl: 'https://archive.example.test', allowedScopeIds: ['workspace'] });
+    runtimeBindingId: 'runtime', whatsAppAccountId: 'account', publicUrl: 'https://archive.example.test', allowedScopeIds: ['workspace'], scopePluginId: () => 'official.chat-archive' });
   return { db, resolve };
 }
 

@@ -73,7 +73,8 @@ export class ChatArchiveWebService {
     db: PrismaClient;
     archive: WebArchiveReader & { forReadBindings?(runtimeBindingIds: readonly string[]): WebArchiveReader };
     exporter: Pick<ChatArchiveExportService, 'exportAuthorizedMessages'>;
-    scopePluginId?: string;
+    /** The plugin that owns archive scopes (from the declared chat-archive-access host contract); '' = none. */
+    scopePluginId: string;
     externalAccess?: (scopeId: string) => Promise<boolean>;
     whatsAppAccountId: string; runtimeBindingId: string; issuer: string; allowedScopeIds: readonly string[];
     now?: (() => Date) | undefined;
@@ -315,7 +316,7 @@ export class ChatArchiveWebService {
       if (visible.length) {
         scopes = [...scopes, ...await this.options.db.scope.findMany({ where: { id: { in: visible },
           whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
-          pluginInstances: { some: { pluginId: this.options.scopePluginId ?? 'official.chat-archive', enabled: true } } },
+          pluginInstances: { some: { pluginId: this.options.scopePluginId, enabled: true } } },
         select: { id: true, name: true } })].sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
       }
     }
@@ -341,7 +342,7 @@ export class ChatArchiveWebService {
     const identityIds = [...new Set(links.map(link => link.identityId))];
     const scopes = await this.options.db.scope.findMany({ where: {
       id: { in: authorization ? this.allowedScopeIds.filter(id => authorization.scopeIds.includes(id)) : this.allowedScopeIds }, whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
-      pluginInstances: { some: { pluginId: this.options.scopePluginId ?? 'official.chat-archive', enabled: true } },
+      pluginInstances: { some: { pluginId: this.options.scopePluginId, enabled: true } },
       groups: {
         some: {
           group: {
