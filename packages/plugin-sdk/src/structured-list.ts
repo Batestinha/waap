@@ -23,7 +23,7 @@ export interface StructuredField {
   options?: StructuredOption[] | undefined;
   /** select/multiselect: options from a list of the same item, e.g. { list: 'questions', value: 'key', label: 'prompt' }. */
   optionsFrom?: { list: string; value: string; label?: string | undefined } | undefined;
-  /** Shown (and kept in the draft) only while another path of the same item holds one of these values. */
+  /** Shown only while another path of the same item holds one of these values; a hidden field's value is left out when saving. */
   visibleWhen?: { path: string; values: StructuredValue[] } | undefined;
   /** Editable only on items not yet saved (stable ids). With `rename`, a saved value changes through that endpoint. */
   fixedOnceSaved?: boolean | undefined;
@@ -185,6 +185,33 @@ export function structuredSet<T extends Record<string, unknown>>(target: T, dotP
     ? structuredSet(current && typeof current === 'object' && !Array.isArray(current) ? current as Record<string, unknown> : {}, rest.join('.'), next)
     : next;
   return { ...target, [head!]: child };
+}
+
+/** Returns a copy of `target` without `dotPath` (parents kept). */
+export function structuredDelete<T extends Record<string, unknown>>(target: T, dotPath: string): T {
+  const [head, ...rest] = dotPath.split('.');
+  if (!Object.hasOwn(target, head!)) return target;
+  if (!rest.length) { const { [head!]: _removed, ...kept } = target; return kept as T; }
+  const child = target[head!];
+  return child && typeof child === 'object' && !Array.isArray(child)
+    ? { ...target, [head!]: structuredDelete(child as Record<string, unknown>, rest.join('.')) } : target;
+}
+
+/** The item as saved: values of fields hidden by visibleWhen are left out (the plugin's schema defaults apply), nested lists too. */
+export function structuredPrune(item: Record<string, unknown>, fields: readonly StructuredField[]): Record<string, unknown> {
+  let next = item;
+  for (const field of fields) {
+    if (field.visibleWhen) {
+      const current = structuredGet(next, field.visibleWhen.path);
+      if (!field.visibleWhen.values.some((value) => value === current || String(value) === String(current ?? ''))) { next = structuredDelete(next, field.path); continue; }
+    }
+    if (field.kind === 'list' && field.item) {
+      const rows = structuredGet(next, field.path);
+      if (Array.isArray(rows)) next = structuredSet(next, field.path, rows.map((row) => row && typeof row === 'object' && !Array.isArray(row)
+        ? structuredPrune(row as Record<string, unknown>, field.item!.fields) : row));
+    }
+  }
+  return next;
 }
 
 /** "events.create.{permissionSuffix}" with the item's values; undefined when a reference is empty. */

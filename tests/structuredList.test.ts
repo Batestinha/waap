@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseStructuredListLayout, structuredGet, structuredSet, structuredTemplate } from '../packages/plugin-sdk/src/structured-list';
+import { parseStructuredListLayout, structuredGet, structuredPrune, structuredSet, structuredTemplate } from '../packages/plugin-sdk/src/structured-list';
 
 const layout = {
   kind: 'structured-list.v1',
@@ -50,5 +50,13 @@ describe('structured-list.v1 layouts (Core API 0.3.52)', () => {
     expect(structuredSet({}, 'a.b.c', true)).toEqual({ a: { b: { c: true } } });
     expect(structuredTemplate('events.create.{permissionSuffix}', item)).toBe('events.create.climbing');
     expect(structuredTemplate('events.create.{permissionSuffix}', { permissionSuffix: ' ' })).toBeUndefined();
+  });
+
+  it('leaves out the values of hidden fields when saving, in nested lists too', () => {
+    const parsed = parseStructuredListLayout(layout, ['layout', 'capabilities', 'renameQuestion', 'calendarPanel']);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const fields = parsed.layout.sections.flatMap((section) => section.fields);
+    const item = { id: 'climb', questions: [{ key: 'a', type: 'text', choices: [{ id: 'x', label: 'X' }] }, { key: 'b', type: 'choice', choices: [{ id: 'y', label: 'Y' }] }] };
+    expect(structuredPrune(item, fields)).toEqual({ id: 'climb', questions: [{ key: 'a', type: 'text' }, { key: 'b', type: 'choice', choices: [{ id: 'y', label: 'Y' }] }] });
   });
 });

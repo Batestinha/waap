@@ -3,6 +3,7 @@ import { Alert, App, Button, Card, Empty, Input, InputNumber, Popconfirm, Select
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import {
   parseStructuredListLayout,
+  structuredPrune,
   structuredGet,
   structuredSet,
   structuredTemplate,
@@ -91,7 +92,9 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const dirty = JSON.stringify(draft) !== JSON.stringify(source);
   const item = draft[selected];
   const itemId = item ? String(structuredGet(item, props.layout.item.idPath) ?? '') : '';
-  const save = async (next = draft): Promise<boolean> => {
+  const allFields = props.layout.sections.flatMap((section) => section.fields);
+  const save = async (edited = draft): Promise<boolean> => {
+    const next = edited.map((row) => structuredPrune(row, allFields));
     setSaving(true);
     try {
       await props.onConfigSaved(asRecord(preserveLocalizedTextTree({ ...props.config, [configPath]: next }, props.config)), `${props.layout.item.noun} saved.`,
