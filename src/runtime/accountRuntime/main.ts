@@ -1079,6 +1079,7 @@ async function main(): Promise<void> {
         audit: new PrismaAuditLogger(prisma),
         releaseBinding: topomareMfaReleaseBinding!,
         websiteAccountAccess: async () => (await registrationScopes()).length > 0,
+        explanationNamespace: () => connectionOwnerId,
         resolveMessageSettings: async () => {
           const pluginId = connectionOwnerId;
           if (!loadedPluginIds.has(pluginId)) return {};
@@ -1133,7 +1134,7 @@ async function main(): Promise<void> {
         eligibleScopes: async identityId => {
           const eligible = [];
           for (const scope of await registrationScopes()) {
-            const members = await storedRegistrationIdentityIds(prisma, scope.scopeId);
+            const members = await storedRegistrationIdentityIds(prisma, scope.scopeId, connectionOwnerId);
             if (members?.includes(identityId)) eligible.push(scope);
           }
           return eligible;

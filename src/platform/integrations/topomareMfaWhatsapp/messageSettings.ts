@@ -13,10 +13,11 @@ export const workspaceOtpMessageSettingsSchema = z.object({
 export async function resolveWorkspaceOtpMessageSettings(input: {
   db: Pick<PrismaClient, 'scope'>;
   whatsAppAccountId: string;
-  pluginId?: string;
+  /** The workspace-registration owner (host.workspace-registration.v1), whose settings hold the OTP texts. */
+  pluginId: string;
   resolveConfig(pluginId: string, scopeId: string): Promise<{ config: Record<string, unknown> }>;
 }): Promise<z.infer<typeof workspaceOtpMessageSettingsSchema>> {
-  const pluginId = input.pluginId ?? 'official.integration-manager';
+  const pluginId = input.pluginId;
   const scopes = await input.db.scope.findMany({
     where: { whatsAppAccountId: input.whatsAppAccountId, OR: [
       { kind: 'GLOBAL' },

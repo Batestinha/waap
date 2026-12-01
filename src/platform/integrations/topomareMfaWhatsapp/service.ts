@@ -28,6 +28,9 @@ import {
 } from './receiptStore';
 import { mfaSendFailureDisposition, sealMfaTransport } from './sendPath';
 
+
+/** Until the registration owner is passed in, its explanation texts live under the manager's catalog. */
+const REGISTRATION_OWNER_FALLBACK = 'official.integration-manager';
 export const TOPOMARE_MFA_WHATSAPP_PATH = '/v1/whatsapp/topomare-login-otp';
 export const TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PATH =
   '/v1/whatsapp/topomare-password-recovery-otp';
@@ -98,6 +101,8 @@ export interface TopomareMfaWhatsappServiceOptions {
   sensitiveMessages?: { register(input: { chatId: string; idempotencyKey: string; purpose: string }): Promise<void> } | undefined;
   websiteAccountAccess?: (() => Promise<boolean>) | undefined;
   resolveMessageSettings?: (() => Promise<unknown>) | undefined;
+  /** Catalog namespace of the OTP explanation texts: the registration owner's plugin id (host contract). */
+  explanationNamespace?: (() => string) | undefined;
   now?: (() => Date) | undefined;
   monotonicNow?: (() => number) | undefined;
 }
@@ -419,7 +424,7 @@ export class TopomareMfaWhatsappService {
       if (settings.otpCodeSeparate) {
         const purpose = request.purpose === TOPOMARE_MFA_WHATSAPP_PURPOSE ? 'login'
           : request.purpose === TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE ? 'registration' : 'recovery';
-        const key = `official.integration-manager.otp.${purpose}Explanation`;
+        const key = `${this.options.explanationNamespace?.() ?? REGISTRATION_OWNER_FALLBACK}.otp.${purpose}Explanation`;
         const configured = purpose === 'login' ? settings.otpLoginExplanation
           : purpose === 'registration' ? settings.otpRegistrationExplanation : settings.otpRecoveryExplanation;
         explanation = configured || translate(key);

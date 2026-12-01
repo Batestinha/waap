@@ -1,15 +1,16 @@
 import type { PrismaClient } from '@prisma/client';
 
-const INTEGRATION_MANAGER_PLUGIN_ID = 'official.integration-manager';
 const SCOPE_MEMBERSHIP_STATE_KEY = 'scope-memberships:v1';
 
 /** Identities eligible for registration. A pending return alone cannot start enrollment. */
 export async function storedRegistrationIdentityIds(
   db: PrismaClient,
-  scopeId: string
+  scopeId: string,
+  /** The workspace-registration owner (host.workspace-registration.v1), whose record holds the memberships. */
+  ownerPluginId: string
 ): Promise<string[] | undefined> {
   const row = await db.pluginDataRecord.findFirst({
-    where: { pluginId: INTEGRATION_MANAGER_PLUGIN_ID, scopeId: null, key: SCOPE_MEMBERSHIP_STATE_KEY },
+    where: { pluginId: ownerPluginId, scopeId: null, key: SCOPE_MEMBERSHIP_STATE_KEY },
     select: { valueJson: true }
   });
   if (!row || !row.valueJson || typeof row.valueJson !== 'object' || Array.isArray(row.valueJson)) return undefined;
