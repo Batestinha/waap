@@ -40,15 +40,12 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
     for (const [key,value] of Object.entries(values)) value === null ? next.delete(key) : next.set(key,value);
     setSearch(next);
   };
-  const [dismissed, setDismissed] = useState<string[]>([]);
   return <AsyncBoundary state={store}>{data => {
     const plugins = asArray(data.plugins).map(asRecord).sort((left, right) => {
       const byName = PLUGIN_NAME_ORDER.compare(pluginTitle(left), pluginTitle(right));
       return (sortDescending ? -byName : byName) || stringValue(left.pluginId).localeCompare(stringValue(right.pluginId));
     });
     const pluginNames = new Map(plugins.map(plugin => [stringValue(plugin.pluginId), pluginTitle(plugin)]));
-    const notice = asArray(data.administrationMigrations).map(asRecord).find(row => row.scopeId === search.get('scopeId') &&
-      !dismissed.includes(String(row.id)) && !localStorage.getItem('wabp.community-admin.notice.' + row.id));
     const filtered = plugins.filter(plugin => (view !== 'installed' || plugin.installed === true)
       && (view !== 'updates' || plugin.updateAvailable === true)
       && (!category || plugin.category === category)
@@ -59,10 +56,6 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       <PluginDetailPage pluginId={selectedPluginId} pluginNames={pluginNames} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={store.reload} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
     </Space>;
     return <Space direction="vertical" size="large" className="full-width">
-      {notice && !machineRead ? <Alert showIcon type="success" closable
-        message="Community administration was migrated in this scope"
-        description="Group Administration Assistant now handles moderation, delegated admin actions and subgroup creation. The three former instances have been retired."
-        onClose={() => { const id = String(notice.id); localStorage.setItem('wabp.community-admin.notice.' + id, '1'); setDismissed(previous => [...previous, id]); }} /> : null}
       {machineRead ? null : <Tabs activeKey={view} onChange={key => updateQuery({ view:key })} items={[
         { key:'installed', label:`Installed (${plugins.filter(plugin => plugin.installed).length})` },
         { key:'store', label:'WABS · Plugin store' },
@@ -98,8 +91,8 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
             <PluginRelationshipSummary dependencies={plugin.dependencies} integrations={plugin.integrations} names={pluginNames} />
             {plugin.supersededBy ? <Typography.Paragraph>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</Typography.Paragraph> : null}
             <Space wrap>{plugin.installed ? <Tag color="green">Installed · {stringValue(plugin.installedVersion)}</Tag> : <Tag>{stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}</Tag>}{plugin.updateAvailable ? <Tag color="gold">Update available</Tag> : null}{plugin.compatible === false ? <Tag color="red">Incompatible</Tag> : null}</Space>
-            {machineRead && pluginId === 'official.community-admin' && settingsPage && search.get('scopeId') ?
-              <Link to={`${settingsPage.path}?${new URLSearchParams({ scopeId: search.get('scopeId')! })}`}>View administration settings</Link> : null}
+            {machineRead && settingsPage && search.get('scopeId') ?
+              <Link to={`${settingsPage.path}?${new URLSearchParams({ scopeId: search.get('scopeId')! })}`}>View settings</Link> : null}
             {!machineRead ? <Space wrap><Button onClick={() => updateQuery({plugin:pluginId})}>View plugin</Button>{plugin.installed && target ? <Link to={`${target.path}?${new URLSearchParams({ ...(props.runtimeContext.selectedRuntimeBindingId ? {runtimeBindingId:props.runtimeContext.selectedRuntimeBindingId} : {}), ...(search.get('scopeId') ? {scopeId:search.get('scopeId')!} : {}) })}`}><Button type="primary">Open</Button></Link> : null}</Space> : null}
           </Card>;
         })}</div> : <Empty description="No plugins match this view" />}

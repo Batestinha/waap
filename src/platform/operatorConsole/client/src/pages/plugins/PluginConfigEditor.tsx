@@ -182,7 +182,7 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
     const statusLabel = { missing: 'Peer unavailable', incompatible: 'Peer version is incompatible',
       disabled: 'Peer disabled in this setting', compatible: 'Peer available' };
     return { key: section.id, label: integration ? section.title : sentenceCase(section.title), children: <Space direction="vertical" className="full-width" size="large">
-      {props.pluginId === 'official.community-admin' && section.title.toLowerCase() === 'people and roles' ?
+      {section.title.toLowerCase() === 'people and roles' ?
         <Link to={`/bot/access?${new URLSearchParams({ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId })}`}>Manage people and roles in Access</Link> : null}
       {integration?.features.map(feature => <Typography.Text key={feature.id} type="secondary">
         {feature.required ? 'Required dependency' : 'Optional feature'} · {statusLabel[feature.status]}
