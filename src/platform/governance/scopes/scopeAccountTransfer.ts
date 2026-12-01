@@ -73,6 +73,8 @@ export interface ScopeTransferReceipt {
   scopeGroupMoves: Array<{ id: string; groupId: string; inheritedFromCommunityGroupId: string | null }>;
   createdGrantIds: string[];
   disabledSourceGrantIds: string[];
+  /** Target grants that already existed and took the source grant's state (previous value kept for rollback; 12-01). */
+  updatedTargetGrants?: Array<{ id: string; enabled: boolean }> | undefined;
   rekeyedIds: Record<string, string[]>;
   remappedGroupIdFields: Array<{ table: 'AccessRestriction'; id: string; previous: unknown }>;
   personality?: { id: string; botIdentityId: string } | undefined;
@@ -196,14 +198,17 @@ export async function planScopeAccountTransfer(db: Db, input: {
   });
   const targetGrants = await db.topologyCoverageGrant.findMany({
     where: { runtimeBindingId: to.bindingId, rootGroup: { chatId: { in: grants.map((grant) => grant.rootGroup.chatId) } } },
-    select: { pluginId: true, rootGroup: { select: { chatId: true } } }
+    select: { pluginId: true, enabled: true, rootGroup: { select: { chatId: true } } }
   });
   const coverageGrants = grants.map((grant) => ({
     rootChatId: grant.rootGroup.chatId, pluginId: grant.pluginId, enabled: grant.enabled,
     targetExists: targetGrants.some((row) => row.pluginId === grant.pluginId && row.rootGroup.chatId === grant.rootGroup.chatId)
   }));
   for (const grant of coverageGrants.filter((row) => row.targetExists)) {
-    notes.push(`The target already has a ${grant.pluginId} coverage grant for ${grant.rootChatId}; it is kept as it is.`);
+    const target = targetGrants.find((row) => row.pluginId === grant.pluginId && row.rootGroup.chatId === grant.rootChatId);
+    notes.push(target && target.enabled !== grant.enabled
+      ? `The target's ${grant.pluginId} coverage grant for ${grant.rootChatId} is ${target.enabled ? 'enabled' : 'disabled'}; it takes the source's state (${grant.enabled ? 'enabled' : 'disabled'}).`
+      : `The target already has a ${grant.pluginId} coverage grant for ${grant.rootChatId}; it is kept as it is.`);
   }
 
   // Coverage must be plugin-owned: a link derived without a deciding plugin cannot be re-created on
@@ -345,6 +350,11 @@ export async function applyScopeAccountTransfer(db: Db, input: {
         const created = await tx.topologyCoverageGrant.create({ data: { runtimeBindingId: plan.to.bindingId, rootGroupId: targetRoot,
           pluginId: grant.pluginId, enabled: grant.enabled, source: 'scope-transfer' } });
         receipt.createdGrantIds.push(created.id);
+      } else if (existing.enabled !== grant.enabled) {
+        // 12-01: MAG's grant had been disabled by the 11-30 move away; keeping it disabled left no enabled grant
+        // anywhere, so the first coverage pass withdrew derived links and plugins lost the community root.
+        (receipt.updatedTargetGrants ??= []).push({ id: existing.id, enabled: existing.enabled });
+        await tx.topologyCoverageGrant.update({ where: { id: existing.id }, data: { enabled: grant.enabled } });
       }
       if (grant.enabled) {
         await tx.topologyCoverageGrant.update({ where: { id: grant.id }, data: { enabled: false } });
@@ -421,6 +431,9 @@ export async function rollbackScopeAccountTransfer(db: Db, input: { transferId: 
     }
     if (receipt.createdGrantIds.length) await tx.topologyCoverageGrant.deleteMany({ where: { id: { in: receipt.createdGrantIds } } });
     if (receipt.disabledSourceGrantIds.length) await tx.topologyCoverageGrant.updateMany({ where: { id: { in: receipt.disabledSourceGrantIds } }, data: { enabled: true } });
+    for (const grant of receipt.updatedTargetGrants ?? []) {
+      await tx.topologyCoverageGrant.update({ where: { id: grant.id }, data: { enabled: grant.enabled } });
+    }
     const back = { whatsAppAccountId: record.fromAccountId };
     const rebound = { runtimeBindingId: record.fromBindingId };
     const rekeyed = receipt.rekeyedIds;
