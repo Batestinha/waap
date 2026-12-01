@@ -188,8 +188,9 @@ const optionalBooleanQueryParam = z.preprocess(booleanQueryValue, z.boolean().op
  * The history fetch from a console-view form (Core API 0.3.50): a plain date for `since` is that day's start and for
  * `until` the next day's start (the chosen day included), in UTC; empty fields are left out. Datetimes pass unchanged.
  */
-export function replayDateBody(body: Record<string, unknown>): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...body };
+export function replayDateBody(body: unknown): unknown {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
+  const next: Record<string, unknown> = { ...(body as Record<string, unknown>) };
   for (const key of ['since', 'until'] as const) {
     const value = next[key];
     if (value === '' || value === null) delete next[key];
