@@ -1740,10 +1740,6 @@ select {
   padding: 12px;
 }
 
-.poll-preset-group-heading.ant-typography {
-  margin: 14px 0 0;
-}
-
 @media (max-width: 700px) {
   .builder-grid-two {
     grid-template-columns: minmax(0, 1fr);
