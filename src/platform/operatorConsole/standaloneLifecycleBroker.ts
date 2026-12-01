@@ -126,7 +126,14 @@ export class StandaloneLifecycleBroker {
     }
     const project = composeProjectName(envFileProjectKey(target.envFile));
     const env = this.composeEnv(target.envMap);
-    const base = ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml', '-p', project, '--profile', 'account-runtime'];
+    let overlay: string | null;
+    try {
+      overlay = botComposeOverlay(this.options.env);
+    } catch (error) {
+      return result('failed', 1, error instanceof Error ? error.message : String(error));
+    }
+    const base = ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.external-infra.yml',
+      ...(overlay ? ['-f', overlay] : []), '-p', project, '--profile', 'account-runtime'];
     const args = request.action === 'stop'
       ? [...base, 'stop', 'bot']
       : [...base, 'up', '-d', '--no-build', '--force-recreate', 'bot'];
@@ -169,6 +176,19 @@ export class StandaloneLifecycleBroker {
     env.HOME = '/tmp';
     return env;
   }
+}
+
+/**
+ * Optional installation-wide Compose file applied to every bot (resource limits, cgroup placement...).
+ * It comes from the broker's own environment, never from a request or an account env file.
+ */
+export function botComposeOverlay(env: NodeJS.ProcessEnv): string | null {
+  const file = env.WABP_BOT_COMPOSE_OVERLAY?.trim();
+  if (!file) return null;
+  if (!path.isAbsolute(file) || !existsSync(file) || !statSync(file).isFile()) {
+    throw new Error('WABP_BOT_COMPOSE_OVERLAY must name an existing file by absolute path.');
+  }
+  return file;
 }
 
 function envFileProjectKey(envFile: string): string {
@@ -223,6 +243,7 @@ export function startStandaloneLifecycleBroker(options: StandaloneBrokerOptions)
 }
 
 if (require.main === module) {
+  botComposeOverlay(process.env);
   const server = startStandaloneLifecycleBroker({
     socketPath: process.env.WABP_LIFECYCLE_BROKER_SOCKET?.trim() || STANDALONE_LIFECYCLE_SOCKET,
     runtimeRoot: process.env.WABP_RUNTIME_CONFIG_ROOT?.trim() || '/runtime-bindings',

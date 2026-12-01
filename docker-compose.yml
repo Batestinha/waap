@@ -326,6 +326,9 @@ services:
       WABP_SHARED_VOLUME_PREFIX: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}
       WABP_LIFECYCLE_BROKER_SOCKET: /run/wabp-lifecycle/lifecycle.sock
       WABP_RUNTIME_CONFIG_ROOT: /runtime-bindings
+      # Optional extra Compose file for every bot (absolute path inside this
+      # container, e.g. a bind-mounted ./bot-overlay.yml with resource limits).
+      WABP_BOT_COMPOSE_OVERLAY: ${WABP_BOT_COMPOSE_OVERLAY:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - runtime-config:/runtime-bindings:ro

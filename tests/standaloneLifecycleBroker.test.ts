@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { StandaloneLifecycleBroker } from '../src/platform/operatorConsole/standaloneLifecycleBroker';
+import { StandaloneLifecycleBroker, botComposeOverlay } from '../src/platform/operatorConsole/standaloneLifecycleBroker';
 import { UnixLifecycleBrokerClient, STANDALONE_LIFECYCLE_SOCKET } from '../src/platform/operatorConsole/lifecycleBrokerClient';
 
 const dirs: string[] = [];
@@ -74,6 +74,20 @@ describe('standalone lifecycle broker', () => {
     run.mockResolvedValueOnce({ exitCode: 17, output: 'image not found' });
     await broker.handle(request('start'));
     expect(await broker.handle(request('restart'))).toMatchObject({ status: 'failed', exitCode: 17, output: 'image not found' });
+  });
+
+  it('adds only an installation-configured bot overlay that exists', async () => {
+    const { broker, run } = setup({ '.env.bot-a': 'RUNTIME_BINDING_ID=bot-a\nWABP_BOT_COMPOSE_OVERLAY=/etc/evil.yml\n' });
+    await broker.handle(request('start'));
+    expect(run.mock.calls[0]![0]).not.toContain('/etc/evil.yml');
+    const dir = mkdtempSync(path.join(tmpdir(), 'wabp-overlay-'));
+    dirs.push(dir);
+    const overlay = path.join(dir, 'bot-overlay.yml');
+    writeFileSync(overlay, 'services: {}\n');
+    expect(botComposeOverlay({ WABP_BOT_COMPOSE_OVERLAY: overlay })).toBe(overlay);
+    expect(botComposeOverlay({})).toBeNull();
+    expect(() => botComposeOverlay({ WABP_BOT_COMPOSE_OVERLAY: 'relative.yml' })).toThrow();
+    expect(() => botComposeOverlay({ WABP_BOT_COMPOSE_OVERLAY: path.join(dir, 'missing.yml') })).toThrow();
   });
 
   it('lets the console client use the standalone socket without a release digest', () => {
