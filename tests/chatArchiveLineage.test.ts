@@ -108,3 +108,30 @@ describe('a crew shares one archive', () => {
     expect(where.OR).toContainEqual({ runtimeBindingId: { in: ['giz', 'mag', 'tb1'] }, NOT: { chatId: { endsWith: '@g.us' } } });
   });
 });
+
+describe('archive scope segments (a community moved away and back keeps its history)', () => {
+  it('reads the other bot\'s copy of the community\'s groups for the period it owned them', async () => {
+    const away = new Date('2026-11-30T15:26:47Z');
+    const back = new Date('2026-12-01T13:57:45Z');
+    const transfers = [
+      { scopeId: 'tm', fromBindingId: 'mag', toBindingId: 'giz', fromAccountId: 'acct-mag', appliedAt: away },
+      { scopeId: 'tm', fromBindingId: 'giz', toBindingId: 'mag', fromAccountId: 'acct-giz', appliedAt: back }
+    ];
+    const fake = {
+      scopeAccountTransfer: { findMany: vi.fn(async () => transfers) },
+      // GIZ keeps other communities, so it never succeeds as a whole bot.
+      scope: {
+        groupBy: vi.fn(async ({ where }: { where: { whatsAppAccountId: { in: string[] } } }) =>
+          where.whatsAppAccountId.in.map((account) => ({ whatsAppAccountId: account, _count: { _all: account === 'acct-giz' ? 4 : 1 } }))),
+        findMany: vi.fn(async () => [{ id: 'tm' }])
+      },
+      runtimeBinding: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => ({ whatsAppAccountId: 'acct-mag' })) },
+      scopeGroup: { findMany: vi.fn(async () => [{ group: { chatId: 'principal@g.us' } }, { group: { chatId: 'principal@g.us' } }, { group: { chatId: 'x@c.us' } }]) },
+      botSetting: { findUnique: vi.fn(async () => null) },
+      waChat: { findMany: vi.fn(async () => []) }
+    };
+    const view = await archiveView(fake as never, 'mag');
+    expect(view.segments).toEqual([{ runtimeBindingId: 'mag' }]);
+    expect(view.scopeSegments).toEqual([{ runtimeBindingId: 'giz', chatIds: ['principal@g.us'], from: away, until: back }]);
+  });
+});

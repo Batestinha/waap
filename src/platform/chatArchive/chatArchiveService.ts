@@ -2753,7 +2753,7 @@ export class ChatArchiveService {
   }
 
   private viewBindings(view: ArchiveView): string[] {
-    return [...new Set([...lineageBindings(view.segments), ...view.extraBindings])];
+    return [...new Set([...lineageBindings(view.segments), ...view.extraBindings, ...(view.scopeSegments ?? []).map((segment) => segment.runtimeBindingId)])];
   }
 
   /**
@@ -2766,7 +2766,11 @@ export class ChatArchiveService {
     const view = await this.lineage();
     const segments = view.segments;
     const only = segments[0];
-    if (segments.length === 1 && only && only.runtimeBindingId === this.runtimeBindingId && !only.from && !only.until && !view.extraBindings.length) {
+    const bySegment = view.scopeSegments ?? [];
+    const range = (from?: Date, until?: Date) => (from || until ? { timestamp: { ...(from ? { gte: from } : {}), ...(until ? { lt: until } : {}) } } : {});
+    // The community's own period on another bot comes from that bot; the segments' copies of it are left out then.
+    const otherOwnerPeriods = bySegment.map((segment) => ({ chatId: { in: segment.chatIds }, ...range(segment.from, segment.until) }));
+    if (segments.length === 1 && only && only.runtimeBindingId === this.runtimeBindingId && !only.from && !only.until && !view.extraBindings.length && !bySegment.length) {
       return { runtimeBindingId: this.runtimeBindingId };
     }
     return {
@@ -2781,8 +2785,10 @@ export class ChatArchiveService {
           chatId: { endsWith: '@g.us' },
           ...(segment.from || segment.until
             ? { timestamp: { ...(segment.from ? { gte: segment.from } : {}), ...(segment.until ? { lt: segment.until } : {}) } }
-            : {})
-        }))
+            : {}),
+          ...(otherOwnerPeriods.length ? { NOT: { OR: otherOwnerPeriods } } : {})
+        })),
+        ...bySegment.map((segment) => ({ runtimeBindingId: segment.runtimeBindingId, chatId: { in: segment.chatIds }, ...range(segment.from, segment.until) }))
       ]
     };
   }

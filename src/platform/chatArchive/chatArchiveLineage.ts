@@ -24,6 +24,18 @@ export interface ArchiveLineageSegment {
 
 type Db = Pick<PrismaClient, 'scopeAccountTransfer' | 'runtimeBinding' | 'scope'>;
 
+/**
+ * One community's group history while another bot owned it (12-01: T&M went MAG → GIZ → MAG; GIZ kept other
+ * communities, so it never "succeeded" as a whole bot, and MAG's view lost GIZ's T&M messages). Read from that
+ * bot's copy, for that community's group chats, in that window only.
+ */
+export interface ArchiveScopeSegment {
+  runtimeBindingId: string;
+  chatIds: string[];
+  from?: Date | undefined;
+  until?: Date | undefined;
+}
+
 const MAX_CHAIN = 10;
 
 export async function archiveLineage(db: Db, runtimeBindingId: string): Promise<ArchiveLineageSegment[]> {
@@ -86,9 +98,44 @@ export interface ArchiveView {
   extraBindings: string[];
   /** Group chats the segments' bots have; extra bindings' copies of these are left out. */
   primaryGroupChatIds: string[];
+  /** Periods when another bot owned one of the anchor's communities (absent before 12-01 data). */
+  scopeSegments?: ArchiveScopeSegment[] | undefined;
 }
 
-export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'waChat'>, runtimeBindingId: string): Promise<ArchiveView> {
+const covers = (segments: readonly ArchiveLineageSegment[], bindingId: string, from: Date | undefined, until: Date | undefined) =>
+  segments.some((segment) => segment.runtimeBindingId === bindingId &&
+    (!segment.from || (from && from >= segment.from)) && (!segment.until || (until && until <= segment.until)));
+
+/** Who owned each of the anchor's communities when, from the applied transfers; periods the lineage misses. */
+async function scopeSegments(db: Db & Pick<PrismaClient, 'scopeGroup'>, anchor: string, segments: readonly ArchiveLineageSegment[]): Promise<ArchiveScopeSegment[]> {
+  const binding = await db.runtimeBinding.findUnique({ where: { id: anchor }, select: { whatsAppAccountId: true } });
+  if (!binding) return [];
+  const scopes = await db.scope.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'GLOBAL' } }, select: { id: true } });
+  if (!scopes.length) return [];
+  const transfers = await db.scopeAccountTransfer.findMany({
+    where: { status: 'applied', appliedAt: { not: null }, scopeId: { in: scopes.map((scope) => scope.id) } },
+    select: { scopeId: true, fromBindingId: true, toBindingId: true, appliedAt: true }, orderBy: { appliedAt: 'asc' }
+  });
+  const result: ArchiveScopeSegment[] = [];
+  for (const scope of scopes) {
+    const moves = transfers.filter((transfer) => transfer.scopeId === scope.id);
+    if (!moves.length) continue;
+    const owners: Array<{ bindingId: string; from?: Date | undefined; until?: Date | undefined }> = [
+      { bindingId: moves[0]!.fromBindingId, until: moves[0]!.appliedAt as Date },
+      ...moves.map((move, index) => ({ bindingId: move.toBindingId, from: move.appliedAt as Date,
+        ...(moves[index + 1] ? { until: moves[index + 1]!.appliedAt as Date } : {}) }))
+    ];
+    const others = owners.filter((owner) => owner.bindingId !== anchor && !covers(segments, owner.bindingId, owner.from, owner.until));
+    if (!others.length) continue;
+    const links = await db.scopeGroup.findMany({ where: { scopeId: scope.id }, select: { group: { select: { chatId: true } } } });
+    const chatIds = [...new Set(links.map((link) => link.group.chatId).filter((chatId) => chatId.endsWith('@g.us')))];
+    if (!chatIds.length) continue;
+    for (const owner of others) result.push({ runtimeBindingId: owner.bindingId, chatIds, from: owner.from, until: owner.until });
+  }
+  return result;
+}
+
+export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'waChat' | 'scopeGroup'>, runtimeBindingId: string): Promise<ArchiveView> {
   const membership = crewRoleOf(await readCrews(db), runtimeBindingId);
   const anchor = membership ? membership.crew.employerBindingId : runtimeBindingId;
   const segments = await archiveLineage(db, anchor);
@@ -99,5 +146,7 @@ export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'wa
     ? [...new Set((await db.waChat.findMany({ where: { runtimeBindingId: { in: [...chain] }, chatId: { endsWith: '@g.us' } }, select: { chatId: true } }))
       .map((chat) => chat.chatId))]
     : [];
-  return { segments, extraBindings, primaryGroupChatIds };
+  // Extra periods only add history; a failure here must not take the whole archive view down.
+  const bySegment = await scopeSegments(db, anchor, segments).catch(() => [] as ArchiveScopeSegment[]);
+  return { segments, extraBindings, primaryGroupChatIds, ...(bySegment.length ? { scopeSegments: bySegment } : {}) };
 }
