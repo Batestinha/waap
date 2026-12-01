@@ -10,7 +10,6 @@ import { createDefaultOperatorConsoleModules } from './defaultModules';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { prisma } from '../db/prisma';
-import { ensureInstanceSecretKey } from '../config/instanceSecret';
 import { spawnSync } from 'node:child_process';
 import { LOCAL_OPERATOR_CONSOLE_OWNER } from './authProvider';
 import { loadConfig } from '../config/runtimeConfig';
@@ -20,7 +19,6 @@ import { assertContainerRuntime } from '../runtime/containerRuntime';
 async function main(): Promise<void> {
   const repoRoot = process.cwd();
   assertContainerRuntime('Operator console', 'docker compose up operator-console');
-  ensureInstanceSecretKey();
   applyDatabaseMigrationsIfEnabled();
   const config = loadOperatorConsoleConfig({ repoRoot, env: process.env });
   const accountRuntimes = new OperatorConsoleAccountRuntimeService(config);

@@ -124,7 +124,12 @@ export class StandaloneLifecycleBroker {
     } catch (error) {
       return result('failed', 1, error instanceof Error ? error.message : String(error));
     }
-    const project = composeProjectName(envFileProjectKey(target.envFile));
+    let project: string;
+    try {
+      project = botProjectName(this.options.env, envFileProjectKey(target.envFile));
+    } catch (error) {
+      return result('failed', 1, error instanceof Error ? error.message : String(error));
+    }
     const env = this.composeEnv(target.envMap);
     let overlay: string | null;
     try {
@@ -191,6 +196,18 @@ export function botComposeOverlay(env: NodeJS.ProcessEnv): string | null {
   return file;
 }
 
+/**
+ * Compose project of one bot: `<prefix>-<env file key>`. The prefix (WABP_BOT_PROJECT_PREFIX, broker
+ * environment only, default `wa-bot`) keeps two installations on one Docker host apart.
+ */
+export function botProjectName(env: NodeJS.ProcessEnv, projectKey: string): string {
+  const prefix = env.WABP_BOT_PROJECT_PREFIX?.trim() || 'wa-bot';
+  if (!/^[a-z0-9][a-z0-9-]{0,40}$/u.test(prefix)) {
+    throw new Error('WABP_BOT_PROJECT_PREFIX must be lowercase letters, digits and dashes.');
+  }
+  return composeProjectName(projectKey).replace(/^wa-bot-/u, `${prefix}-`);
+}
+
 function envFileProjectKey(envFile: string): string {
   return envFile.startsWith('.env.') ? envFile.slice('.env.'.length) : envFile.replace(/^\.+/, '');
 }
@@ -244,6 +261,7 @@ export function startStandaloneLifecycleBroker(options: StandaloneBrokerOptions)
 
 if (require.main === module) {
   botComposeOverlay(process.env);
+  botProjectName(process.env, 'check');
   const server = startStandaloneLifecycleBroker({
     socketPath: process.env.WABP_LIFECYCLE_BROKER_SOCKET?.trim() || STANDALONE_LIFECYCLE_SOCKET,
     runtimeRoot: process.env.WABP_RUNTIME_CONFIG_ROOT?.trim() || '/runtime-bindings',

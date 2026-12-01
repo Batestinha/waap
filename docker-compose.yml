@@ -329,6 +329,9 @@ services:
       # Optional extra Compose file for every bot (absolute path inside this
       # container, e.g. a bind-mounted ./bot-overlay.yml with resource limits).
       WABP_BOT_COMPOSE_OVERLAY: ${WABP_BOT_COMPOSE_OVERLAY:-}
+      # Compose project prefix of the bots (default wa-bot); set it when two
+      # installations share one Docker host.
+      WABP_BOT_PROJECT_PREFIX: ${WABP_BOT_PROJECT_PREFIX:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - runtime-config:/runtime-bindings:ro

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { StandaloneLifecycleBroker, botComposeOverlay } from '../src/platform/operatorConsole/standaloneLifecycleBroker';
+import { StandaloneLifecycleBroker, botComposeOverlay, botProjectName } from '../src/platform/operatorConsole/standaloneLifecycleBroker';
 import { UnixLifecycleBrokerClient, STANDALONE_LIFECYCLE_SOCKET } from '../src/platform/operatorConsole/lifecycleBrokerClient';
 
 const dirs: string[] = [];
@@ -88,6 +88,12 @@ describe('standalone lifecycle broker', () => {
     expect(botComposeOverlay({})).toBeNull();
     expect(() => botComposeOverlay({ WABP_BOT_COMPOSE_OVERLAY: 'relative.yml' })).toThrow();
     expect(() => botComposeOverlay({ WABP_BOT_COMPOSE_OVERLAY: path.join(dir, 'missing.yml') })).toThrow();
+  });
+
+  it('prefixes bot projects with the installation prefix only', () => {
+    expect(botProjectName({}, 'bot-a')).toBe('wa-bot-bot-a');
+    expect(botProjectName({ WABP_BOT_PROJECT_PREFIX: 'wabp-fresh-b6-bot' }, 'bot-a')).toBe('wabp-fresh-b6-bot-bot-a');
+    expect(() => botProjectName({ WABP_BOT_PROJECT_PREFIX: 'Bad Prefix' }, 'bot-a')).toThrow();
   });
 
   it('lets the console client use the standalone socket without a release digest', () => {
