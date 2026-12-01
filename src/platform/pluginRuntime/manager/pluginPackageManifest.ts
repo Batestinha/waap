@@ -17,7 +17,8 @@ import {
   PLUGIN_BACKGROUND_JOB_AVAILABILITY,
   PLUGIN_CANCELLATION_MODES,
   PLUGIN_CANCELLATION_SCOPES,
-  PLUGIN_EVENT_SUBSCRIPTIONS
+  PLUGIN_EVENT_SUBSCRIPTIONS,
+  PLUGIN_HOST_CONTRACT_PATTERN
 } from '../manifest';
 import { PLUGIN_SERVICE_ACCESS, PLUGIN_SERVICE_ID_PATTERN, PLUGIN_SERVICE_METHOD_PATTERN } from '../pluginServices';
 import {
@@ -341,6 +342,10 @@ export const pluginPackageManifestSchema = z.object({
   workspaceCapabilities: z.array(workspaceCapabilitySchema).optional(),
   memberSubscriptions: z.array(memberSubscriptionSchema).optional(),
   services: z.array(pluginServiceDeclarationSchema).default([]),
+  hostContracts: z.array(z.object({
+    contract: z.string().regex(PLUGIN_HOST_CONTRACT_PATTERN),
+    serviceId: z.string().optional()
+  })).default([]),
   workflowActions: z.array(workflowActionDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).optional(),
   integrations: z.array(pluginIntegrationSchema).optional(),
@@ -596,6 +601,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     ...(packageManifest.workspaceCapabilities ? { workspaceCapabilities: packageManifest.workspaceCapabilities } : {}),
     memberSubscriptions: packageManifest.memberSubscriptions,
     services: packageManifest.services,
+    hostContracts: packageManifest.hostContracts,
     workflowActions: packageManifest.workflowActions,
     dependencies: packageManifest.dependencies,
     integrations: packageManifest.integrations,

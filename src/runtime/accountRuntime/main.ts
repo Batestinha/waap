@@ -81,6 +81,7 @@ import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivate
 import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
 import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
 import { archiveView } from '../../platform/chatArchive/chatArchiveLineage';
+import { HOST_CONTRACTS, hostContractProvider } from '../../platform/pluginRuntime/hostContracts';
 import { ScopeTransferNotices } from '../../platform/governance/scopes/scopeTransferNotices';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import { archivedPrivateContactLookup, createRedisPrivateMessageSafetyStore, markPrivateMessageNewcomer, markPrivateMessageRequester } from '../../platform/transport/privateMessageSafety';
@@ -1030,18 +1031,26 @@ async function main(): Promise<void> {
       fingerprintKeyId: topomareMfaWhatsappConfig.fingerprintKeyId
     });
   }
-  const managerLoaded = loadedPluginIds.has('official.integration-manager');
-  const connectionOwnerId = managerLoaded ? 'official.integration-manager' : 'official.workspace-connector';
-  const archiveOwnerId = managerLoaded ? 'official.chat-archive' : connectionOwnerId;
+  // Neutral host: who owns registration and who decides archive access come from declared host contracts; the
+  // plugin ids are only the legacy fallback for plugins that predate the declaration (hostContracts.ts).
+  const loadedManifests = loadedPlugins.map((plugin) => plugin.manifest);
+  const registrationOwner = hostContractProvider(loadedManifests, HOST_CONTRACTS.workspaceRegistration,
+    [{ pluginId: 'official.integration-manager' }, { pluginId: 'official.workspace-connector' }]);
+  const archiveAccessProvider = hostContractProvider(loadedManifests, HOST_CONTRACTS.chatArchiveAccess,
+    registrationOwner?.pluginId === 'official.integration-manager' ? [{ pluginId: 'official.chat-archive', serviceId: 'official.chat-archive.access.v1' }] : []);
+  // A registration owner that delegates archive access (the manager) vs one that decides it itself (the bare connector).
+  const managerLoaded = Boolean(registrationOwner && (archiveAccessProvider || registrationOwner.pluginId === 'official.integration-manager'));
+  const connectionOwnerId = registrationOwner?.pluginId ?? 'official.workspace-connector';
+  // With a delegating owner but no archive-access provider loaded, no plugin owns archive scopes (as before).
+  const archiveOwnerId = managerLoaded ? archiveAccessProvider?.pluginId ?? '' : connectionOwnerId;
   const archiveAccess = async (scopeId: string, feature: 'externalAccess' | 'browserLinks' | 'websiteNotices') => {
     const denied = { allowed: false, noticeTemplate: '' };
     if (!chatArchiveWebConfig?.allowedScopeIds.includes(scopeId)) return denied;
     if (!managerLoaded) return { allowed: loadedPluginIds.has(connectionOwnerId) && await pluginManager.isEnabled(connectionOwnerId, scopeId), noticeTemplate: '' };
-    if (!loadedPluginIds.has('official.chat-archive') ||
-      !loadedPluginIds.has('official.integration-manager') || !await pluginManager.isEnabled('official.integration-manager', scopeId) ||
-      !(await pluginManager.resolveConfig('official.integration-manager', scopeId)).config.enabled) return denied;
-    return pluginServiceRegistry.forPlugin('official.chat-archive').call<{ allowed: boolean; noticeTemplate?: string }>({
-      serviceId: 'official.chat-archive.access.v1', method: 'resolve', scopeId, input: { feature }
+    if (!archiveAccessProvider?.serviceId || !loadedPluginIds.has(connectionOwnerId) || !await pluginManager.isEnabled(connectionOwnerId, scopeId) ||
+      !(await pluginManager.resolveConfig(connectionOwnerId, scopeId)).config.enabled) return denied;
+    return pluginServiceRegistry.forPlugin(archiveAccessProvider.pluginId).call<{ allowed: boolean; noticeTemplate?: string }>({
+      serviceId: archiveAccessProvider.serviceId, method: 'resolve', scopeId, input: { feature }
     }).catch(() => denied);
   };
   const registrationScopes = () => configuredRegistrationScopes({

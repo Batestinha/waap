@@ -44,6 +44,14 @@ export const PLUGIN_EVENT_SUBSCRIPTIONS = [
 
 export type PluginEventSubscription = (typeof PLUGIN_EVENT_SUBSCRIPTIONS)[number];
 
+/** `host.<area>.v<n>`, e.g. host.chat-archive.access.v1. */
+export const PLUGIN_HOST_CONTRACT_PATTERN = /^host\.[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*\.v[0-9]+$/;
+
+export interface PluginHostContractDeclaration {
+  contract: string;
+  serviceId?: string | undefined;
+}
+
 export const PLUGIN_BACKGROUND_JOB_AVAILABILITY = ['enabled', 'installed'] as const;
 
 export type PluginBackgroundJobAvailability = (typeof PLUGIN_BACKGROUND_JOB_AVAILABILITY)[number];
@@ -350,6 +358,11 @@ export interface PluginManifest {
   cancellation: PluginCancellationManifest;
   externalActions?: PluginExternalActionDeclaration[] | undefined;
   services?: PluginServiceDeclaration[] | undefined;
+  /**
+   * Core API 0.3.47: host contracts this plugin fulfils, so the host finds it by contract rather than by plugin id
+   * (neutral host). `serviceId` names the plugin's own service that answers the contract, when it has one.
+   */
+  hostContracts?: PluginHostContractDeclaration[] | undefined;
   workflowActions?: WorkflowActionDeclaration[] | undefined;
   dependencies?: PluginDependency[] | undefined;
   integrations?: PluginIntegration[] | undefined;
