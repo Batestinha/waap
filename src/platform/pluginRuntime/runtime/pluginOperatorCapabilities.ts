@@ -18,6 +18,8 @@ export function createPluginOperatorCapabilities(input: {
   actions: Pick<PluginActionExecutor, 'executeMany'>;
   transport: PluginOperatorCapabilities['transport'];
   getCurrentBotIdentityId(): string | undefined;
+  /** Member reads with the synced-roster fallback (Core API 0.3.46); the transport's live read otherwise. */
+  groupParticipants?: ((groupWid: string) => Promise<import('../../../../packages/plugin-sdk/src/transport').GroupParticipant[]>) | undefined;
   crewWorkers?: (() => Promise<import('../../../../packages/plugin-sdk/src/operator-actions').PluginCrewWorker[]>) | undefined;
 }): PluginOperatorCapabilities {
   const assertScope = async (scopeId: string) => {
@@ -54,7 +56,7 @@ export function createPluginOperatorCapabilities(input: {
     transport: {
       getKnownContacts: () => input.transport.getKnownContacts(),
       getUserProfileNames: wids => input.transport.getUserProfileNames(wids),
-      getGroupParticipants: wid => input.transport.getGroupParticipants(wid),
+      getGroupParticipants: wid => input.groupParticipants ? input.groupParticipants(wid) : input.transport.getGroupParticipants(wid),
       isKnownContact: wid => input.transport.isKnownContact(wid),
       sendDocument: (chatId, file, options) => input.transport.sendDocument(chatId, file, options)
     },

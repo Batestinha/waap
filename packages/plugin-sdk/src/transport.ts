@@ -961,6 +961,11 @@ export interface GroupParticipant {
   displayName?: string;
   isAdmin: boolean;
   isSuperAdmin: boolean;
+  /**
+   * Core API 0.3.46: set when the live read failed (e.g. WhatsApp's group-control cooldown) and this comes from the
+   * roster the runtime last synced, at this time. Super-admins are not known there (always false).
+   */
+  snapshotAt?: string | undefined;
 }
 
 export interface GroupCapabilities {

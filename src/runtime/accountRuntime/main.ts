@@ -78,6 +78,7 @@ import {
 } from '../../platform/outbox/outboxDeliveryQueue';
 import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivateDelivery';
 import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
+import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
 import { ScopeTransferNotices } from '../../platform/governance/scopes/scopeTransferNotices';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import { archivedPrivateContactLookup, createRedisPrivateMessageSafetyStore, markPrivateMessageNewcomer, markPrivateMessageRequester } from '../../platform/transport/privateMessageSafety';
@@ -423,6 +424,10 @@ async function main(): Promise<void> {
     rootDir: config.MEDIA_STORAGE_DIR,
     transport,
     logger
+  });
+  // Plugins' and the console's member reads fall back to the synced roster when WhatsApp won't answer (Core API 0.3.46).
+  const pluginGroupParticipants = participantsWithSyncedFallback({
+    db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID, live: (groupWid) => transport.getGroupParticipants(groupWid), logger
   });
   const queue = createJobQueue(config);
   const assistantContinuationQueue = createAssistantContinuationQueue(config);
@@ -1412,7 +1417,7 @@ async function main(): Promise<void> {
     resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
     resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
     getCurrentBotWid: () => transport.getCurrentBotWid(),
-    getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid)
+    getGroupParticipants: pluginGroupParticipants
   });
   pluginEventDispatcher = new PluginEventDispatcher({
     privateDeliveryStatusFor: (pluginId) => createPrivateDeliveryStatus({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID, pluginId,
@@ -1478,7 +1483,7 @@ async function main(): Promise<void> {
     databaseRegistryFactory: databaseRegistryFor,
     services: pluginServiceRegistry,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
-    getGroupParticipants: (groupWid) => transport.getGroupParticipants(groupWid),
+    getGroupParticipants: pluginGroupParticipants,
     getGroupMembershipRequests: (groupWid) => {
       if (!transport.getGroupMembershipRequests) {
         throw new Error('Join requests are unavailable.');
@@ -2903,7 +2908,7 @@ async function main(): Promise<void> {
       getGroupMetadataSnapshot: (groupWid: string) => transport.getGroupMetadataSnapshot(groupWid),
       getCommunityLinkedGroups: (parentCommunityWid: string) =>
         transport.getCommunityLinkedGroups(parentCommunityWid),
-      getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
+      getGroupParticipants: pluginGroupParticipants,
       getUserProfileNames: (wids: string[]) => transport.getUserProfileNames(wids),
       isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
@@ -3028,7 +3033,7 @@ async function main(): Promise<void> {
       },
       catalog: assistantCatalog,
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
-      getGroupParticipants: (groupWid: string) => transport.getGroupParticipants(groupWid),
+      getGroupParticipants: pluginGroupParticipants,
       getUserProfileNames: (wids: string[]) => transport.getUserProfileNames(wids),
       isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
@@ -3090,7 +3095,7 @@ async function main(): Promise<void> {
       operator: createPluginOperatorCapabilities({ db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID,
         manifest: plugin.manifest, scopeResolver: pluginScopeResolver, archive: chatArchiveExporter,
         archivePolicy: () => runtimeConfig.chatArchivePolicy(config), canReadArchive,
-        actions: pluginActionExecutor, transport, getCurrentBotIdentityId: () => currentBotIdentityId,
+        actions: pluginActionExecutor, transport, groupParticipants: pluginGroupParticipants, getCurrentBotIdentityId: () => currentBotIdentityId,
         crewWorkers: () => crewWorkersOf(prisma, config.RUNTIME_BINDING_ID) }),
       commandContext: () => pluginCommandContextFor(plugin, assistantTools),
       runtimeContext: () => pluginEventDispatcher.runtimeContextForPlugin(plugin.manifest.pluginId),
