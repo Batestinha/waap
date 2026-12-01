@@ -114,7 +114,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const textPrefix: Path = [configPath, selected];
   return <Space direction="vertical" size="middle" className="full-width structured-list-editor">
     <Space wrap>
-      <Select aria-label={props.layout.item.noun} style={{ minWidth: 280 }} value={draft.length ? selected : undefined} placeholder={`No ${props.layout.item.noun.toLowerCase()}`}
+      <Select aria-label={props.layout.item.noun} style={{ minWidth: 280 }} {...(draft.length ? { value: selected } : {})} placeholder={`No ${props.layout.item.noun.toLowerCase()}`}
         options={draft.map((row, index) => ({ value: index, label: `${String(structuredGet(row, props.layout.item.labelPath) || structuredGet(row, props.layout.item.idPath) || `${props.layout.item.noun} ${index + 1}`)}${savedIds.has(String(structuredGet(row, props.layout.item.idPath) ?? '')) ? '' : ' (new)'}` }))}
         onChange={(value: number) => setSelected(value)} />
       <Button icon={<Plus size={15} />} onClick={add}>Add {props.layout.item.noun.toLowerCase()}</Button>
@@ -202,12 +202,12 @@ function FieldEditor(props: FieldProps): ReactElement | null {
   let input: ReactElement;
   switch (field.kind) {
     case 'textarea': input = <Input.TextArea aria-label={field.label} autoSize={{ minRows: 2, maxRows: 10 }} value={stringValue(current)} disabled={fixed}
-      placeholder={field.placeholder} onChange={(event) => set(event.target.value)} />; break;
+      {...(field.placeholder ? { placeholder: field.placeholder } : {})} onChange={(event) => set(event.target.value)} />; break;
     case 'number': input = <InputNumber aria-label={field.label} value={typeof current === 'number' ? current : null} disabled={fixed}
       {...(field.min !== undefined ? { min: field.min } : {})} {...(field.max !== undefined ? { max: field.max } : {})} {...(field.unit ? { addonAfter: field.unit } : {})}
-      onChange={(next) => set(next ?? undefined)} />; break;
+      onChange={(next) => set(next ?? null)} />; break;
     case 'switch': input = <Switch aria-label={field.label} checked={current === true} disabled={fixed} onChange={(next) => set(next)} />; break;
-    case 'select': input = <Select aria-label={field.label} style={{ minWidth: 240 }} value={current === undefined || current === null || current === '' ? undefined : String(current)}
+    case 'select': input = <Select aria-label={field.label} style={{ minWidth: 240 }} {...(current === undefined || current === null || current === '' ? {} : { value: String(current) })}
       allowClear placeholder={field.placeholder ?? 'Select'} disabled={fixed} options={optionsFor(field, value)} onChange={(next?: string) => set(next ?? '')} />; break;
     case 'multiselect': input = <StringListInput mode="multiple" value={asArray(current).map(String)} disabled={fixed} options={optionsFor(field, value)}
       onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
@@ -216,7 +216,7 @@ function FieldEditor(props: FieldProps): ReactElement | null {
     case 'time': input = <Input aria-label={field.label} inputMode="numeric" placeholder="HH:MM" maxLength={5} style={{ maxWidth: 140 }} value={stringValue(current)}
       disabled={fixed} onChange={(event) => set(event.target.value)} />; break;
     default: input = <Input aria-label={field.label} value={current === undefined || current === null ? '' : String(current)} disabled={fixed}
-      placeholder={field.placeholder} onChange={(event) => set(event.target.value)} />;
+      {...(field.placeholder ? { placeholder: field.placeholder } : {})} onChange={(event) => set(event.target.value)} />;
   }
   return <Space direction="vertical" size={4} className="full-width">
     {label}{input}{help}
