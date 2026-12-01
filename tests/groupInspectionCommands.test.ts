@@ -511,12 +511,14 @@ describe('group inspection commands', () => {
         update: vi.fn(async () => ({}))
       }
     };
-    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot', { topologyCoverage: inheritingCoverage() });
+    const audit = { record: vi.fn(async () => undefined) };
+    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', { topologyCoverage: inheritingCoverage() });
 
     await expect(manager.detach('scope-community', communityChatId)).resolves.toBe(1);
 
     expect(remove).toHaveBeenNthCalledWith(1, { where: { id: 'community-scope-link' } });
     expect(remove).toHaveBeenNthCalledWith(2, { where: { id: 'child-scope-link' } });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'group.community.inheritance_withdrawn' }));
   });
 
   it('resolves persisted list filters and sorts groups deterministically', async () => {
