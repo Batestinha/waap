@@ -2999,6 +2999,37 @@ describe('BaileysAdapter', () => {
     expect(onReady).toHaveBeenCalledWith('351111111111@s.whatsapp.net');
   });
 
+  it('completes a QR login: restarts after 515 once the scan stored the account, although creds are not registered yet', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({ me: { id: '351111111111@s.whatsapp.net' } }));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [
+        [{ connection: 'close', lastDisconnect: { error: Object.assign(new Error('Stream Errored (restart required)'), { output: { statusCode: 515 } }) } }],
+        [{ connection: 'open' }]
+      ]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, { authPath, importBaileys: async () => baileys });
+    const onReady = vi.fn();
+    await adapter.start({ onReady });
+    await waitUntil(() => onReady.mock.calls.length > 0);
+    expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not restart an unregistered socket without a stored account, nor on other codes', async () => {
+    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
+    writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({ me: { id: '351111111111@s.whatsapp.net' } }));
+    const baileys = fakeBaileysModule([], {
+      connectionUpdates: [
+        [{ connection: 'close', lastDisconnect: { error: Object.assign(new Error('Connection Lost'), { output: { statusCode: 408 } }) } }]
+      ]
+    });
+    const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, { authPath, importBaileys: async () => baileys });
+    const onDisconnected = vi.fn();
+    await adapter.start({ onDisconnected });
+    await waitUntil(() => onDisconnected.mock.calls.length > 0);
+    expect((baileys as { makeWASocket: ReturnType<typeof vi.fn> }).makeWASocket).toHaveBeenCalledTimes(1);
+  });
+
   it('refreshes the WhatsApp Web version and resumes one pending subgroup mutation after status 405', async () => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-baileys-auth-'));
     writeFileSync(path.join(authPath, 'creds.json'), JSON.stringify({
