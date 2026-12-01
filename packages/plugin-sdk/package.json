@@ -355,6 +355,10 @@
     "./private-delivery": {
       "types": "./dist/private-delivery.d.ts",
       "default": "./dist/private-delivery.js"
+    },
+    "./configured-text": {
+      "types": "./dist/configured-text.d.ts",
+      "default": "./dist/configured-text.js"
     }
   },
   "typesVersions": {
@@ -362,7 +366,9 @@
       "templates": [
         "dist/templates.d.ts"
       ],
-      "member-subscriptions": ["dist/member-subscriptions.d.ts"],
+      "member-subscriptions": [
+        "dist/member-subscriptions.d.ts"
+      ],
       "services": [
         "dist/services.d.ts"
       ],
