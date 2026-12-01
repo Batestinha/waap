@@ -139,6 +139,10 @@ services:
 
   bot:
     <<: *wa-bot-app
+    environment:
+      <<: *wa-bot-environment
+      # Recorded with the account; only the production overlay publishes it as a host port.
+      ACCOUNT_RUNTIME_HOST_PORT: ${ACCOUNT_RUNTIME_HOST_PORT:-}
     command: ["node", "scripts/account-runtime-supervisor.mjs"]
     restart: unless-stopped
     # A stop drains the runtime: the job workers finish their active job, the outbox its in-flight send,

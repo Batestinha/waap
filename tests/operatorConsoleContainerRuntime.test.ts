@@ -94,7 +94,8 @@ describe('operator console container runtime catalog', () => {
 
   it('publishes the account runtime only through an explicit loopback host listener', () => {
     const base = readFileSync(path.join(process.cwd(), 'docker-compose.yml'), 'utf8');
-    expect(base).not.toContain('ACCOUNT_RUNTIME_HOST_PORT');
+    // Standalone bots are reached over the Docker network: the base file publishes no account port.
+    expect(base).not.toMatch(/ports:[\s\S]{0,80}ACCOUNT_RUNTIME_HOST_PORT/);
     const compose = readFileSync(path.join(process.cwd(), 'docker-compose.production.yml'), 'utf8');
     const exactPublication = '"127.0.0.1:${ACCOUNT_RUNTIME_HOST_PORT:?ACCOUNT_RUNTIME_HOST_PORT is required for the loopback account-runtime listener}:${APP_PORT:-3000}"';
 

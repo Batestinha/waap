@@ -274,15 +274,27 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 }
 
 export function parseAppConfigEnv(env: NodeJS.ProcessEnv): AppConfig {
-  const resolved = withSecretEncryptionKeyFromFile(env);
-  if (!resolved.SECRET_ENCRYPTION_KEY?.trim()) {
+  return parseAppConfigInput(selectBootstrapEnv(withSecretEncryptionKeyFromFile(env)));
+}
+
+/**
+ * Every configuration path (processes, the session linker, config models) gets the
+ * instance key file when no key is configured; see instanceSecret.ts.
+ */
+function withSecretEncryptionKey(input: Record<string, unknown>): Record<string, unknown> {
+  if (typeof input.SECRET_ENCRYPTION_KEY === 'string' && input.SECRET_ENCRYPTION_KEY.trim()) return input;
+  const file = typeof input.SECRET_ENCRYPTION_KEY_FILE === 'string' && input.SECRET_ENCRYPTION_KEY_FILE.trim()
+    ? input.SECRET_ENCRYPTION_KEY_FILE
+    : process.env.SECRET_ENCRYPTION_KEY_FILE;
+  const key = withSecretEncryptionKeyFromFile({ SECRET_ENCRYPTION_KEY: '', SECRET_ENCRYPTION_KEY_FILE: file }).SECRET_ENCRYPTION_KEY;
+  if (!key?.trim()) {
     throw new Error('Set SECRET_ENCRYPTION_KEY, or SECRET_ENCRYPTION_KEY_FILE to a file holding the key (the operator console creates it on first start).');
   }
-  return parseAppConfigInput(selectBootstrapEnv(resolved));
+  return { ...input, SECRET_ENCRYPTION_KEY: key };
 }
 
 export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {
-  const parsed = appConfigSchema.parse(input);
+  const parsed = appConfigSchema.parse(withSecretEncryptionKey(input));
   chatArchiveWebConfigFromAppConfig(parsed);
   const whatsAppSessionId = parsed.WHATSAPP_SESSION_ID.trim() || parsed.WHATSAPP_ACCOUNT_ID;
   const runtimeBindingId = parsed.RUNTIME_BINDING_ID.trim() || whatsAppSessionId;
