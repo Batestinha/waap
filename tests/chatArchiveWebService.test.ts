@@ -533,7 +533,11 @@ describe('archive web service authorization', () => {
     const { db, service } = harness();
     const response = await service.read(request({ op: 'catalog' }));
     expect(response).toMatchObject({ kind: 'json', body: { schemaVersion: 1, scopes: [{ id: 'scope' }], personal: { available: true } } });
-    expect(db.federatedSubjectLink.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ ...actor, revokedAt: null, verifiedAt: expect.any(Object) }) }));
+    // Topomare's site sends topomareUserId; the lookup matches it as the generic account id or the legacy column.
+    expect(db.federatedSubjectLink.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      issuer: actor.issuer, subject: actor.subject,
+      OR: [{ accountId: actor.topomareUserId }, { topomareUserId: actor.topomareUserId }],
+      revokedAt: null, verifiedAt: expect.any(Object) }) }));
     expect(db.scope.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: ['scope'] }, whatsAppAccountId: 'account', kind: { not: 'GLOBAL' }, pluginInstances: { some: { pluginId: 'official.chat-archive', enabled: true } } }) }));
   });
   it('rejects stale persisted membership when the current participant snapshot removes the actor', async () => {
@@ -616,5 +620,15 @@ describe('archive web service authorization', () => {
     expect(archive.getMessageDetails).not.toHaveBeenCalled();
     expect(calls.map((call) => call.intent)).toEqual(['send']);
     expect(calls[0]).toMatchObject({ name: 'Linha', stickers: [{ mediaId: 'pack-1', sha256: sha }] });
+  });
+});
+
+describe('archive actor identity (Core API 0.3.53)', () => {
+  it('accepts a generic accountId as well as the Topomare topomareUserId, and requires one of them', async () => {
+    const { chatArchiveWebRequestSchema } = await import('../src/platform/chatArchive/chatArchiveWebContracts');
+    const base = { schemaVersion: 1, op: 'catalog', actor: { issuer: 'https://id.example/realms/x', subject: 's' } } as const;
+    expect(chatArchiveWebRequestSchema.safeParse({ ...base, actor: { ...base.actor, accountId: 'user-42' } }).success).toBe(true);
+    expect(chatArchiveWebRequestSchema.safeParse({ ...base, actor: { ...base.actor, topomareUserId: '2d6f9204-3713-4f98-8b7d-4d94762bde88' } }).success).toBe(true);
+    expect(chatArchiveWebRequestSchema.safeParse(base).success).toBe(false);
   });
 });

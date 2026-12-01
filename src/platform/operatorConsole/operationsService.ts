@@ -148,6 +148,7 @@ import { validatePluginManifest } from '../pluginRuntime/manifest';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { OperatorConsoleProviderMethodService } from './providerMethodService';
 import { topomareOperatorConsoleOwner } from './auth';
+import { federatedAccountWhere } from '../identity/federatedSubjectLink';
 import { LOCAL_OPERATOR_CONSOLE_OWNER, type OperatorConsoleOwner } from './authProvider';
 import { withAssistantAcknowledgement, type MachineCommand } from './machineCommand';
 import { WABP_CONSOLE_CANONICAL_ORIGIN } from './config';
@@ -968,11 +969,10 @@ export class OperatorConsoleOperationsService {
   }
 
   private async linkedIdentityIds(operatorPrincipalId: string): Promise<string[]> {
-    // Federated identity links exist only for Topomare principals (a user UUID).
-    const topomareUserId = z.string().uuid().safeParse(operatorPrincipalId);
-    if (!topomareUserId.success) return [];
+    // An external sign-in's account id links the operator to their WhatsApp identities; local accounts have none.
+    if (operatorPrincipalId.startsWith('local:')) return [];
     const links = await this.db.federatedSubjectLink.findMany({
-      where: { topomareUserId: topomareUserId.data, revokedAt: null },
+      where: { ...federatedAccountWhere(operatorPrincipalId), revokedAt: null },
       select: { identityId: true }
     });
     return [...new Set(links.map((link) => link.identityId))];

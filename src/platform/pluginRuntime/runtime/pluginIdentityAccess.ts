@@ -2,6 +2,7 @@ import { EnrollmentStatus, KnownAccessSourceKind, type PrismaClient } from '@pri
 import type { PluginIdentityAccess, PluginIdentityScopeMembership } from '../../../../packages/plugin-sdk/src/identity-access';
 import { stableWaIdentityIdSchema } from '../../../../packages/plugin-sdk/src/identity-access';
 import { FederatedSubjectLinkService } from '../../identity/federatedSubjectLinkService';
+import { federatedLinkAccountId } from '../../identity/federatedSubjectLink';
 import { parseCanonicalHttpsIssuer } from '../../identity/clientCredentialsTokenProvider';
 import { PluginScopeResolver } from './pluginScopeResolver';
 
@@ -79,6 +80,12 @@ export class AccountPluginIdentityAccess implements PluginIdentityAccess {
     const issuer = parseCanonicalHttpsIssuer(input.issuer);
     if (issuer !== parseCanonicalHttpsIssuer(this.allowedIssuer)) throw new Error('Federated issuer is not configured for this runtime');
     if (!(await this.listEnabledScopeMemberships(input.identityId)).length) throw new Error('Identity has no enabled plugin membership in this runtime');
-    return this.links.resolveSubjectForIdentity({ issuer, identityId: input.identityId.trim() });
+    const link = await this.links.resolveSubjectForIdentity({ issuer, identityId: input.identityId.trim() });
+    const { accountId: _accountId, topomareUserId, ...rest } = link;
+    return {
+      ...rest,
+      accountId: federatedLinkAccountId(link),
+      ...(topomareUserId ? { topomareUserId } : {})
+    };
   }
 }

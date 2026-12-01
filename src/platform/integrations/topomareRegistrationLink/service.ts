@@ -1,3 +1,4 @@
+import { federatedAccountColumns, federatedAccountWhere, federatedLinkAccountId } from '../../identity/federatedSubjectLink';
 import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
@@ -107,7 +108,7 @@ export class TopomareRegistrationLinkService {
       if (existing) {
         if (
           existing.subject === request.keycloakSubject
-          && existing.topomareUserId === request.topomareUserId
+          && federatedLinkAccountId(existing).toLowerCase() === request.topomareUserId.toLowerCase()
           && existing.revokedAt === null
         ) {
           await transaction.topomareRegistrationLinkReceipt.create({
@@ -123,12 +124,12 @@ export class TopomareRegistrationLinkService {
           subject: request.keycloakSubject,
           revokedAt: null
         },
-        select: { identityId: true, topomareUserId: true }
+        select: { identityId: true, accountId: true }
       });
       const userCollision = await transaction.federatedSubjectLink.findFirst({
         where: {
           issuer: request.keycloakIssuer,
-          topomareUserId: request.topomareUserId,
+          ...federatedAccountWhere(request.topomareUserId),
           revokedAt: null
         },
         select: { identityId: true, subject: true }
@@ -140,7 +141,7 @@ export class TopomareRegistrationLinkService {
         data: {
           issuer: request.keycloakIssuer,
           subject: request.keycloakSubject,
-          topomareUserId: request.topomareUserId,
+          ...federatedAccountColumns(request.topomareUserId),
           identityId: request.wabpIdentityId,
           verifiedAt: new Date()
         }

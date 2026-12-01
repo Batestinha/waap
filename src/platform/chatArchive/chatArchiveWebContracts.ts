@@ -3,7 +3,11 @@ import { z } from 'zod';
 /** Shared browser/BFF/WABP wire contract. IDs are opaque archive IDs, never WhatsApp addresses. */
 export const chatArchiveWebIdSchema = z.string().min(1).max(160).regex(/^[A-Za-z0-9_-]+$/u);
 const date = z.string().datetime();
-const actor = z.object({ issuer: z.string().url().max(512), subject: z.string().min(1).max(160), topomareUserId: z.string().uuid() }).strict();
+// The signed-in person. accountId is their account at the issuer's service; Topomare's site sends the same value
+// as topomareUserId (a UUID), which stays accepted.
+const actor = z.object({ issuer: z.string().url().max(512), subject: z.string().min(1).max(160),
+  accountId: z.string().min(1).max(255).optional(), topomareUserId: z.string().uuid().optional() }).strict()
+  .refine(value => Boolean(value.accountId ?? value.topomareUserId), { message: 'actor needs accountId (or topomareUserId)' });
 export const chatArchiveWebSelectionSchema = z.union([
   z.object({ scopeId: chatArchiveWebIdSchema }).strict(),
   z.object({ personal: z.literal(true) }).strict()

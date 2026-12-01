@@ -1,3 +1,4 @@
+import { federatedAccountWhere, federatedLinkAccountId } from '../identity/federatedSubjectLink';
 import { publicMessageText } from './chatArchiveMessagePreview';
 import { createHash } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -99,10 +100,11 @@ export class ChatArchiveWebService {
     if (!requested.length) return result;
     const actor = await this.options.db.federatedSubjectLink.findFirst({
       where: { issuer: this.issuer, identityId, revokedAt: null, verifiedAt: { lte: now } },
-      select: { issuer: true, subject: true, topomareUserId: true }
+      select: { issuer: true, subject: true, accountId: true, topomareUserId: true }
     });
     if (!actor) return result;
-    const grants = await this.grants(actor, now);
+    const viewer = { issuer: actor.issuer, subject: actor.subject, accountId: federatedLinkAccountId(actor) };
+    const grants = await this.grants(viewer, now);
     for (const { scopeId, chatIds } of requested) {
       if (!grants.scopes.some(scope => scope.id === scopeId)) continue;
       const visible = new Set((await this.windows({ scopeId }, grants, now)).map(window => window.chatId));
@@ -330,7 +332,8 @@ export class ChatArchiveWebService {
       throw new ChatArchiveWebError(503, 'authorization_unavailable', 'Archive membership evidence is unavailable.');
     }
     if (actor.issuer !== this.issuer) return { scopes: [], privateAddresses: [], identityIds: [] };
-    const links = await this.options.db.federatedSubjectLink.findMany({ where: { ...actor, revokedAt: null, verifiedAt: { lte: now },
+    const links = await this.options.db.federatedSubjectLink.findMany({ where: { issuer: actor.issuer, subject: actor.subject,
+      ...federatedAccountWhere((actor.accountId ?? actor.topomareUserId)!), revokedAt: null, verifiedAt: { lte: now },
       ...(authorization ? { identityId: { in: authorization.identityIds } } : {}) }, select: { identityId: true } });
     // Platform may authorize a short-lived machine browser to an exact scope
     // without claiming that the machine owns a WhatsApp identity. Human
