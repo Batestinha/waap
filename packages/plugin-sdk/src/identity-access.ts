@@ -1,12 +1,18 @@
 import { z } from 'zod';
 
 export const stableWaIdentityIdSchema = z.string().min(1).max(255);
+/** The person's account id at the issuer's service (Core API 0.3.53). */
+export const federatedAccountIdSchema = z.string().min(1).max(255);
+/** @deprecated Since Core API 0.3.53: use federatedAccountIdSchema; Topomare account ids are UUIDs. */
 export const topomareUserIdSchema = z.string().uuid();
 
 export interface VerifiedFederatedSubject {
   issuer: string;
   subject: string;
-  topomareUserId: string;
+  /** The person's account id at the issuer's service (Core API 0.3.53). */
+  accountId: string;
+  /** @deprecated Since Core API 0.3.53: use accountId. Present only for Topomare-issued links. */
+  topomareUserId?: string | undefined;
   identityId: string;
   verifiedAt: Date;
   revokedAt: null;

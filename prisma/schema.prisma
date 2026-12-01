@@ -596,7 +596,10 @@ model WaIdentityAlias {
 model FederatedSubjectLink {
   issuer         String
   subject        String
-  topomareUserId String     @db.Uuid
+  /// The person's account id at the issuer's service (for OIDC providers without a separate account id, the subject).
+  accountId      String?
+  /// Deprecated: Topomare installations' account UUID, kept for older readers; accountId carries the same value.
+  topomareUserId String?    @db.Uuid
   identityId     String
   verifiedAt     DateTime
   revokedAt      DateTime?
@@ -606,6 +609,7 @@ model FederatedSubjectLink {
   @@unique([issuer, identityId])
   @@index([issuer, subject, revokedAt])
   @@index([topomareUserId, revokedAt])
+  @@index([accountId, revokedAt])
 }
 
 model TopomareRegistrationLinkReceipt {
