@@ -236,7 +236,8 @@ function runDocker(repoRoot: string) {
 export function startStandaloneLifecycleBroker(options: StandaloneBrokerOptions): net.Server {
   const broker = new StandaloneLifecycleBroker(options);
   if (existsSync(options.socketPath)) rmSync(options.socketPath);
-  const server = net.createServer((socket) => {
+  // The client half-closes after its request line; keep our side open to answer it.
+  const server = net.createServer({ allowHalfOpen: true }, (socket) => {
     let buffer = '';
     let handled = false;
     socket.setTimeout(15_000, () => { if (!handled) socket.destroy(); });

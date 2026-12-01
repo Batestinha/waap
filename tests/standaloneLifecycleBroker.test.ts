@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { StandaloneLifecycleBroker, botComposeOverlay, botProjectName } from '../src/platform/operatorConsole/standaloneLifecycleBroker';
+import { StandaloneLifecycleBroker, botComposeOverlay, botProjectName, startStandaloneLifecycleBroker } from '../src/platform/operatorConsole/standaloneLifecycleBroker';
 import { UnixLifecycleBrokerClient, STANDALONE_LIFECYCLE_SOCKET } from '../src/platform/operatorConsole/lifecycleBrokerClient';
 
 const dirs: string[] = [];
@@ -94,6 +94,23 @@ describe('standalone lifecycle broker', () => {
     expect(botProjectName({}, 'bot-a')).toBe('wa-bot-bot-a');
     expect(botProjectName({ WABP_BOT_PROJECT_PREFIX: 'wabp-fresh-b6-bot' }, 'bot-a')).toBe('wabp-fresh-b6-bot-bot-a');
     expect(() => botProjectName({ WABP_BOT_PROJECT_PREFIX: 'Bad Prefix' }, 'bot-a')).toThrow();
+  });
+
+  it('answers the console client over a real socket after the client half-closes', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'wabp-broker-sock-'));
+    dirs.push(root);
+    writeFileSync(path.join(root, '.env.bot-a'), 'RUNTIME_BINDING_ID=bot-a\n');
+    const socketPath = path.join(root, 'lifecycle.sock');
+    const server = startStandaloneLifecycleBroker({ socketPath, runtimeRoot: root, repoRoot: '/app', env: {}, log: () => undefined,
+      run: async () => { await new Promise((resolve) => setTimeout(resolve, 50)); return { exitCode: 0, output: 'started' }; } });
+    await new Promise((resolve) => server.once('listening', resolve));
+    const client = new UnixLifecycleBrokerClient(STANDALONE_LIFECYCLE_SOCKET, '');
+    Object.defineProperty(client, 'socketPath', { value: socketPath });
+    try {
+      await expect(client.request('start', 'bot-a')).resolves.toMatchObject({ status: 'succeeded', output: 'started' });
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it('lets the console client use the standalone socket without a release digest', () => {
