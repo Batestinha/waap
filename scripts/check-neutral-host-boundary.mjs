@@ -62,8 +62,19 @@ function walk(dir) {
   });
 }
 
+/**
+ * Vendored cross-service contracts: byte-pinned copies of an agreement owned by another service. Their
+ * identifiers are part of that agreement (its SHA-256 is checked against the other side), so they cannot change
+ * here. They are opt-in deployment integrations, inert unless configured, never steady-state host behaviour.
+ */
+const vendoredContracts = [
+  // Topomare gallery upload-only boundary; scripts/check-production-container-contract.mjs pins its hash.
+  'src/platform/integrations/piwigoGalleryCallback/contracts/uploadOnlyBoundary.ts'
+];
+
 function isAdapter(file) {
   return bundledPluginManifests.includes(file)
+    || vendoredContracts.includes(file)
     || migrationAdapters.some((adapter) => adapter.endsWith('/') ? file.startsWith(adapter) : file === adapter);
 }
 
