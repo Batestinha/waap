@@ -85,7 +85,7 @@ describe('the shared plugin operation route', () => {
 
   it('serves every plugin through the shared route; the per-plugin routes are gone, the calendar feed stays', async () => {
     const pluginOperation = vi.fn(async () => ({ generic: true }));
-    const full = server(pluginOperation, { eventsCalendarSubscriptionDocument: vi.fn(async () => ({ filename: 'events.ics', mimeType: 'text/calendar', body: 'BEGIN:VCALENDAR' })) });
+    const full = server(pluginOperation, { pluginCalendarSubscriptionDocument: vi.fn(async () => ({ filename: 'events.ics', mimeType: 'text/calendar', body: 'BEGIN:VCALENDAR' })) });
     const get = async (url: string) => full.inject({ method: 'GET', url: `${url}${url.includes('?') ? '&' : '?'}runtimeBindingId=binding-1`, headers });
     for (const old of ['/api/v1/plugins/official.onboarding/scope-1/members', '/api/v1/plugins/official.community-events/events/scope-1',
       '/api/v1/plugins/official.send-group-history/scope-1/preparation', '/api/v1/plugins/official.sticker-thief/scope-1/stickers']) {

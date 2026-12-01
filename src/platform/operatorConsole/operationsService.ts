@@ -3563,9 +3563,22 @@ export class OperatorConsoleOperationsService {
     });
   }
 
-  async eventsCalendarSubscriptionDocument(params: unknown = {}, query: unknown = {}) {
+  /**
+   * A calendar subscription document (.ics) served by any plugin through its one declared resource-token
+   * operation; the subscriber's link carries the token. The URL keeps the plugin id, so existing subscriptions
+   * (Community Events) keep working; the host names no plugin.
+   */
+  async pluginCalendarSubscriptionDocument(pluginId: string, params: Record<string, unknown> = {}, query: unknown = {}) {
+    const runtime = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(params));
+    const loaded = await this.pluginStore.consolePlugin(pluginId, runtime);
+    if (!loaded) throw httpError(404, 'The requested plugin is not installed for this console.');
+    const tokenOperations = (loaded.source.plugin.manifest.consoleOperations ?? [])
+      .filter((operation) => operation.authorization === 'resource-token');
+    const operation = tokenOperations.length === 1 ? tokenOperations[0] : undefined;
+    if (!operation) throw httpError(404, 'This plugin does not serve a calendar subscription.');
+    const { pluginId: _pluginId, ...documentParams } = params;
     return z.object({ filename: z.string(), mimeType: z.string(), body: z.string() }).parse(
-      await this.invokePluginConsoleOperation('official.community-events', 'eventsCalendarSubscriptionDocument', { params, query }, params, 'resource-token'));
+      await this.invokeLoadedPluginConsoleOperation(loaded, runtime, operation.operationId, { params: documentParams, query }, 'resource-token'));
   }
 
   async chatArchivePolicy(input: unknown = {}) {

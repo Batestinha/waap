@@ -368,8 +368,9 @@ function platformSettingsModule(): OperatorConsoleModule {
       });
       server.get('/api/v1/chat/archive-policy', async (request) => deps.operations.chatArchivePolicy(request.query ?? {}));
       server.post('/api/v1/chat/archive-policy', async (request) => deps.operations.setChatArchivePolicy(request.body ?? {}));
-      server.get('/api/v1/plugins/official.community-events/calendar/:runtimeBindingId/:scopeId/:calendarId.ics', async (request, reply) => {
-        const document = await deps.operations.eventsCalendarSubscriptionDocument(request.params, request.query);
+      server.get('/api/v1/plugins/:pluginId/calendar/:runtimeBindingId/:scopeId/:calendarId.ics', async (request, reply) => {
+        const params = request.params as Record<string, unknown> & { pluginId: string };
+        const document = await deps.operations.pluginCalendarSubscriptionDocument(params.pluginId, params, request.query);
         reply.header('Content-Disposition', `inline; filename="${document.filename}"`);
         reply.type(document.mimeType);
         return reply.send(document.body);

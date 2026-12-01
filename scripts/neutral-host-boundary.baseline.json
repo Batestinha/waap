@@ -14,14 +14,8 @@
   "src/platform/operatorConsole/client/src/pages/plugins/PluginsPage.tsx": {
     "community-plugin-id": 1
   },
-  "src/platform/operatorConsole/defaultModules.ts": {
-    "community-plugin-id": 1
-  },
   "src/platform/operatorConsole/machineRead.ts": {
     "community-plugin-id": 4
-  },
-  "src/platform/operatorConsole/operationsService.ts": {
-    "community-plugin-id": 1
   },
   "src/platform/operatorConsole/pluginStoreService.ts": {
     "community-plugin-id": 1

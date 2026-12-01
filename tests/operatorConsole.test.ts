@@ -2605,9 +2605,9 @@ describe('operator console', () => {
         configured: true
       }
     });
-    await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
+    await expect(operations.pluginCalendarSubscriptionDocument('official.community-events', { scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
-    await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-empty', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
+    await expect(operations.pluginCalendarSubscriptionDocument('official.community-events', { scopeId: 'scope-empty', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
     expect(existsSync(path.join(
       repoRoot,
@@ -2619,7 +2619,7 @@ describe('operator console', () => {
       'events.ics'
     ))).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
-    await expect(operations.eventsCalendarSubscriptionDocument({ scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'wrong' }))
+    await expect(operations.pluginCalendarSubscriptionDocument('official.community-events', { scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'wrong' }))
       .rejects.toMatchObject({ statusCode: 403 });
     await expect(pluginCall(operations, 'official.community-events', 'rotateEventsCalendarSubscriptionToken', { scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
       .resolves.toMatchObject({ tokenConfigured: true, url: expect.stringContaining('token=') });
@@ -3408,7 +3408,7 @@ describe('operator console', () => {
     });
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const operations = {
-      eventsCalendarSubscriptionDocument: vi.fn(async () => ({
+      pluginCalendarSubscriptionDocument: vi.fn(async () => ({
         filename: 'scope-1-events.ics',
         mimeType: 'text/calendar; charset=utf-8',
         body: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'
@@ -3430,7 +3430,7 @@ describe('operator console', () => {
     await server.close();
 
     expect(response.statusCode).toBe(401);
-    expect(operations.eventsCalendarSubscriptionDocument).not.toHaveBeenCalled();
+    expect(operations.pluginCalendarSubscriptionDocument).not.toHaveBeenCalled();
   });
 
   it('generates language packs under the repo language-packs directory', async () => {
