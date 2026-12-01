@@ -81,7 +81,7 @@ import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivate
 import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
 import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
 import { archiveView } from '../../platform/chatArchive/chatArchiveLineage';
-import { HOST_CONTRACTS, historyCourierId, hostContractProvider } from '../../platform/pluginRuntime/hostContracts';
+import { HOST_CONTRACTS, LEGACY_PROVIDERS, historyCourierId, hostContractProvider } from '../../platform/pluginRuntime/hostContracts';
 import { ScopeTransferNotices } from '../../platform/governance/scopes/scopeTransferNotices';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import { archivedPrivateContactLookup, createRedisPrivateMessageSafetyStore, markPrivateMessageNewcomer, markPrivateMessageRequester } from '../../platform/transport/privateMessageSafety';
@@ -1034,13 +1034,12 @@ async function main(): Promise<void> {
   // Neutral host: who owns registration and who decides archive access come from declared host contracts; the
   // plugin ids are only the legacy fallback for plugins that predate the declaration (hostContracts.ts).
   const loadedManifests = loadedPlugins.map((plugin) => plugin.manifest);
-  const registrationOwner = hostContractProvider(loadedManifests, HOST_CONTRACTS.workspaceRegistration,
-    [{ pluginId: 'official.integration-manager' }, { pluginId: 'official.workspace-connector' }]);
+  const registrationOwner = hostContractProvider(loadedManifests, HOST_CONTRACTS.workspaceRegistration, LEGACY_PROVIDERS.workspaceRegistration);
   const archiveAccessProvider = hostContractProvider(loadedManifests, HOST_CONTRACTS.chatArchiveAccess,
-    registrationOwner?.pluginId === 'official.integration-manager' ? [{ pluginId: 'official.chat-archive', serviceId: 'official.chat-archive.access.v1' }] : []);
+    LEGACY_PROVIDERS.chatArchiveAccess(registrationOwner?.pluginId));
   // A registration owner that delegates archive access (the manager) vs one that decides it itself (the bare connector).
-  const managerLoaded = Boolean(registrationOwner && (archiveAccessProvider || registrationOwner.pluginId === 'official.integration-manager'));
-  const connectionOwnerId = registrationOwner?.pluginId ?? 'official.workspace-connector';
+  const managerLoaded = Boolean(registrationOwner && (archiveAccessProvider || LEGACY_PROVIDERS.delegatesArchiveAccess(registrationOwner.pluginId)));
+  const connectionOwnerId = registrationOwner?.pluginId ?? LEGACY_PROVIDERS.workspaceRegistration[1].pluginId;
   // With a delegating owner but no archive-access provider loaded, no plugin owns archive scopes (as before).
   const archiveOwnerId = managerLoaded ? archiveAccessProvider?.pluginId ?? '' : connectionOwnerId;
   const archiveAccess = async (scopeId: string, feature: 'externalAccess' | 'browserLinks' | 'websiteNotices') => {

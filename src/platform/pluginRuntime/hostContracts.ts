@@ -14,9 +14,27 @@ export const HOST_CONTRACTS = {
   historyCourier: 'host.history-courier.v1'
 } as const;
 
-/** The history courier's plugin id (legacy fallback: the official one). */
+/**
+ * Transition only (listed as a migration adapter in the neutral-host boundary check): the providers each contract
+ * had before plugins declared it. Delete an entry once every supported release of its plugins declares the contract.
+ */
+export const LEGACY_PROVIDERS = {
+  workspaceRegistration: [{ pluginId: 'official.integration-manager' }, { pluginId: 'official.workspace-connector' }],
+  /** Only behind the manager: a bare connector decides archive access itself. */
+  chatArchiveAccess: (registrationOwnerId: string | undefined) => registrationOwnerId === 'official.integration-manager'
+    ? [{ pluginId: 'official.chat-archive', serviceId: 'official.chat-archive.access.v1' }] : [],
+  historyCourier: [{ pluginId: 'official.send-group-history' }],
+  /** Registration owners that hold the Workspace machine credential. */
+  registrationCredential: new Set(['official.integration-manager', 'official.workspace-connector']),
+  /** The registration owner whose catalog holds the OTP explanation texts. */
+  otpExplanationNamespace: 'official.integration-manager',
+  /** Registration owners that delegate archive access to an archive-access provider. */
+  delegatesArchiveAccess: (registrationOwnerId: string | undefined) => registrationOwnerId === 'official.integration-manager'
+} as const;
+
+/** The history courier's plugin id. */
 export function historyCourierId(manifests: readonly HostContractManifest[]): string | undefined {
-  return hostContractProvider(manifests, HOST_CONTRACTS.historyCourier, [{ pluginId: 'official.send-group-history' }])?.pluginId;
+  return hostContractProvider(manifests, HOST_CONTRACTS.historyCourier, LEGACY_PROVIDERS.historyCourier)?.pluginId;
 }
 
 export interface HostContractManifest {

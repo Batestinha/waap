@@ -1,4 +1,5 @@
 import { hostAuthenticationCodeSend } from '../../transport/privateMessageSafety';
+import { LEGACY_PROVIDERS } from '../../pluginRuntime/hostContracts';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { markPrivateMessageRequester } from '../../transport/privateMessageSafety';
 import { z } from 'zod';
@@ -28,9 +29,6 @@ import {
 } from './receiptStore';
 import { mfaSendFailureDisposition, sealMfaTransport } from './sendPath';
 
-
-/** Until the registration owner is passed in, its explanation texts live under the manager's catalog. */
-const REGISTRATION_OWNER_FALLBACK = 'official.integration-manager';
 export const TOPOMARE_MFA_WHATSAPP_PATH = '/v1/whatsapp/topomare-login-otp';
 export const TOPOMARE_PASSWORD_RECOVERY_WHATSAPP_PATH =
   '/v1/whatsapp/topomare-password-recovery-otp';
@@ -424,7 +422,7 @@ export class TopomareMfaWhatsappService {
       if (settings.otpCodeSeparate) {
         const purpose = request.purpose === TOPOMARE_MFA_WHATSAPP_PURPOSE ? 'login'
           : request.purpose === TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE ? 'registration' : 'recovery';
-        const key = `${this.options.explanationNamespace?.() ?? REGISTRATION_OWNER_FALLBACK}.otp.${purpose}Explanation`;
+        const key = `${this.options.explanationNamespace?.() ?? LEGACY_PROVIDERS.otpExplanationNamespace}.otp.${purpose}Explanation`;
         const configured = purpose === 'login' ? settings.otpLoginExplanation
           : purpose === 'registration' ? settings.otpRegistrationExplanation : settings.otpRecoveryExplanation;
         explanation = configured || translate(key);

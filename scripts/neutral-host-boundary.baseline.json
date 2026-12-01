@@ -2,12 +2,6 @@
   "src/adminBot/commands/scopeCommands.ts": {
     "community-inheritance-policy": 1
   },
-  "src/platform/chatArchive/archiveCourier.ts": {
-    "community-plugin-id": 1
-  },
-  "src/platform/governance/authz/storedIntegrationScopeMembers.ts": {
-    "community-plugin-id": 1
-  },
   "src/platform/governance/groups/groupManager.ts": {
     "community-scope-kind": 1,
     "community-inheritance-policy": 2
@@ -17,15 +11,6 @@
   },
   "src/platform/governance/scopes/scopeManager.ts": {
     "community-inheritance-policy": 2
-  },
-  "src/platform/integrations/topomareMfaWhatsapp/messageSettings.ts": {
-    "community-plugin-id": 1
-  },
-  "src/platform/integrations/topomareMfaWhatsapp/service.ts": {
-    "community-plugin-id": 1
-  },
-  "src/platform/jobs/processors.ts": {
-    "community-plugin-id": 1
   },
   "src/platform/operatorConsole/actionDefinitions.ts": {
     "community-plugin-id": 1,
@@ -56,9 +41,6 @@
   "src/platform/operatorConsole/pluginStoreService.ts": {
     "community-plugin-id": 1
   },
-  "src/platform/pluginRuntime/runtime/pluginDeploymentConfig.ts": {
-    "community-plugin-id": 2
-  },
   "src/platform/workflows/actionCatalog.ts": {
     "community-plugin-id": 1
   },
@@ -67,8 +49,5 @@
   },
   "src/plugins/official/nl-assistant/manifest.ts": {
     "community-plugin-id": 3
-  },
-  "src/runtime/accountRuntime/main.ts": {
-    "community-plugin-id": 7
   }
 }
