@@ -27,11 +27,12 @@ export interface ConsoleViewField {
   key: string;
   label: string;
   /**
-   * `time` is HH:MM local time; `multiselect` holds a list of option values. `workflow` (Core API 0.3.49) edits a
+   * `time` is HH:MM local time; `date` (Core API 0.3.50) is a YYYY-MM-DD calendar date; `multiselect` holds a list of
+   * option values. `workflow` (Core API 0.3.49) edits a
    * workflow program ({ version: 1, nodes }) with the host's workflow editor; `catalog` names the endpoint that lists
    * the actions it may use.
    */
-  kind: 'text' | 'textarea' | 'number' | 'switch' | 'select' | 'multiselect' | 'time' | 'workflow';
+  kind: 'text' | 'textarea' | 'number' | 'switch' | 'select' | 'multiselect' | 'time' | 'date' | 'workflow';
   value?: string | number | boolean | string[] | Record<string, unknown> | null | undefined;
   options?: Array<{ value: string; label: string }> | undefined;
   help?: string | undefined;
@@ -63,12 +64,27 @@ export interface ConsoleView {
   blocks: ConsoleViewBlock[];
 }
 
+/**
+ * What an action's endpoint may answer besides any JSON (Core API 0.3.50): a `notice` the console shows the operator
+ * instead of the generic "done", for results worth reading (a size check, a count). Plain text, at most 4000 characters.
+ */
+export function consoleViewActionNotice(response: unknown): { text: string; tone: 'success' | 'info' | 'warning' } | undefined {
+  if (!response || typeof response !== 'object' || Array.isArray(response)) return undefined;
+  const notice = (response as Record<string, unknown>).notice;
+  if (typeof notice === 'string' && notice.trim() && notice.length <= CONSOLE_VIEW_LIMITS.text) return { text: notice, tone: 'success' };
+  if (!notice || typeof notice !== 'object' || Array.isArray(notice)) return undefined;
+  const { text: noticeText, tone: noticeTone } = notice as Record<string, unknown>;
+  if (typeof noticeText !== 'string' || !noticeText.trim() || noticeText.length > CONSOLE_VIEW_LIMITS.text) return undefined;
+  return { text: noticeText, tone: noticeTone === 'info' || noticeTone === 'warning' ? noticeTone : 'success' };
+}
+
 export type ConsoleViewParseResult = { ok: true; view: ConsoleView } | { ok: false; reason: string };
 
 const TONES = new Set(['default', 'muted', 'success', 'warning', 'error', 'info']);
 const ALERT_TONES = new Set(['info', 'success', 'warning', 'error']);
 const ACTION_TONES = new Set(['default', 'primary', 'danger']);
-const FIELD_KINDS = new Set(['text', 'textarea', 'number', 'switch', 'select', 'multiselect', 'time', 'workflow']);
+const FIELD_KINDS = new Set(['text', 'textarea', 'number', 'switch', 'select', 'multiselect', 'time', 'date', 'workflow']);
+const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 const KEY = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 
@@ -171,6 +187,7 @@ function block(raw: unknown, where: string, endpoints: ReadonlySet<string>): Con
           if (v !== undefined && (!Array.isArray(v) || v.some((item) => typeof item !== 'string'))) throw new ViewError(`${where}.fields[${index}].value must be a list of option values`);
         } else if (v !== undefined && v !== null && typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new ViewError(`${where}.fields[${index}].value is not a field value`);
         if (kind === 'time' && typeof v === 'string' && !TIME.test(v)) throw new ViewError(`${where}.fields[${index}].value must be HH:MM`);
+        if (kind === 'date' && typeof v === 'string' && v !== '' && !DATE.test(v)) throw new ViewError(`${where}.fields[${index}].value must be YYYY-MM-DD`);
         const catalog = f.catalog === undefined ? undefined : key(f.catalog, `${where}.fields[${index}].catalog`);
         if (kind === 'workflow' && (!catalog || !endpoints.has(catalog))) throw new ViewError(`${where}.fields[${index}].catalog must be one of the panel's endpoints`);
         if (kind !== 'workflow' && catalog !== undefined) throw new ViewError(`${where}.fields[${index}].catalog is only for workflow fields`);

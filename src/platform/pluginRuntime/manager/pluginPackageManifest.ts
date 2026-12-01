@@ -835,10 +835,14 @@ function isPathInside(candidate: string, root: string): boolean {
 }
 
 /**
- * Generic host catalogs a declared panel may read besides its own operations (Core API 0.3.49): the workflow
- * action catalog behind console-view `workflow` fields. Read-only, and they name no plugin.
+ * Generic host endpoints a declared panel may use besides its own operations, each naming no plugin: the workflow
+ * action catalog behind console-view `workflow` fields (Core API 0.3.49) and the chat archive's history fetch, a
+ * confirmed host action with its own audit and permission (Core API 0.3.50).
  */
-export const GENERIC_PANEL_READ_ENDPOINTS: ReadonlySet<string> = new Set(['/api/v1/operator-console/workflow-actions']);
+export const GENERIC_PANEL_HOST_ENDPOINTS: ReadonlySet<string> = new Set([
+  '/api/v1/operator-console/workflow-actions',
+  '/api/v1/operator-console/actions/chatArchive.replayNow'
+]);
 
 /**
  * A declared panel may only use the plugin's own builder namespace (or a generic builder) and
@@ -858,7 +862,7 @@ export function pluginPanelProblems(
   }
   const prefix = `/api/v1/plugins/${manifest.pluginId}/:scopeId/operations/`;
   for (const [name, endpoint] of Object.entries(panel.builderEndpoints)) {
-    if (GENERIC_PANEL_READ_ENDPOINTS.has(endpoint)) continue;
+    if (GENERIC_PANEL_HOST_ENDPOINTS.has(endpoint)) continue;
     const match = endpoint.startsWith(prefix) ? /^([A-Za-z][A-Za-z0-9_-]*)(\?[A-Za-z0-9_]+=:[A-Za-z0-9_]+(&[A-Za-z0-9_]+=:[A-Za-z0-9_]+)*)?$/.exec(endpoint.slice(prefix.length)) : null;
     if (!match || !operations.has(`${manifest.pluginId}.${match[1]}`)) {
       problems.push(`Panel endpoint ${name} must call a declared operation of ${manifest.pluginId} on the shared route`);

@@ -49,7 +49,11 @@ describe('plugin-declared console panels', () => {
     expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations }, { ...panel, stateOperation: 'terminate' }))
       .toEqual([expect.stringContaining('not a declared read operation')]);
     expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations }, { ...panel, builderId: 'generic.table.v1' })).toEqual([]);
-    // Core API 0.3.49: the generic workflow action catalog is the one host read endpoint a panel may list.
+    // Core API 0.3.49/0.3.50: the workflow action catalog and the chat-archive history fetch are the host endpoints a panel may list.
+    expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations },
+      { ...panel, builderEndpoints: { ...panel.builderEndpoints, replay: '/api/v1/operator-console/actions/chatArchive.replayNow' } })).toEqual([]);
+    expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations },
+      { ...panel, builderEndpoints: { ...panel.builderEndpoints, stop: '/api/v1/operator-console/actions/compose.bot.stop' } })).toEqual([expect.stringContaining('Panel endpoint stop')]);
     expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations },
       { ...panel, builderEndpoints: { ...panel.builderEndpoints, actions: '/api/v1/operator-console/workflow-actions' } })).toEqual([]);
     expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations },

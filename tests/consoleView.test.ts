@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONSOLE_VIEW_LIMITS, consoleViewActionUrl, parseConsoleView } from '../packages/plugin-sdk/src/console-view';
+import { CONSOLE_VIEW_LIMITS, consoleViewActionNotice, consoleViewActionUrl, parseConsoleView } from '../packages/plugin-sdk/src/console-view';
 import { cellText, TIME_24H } from '../src/platform/operatorConsole/client/src/builders/GenericConsoleView';
 
 const endpoints = ['state', 'terminate', 'save'];
@@ -76,5 +76,20 @@ describe('console-view.v1', () => {
     expect(parseConsoleView(form([{ ...kind, catalog: 'save' }]), endpoints)).toEqual({ ok: false, reason: expect.stringContaining('only for workflow fields') });
     expect(parseConsoleView(form([kind, { key: 'minutes', label: 'Minutes', kind: 'number', visibleWhen: { field: 'missing', values: ['x'] } }]), endpoints))
       .toEqual({ ok: false, reason: expect.stringContaining('must be another field of this form') });
+  });
+
+  it('accepts calendar dates and reads action notices (Core API 0.3.50)', () => {
+    const form = (value: unknown) => ({ kind: 'console-view.v1', blocks: [{ type: 'form', id: 'replay',
+      fields: [{ key: 'since', label: 'Since', kind: 'date', ...(value === undefined ? {} : { value }) }], submit: { label: 'Fetch', endpoint: 'save' } }] });
+    expect(parseConsoleView(form('2026-12-01'), endpoints).ok).toBe(true);
+    expect(parseConsoleView(form(undefined), endpoints).ok).toBe(true);
+    expect(parseConsoleView(form('01/12/2026'), endpoints)).toEqual({ ok: false, reason: expect.stringContaining('YYYY-MM-DD') });
+    expect(parseConsoleView(form('2026-13-01'), endpoints).ok).toBe(false);
+    expect(consoleViewActionNotice({ notice: 'Text 120 KB, HTML 300 KB' })).toEqual({ text: 'Text 120 KB, HTML 300 KB', tone: 'success' });
+    expect(consoleViewActionNotice({ notice: { text: 'Too large for WhatsApp', tone: 'warning' } })).toEqual({ text: 'Too large for WhatsApp', tone: 'warning' });
+    expect(consoleViewActionNotice({ notice: { text: 'x', tone: 'error' } })).toEqual({ text: 'x', tone: 'success' });
+    for (const none of [undefined, null, [], { changed: true }, { notice: '' }, { notice: 'x'.repeat(CONSOLE_VIEW_LIMITS.text + 1) }]) {
+      expect(consoleViewActionNotice(none)).toBeUndefined();
+    }
   });
 });

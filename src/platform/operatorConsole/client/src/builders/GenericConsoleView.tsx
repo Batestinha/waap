@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Form, Input, InputNumber, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import {
+  consoleViewActionNotice,
   consoleViewActionUrl,
   parseConsoleView,
   type ConsoleView,
@@ -21,7 +22,7 @@ import { WorkflowProgramBuilder, type WorkflowBuilderAction } from './WorkflowPr
 import type { WorkflowProgram } from '../../../../workflows/contracts';
 
 /**
- * Generic renderer for plugin console views (Core API 0.3.41; workflow fields and visibleWhen 0.3.49). The panel's `state` endpoint
+ * Generic renderer for plugin console views (Core API 0.3.41; workflow fields and visibleWhen 0.3.49; date fields, host actions and notices 0.3.50). The panel's `state` endpoint
  * returns a console-view.v1 document; this host component draws it. Actions only call the
  * panel's own declared endpoints, and the view reloads after each one.
  */
@@ -112,7 +113,8 @@ function ViewFormItem(props: { field: ConsoleViewField; endpoints: Record<string
   return <Form.Item name={field.key} label={field.label} {...(field.help ? { extra: field.help } : {})}
     valuePropName={field.kind === 'switch' ? 'checked' : 'value'} rules={[
       ...(field.required ? [{ required: true, message: `${field.label} is required.` }] : []),
-      ...(field.kind === 'time' ? [{ pattern: TIME_24H, message: `${field.label}: use 24-hour HH:MM, for example 09:30 or 21:00.` }] : [])
+      ...(field.kind === 'time' ? [{ pattern: TIME_24H, message: `${field.label}: use 24-hour HH:MM, for example 09:30 or 21:00.` }] : []),
+      ...(field.kind === 'date' ? [{ pattern: /^\d{4}-\d{2}-\d{2}$/, message: `${field.label}: use a date like 2026-12-01.` }] : [])
     ]}>
     {field.kind === 'workflow'
       ? <WorkflowFieldInput catalog={field.catalog ? props.endpoints[field.catalog] : undefined} context={props.context} />
@@ -151,8 +153,11 @@ function useViewAction(props: { endpoints: Record<string, string>; context: Reco
       const template = props.endpoints[action.endpoint];
       if (!template) throw new Error('This action is not one of the panel\'s endpoints.');
       const url = withQueryParams(consoleViewActionUrl(template, props.context, action.params), { runtimeBindingId: props.context.runtimeBindingId });
-      await api(url, { method: 'POST', bodyJson: { ...(action.body ?? {}), ...values } });
-      message.success(`${action.label}: done.`);
+      // The runtime binding travels in the body too: host actions (Core API 0.3.50) read it there.
+      const response = await api<unknown>(url, { method: 'POST', bodyJson: { ...(action.body ?? {}), ...values, runtimeBindingId: props.context.runtimeBindingId } });
+      const notice = consoleViewActionNotice(response);
+      if (notice) message.open({ type: notice.tone, content: notice.text, duration: 8 });
+      else message.success(`${action.label}: done.`);
       props.onDone();
     } catch (error) {
       message.error(errorMessage(error));
@@ -170,6 +175,8 @@ function fieldInput(field: ConsoleViewField): ReactElement {
     case 'multiselect': return <Checkbox.Group aria-label={field.label} options={field.options ?? []} />;
     // Always 24 h (HH:MM), like stored values and the table; the browser's picker follows the OS clock.
     case 'time': return <Input inputMode="numeric" placeholder="HH:MM" maxLength={5} aria-label={field.label} style={{ maxWidth: 140 }} />;
+    // A plain calendar date as text (YYYY-MM-DD), as the plugin stores it; the browser offers its date picker.
+    case 'date': return <Input type="date" aria-label={field.label} style={{ maxWidth: 200 }} />;
     default: return <Input aria-label={field.label} />;
   }
 }
