@@ -1403,9 +1403,11 @@ export class GroupManager {
     if (!group || group.displayName === normalized) {
       return;
     }
-    if (!isPlaceholderGroupDisplayName(group.displayName, chatId)) {
-      logger.info({ chatId, groupId }, 'Group renamed in WhatsApp; following the new name');
+    if (isPlaceholderGroupDisplayName(group.displayName, chatId)) {
+      await this.db.groupRegistry.update({ where: { id: groupId }, data: { displayName: normalized } });
+      return;
     }
+    logger.info({ chatId, groupId }, 'Group renamed in WhatsApp; following the new name');
     await this.db.$transaction(async (tx) => {
       await Promise.all([
         tx.groupRegistry.update({ where: { id: groupId }, data: { displayName: normalized } }),
