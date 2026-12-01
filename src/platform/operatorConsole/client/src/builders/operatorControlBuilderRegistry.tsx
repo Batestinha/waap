@@ -8,6 +8,7 @@ import { ResourceView } from '../components/ResourceView';
 import { asRecord, stringValue, type JsonRecord } from '../components/value';
 import type { ControlValueResponse } from '../types';
 import { GenericConsoleView } from './GenericConsoleView';
+import { GenericConfiguredMessagesBuilder } from './GenericConfiguredMessagesBuilder';
 
 export interface OperatorControlBuilderSaveOptions {
   fieldEdit?: { controlId: string; fieldPath: Array<string | number>; fieldGuards?: Array<{ path: Array<string | number>; expectedValue: string }>; translateFromSource?: boolean; sourceLocale?: string; expectedValue: unknown; value: unknown } | undefined;
@@ -41,6 +42,7 @@ export function operatorControlBuilder(id: string): OperatorControlBuilderRender
 registerOperatorControlBuilder('generic.endpoint-action-panel.v1', (props) => <GenericEndpointActionPanel {...props} />);
 // Core API 0.3.41: plugin views drawn by the host (console-view.v1).
 registerOperatorControlBuilder('generic.console-view.v1', (props) => <GenericConsoleView {...props} />);
+registerOperatorControlBuilder('generic.configured-messages.v1', (props) => <GenericConfiguredMessagesBuilder {...props} />);
 registerOperatorControlBuilder('generic.endpoint-status-card.v1', (props) => <GenericEndpointStatusCard {...props} />);
 
 function GenericEndpointActionPanel(props: OperatorControlBuilderProps): ReactElement {

@@ -18,7 +18,7 @@ const humanize = (value: string) => value.replace(/([a-z])([A-Z])/gu, '$1 $2').r
 
 const languageName = (locale: string) => `${new Intl.DisplayNames(['en'], { type: 'language' }).of(locale) ?? locale} (${locale})`;
 
-export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & { communityLocale: string; textCapabilities?: (profile: JsonRecord | undefined, path: Array<string | number>) => TextEditorCapabilities }) {
+export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & { communityLocale: string; textCapabilities?: (profile: JsonRecord | undefined, path: Array<string | number>) => TextEditorCapabilities | undefined }) {
   const messages = asRecord(props.config.messages);
   const locale = stringValue(messages.defaultLocale, 'en');
   const [showEditor, setShowEditor] = useState(false);
@@ -48,8 +48,8 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
   const rawProfile = asArray(props.config.eventProfiles).map(asRecord).find(row => stringValue(row.id) === selected?.profile);
   const capabilities: TextEditorCapabilities = selected?.catalogKey
     ? { variables: (selected.variables ?? []).map(token => ({ token, label: humanize(token), sampleValue: `[${humanize(token)}]` })), dialect: 'conditional-values-v2', mentions: { people: true, groups: true, all: true } }
-    : selected && props.textCapabilities
-      ? props.textCapabilities(rawProfile, selected.path) : { variables: (selected?.variables ?? []).map(token => ({ token, label: humanize(token), sampleValue: `[${humanize(token)}]` })), dialect: selected?.dialect };
+    : (selected && props.textCapabilities?.(rawProfile, selected.path))
+      ?? { variables: (selected?.variables ?? []).map(token => ({ token, label: humanize(token), sampleValue: `[${humanize(token)}]` })), dialect: selected?.dialect };
   return <Space direction="vertical" className="full-width configured-messages-builder" size="middle">
     <Typography.Text type="secondary">Write in the message's original language. Saving automatically updates other languages; the bot uses the selected conversation or recipient language. Updates keep your saved wording.</Typography.Text>
     <WorkbenchLayout className={`configured-messages-workbench${showEditor ? ' is-editing' : ''}`}
