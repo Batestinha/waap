@@ -63,9 +63,6 @@
   "src/platform/pluginRuntime/runtime/pluginDeploymentConfig.ts": {
     "community-plugin-id": 2
   },
-  "src/platform/pluginRuntime/runtime/pluginScopeResolver.ts": {
-    "community-scope-kind": 1
-  },
   "src/platform/workflows/actionCatalog.ts": {
     "community-plugin-id": 1
   },
