@@ -20,7 +20,8 @@ import { api, errorMessage, withQueryParams } from '../../api/client';
 import { asArray, asRecord, displayNameForRecord, readableDisplayNameForRecord, numberValue, rowKey, stringValue, titleCase, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
-const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'COMMUNITY_LIKE', 'STANDALONE_GROUP', 'GLOBAL'];
+// The community kind is retired (12-01): a community is a GROUP_BUNDLE marked as a member collection.
+const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'STANDALONE_GROUP', 'GLOBAL'];
 type ScopeActionDrawer = 'create' | 'duplicate' | 'rename' | 'delete';
 type ScopeConfigDrawer = 'plugins' | 'roles' | 'language' | 'ai' | 'archive';
 
@@ -661,7 +662,6 @@ export function ScopeDetail(props: {
 function scopeKindLabel(kind: unknown): string {
   const value = stringValue(kind);
   if (value === 'GLOBAL') return 'Everything';
-  if (value === 'COMMUNITY_LIKE') return 'Community';
   if (value === 'GROUP_LIKE') return 'Group';
   const text = value.replace(/_LIKE$/, '').replace(/_/g, ' ').toLowerCase();
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Shared setting';
@@ -672,7 +672,7 @@ function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
   return (
     <div className="scope-summary-panel">
       <FactList facts={[
-        { label: 'Kind', value: scopeKindLabel(props.scope.kind) },
+        { label: 'Kind', value: `${scopeKindLabel(props.scope.kind)}${props.scope.memberCollection === true ? ' · member collection' : ''}` },
         { label: 'Groups', value: String(asArray(props.scope.groups).length) },
         { label: 'Plugins on', value: `${instances.filter(instance => instance.enabled === true).length} of ${instances.length}` },
         { label: 'People with a role', value: String(asArray(props.scope.roleAssignments).length) },

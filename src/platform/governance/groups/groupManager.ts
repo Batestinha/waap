@@ -81,7 +81,7 @@ export interface GroupScopeSummary {
   id: string;
   name: string;
   kind: ScopeKind;
-  /** People in any of its groups count as its members (replaces the COMMUNITY_LIKE kind as the marker). */
+  /** People in any of its groups count as its members (replaces the retired community kind as the marker). */
   memberCollection: boolean;
   parentScopeId?: string | undefined;
   parentName?: string | undefined;
@@ -914,9 +914,11 @@ export class GroupManager {
   async newScope(actorWid: string, kind: ScopeKind, name: string): Promise<string> {
     await ensureWhatsAppAccount(this.db, this.whatsAppAccountId);
     const actor = await this.identityAddresses.ensureIdentity(actorWid);
+    // The retired community kind (12-01) still works as a request: an ordinary collection whose people are members.
+    const memberCollection = kind === ScopeKind.COMMUNITY_LIKE;
     const scope = await this.db.scope.create({
-      data: { whatsAppAccountId: this.whatsAppAccountId, kind, name, createdByIdentityId: actor.id,
-        memberCollection: kind === ScopeKind.COMMUNITY_LIKE }
+      data: { whatsAppAccountId: this.whatsAppAccountId, kind: memberCollection ? ScopeKind.GROUP_BUNDLE : kind, name, createdByIdentityId: actor.id,
+        memberCollection }
     });
     await this.audit.record({
       actorIdentityId: actor.id,

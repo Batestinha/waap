@@ -1018,7 +1018,7 @@ function ManagementTab(props: {
   const [savingInheritance, setSavingInheritance] = useState(false);
   const isCommunity = props.kind === 'community' || props.group.communityMetadata?.isCommunity === true;
   const inheritedScopes = (props.group.scopes ?? [])
-    .filter((scope) => (scope.memberCollection ?? scope.kind === 'COMMUNITY_LIKE') && scope.directlyAttached);
+    .filter((scope) => scope.memberCollection === true && scope.directlyAttached);
   const inheritanceEnabled = props.group.communityPolicy?.enabled === true;
   const target = groupManagementBody(props.runtimeBindingId);
   const runCommunityPolicyAction = async (body: Record<string, unknown>, success: string) => {
