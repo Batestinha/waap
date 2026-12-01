@@ -1,5 +1,6 @@
 import type { PluginManifest } from '../pluginRuntime/manifest';
 import { assertWorkflowBindings } from './schemaValidation';
+import { LEGACY_PROVIDERS, hostContractProvider, workflowCallerContract } from '../pluginRuntime/hostContracts';
 import type { PluginServiceRegistryProvider } from '../pluginRuntime/pluginServices';
 import {
   preparedActionSchema, workflowActionDeclarationSchema, workflowActionResultSchema,
@@ -72,7 +73,12 @@ export class WorkflowActionCatalog {
   private async call(principal: WorkflowPrincipal, actionId: string, version: number, method: keyof WorkflowActionDeclaration['methods'], input: unknown): Promise<unknown> {
     const action = (await this.list(principal)).find((candidate) => candidate.actionId === actionId && candidate.version === version);
     if (!action) throw new WorkflowActionUnavailableError(`Workflow action is unavailable or unauthorized: ${actionId}@${version}`);
-    return this.deps.services.forPlugin(principal.source === 'assistant' ? 'official.nl-assistant' : 'official.poll-assistant').call({
+    // Neutral host: the run acts as the plugin declaring the workflow-caller contract for its source.
+    // Until a plugin declares it, the caller is the plugin that always played the part (loaded or not, as before).
+    const legacy = LEGACY_PROVIDERS.workflowCaller[principal.source];
+    const caller = hostContractProvider(this.deps.manifests(), workflowCallerContract(principal.source), legacy)?.pluginId
+      ?? legacy[0]!.pluginId;
+    return this.deps.services.forPlugin(caller).call({
       serviceId: action.serviceId,
       method: action.methods[method],
       scopeId: principal.scopeId,

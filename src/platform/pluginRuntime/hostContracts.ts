@@ -15,6 +15,14 @@ export const HOST_CONTRACTS = {
 } as const;
 
 /**
+ * The plugin a workflow of this source acts as when it calls a declared workflow action's service: the assistant's
+ * runs act as the assistant plugin, poll-outcome runs as the plugin that runs the polls.
+ */
+export function workflowCallerContract(source: 'assistant' | 'poll_outcome'): string {
+  return `host.workflow-caller.${source.replace(/_/g, '-')}.v1`;
+}
+
+/**
  * Transition only (listed as a migration adapter in the neutral-host boundary check): the providers each contract
  * had before plugins declared it. Delete an entry once every supported release of its plugins declares the contract.
  */
@@ -24,6 +32,11 @@ export const LEGACY_PROVIDERS = {
   chatArchiveAccess: (registrationOwnerId: string | undefined) => registrationOwnerId === 'official.integration-manager'
     ? [{ pluginId: 'official.chat-archive', serviceId: 'official.chat-archive.access.v1' }] : [],
   historyCourier: [{ pluginId: 'official.send-group-history' }],
+  /** By workflow source (workflowCallerContract). */
+  workflowCaller: {
+    assistant: [{ pluginId: 'official.nl-assistant' }],
+    poll_outcome: [{ pluginId: 'official.poll-assistant' }]
+  },
   /** Registration owners that hold the Workspace machine credential. */
   registrationCredential: new Set(['official.integration-manager', 'official.workspace-connector']),
   /** The registration owner whose catalog holds the OTP explanation texts. */

@@ -5,12 +5,6 @@
   "src/platform/operatorConsole/machineRead.ts": {
     "community-plugin-id": 4
   },
-  "src/platform/workflows/actionCatalog.ts": {
-    "community-plugin-id": 1
-  },
-  "src/plugins/official/index.ts": {
-    "community-plugin-id": 1
-  },
   "src/plugins/official/nl-assistant/manifest.ts": {
     "community-plugin-id": 3
   }

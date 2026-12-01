@@ -34,3 +34,13 @@ describe('host contracts', () => {
     expect(hostContractProvider([], HOST_CONTRACTS.workspaceRegistration, legacyOwners)).toBeUndefined();
   });
 });
+
+describe('workflow caller contract', () => {
+  it('names the contract per source and resolves a declaring plugin', async () => {
+    const { hostContractProvider, workflowCallerContract } = await import('../src/platform/pluginRuntime/hostContracts');
+    expect(workflowCallerContract('poll_outcome')).toBe('host.workflow-caller.poll-outcome.v1');
+    expect(workflowCallerContract('assistant')).toBe('host.workflow-caller.assistant.v1');
+    expect(hostContractProvider([{ pluginId: 'vendor.polls', hostContracts: [{ contract: 'host.workflow-caller.poll-outcome.v1' }] }],
+      workflowCallerContract('poll_outcome'))?.pluginId).toBe('vendor.polls');
+  });
+});
