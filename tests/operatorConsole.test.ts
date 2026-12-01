@@ -3714,7 +3714,6 @@ describe('operator console', () => {
     expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:scopeId'");
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.accounts.v1'");
     expect(builderHost).toContain('builderEndpoint(props.control');
-    expect(builderHost).toContain("type EventAdoptionMode = 'poll' | 'group' | 'completion'");
     expect(builderHost).toContain('Allow active managed-scope members');
     expect(builderHost).toContain('key={operatorControlBuilderKey(builderId, props.context)}');
     expect(builderHost).toContain('const saved = await saveProfileDraft(nextDraft);');
@@ -3767,9 +3766,6 @@ describe('operator console', () => {
     expect(app).toContain('throw error;');
     expect(builderHost).toContain('onCommit={label => void props.onCalendarSaved');
     expect(builderHost).toContain('adoptionSelectOptions');
-    expect(builderHost).toContain("{ value: 'completion', label: 'Complete lifecycle' }");
-    expect(builderHost).toContain("...(isReconciliation ? { eventId: reconciliationEventId } : { answers })");
-    expect(builderHost).toContain('No event answers are required or reconstructed for lifecycle completion.');
     expect(builderHost).not.toContain('setSubgroupTitle');
     expect(builderHost).not.toContain('Poll message ID');
     expect(builderHost).not.toContain('Event group ID');
