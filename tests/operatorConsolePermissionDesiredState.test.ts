@@ -36,7 +36,7 @@ describe('operator-console desired permission editors', () => {
     expect(selector).toContain('current members have access');
 
     expect(builderHost).toContain("'generic.operation-permissions.v1'");
-    expect(builderHost.match(/<DesiredPermissionSelector/g)).toHaveLength(4);
+    expect(builderHost.match(/<DesiredPermissionSelector/g)).toHaveLength(3);
     expect(builderHost).toContain('previousAction={previousAction}');
     expect(builderHost).toContain('previousPersistedAction.current');
     expect(builderHost).toContain('function eventAccountIdentityId');

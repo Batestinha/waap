@@ -63,6 +63,7 @@ describe('plugin-declared console panels', () => {
 
   it('renders every declared operation permission on the generic card, with no plugin special-cased', () => {
     const parsed = pluginPackageManifestSchema.parse(manifest({
+      requiredPermissions: ['events.upload'],
       operationPermissions: [{ id: 'vendor.events.upload', action: 'events.upload', title: 'Upload', description: 'Upload photos.', defaultAccess: 'explicit' }],
       operatorConsole: {}
     }));
