@@ -66,8 +66,11 @@ describe('plugin registry index', () => {
 
   it('rejects registry archives that omit their checksum', async () => {
     const version = versionEntry({ checksumSha256: undefined });
-    await expect(loadPluginRegistryIndex(registryFile(registryIndex({ versions: [version] }))))
-      .rejects.toThrow('Archive packages require a SHA-256 checksum');
+    // The version is unreadable: it is left out (with the reason), not offered for install.
+    const skipped: Array<{ reason: string }> = [];
+    const index = await loadPluginRegistryIndex(registryFile(registryIndex({ versions: [version] })), { onSkipped: entry => skipped.push(entry) });
+    expect(index.plugins).toEqual([]);
+    expect(skipped[0]?.reason).toContain('Archive packages require a SHA-256 checksum');
   });
 
   it('reports incompatible versions when no compatible version matches', async () => {
@@ -155,9 +158,9 @@ describe('plugin registry index', () => {
       schemaVersion: 1,
       plugins: [{ versions: [{ help }] }]
     });
-    await expect(loadPluginRegistryIndex(invalid)).rejects.toThrow(
-      'Help topic references undeclared command /vendor run'
-    );
+    const skipped: Array<{ reason: string }> = [];
+    await expect(loadPluginRegistryIndex(invalid, { onSkipped: entry => skipped.push(entry) })).resolves.toMatchObject({ plugins: [] });
+    expect(skipped[0]?.reason).toContain('Help topic references undeclared command /vendor run');
   });
 });
 
