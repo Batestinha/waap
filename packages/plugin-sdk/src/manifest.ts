@@ -301,6 +301,8 @@ export interface PluginRoleDeclaration {
   labelKey: string;
   descriptionKey: string;
   permissions: string[];
+  /** Core API 0.3.47: holders of this role count as administrators of the scope (e.g. on the Access page). */
+  administrator?: boolean | undefined;
 }
 
 /** Permission grants from a plugin role must stay inside that plugin's namespace. */
