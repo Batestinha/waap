@@ -3,7 +3,7 @@ import type { Readable } from 'node:stream';
 import { WHATSAPP_WEB_FILE_LIMIT } from './whatsappWebFiles';
 import { OPERATOR_UPLOAD_LIMIT } from './operatorAttachmentStore';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
-import { machineReadApiAllowed, machineReadManifest, machineReadPluginStore } from './machineRead';
+import { machineReadApiAllowed, machineReadManifest, machineReadPluginStore, machineReadablePlugins } from './machineRead';
 import { TRAFFIC_PRESET_ACTION } from './trafficPolicy';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -126,8 +126,11 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
         }
         if (pathname === '/api/v1/operator-console/session') return reply.send(principal);
         if (pathname === '/api/v1/operator-console/manifest') {
+          const readable = deps.config.machineReadRuntimeBindingId
+            ? machineReadablePlugins(await deps.operations.pluginStoreOverview({ runtimeBindingId: deps.config.machineReadRuntimeBindingId }))
+            : new Set<string>();
           return reply.send(machineReadManifest(deps.registry.manifest(deps.config,
-            await pluginPages.moduleManifests(), frontendStatusForRequest(frontendBuild, request))));
+            await pluginPages.moduleManifests(), frontendStatusForRequest(frontendBuild, request)), readable));
         }
         if (pathname === '/api/v1/health') return reply.send({ ok: true, service: 'operator-console' });
         const runtimeBindingId = deps.config.machineReadRuntimeBindingId;
@@ -146,8 +149,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
           return reply.send(await deps.operations.machineReadRoles(runtimeBindingId, query.locale ?? 'en'));
         }
         if (pathname === '/api/v1/plugin-store') {
-          const query = z.object({ scopeId: z.string().min(1).max(160).optional() }).parse(request.query);
-          return reply.send(machineReadPluginStore(await deps.operations.pluginStoreOverview({ runtimeBindingId }), query.scopeId));
+          const query = z.object({ scopeId: z.string().min(1).max(160).optional(), pluginId: z.string().min(1).max(160).optional() }).parse(request.query);
+          return reply.send(machineReadPluginStore(await deps.operations.pluginStoreOverview({ runtimeBindingId }), query.scopeId, query.pluginId));
         }
       }
     } catch (error) {

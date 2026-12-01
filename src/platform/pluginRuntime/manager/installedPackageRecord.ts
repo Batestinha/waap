@@ -6,7 +6,8 @@ import { isDeepStrictEqual } from 'node:util';
  * index. Only fields that need no install-time review belong here; a field that needs operator consent must refuse
  * the load until the plugin is reinstalled through a host that reviews it.
  */
-export const UNRECORDED_FIELDS_TAKEN_FROM_ARTIFACT: readonly string[] = ['hostContracts', 'roles.*.administrator'];
+export const UNRECORDED_FIELDS_TAKEN_FROM_ARTIFACT: readonly string[] = ['hostContracts', 'roles.*.administrator',
+  'operatorConsole.controls.*.machineRead'];
 
 export interface InstalledPackageComparison {
   matches: boolean;

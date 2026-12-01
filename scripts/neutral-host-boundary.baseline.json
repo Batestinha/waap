@@ -1,8 +1,5 @@
 {
   "src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx": {
     "community-plugin-id": 11
-  },
-  "src/platform/operatorConsole/machineRead.ts": {
-    "community-plugin-id": 4
   }
 }

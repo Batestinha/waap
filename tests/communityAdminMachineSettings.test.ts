@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { machineReadPluginStore } from '../src/platform/operatorConsole/machineRead';
+import { machineReadManifest, machineReadPluginStore, machineReadablePlugins } from '../src/platform/operatorConsole/machineRead';
 
 describe('scoped community administration settings for the browser reader', () => {
   it('publishes only declared dependency IDs, ranges and optionality', () => {
@@ -20,5 +20,35 @@ describe('scoped community administration settings for the browser reader', () =
     expect(machineReadPluginStore(input,'inside').settings).toEqual([{section:'Join approval',label:'Approval',value:'require'}]);
     expect(machineReadPluginStore(input,'elsewhere').settings).toEqual([]);
     expect(machineReadPluginStore(input).settings).toBeUndefined();
+  });
+  it('reads only the controls a plugin marks machineRead, and only its declared option strings', () => {
+    const pluginId = 'vendor.rules';
+    const input = { installations: [{ pluginId, status:'INSTALLED', trustLevel:'OFFICIAL', packageManifestJson:{ name:'Rules', operatorConsole:{controls:[
+      { path:'mode', label:'Mode', section:'General', machineRead:true, ui:{ options:[{ value:'strict', label:'Strict' }] } },
+      { path:'limit', label:'Limit', section:'General', machineRead:true },
+      { path:'secret', label:'Secret', section:'General' }
+    ]}} }], instances:[{ pluginId, scopeId:'s1', configJson:{ mode:'strict', limit:5, secret:'x' } },
+      { pluginId, scopeId:'s2', configJson:{ mode:'free text', limit:5 } }], plugins:[] };
+    expect([...machineReadablePlugins(input)]).toEqual([pluginId]);
+    expect(machineReadPluginStore(input, 's1', pluginId)).toMatchObject({ settingsPluginName:'Rules', settings:[
+      { section:'General', label:'Mode', value:'strict' }, { section:'General', label:'Limit', value:5 }] });
+    expect(machineReadPluginStore(input, 's2', pluginId).settings?.[0]).toEqual({ section:'General', label:'Mode' });
+  });
+  it('drops the legacy list once Group Administration declares its own, and shows only readable settings pages', () => {
+    const pluginId = 'official.community-admin';
+    const input = { installations: [{ pluginId, status:'INSTALLED', trustLevel:'VERIFIED', packageManifestJson:{operatorConsole:{controls:[
+      { path:'joinApproval.policy', label:'Approval', section:'Join approval' },
+      { path:'maxParticipants', label:'Max', section:'Limits', machineRead:true }
+    ]}} }], instances:[{ pluginId, scopeId:'in', configJson:{ joinApproval:{ policy:'require' }, maxParticipants:50 } }], plugins:[] };
+    expect(machineReadPluginStore(input, 'in').settings).toEqual([{ section:'Limits', label:'Max', value:50 }]);
+    const page = (path: string, renderer: string, plugin?: string) => ({ id: path, title: path, path, renderer,
+      ...(plugin ? { rendererOptions: { pluginId: plugin } } : {}) });
+    const manifest = { modules: [{ id:'plugins', title:'Plugins', permissions:['operator_console.read'], actions:[], pages:[
+      page('/bot/plugins/official.community-admin/settings', 'pluginSettings', pluginId),
+      page('/bot/plugins/vendor.other/settings', 'pluginSettings', 'vendor.other'),
+      page('/plugins/wabs', 'plugins')
+    ] }] } as never;
+    expect(machineReadManifest(manifest, new Set([pluginId])).modules[0]?.pages.map(p => p.path))
+      .toEqual(['/bot/plugins/official.community-admin/settings', '/plugins/wabs']);
   });
 });

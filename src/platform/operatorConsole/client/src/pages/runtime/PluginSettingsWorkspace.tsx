@@ -18,22 +18,24 @@ const CORE_PLUGIN_ID = 'core';
 
 /** Plugin metadata supplies the owner and ordered sections; no product branching. */
 export function PluginSettingsWorkspace(props: RoutedPageProps) {
-  return props.page.rendererOptions?.machineRead === true ? <ReadAdministrationSettings {...props} /> : <EditablePluginSettings {...props} />;
+  return props.page.rendererOptions?.machineRead === true ? <ReadPluginSettings {...props} /> : <EditablePluginSettings {...props} />;
 }
 
-function ReadAdministrationSettings(props: RoutedPageProps) {
+/** Read-only view for the monitoring login: only settings the plugin marked machine-readable. */
+function ReadPluginSettings(props: RoutedPageProps) {
   const [params] = useSearchParams();
   const scopeId = params.get('scopeId') ?? '';
-  const read = useOptionalPageData<{ settings?: Array<{ section: string; label: string; value?: boolean | number | string }> }>(
-    scopeId ? '/api/v1/plugin-store?' + new URLSearchParams({ scopeId }) : null, props.refreshKey, props.onAuthLost);
-  if (!scopeId) return <EmptyState title="Select a scope to view administration settings." />;
+  const pluginId = typeof props.page.rendererOptions?.pluginId === 'string' ? props.page.rendererOptions.pluginId : '';
+  const read = useOptionalPageData<{ settingsPluginName?: string; settings?: Array<{ section: string; label: string; value?: boolean | number | string }> }>(
+    scopeId ? '/api/v1/plugin-store?' + new URLSearchParams({ scopeId, ...(pluginId ? { pluginId } : {}) }) : null, props.refreshKey, props.onAuthLost);
+  if (!scopeId) return <EmptyState title="Select a scope to view its settings." />;
   return <AsyncBoundary state={read}>{data => {
     const settings = data.settings ?? [];
-    return <Space className="full-width" direction="vertical"><Typography.Title level={2}>Group Administration Assistant</Typography.Title>
+    return <Space className="full-width" direction="vertical"><Typography.Title level={2}>{data.settingsPluginName ?? 'Plugin settings'}</Typography.Title>
       {[...new Set(settings.map(s => s.section))].map(section => <Descriptions column={1} key={section} title={section}
         items={settings.filter(s => s.section === section).map(s => ({ key: s.label, label: s.label,
           children: s.value === undefined ? 'Inherited' : String(s.value) }))} />)}
-      {!settings.length ? <Typography.Text>No administration settings for this scope.</Typography.Text> : null}
+      {!settings.length ? <Typography.Text>No readable settings for this scope.</Typography.Text> : null}
     </Space>;
   }}</AsyncBoundary>;
 }
