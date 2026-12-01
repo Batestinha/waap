@@ -30,7 +30,6 @@ const migrationAdapters = [
   'src/platform/pluginRuntime/manager/workspacePluginCutover.ts',
   'src/platform/pluginRuntime/manager/retiredPluginAliases.ts',
   'src/platform/operatorConsole/controlCatalog/legacyInstalledPluginPanels.ts',
-  'src/platform/operatorConsole/legacyMachineReadSettings.ts',
   'src/tools/'
 ];
 

@@ -1,5 +1,4 @@
 import type { OperatorConsoleManifest } from './types';
-import { LEGACY_MACHINE_READ } from './legacyMachineReadSettings';
 
 const MACHINE_PAGE_PATHS = new Set(['/bot/access', '/plugins/wabs']);
 const MACHINE_API_PATHS = new Set([
@@ -39,7 +38,7 @@ function object(value: unknown): Record<string, unknown> {
 interface ReadSetting { section: string; label: string; value?: string | number | boolean }
 interface ReadableControl { path: string; section: string; label: string; strings: ReadonlySet<string> }
 
-/** The installed, trusted release of each plugin with its machine-readable controls (declared, or the legacy list). */
+/** The installed, trusted release of each plugin with the controls it declares machine-readable (`machineRead`). */
 function readableControls(source: Record<string, unknown>): Map<string, { name: string; controls: ReadableControl[] }> {
   const result = new Map<string, { name: string; controls: ReadableControl[] }>();
   const installations = Array.isArray(source.installations) ? source.installations.map(object) : [];
@@ -50,10 +49,7 @@ function readableControls(source: Record<string, unknown>): Map<string, { name: 
     const controls = Array.isArray(object(manifest.operatorConsole).controls) ? (object(manifest.operatorConsole).controls as unknown[]).map(object) : [];
     const labelled = controls.filter(control => typeof control.path === 'string' && typeof control.section === 'string' && typeof control.label === 'string');
     const declared = labelled.filter(control => control.machineRead === true);
-    const chosen = declared.length ? declared.map(control => ({ control, strings: declaredStrings(control) }))
-      : pluginId === LEGACY_MACHINE_READ.pluginId
-        ? labelled.filter(control => LEGACY_MACHINE_READ.paths.has(control.path as string)).map(control => ({ control, strings: LEGACY_MACHINE_READ.strings }))
-        : [];
+    const chosen = declared.map(control => ({ control, strings: declaredStrings(control) }));
     if (!chosen.length) continue;
     result.set(pluginId, { name: typeof manifest.name === 'string' ? manifest.name : pluginId,
       controls: chosen.map(({ control, strings }) => ({ path: control.path as string, section: control.section as string, label: control.label as string, strings })) });

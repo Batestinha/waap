@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { machineReadManifest, machineReadPluginStore, machineReadablePlugins } from '../src/platform/operatorConsole/machineRead';
 
-describe('scoped community administration settings for the browser reader', () => {
+describe('scoped plugin settings for the browser reader', () => {
   it('publishes only declared dependency IDs, ranges and optionality', () => {
     const row={pluginId:'sample.owner',dependencies:[{pluginId:'sample.required',versionRange:'^1.0.0',privateData:'private'},
       {pluginId:'sample.extra',versionRange:'*',optional:true,scopeIds:['private']},null]};
@@ -11,9 +11,9 @@ describe('scoped community administration settings for the browser reader', () =
     ]);
   });
   it('projects selected scalar controls from the installed package and scope', () => {
-    const pluginId = 'official.community-admin';
+    const pluginId = 'vendor.groups';
     const input = { installations: [{ pluginId, status:'INSTALLED',trustLevel:'VERIFIED',packageManifestJson:{operatorConsole:{controls:[
-      { path:'joinApproval.policy',label:'Approval',section:'Join approval' },
+      { path:'joinApproval.policy',label:'Approval',section:'Join approval',machineRead:true,ui:{options:['require','leave']} },
       { path:'reports.privateRecipients',label:'Recipients',section:'Reports' }
     ]}} }],instances:[{pluginId,scopeId:'inside',configJson:{joinApproval:{policy:'require'},reports:{privateRecipients:['private']}}}],
     plugins:[{ pluginId, installed:true }] };
@@ -36,8 +36,12 @@ describe('scoped community administration settings for the browser reader', () =
       { section:'General', label:'Policy', value:'require' }] });
     expect(machineReadPluginStore(input, 's2', pluginId).settings?.[0]).toEqual({ section:'General', label:'Mode' });
   });
-  it('drops the legacy list once Group Administration declares its own, and shows only readable settings pages', () => {
-    const pluginId = 'official.community-admin';
+  it('reads nothing a plugin did not declare, whichever plugin it is, and shows only readable settings pages', () => {
+    const pluginId = 'vendor.groups';
+    const undeclared = { installations: [{ pluginId: 'official.community-admin', status:'INSTALLED', trustLevel:'VERIFIED',
+      packageManifestJson:{operatorConsole:{controls:[{ path:'joinApproval.policy', label:'Approval', section:'Join approval' }]}} }],
+    instances:[{ pluginId: 'official.community-admin', scopeId:'in', configJson:{ joinApproval:{ policy:'require' } } }], plugins:[] };
+    expect([...machineReadablePlugins(undeclared)]).toEqual([]);
     const input = { installations: [{ pluginId, status:'INSTALLED', trustLevel:'VERIFIED', packageManifestJson:{operatorConsole:{controls:[
       { path:'joinApproval.policy', label:'Approval', section:'Join approval' },
       { path:'maxParticipants', label:'Max', section:'Limits', machineRead:true }
@@ -46,11 +50,11 @@ describe('scoped community administration settings for the browser reader', () =
     const page = (path: string, renderer: string, plugin?: string) => ({ id: path, title: path, path, renderer,
       ...(plugin ? { rendererOptions: { pluginId: plugin } } : {}) });
     const manifest = { modules: [{ id:'plugins', title:'Plugins', permissions:['operator_console.read'], actions:[], pages:[
-      page('/bot/plugins/official.community-admin/settings', 'pluginSettings', pluginId),
+      page('/bot/plugins/vendor.groups/settings', 'pluginSettings', pluginId),
       page('/bot/plugins/vendor.other/settings', 'pluginSettings', 'vendor.other'),
       page('/plugins/wabs', 'plugins')
     ] }] } as never;
     expect(machineReadManifest(manifest, new Set([pluginId])).modules[0]?.pages.map(p => p.path))
-      .toEqual(['/bot/plugins/official.community-admin/settings', '/plugins/wabs']);
+      .toEqual(['/bot/plugins/vendor.groups/settings', '/plugins/wabs']);
   });
 });
