@@ -21,7 +21,8 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'platform-language': { workspace: 'settings', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'settings', label: 'Bot replies', order: 32 },
   scopes: { workspace: 'settings', label: 'Shared settings', order: 35 },
-  'scope-transfer': { workspace: 'settings', label: 'Move a community', order: 36 },
+  // With Worker bots: moving communities is the first half of a takeover (user 12-01).
+  'scope-transfer': { workspace: 'accounts', label: 'Move a community', order: 5 },
   'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40 },
   'operator-overview': { workspace: 'operations', label: 'Diagnostics', order: 41 }
 };
@@ -47,7 +48,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'platform-messages' ? { title: 'Bot replies', description: 'The words the bot uses in its own replies and notices.' } : {}),
       ...(['access-permissions','groups','container-runtime','whatsapp-web'].includes(page.id) ? { navHidden: true } : {}),
       ...(page.id === 'scopes' ? { title: 'Shared settings', description: 'Share plugin settings, access, language and archive policy across named scopes.' } : {}),
-      ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Connections', navLabel: 'Connections', description: 'Transport providers, bot controls and WhatsApp Web for this account.',
+      ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Account connections', navLabel: 'Account connections', description: 'Transport providers, bot controls and WhatsApp Web for this account.',
         navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', settingsLabel: 'Account connections', icon: 'qr-code', tabs: [
           { id: 'connection', label: 'Transport Providers', icon: 'sync-alt' },
           { id: 'web', label: 'WhatsApp Web', icon: 'whatsapp-qr' }

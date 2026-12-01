@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Input, List, Select, Space, Steps, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Checkbox, Collapse, Descriptions, Empty, Input, List, Select, Space, Steps, Tag, Typography } from 'antd';
 import { ArrowRightLeft, Eye, RefreshCw, Undo2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, errorMessage, withQueryParams } from '../../api/client';
@@ -27,9 +27,18 @@ type Overview = {
 };
 
 const ACTION = (id: string) => `/api/v1/operator-console/actions/${id}`;
+const nameOf = (binding: Binding | undefined) => binding ? binding.account?.displayName ?? binding.displayName ?? binding.id : '—';
 const label = (binding: Binding | undefined) => binding
   ? `${binding.account?.displayName ?? binding.displayName ?? binding.id}${binding.account?.phoneNumber ? ` (${binding.account.phoneNumber})` : ''}`
   : '—';
+
+/** "official.community-events:event.weatherForecast" → "Community events · event weather forecast": readable on a phone. */
+function jobLabel(type: string): string {
+  const [plugin = '', job = ''] = type.split(':');
+  const words = (value: string) => value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[._-]+/g, ' ').trim().toLowerCase();
+  const pluginName = words(plugin.replace(/^official\./, ''));
+  return job ? `${pluginName.charAt(0).toUpperCase()}${pluginName.slice(1)} · ${words(job)}` : pluginName;
+}
 
 async function run<T>(id: string, body: Record<string, unknown>): Promise<T> {
   const response = await api<{ result: T }>(ACTION(id), { method: 'POST', bodyJson: body });
@@ -87,9 +96,9 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
             The community keeps its ID, settings, links and archive history; its groups, plugin settings, queued jobs and (for a retired bot) plugin data move to the new bot.
           </Typography.Paragraph>
           <Space wrap>
-            <Select style={{ minWidth: 260 }} placeholder="Community" options={scopeOptions} {...(scopeId ? { value: scopeId } : {})}
+            <Select style={{ width: '100%', maxWidth: 340 }} placeholder="Community" options={scopeOptions} {...(scopeId ? { value: scopeId } : {})}
               onChange={value => { setScopeId(value); setToBindingId(undefined); }} showSearch optionFilterProp="label" />
-            <Select style={{ minWidth: 300 }} placeholder="Move to bot" {...(toBindingId ? { value: toBindingId } : {})} disabled={!overview}
+            <Select style={{ width: '100%', maxWidth: 340 }} placeholder="Move to bot" {...(toBindingId ? { value: toBindingId } : {})} disabled={!overview}
               options={(overview?.candidates ?? []).map(binding => ({ value: binding.id, label: label(binding) }))} onChange={setToBindingId} />
             <Button icon={<RefreshCw size={16} />} onClick={() => void load()} disabled={!scopeId}>Refresh</Button>
           </Space>
@@ -123,8 +132,21 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
         </Card>
       ) : null}
 
-      {latest ? (
-        <Card title="Finish the move">
+      {latest && (latest.steps.jobs || plan) ? (
+        // A finished move (its queued jobs handled), or an older move while a new one is planned, is history: one line,
+        // with its steps only when opened (61's review 12-01).
+        <Collapse items={[{ key: 'history', label: `Moved ${new Date(latest.createdAt).toLocaleString()} · ${nameOf(bindingById(latest.fromBindingId))} → ${nameOf(bindingById(latest.toBindingId))}${latest.steps.jobs ? '' : ' · queued jobs not handled yet'}`,
+          children: finishSteps(latest) }]} />
+      ) : latest ? (
+        <Card title="Finish the move">{finishSteps(latest)}</Card>
+      ) : null}
+
+      {overview && !overview.transfers.length && !plan ? <Empty description="Choose a bot to see the plan." /> : null}
+    </Space>
+  );
+
+  function finishSteps(latest: Transfer): ReactElement {
+    return <>
           <Steps direction="vertical" size="small" items={[
             { title: `Moved ${new Date(latest.createdAt).toLocaleString()}`, status: 'finish',
               description: `${label(bindingById(latest.fromBindingId))} → ${label(bindingById(latest.toBindingId))} · ${latest.reason}` },
@@ -134,10 +156,10 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
                 <Space direction="vertical">
                   {overview?.queuedJobs && Object.keys(overview.queuedJobs.byType).length ? (
                     <Checkbox.Group value={drop} onChange={values => setDrop(values as string[])}
-                      options={Object.entries(overview.queuedJobs.byType).map(([type, count]) => ({ value: type, label: `Drop ${type} (${count})` }))} />
+                      options={Object.entries(overview.queuedJobs.byType).map(([type, count]) => ({ value: type, label: `Drop: ${jobLabel(type)} (${count})` }))} />
                   ) : <Typography.Text type="secondary">No queued jobs on the old bot.</Typography.Text>}
                   <Button loading={busy === 'scope.transfer.jobs.move'} onClick={() => void step('scope.transfer.jobs.move', { transferId: latest.id, drop },
-                    { title: 'Move the queued jobs?', content: drop.length ? `Dropped instead: ${drop.join(', ')}` : 'All of them move, keeping their timing.' })}>Move queued jobs</Button>
+                    { title: 'Move the queued jobs?', content: drop.length ? `Dropped instead: ${drop.map(jobLabel).join(', ')}` : 'All of them move, keeping their timing.' })}>Move queued jobs</Button>
                 </Space>
               ) },
             { title: 'Plugin data (only when the old bot is retired)', status: latest.steps.data ? 'finish' : 'wait', description: latest.steps.data
@@ -156,7 +178,7 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
               ? `Folded ${latest.steps.copy.copyScopeId}`
               : (
                 <Space wrap>
-                  <Select style={{ minWidth: 240 }} placeholder="Copy of the community" {...(copyScopeId ? { value: copyScopeId } : {})} onChange={setCopyScopeId}
+                  <Select style={{ width: '100%', maxWidth: 340 }} placeholder="Copy of the community" {...(copyScopeId ? { value: copyScopeId } : {})} onChange={setCopyScopeId}
                     options={scopeOptions.filter(option => option.value !== overview?.scope.id)} showSearch optionFilterProp="label" />
                   <Button danger disabled={!copyScopeId} loading={busy === 'scope.transfer.copy.remove'}
                     onClick={() => void step('scope.transfer.copy.remove', { transferId: latest.id, copyScopeId, reason: 'interim copy folded into the moved community' },
@@ -167,10 +189,6 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
           <Button icon={<Undo2 size={16} />} danger style={{ marginTop: 16 }} loading={busy === 'scope.transfer.rollback'}
             onClick={() => void step('scope.transfer.rollback', { transferId: latest.id, reason: reason.trim() || 'operator undo' },
               { title: 'Undo this move?', content: 'The community moves back to its previous bot from the receipt.' })}>Undo move</Button>
-        </Card>
-      ) : null}
-
-      {overview && !overview.transfers.length && !plan ? <Empty description="Choose a bot to see the plan." /> : null}
-    </Space>
-  );
+    </>;
+  }
 }
