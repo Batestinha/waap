@@ -344,7 +344,7 @@ function formatAuditLog(log: ScopeDumpAuditLog): string {
 
 function formatGroupCommunity(group: ScopeDumpGroupSummary): string {
   const metadata = group.communityMetadata;
-  const policy = group.communityPolicy;
+  const policy = group.coveragePolicy;
   if (!metadata && !policy) {
     return 'unknown';
   }

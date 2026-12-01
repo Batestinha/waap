@@ -1,26 +1,15 @@
 {
-  "src/adminBot/commands/scopeCommands.ts": {
-    "community-inheritance-policy": 1
-  },
   "src/platform/governance/groups/groupManager.ts": {
-    "community-scope-kind": 1,
-    "community-inheritance-policy": 2
+    "community-scope-kind": 1
   },
   "src/platform/governance/permissions/permissionManager.ts": {
     "community-plugin-id": 1
   },
-  "src/platform/governance/scopes/scopeManager.ts": {
-    "community-inheritance-policy": 2
-  },
   "src/platform/operatorConsole/actionDefinitions.ts": {
-    "community-plugin-id": 1,
-    "community-inheritance-policy": 1
+    "community-plugin-id": 1
   },
   "src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx": {
     "community-plugin-id": 11
-  },
-  "src/platform/operatorConsole/client/src/pages/groups/GroupsPage.tsx": {
-    "community-inheritance-policy": 2
   },
   "src/platform/operatorConsole/client/src/pages/plugins/PluginConfigEditor.tsx": {
     "community-plugin-id": 1
@@ -35,8 +24,7 @@
     "community-plugin-id": 4
   },
   "src/platform/operatorConsole/operationsService.ts": {
-    "community-plugin-id": 3,
-    "community-inheritance-policy": 1
+    "community-plugin-id": 3
   },
   "src/platform/operatorConsole/pluginStoreService.ts": {
     "community-plugin-id": 1

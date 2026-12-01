@@ -42,7 +42,7 @@ export interface GroupSummary {
     inheritedFromCommunityChatId?: string | undefined;
     inheritedFromCommunityName?: string | undefined;
   }> | undefined;
-  communityPolicy?: {
+  coveragePolicy?: {
     enabled: boolean;
     createdAt?: string | undefined;
     updatedAt?: string | undefined;
@@ -1019,7 +1019,7 @@ function ManagementTab(props: {
   const isCommunity = props.kind === 'community' || props.group.communityMetadata?.isCommunity === true;
   const inheritedScopes = (props.group.scopes ?? [])
     .filter((scope) => scope.memberCollection === true && scope.directlyAttached);
-  const inheritanceEnabled = props.group.communityPolicy?.enabled === true;
+  const inheritanceEnabled = props.group.coveragePolicy?.enabled === true;
   const target = groupManagementBody(props.runtimeBindingId);
   const runCommunityPolicyAction = async (body: Record<string, unknown>, success: string) => {
     setSavingInheritance(true);

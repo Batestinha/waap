@@ -284,7 +284,7 @@ export interface ScopeDumpGroupSummary extends ScopeGroupSummary {
     metadataSource: string;
     observedAt: Date;
   } | null | undefined;
-  communityPolicy?: {
+  coveragePolicy?: {
     enabled: boolean;
     createdAt: Date;
     updatedAt: Date;
@@ -1256,7 +1256,7 @@ function toDumpGroup(link: ScopeDumpRecord['groups'][number]): ScopeDumpGroupSum
       metadataSource: group.communityMetadata.metadataSource,
       observedAt: group.communityMetadata.observedAt
     } : null,
-    communityPolicy: group.topologyCoverageGrants?.[0] ? {
+    coveragePolicy: group.topologyCoverageGrants?.[0] ? {
       enabled: group.topologyCoverageGrants[0].enabled,
       createdAt: group.topologyCoverageGrants[0].createdAt,
       updatedAt: group.topologyCoverageGrants[0].updatedAt

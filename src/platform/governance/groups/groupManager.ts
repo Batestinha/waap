@@ -131,7 +131,7 @@ export interface GroupInspectionSummary {
   createdAt: Date;
   updatedAt: Date;
   communityMetadata?: GroupCommunityMetadataSummary | undefined;
-  communityPolicy?: {
+  coveragePolicy?: {
     enabled: boolean;
     createdAt?: Date | undefined;
     updatedAt?: Date | undefined;
@@ -2203,7 +2203,7 @@ function toGroupInspectionSummary(group: GroupInspectionRecord, latestCapability
       : {}),
     ...(coverageGrant
       ? {
-          communityPolicy: {
+          coveragePolicy: {
             enabled: coverageGrant.enabled,
             createdAt: coverageGrant.createdAt,
             updatedAt: coverageGrant.updatedAt

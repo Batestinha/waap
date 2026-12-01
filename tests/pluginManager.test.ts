@@ -1176,7 +1176,7 @@ function createDb(input: {
     scopeIds?: string[] | undefined;
     inheritedScopeIds?: string[] | undefined;
     communityMetadata?: { linkedParentChatId: string | null } | undefined;
-    communityPolicy?: { enabled: boolean } | undefined;
+    coveragePolicy?: { enabled: boolean } | undefined;
   }> | undefined;
 }): PrismaClient & {
   __groups: NonNullable<Parameters<typeof createDb>[0]['groups']>;
@@ -1375,7 +1375,7 @@ function createDb(input: {
         const group = groups.find((candidate) => candidate.chatId === chatId);
         return group
           ? {
-              communityPolicy: group.communityPolicy ?? null
+              coveragePolicy: group.coveragePolicy ?? null
             }
           : null;
       })

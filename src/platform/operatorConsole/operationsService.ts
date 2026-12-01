@@ -2052,7 +2052,7 @@ export class OperatorConsoleOperationsService {
         const context = await this.runtimeContextFromBody(body);
         return this.groupManagerForRuntime(context).unignoreGroup(actionSchemas.groupChat.parse(body).chatId, this.operatorConsoleActorWid);
       }
-      case 'group.communityPolicy': {
+      case 'group.coveragePolicy': {
         const context = await this.runtimeContextFromBody(body);
         return this.groupManagerForRuntime(context).getCommunityInheritancePolicy(actionSchemas.groupChat.parse(body).chatId);
       }

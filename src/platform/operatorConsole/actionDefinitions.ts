@@ -455,9 +455,9 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   }),
   action({
-    id: 'group.communityPolicy',
-    title: 'Read community policy',
-    description: 'Read community inheritance policy for a group.',
+    id: 'group.coveragePolicy',
+    title: 'Read coverage policy',
+    description: 'Read the coverage (inheritance) policy for a group.',
     domain: 'groups',
     commands: ['/gm community-policy'],
     mutation: 'none',
