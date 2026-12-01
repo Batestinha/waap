@@ -209,8 +209,8 @@ function FieldEditor(props: FieldProps): ReactElement | null {
     case 'switch': input = <Switch aria-label={field.label} checked={current === true} disabled={fixed} onChange={(next) => set(next)} />; break;
     case 'select': input = <Select aria-label={field.label} style={{ minWidth: 240 }} value={current === undefined || current === null || current === '' ? undefined : String(current)}
       allowClear placeholder={field.placeholder ?? 'Select'} disabled={fixed} options={optionsFor(field, value)} onChange={(next?: string) => set(next ?? '')} />; break;
-    case 'multiselect': input = <Select mode="multiple" aria-label={field.label} style={{ minWidth: 240 }} value={asArray(current).map(String)} disabled={fixed}
-      options={optionsFor(field, value)} onChange={(next: string[]) => set(next)} />; break;
+    case 'multiselect': input = <StringListInput mode="multiple" value={asArray(current).map(String)} disabled={fixed} options={optionsFor(field, value)}
+      onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
     case 'string-list': input = <StringListInput value={asArray(current).map(String)} disabled={fixed} placeholder={field.placeholder}
       onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
     case 'time': input = <Input aria-label={field.label} inputMode="numeric" placeholder="HH:MM" maxLength={5} style={{ maxWidth: 140 }} value={stringValue(current)}
