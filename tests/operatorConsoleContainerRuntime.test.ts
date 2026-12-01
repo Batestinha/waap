@@ -57,15 +57,25 @@ describe('operator console container runtime catalog', () => {
     }
   });
 
-  it('grants the configured Piwigo secret group to non-root bot and worker services', () => {
+  it('keeps the standalone base Compose file free of deployment integrations', () => {
     const compose = readFileSync(path.join(process.cwd(), 'docker-compose.yml'), 'utf8');
-    const supplementalGroup = '- "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"';
 
-    expect(compose).toContain(
-      `      ACCOUNT_RUNTIME_HOST_PORT: \${ACCOUNT_RUNTIME_HOST_PORT:?ACCOUNT_RUNTIME_HOST_PORT is required for the loopback account-runtime listener}\n`
-      + `    group_add:\n      ${supplementalGroup}`
-    );
-    expect(compose).toContain(`  worker:\n    <<: *wa-bot-app\n    group_add:\n      ${supplementalGroup}`);
+    expect(compose).not.toMatch(/PIWIGO_|TOPOMARE_|topomare|piwigo/i);
+    expect(compose).not.toContain('group_add:\n      - "${PIWIGO');
+    expect(compose).not.toContain(':?PIWIGO');
+  });
+
+  it('grants the configured Piwigo secret group to non-root bot and worker services in production', () => {
+    const compose = readFileSync(path.join(process.cwd(), 'docker-compose.production.yml'), 'utf8');
+    const supplementalGroup = '- "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"';
+    const section = (name: string): string => {
+      const start = compose.indexOf(`\n  ${name}:\n`);
+      const next = compose.slice(start + 3).search(/\n  [a-z]/);
+      return compose.slice(start, next < 0 ? undefined : start + 3 + next);
+    };
+
+    expect(section('bot')).toContain(`    group_add:\n      ${supplementalGroup}`);
+    expect(section('worker')).toContain(`    group_add:\n      ${supplementalGroup}`);
     expect(compose).not.toContain('TOPOMARE_MFA_WHATSAPP_');
   });
 
@@ -83,7 +93,9 @@ describe('operator console container runtime catalog', () => {
   });
 
   it('publishes the account runtime only through an explicit loopback host listener', () => {
-    const compose = readFileSync(path.join(process.cwd(), 'docker-compose.yml'), 'utf8');
+    const base = readFileSync(path.join(process.cwd(), 'docker-compose.yml'), 'utf8');
+    expect(base).not.toContain('ACCOUNT_RUNTIME_HOST_PORT');
+    const compose = readFileSync(path.join(process.cwd(), 'docker-compose.production.yml'), 'utf8');
     const exactPublication = '"127.0.0.1:${ACCOUNT_RUNTIME_HOST_PORT:?ACCOUNT_RUNTIME_HOST_PORT is required for the loopback account-runtime listener}:${APP_PORT:-3000}"';
 
     expect(compose).toContain(exactPublication);

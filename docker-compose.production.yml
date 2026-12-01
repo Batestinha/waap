@@ -2,6 +2,56 @@
 # point and supplies exact digest-only application references. Development does
 # not load this file and may continue to build/use local images and host aliases.
 
+# Topomare deployment integrations (Piwigo gallery, Topomare identity, chat
+# archive website). The standalone base file carries none of these; this
+# overlay restores them for the Topomare production deployment.
+x-topomare-integration-environment: &topomare-integration-environment
+  PIWIGO_WABP_NETWORK: ${PIWIGO_WABP_NETWORK:-}
+  PIWIGO_WABP_CONFIG_DIR: ${PIWIGO_WABP_CONFIG_DIR:-}
+  PIWIGO_WABP_CONFIG_GID: ${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}
+  PIWIGO_GALLERY_DEFAULT_BASE_URL: ${PIWIGO_GALLERY_DEFAULT_BASE_URL:-}
+  TOPOMARE_OIDC_ISSUER: ${TOPOMARE_OIDC_ISSUER:-}
+  TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: ${TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID:-}
+  TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: ${TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE:-}
+  TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE: ${TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE:-}
+  TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID: ${TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID:-}
+  TOPOMARE_REGISTRATION_PROVISIONER_OIDC_AUDIENCE: ${TOPOMARE_REGISTRATION_PROVISIONER_OIDC_AUDIENCE:-}
+  TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID: ${TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID:-}
+  TOPOMARE_CHATARCHIVE_MODE: ${TOPOMARE_CHATARCHIVE_MODE:-off}
+  TOPOMARE_CHATARCHIVE_PUBLIC_URL: ${TOPOMARE_CHATARCHIVE_PUBLIC_URL:-}
+  TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID: ${TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID:-}
+  TOPOMARE_CHATARCHIVE_SCOPE_IDS: ${TOPOMARE_CHATARCHIVE_SCOPE_IDS:-}
+  TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS: ${TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS:-false}
+  TOPOMARE_WABP_PROVIDER_NAMESPACE: ${TOPOMARE_WABP_PROVIDER_NAMESPACE:-}
+  TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: ${TOPOMARE_PIWIGO_PROVIDER_NAMESPACE:-}
+  PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: ${PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE:-}
+
+x-topomare-operator-console-environment: &topomare-operator-console-environment
+  PIWIGO_WABP_NETWORK: ${PIWIGO_WABP_NETWORK:-}
+  PIWIGO_WABP_CONFIG_DIR: ${PIWIGO_WABP_CONFIG_DIR:-}
+  PIWIGO_WABP_CONFIG_GID: ${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}
+  PIWIGO_GALLERY_DEFAULT_BASE_URL: ${PIWIGO_GALLERY_DEFAULT_BASE_URL:-}
+  TOPOMARE_OIDC_ISSUER: ${TOPOMARE_OIDC_ISSUER:-}
+  TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: ${TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID:-}
+  TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE: ${TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE:-}
+  TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE: ${TOPOMARE_WABP_GALLERY_CALLBACK_OIDC_AUDIENCE:-}
+  TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID: ${TOPOMARE_PIWIGO_GALLERY_CALLBACK_OIDC_CLIENT_ID:-}
+  TOPOMARE_REGISTRATION_PROVISIONER_OIDC_AUDIENCE: ${TOPOMARE_REGISTRATION_PROVISIONER_OIDC_AUDIENCE:-}
+  TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID: ${TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID:-}
+  TOPOMARE_CHATARCHIVE_MODE: ${TOPOMARE_CHATARCHIVE_MODE:-off}
+  TOPOMARE_CHATARCHIVE_PUBLIC_URL: ${TOPOMARE_CHATARCHIVE_PUBLIC_URL:-}
+  TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID: ${TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID:-}
+  TOPOMARE_CHATARCHIVE_SCOPE_IDS: ${TOPOMARE_CHATARCHIVE_SCOPE_IDS:-}
+  TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS: ${TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS:-false}
+  TOPOMARE_WABP_PROVIDER_NAMESPACE: ${TOPOMARE_WABP_PROVIDER_NAMESPACE:-}
+  TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: ${TOPOMARE_PIWIGO_PROVIDER_NAMESPACE:-}
+  PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: ${PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE:-}
+  TOPOMARE_OPERATOR_CONSOLE_ORIGIN: ${TOPOMARE_OPERATOR_CONSOLE_ORIGIN:-https://wabp.topomare.de}
+  TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: ${TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID:?TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID is required}
+  TOPOMARE_OPERATOR_CONSOLE_SESSION_URL: ${TOPOMARE_OPERATOR_CONSOLE_SESSION_URL:?TOPOMARE_OPERATOR_CONSOLE_SESSION_URL is required}
+  TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS: ${TOPOMARE_OPERATOR_CONSOLE_SESSION_TIMEOUT_MS:-3000}
+  TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS: ${TOPOMARE_OPERATOR_CONSOLE_AUTH_BROKER_TIMEOUT_MS:-15000}
+
 x-wabp-production-application: &wabp-production-application
   build: !reset null
   extra_hosts: !reset []
@@ -59,6 +109,7 @@ services:
     memswap_limit: 768m
     cpus: 1.0
     environment:
+      <<: *topomare-integration-environment
       HOME: /app/tmp
       PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
 
@@ -80,7 +131,15 @@ services:
     mem_limit: 1536m
     memswap_limit: 2g
     cpus: 1.0
+    group_add:
+      - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"
+    # Exact loopback listener for host-side consumers (the login-code sender
+    # behind the gateway). Standalone bots are reached over the Docker network.
+    ports:
+      - "127.0.0.1:${ACCOUNT_RUNTIME_HOST_PORT:?ACCOUNT_RUNTIME_HOST_PORT is required for the loopback account-runtime listener}:${APP_PORT:-3000}"
     environment:
+      <<: *topomare-integration-environment
+      ACCOUNT_RUNTIME_HOST_PORT: ${ACCOUNT_RUNTIME_HOST_PORT:?ACCOUNT_RUNTIME_HOST_PORT is required for the loopback account-runtime listener}
       HOME: /app/tmp
       ASSISTANT_SUBSCRIPTION_URL: http://wabp-assistant-subscription:8787
       ASSISTANT_SUBSCRIPTION_TOKEN_FILE: /run/piwigo-wabp/assistant-subscription-token
@@ -122,7 +181,10 @@ services:
       - ALL
     security_opt: !override
       - no-new-privileges:true
+    networks:
+      topomare-browser-control:
     environment:
+      <<: *topomare-operator-console-environment
       HOME: /app/tmp
       ASSISTANT_SUBSCRIPTION_URL: http://wabp-assistant-subscription:8787
       ASSISTANT_SUBSCRIPTION_TOKEN_FILE: /run/piwigo-wabp/assistant-subscription-token
@@ -181,7 +243,10 @@ services:
     mem_limit: 512m
     memswap_limit: 768m
     cpus: 0.5
+    group_add:
+      - "${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}"
     environment:
+      <<: *topomare-integration-environment
       HOME: /app/tmp
       ASSISTANT_SUBSCRIPTION_URL: http://wabp-assistant-subscription:8787
       ASSISTANT_SUBSCRIPTION_TOKEN_FILE: /run/piwigo-wabp/assistant-subscription-token
@@ -197,6 +262,7 @@ services:
     memswap_limit: 1g
     cpus: 1.0
     environment:
+      <<: *topomare-integration-environment
       HOME: /app/tmp
       PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
       BACKUP_INCLUDE_POSTGRES: "true"
@@ -254,4 +320,12 @@ volumes:
     external: true
   runtime-config:
     name: topomare-wabp-runtime-config-v1
+    external: true
+
+networks:
+  wabp-integration:
+    name: ${PIWIGO_WABP_NETWORK:?PIWIGO_WABP_NETWORK is required}
+    external: true
+  topomare-browser-control:
+    name: topomare-browser-control
     external: true

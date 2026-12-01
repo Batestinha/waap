@@ -1565,18 +1565,19 @@ test('canonical Compose and documentation expose only the reviewed release bound
     example,
     /^TOPOMARE_OPERATOR_CONSOLE_SESSION_URL=http:\/\/topomare-central-api:3200\/v1\/integrations\/operator-console\/session$/mu
   );
+  assert.doesNotMatch(compose, /topomare|piwigo/iu, 'the standalone base file carries no deployment integrations');
   assert.equal(
-    compose.match(/^\s{2}topomare-browser-control:$/gmu)?.length,
+    productionCompose.match(/^\s{2}topomare-browser-control:$/gmu)?.length,
     1,
     'only the top-level external network declaration may use two-space indentation'
   );
   assert.equal(
-    compose.match(/^\s{6}topomare-browser-control:$/gmu)?.length,
+    productionCompose.match(/^\s{6}topomare-browser-control:$/gmu)?.length,
     1,
     'only operator-console may attach to the Central browser-control network'
   );
   assert.match(
-    compose,
+    productionCompose,
     /\n\s{2}topomare-browser-control:\n\s{4}name: topomare-browser-control\n\s{4}external: true\s*$/u
   );
   assert.match(dockerDocs, /up -d --no-build --pull never/u);

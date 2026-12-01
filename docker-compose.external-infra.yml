@@ -18,3 +18,8 @@ services:
   redis:
     profiles:
       - local-infra
+
+networks:
+  # Created by the main project; account projects only join it.
+  wabp-integration:
+    external: true
