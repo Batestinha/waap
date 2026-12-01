@@ -464,6 +464,32 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     runtime: 'operator-console',
     status: 'implemented'
   }),
+  // 12-01: after moving a community between bots, the new owner must be added to (and made admin in) groups the
+  // old owner created or kept alone; until now only the runtime's internal endpoint could, with no audit trail.
+  action({
+    id: 'group.participants.add',
+    title: 'Add participants',
+    description: 'The selected bot adds the given WhatsApp accounts to one of its groups (for example its crew employer after a community move).',
+    domain: 'groups',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'group.participants.promote',
+    title: 'Promote participant to admin',
+    description: 'The selected bot makes one participant of its group an admin. Policy: only bots are admins of scoped groups.',
+    domain: 'groups',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'bot',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
   action({
     id: 'group.communityInherit',
     title: 'Set community inheritance',
