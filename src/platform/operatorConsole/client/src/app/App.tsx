@@ -122,7 +122,7 @@ function OperatorConsoleApp(): ReactElement {
         resetLoginAttempt();
         lastManifest.current = nextManifest;
         setManifest(nextManifest);
-        setAuthProductLabel(nextSession.provider === 'local' ? 'WABP' : 'Topo & Maré');
+        setAuthProductLabel(nextSession.provider === 'topomare-session' ? 'Topo & Maré' : 'WABP');
         setSession(nextSession);
         setAuthenticated(true);
       } catch (error) {

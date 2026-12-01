@@ -43,17 +43,21 @@ function LoginShell({ children }: { children: ReactElement | ReactElement[] }): 
 
 function CentralSignIn({ signedOut }: { signedOut: boolean }): ReactElement {
   const [blocked, setBlocked] = useState(false);
-  const stopped = signedOut || new URLSearchParams(window.location.search).get('signedOut') === '1';
+  const params = new URLSearchParams(window.location.search);
+  const refused = params.get('error') === 'signin_failed';
+  const stopped = signedOut || refused || params.get('signedOut') === '1';
   const text = authCopy();
   useEffect(() => {
     if (!stopped && !autoSignIn('/api')) setBlocked(true);
   }, [stopped]);
   return <LoginShell>
+    {refused ? <Alert type="error" showIcon className="login-local-alert"
+      message={authenticationLocale() === 'en' ? 'Sign-in did not succeed. This account may not be allowed to operate this console.' : 'A entrada não foi concluída. Esta conta pode não ter permissão para operar esta consola.'} /> : <></>}
     {!stopped && !blocked ? <>
       <Spin />
       <p>{text.checking}</p>
     </> : <>
-      <p>{stopped ? text.signedOut : text.loop}</p>
+      <p>{refused ? '' : stopped ? text.signedOut : text.loop}</p>
       <Button type="primary" size="large" block icon={<LogIn size={17} />} href={loginUrl('/api')} onClick={resetLoginAttempt}>{text.login}</Button>
     </>}
   </LoginShell>;

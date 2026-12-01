@@ -660,7 +660,13 @@ model OperatorConsoleAccount {
   updatedAt         DateTime                 @updatedAt
   passwordChangedAt DateTime                 @default(now())
   disabledAt        DateTime?
+  /// Accounts signed in through an OpenID Connect provider: its issuer and the person's subject there.
+  externalIssuer    String?
+  externalSubject   String?
+  displayName       String?
   sessions          OperatorConsoleSession[]
+
+  @@unique([externalIssuer, externalSubject])
 }
 
 /// A signed-in browser of a local account. Only SHA-256 digests of the session

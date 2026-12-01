@@ -17,6 +17,7 @@ async function main(): Promise<void> {
   const username = normalizeUsername(rawUsername);
   const account = await store.findAccount(username);
   if (!account) throw new Error(`No console account named "${username}".`);
+  if (account.externalIssuer) throw new Error(`"${username}" signs in through ${account.externalIssuer}; change the password there.`);
   const password = await readPassword();
   const problem = validateNewCredentials(username, password);
   if (problem) throw new Error(problem);

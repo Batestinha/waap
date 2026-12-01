@@ -5,10 +5,11 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
  * see a normalized principal; how the browser proved who it is belongs to the
  * selected provider:
  * - `local`: accounts stored by WABP itself (no external service needed);
+ * - `oidc`: any OpenID Connect provider, with an operator allowlist;
  * - `topomare-session`: the Topomare Central session projection, continuously
  *   revalidated on every request.
  */
-export type OperatorConsoleAuthProviderKind = 'local' | 'topomare-session';
+export type OperatorConsoleAuthProviderKind = 'local' | 'oidc' | 'topomare-session';
 
 export const OPERATOR_CONSOLE_APPLICATION_KEY = 'operator-console' as const;
 

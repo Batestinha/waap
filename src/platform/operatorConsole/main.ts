@@ -36,7 +36,7 @@ async function main(): Promise<void> {
     runtimeBridgeTarget: (envFile) => accountRuntimes.runtimeBridgeTarget(envFile),
     publicOrigin: config.publicOrigin,
     operatorConsoleOwnerUserId: config.ownerTopomareUserId,
-    ...(config.authProvider === 'local' ? { operatorConsoleOwner: LOCAL_OPERATOR_CONSOLE_OWNER } : {})
+    ...(config.authProvider === 'local' || config.authProvider === 'oidc' ? { operatorConsoleOwner: LOCAL_OPERATOR_CONSOLE_OWNER } : {})
   });
   const compatibility = new WhatsAppWebCompatibilityMonitor(prisma, {
     probes: sessionId => operations.webCompatibilityProbeReport(sessionId),

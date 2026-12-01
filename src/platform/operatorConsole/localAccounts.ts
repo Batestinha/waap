@@ -84,7 +84,13 @@ export interface LocalAccountRecord {
   id: string;
   username: string;
   role: string;
+  externalIssuer?: string | null | undefined;
+  externalSubject?: string | null | undefined;
+  displayName?: string | null | undefined;
 }
+
+/** Password hash of accounts that sign in elsewhere: it can never verify. */
+export const EXTERNAL_ACCOUNT_PASSWORD_HASH = '!external';
 
 export interface LocalSessionRecord {
   sessionId: string;
@@ -157,7 +163,8 @@ export class LocalAccountStore {
       where: { tokenHash: tokenDigest(sessionToken) },
       select: {
         id: true, csrfTokenHash: true, createdAt: true, lastSeenAt: true, expiresAt: true, revokedAt: true,
-        account: { select: { id: true, username: true, role: true, disabledAt: true, passwordChangedAt: true } }
+        account: { select: { id: true, username: true, role: true, disabledAt: true, passwordChangedAt: true,
+          externalIssuer: true, externalSubject: true, displayName: true } }
       }
     });
     const now = this.now();
@@ -177,7 +184,11 @@ export class LocalAccountStore {
     return {
       sessionId: session.id,
       csrfTokenHash: session.csrfTokenHash,
-      account: { id: session.account.id, username: session.account.username, role: session.account.role }
+      account: {
+        id: session.account.id, username: session.account.username, role: session.account.role,
+        externalIssuer: session.account.externalIssuer, externalSubject: session.account.externalSubject,
+        displayName: session.account.displayName
+      }
     };
   }
 
@@ -198,10 +209,30 @@ export class LocalAccountStore {
     ]);
   }
 
+  /** The account of an OpenID Connect sign-in, created on first sign-in; its display name follows the provider. */
+  async upsertExternalAccount(input: { issuer: string; subject: string; displayName: string }): Promise<LocalAccountRecord & { disabledAt: Date | null }> {
+    const select = { id: true, username: true, role: true, externalIssuer: true, externalSubject: true, displayName: true, disabledAt: true } as const;
+    const existing = await this.db.operatorConsoleAccount.findFirst({
+      where: { externalIssuer: input.issuer, externalSubject: input.subject }, select
+    });
+    const displayName = input.displayName.slice(0, 200);
+    if (existing) {
+      if (existing.displayName === displayName) return existing;
+      await this.db.operatorConsoleAccount.update({ where: { id: existing.id }, data: { displayName } });
+      return { ...existing, displayName };
+    }
+    const username = `oidc-${tokenDigest(`${input.issuer}\n${input.subject}`).slice(0, 20)}`;
+    return this.db.operatorConsoleAccount.create({
+      data: { username, passwordHash: EXTERNAL_ACCOUNT_PASSWORD_HASH, role: 'owner', externalIssuer: input.issuer,
+        externalSubject: input.subject, displayName, passwordChangedAt: new Date(this.now()) },
+      select
+    });
+  }
+
   async findAccount(username: string): Promise<LocalAccountRecord | null> {
     return this.db.operatorConsoleAccount.findUnique({
       where: { username },
-      select: { id: true, username: true, role: true }
+      select: { id: true, username: true, role: true, externalIssuer: true }
     });
   }
 

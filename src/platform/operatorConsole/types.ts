@@ -68,7 +68,18 @@ export interface OperatorConsoleConfig {
   port: number;
   publicOrigin: string;
   /** Sign-in provider; see authProvider.ts. */
-  authProvider?: 'local' | 'topomare-session' | undefined;
+  authProvider?: 'local' | 'oidc' | 'topomare-session' | undefined;
+  /** OIDC provider only. */
+  oidc?: {
+    issuer: string;
+    clientId: string;
+    clientSecret: string;
+    scopes: string[];
+    label: string;
+    allowedSubjects: string[];
+    allowedEmails: string[];
+    allowedGroups: string[];
+  } | undefined;
   /** Topomare provider only. */
   ownerTopomareUserId?: string | undefined;
   /** Topomare provider only. */

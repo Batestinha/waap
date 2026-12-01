@@ -68,23 +68,28 @@ function plainRoute(kind: string): OperatorConsoleBrowserAuthRoute {
  * anyone else who can reach the port from claiming the installation first.
  */
 export class LocalOperatorConsoleAuth implements OperatorConsoleAuthProvider {
-  readonly kind = 'local' as const;
+  readonly kind: 'local' | 'oidc' = 'local';
   readonly owner: OperatorConsoleOwner = LOCAL_OPERATOR_CONSOLE_OWNER;
   private setupCode: string | null = null;
   private readonly failures = new Map<string, { count: number; resetAt: number }>();
-  private readonly sessions = new WeakMap<FastifyRequest, LocalSessionRecord>();
+  protected readonly sessions = new WeakMap<FastifyRequest, LocalSessionRecord>();
   private pruneTimer: NodeJS.Timeout | null = null;
 
   constructor(
-    private readonly config: OperatorConsoleConfig,
-    private readonly store: LocalAccountStore,
-    private readonly log: (line: string) => void = (line) => console.log(line),
-    private readonly now: () => number = Date.now
+    protected readonly config: OperatorConsoleConfig,
+    protected readonly store: LocalAccountStore,
+    protected readonly log: (line: string) => void = (line) => console.log(line),
+    protected readonly now: () => number = Date.now
   ) {}
 
   /** Prints the setup code when no account exists yet and starts session pruning. */
   async init(): Promise<void> {
     await this.ensureSetupCode();
+    this.startSessionPruning();
+  }
+
+  /** Hourly removal of sessions that can no longer be used. */
+  protected startSessionPruning(): void {
     this.pruneTimer ??= setInterval(() => { void this.store.pruneSessions().catch(() => undefined); }, 60 * 60 * 1000);
     this.pruneTimer.unref();
   }
@@ -135,8 +140,7 @@ export class LocalOperatorConsoleAuth implements OperatorConsoleAuthProvider {
       applicationKey: OPERATOR_CONSOLE_APPLICATION_KEY,
       origin,
       provider: this.kind,
-      operatorId: `local:${session.account.id}`,
-      displayName: session.account.username,
+      ...this.principalIdentity(session),
       authorizationKind: 'owner',
       accountStatus: 'ACTIVE',
       permissions: { launch: true, full: session.account.role === 'owner' }
@@ -217,7 +221,18 @@ export class LocalOperatorConsoleAuth implements OperatorConsoleAuthProvider {
     });
   }
 
-  private async startSession(request: FastifyRequest, reply: FastifyReply, accountId: string): Promise<FastifyReply> {
+  /** Who the session's account is, as the console and its audits see it. */
+  protected principalIdentity(session: LocalSessionRecord): { operatorId: string; displayName: string } {
+    return { operatorId: `local:${session.account.id}`, displayName: session.account.username };
+  }
+
+  protected async startSession(request: FastifyRequest, reply: FastifyReply, accountId: string): Promise<FastifyReply> {
+    await this.setSessionCookies(request, reply, accountId);
+    return reply.send({ ok: true });
+  }
+
+  /** Issues a session for the account and sets its session and CSRF cookies on the reply. */
+  protected async setSessionCookies(request: FastifyRequest, reply: FastifyReply, accountId: string): Promise<void> {
     const issued = await this.store.issueSession(accountId, request.headers['user-agent']);
     const secure = this.isSecureRequest(request);
     const maxAge = Math.floor(LOCAL_SESSION_ABSOLUTE_MS / 1000);
@@ -225,10 +240,9 @@ export class LocalOperatorConsoleAuth implements OperatorConsoleAuthProvider {
       cookie(secure ? SECURE_SESSION_COOKIE : PLAIN_SESSION_COOKIE, issued.sessionToken, { httpOnly: true, secure, maxAge }),
       cookie(secure ? SECURE_CSRF_COOKIE : PLAIN_CSRF_COOKIE, issued.csrfToken, { httpOnly: false, secure, maxAge })
     ]);
-    return reply.send({ ok: true });
   }
 
-  private clearCookies(request: FastifyRequest, reply: FastifyReply): void {
+  protected clearCookies(request: FastifyRequest, reply: FastifyReply): void {
     const secure = this.isSecureRequest(request);
     reply.header('Set-Cookie', [
       cookie(secure ? SECURE_SESSION_COOKIE : PLAIN_SESSION_COOKIE, '', { httpOnly: true, secure, maxAge: 0 }),
@@ -236,20 +250,20 @@ export class LocalOperatorConsoleAuth implements OperatorConsoleAuthProvider {
     ]);
   }
 
-  private readSessionToken(request: FastifyRequest): string | null {
+  protected readSessionToken(request: FastifyRequest): string | null {
     const name = this.isSecureRequest(request) ? SECURE_SESSION_COOKIE : PLAIN_SESSION_COOKIE;
     const parsed = opaqueTokenSchema.safeParse(readCookie(request.headers.cookie, name));
     return parsed.success ? parsed.data : null;
   }
 
   /** The browser-facing scheme is the configured origin's, not the (possibly proxied) socket's. */
-  private isSecureRequest(request: FastifyRequest): boolean {
+  protected isSecureRequest(request: FastifyRequest): boolean {
     const origin = this.originForHost(request.headers.host);
     return origin !== null && origin.startsWith('https://');
   }
 
   /** Counts a sign-in attempt; refuses once the address or the username failed too often. */
-  private consumeAttempt(request: FastifyRequest, username: string): void {
+  protected consumeAttempt(request: FastifyRequest, username: string): void {
     const now = this.now();
     for (const key of [`ip:${request.ip}`, ...(username ? [`user:${username}`] : [])]) {
       const entry = this.failures.get(key);
@@ -265,7 +279,7 @@ export class LocalOperatorConsoleAuth implements OperatorConsoleAuthProvider {
     }
   }
 
-  private clearAttempts(request: FastifyRequest, username: string): void {
+  protected clearAttempts(request: FastifyRequest, username: string): void {
     this.failures.delete(`ip:${request.ip}`);
     this.failures.delete(`user:${username}`);
   }
@@ -302,11 +316,11 @@ function normalizeSetupCode(value: string): string {
   return compact.replace(/(.{4})(?=.)/g, '$1-');
 }
 
-function safeReturnTo(value: string | undefined): string {
+export function safeReturnTo(value: string | undefined): string {
   return value && value.startsWith('/') && !value.startsWith('//') && !value.includes('\\') ? value : '/';
 }
 
-function cookie(name: string, value: string, options: { httpOnly: boolean; secure: boolean; maxAge: number }): string {
+export function cookie(name: string, value: string, options: { httpOnly: boolean; secure: boolean; maxAge: number }): string {
   return [
     `${name}=${value}`,
     'Path=/',

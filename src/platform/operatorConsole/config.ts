@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { OperatorConsoleConfig } from './types';
@@ -26,7 +27,7 @@ const operatorConsoleEnvSchema = z.object({
   OPERATOR_CONSOLE_PORT: z.string().optional(),
   WABP_CONSOLE_AUTH_PROVIDER: z.preprocess(
     (value) => typeof value === 'string' && value.trim() === '' ? undefined : value,
-    z.enum(['local', 'topomare-session']).optional()
+    z.enum(['local', 'oidc', 'topomare-session']).optional()
   ),
   WABP_CONSOLE_PUBLIC_ORIGINS: z.string().optional(),
   TOPOMARE_OPERATOR_CONSOLE_ORIGIN: z.string().optional(),
@@ -69,6 +70,7 @@ export function loadOperatorConsoleConfig(input: {
 
   const authProvider = selectAuthProvider(env);
   const topomare = authProvider === 'topomare-session' ? topomareSessionEnvSchema.parse(env) : null;
+  const oidc = authProvider === 'oidc' ? oidcConsoleConfig(rawEnv) : undefined;
   const allowedOrigins = topomare
     ? [topomare.TOPOMARE_OPERATOR_CONSOLE_ORIGIN]
     : localPublicOrigins(env.WABP_CONSOLE_PUBLIC_ORIGINS, port);
@@ -79,6 +81,7 @@ export function loadOperatorConsoleConfig(input: {
     port,
     publicOrigin,
     authProvider,
+    ...(oidc ? { oidc } : {}),
     ...(topomare ? {
       ownerTopomareUserId: topomare.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID,
       sessionProjectionUrl: topomare.TOPOMARE_OPERATOR_CONSOLE_SESSION_URL
@@ -144,6 +147,33 @@ export function localPublicOrigins(raw: string | undefined, port: number): strin
     }
     return url.origin;
   }))];
+}
+
+/**
+ * OpenID Connect console sign-in. Register `<origin>/api/v1/auth/callback` for every console origin at the
+ * provider. The client secret comes from WABP_OIDC_CLIENT_SECRET_FILE (preferred) or WABP_OIDC_CLIENT_SECRET.
+ */
+export function oidcConsoleConfig(env: NodeJS.ProcessEnv): NonNullable<OperatorConsoleConfig['oidc']> {
+  const list = (value: string | undefined) => (value ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
+  const issuer = env.WABP_OIDC_ISSUER?.trim() ?? '';
+  const clientId = env.WABP_OIDC_CLIENT_ID?.trim() ?? '';
+  const secretFile = env.WABP_OIDC_CLIENT_SECRET_FILE?.trim();
+  const clientSecret = secretFile ? readFileSync(secretFile, 'utf8').trim() : env.WABP_OIDC_CLIENT_SECRET?.trim() ?? '';
+  if (!issuer || !clientId) throw new Error('OIDC console sign-in needs WABP_OIDC_ISSUER and WABP_OIDC_CLIENT_ID.');
+  const config = {
+    issuer,
+    clientId,
+    clientSecret,
+    scopes: list(env.WABP_OIDC_SCOPES).length ? list(env.WABP_OIDC_SCOPES) : ['openid', 'profile', 'email'],
+    label: env.WABP_OIDC_LABEL?.trim() || new URL(issuer).hostname,
+    allowedSubjects: list(env.WABP_CONSOLE_OIDC_ALLOWED_SUBJECTS),
+    allowedEmails: list(env.WABP_CONSOLE_OIDC_ALLOWED_EMAILS).map((email) => email.toLowerCase()),
+    allowedGroups: list(env.WABP_CONSOLE_OIDC_ALLOWED_GROUPS)
+  };
+  if (!config.allowedSubjects.length && !config.allowedEmails.length && !config.allowedGroups.length) {
+    throw new Error('OIDC console sign-in needs WABP_CONSOLE_OIDC_ALLOWED_SUBJECTS, _ALLOWED_EMAILS or _ALLOWED_GROUPS.');
+  }
+  return config;
 }
 
 /** New account settings files start from this template in the repository root (default: .env.docker.example). */
