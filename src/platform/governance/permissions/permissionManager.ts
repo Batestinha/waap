@@ -829,10 +829,8 @@ export class PermissionManager {
         name: role.name, description: declaration ? translated.get(String(declaration.descriptionKey)) ?? role.description : role.description,
         builtIn: role.builtIn,
         label: declaration ? translated.get(String(declaration.labelKey)) ?? String(defaults[String(declaration.labelKey)] ?? humanize(key)) : humanize(role.name),
-        // A plugin role declares itself administrative (Core API 0.3.47); the named roles are the fallback for
-        // plugin releases that predate the declaration.
-        administrator: role.name === 'scope_admin' || declaration?.administrator === true
-          || (pluginId === 'official.community-admin' && (key === 'group-admin' || key === 'community-admin')),
+        // A plugin role declares itself administrative (Core API 0.3.47; Group Administration 1.5.3 onwards).
+        administrator: role.name === 'scope_admin' || declaration?.administrator === true,
         ...(declaration ? { ownerPluginId: pluginId,
           ownerPluginName: typeof record?.name === 'string' ? record.name : pluginId,
           labelKey: String(declaration.labelKey), descriptionKey: String(declaration.descriptionKey) } : {}),
