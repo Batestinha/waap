@@ -1673,6 +1673,7 @@ export class ChatArchiveService {
     if (!query) {
       return null;
     }
+    await this.lineage(); // chat resolution below reads the lineage's bots
     const chatIdFilter = await this.resolveSearchChatIds(input);
     if (chatIdFilter.kind === 'none') {
       return null;
@@ -1982,6 +1983,7 @@ export class ChatArchiveService {
       ...(input.chatId ? [input.chatId] : []),
       ...(input.chatIds ?? [])
     ];
+    await this.lineage(); // chat resolution below reads the lineage's bots
     const chatIdFilter = await this.resolveSearchChatIds({
       query: '*',
       ...(input.chatId !== undefined || input.chatIds !== undefined
