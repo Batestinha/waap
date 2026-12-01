@@ -1,4 +1,5 @@
 import { createFreshScopeMembershipReader } from '../governance/authz/freshScopeMembership';
+import { archiveLineage } from '../chatArchive/chatArchiveLineage';
 import { AccessRestrictionService, pluginAccessRestrictionsReader } from '../governance/access/accessRestrictionService';
 import { hostChatReadConfinements } from '../governance/access/chatReadConfinements';
 import { ChatArchiveAccessService } from '../chatArchive/chatArchiveAccessService';
@@ -79,7 +80,8 @@ async function main(): Promise<void> {
   const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
     mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
     runtimeBindingId: config.RUNTIME_BINDING_ID,
-    identityAddresses
+    identityAddresses,
+    lineage: () => archiveLineage(prisma, config.RUNTIME_BINDING_ID)
   });
   const transportAccount = await prisma.whatsAppAccount.findUniqueOrThrow({
     where: { id: config.WHATSAPP_ACCOUNT_ID },

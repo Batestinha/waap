@@ -5,6 +5,7 @@ export { type ChatArchiveSkipReason, type ChatArchiveScopePolicy, type ChatArchi
 import { createHash, randomUUID } from 'node:crypto';
 import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
+import { lineageBindings, type ArchiveLineageSegment } from './chatArchiveLineage';
 import { prisma } from '../db/prisma';
 import {
   isPollVoteEvent,
@@ -76,6 +77,8 @@ export interface ChatArchiveServiceOptions {
   runtimeBindingId?: string | undefined;
   archiveShadowStore?: Pick<TransportAdapter, 'deleteArchiveShadows'> | undefined;
   identityAddresses?: Pick<IdentityAddressService, 'contactLookupAddresses' | 'resolvePersistedStableIdentities'> | undefined;
+  /** Archive succession (chatArchiveLineage.ts): the bots whose archive this bot took over, by period. */
+  lineage?: (() => Promise<ArchiveLineageSegment[]>) | undefined;
 }
 
 export type ChatArchiveWriteResult =
@@ -507,6 +510,7 @@ export class ChatArchiveService {
     this.mediaStore = options.mediaStore ?? new LocalChatArchiveMediaStore();
     this.runtimeBindingId = resolveRuntimeBindingId(options.runtimeBindingId, whatsAppAccountId);
     this.archiveShadowStore = options.archiveShadowStore;
+    this.lineageSource = options.lineage;
     this.sensitiveMessages = new SensitiveMessageSuppressionService(db, this.runtimeBindingId, this.whatsAppAccountId);
     this.identityAddresses = options.identityAddresses ?? new IdentityAddressService(db);
   }
@@ -1675,9 +1679,9 @@ export class ChatArchiveService {
     }
     const communityRootExclusion = await this.communityRootGroupSearchPredicate(input);
     return {
-      runtimeBindingId: this.readBindingFilter(),
       redactedAt: null,
       AND: [
+        await this.messageOwnerWhere(),
         searchPredicate(query, input.mode ?? 'literal'),
         communityRootExclusion,
         expirationPredicate(input),
@@ -2001,9 +2005,9 @@ export class ChatArchiveService {
     const mentionedWid = input.mentionedWid?.trim();
 
     return {
-      runtimeBindingId: this.readBindingFilter(),
       redactedAt: null,
       AND: [
+        await this.messageOwnerWhere(),
         communityRootExclusion,
         expirationPredicate(input),
         await this.sensitiveMessageExclusion(),
@@ -2298,9 +2302,9 @@ export class ChatArchiveService {
       return [];
     }
     const where: Prisma.WaMessageSearchDocumentWhereInput = {
-      runtimeBindingId: this.runtimeBindingId,
       redactedAt: null,
       AND: [
+        await this.messageOwnerWhere(),
         expirationPredicate(input),
         await this.sensitiveMessageExclusion(),
         ...(requestedChatIds.length > 0 ? [{ chatId: { in: requestedChatIds } }] : [])
@@ -2318,9 +2322,10 @@ export class ChatArchiveService {
     if (chatIds.length === 0) {
       return [];
     }
-    const chats = await this.db.waChat.findMany({
+    const lineage = lineageBindings(await this.lineage());
+    const chatRows = await this.db.waChat.findMany({
       where: {
-        runtimeBindingId: this.runtimeBindingId,
+        runtimeBindingId: lineage.length > 1 ? { in: lineage } : this.runtimeBindingId,
         chatId: { in: chatIds }
       },
       include: {
@@ -2331,6 +2336,10 @@ export class ChatArchiveService {
         }
       }
     });
+    // One row per chat: this bot's own when it has one, else the predecessor nearest to it in the chain.
+    const rank = (bindingId: string) => { const index = lineage.indexOf(bindingId); return index < 0 ? lineage.length : index; };
+    const chats = [...new Map([...chatRows].sort((left, right) => rank(right.runtimeBindingId) - rank(left.runtimeBindingId))
+      .map((chat) => [chat.chatId, chat])).values()];
     const visibleChats = input.includeCommunityRootGroups === true
       ? chats
       : await this.excludeCommunityRootGroupChats(chats);
@@ -2717,6 +2726,45 @@ export class ChatArchiveService {
   }
 
   private readBindings?: readonly string[] | undefined;
+  private lineageSource?: (() => Promise<ArchiveLineageSegment[]>) | undefined;
+  private lineageCache?: { at: number; segments: ArchiveLineageSegment[] } | undefined;
+
+  /** This bot's archive lineage, cached for a minute; just this bot when there is no succession. */
+  private async lineage(): Promise<ArchiveLineageSegment[]> {
+    if (!this.lineageSource) return [{ runtimeBindingId: this.runtimeBindingId }];
+    const now = Date.now();
+    if (!this.lineageCache || now - this.lineageCache.at > 60_000) {
+      const segments = await this.lineageSource().catch(() => this.lineageCache?.segments ?? [{ runtimeBindingId: this.runtimeBindingId }]);
+      this.lineageCache = { at: now, segments: segments.length ? segments : [{ runtimeBindingId: this.runtimeBindingId }] };
+    }
+    return this.lineageCache.segments;
+  }
+
+  /**
+   * Which archived messages are this bot's: its own, plus its predecessors' after a takeover. Group history comes
+   * from the bot that was the employer in each period (never twice); private chats from every bot in the chain.
+   * An explicit read view (forReadBindings, the members' archive website) keeps its own windows.
+   */
+  private async messageOwnerWhere(): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
+    if (this.readBindings?.length) return { runtimeBindingId: this.readBindingFilter() };
+    const segments = await this.lineage();
+    const only = segments[0];
+    if (segments.length === 1 && only && only.runtimeBindingId === this.runtimeBindingId && !only.from && !only.until) {
+      return { runtimeBindingId: this.runtimeBindingId };
+    }
+    return {
+      OR: [
+        { runtimeBindingId: { in: lineageBindings(segments) }, NOT: { chatId: { endsWith: '@g.us' } } },
+        ...segments.map((segment) => ({
+          runtimeBindingId: segment.runtimeBindingId,
+          chatId: { endsWith: '@g.us' },
+          ...(segment.from || segment.until
+            ? { timestamp: { ...(segment.from ? { gte: segment.from } : {}), ...(segment.until ? { lt: segment.until } : {}) } }
+            : {})
+        }))
+      ]
+    };
+  }
 
   /**
    * A read-only view of this archive across `runtimeBindingIds`: the bindings a community was linked
@@ -2733,7 +2781,10 @@ export class ChatArchiveService {
   }
 
   private readBindingFilter(): string | { in: string[] } {
-    return this.readBindings?.length ? { in: [...this.readBindings] } : this.runtimeBindingId;
+    if (this.readBindings?.length) return { in: [...this.readBindings] };
+    // Reads keyed by message, media or person follow every bot of the lineage (messages were chosen above).
+    const lineage = this.lineageCache ? lineageBindings(this.lineageCache.segments) : [];
+    return lineage.length > 1 ? { in: lineage } : this.runtimeBindingId;
   }
 
   /**
@@ -2744,7 +2795,8 @@ export class ChatArchiveService {
     const row = await this.db.waMessageMedia.findFirst({
       where: {
         id: mediaId,
-        runtimeBindingId: runtimeBindingIds?.length ? { in: [...runtimeBindingIds] } : this.runtimeBindingId,
+        // An explicit set (the members' website) or this bot's lineage: a successor opens its predecessors' media.
+        runtimeBindingId: { in: runtimeBindingIds?.length ? [...runtimeBindingIds] : lineageBindings(await this.lineage()) },
         redactedAt: null,
         storageKey: { not: null },
         OR: [
@@ -2765,7 +2817,7 @@ export class ChatArchiveService {
     // the media table made PostgreSQL scan the archive for every attachment.
     const visible = await this.db.waMessageSearchDocument.findFirst({
       where: { AND: [
-        { waMessageId: row.waMessageId, runtimeBindingId: this.runtimeBindingId, redactedAt: null,
+        { waMessageId: row.waMessageId, runtimeBindingId: row.runtimeBindingId, redactedAt: null,
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
           message: { is: { archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] } } } },
         await this.sensitiveMessageExclusion()
