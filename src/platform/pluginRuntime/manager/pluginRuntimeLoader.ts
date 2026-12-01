@@ -1,7 +1,7 @@
 import { workspaceDependency, managerId } from './workspacePluginCutover';
 import { validateWorkspaceOwners } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
 import { importPluginModule } from './pluginModule';
-import { installedPackageMatchesRecord } from './installedPackageRecord';
+import { compareInstalledPackage } from './installedPackageRecord';
 import { verifyImmutablePluginDirectory } from './pluginPackageSource';
 import { registerPluginConfigControls } from '../runtime/pluginConfigControls';
 import { pluginPackageControlDescriptors } from '../../operatorConsole/controlCatalog/pluginPackageControls';
@@ -147,8 +147,13 @@ export class PluginRuntimeLoader {
         version: installation.version, checksumSha256: installation.checksumSha256 });
       const storedPackage = await readPluginPackageManifest(installation.installedPath);
       // Fields an older installing host could not record (a newer manifest field) may differ; nothing else may.
-      if (!installedPackageMatchesRecord(storedPackage, packageManifest, installation.packageManifestJson)) {
-        throw new Error('Installed plugin package metadata changed');
+      const comparison = compareInstalledPackage(storedPackage, packageManifest, installation.packageManifestJson);
+      if (!comparison.matches) {
+        throw new Error(`Installed plugin package metadata changed${comparison.refused.length ? ` (unrecorded: ${comparison.refused.join(', ')})` : ''}`);
+      }
+      if (comparison.tolerated.length) {
+        logger.info({ pluginId: installation.pluginId, version: installation.version, fields: comparison.tolerated },
+          'Plugin manifest fields the installing host did not record were taken from the verified artifact');
       }
       packageManifest = storedPackage;
     }

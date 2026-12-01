@@ -28,3 +28,16 @@ describe('installed plugin package record vs the verified artifact', () => {
     expect(installedPackageMatchesRecord(dropped, recordParsed, recordRaw)).toBe(false);
   });
 });
+
+describe('allow-list of fields taken from the artifact', () => {
+  it('names the tolerated paths and refuses unrecorded fields outside the allow-list', async () => {
+    const { compareInstalledPackage } = await import('../src/platform/pluginRuntime/manager/installedPackageRecord');
+    const raw = { pluginId: 'p', roles: [{ key: 'admin', permissions: ['x'] }] };
+    const parsed = { ...raw, hostContracts: [] };
+    const disk = { pluginId: 'p', roles: [{ key: 'admin', permissions: ['x'], administrator: true }],
+      hostContracts: [{ contract: 'host.history-courier.v1' }] };
+    expect(compareInstalledPackage(disk, parsed, raw)).toEqual({ matches: true, tolerated: ['roles.0.administrator', 'hostContracts'], refused: [] });
+    expect(compareInstalledPackage({ ...disk, consentNeeded: ['camera'] }, parsed, raw))
+      .toEqual({ matches: false, tolerated: ['roles.0.administrator', 'hostContracts'], refused: ['consentNeeded'] });
+  });
+});
