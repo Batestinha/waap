@@ -26,12 +26,20 @@ export interface ConsoleViewAction {
 export interface ConsoleViewField {
   key: string;
   label: string;
-  /** `time` is HH:MM local time; `multiselect` holds a list of option values. */
-  kind: 'text' | 'textarea' | 'number' | 'switch' | 'select' | 'multiselect' | 'time';
-  value?: string | number | boolean | string[] | null | undefined;
+  /**
+   * `time` is HH:MM local time; `multiselect` holds a list of option values. `workflow` (Core API 0.3.49) edits a
+   * workflow program ({ version: 1, nodes }) with the host's workflow editor; `catalog` names the endpoint that lists
+   * the actions it may use.
+   */
+  kind: 'text' | 'textarea' | 'number' | 'switch' | 'select' | 'multiselect' | 'time' | 'workflow';
+  value?: string | number | boolean | string[] | Record<string, unknown> | null | undefined;
   options?: Array<{ value: string; label: string }> | undefined;
   help?: string | undefined;
   required?: boolean | undefined;
+  /** `workflow` only: a key of the panel's builderEndpoints that returns `{ actions }` (Core API 0.3.49). */
+  catalog?: string | undefined;
+  /** Shows the field only while another field of the same form holds one of these values (Core API 0.3.49). */
+  visibleWhen?: { field: string; values: string[] } | undefined;
 }
 
 export type ConsoleViewBlock =
@@ -60,7 +68,7 @@ export type ConsoleViewParseResult = { ok: true; view: ConsoleView } | { ok: fal
 const TONES = new Set(['default', 'muted', 'success', 'warning', 'error', 'info']);
 const ALERT_TONES = new Set(['info', 'success', 'warning', 'error']);
 const ACTION_TONES = new Set(['default', 'primary', 'danger']);
-const FIELD_KINDS = new Set(['text', 'textarea', 'number', 'switch', 'select', 'multiselect', 'time']);
+const FIELD_KINDS = new Set(['text', 'textarea', 'number', 'switch', 'select', 'multiselect', 'time', 'workflow']);
 const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 const KEY = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 
@@ -157,14 +165,31 @@ function block(raw: unknown, where: string, endpoints: ReadonlySet<string>): Con
         });
         if ((kind === 'select' || kind === 'multiselect') && !options?.length) throw new ViewError(`${where}.fields[${index}] needs options`);
         const v = f.value;
-        if (kind === 'multiselect') {
+        if (kind === 'workflow') {
+          if (v !== undefined && v !== null) record(v, `${where}.fields[${index}].value`);
+        } else if (kind === 'multiselect') {
           if (v !== undefined && (!Array.isArray(v) || v.some((item) => typeof item !== 'string'))) throw new ViewError(`${where}.fields[${index}].value must be a list of option values`);
         } else if (v !== undefined && v !== null && typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new ViewError(`${where}.fields[${index}].value is not a field value`);
         if (kind === 'time' && typeof v === 'string' && !TIME.test(v)) throw new ViewError(`${where}.fields[${index}].value must be HH:MM`);
+        const catalog = f.catalog === undefined ? undefined : key(f.catalog, `${where}.fields[${index}].catalog`);
+        if (kind === 'workflow' && (!catalog || !endpoints.has(catalog))) throw new ViewError(`${where}.fields[${index}].catalog must be one of the panel's endpoints`);
+        if (kind !== 'workflow' && catalog !== undefined) throw new ViewError(`${where}.fields[${index}].catalog is only for workflow fields`);
+        const visibleWhen = f.visibleWhen === undefined ? undefined : (() => {
+          const w = record(f.visibleWhen, `${where}.fields[${index}].visibleWhen`);
+          return { field: key(w.field, `${where}.fields[${index}].visibleWhen.field`),
+            values: list(w.values, `${where}.fields[${index}].visibleWhen.values`, 50).map((item, i) => text(item, `${where}.fields[${index}].visibleWhen.values[${i}]`)!) };
+        })();
         return { key: key(f.key, `${where}.fields[${index}].key`), label: text(f.label, `${where}.fields[${index}].label`)!, kind: kind as ConsoleViewField['kind'],
           ...(v !== undefined ? { value: v as ConsoleViewField['value'] } : {}), ...(options ? { options } : {}),
-          ...(f.help !== undefined ? { help: text(f.help, `${where}.fields[${index}].help`)! } : {}), ...(f.required === true ? { required: true } : {}) };
+          ...(f.help !== undefined ? { help: text(f.help, `${where}.fields[${index}].help`)! } : {}), ...(f.required === true ? { required: true } : {}),
+          ...(catalog ? { catalog } : {}), ...(visibleWhen ? { visibleWhen } : {}) };
       });
+      const fieldKeys = new Set(fields.map((field) => field.key));
+      for (const [index, field] of fields.entries()) {
+        if (field.visibleWhen && (field.visibleWhen.field === field.key || !fieldKeys.has(field.visibleWhen.field))) {
+          throw new ViewError(`${where}.fields[${index}].visibleWhen.field must be another field of this form`);
+        }
+      }
       return { type: 'form', id: key(value.id, `${where}.id`), fields, submit: action(value.submit, `${where}.submit`, endpoints) };
     }
     case 'actions': return { type: 'actions', items: list(value.items, `${where}.items`, CONSOLE_VIEW_LIMITS.actions).map((a, i) => action(a, `${where}.items[${i}]`, endpoints)) };

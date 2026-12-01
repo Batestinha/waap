@@ -61,4 +61,20 @@ describe('console-view.v1', () => {
     expect(['00:00', '09:30', '12:00', '23:59'].every(value => TIME_24H.test(value))).toBe(true);
     expect(['9:30', '24:00', '12:60', '11:00 PM', '12h00'].some(value => TIME_24H.test(value))).toBe(false);
   });
+
+  it('accepts workflow fields on a catalog endpoint and visibleWhen on another field (Core API 0.3.49)', () => {
+    const form = (fields: unknown[]) => ({ kind: 'console-view.v1', blocks: [{ type: 'form', id: 'preset', fields, submit: { label: 'Save', endpoint: 'save' } }] });
+    const kind = { key: 'kind', label: 'Closing', kind: 'select', value: 'duration', options: [{ value: 'duration', label: 'Duration' }, { value: 'manual', label: 'Manual' }] };
+    const ok = parseConsoleView(form([kind, { key: 'minutes', label: 'Minutes', kind: 'number', value: 60, visibleWhen: { field: 'kind', values: ['duration'] } },
+      { key: 'outcome', label: 'Result actions', kind: 'workflow', catalog: 'actions', value: { version: 1, nodes: [] } }]), [...endpoints, 'actions']);
+    expect(ok.ok).toBe(true);
+    if (ok.ok && ok.view.blocks[0]?.type === 'form') expect(ok.view.blocks[0].fields.map(field => [field.key, field.visibleWhen?.field, field.catalog]))
+      .toEqual([['kind', undefined, undefined], ['minutes', 'kind', undefined], ['outcome', undefined, 'actions']]);
+    expect(parseConsoleView(form([{ key: 'outcome', label: 'Result actions', kind: 'workflow', catalog: 'elsewhere' }]), endpoints))
+      .toEqual({ ok: false, reason: expect.stringContaining("catalog must be one of the panel's endpoints") });
+    expect(parseConsoleView(form([{ key: 'outcome', label: 'Result actions', kind: 'workflow', catalog: 'save', value: 'text' }]), endpoints).ok).toBe(false);
+    expect(parseConsoleView(form([{ ...kind, catalog: 'save' }]), endpoints)).toEqual({ ok: false, reason: expect.stringContaining('only for workflow fields') });
+    expect(parseConsoleView(form([kind, { key: 'minutes', label: 'Minutes', kind: 'number', visibleWhen: { field: 'missing', values: ['x'] } }]), endpoints))
+      .toEqual({ ok: false, reason: expect.stringContaining('must be another field of this form') });
+  });
 });

@@ -17,9 +17,11 @@ import { AsyncBoundary } from '../components/AsyncState';
 import { stringValue } from '../components/value';
 import { useIsPhone } from '../components/modern';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
+import { WorkflowProgramBuilder, type WorkflowBuilderAction } from './WorkflowProgramBuilder';
+import type { WorkflowProgram } from '../../../../workflows/contracts';
 
 /**
- * Generic renderer for plugin console views (Core API 0.3.41). The panel's `state` endpoint
+ * Generic renderer for plugin console views (Core API 0.3.41; workflow fields and visibleWhen 0.3.49). The panel's `state` endpoint
  * returns a console-view.v1 document; this host component draws it. Actions only call the
  * panel's own declared endpoints, and the view reloads after each one.
  */
@@ -96,15 +98,39 @@ function ViewForm(props: { block: Extract<ConsoleViewBlock, { type: 'form' }>; e
   const run = useViewAction(props);
   return <Form form={form} layout="vertical" initialValues={initial}
     onFinish={(values: Record<string, unknown>) => void run(props.block.submit, values)}>
-    {props.block.fields.map((field) => <Form.Item key={field.key} name={field.key} label={field.label} {...(field.help ? { extra: field.help } : {})}
-      valuePropName={field.kind === 'switch' ? 'checked' : 'value'} rules={[
-        ...(field.required ? [{ required: true, message: `${field.label} is required.` }] : []),
-        ...(field.kind === 'time' ? [{ pattern: TIME_24H, message: `${field.label}: use 24-hour HH:MM, for example 09:30 or 21:00.` }] : [])
-      ]}>
-      {fieldInput(field)}
-    </Form.Item>)}
+    {props.block.fields.map((field) => <ViewFormItem key={field.key} field={field} endpoints={props.endpoints} context={props.context} />)}
     <Button htmlType="submit" type={props.block.submit.tone === 'primary' ? 'primary' : 'default'} danger={props.block.submit.tone === 'danger'}>{props.block.submit.label}</Button>
   </Form>;
+}
+
+/** One form field; with `visibleWhen` it shows (and submits) only while the named field holds one of the values. */
+function ViewFormItem(props: { field: ConsoleViewField; endpoints: Record<string, string>; context: Record<string, string> }): ReactElement | null {
+  const { field } = props;
+  const form = Form.useFormInstance();
+  const watched: unknown = Form.useWatch(field.visibleWhen ? field.visibleWhen.field : '__unwatched__', form);
+  if (field.visibleWhen && !field.visibleWhen.values.includes(String(watched ?? ''))) return null;
+  return <Form.Item name={field.key} label={field.label} {...(field.help ? { extra: field.help } : {})}
+    valuePropName={field.kind === 'switch' ? 'checked' : 'value'} rules={[
+      ...(field.required ? [{ required: true, message: `${field.label} is required.` }] : []),
+      ...(field.kind === 'time' ? [{ pattern: TIME_24H, message: `${field.label}: use 24-hour HH:MM, for example 09:30 or 21:00.` }] : [])
+    ]}>
+    {field.kind === 'workflow'
+      ? <WorkflowFieldInput catalog={field.catalog ? props.endpoints[field.catalog] : undefined} context={props.context} />
+      : fieldInput(field)}
+  </Form.Item>;
+}
+
+/** A `workflow` field: the host's workflow editor over the actions its catalog endpoint lists (Core API 0.3.49). */
+function WorkflowFieldInput(props: { catalog: string | undefined; context: Record<string, string>;
+  value?: WorkflowProgram | null; onChange?: (value: WorkflowProgram | null) => void }): ReactElement {
+  const path = props.catalog ? withQueryParams(consoleViewActionUrl(props.catalog, props.context),
+    { runtimeBindingId: props.context.runtimeBindingId, scopeId: props.context.scopeId }) : null;
+  const catalog = useOptionalPageData<{ actions: WorkflowBuilderAction[] }>(path, 0, () => undefined);
+  return <Space direction="vertical" className="full-width">
+    {catalog.error ? <Alert type="warning" message={catalog.error} /> : null}
+    <WorkflowProgramBuilder actions={catalog.data?.actions ?? []} value={props.value ?? undefined}
+      onChange={(program) => props.onChange?.(program ?? null)} />
+  </Space>;
 }
 
 function ViewActionButton(props: { action: ConsoleViewAction; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void; size?: 'small' | undefined }): ReactElement {
