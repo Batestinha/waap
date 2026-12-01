@@ -19,8 +19,8 @@ const root: TopologyCoverageRoot = {
   displayName: 'Ops Community',
   managementMode: ManagementMode.MANAGE,
   attachedScopes: [
-    { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE },
-    { id: 'scope-standalone', name: 'Solo', kind: ScopeKind.STANDALONE_GROUP }
+    { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE, memberCollection: true },
+    { id: 'scope-standalone', name: 'Solo', kind: ScopeKind.STANDALONE_GROUP, memberCollection: false }
   ]
 };
 

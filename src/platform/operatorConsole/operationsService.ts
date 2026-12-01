@@ -528,6 +528,12 @@ const actionSchemas = {
     name: z.string().trim().min(1),
     runtimeBindingId: z.string().trim().min(1).optional()
   }).strict(),
+  scopeMemberCollection: z.object({
+    scopeId: z.string().trim().min(1),
+    memberCollection: z.boolean(),
+    confirm: z.literal(true).optional(),
+    runtimeBindingId: z.string().trim().min(1).optional()
+  }).strict(),
   scopeAiLocality: z.object({
     scopeId: z.string().trim().min(1),
     locality: z.enum(ASSISTANT_SCOPE_LOCALITIES),
@@ -2214,6 +2220,18 @@ export class OperatorConsoleOperationsService {
           if (error instanceof ScopeRenameGlobalScopeError) {
             throw httpError(400, error.message);
           }
+          throw error;
+        }
+      }
+      case 'scope.member-collection': {
+        const context = await this.runtimeContextFromBody(body);
+        const input = actionSchemas.scopeMemberCollection.parse(body);
+        try {
+          const result = await this.scopeManagerForRuntime(context).setMemberCollection(input.scopeId, input.memberCollection);
+          if (!result) throw httpError(404, `Unknown scope: ${input.scopeId}`);
+          return result;
+        } catch (error) {
+          if (error instanceof ScopeRenameGlobalScopeError) throw httpError(400, 'The global scope is not a member collection.');
           throw error;
         }
       }

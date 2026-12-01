@@ -94,12 +94,12 @@ export class PluginScopeResolver {
   async memberScopeFor(scopeId: string, enabled: (scopeId: string) => Promise<boolean>): Promise<{ id: string; name: string }> {
     const lineage = await this.resolveEffectiveScopeIds(scopeId);
     const rows = await this.db.scope.findMany({ where: { id: { in: lineage }, whatsAppAccountId: this.whatsAppAccountId },
-      select: { id: true, name: true, kind: true } });
+      select: { id: true, name: true, memberCollection: true } });
     const current = rows.find(row => row.id === scopeId);
     if (!current) throw new Error('Unknown member scope.');
     for (const id of [...lineage].reverse()) {
-      const community = rows.find(row => row.id === id && row.kind === 'COMMUNITY_LIKE');
-      if (community && await enabled(id)) return { id, name: community.name };
+      const collection = rows.find(row => row.id === id && row.memberCollection);
+      if (collection && await enabled(id)) return { id, name: collection.name };
     }
     return { id: current.id, name: current.name };
   }

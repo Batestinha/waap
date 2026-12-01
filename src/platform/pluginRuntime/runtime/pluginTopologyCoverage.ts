@@ -85,7 +85,8 @@ export function createPluginTopologyCoverageProvider(deps: PluginTopologyCoverag
           attachedScopes: input.root.attachedScopes.map((scope) => ({
             scopeId: scope.id,
             name: scope.name,
-            collectionKind: scope.kind
+            collectionKind: scope.kind,
+            memberCollection: scope.memberCollection
           }))
         },
         receivedAt: new Date()

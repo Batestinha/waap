@@ -784,6 +784,27 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     }
   }),
   action({
+    id: 'scope.member-collection',
+    title: 'Member collection',
+    description: 'Whether people in any group of this collection count as its members (one welcome per person, member preferences, inheritance).',
+    domain: 'scopes',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'group.scope.manage',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runtimeBindingId: { type: 'string', required: true },
+        scopeId: { type: 'string', required: true },
+        memberCollection: { type: 'boolean', required: true }
+      }
+    }
+  }),
+  action({
     id: 'scope.delete',
     title: 'Delete scope',
     description: 'Delete a scope and related scope data.',

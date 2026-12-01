@@ -774,6 +774,17 @@ export class ScopeManager {
     return { roots };
   }
 
+  /**
+   * Whether people in any group of this collection count as its members (one welcome per person, member
+   * preferences, inheritance). The GLOBAL scope never is one.
+   */
+  async setMemberCollection(scopeId: string, memberCollection: boolean): Promise<{ id: string; name: string; memberCollection: boolean } | null> {
+    const scope = await this.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { id: true, kind: true } });
+    if (!scope) return null;
+    if (scope.kind === ScopeKind.GLOBAL) throw new ScopeRenameGlobalScopeError(scopeId);
+    return this.db.scope.update({ where: { id: scope.id }, data: { memberCollection }, select: { id: true, name: true, memberCollection: true } });
+  }
+
   async renameScope(scopeId: string, name: string): Promise<ScopeRenameResult | null> {
     const nextName = name.trim();
     if (!nextName) {

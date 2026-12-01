@@ -634,8 +634,20 @@ export function ScopeDetail(props: {
     setActiveDrawer('plugins');
   }, [scopeId]);
 
+  const memberCollection = props.scope.memberCollection === true;
+  const isGlobal = stringValue(props.scope.kind) === 'GLOBAL';
   return <Space direction="vertical" size="large" className="full-width">
     <ScopeSummaryPanel scope={props.scope} />
+    {isGlobal ? null : <Space align="start">
+      <Switch size="small" checked={memberCollection} aria-label="Member collection"
+        onChange={next => void props.runAction({ actionId: 'scope.member-collection', body: { scopeId, memberCollection: next }, confirm: true,
+          confirmTitle: next ? 'Make this a member collection?' : 'Stop treating this as a member collection?',
+          confirmContent: next ? 'People in any of its groups will count as its members, for example for one welcome per person.'
+            : 'Its groups\' people will count per group again: a newcomer to a second group may be welcomed again.',
+          successMessage: next ? 'People in its groups now count as its members.' : 'Its groups\' people no longer count as its members.' }).then(props.onChanged)} />
+      <span><Typography.Text>Member collection</Typography.Text><br />
+        <Typography.Text type="secondary">People in any of its groups count as its members: one welcome per person, member preferences, and groups added under it join it.</Typography.Text></span>
+    </Space>}
     <Tabs activeKey={activeDrawer} onChange={key => setActiveDrawer(key as ScopeConfigDrawer)} items={[
       { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel inline={props.inlinePlugins} scope={props.scope} pluginStore={asRecord(data)} actions={props.actions} runAction={props.runAction} refreshKey={props.refreshKey} runtimeBindingId={props.runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />}</AsyncBoundary> },
       { key:'roles', label:'People and roles', children:<AsyncBoundary state={permissions}>{data => <ScopeRolesPanel scope={props.scope} roles={roleNames(asRecord(data))} runAction={props.runAction} />}</AsyncBoundary> },

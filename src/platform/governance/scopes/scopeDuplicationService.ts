@@ -144,7 +144,8 @@ export class ScopeDuplicationService {
           id: true,
           parentScopeId: true,
           timezone: true,
-          kind: true
+          kind: true,
+          memberCollection: true
         }
       });
       if (!transactionSource) {
@@ -168,6 +169,7 @@ export class ScopeDuplicationService {
           parentScopeId: transactionSource.parentScopeId,
           timezone: input.copyLanguage ? transactionSource.timezone : null,
           kind: transactionSource.kind,
+          memberCollection: transactionSource.memberCollection,
           name: input.name,
           createdByIdentityId: transactionActor.id
         },

@@ -26,7 +26,7 @@ export interface TopologyCoverageRoot {
   chatId: string;
   displayName: string | null;
   managementMode: ManagementMode;
-  attachedScopes: Array<{ id: string; name: string; kind: string }>;
+  attachedScopes: Array<{ id: string; name: string; kind: string; memberCollection: boolean }>;
 }
 
 /**

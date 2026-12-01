@@ -81,6 +81,8 @@ export interface GroupScopeSummary {
   id: string;
   name: string;
   kind: ScopeKind;
+  /** People in any of its groups count as its members (replaces the COMMUNITY_LIKE kind as the marker). */
+  memberCollection: boolean;
   parentScopeId?: string | undefined;
   parentName?: string | undefined;
   directlyAttached: boolean;
@@ -523,7 +525,7 @@ export class GroupManager {
             directlyAttached: true,
             scope: {
               whatsAppAccountId: this.whatsAppAccountId,
-              kind: ScopeKind.COMMUNITY_LIKE
+              memberCollection: true
             }
           },
           include: {
@@ -912,7 +914,8 @@ export class GroupManager {
     await ensureWhatsAppAccount(this.db, this.whatsAppAccountId);
     const actor = await this.identityAddresses.ensureIdentity(actorWid);
     const scope = await this.db.scope.create({
-      data: { whatsAppAccountId: this.whatsAppAccountId, kind, name, createdByIdentityId: actor.id }
+      data: { whatsAppAccountId: this.whatsAppAccountId, kind, name, createdByIdentityId: actor.id,
+        memberCollection: kind === ScopeKind.COMMUNITY_LIKE }
     });
     await this.audit.record({
       actorIdentityId: actor.id,
@@ -1840,7 +1843,7 @@ export class GroupManager {
       displayName: communityGroup.displayName,
       managementMode: communityGroup.managementMode,
       attachedScopes: (communityGroup.scopes ?? [])
-        .map((link) => ({ id: link.scope.id, name: link.scope.name, kind: link.scope.kind }))
+        .map((link) => ({ id: link.scope.id, name: link.scope.name, kind: link.scope.kind, memberCollection: link.scope.memberCollection }))
     };
     const child = { ...group, isCommunityAnnounce: metadata.isCommunityAnnounce };
     const provider = this.options.topologyCoverage;
@@ -1971,7 +1974,7 @@ export class GroupManager {
         directlyAttached: true,
         scope: {
           whatsAppAccountId: this.whatsAppAccountId,
-          kind: ScopeKind.COMMUNITY_LIKE
+          memberCollection: true
         }
       },
       include: {
@@ -2182,6 +2185,7 @@ function toGroupInspectionSummary(group: GroupInspectionRecord, latestCapability
       id: link.scope.id,
       name: link.scope.name,
       kind: link.scope.kind,
+      memberCollection: link.scope.memberCollection,
       parentScopeId: link.scope.parentScopeId ?? undefined,
       parentName: link.scope.parent?.name,
       directlyAttached: link.directlyAttached,

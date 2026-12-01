@@ -165,7 +165,9 @@ export interface PluginTopologyCoverageEnvelope {
     displayName?: string | undefined;
     managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
     /** Scopes the operator attached explicitly to the root. Only these can be derived. */
-    attachedScopes: Array<{ scopeId: string; name: string; collectionKind: string }>;
+    attachedScopes: Array<{ scopeId: string; name: string; collectionKind: string;
+      /** Core API 0.3.46: people in any of its groups count as its members. Prefer it to `collectionKind`. */
+      memberCollection?: boolean | undefined }>;
   };
   receivedAt: Date;
 }

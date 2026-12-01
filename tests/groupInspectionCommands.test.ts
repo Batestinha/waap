@@ -1248,7 +1248,7 @@ describe('group inspection commands', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               scopes: [{
-                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }
+                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE, memberCollection: true }
               }]
             };
           }
@@ -1399,7 +1399,7 @@ describe('group inspection commands', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               scopes: [{
-                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }
+                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE, memberCollection: true }
               }]
             };
           }
@@ -1488,7 +1488,7 @@ describe('group inspection commands', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               scopes: [{
-                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }
+                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE, memberCollection: true }
               }]
             };
           }
@@ -1725,7 +1725,7 @@ describe('group inspection commands', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               scopes: [{
-                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE }
+                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.COMMUNITY_LIKE, memberCollection: true }
               }]
             };
           }
