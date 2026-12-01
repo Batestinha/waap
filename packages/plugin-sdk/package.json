@@ -614,6 +614,9 @@
       ],
       "contacts": [
         "dist/contacts.d.ts"
+      ],
+      "configured-text": [
+        "dist/configured-text.d.ts"
       ]
     }
   },
