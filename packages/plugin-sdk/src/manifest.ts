@@ -50,6 +50,8 @@ export const PLUGIN_HOST_CONTRACT_PATTERN = /^host\.[a-z][a-z0-9-]*(\.[a-z][a-z0
 export interface PluginHostContractDeclaration {
   contract: string;
   serviceId?: string | undefined;
+  /** When several loaded plugins declare a contract, the highest priority wins; a tie fails closed. Default 0. */
+  priority?: number | undefined;
 }
 
 export const PLUGIN_BACKGROUND_JOB_AVAILABILITY = ['enabled', 'installed'] as const;

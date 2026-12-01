@@ -344,7 +344,8 @@ export const pluginPackageManifestSchema = z.object({
   services: z.array(pluginServiceDeclarationSchema).default([]),
   hostContracts: z.array(z.object({
     contract: z.string().regex(PLUGIN_HOST_CONTRACT_PATTERN),
-    serviceId: z.string().optional()
+    serviceId: z.string().optional(),
+    priority: z.number().int().min(-100).max(100).optional()
   })).default([]),
   workflowActions: z.array(workflowActionDeclarationSchema).default([]),
   dependencies: z.array(pluginDependencySchema).optional(),

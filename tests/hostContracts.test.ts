@@ -19,6 +19,15 @@ describe('host contracts', () => {
     expect(hostContractProvider(manifests, HOST_CONTRACTS.chatArchiveAccess, [{ pluginId: CA, serviceId: `${CA}.access.v1` }])).toBeUndefined();
   });
 
+  it('lets a higher priority win when several plugins declare a contract', () => {
+    const manifests = [
+      { pluginId: WC, hostContracts: [{ contract: HOST_CONTRACTS.workspaceRegistration }] },
+      { pluginId: IM, hostContracts: [{ contract: HOST_CONTRACTS.workspaceRegistration, priority: 10 }] }
+    ];
+    expect(hostContractProvider(manifests, HOST_CONTRACTS.workspaceRegistration)).toEqual({ pluginId: IM, declared: true });
+    expect(hostContractProvider([manifests[0]!], HOST_CONTRACTS.workspaceRegistration)).toEqual({ pluginId: WC, declared: true });
+  });
+
   it('falls back to the first loaded legacy plugin while nothing declares the contract', () => {
     expect(hostContractProvider([{ pluginId: WC }, { pluginId: IM }], HOST_CONTRACTS.workspaceRegistration, legacyOwners)).toEqual({ pluginId: IM, declared: false });
     expect(hostContractProvider([{ pluginId: WC }], HOST_CONTRACTS.workspaceRegistration, legacyOwners)).toEqual({ pluginId: WC, declared: false });
