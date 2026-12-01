@@ -280,7 +280,7 @@ describe('createTransportRouter', () => {
     const provider = new MockTransportAdapter();
     const resolveDeliveryAddress = vi.fn(async () => '75570285142027@lid');
     const resolveGroupParticipantAddress = vi.fn(async (wid: string) => wid);
-    const resolveMentionAddress = vi.fn(async () => '351962326736@s.whatsapp.net');
+    const resolveMentionAddress = vi.fn(async () => '351999000104@s.whatsapp.net');
     const transport = createPlatformTransportRouter([{
       id: 'whatsmeow',
       adapter: provider,
@@ -295,12 +295,12 @@ describe('createTransportRouter', () => {
       }
     });
 
-    await transport.sendText('351962326736@c.us', 'private', {
-      requiredRemoteChatId: '351962326736@c.us',
-      mentionedWids: ['351962326736@c.us'],
+    await transport.sendText('351999000104@c.us', 'private', {
+      requiredRemoteChatId: '351999000104@c.us',
+      mentionedWids: ['351999000104@c.us'],
       privateDeliveryFallback: {
         chatId: 'group@g.us',
-        mentionedWids: ['351962326736@c.us']
+        mentionedWids: ['351999000104@c.us']
       }
     });
 
@@ -311,10 +311,10 @@ describe('createTransportRouter', () => {
         text: 'private',
         options: {
           requiredRemoteChatId: '75570285142027@lid',
-          mentionedWids: ['351962326736@s.whatsapp.net'],
+          mentionedWids: ['351999000104@s.whatsapp.net'],
           privateDeliveryFallback: {
             chatId: 'group@g.us',
-            mentionedWids: ['351962326736@s.whatsapp.net']
+            mentionedWids: ['351999000104@s.whatsapp.net']
           }
         }
       }

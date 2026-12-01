@@ -764,9 +764,9 @@ describe('operator console', () => {
         accounts: [{
           whatsAppAccountId: 'account-example',
           displayName,
-          phoneNumber: '351920121402',
-          formattedPhoneNumber: '+351920121402',
-          wid: '351920121402@c.us',
+          phoneNumber: '351999000101',
+          formattedPhoneNumber: '+351999000101',
+          wid: '351999000101@c.us',
           createdAt: '2026-07-22T22:45:23.574Z',
           updatedAt: '2026-07-22T22:45:23.574Z',
           phoneNumberVerifiedAt: null,
@@ -782,7 +782,7 @@ describe('operator console', () => {
             lastError: null
           }],
           sessionIds: ['wa-link-phone'],
-          runtimeBindingId: 'bot-wa-351920121402',
+          runtimeBindingId: 'bot-wa-351999000101',
           envFile: '.env.bot-example',
           running: false
         }],
@@ -791,28 +791,28 @@ describe('operator console', () => {
           envPath: '/repo/.env.bot-example',
           composeInfraMode: 'local',
           whatsAppSessionId: 'wa-link-phone',
-          runtimeBindingId: 'bot-wa-351920121402',
+          runtimeBindingId: 'bot-wa-351999000101',
           whatsAppAccountId: 'account-example',
-          safeBindingId: 'bot-wa-351920121402',
+          safeBindingId: 'bot-wa-351999000101',
           safeAccountId: 'account-example',
           appPort: 3201,
           appBaseUrl: 'http://localhost:3201',
           logPath: '/repo/logs/bot.log',
           pidPath: '/repo/tmp/bot.pid',
           whatsAppAccountDisplayName: displayName,
-          whatsAppAccountWid: '351920121402@c.us',
-          whatsAppAccountPhoneNumber: '351920121402',
-          whatsAppAccountFormattedPhoneNumber: '+351920121402',
+          whatsAppAccountWid: '351999000101@c.us',
+          whatsAppAccountPhoneNumber: '351999000101',
+          whatsAppAccountFormattedPhoneNumber: '+351999000101',
           whatsAppSessionRole: 'primary',
-          whatsAppSessionDisplayName: '+351920121402',
-          whatsAppSessionWid: '351920121402@c.us',
+          whatsAppSessionDisplayName: '+351999000101',
+          whatsAppSessionWid: '351999000101@c.us',
           whatsAppSessionState: 'READY',
           whatsAppSessionLastReadyAt: '2026-07-22T22:45:23.574Z',
-          runtimeBindingDisplayName: '+351920121402',
+          runtimeBindingDisplayName: '+351999000101',
           whatsappSession: {
             authStrategy: 'local',
             whatsAppSessionId: 'wa-link-phone',
-            runtimeBindingId: 'bot-wa-351920121402',
+            runtimeBindingId: 'bot-wa-351999000101',
             whatsAppAccountId: 'account-example',
             clientId: 'wa-link-phone',
             storageScope: 'session',
@@ -862,9 +862,9 @@ describe('operator console', () => {
         action: 'operator_console.account.inspect',
         actorDisplayName: 'Operator',
         targetJson: {
-          displayName: '+351920121402',
+          displayName: '+351999000101',
           principalDisplayName: displayName,
-          principalWid: '351920121402@c.us'
+          principalWid: '351999000101@c.us'
         }
       }],
       connections: []
@@ -6621,7 +6621,7 @@ function hybridFeatureTransportStatus() {
         ready: true,
         connected: true,
         state: 'ready' as const,
-        userWid: '351920121402@c.us'
+        userWid: '351999000101@c.us'
       },
       {
         providerId: 'web' as const,

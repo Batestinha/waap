@@ -20,9 +20,9 @@ describe('IdentityAddressService delivery authority', () => {
 
   it('keeps a persisted phone JID canonical and pins the known LID for whatsmeow delivery', async () => {
     const db = recipientDb({
-      identities: [identity({ id: 'ivo-id', wid: '351962326736@c.us' })],
+      identities: [identity({ id: 'ivo-id', wid: '351999000104@c.us' })],
       aliases: [
-        { identityId: 'ivo-id', wid: '351962326736@c.us', kind: 'c.us', source: 'primary' },
+        { identityId: 'ivo-id', wid: '351999000104@c.us', kind: 'c.us', source: 'primary' },
         { identityId: 'ivo-id', wid: '75570285142027@lid', kind: 'lid', source: 'primary' }
       ]
     });
@@ -31,8 +31,8 @@ describe('IdentityAddressService delivery authority', () => {
     await expect(resolver.resolve('75570285142027@lid')).resolves.toMatchObject({
       originalWid: '75570285142027@lid',
       deliveryChatId: '75570285142027@lid',
-      canonicalWid: '351962326736@c.us',
-      aliases: ['75570285142027@lid', '351962326736@c.us', '351962326736@s.whatsapp.net'],
+      canonicalWid: '351999000104@c.us',
+      aliases: ['75570285142027@lid', '351999000104@c.us', '351999000104@s.whatsapp.net'],
       dedupeKey: 'identity:ivo-id',
       identityId: 'ivo-id'
     });
@@ -41,23 +41,23 @@ describe('IdentityAddressService delivery authority', () => {
   it('persists transport-discovered phone and LID aliases under one identity', async () => {
     const db = recipientDb({ identities: [], aliases: [] });
     const transport = {
-      getContactAliases: vi.fn(async () => ['75570285142027@lid', '351962326736@c.us'])
+      getContactAliases: vi.fn(async () => ['75570285142027@lid', '351999000104@c.us'])
     };
     const resolver = new IdentityAddressService(db);
     resolver.bindSource(transport);
 
     const first = await resolver.resolve('75570285142027@lid');
-    const second = await resolver.resolve('351962326736@c.us');
+    const second = await resolver.resolve('351999000104@c.us');
 
     expect(first).toMatchObject({
       deliveryChatId: '75570285142027@lid',
-      canonicalWid: '351962326736@c.us',
-      aliases: ['75570285142027@lid', '351962326736@c.us', '351962326736@s.whatsapp.net']
+      canonicalWid: '351999000104@c.us',
+      aliases: ['75570285142027@lid', '351999000104@c.us', '351999000104@s.whatsapp.net']
     });
     expect(second).toMatchObject({
       deliveryChatId: '75570285142027@lid',
-      canonicalWid: '351962326736@c.us',
-      aliases: ['351962326736@c.us', '351962326736@s.whatsapp.net', '75570285142027@lid']
+      canonicalWid: '351999000104@c.us',
+      aliases: ['351999000104@c.us', '351999000104@s.whatsapp.net', '75570285142027@lid']
     });
     expect(second.dedupeKey).toBe(first.dedupeKey);
   });
@@ -75,35 +75,35 @@ describe('IdentityAddressService delivery authority', () => {
     const phoneOnly = new IdentityAddressService(recipientDb({ identities: [], aliases: [] }));
     phoneOnly.bindSource({ getContactAliases: vi.fn(async (wid) => [wid]) });
 
-    await expect(phoneOnly.resolve('351962326736@c.us', 'web')).resolves.toMatchObject({
-      deliveryChatId: '351962326736@c.us',
-      mentionWid: '351962326736@c.us'
+    await expect(phoneOnly.resolve('351999000104@c.us', 'web')).resolves.toMatchObject({
+      deliveryChatId: '351999000104@c.us',
+      mentionWid: '351999000104@c.us'
     });
-    await expect(phoneOnly.resolve('351962326736@c.us', 'whatsmeow')).resolves.toMatchObject({
-      deliveryChatId: '351962326736@s.whatsapp.net',
-      mentionWid: '351962326736@s.whatsapp.net'
+    await expect(phoneOnly.resolve('351999000104@c.us', 'whatsmeow')).resolves.toMatchObject({
+      deliveryChatId: '351999000104@s.whatsapp.net',
+      mentionWid: '351999000104@s.whatsapp.net'
     });
 
     const withLid = new IdentityAddressService(recipientDb({
-      identities: [identity({ id: 'ivo-id', wid: '351962326736@c.us' })],
+      identities: [identity({ id: 'ivo-id', wid: '351999000104@c.us' })],
       aliases: [
-        { identityId: 'ivo-id', wid: '351962326736@c.us' },
+        { identityId: 'ivo-id', wid: '351999000104@c.us' },
         { identityId: 'ivo-id', wid: '75570285142027@lid' }
       ]
     }));
-    await expect(withLid.resolve('351962326736@c.us', 'web')).resolves.toMatchObject({
+    await expect(withLid.resolve('351999000104@c.us', 'web')).resolves.toMatchObject({
       deliveryChatId: '75570285142027@lid'
     });
-    await expect(withLid.resolve('351962326736@c.us', 'baileys')).resolves.toMatchObject({
+    await expect(withLid.resolve('351999000104@c.us', 'baileys')).resolves.toMatchObject({
       deliveryChatId: '75570285142027@lid'
     });
   });
 
   it('authoritatively projects a known PN for Baileys group participant IQs', async () => {
     const resolver = new IdentityAddressService(recipientDb({
-      identities: [identity({ id: 'ivo-id', wid: '351962326736@c.us' })],
+      identities: [identity({ id: 'ivo-id', wid: '351999000104@c.us' })],
       aliases: [
-        { identityId: 'ivo-id', wid: '351962326736@c.us' },
+        { identityId: 'ivo-id', wid: '351999000104@c.us' },
         { identityId: 'ivo-id', wid: '75570285142027@lid' }
       ]
     }));
@@ -111,7 +111,7 @@ describe('IdentityAddressService delivery authority', () => {
     await expect(resolver.resolveDeliveryAddress('75570285142027@lid', 'baileys'))
       .resolves.toBe('75570285142027@lid');
     await expect(resolver.resolveGroupParticipantAddress('75570285142027@lid', 'baileys'))
-      .resolves.toBe('351962326736@s.whatsapp.net');
+      .resolves.toBe('351999000104@s.whatsapp.net');
   });
 
   it('fails closed when Baileys group participation has no authoritative PN', async () => {
@@ -128,9 +128,9 @@ describe('IdentityAddressService delivery authority', () => {
 
   it('owns one immutable PN/LID participant evidence snapshot and correlates both provider aliases', async () => {
     const resolver = new IdentityAddressService(recipientDb({
-      identities: [identity({ id: 'ivo-id', wid: '351962326736@c.us' })],
+      identities: [identity({ id: 'ivo-id', wid: '351999000104@c.us' })],
       aliases: [
-        { identityId: 'ivo-id', wid: '351962326736@c.us' },
+        { identityId: 'ivo-id', wid: '351999000104@c.us' },
         { identityId: 'ivo-id', wid: '75570285142027@lid' }
       ]
     }));
@@ -139,12 +139,12 @@ describe('IdentityAddressService delivery authority', () => {
     expect(evidence).toMatchObject({
       version: 1,
       identityId: 'ivo-id',
-      canonicalWid: '351962326736@c.us',
+      canonicalWid: '351999000104@c.us',
       providerTargets: {
-        baileys: '351962326736@s.whatsapp.net',
+        baileys: '351999000104@s.whatsapp.net',
         whatsmeow: '75570285142027@lid'
       },
-      correlationWids: ['351962326736@s.whatsapp.net', '75570285142027@lid']
+      correlationWids: ['351999000104@s.whatsapp.net', '75570285142027@lid']
     });
     expect(evidence.evidenceDigest).toMatch(/^[a-f0-9]{64}$/);
     expect(Object.isFrozen(evidence)).toBe(true);
@@ -152,24 +152,24 @@ describe('IdentityAddressService delivery authority', () => {
     expect(Object.isFrozen(evidence.correlationWids)).toBe(true);
     expect(resolver.correlateGroupParticipantEvidence([evidence], {
       jid: '75570285142027@lid',
-      phoneNumber: '351962326736@s.whatsapp.net'
+      phoneNumber: '351999000104@s.whatsapp.net'
     })).toBe(evidence);
     expect(resolver.correlateGroupParticipantEvidence([evidence], {
       jid: '75570285142027@lid'
     })).toBe(evidence);
     expect(resolver.correlateGroupParticipantEvidence([evidence], {
-      jid: '351962326736@c.us'
+      jid: '351999000104@c.us'
     })).toBe(evidence);
   });
 
   it('rejects unknown, contradictory, ambiguous, and duplicate participant alias evidence', async () => {
     const resolver = new IdentityAddressService(recipientDb({
       identities: [
-        identity({ id: 'ivo-id', wid: '351962326736@c.us' }),
+        identity({ id: 'ivo-id', wid: '351999000104@c.us' }),
         identity({ id: 'other-id', wid: '351999000111@c.us' })
       ],
       aliases: [
-        { identityId: 'ivo-id', wid: '351962326736@c.us' },
+        { identityId: 'ivo-id', wid: '351999000104@c.us' },
         { identityId: 'ivo-id', wid: '75570285142027@lid' },
         { identityId: 'other-id', wid: '351999000111@c.us' },
         { identityId: 'other-id', wid: '118000720031768@lid' }
@@ -203,23 +203,23 @@ describe('IdentityAddressService delivery authority', () => {
   it('rejects a transport-discovered PN/LID split instead of choosing or reassigning either principal', async () => {
     const db = recipientDb({
       identities: [
-        identity({ id: 'phone-principal', wid: '351962326736@c.us' }),
+        identity({ id: 'phone-principal', wid: '351999000104@c.us' }),
         identity({ id: 'lid-principal', wid: '75570285142027@lid' })
       ],
       aliases: [
-        { identityId: 'phone-principal', wid: '351962326736@c.us' },
+        { identityId: 'phone-principal', wid: '351999000104@c.us' },
         { identityId: 'lid-principal', wid: '75570285142027@lid' }
       ]
     });
     const resolver = new IdentityAddressService(db);
     resolver.bindSource({
-      getContactAliases: vi.fn(async () => ['351962326736@c.us', '75570285142027@lid'])
+      getContactAliases: vi.fn(async () => ['351999000104@c.us', '75570285142027@lid'])
     });
 
     await expect(resolver.resolveStableIdentity('75570285142027@lid')).rejects.toThrow(
       'belong to multiple principals (lid-principal, phone-principal)'
     );
-    await expect(resolver.findByWid('351962326736@c.us')).resolves.toMatchObject({ id: 'phone-principal' });
+    await expect(resolver.findByWid('351999000104@c.us')).resolves.toMatchObject({ id: 'phone-principal' });
     await expect(resolver.findByWid('75570285142027@lid')).resolves.toMatchObject({ id: 'lid-principal' });
   });
 
@@ -314,15 +314,15 @@ describe('IdentityAddressService delivery authority', () => {
     const db = recipientDb({ identities: [], aliases: [] });
     const resolver = new IdentityAddressService(db);
     resolver.bindSource({
-      getContactAliases: vi.fn(async () => ['75570285142027@lid', '351962326736@c.us'])
+      getContactAliases: vi.fn(async () => ['75570285142027@lid', '351999000104@c.us'])
     });
 
     const [fromLid, fromPhone] = await Promise.all([
       resolver.resolveStableIdentity('75570285142027@lid'),
-      resolver.resolveStableIdentity('351962326736@c.us')
+      resolver.resolveStableIdentity('351999000104@c.us')
     ]);
     const repeated = await resolver.resolveStableIdentity('75570285142027@lid');
-    const found = await resolver.findByWid('351962326736@s.whatsapp.net');
+    const found = await resolver.findByWid('351999000104@s.whatsapp.net');
 
     expect(fromPhone.identityId).toBe(fromLid.identityId);
     expect(repeated.identityId).toBe(fromLid.identityId);

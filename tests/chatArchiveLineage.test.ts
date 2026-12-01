@@ -159,13 +159,13 @@ describe('archive scope segments (a community moved away and back keeps its hist
   // 12-01 user: "no duplication is justified; perhaps the employer's": the MAG–GIZ private chat once, from MAG's side.
   it('keeps a private chat between two bots once, from the higher-ranked bot', () => {
     const identities = new Map([
-      ['mag', new Set(['351920121402@c.us', '219606660714619@lid'])],
-      ['giz', new Set(['351920483294@c.us', '227260393062502@lid'])],
-      ['tb1', new Set(['351965794995@c.us'])]
+      ['mag', new Set(['351999000101@c.us', '219606660714619@lid'])],
+      ['giz', new Set(['351999000102@c.us', '227260393062502@lid'])],
+      ['tb1', new Set(['351999000103@c.us'])]
     ]);
     expect(hiddenPrivateChats(['mag', 'giz', 'tb1'], identities)).toEqual([
-      { runtimeBindingId: 'giz', chatIds: ['351920121402@c.us', '219606660714619@lid'] },
-      { runtimeBindingId: 'tb1', chatIds: ['351920121402@c.us', '219606660714619@lid', '351920483294@c.us', '227260393062502@lid'] }
+      { runtimeBindingId: 'giz', chatIds: ['351999000101@c.us', '219606660714619@lid'] },
+      { runtimeBindingId: 'tb1', chatIds: ['351999000101@c.us', '219606660714619@lid', '351999000102@c.us', '227260393062502@lid'] }
     ]);
     // A bot's chat with itself (its own number) is never hidden; one bot alone hides nothing.
     expect(hiddenPrivateChats(['mag'], identities)).toEqual([]);

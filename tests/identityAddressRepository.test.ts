@@ -68,22 +68,22 @@ describe('IdentityAddressService repository integration', () => {
 
   it('matches configured accounts by authoritative identity across phone and LID addresses', async () => {
     const db = identityDb({
-      identities: [identity({ id: 'bot-id', wid: '351920121402@c.us' })],
+      identities: [identity({ id: 'bot-id', wid: '351999000101@c.us' })],
       aliases: [
-        { identityId: 'bot-id', wid: '351920121402@c.us' },
+        { identityId: 'bot-id', wid: '351999000101@c.us' },
         { identityId: 'bot-id', wid: '118000720031768@lid' }
       ]
     });
     const resolver = new IdentityAddressService(db);
 
     await expect(resolver.matchConfiguredAccount({
-      wid: '351920121402@c.us',
-      phoneNumber: '351920121402'
+      wid: '351999000101@c.us',
+      phoneNumber: '351999000101'
     }, '118000720031768@lid')).resolves.toEqual({
       ok: true,
       identityId: 'bot-id',
-      accountWid: '351920121402@c.us',
-      phoneNumber: '351920121402'
+      accountWid: '351999000101@c.us',
+      phoneNumber: '351999000101'
     });
   });
 

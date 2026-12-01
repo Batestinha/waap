@@ -149,11 +149,11 @@ describe('native WhatsApp controls', () => {
 
   it('infers bot membership and community ownership across PN/LID aliases by stable identity', async () => {
     const identities = identityResolver({
-      '351920121402@c.us': 'identity:bot',
+      '351999000101@c.us': 'identity:bot',
       '118000720031768@lid': 'identity:bot'
     });
     const identity = await resolveNativeControlIdentitySnapshot({
-      botWid: '351920121402@c.us',
+      botWid: '351999000101@c.us',
       participants: [participant('118000720031768@lid', true, false)],
       metadata: {
         chatId: 'community@g.us',
@@ -217,7 +217,7 @@ describe('native WhatsApp controls', () => {
 
   it('rejects destructive targeting of the bot through any authoritative alias', async () => {
     const identities = identityResolver({
-      '351920121402@c.us': 'identity:bot',
+      '351999000101@c.us': 'identity:bot',
       '118000720031768@lid': 'identity:bot',
       '351911111111@c.us': 'identity:member'
     });

@@ -14,7 +14,7 @@ import type {
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 const CHAT_ID = '120363427548927966@g.us';
-const BOT_WID = '351920121402@c.us';
+const BOT_WID = '351999000101@c.us';
 
 describe('account runtime group live detail', () => {
   afterEach(() => {

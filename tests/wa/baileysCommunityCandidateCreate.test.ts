@@ -7,11 +7,11 @@ import {
 } from '../../src/platform/transport/baileysCommunityCandidateCreate';
 import { IdentityAddressTestDouble } from '../identityAddressTestDouble';
 
-const creatorPn = '351915687167@s.whatsapp.net';
+const creatorPn = '351999000105@s.whatsapp.net';
 const creatorLid = '93467279667268@lid';
 const creatorEvidence = buildGroupParticipantIdentityEvidence({
   identityId: 'identity:creator',
-  canonicalWid: '351915687167@c.us',
+  canonicalWid: '351999000105@c.us',
   providerTargets: {
     baileys: creatorPn,
     whatsmeow: creatorLid

@@ -294,8 +294,8 @@ describe('BaileysAdapter', () => {
     await expect(invoke(adapter, '75570285142027@lid')).rejects.toThrow(
       'Baileys group participant 75570285142027@lid is not an authoritative PN JID.'
     );
-    await expect(invoke(adapter, '351962326736@c.us')).rejects.toThrow(
-      'Baileys group participant 351962326736@c.us is not an authoritative PN JID.'
+    await expect(invoke(adapter, '351999000104@c.us')).rejects.toThrow(
+      'Baileys group participant 351999000104@c.us is not an authoritative PN JID.'
     );
 
     expect(importBaileys).not.toHaveBeenCalled();

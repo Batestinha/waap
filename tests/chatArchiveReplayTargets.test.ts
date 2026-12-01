@@ -30,8 +30,8 @@ describe('chat archive replay targets', () => {
     const groups = { discover: vi.fn(), listGroups: vi.fn() };
     const transport = { getKnownChats: vi.fn(), getKnownContacts: vi.fn() };
     const addresses = new IdentityAddressTestDouble([{
-      wid: '351962326736@c.us',
-      aliases: ['351962326736@c.us', '75570285142027@lid'],
+      wid: '351999000104@c.us',
+      aliases: ['351999000104@c.us', '75570285142027@lid'],
       deliveryChatId: '75570285142027@lid'
     }]);
 
@@ -40,7 +40,7 @@ describe('chat archive replay targets', () => {
       transport as never,
       addresses,
       'knownPrivateChats',
-      '351962326736@c.us'
+      '351999000104@c.us'
     )).resolves.toEqual(['75570285142027@lid']);
     expect(groups.discover).not.toHaveBeenCalled();
     expect(transport.getKnownContacts).not.toHaveBeenCalled();

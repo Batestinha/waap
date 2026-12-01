@@ -15,18 +15,18 @@ describe('WhatsApp account service', () => {
     await expect(ensureWhatsAppAccountForPhone(
       phoneDb as never,
       '+351 920 121 402',
-      '+351920121402'
+      '+351999000101'
     )).resolves.toMatchObject({
       identityId: null,
       wid: null,
-      phoneNumber: '351920121402',
+      phoneNumber: '351999000101',
       displayName: null
     });
     const resolvedDb = fakeDb();
-    const identity = await identities.resolveStableIdentity('351920121402@c.us');
-    await expect(ensureWhatsAppAccountForResolvedIdentity(resolvedDb as never, identity, '351920121402@c.us')).resolves.toMatchObject({
-      wid: '351920121402@c.us',
-      phoneNumber: '351920121402',
+    const identity = await identities.resolveStableIdentity('351999000101@c.us');
+    await expect(ensureWhatsAppAccountForResolvedIdentity(resolvedDb as never, identity, '351999000101@c.us')).resolves.toMatchObject({
+      wid: '351999000101@c.us',
+      phoneNumber: '351999000101',
       displayName: null
     });
     await expect(ensureWhatsAppAccountForResolvedIdentity(resolvedDb as never, identity, 'wa-link-f87919')).resolves.toMatchObject({
@@ -41,7 +41,7 @@ describe('WhatsApp account service', () => {
     const db = fakeDb();
     const identities = new IdentityAddressTestDouble([{
       wid: '118000720031768@lid',
-      aliases: ['118000720031768@lid', '351920121402@c.us'],
+      aliases: ['118000720031768@lid', '351999000101@c.us'],
       identityId: 'existing-provider-principal'
     }]);
     const resolveTypedPhone = vi.spyOn(identities, 'resolveStableIdentityReference');
@@ -53,7 +53,7 @@ describe('WhatsApp account service', () => {
     )).resolves.toMatchObject({
       identityId: null,
       wid: null,
-      phoneNumber: '351920121402',
+      phoneNumber: '351999000101',
       displayName: profileName
     });
 
@@ -64,7 +64,7 @@ describe('WhatsApp account service', () => {
     const db = fakeDb();
     const identities = new IdentityAddressTestDouble([{
       wid: '118000720031768@lid',
-      aliases: ['118000720031768@lid', '351920121402@c.us'],
+      aliases: ['118000720031768@lid', '351999000101@c.us'],
       identityId: 'provider-proven-principal'
     }]);
     const pending = await ensureWhatsAppAccountForPhone(
@@ -82,8 +82,8 @@ describe('WhatsApp account service', () => {
     expect(resolved).toMatchObject({
       id: pending.id,
       identityId: 'provider-proven-principal',
-      wid: '351920121402@c.us',
-      phoneNumber: '351920121402'
+      wid: '351999000101@c.us',
+      phoneNumber: '351999000101'
     });
   });
 
@@ -91,13 +91,13 @@ describe('WhatsApp account service', () => {
     const db = fakeDb();
     const identities = new IdentityAddressTestDouble([{
       wid: '118000720031768@lid',
-      aliases: ['118000720031768@lid', '351920121402@c.us'],
+      aliases: ['118000720031768@lid', '351999000101@c.us'],
       identityId: 'bot-identity'
     }]);
 
     const fromPhone = await ensureWhatsAppAccountForResolvedIdentity(
       db as never,
-      await identities.resolveStableIdentity('351920121402@c.us'),
+      await identities.resolveStableIdentity('351999000101@c.us'),
       profileName
     );
     const fromLid = await ensureWhatsAppAccountForResolvedIdentity(
@@ -108,8 +108,8 @@ describe('WhatsApp account service', () => {
 
     expect(fromLid?.id).toBe(fromPhone?.id);
     expect(fromLid).toMatchObject({
-      wid: '351920121402@c.us',
-      phoneNumber: '351920121402'
+      wid: '351999000101@c.us',
+      phoneNumber: '351999000101'
     });
   });
 });

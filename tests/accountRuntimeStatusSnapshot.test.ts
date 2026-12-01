@@ -125,20 +125,20 @@ describe('account runtime status snapshot', () => {
   it('skips stable identity work when the ready provider already matches the runtime', () => {
     expect(runtimeReadinessIdentityIsCurrent({
       whatsappReady: true,
-      runtimeBotWid: '351920121402@c.us',
+      runtimeBotWid: '351999000101@c.us',
       currentBotIdentityId: 'identity:bot',
-      providerBotWid: '351920121402@c.us'
+      providerBotWid: '351999000101@c.us'
     })).toBe(true);
     expect(runtimeReadinessIdentityIsCurrent({
       whatsappReady: true,
-      runtimeBotWid: '351920121402@c.us',
-      providerBotWid: '351920121402@c.us'
+      runtimeBotWid: '351999000101@c.us',
+      providerBotWid: '351999000101@c.us'
     })).toBe(false);
     expect(runtimeReadinessIdentityIsCurrent({
       whatsappReady: false,
-      runtimeBotWid: '351920121402@c.us',
+      runtimeBotWid: '351999000101@c.us',
       currentBotIdentityId: 'identity:bot',
-      providerBotWid: '351920121402@c.us'
+      providerBotWid: '351999000101@c.us'
     })).toBe(false);
   });
 });

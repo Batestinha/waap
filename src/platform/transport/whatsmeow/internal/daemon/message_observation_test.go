@@ -217,7 +217,7 @@ func TestMessageEmissionRetriesAfterPollCreationPersistenceFailure(t *testing.T)
 		registerFailures: 1,
 	}
 	server.polls = registry
-	server.pollAccountID = "351920121402@c.us"
+	server.pollAccountID = "351999000101@c.us"
 	subscriberID, eventChannel := server.broker.Subscribe()
 	defer server.broker.Unsubscribe(subscriberID)
 	event := groupObservationEvent("retry-poll", "poll", pollCreationMessage("One", "Two"))
@@ -618,7 +618,7 @@ func TestMessageObservationOutboundDoesNotConsumeLiveEmission(t *testing.T) {
 	server := newMessageObservationTestServer()
 	event := groupObservationEvent("outbound-live-1", "text", &waE2E.Message{Conversation: proto.String("sent text")})
 	event.Info.IsFromMe = true
-	event.Info.Sender = types.NewJID("351920121402", types.DefaultUserServer)
+	event.Info.Sender = types.NewJID("351999000101", types.DefaultUserServer)
 
 	outbound := server.ingestMessageObservation(event, messageObservationOutbound)
 	if outbound.action != messageIngestStoreOnly || !outbound.stored {
@@ -771,7 +771,7 @@ func TestMessageObservationEmitsDeclaredTypeOnlySystemMessage(t *testing.T) {
 
 func TestMessageKeyTargetResolutionIsActorRelative(t *testing.T) {
 	groupID := "120363412501842744@g.us"
-	botWid := "351920121402@s.whatsapp.net"
+	botWid := "351999000101@s.whatsapp.net"
 	botAliases := []string{botWid, "219606660714619@lid"}
 	aliceWid := "118000720031768@lid"
 

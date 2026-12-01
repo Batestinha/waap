@@ -641,7 +641,7 @@ describe('FlowPromptManager', () => {
   it('locks a multiple-choice prompt from one submitted numeric reply', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('bot@mock', [], [
-      { wid: '351920121402@c.us', displayName: 'Diogo Batista' }
+      { wid: '351999000101@c.us', displayName: 'Diogo Batista' }
     ]);
 
     await fixture.manager.prompt({
@@ -649,8 +649,8 @@ describe('FlowPromptManager', () => {
       subjectId: 'subject-1',
       question: 'Choose options',
       options: numberedOptions(12),
-      recipientWids: ['351920121402@c.us'],
-      eligibleVoterIdentityIds: ['identity:351920121402@c.us'],
+      recipientWids: ['351999000101@c.us'],
+      eligibleVoterIdentityIds: ['identity:351999000101@c.us'],
       selectionRule: PollSelectionRule.MULTIPLE,
       minSelections: 3,
       maxSelections: 3,
@@ -658,8 +658,8 @@ describe('FlowPromptManager', () => {
     }, transport);
 
     const result = await fixture.manager.observePlainReply({
-      chatId: '351920121402@c.us',
-      voterWid: '351920121402@c.us',
+      chatId: '351999000101@c.us',
+      voterWid: '351999000101@c.us',
       body: '2, 7 and 12',
       transport
     });
@@ -677,8 +677,8 @@ describe('FlowPromptManager', () => {
     });
     expect(fixture.flowPrompts[0]).toMatchObject({
       status: FlowPromptStatus.LOCKED,
-      lockedByIdentityId: 'identity:351920121402@c.us',
-      lockedByWid: '351920121402@c.us',
+      lockedByIdentityId: 'identity:351999000101@c.us',
+      lockedByWid: '351999000101@c.us',
       lockedOptionIdsJson: ['o2', 'o7', 'o12'],
       lockedOptionLabelsJson: ['Option 2', 'Option 7', 'Option 12']
     });

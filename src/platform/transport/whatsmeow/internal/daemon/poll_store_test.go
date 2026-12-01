@@ -723,7 +723,7 @@ func TestRegisterPollCreationResolvesGroupAndPrivateVoteAliases(t *testing.T) {
 	registry := newMemoryPollRegistry()
 	server := NewServer(Config{})
 	server.polls = registry
-	server.pollAccountID = "351920121402@c.us"
+	server.pollAccountID = "351999000101@c.us"
 	raw := pollCreationMessage("1) Going", "2) Not going")
 
 	for _, test := range []struct {
@@ -749,8 +749,8 @@ func TestRegisterPollCreationResolvesGroupAndPrivateVoteAliases(t *testing.T) {
 			normalized := rpc.NormalizedMessage{
 				ID:        test.canonical,
 				ChatID:    test.chatID,
-				AuthorWID: "351920121402@c.us",
-				SenderWID: "351920121402@c.us",
+				AuthorWID: "351999000101@c.us",
+				SenderWID: "351999000101@c.us",
 				FromMe:    true,
 				Timestamp: "2026-07-26T00:00:00Z",
 			}
@@ -848,15 +848,15 @@ func TestPollVoteSourceMessageIDUsesActualUpdateMessageKey(t *testing.T) {
 		ID: "vote-update-1",
 	}}
 
-	got := pollVoteSourceMessageID(event, "351920121402@c.us")
+	got := pollVoteSourceMessageID(event, "351999000101@c.us")
 	if got != "false_120363429396203662@g.us_vote-update-1_118000720031768@lid" {
 		t.Fatalf("pollVoteSourceMessageID() = %q", got)
 	}
 
 	event.Info.IsFromMe = true
 	event.Info.Sender = types.EmptyJID
-	got = pollVoteSourceMessageID(event, "351920121402@c.us")
-	if got != "true_120363429396203662@g.us_vote-update-1_351920121402@c.us" {
+	got = pollVoteSourceMessageID(event, "351999000101@c.us")
+	if got != "true_120363429396203662@g.us_vote-update-1_351999000101@c.us" {
 		t.Fatalf("pollVoteSourceMessageID() from me = %q", got)
 	}
 }
@@ -865,7 +865,7 @@ func TestPollVotesEndpointDistinguishesCompleteEmptyFromUnknown(t *testing.T) {
 	registry := newMemoryPollRegistry()
 	server := NewServer(Config{})
 	server.polls = registry
-	server.pollAccountID = "351920121402@c.us"
+	server.pollAccountID = "351999000101@c.us"
 	creation := pollCreationRecord{
 		AccountID:          server.pollAccountID,
 		CanonicalMessageID: "true_118000720031768@lid_poll-1",
@@ -1919,11 +1919,11 @@ func TestPollVotesEndpointRejectsInvalidFutureAndUnavailableCutoffs(t *testing.T
 func TestPollVoteRegistryReadbackRetainsSourceUpdateMessageID(t *testing.T) {
 	registry := newMemoryPollRegistry()
 	creation := pollCreationRecord{
-		AccountID:          "351920121402@c.us",
-		CanonicalMessageID: "true_120363429396203662@g.us_poll-1_351920121402@c.us",
+		AccountID:          "351999000101@c.us",
+		CanonicalMessageID: "true_120363429396203662@g.us_poll-1_351999000101@c.us",
 		StanzaID:           "poll-1",
 		ChatID:             "120363429396203662@g.us",
-		CreatorWID:         "351920121402@c.us",
+		CreatorWID:         "351999000101@c.us",
 		CreatedAt:          time.Now(),
 	}
 	if err := registry.RegisterCreation(context.Background(), creation); err != nil {

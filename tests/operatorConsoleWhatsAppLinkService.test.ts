@@ -320,9 +320,9 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       session: { state: WhatsAppSessionState.STARTING, activeProviderId: 'whatsmeow' }
     });
 
-    const account = [...db.accounts.values()].find((row) => row.phoneNumber === '351920121402');
+    const account = [...db.accounts.values()].find((row) => row.phoneNumber === '351999000101');
     expect(account).toMatchObject({
-      phoneNumber: '351920121402',
+      phoneNumber: '351999000101',
       displayName: null
     });
   });

@@ -920,21 +920,21 @@ describe('official.send-group-history', () => {
     const first = await hookActions(hooks.onParticipantChange?.(participantEvent({
       affectedIdentities: [participantIdentity(
         '75570285142027@lid',
-        ['351962326736@c.us', '75570285142027@lid'],
+        ['351999000104@c.us', '75570285142027@lid'],
         '75570285142027@lid'
       )]
     })));
     const second = await hookActions(hooks.onParticipantChange?.(participantEvent({
       affectedIdentities: [participantIdentity(
-        '351962326736@c.us',
-        ['351962326736@c.us', '75570285142027@lid'],
+        '351999000104@c.us',
+        ['351999000104@c.us', '75570285142027@lid'],
         '75570285142027@lid'
       )]
     })));
 
     expect(exportChatArchive).toHaveBeenCalledWith({
       scopeId: 'scope-1',
-      actorWid: '351962326736@c.us',
+      actorWid: '351999000104@c.us',
       chatId: 'group@g.us',
       format: 'pdf',
       maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
@@ -950,10 +950,10 @@ describe('official.send-group-history', () => {
         successAudit: expect.objectContaining({
           action: 'send-group-history.sent',
           targetJson: expect.objectContaining({
-            userWid: '351962326736@c.us',
+            userWid: '351999000104@c.us',
             sourceWid: '75570285142027@lid',
             deliveryChatId: '75570285142027@lid',
-            identityId: 'identity:351962326736@c.us'
+            identityId: 'identity:351999000104@c.us'
           })
         })
       })

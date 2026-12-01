@@ -430,13 +430,13 @@ describe('dismantleManagedGroup', () => {
       }
     }
     const transport = new AliasedBotParticipantTransport(
-      '351920121402@c.us',
+      '351999000101@c.us',
       [{ chatId: 'group@g.us', displayName: 'Managed Group' }]
     );
     const identityAddresses = new IdentityAddressTestDouble([
       {
-        wid: '351920121402@c.us',
-        aliases: ['351920121402@c.us', '118000720031768@lid'],
+        wid: '351999000101@c.us',
+        aliases: ['351999000101@c.us', '118000720031768@lid'],
         identityId: 'identity-bot'
       },
       { wid: '351911111111@c.us', identityId: 'identity-member' }

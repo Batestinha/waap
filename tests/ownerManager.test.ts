@@ -265,7 +265,7 @@ describe('OwnerManager owner onboarding gate', () => {
   it('binds the reported authoritative transport account', async () => {
     const fixture = createBotReadyFixture();
 
-    await fixture.manager.handleBotReady('351920121402@c.us');
+    await fixture.manager.handleBotReady('351999000101@c.us');
 
     expect(fixture.runtimeBindings.find((row) => row.id === 'test-bot')).toMatchObject({
       id: 'test-bot',
@@ -275,7 +275,7 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.runtimeEvents[0]).toBe('runtimeBinding.upsert:test-bot');
     expect(fixture.whatsAppSessions.find((row) => row.id === 'test-bot')).toMatchObject({
       id: 'test-bot',
-      wid: '351920121402@c.us',
+      wid: '351999000101@c.us',
       firstSeenAt: null,
       readyAt: NOW,
       state: 'READY'
@@ -295,7 +295,7 @@ describe('OwnerManager owner onboarding gate', () => {
       }
     });
 
-    await expect(fixture.manager.handleBotReady('351920121402@c.us')).rejects.toThrow('RUNTIME_BINDING_ID');
+    await expect(fixture.manager.handleBotReady('351999000101@c.us')).rejects.toThrow('RUNTIME_BINDING_ID');
   });
 
   it('does not keep a runtime path for replacing obsolete mock owner bindings', async () => {
@@ -316,7 +316,7 @@ describe('OwnerManager owner onboarding gate', () => {
       }
     });
 
-    await expect(fixture.manager.handleBotReady('351920121402@c.us')).rejects.toThrow(
+    await expect(fixture.manager.handleBotReady('351999000101@c.us')).rejects.toThrow(
       'WhatsApp session is bound to bot@mock'
     );
     expect(fixture.whatsAppSessions[0]?.wid).toBe('bot@mock');
@@ -327,7 +327,7 @@ describe('OwnerManager owner onboarding gate', () => {
     const fixture = createBotReadyFixture({
       whatsAppSession: {
         id: 'test-bot',
-        wid: '351920121402@c.us',
+        wid: '351999000101@c.us',
         createdAt: NOW,
         firstSeenAt: NOW,
         lastReadyAt: NOW
@@ -340,8 +340,8 @@ describe('OwnerManager owner onboarding gate', () => {
         lastReadyAt: NOW
       }
     });
-    await fixture.manager.handleBotReady('351920121402@c.us');
-    const botIdentity = fixture.identities.find((identity) => identity.wid === '351920121402@c.us');
+    await fixture.manager.handleBotReady('351999000101@c.us');
+    const botIdentity = fixture.identities.find((identity) => identity.wid === '351999000101@c.us');
     if (!botIdentity) throw new Error('expected bot identity fixture');
     fixture.identityAliases.push({
       id: 'alias-lid',
@@ -359,7 +359,7 @@ describe('OwnerManager owner onboarding gate', () => {
     expect(fixture.auditRecords).toContainEqual(expect.objectContaining({
       action: 'owner.rebound.identity_alias',
       targetJson: {
-        previousWid: '351920121402@c.us',
+        previousWid: '351999000101@c.us',
         botWid: '118000720031768@lid'
       }
     }));
@@ -369,26 +369,26 @@ describe('OwnerManager owner onboarding gate', () => {
     const fixture = createBotReadyFixture();
     fixture.whatsAppSessions.push({
       id: 'other-bot',
-      wid: '351920121402@c.us',
+      wid: '351999000101@c.us',
       createdAt: NOW,
       firstSeenAt: NOW,
       lastReadyAt: NOW
     });
 
-    await expect(fixture.manager.handleBotReady('351920121402@c.us')).resolves.toBeUndefined();
+    await expect(fixture.manager.handleBotReady('351999000101@c.us')).resolves.toBeUndefined();
     expect(fixture.whatsAppSessions.find((row) => row.id === 'test-bot')).toMatchObject({
       id: 'test-bot',
-      wid: '351920121402@c.us',
+      wid: '351999000101@c.us',
       state: 'READY'
     });
-    expect(fixture.whatsAppSessions.find((row) => row.id === 'other-bot')?.wid).toBe('351920121402@c.us');
+    expect(fixture.whatsAppSessions.find((row) => row.id === 'other-bot')?.wid).toBe('351999000101@c.us');
   });
 
   it('clears the account binding when unpairing', async () => {
     const fixture = createBotReadyFixture({
       whatsAppSession: {
         id: 'test-bot',
-        wid: '351920121402@c.us',
+        wid: '351999000101@c.us',
         createdAt: NOW,
         firstSeenAt: NOW,
         lastReadyAt: NOW
@@ -402,13 +402,13 @@ describe('OwnerManager owner onboarding gate', () => {
       }
     });
 
-    await expect(fixture.manager.clearWhatsAppSessionBinding('operator-console@system')).resolves.toBe('351920121402@c.us');
+    await expect(fixture.manager.clearWhatsAppSessionBinding('operator-console@system')).resolves.toBe('351999000101@c.us');
 
     expect(fixture.whatsAppSessions[0]?.wid).toBeNull();
     expect(fixture.auditRecords).toEqual([
       expect.objectContaining({
         action: 'owner.unbound',
-        targetJson: { previousWid: '351920121402@c.us' },
+        targetJson: { previousWid: '351999000101@c.us' },
         metadataJson: {
           whatsAppSessionId: 'test-bot',
           whatsAppAccountId: 'test-bot',

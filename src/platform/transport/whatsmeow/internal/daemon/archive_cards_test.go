@@ -265,7 +265,7 @@ func TestArchiveCardsClassifyDroppedBubbles(t *testing.T) {
 		Message: pack.StickerPackMessage.GetContextInfo().GetQuotedMessage(),
 	}
 	event.Message = pack
-	got := normalizeMessage(event, false, "351920121402@s.whatsapp.net", nil)
+	got := normalizeMessage(event, false, "351999000101@s.whatsapp.net", nil)
 	if !got.HasMedia || got.Media != nil || got.Body != "look" || got.Payload == nil || got.Payload.StickerPack.Name != "Sticker Thief" {
 		t.Fatalf("normalized pack = %#v", got)
 	}

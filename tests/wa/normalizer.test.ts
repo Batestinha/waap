@@ -56,10 +56,10 @@ describe('normalizeWhatsappWebMessage', () => {
         remote: { _serialized: '93467279667268@lid' }
       },
       from: { user: '93467279667268', server: 'lid' },
-      to: { _serialized: '351920121402@c.us' },
+      to: { _serialized: '351999000101@c.us' },
       body: 'hello'
     }, {
-      currentBotWid: '351920121402@c.us'
+      currentBotWid: '351999000101@c.us'
     });
 
     expect(message).toMatchObject({

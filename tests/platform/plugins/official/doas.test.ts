@@ -512,13 +512,13 @@ describe('official.doas', () => {
   it('protects the WhatsApp session across authoritative PN and LID aliases', async () => {
     const identities = new IdentityAddressTestDouble([
       {
-        wid: '351920121402@c.us',
-        aliases: ['351920121402@c.us', '118000720031768@lid'],
+        wid: '351999000101@c.us',
+        aliases: ['351999000101@c.us', '118000720031768@lid'],
         identityId: 'identity-bot'
       }
     ]);
     const harness = commandHarness(doasPlugin, { enabled: true }, {
-      getCurrentBotWid: async () => '351920121402@c.us',
+      getCurrentBotWid: async () => '351999000101@c.us',
       resolveIdentityAddress: (wid) => identities.resolveStableIdentity(wid)
     });
 

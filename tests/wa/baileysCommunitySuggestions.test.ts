@@ -16,7 +16,7 @@ const communityJid = '120363409514566205@g.us';
 const childGroupJid = '120363411345804279@g.us';
 const joinedSubgroupHintJid = '120363411345804281@g.us';
 const creatorJid = '120363952630421@lid';
-const creatorPnJid = '351920121402@s.whatsapp.net';
+const creatorPnJid = '351999000101@s.whatsapp.net';
 
 describe('Baileys community group suggestion feature gap', () => {
   it('enumerates a community with the exact QuerySuggestedGroups MEX shape and joined subgroup hint', async () => {

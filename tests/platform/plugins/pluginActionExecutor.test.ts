@@ -543,12 +543,12 @@ describe('PluginActionExecutor', () => {
       resolveStableIdentity: vi.fn(async () => ({
         originalWid: '75570285142027@lid',
         deliveryChatId: '75570285142027@lid',
-        canonicalWid: '351962326736@c.us',
-        mentionWid: '351962326736@c.us',
-        addressBookWid: '351962326736@c.us',
-        phoneWids: ['351962326736@c.us'],
+        canonicalWid: '351999000104@c.us',
+        mentionWid: '351999000104@c.us',
+        addressBookWid: '351999000104@c.us',
+        phoneWids: ['351999000104@c.us'],
         lidWids: ['75570285142027@lid'],
-        aliases: ['351962326736@c.us', '75570285142027@lid'],
+        aliases: ['351999000104@c.us', '75570285142027@lid'],
         dedupeKey: 'identity:ivo-id',
         identityId: 'ivo-id'
       }))
@@ -592,7 +592,7 @@ describe('PluginActionExecutor', () => {
         recipientResolution: {
           originalChatId: '75570285142027@lid',
           resolvedChatId: '75570285142027@lid',
-          canonicalWid: '351962326736@c.us',
+          canonicalWid: '351999000104@c.us',
           identityId: 'ivo-id'
         }
       })
@@ -1691,7 +1691,7 @@ describe('PluginActionExecutor', () => {
       managementMode: 'ASSIST',
       action: {
         type: 'message.sendTextAndDocument',
-        chatId: '351962326736@c.us',
+        chatId: '351999000104@c.us',
         text: 'Catch up here.',
         file: {
           filename: 'history.pdf',
@@ -1711,7 +1711,7 @@ describe('PluginActionExecutor', () => {
     expect(transport.sentMessages).toMatchObject([
       {
         kind: 'document',
-        chatId: '351962326736@c.us',
+        chatId: '351999000104@c.us',
         payload: {
           filename: 'history.pdf',
           mimeType: 'application/pdf',
@@ -1750,7 +1750,7 @@ describe('PluginActionExecutor', () => {
       actions: [
         {
           type: 'message.sendTextAndDocument',
-          chatId: '351962326736@c.us',
+          chatId: '351999000104@c.us',
           text: 'Catch up here.',
           file,
           idempotencyKey: 'history:event-1:html:part:1',
@@ -1759,7 +1759,7 @@ describe('PluginActionExecutor', () => {
         },
         {
           type: 'message.sendTextAndDocument',
-          chatId: '351962326736@c.us',
+          chatId: '351999000104@c.us',
           file: { ...file, filename: 'history-part-002-of-002.html' },
           idempotencyKey: 'history:event-1:html:part:2',
           abortBatchOnFailure: true
@@ -1805,14 +1805,14 @@ describe('PluginActionExecutor', () => {
     const audit = auditMock();
     const identityAddresses = {
       resolveStableIdentity: vi.fn(async () => ({
-        originalWid: '351962326736@c.us',
+        originalWid: '351999000104@c.us',
         deliveryChatId: '75570285142027@lid',
-        canonicalWid: '351962326736@c.us',
-        mentionWid: '351962326736@c.us',
-        addressBookWid: '351962326736@c.us',
-        phoneWids: ['351962326736@c.us'],
+        canonicalWid: '351999000104@c.us',
+        mentionWid: '351999000104@c.us',
+        addressBookWid: '351999000104@c.us',
+        phoneWids: ['351999000104@c.us'],
         lidWids: ['75570285142027@lid'],
-        aliases: ['351962326736@c.us', '75570285142027@lid'],
+        aliases: ['351999000104@c.us', '75570285142027@lid'],
         dedupeKey: 'identity:ivo-id',
         identityId: 'ivo-id'
       }))
@@ -1824,7 +1824,7 @@ describe('PluginActionExecutor', () => {
       managementMode: 'ASSIST',
       action: {
         type: 'message.sendTextAndDocument',
-        chatId: '351962326736@c.us',
+        chatId: '351999000104@c.us',
         text: 'Catch up here.',
         file: {
           filename: 'history.pdf',
@@ -1896,12 +1896,12 @@ describe('PluginActionExecutor', () => {
       actions: [
         {
           type: 'message.sendTextAndDocument',
-          chatId: '351962326736@c.us',
+          chatId: '351999000104@c.us',
           text: 'Catch up here.',
           file,
           privateDeliveryFallback: {
             chatId: 'group@g.us',
-            mentionedWids: ['351962326736@c.us']
+            mentionedWids: ['351999000104@c.us']
           },
           successAudit: {
             action: 'send-group-history.sent',
@@ -1913,7 +1913,7 @@ describe('PluginActionExecutor', () => {
         },
         {
           type: 'message.sendTextAndDocument',
-          chatId: '351938368502@c.us',
+          chatId: '351999000107@c.us',
           text: 'Catch up here.',
           file: {
             ...file,
@@ -1921,7 +1921,7 @@ describe('PluginActionExecutor', () => {
           },
           privateDeliveryFallback: {
             chatId: 'group@g.us',
-            mentionedWids: ['351938368502@c.us']
+            mentionedWids: ['351999000107@c.us']
           },
           successAudit: {
             action: 'send-group-history.sent',
@@ -1960,7 +1960,7 @@ describe('PluginActionExecutor', () => {
       managementMode: 'ASSIST',
       action: {
         type: 'message.sendTextAndDocument',
-        chatId: '351962326736@c.us',
+        chatId: '351999000104@c.us',
         text: 'Catch up here.',
         file: {
           filename: 'history.pdf',

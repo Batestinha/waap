@@ -102,8 +102,8 @@ describe('operator event provisioning resume recovery', () => {
           calendarStatus: 'included',
           updatedAt: '2026-08-11T09:59:00.000Z'
         });
-        const legacyCreatorWid = '351915687167@c.us';
-        const protocolCreatorWid = '351915687167@s.whatsapp.net';
+        const legacyCreatorWid = '351999000105@c.us';
+        const protocolCreatorWid = '351999000105@s.whatsapp.net';
         const creatorLid = '93467279667268@lid';
         const creatorIdentityId = 'identity-alice';
         saveCreatedGroupParticipants(db, eventId, {

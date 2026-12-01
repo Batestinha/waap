@@ -61,13 +61,13 @@ describe('WABP private-user JID canonicalization v1', () => {
   });
 
   it('rejects non-string values without echoing identity material', () => {
-    for (const value of [undefined, null, 351962326736, {}, []]) {
+    for (const value of [undefined, null, 351999000104, {}, []]) {
       expect(() => canonicalizeWabpPrivateUserJidV1(value)).toThrow(
         WabpJidCanonicalizationError
       );
     }
 
-    const sensitive = 'not-a-jid-351962326736';
+    const sensitive = 'not-a-jid-351999000104';
     expect(() => canonicalizeWabpPrivateUserJidV1(sensitive)).toThrowError(
       expect.not.objectContaining({ message: expect.stringContaining(sensitive) })
     );

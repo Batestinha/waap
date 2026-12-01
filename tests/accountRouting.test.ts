@@ -212,7 +212,7 @@ describe('WhatsAppAccountRoutingService', () => {
 
   it('fails closed when the observed WhatsApp WID is owned by another account', async () => {
     const db = routingDbFixture({
-      session: sessionFixture({ wid: '351920121402@c.us' }),
+      session: sessionFixture({ wid: '351999000101@c.us' }),
       widOwnerAccountId: 'other-managed-account'
     });
     const service = routingService(db);
@@ -228,13 +228,13 @@ describe('WhatsAppAccountRoutingService', () => {
   it.each([
     {
       label: 'device-qualified phone address',
-      sessionWid: '351920121402:17@c.us',
-      accountWid: '351920121402@c.us'
+      sessionWid: '351999000101:17@c.us',
+      accountWid: '351999000101@c.us'
     },
     {
       label: 'LID address',
       sessionWid: '118000720031768@lid',
-      accountWid: '351920121402@c.us'
+      accountWid: '351999000101@c.us'
     }
   ])('routes a $label as the same account only when the platform identity agrees', async ({ sessionWid, accountWid }) => {
     const db = routingDbFixture({
@@ -257,13 +257,13 @@ describe('WhatsAppAccountRoutingService', () => {
     const db = routingDbFixture({
       session: sessionFixture({
         wid: '118000720031768@lid',
-        account: { wid: '351920121402@c.us' }
+        account: { wid: '351999000101@c.us' }
       })
     });
     const service = routingService(db, {
       identities: identityAddressesFixture({
         '118000720031768@lid': 'identity:other',
-        '351920121402@c.us': 'identity:bot'
+        '351999000101@c.us': 'identity:bot'
       })
     });
 
@@ -295,7 +295,7 @@ describe('WhatsAppAccountRoutingService', () => {
 
   it('fails closed when authoritative account ownership cannot be checked', async () => {
     const db = routingDbFixture({
-      session: sessionFixture({ wid: '351920121402@c.us' }),
+      session: sessionFixture({ wid: '351999000101@c.us' }),
       ownerLookupError: true
     });
     const service = routingService(db);
@@ -490,7 +490,7 @@ function routingDbFixture(input: {
           throw new Error('owner lookup unavailable');
         }
         return input.widOwnerAccountId
-          ? [{ id: input.widOwnerAccountId, wid: session?.wid ?? '351920121402@c.us' }]
+          ? [{ id: input.widOwnerAccountId, wid: session?.wid ?? '351999000101@c.us' }]
           : [];
       })
     },

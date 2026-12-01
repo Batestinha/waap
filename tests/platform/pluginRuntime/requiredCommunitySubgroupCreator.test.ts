@@ -17,8 +17,8 @@ import type {
 } from '../../../src/platform/transport/transportTypes';
 
 const IDENTITY_ID = 'identity-creator';
-const PHONE_WID = '351915687167@s.whatsapp.net';
-const LEGACY_PHONE_WID = '351915687167@c.us';
+const PHONE_WID = '351999000105@s.whatsapp.net';
+const LEGACY_PHONE_WID = '351999000105@c.us';
 const LID_WID = '93467279667268@lid';
 const CHAT_ID = '120363499999999999@g.us';
 

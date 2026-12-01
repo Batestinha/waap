@@ -370,17 +370,17 @@ describe('WhatsmeowRpcAdapter', () => {
       providerId: 'whatsmeow',
       ready: true,
       connected: true,
-      userJid: '351920121402:25@s.whatsapp.net'
+      userJid: '351999000101:25@s.whatsapp.net'
     }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
-    await expect(adapter.getCurrentBotWid()).resolves.toBe('351920121402@s.whatsapp.net');
+    await expect(adapter.getCurrentBotWid()).resolves.toBe('351999000101@s.whatsapp.net');
     await expect(adapter.getTransportStatus()).resolves.toMatchObject({
       components: [
         {
           providerId: 'whatsmeow',
           ready: true,
-          userWid: '351920121402@s.whatsapp.net'
+          userWid: '351999000101@s.whatsapp.net'
         }
       ]
     });
@@ -391,7 +391,7 @@ describe('WhatsmeowRpcAdapter', () => {
       providerId: 'whatsmeow',
       ready: true,
       connected: true,
-      userJid: '351920121402:25@s.whatsapp.net',
+      userJid: '351999000101:25@s.whatsapp.net',
       displayName: profileName
     }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -399,7 +399,7 @@ describe('WhatsmeowRpcAdapter', () => {
 
     await adapter.start({ onReady });
 
-    expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net', { displayName: profileName });
+    expect(onReady).toHaveBeenCalledWith('351999000101@s.whatsapp.net', { displayName: profileName });
   });
 
   it('selects the intended account when starting against a shared device store', async () => {
@@ -444,7 +444,7 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
     const adapter = new WhatsmeowRpcAdapter({
       ...config(),
-      WA_PAIRING_PHONE_NUMBER: '351920121402',
+      WA_PAIRING_PHONE_NUMBER: '351999000101',
       WA_WHATSMEOW_RESET_AUTH_ON_START: true
     }, { spawnDaemon: false, fetchImpl });
 
@@ -455,7 +455,7 @@ describe('WhatsmeowRpcAdapter', () => {
       body: JSON.stringify({
         emitQr: true,
         resetAuth: true,
-        resetPhoneNumber: '351920121402'
+        resetPhoneNumber: '351999000101'
       })
     }));
   });
@@ -479,7 +479,7 @@ describe('WhatsmeowRpcAdapter', () => {
         providerId: 'whatsmeow',
         ready: true,
         connected: true,
-        userJid: '351920121402@s.whatsapp.net'
+        userJid: '351999000101@s.whatsapp.net'
       });
     });
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -594,11 +594,11 @@ describe('WhatsmeowRpcAdapter', () => {
     }).handleEvent({
       type: 'ready',
       at: '2026-07-15T12:00:00.000Z',
-      botWid: '351920121402:25@s.whatsapp.net',
+      botWid: '351999000101:25@s.whatsapp.net',
       displayName: profileName
     });
 
-    expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net', { displayName: profileName });
+    expect(onReady).toHaveBeenCalledWith('351999000101@s.whatsapp.net', { displayName: profileName });
   });
 
   it('returns pairing codes from the daemon RPC API', async () => {
@@ -2876,10 +2876,10 @@ describe('WhatsmeowRpcAdapter', () => {
     }).handleEvent({
       type: 'ready',
       at: '2026-07-15T12:00:00.000Z',
-      botWid: '351920121402:25@s.whatsapp.net'
+      botWid: '351999000101:25@s.whatsapp.net'
     });
 
-    expect(onReady).toHaveBeenCalledWith('351920121402@s.whatsapp.net');
+    expect(onReady).toHaveBeenCalledWith('351999000101@s.whatsapp.net');
   });
 
   it('emits daemon participant lifecycle events to handlers', async () => {

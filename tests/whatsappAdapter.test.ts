@@ -23,12 +23,12 @@ vi.mock('../src/platform/transport/clientFactory', () => ({
 describe('WhatsappWebJsAdapter', () => {
   it('keeps contact information usable when an optional upstream profile lookup fails', async () => {
     fake.client = new FakeWhatsappClient();
-    fake.client.getContactByIdResult = { id: { server: 'c.us', user: '351920121402', _serialized: '351920121402@c.us' },
+    fake.client.getContactByIdResult = { id: { server: 'c.us', user: '351999000101', _serialized: '351999000101@c.us' },
       number: '219606660714619', name: 'Test bot', isMyContact: true, isBlocked: false,
       getAbout: async () => { throw new Error('Removed upstream API'); }, getCommonGroups: async () => [], getProfilePicUrl: async () => undefined };
     const adapter = new WhatsappWebJsAdapter({} as AppConfig); await adapter.start({});
     await expect(adapter.operateContact('219606660714619@lid', { kind: 'inspect' })).resolves.toMatchObject({
-      name: 'Test bot', number: '351920121402', saved: true, blocked: false, about: null, commonGroups: [], unavailableFields: ['about']
+      name: 'Test bot', number: '351999000101', saved: true, blocked: false, about: null, commonGroups: [], unavailableFields: ['about']
     });
   });
 
@@ -36,10 +36,10 @@ describe('WhatsappWebJsAdapter', () => {
     fake.client = new FakeWhatsappClient();
     const remove = vi.fn(async () => undefined);
     Object.assign(fake.client, { deleteAddressbookContact: remove });
-    fake.client.getContactByIdResult = { id: { server: 'c.us', user: '351920121402', _serialized: '351920121402@c.us' }, number: '219606660714619' };
+    fake.client.getContactByIdResult = { id: { server: 'c.us', user: '351999000101', _serialized: '351999000101@c.us' }, number: '219606660714619' };
     const adapter = new WhatsappWebJsAdapter({} as AppConfig); await adapter.start({});
     await adapter.operateContact('219606660714619@lid', { kind: 'remove' });
-    expect(remove).toHaveBeenCalledWith('351920121402');
+    expect(remove).toHaveBeenCalledWith('351999000101');
     fake.client.getContactByIdResult = { id: { server: 'lid', user: '219606660714619', _serialized: '219606660714619@lid' }, number: '219606660714619' };
     await expect(adapter.operateContact('219606660714619@lid', { kind: 'remove' })).rejects.toThrow('verified phone number');
     expect(remove).toHaveBeenCalledTimes(1);
@@ -2512,21 +2512,21 @@ describe('WhatsappWebJsAdapter', () => {
 
   it('verifies required private phone remotes for document sends', async () => {
     fake.client = new FakeWhatsappClient();
-    fake.client.sendMessageIds = ['true_351962326736@c.us_3EB0PHONE'];
+    fake.client.sendMessageIds = ['true_351999000104@c.us_3EB0PHONE'];
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
-    await expect(adapter.sendDocument('351962326736@c.us', {
+    await expect(adapter.sendDocument('351999000104@c.us', {
       filename: 'history.pdf',
       mimeType: 'application/pdf',
       buffer: Buffer.from('%PDF')
     }, {
-      requiredRemoteChatId: '351962326736@c.us'
+      requiredRemoteChatId: '351999000104@c.us'
     })).resolves.toMatchObject({
-      messageId: 'true_351962326736@c.us_3EB0PHONE',
-      remoteChatId: '351962326736@c.us',
+      messageId: 'true_351999000104@c.us_3EB0PHONE',
+      remoteChatId: '351999000104@c.us',
       addressMode: 'pn',
-      deliveryChatId: '351962326736@c.us'
+      deliveryChatId: '351999000104@c.us'
     });
   });
 
@@ -2536,12 +2536,12 @@ describe('WhatsappWebJsAdapter', () => {
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
-    await expect(adapter.sendText('351962326736@c.us', 'Catch up here.', {
-      requiredRemoteChatId: '351962326736@c.us'
+    await expect(adapter.sendText('351999000104@c.us', 'Catch up here.', {
+      requiredRemoteChatId: '351999000104@c.us'
     })).rejects.toMatchObject({
       certainty: 'unknown',
       code: 'remote_verification_failed',
-      message: 'sendText failed for 351962326736@c.us; attempts: pn:351962326736@c.us message=true_75570285142027@lid_3EB0LID remote=75570285142027@lid error=sendText returned remote 75570285142027@lid for 351962326736@c.us; expected 351962326736@c.us.'
+      message: 'sendText failed for 351999000104@c.us; attempts: pn:351999000104@c.us message=true_75570285142027@lid_3EB0LID remote=75570285142027@lid error=sendText returned remote 75570285142027@lid for 351999000104@c.us; expected 351999000104@c.us.'
     });
     expect(fake.client.deletedMessageIds).toEqual(['true_75570285142027@lid_3EB0LID']);
   });
@@ -2549,7 +2549,7 @@ describe('WhatsappWebJsAdapter', () => {
   it('does not retry aliases or use group fallback after an unknown Web send outcome', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.contactLidAndPhone.set('75570285142027@lid', {
-      pn: '351962326736@c.us',
+      pn: '351999000104@c.us',
       lid: '75570285142027@lid'
     });
     fake.client.privatePageSendErrors.set(
@@ -2581,7 +2581,7 @@ describe('WhatsappWebJsAdapter', () => {
   it('does not retry another identity address after the authoritative LID is rejected', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.contactLidAndPhone.set('75570285142027@lid', {
-      pn: '351962326736@c.us',
+      pn: '351999000104@c.us',
       lid: '75570285142027@lid'
     });
     fake.client.sendMessageIds = ['true_75570285142027@lid_3EB0LID'];
@@ -2606,27 +2606,27 @@ describe('WhatsappWebJsAdapter', () => {
 
   it('surfaces WhatsApp private send-result ACK codes', async () => {
     fake.client = new FakeWhatsappClient();
-    fake.client.privatePageSendErrors.set('351962326736@c.us', new Error('WhatsApp send result ERROR_UNKNOWN (ackErrorCode 463).'));
+    fake.client.privatePageSendErrors.set('351999000104@c.us', new Error('WhatsApp send result ERROR_UNKNOWN (ackErrorCode 463).'));
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
-    await expect(adapter.sendText('351962326736@c.us', 'Catch up here.', {
+    await expect(adapter.sendText('351999000104@c.us', 'Catch up here.', {
       waitForServerAck: true
-    })).rejects.toThrow('sendText failed for 351962326736@c.us; attempts: pn:351962326736@c.us error=WhatsApp send result ERROR_UNKNOWN (ackErrorCode 463).');
+    })).rejects.toThrow('sendText failed for 351999000104@c.us; attempts: pn:351999000104@c.us error=WhatsApp send result ERROR_UNKNOWN (ackErrorCode 463).');
   });
 
   it('falls private text sends back to a mentioned group message when configured', async () => {
     fake.client = new FakeWhatsappClient();
-    fake.client.privatePageSendErrors.set('351962326736@c.us', new Error('WhatsApp send result ERROR_UNKNOWN (ackErrorCode 463).'));
+    fake.client.privatePageSendErrors.set('351999000104@c.us', new Error('WhatsApp send result ERROR_UNKNOWN (ackErrorCode 463).'));
     fake.client.sendMessageIds = ['true_group@g.us_3EB0FALLBACK'];
     fake.client.sendMessageAcks = [1];
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
-    await expect(adapter.sendText('351962326736@c.us', 'Catch up here.', {
+    await expect(adapter.sendText('351999000104@c.us', 'Catch up here.', {
       privateDeliveryFallback: {
         chatId: 'group@g.us',
-        mentionedWids: ['351962326736@c.us'],
+        mentionedWids: ['351999000104@c.us'],
         quotedMessageId: 'quoted-message-1'
       }
     })).resolves.toMatchObject({
@@ -2635,22 +2635,22 @@ describe('WhatsappWebJsAdapter', () => {
       ack: 1,
       privateDeliveryFallback: {
         chatId: 'group@g.us',
-        mentionedWids: ['351962326736@c.us'],
+        mentionedWids: ['351999000104@c.us'],
         quotedMessageId: 'quoted-message-1',
-        reason: expect.stringContaining('sendText failed for 351962326736@c.us')
+        reason: expect.stringContaining('sendText failed for 351999000104@c.us')
       }
     });
     expect(fake.client.sentMessages).toMatchObject([
       {
-        chatId: '351962326736@c.us',
+        chatId: '351999000104@c.us',
         content: 'Catch up here.',
         privatePage: true
       },
       {
         chatId: 'group@g.us',
-        content: '@351962326736 Catch up here.',
+        content: '@351999000104 Catch up here.',
         options: {
-          mentions: ['351962326736@c.us'],
+          mentions: ['351999000104@c.us'],
           quotedMessageId: 'quoted-message-1',
           ignoreQuoteErrors: true
         }
@@ -2660,7 +2660,7 @@ describe('WhatsappWebJsAdapter', () => {
 
   it('falls private document sends back to a group mention and document when configured', async () => {
     fake.client = new FakeWhatsappClient();
-    fake.client.privatePageSendErrors.set('351962326736@c.us', new Error('WhatsApp send result ERROR_UNKNOWN (ackErrorCode 463).'));
+    fake.client.privatePageSendErrors.set('351999000104@c.us', new Error('WhatsApp send result ERROR_UNKNOWN (ackErrorCode 463).'));
     fake.client.sendMessageIds = [
       'true_group@g.us_3EB0NOTICE',
       'true_group@g.us_3EB0DOCUMENT'
@@ -2669,14 +2669,14 @@ describe('WhatsappWebJsAdapter', () => {
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
-    await expect(adapter.sendDocument('351962326736@c.us', {
+    await expect(adapter.sendDocument('351999000104@c.us', {
       filename: 'history.pdf',
       mimeType: 'application/pdf',
       buffer: Buffer.from('%PDF')
     }, {
       privateDeliveryFallback: {
         chatId: 'group@g.us',
-        mentionedWids: ['351962326736@c.us']
+        mentionedWids: ['351999000104@c.us']
       }
     })).resolves.toMatchObject({
       messageId: 'true_group@g.us_3EB0DOCUMENT',
@@ -2684,20 +2684,20 @@ describe('WhatsappWebJsAdapter', () => {
       ack: 1,
       privateDeliveryFallback: {
         chatId: 'group@g.us',
-        mentionedWids: ['351962326736@c.us'],
-        reason: expect.stringContaining('sendDocument failed for 351962326736@c.us')
+        mentionedWids: ['351999000104@c.us'],
+        reason: expect.stringContaining('sendDocument failed for 351999000104@c.us')
       }
     });
     expect(fake.client.sentMessages[1]).toMatchObject({
       chatId: 'group@g.us',
-      content: '@351962326736',
-      options: { mentions: ['351962326736@c.us'] }
+      content: '@351999000104',
+      options: { mentions: ['351999000104@c.us'] }
     });
     expect(fake.client.sentMessages[2]).toMatchObject({
       chatId: 'group@g.us',
       options: {
         sendMediaAsDocument: true,
-        mentions: ['351962326736@c.us']
+        mentions: ['351999000104@c.us']
       }
     });
   });
