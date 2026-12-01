@@ -2027,6 +2027,14 @@ export class GroupManager {
       } else {
         await this.db.scopeGroup.delete({ where: { id: link.id } });
       }
+      // Never silent (12-01: four T&M groups lost their inherited links at a bot's first start with no trace).
+      await this.audit.record({
+        scopeId: link.scopeId,
+        groupId: childGroupId,
+        action: link.directlyAttached ? 'group.community.inheritance_cleared' : 'group.community.inheritance_withdrawn',
+        targetJson: { linkId: link.id, inheritedFromCommunityGroupId: link.inheritedFromCommunityGroupId },
+        metadataJson: { decidedRootGroupId: communityGroupId, decidedScopeIds: [...desiredScopeIds], derivedByPluginId }
+      });
     }
     for (const scopeId of desiredScopeIds) {
       await this.db.scopeGroup.upsert({
