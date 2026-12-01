@@ -1,4 +1,5 @@
 import { combineResolvedTemplate, type TemplateMessageMentions } from '../../../../packages/plugin-sdk/src/templates';
+import { settingAlreadyInEffect, settingPatch } from './groupSettingsInEffect';
 import { randomUUID } from 'node:crypto';
 import { CommandConversationService, commandConversationExecution } from '../../../adminBot/router/commandConversation';
 import { I18nService } from '../../i18n';
@@ -52,6 +53,11 @@ type MessageSendAction = Extract<
 >;
 
 export interface PluginActionExecutorDeps {
+  /** The group's settings as last synced from WhatsApp (groupSettingsInEffect.ts); identical writes are skipped. */
+  knownGroupSettings?: {
+    read(groupWid: string): Promise<import('./groupSettingsInEffect').KnownGroupSettings | undefined>;
+    record(groupWid: string, patch: Partial<Omit<import('./groupSettingsInEffect').KnownGroupSettings, 'observedAt'>>): Promise<void>;
+  } | undefined;
   /** Send-time check of an automatic history delivery planned by `pluginId`. */
   authorizeArrivalArchive?: ((pluginId: string, scopeId: string, sourceChatId: string, recipientWid: string) => Promise<boolean>) | undefined;
   transport: TransportAdapter;
@@ -257,10 +263,20 @@ export class PluginActionExecutor {
         }
       }
       throwIfAborted(input.signal);
+      const settingGroup = 'groupWid' in resolvedInput.action && typeof resolvedInput.action.groupWid === 'string' ? resolvedInput.action.groupWid : undefined;
+      const patch = settingGroup ? settingPatch(resolvedInput.action) : undefined;
+      if (patch && settingGroup && this.deps.knownGroupSettings) {
+        const known = await this.deps.knownGroupSettings.read(settingGroup).catch(() => undefined);
+        if (settingAlreadyInEffect(resolvedInput.action, known, new Date())) {
+          await this.audit(resolvedInput, 'executed', 'already in effect (skipped)');
+          return { type, status: 'executed', reason: 'already in effect' };
+        }
+      }
       const result = await this.executeKnownAction(resolvedInput, fallbackBatch);
       if (result.deferredGroupFallback) {
         return { type, status: 'deferred' };
       }
+      if (patch && settingGroup) await this.deps.knownGroupSettings?.record(settingGroup, patch).catch(() => undefined);
       await this.audit(resolvedInput, 'executed');
       throwIfAborted(input.signal);
       return { type, status: 'executed' };

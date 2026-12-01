@@ -1,4 +1,5 @@
 import { createFreshScopeMembershipReader } from '../governance/authz/freshScopeMembership';
+import { knownGroupSettingsStore } from '../pluginRuntime/runtime/groupSettingsInEffect';
 import { archiveView } from '../chatArchive/chatArchiveLineage';
 import { AccessRestrictionService, pluginAccessRestrictionsReader } from '../governance/access/accessRestrictionService';
 import { hostChatReadConfinements } from '../governance/access/chatReadConfinements';
@@ -374,6 +375,7 @@ async function main(): Promise<void> {
       transport,
       queue,
       audit: new PrismaAuditLogger(prisma),
+      knownGroupSettings: knownGroupSettingsStore(prisma, config.RUNTIME_BINDING_ID),
       accessRestrictions,
       outbox,
       groups: groupManager,

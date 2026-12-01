@@ -1,4 +1,5 @@
 import { AssistantCommandDiscovery } from '../../platform/nlAssistant/discoveryCache';
+import { knownGroupSettingsStore } from '../../platform/pluginRuntime/runtime/groupSettingsInEffect';
 import { takeOverStopSignals } from './stopSignals';
 import { commandDiscoveryRevision } from '../../platform/nlAssistant/discoveryRevision';
 import { pluginTextReceipt } from '../../platform/outbox/pluginTextReceipt';
@@ -644,6 +645,7 @@ async function main(): Promise<void> {
     transport,
     queue,
     audit: new PrismaAuditLogger(prisma),
+    knownGroupSettings: knownGroupSettingsStore(prisma, config.RUNTIME_BINDING_ID),
     accessRestrictions,
     outbox,
     groups: groupManager,

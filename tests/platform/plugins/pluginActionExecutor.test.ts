@@ -1073,6 +1073,43 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
   });
 
+  it('skips a group setting WhatsApp already has and records the ones it writes (12-01 start bursts)', async () => {
+    const transport = new MockTransportAdapter();
+    const setApproval = vi.spyOn(transport, 'setGroupMembershipApprovalMode');
+    const lock = vi.spyOn(transport, 'setGroupMessagesAdminsOnly');
+    const audit = auditMock();
+    const record = vi.fn(async () => undefined);
+    const known = { observedAt: new Date(), joinApprovalRequired: true, isAnnounce: false };
+    const executor = executorFor({ transport, audit, knownGroupSettings: { read: vi.fn(async () => known), record } });
+
+    const outcomes = await executor.executeMany({
+      ...baseInput(['group.setMembershipApprovalMode']),
+      managementMode: 'MANAGE',
+      actions: [
+        { type: 'group.setMembershipApprovalMode', groupWid: 'group@g.us', enabled: true, reason: 'gate' },
+        { type: 'group.lockMessages', groupWid: 'group@g.us', reason: 'announce' }
+      ]
+    });
+
+    expect(setApproval).not.toHaveBeenCalled();
+    expect(lock).toHaveBeenCalledWith('group@g.us', true);
+    expect(outcomes).toEqual([
+      { type: 'group.setMembershipApprovalMode', status: 'executed', reason: 'already in effect' },
+      { type: 'group.lockMessages', status: 'executed' }
+    ]);
+    expect(record).toHaveBeenCalledWith('group@g.us', { isAnnounce: true });
+  });
+
+  it('writes a group setting when the synced metadata is old or missing', async () => {
+    const transport = new MockTransportAdapter();
+    const setApproval = vi.spyOn(transport, 'setGroupMembershipApprovalMode');
+    const stale = { observedAt: new Date(Date.now() - 2 * 86_400_000), joinApprovalRequired: true };
+    const executor = executorFor({ transport, audit: auditMock(), knownGroupSettings: { read: vi.fn(async () => stale), record: vi.fn(async () => undefined) } });
+    await executor.executeMany({ ...baseInput(['group.setMembershipApprovalMode']), managementMode: 'MANAGE',
+      actions: [{ type: 'group.setMembershipApprovalMode', groupWid: 'group@g.us', enabled: true, reason: 'gate' }] });
+    expect(setApproval).toHaveBeenCalledWith('group@g.us', true);
+  });
+
   it('executes expanded group and community admin action mappings', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
@@ -2074,6 +2111,7 @@ function executorFor(input: {
   dismantleManagedGroup?: ConstructorParameters<typeof PluginActionExecutor>[0]['dismantleManagedGroup'] | undefined;
   dismantleCommunity?: ConstructorParameters<typeof PluginActionExecutor>[0]['dismantleCommunity'] | undefined;
   groups?: ReturnType<typeof groupsMock> | undefined;
+  knownGroupSettings?: ConstructorParameters<typeof PluginActionExecutor>[0]['knownGroupSettings'] | undefined;
 }): PluginActionExecutor {
   const identityAddresses = Object.assign(new IdentityAddressTestDouble([{
     wid: '351900000001@c.us',
@@ -2091,7 +2129,8 @@ function executorFor(input: {
     ...(input.dismantleManagedGroup ? { dismantleManagedGroup: input.dismantleManagedGroup } : {}),
     ...(input.dismantleCommunity ? { dismantleCommunity: input.dismantleCommunity } : {}),
     ...(input.afterGroupDismantle ? { afterGroupDismantle: input.afterGroupDismantle } : {}),
-    ...(input.afterMessageSend ? { afterMessageSend: input.afterMessageSend } : {})
+    ...(input.afterMessageSend ? { afterMessageSend: input.afterMessageSend } : {}),
+    ...(input.knownGroupSettings ? { knownGroupSettings: input.knownGroupSettings } : {})
   });
 }
 
