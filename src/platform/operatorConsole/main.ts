@@ -5,6 +5,7 @@ import { createOperatorConsoleAuth } from './authFactory';
 import { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import { OperatorConsoleOperationsService } from './operationsService';
 import { createOperatorConsoleServer } from './server';
+import { startMemberArchiveSite } from './memberArchiveSiteStartup';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { createDefaultOperatorConsoleModules } from './defaultModules';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
@@ -47,6 +48,7 @@ async function main(): Promise<void> {
   const server = createOperatorConsoleServer({ config, auth, accountRuntimes, operations, registry, whatsappLinks, whatsappWeb, notifications });
 
   await server.listen({ host: config.host, port: config.port });
+  const memberSite = await startMemberArchiveSite({ repoRoot, accountRuntimes, log: (line) => accountRuntimes.appendLauncherLog(line) });
   compatibility.start();
   // Verify and load every installed plugin once in the background, so the first settings page after a release
   // reads them warm instead of hashing each plugin's artifact on the operator's request.
@@ -88,6 +90,7 @@ async function main(): Promise<void> {
     await whatsappWeb.shutdown();
     await accountRuntimes.shutdown();
     auth.close?.();
+    await memberSite?.close();
     await server.close();
     await prisma.$disconnect();
   };

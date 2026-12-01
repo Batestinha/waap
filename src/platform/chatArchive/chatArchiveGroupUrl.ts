@@ -10,9 +10,12 @@ export function createChatArchiveGroupUrlResolver(input: {
   /** The plugin that owns archive scopes (from the declared chat-archive-access host contract); '' = none. */
   scopePluginId: () => string;
   browserLinksEnabled?: (scopeId: string, feature: 'externalAccess' | 'browserLinks') => Promise<boolean>;
+  allowHttp?: boolean | undefined;
 }): (chatId: string, scopeId?: string, feature?: 'externalAccess' | 'browserLinks') => Promise<string | undefined> {
   const base = new URL(input.publicUrl);
-  if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash || base.pathname !== '/') {
+  // https for public sites; WABP's own site may be plain http on a LAN or tailnet (nativeArchiveOrigin).
+  if ((base.protocol !== 'https:' && !(input.allowHttp && base.protocol === 'http:'))
+    || base.username || base.password || base.search || base.hash || base.pathname !== '/') {
     throw new Error('Chat Archive requires a canonical HTTPS public origin.');
   }
   return async (chatId, scopeId, feature = 'browserLinks') => {

@@ -1,0 +1,12 @@
+html, body, #root { margin: 0; min-height: 100%; background: #111a17; color: #e6efe9; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.member-splash { display: grid; place-items: center; min-height: 100vh; }
+.member-signin { display: grid; place-items: center; min-height: 100vh; padding: 16px; background: radial-gradient(circle at 50% 20%, #1b3328 0%, #111a17 60%); }
+.member-signin-panel { display: flex; flex-direction: column; gap: 16px; width: min(420px, 100%); padding: 32px 28px; border: 1px solid #27382f; border-radius: 18px; background: #16211d; }
+.member-signin-panel h1 { margin: 0; font-size: 22px; }
+.member-signin-panel p { margin: 0; line-height: 1.5; color: #b8c7be; }
+.member-signin-language { display: flex; justify-content: flex-end; }
+.member-app { display: flex; flex-direction: column; min-height: 100vh; }
+.member-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #27382f; flex-wrap: wrap; }
+.member-header h1 { margin: 0; font-size: 18px; }
+.member-header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.member-notice { margin: 12px 16px 0; }

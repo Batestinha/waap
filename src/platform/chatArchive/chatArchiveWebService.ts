@@ -64,7 +64,8 @@ const notFound = () => new ChatArchiveWebError(404, 'not_found', 'The archive re
 
 export class ChatArchiveWebService {
   private readonly issuer: string;
-  private readonly allowedScopeIds: string[];
+  /** Topomare: the deduplicated allowlist. Native: the runtime's live list of account scopes (kept by reference). */
+  private readonly allowedScopeIds: readonly string[];
   private readonly identityAddresses: IdentityAddressService;
   private readonly sensitiveMessages: SensitiveMessageSuppressionService;
   private archivedStickers?: ArchivedStickerHost;
@@ -78,6 +79,8 @@ export class ChatArchiveWebService {
     scopePluginId: string;
     externalAccess?: (scopeId: string) => Promise<boolean>;
     whatsAppAccountId: string; runtimeBindingId: string; issuer: string; allowedScopeIds: readonly string[];
+    /** WABP's own archive site: allowedScopeIds is a live list the runtime refreshes, possibly empty at first. */
+    liveScopeIds?: boolean | undefined;
     now?: (() => Date) | undefined;
     currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<readonly string[]>) | undefined;
     /** Recorded confinements: a confined viewer reaches only the allowed groups of the confined scopes. */
@@ -86,10 +89,10 @@ export class ChatArchiveWebService {
     allowLegacyV1?: boolean | undefined;
   }) {
     this.issuer = parseCanonicalHttpsIssuer(options.issuer);
-    this.allowedScopeIds = [...new Set(options.allowedScopeIds)];
+    this.allowedScopeIds = options.liveScopeIds ? options.allowedScopeIds : [...new Set(options.allowedScopeIds)];
     this.identityAddresses = new IdentityAddressService(options.db);
     this.sensitiveMessages = new SensitiveMessageSuppressionService(options.db, options.runtimeBindingId || 'unbound');
-    if (!options.runtimeBindingId || !options.whatsAppAccountId || !this.allowedScopeIds.length) throw new Error('Archive requires an explicit account, runtime and workspace scope allowlist.');
+    if (!options.runtimeBindingId || !options.whatsAppAccountId || (!options.liveScopeIds && !this.allowedScopeIds.length)) throw new Error('Archive requires an explicit account, runtime and workspace scope allowlist.');
   }
 
   /** Resolve the same linked viewer and visible history windows used by the website. */
@@ -344,7 +347,7 @@ export class ChatArchiveWebService {
     }
     const identityIds = [...new Set(links.map(link => link.identityId))];
     const scopes = await this.options.db.scope.findMany({ where: {
-      id: { in: authorization ? this.allowedScopeIds.filter(id => authorization.scopeIds.includes(id)) : this.allowedScopeIds }, whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
+      id: { in: authorization ? this.allowedScopeIds.filter(id => authorization.scopeIds.includes(id)) : [...this.allowedScopeIds] }, whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
       pluginInstances: { some: { pluginId: this.options.scopePluginId, enabled: true } },
       groups: {
         some: {

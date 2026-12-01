@@ -687,6 +687,36 @@ model OperatorConsoleSession {
   @@index([expiresAt])
 }
 
+/// One-time sign-in links to WABP's own member archive site, sent by the bot to one member.
+/// Only the SHA-256 digest of the token is stored.
+model ArchiveSignInLink {
+  id               String    @id @default(cuid())
+  tokenHash        String    @unique
+  identityId       String
+  runtimeBindingId String
+  createdAt        DateTime  @default(now())
+  expiresAt        DateTime
+  usedAt           DateTime?
+
+  @@index([expiresAt])
+}
+
+/// A member signed in to WABP's own archive site (through a bot link or a connected OIDC account).
+model ArchiveMemberSession {
+  id               String    @id @default(cuid())
+  tokenHash        String    @unique
+  csrfTokenHash    String
+  identityId       String
+  runtimeBindingId String
+  createdAt        DateTime  @default(now())
+  lastSeenAt       DateTime  @default(now())
+  expiresAt        DateTime
+  revokedAt        DateTime?
+
+  @@index([identityId])
+  @@index([expiresAt])
+}
+
 model OperatorConsoleAttachment {
   id               String   @id
   runtimeBindingId String

@@ -9,7 +9,7 @@
   },
   "scripts": {
     "audit:export": "tsx scripts/audit-export.ts",
-    "build": "npm run plugin-sdk:build && npm run operator-console:build && tsc -p tsconfig.build.json",
+    "build": "npm run plugin-sdk:build && npm run operator-console:build && npm run member-archive:build && tsc -p tsconfig.build.json",
     "backup": "node scripts/backup.mjs",
     "backup:scheduler": "node scripts/backup-scheduler.mjs",
     "chat-archive:replay": "tsx scripts/replay-chat-archive.ts",
@@ -19,6 +19,7 @@
     "operator-console": "docker compose up operator-console",
     "operator-console:machine": "node dist/src/platform/operatorConsole/machineCli.js",
     "operator-console:build": "vite build --config vite.operator-console.config.ts",
+    "member-archive:build": "vite build --config vite.member-archive.config.ts",
     "operator-console:dev": "vite --config vite.operator-console.config.ts --host 0.0.0.0",
     "operator-console:soak:browser": "tsx scripts/operator-console-browser-soak.ts",
     "operator-console:soak:browser:headed": "OPERATOR_CONSOLE_SOAK_HEADED=1 tsx scripts/operator-console-browser-soak.ts",

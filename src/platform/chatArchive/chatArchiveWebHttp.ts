@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import type { FastifyError, FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { PiwigoGalleryCallbackAuthenticationError, PiwigoGalleryCallbackTokenVerifier } from '../integrations/piwigoGalleryCallback/tokenVerifier';
@@ -12,6 +13,23 @@ export interface ChatArchiveWebOidcConfig { issuer: string; audience: string; cl
 export function createChatArchiveWebTokenVerifier(config: ChatArchiveWebOidcConfig): PiwigoGalleryCallbackTokenVerifier {
   if (config.audience !== CHAT_ARCHIVE_WEB_AUDIENCE || !config.clientId.trim()) throw new Error('Archive requires its dedicated machine audience and client.');
   return new PiwigoGalleryCallbackTokenVerifier({ ...config, issuer: parseCanonicalHttpsIssuer(config.issuer) });
+}
+
+/**
+ * WABP's own archive site: the operator console's member site calls with the installation's internal bot token
+ * (Authorization: Bearer <token>). No token configured means no caller is accepted.
+ */
+export function internalTokenVerifier(token: string): Pick<PiwigoGalleryCallbackTokenVerifier, 'authenticateAuthorizationHeader'> {
+  const expected = Buffer.from(token.trim());
+  return {
+    async authenticateAuthorizationHeader(header: string | undefined) {
+      const presented = Buffer.from(/^Bearer ([^\s]+)$/u.exec(header ?? '')?.[1] ?? '');
+      if (!expected.length || presented.length !== expected.length || !timingSafeEqual(presented, expected)) {
+        throw new PiwigoGalleryCallbackAuthenticationError();
+      }
+      return { issuer: 'wabp-internal', audience: CHAT_ARCHIVE_WEB_AUDIENCE, clientId: 'wabp-operator-console', subject: 'wabp-operator-console' };
+    }
+  } as Pick<PiwigoGalleryCallbackTokenVerifier, 'authenticateAuthorizationHeader'>;
 }
 
 /** Register only when the server-owned account/runtime/scopes and dedicated OIDC

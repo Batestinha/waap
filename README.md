@@ -91,10 +91,42 @@ docker compose exec -T operator-console \
   node dist/src/platform/operatorConsole/localAccountCli.js reset-password <username> <<< 'a new long password'
 ```
 
-Sign-in is pluggable (`WABP_CONSOLE_AUTH_PROVIDER`). The other built-in
-provider delegates sign-in to an external session service; see
-[the reference](docs/operations-reference.md) and
-`src/platform/operatorConsole/authProvider.ts`.
+Sign-in is pluggable (`WABP_CONSOLE_AUTH_PROVIDER`). To sign operators in
+through your own identity provider (Keycloak, Authentik, Authelia, Entra ID,
+Google...) instead, register `<console origin>/api/v1/auth/callback` as a
+redirect URI there and set:
+
+```dotenv
+WABP_CONSOLE_AUTH_PROVIDER=oidc
+WABP_OIDC_ISSUER=https://id.example.org/realms/club
+WABP_OIDC_CLIENT_ID=wabp
+WABP_OIDC_CLIENT_SECRET=...
+# Who may operate the console (at least one; any match admits):
+WABP_CONSOLE_OIDC_ALLOWED_EMAILS=you@example.org
+# WABP_CONSOLE_OIDC_ALLOWED_GROUPS=wabp-operators
+# WABP_CONSOLE_OIDC_ALLOWED_SUBJECTS=...
+```
+
+### Member chat archive site (optional)
+
+With the Chat Archive plugin, WABP can serve its own website where community
+members read the chats they belong to:
+
+```dotenv
+WABP_ARCHIVE_PUBLIC_URL=https://archive.example.org   # or http://192.168.1.20:3101 on a LAN
+WABP_ARCHIVE_PUBLISH_IP=0.0.0.0                       # publish port 3101 beyond this machine
+```
+
+- Members send `/chatarchive` to the bot in WhatsApp. It replies with a
+  personal sign-in link that works once, for 15 minutes.
+- The site shows what the archive rules allow that member to see; operators
+  manage those rules in the console.
+- If you set the `WABP_OIDC_*` settings above, a signed-in member can also
+  connect their account at your identity provider and sign in with it next
+  time. Register `<archive origin>/auth/oidc/callback` for that.
+- The site runs in the console container on port 3101, with its own cookies.
+  Put HTTPS in front of it (a reverse proxy, or `tailscale serve`) for
+  anything beyond your own network.
 
 ### Backups
 

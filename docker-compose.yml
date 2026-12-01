@@ -63,6 +63,8 @@ x-wa-bot-app: &wa-bot-app
     PLUGIN_REGISTRY_INDEX_PATHS: ${PLUGIN_REGISTRY_INDEX_PATHS:-}
     PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}
     LOG_LEVEL: ${LOG_LEVEL:-info}
+    # WABP's own member archive site (optional): its public origin. Bots then send members one-time sign-in links.
+    WABP_ARCHIVE_PUBLIC_URL: ${WABP_ARCHIVE_PUBLIC_URL:-}
   depends_on:
     postgres:
       condition: service_healthy
@@ -272,6 +274,8 @@ services:
       PLUGIN_REGISTRY_INDEX_PATHS: ${PLUGIN_REGISTRY_INDEX_PATHS:-}
       PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      WABP_ARCHIVE_PUBLIC_URL: ${WABP_ARCHIVE_PUBLIC_URL:-}
+      WABP_ARCHIVE_PORT: ${WABP_ARCHIVE_PORT:-3101}
       OPERATOR_CONSOLE_HOST: ${OPERATOR_CONSOLE_HOST:-0.0.0.0}
       OPERATOR_CONSOLE_PORT: ${OPERATOR_CONSOLE_PORT:-3100}
       OPERATOR_CONSOLE_ALLOW_BROAD_BIND: ${OPERATOR_CONSOLE_ALLOW_BROAD_BIND:-true}
@@ -300,6 +304,8 @@ services:
       # Loopback only by default; set OPERATOR_CONSOLE_PUBLISH_IP (e.g. a LAN or
       # Tailscale address) to reach the console from other machines.
       - "${OPERATOR_CONSOLE_PUBLISH_IP:-127.0.0.1}:${OPERATOR_CONSOLE_PORT:-3100}:${OPERATOR_CONSOLE_PORT:-3100}"
+      # Member archive site (only answers when WABP_ARCHIVE_PUBLIC_URL is set).
+      - "${WABP_ARCHIVE_PUBLISH_IP:-127.0.0.1}:${WABP_ARCHIVE_PORT:-3101}:${WABP_ARCHIVE_PORT:-3101}"
     volumes:
       - whatsapp-web-ipc:/run/wabp-web
       - whatsapp-auth:/app/data/wwebjs_auth

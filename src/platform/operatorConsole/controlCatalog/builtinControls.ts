@@ -445,6 +445,7 @@ export const builtinControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_AUDIENCE', reason: 'Exact Topomare API audience accepted only for registration federated-link provisioning.', order: 965.1 }),
   internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_MODE', reason: 'Deployment gate for the authenticated archive application and private command notice.', order: 965.3, schema: { type: 'enum', enum: enumOptions(['off', 'active']) }, defaultValue: 'off' }),
   internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_PUBLIC_URL', reason: 'Canonical HTTPS origin of the archive application, required when active.', order: 965.4, schema: { type: 'string', format: 'url' } }),
+  internalBootstrapEnv({ key: 'WABP_ARCHIVE_PUBLIC_URL', reason: 'Origin of WABP\'s own member archive site; members sign in there with one-time links from the bot.', order: 965.45, schema: { type: 'string', format: 'url' } }),
   internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID', reason: 'Dedicated archive BFF service client with the wabp-chatarchive audience.', order: 965.5 }),
   internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_SCOPE_IDS', reason: 'Explicit account scope allowlist for the archive application.', order: 965.6, schema: { type: 'array', items: { type: 'string' } } }),
   internalBootstrapEnv({ key: 'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID', reason: 'Dedicated Topomare registration provisioner client accepted by the federated-link boundary.', order: 965.2 }),

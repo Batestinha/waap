@@ -23,7 +23,8 @@ import { chatArchiveWebConfigFromAppConfig } from '../../platform/chatArchive/ch
 import { ChatArchiveWebService } from '../../platform/chatArchive/chatArchiveWebService';
 import { decideArchivedSticker, type ArchivedStickerHost } from '../../platform/chatArchive/archivedStickerSend';
 import { recordedScopeMember, recordedScopeMemberIds } from '../../platform/chatArchive/recordedScopeMembers';
-import { createChatArchiveWebTokenVerifier, CHAT_ARCHIVE_WEB_AUDIENCE } from '../../platform/chatArchive/chatArchiveWebHttp';
+import { createChatArchiveWebTokenVerifier, CHAT_ARCHIVE_WEB_AUDIENCE, internalTokenVerifier } from '../../platform/chatArchive/chatArchiveWebHttp';
+import { mintArchiveSignInLink, NATIVE_ARCHIVE_INSTALLATION_ID } from '../../platform/chatArchive/nativeArchiveAccess';
 import { backfillChatArchiveScopeHistory } from '../../platform/chatArchive/chatArchiveScopeHistory';
 import { TopomareBrowserRegistrationService } from '../../platform/integrations/topomareBrowserRegistration/service';
 import { createFreshScopeMembershipReader, createFreshScopeParticipantReader } from '../../platform/governance/authz/freshScopeMembership';
@@ -388,6 +389,18 @@ async function main(): Promise<void> {
     logger.info(backfill, 'Legacy OTP archive suppression backfill completed');
   }
   const chatArchiveWebConfig = chatArchiveWebConfigFromAppConfig(config);
+  if (chatArchiveWebConfig?.mode === 'native') {
+    // WABP's own archive site covers every scope of this account; each reader still requires the archive owner
+    // plugin to be enabled in the scope. The list is shared by reference and refreshed as scopes come and go.
+    const refreshNativeArchiveScopes = async () => {
+      const scopes = await prisma.scope.findMany({ where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: { not: 'GLOBAL' } },
+        select: { id: true }, orderBy: { id: 'asc' } });
+      chatArchiveWebConfig.allowedScopeIds.splice(0, chatArchiveWebConfig.allowedScopeIds.length, ...scopes.map((scope) => scope.id));
+    };
+    await refreshNativeArchiveScopes();
+    setInterval(() => { void refreshNativeArchiveScopes().catch((error) => logger.warn({ error }, 'Archive scope refresh failed')); }, 5 * 60_000).unref();
+    logger.info({ publicUrl: chatArchiveWebConfig.publicUrl, scopes: chatArchiveWebConfig.allowedScopeIds.length }, 'WABP member archive site enabled');
+  }
   const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
     mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
     runtimeBindingId: config.RUNTIME_BINDING_ID,
@@ -482,7 +495,8 @@ async function main(): Promise<void> {
   const archiveGroupUrl = chatArchiveWebConfig ? createChatArchiveGroupUrlResolver({ db: prisma,
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID,
       publicUrl: chatArchiveWebConfig.publicUrl, allowedScopeIds: chatArchiveWebConfig.allowedScopeIds,
-      scopePluginId: () => archiveOwnerId, browserLinksEnabled: async (scopeId, feature) => (await archiveAccess(scopeId, feature)).allowed }) : undefined;
+      scopePluginId: () => archiveOwnerId, browserLinksEnabled: async (scopeId, feature) => (await archiveAccess(scopeId, feature)).allowed,
+      allowHttp: chatArchiveWebConfig.mode === 'native' }) : undefined;
   const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess, undefined, archiveGroupUrl);
   await migrateOfficialPluginIds(prisma, {
     pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
@@ -1146,13 +1160,17 @@ async function main(): Promise<void> {
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID,
       issuer: chatArchiveWebConfig.issuer, allowedScopeIds: chatArchiveWebConfig.allowedScopeIds,
       scopePluginId: archiveOwnerId, externalAccess: async scopeId => (await archiveAccess(scopeId, 'externalAccess')).allowed,
-      installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
+      installationId: chatArchiveWebConfig.mode === 'native' ? NATIVE_ARCHIVE_INSTALLATION_ID : config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
+      liveScopeIds: chatArchiveWebConfig.mode === 'native',
       confinements: chatReadConfinements,
       allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true'
     }),
     allowLegacyV1: process.env.TOPOMARE_CHATARCHIVE_ALLOW_LEGACY_READS === 'true',
-    verifier: createChatArchiveWebTokenVerifier({ issuer: chatArchiveWebConfig.issuer,
-      audience: CHAT_ARCHIVE_WEB_AUDIENCE, clientId: chatArchiveWebConfig.clientId })
+    // Topomare's site sends a Topomare machine token; WABP's own site (the operator console) the internal bot token.
+    verifier: chatArchiveWebConfig.mode === 'native'
+      ? internalTokenVerifier(config.BOT_INTERNAL_ADMIN_TOKEN)
+      : createChatArchiveWebTokenVerifier({ issuer: chatArchiveWebConfig.issuer,
+        audience: CHAT_ARCHIVE_WEB_AUDIENCE, clientId: chatArchiveWebConfig.clientId })
   } : undefined;
   const archivedStickerSend: ArchivedStickerHost = {
     async coveredGroup(scopeId, archiveChatId) {
@@ -3328,7 +3346,12 @@ async function main(): Promise<void> {
         if (purpose === 'menu' && !(await archiveAccess(scopeId, 'browserLinks')).allowed) return undefined;
         const available = await chatArchiveWeb.service.navigationChats(id, [{ scopeId, chatIds: [chatId] }]);
         const internalId = available[scopeId]?.[chatId];
-        return internalId ? chatArchiveNavigationUrl(chatArchiveWebConfig.publicUrl, scopeId, internalId) : undefined;
+        if (!internalId) return undefined;
+        // WABP's own site: the link also signs this member in, once, for a few minutes.
+        return chatArchiveWebConfig.mode === 'native'
+          ? mintArchiveSignInLink(prisma, { identityId: id, runtimeBindingId: config.RUNTIME_BINDING_ID,
+            publicUrl: chatArchiveWebConfig.publicUrl, scopeId, chatId: internalId })
+          : chatArchiveNavigationUrl(chatArchiveWebConfig.publicUrl, scopeId, internalId);
       } }),
     notice: chatArchiveNotice,
     archive: chatArchive,

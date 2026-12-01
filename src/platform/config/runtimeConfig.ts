@@ -115,6 +115,8 @@ export const appConfigSchema = z.object({
   TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID: z.string().optional(),
   TOPOMARE_CHATARCHIVE_MODE: z.enum(['off', 'active']).default('off'),
   TOPOMARE_CHATARCHIVE_PUBLIC_URL: optionalUrlString,
+  /** WABP's own member archive site (standalone): its public origin; members sign in with links from the bot. */
+  WABP_ARCHIVE_PUBLIC_URL: optionalUrlString,
   TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID: z.string().default(''),
   TOPOMARE_CHATARCHIVE_SCOPE_IDS: commaSeparatedList,
   TOPOMARE_WABP_PROVIDER_NAMESPACE: z.string().optional().default(''),
@@ -236,6 +238,7 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID',
   'TOPOMARE_CHATARCHIVE_MODE',
   'TOPOMARE_CHATARCHIVE_PUBLIC_URL',
+  'WABP_ARCHIVE_PUBLIC_URL',
   'TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID',
   'TOPOMARE_CHATARCHIVE_SCOPE_IDS',
   'TOPOMARE_WABP_PROVIDER_NAMESPACE',
