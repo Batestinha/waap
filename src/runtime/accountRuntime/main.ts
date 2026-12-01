@@ -81,6 +81,7 @@ import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivate
 import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
 import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
 import { archiveView } from '../../platform/chatArchive/chatArchiveLineage';
+import { reconcileTransferredArchivePolicies } from '../../platform/chatArchive/archivePolicyTransfer';
 import { HOST_CONTRACTS, LEGACY_PROVIDERS, historyCourierId, hostContractProvider } from '../../platform/pluginRuntime/hostContracts';
 import { ScopeTransferNotices } from '../../platform/governance/scopes/scopeTransferNotices';
 import { createRuntimeTransport } from '../../platform/transport/factory';
@@ -3402,6 +3403,14 @@ async function main(): Promise<void> {
       logger.info(startupRecovery, 'Startup job recovery completed');
       await recoverPendingObjectStateArchiveUpdates('post-start');
       startObjectStateArchiveRecoveryTimer();
+      // Scopes moved here before transfers carried their archive settings get them now (once; audited).
+      try {
+        const reconciledArchivePolicies = await reconcileTransferredArchivePolicies(prisma, {
+          accountId: config.WHATSAPP_ACCOUNT_ID, actor: 'system:scope-transfer-reconciliation' });
+        if (reconciledArchivePolicies.length) logger.info({ scopeIds: reconciledArchivePolicies }, 'Archive settings of moved scopes reconciled');
+      } catch (error) {
+        logger.warn({ error: describeRuntimeError(error) }, 'Archive settings of moved scopes could not be reconciled');
+      }
       await sweepArchiveRetention('post-start');
       startArchiveRetentionTimer();
       assistantArchiveLearner.start();

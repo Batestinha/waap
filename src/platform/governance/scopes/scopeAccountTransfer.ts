@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { moveScopeArchivePolicy, restoreScopeArchivePolicy, type ArchivePolicyTransferReceipt } from '../../chatArchive/archivePolicyTransfer';
 import { EnrollmentStatus, ManagementMode, Prisma, type PrismaClient } from '@prisma/client';
 
 /**
@@ -77,6 +78,8 @@ export interface ScopeTransferReceipt {
   droppedAccessRecords: number;
   /** Plugins enabled for the scope at apply: from now on they act through the target bot. */
   enabledPlugins: string[];
+  /** The scope's archive settings (chatArchive.policy entry) carried to the target account; absent before 12-01. */
+  archivePolicy?: ArchivePolicyTransferReceipt | undefined;
 }
 
 type Db = PrismaClient;
@@ -332,6 +335,8 @@ export async function applyScopeAccountTransfer(db: Db, input: {
     await tx.assistantThread.updateMany({ where: { id: { in: await ids('AssistantThread', tx.assistantThread.findMany({ where: bindingScoped, select: { id: true } })) } }, data: rebind });
     await tx.assistantThreadMessage.updateMany({ where: { id: { in: await ids('AssistantThreadMessage', tx.assistantThreadMessage.findMany({ where: bindingScoped, select: { id: true } })) } }, data: rebind });
     receipt.droppedAccessRecords = (await tx.identityAccessRecord.deleteMany({ where: bindingScoped })).count;
+    // The scope's archive settings (bot messages, commands, member access, website notice) go with it.
+    receipt.archivePolicy = await moveScopeArchivePolicy(tx, { scopeId: plan.scopeId, fromAccountId: plan.from.accountId, toAccountId: plan.to.accountId });
     // 5. Archive: the ScopeGroup triggers closed the source's archive links and opened the target's
     // as the links moved (wabp_archive_scope_group_lifecycle); history stays where it was observed.
     await tx.scopeAccountTransfer.update({ where: { id: record.id }, data: {
@@ -387,6 +392,7 @@ export async function rollbackScopeAccountTransfer(db: Db, input: { transferId: 
     for (const row of receipt.remappedGroupIdFields) {
       await tx.accessRestriction.update({ where: { id: row.id }, data: { runtimeBindingId: record.fromBindingId, allowedGroupIds: row.previous as Prisma.InputJsonValue } });
     }
+    await restoreScopeArchivePolicy(tx, { scopeId: record.scopeId, toAccountId: record.toAccountId, receipt: receipt.archivePolicy });
     if (receipt.personality && fromBinding.account?.identityId) {
       await tx.assistantScopePersonality.update({ where: { id: receipt.personality.id }, data: { botIdentityId: receipt.personality.botIdentityId } });
     }
