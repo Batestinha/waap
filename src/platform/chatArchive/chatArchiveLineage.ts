@@ -106,6 +106,11 @@ export interface ArchiveView {
    * WhatsApp id for every bot in the group, so a copy fills a gap only when no preferred copy of it exists.
    */
   gapFillMessageIds?: string[] | undefined;
+  /**
+   * Private chats a bot of the view had with another bot of the view that ranks before it (user 12-01: "no duplication
+   * is justified; perhaps the employer's"): the conversation is kept once, from the higher-ranked bot's side.
+   */
+  hiddenPrivateChats?: Array<{ runtimeBindingId: string; chatIds: string[] }> | undefined;
 }
 
 /** At most this many gap-filling copies per view (a bounded `IN`); a view needing more keeps its period rule. */
@@ -169,6 +174,29 @@ async function gapFillMessageIds(db: Pick<PrismaClient, '$queryRaw'>, chain: str
   return rows.map((row) => row.id);
 }
 
+/**
+ * Each bot's own WhatsApp ids, as private chats store them: the authors of its own messages, without a device suffix
+ * (219…:44@lid → 219…@lid) and with s.whatsapp.net written as c.us.
+ */
+async function botIdentities(db: Pick<PrismaClient, '$queryRaw'>, bindings: string[]): Promise<Map<string, Set<string>>> {
+  const rows = await db.$queryRaw<Array<{ runtimeBindingId: string; wid: string }>>`
+    SELECT "runtimeBindingId", regexp_replace(regexp_replace("authorWid", ':[0-9]+@', '@'), '@s[.]whatsapp[.]net$', '@c.us') AS wid
+    FROM "WaMessage" WHERE "fromMe" AND "authorWid" IS NOT NULL AND "runtimeBindingId" = ANY(${bindings})
+    GROUP BY 1, 2`;
+  const identities = new Map<string, Set<string>>();
+  for (const row of rows) identities.set(row.runtimeBindingId, (identities.get(row.runtimeBindingId) ?? new Set()).add(row.wid));
+  return identities;
+}
+
+/** For each bot after the first, its private chats with a bot ranked before it (`ranked`: preferred first). */
+export function hiddenPrivateChats(ranked: readonly string[], identities: ReadonlyMap<string, ReadonlySet<string>>): Array<{ runtimeBindingId: string; chatIds: string[] }> {
+  return ranked.flatMap((bindingId, index) => {
+    const own = identities.get(bindingId) ?? new Set<string>();
+    const chatIds = [...new Set(ranked.slice(0, index).flatMap((earlier) => [...(identities.get(earlier) ?? [])]))].filter((wid) => !own.has(wid));
+    return chatIds.length ? [{ runtimeBindingId: bindingId, chatIds }] : [];
+  });
+}
+
 export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'waChat' | 'scopeGroup'> & Partial<Pick<PrismaClient, '$queryRaw'>>, runtimeBindingId: string): Promise<ArchiveView> {
   const membership = crewRoleOf(await readCrews(db), runtimeBindingId);
   const anchor = membership ? membership.crew.employerBindingId : runtimeBindingId;
@@ -187,6 +215,10 @@ export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'wa
   const gapChats = [...new Set([...primaryGroupChatIds, ...bySegment.flatMap((segment) => segment.chatIds)])];
   // Like the scope segments, gap filling only adds history; it never takes the view down.
   const gapFill = db.$queryRaw ? await gapFillMessageIds(db as Pick<PrismaClient, '$queryRaw'>, [...chain], others, gapChats).catch(() => [] as string[]) : [];
+  const ranked = [...chain, ...others];
+  const hidden = db.$queryRaw && ranked.length > 1
+    ? hiddenPrivateChats(ranked, await botIdentities(db as Pick<PrismaClient, '$queryRaw'>, ranked).catch(() => new Map<string, Set<string>>()))
+    : [];
   return { segments, extraBindings, primaryGroupChatIds, ...(bySegment.length ? { scopeSegments: bySegment } : {}),
-    ...(gapFill.length ? { gapFillMessageIds: gapFill } : {}) };
+    ...(gapFill.length ? { gapFillMessageIds: gapFill } : {}), ...(hidden.length ? { hiddenPrivateChats: hidden } : {}) };
 }

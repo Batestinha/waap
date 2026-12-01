@@ -2752,6 +2752,15 @@ export class ChatArchiveService {
     return this.lineageCache.view;
   }
 
+  private privateChatClauses(view: ArchiveView): Prisma.WaMessageSearchDocumentWhereInput[] {
+    const hidden = new Map((view.hiddenPrivateChats ?? []).map((entry) => [entry.runtimeBindingId, entry.chatIds]));
+    const plain = this.viewBindings(view).filter((bindingId) => !hidden.has(bindingId));
+    return [
+      ...(plain.length ? [{ runtimeBindingId: { in: plain }, NOT: { chatId: { endsWith: '@g.us' } } }] : []),
+      ...[...hidden].map(([runtimeBindingId, chatIds]) => ({ runtimeBindingId, NOT: { OR: [{ chatId: { endsWith: '@g.us' } }, { chatId: { in: chatIds } }] } }))
+    ];
+  }
+
   private viewBindings(view: ArchiveView): string[] {
     return [...new Set([...lineageBindings(view.segments), ...view.extraBindings, ...(view.scopeSegments ?? []).map((segment) => segment.runtimeBindingId)])];
   }
@@ -2775,7 +2784,8 @@ export class ChatArchiveService {
     }
     return {
       OR: [
-        { runtimeBindingId: { in: this.viewBindings(view) }, NOT: { chatId: { endsWith: '@g.us' } } },
+        // Private chats of every bot; a chat between two bots of the view only from the higher-ranked bot's side.
+        ...this.privateChatClauses(view),
         ...(view.extraBindings.length ? [{
           runtimeBindingId: { in: view.extraBindings },
           chatId: { endsWith: '@g.us', ...(view.primaryGroupChatIds.length ? { notIn: view.primaryGroupChatIds } : {}) }
