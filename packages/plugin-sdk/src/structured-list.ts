@@ -21,7 +21,7 @@ export interface StructuredField {
   unit?: string | undefined;
   /** select/multiselect: fixed options. */
   options?: StructuredOption[] | undefined;
-  /** select/multiselect: options from a list of the same item, e.g. { list: 'questions', value: 'key', label: 'prompt' }. */
+  /** select/multiselect: options from a list of the top-level item, e.g. { list: 'questions', value: 'key', label: 'prompt' }. */
   optionsFrom?: { list: string; value: string; label?: string | undefined } | undefined;
   /** Shown only while another path of the same item holds one of these values; a hidden field's value is left out when saving. */
   visibleWhen?: { path: string; values: StructuredValue[] } | undefined;
@@ -214,14 +214,15 @@ export function structuredPrune(item: Record<string, unknown>, fields: readonly 
   return next;
 }
 
-/** "events.create.{permissionSuffix}" with the item's values; undefined when a reference is empty. */
+/** "events.create.{permissionSuffix|id}" with the item's values ("a|b": a, else b); undefined when a reference is empty. */
 export function structuredTemplate(template: string, target: unknown): string | undefined {
   let missing = false;
-  const value = template.replace(/\{([A-Za-z][A-Za-z0-9_.]*)\}/gu, (_match, ref: string) => {
-    const part = structuredGet(target, ref);
-    if (typeof part !== 'string' && typeof part !== 'number') { missing = true; return ''; }
-    if (String(part).trim() === '') missing = true;
-    return String(part);
+  const value = template.replace(/\{([A-Za-z][A-Za-z0-9_.]*(?:\|[A-Za-z][A-Za-z0-9_.]*)*)\}/gu, (_match, refs: string) => {
+    for (const ref of refs.split('|')) {
+      const part = structuredGet(target, ref);
+      if ((typeof part === 'string' || typeof part === 'number') && String(part).trim() !== '') return String(part);
+    }
+    missing = true; return '';
   });
   return missing ? undefined : value;
 }

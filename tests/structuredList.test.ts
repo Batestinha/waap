@@ -50,6 +50,8 @@ describe('structured-list.v1 layouts (Core API 0.3.52)', () => {
     expect(structuredSet({}, 'a.b.c', true)).toEqual({ a: { b: { c: true } } });
     expect(structuredTemplate('events.create.{permissionSuffix}', item)).toBe('events.create.climbing');
     expect(structuredTemplate('events.create.{permissionSuffix}', { permissionSuffix: ' ' })).toBeUndefined();
+    expect(structuredTemplate('events.create.{permissionSuffix|id}', { permissionSuffix: '', id: 'climb' })).toBe('events.create.climb');
+    expect(structuredTemplate('events.create.{permissionSuffix|id}', {})).toBeUndefined();
   });
 
   it('leaves out the values of hidden fields when saving, in nested lists too', () => {

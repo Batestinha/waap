@@ -211,8 +211,8 @@ function FieldEditor(props: FieldProps): ReactElement | null {
       onChange={(next) => set(next ?? null)} />; break;
     case 'switch': input = <Switch aria-label={field.label} checked={current === true} disabled={fixed} onChange={(next) => set(next)} />; break;
     case 'select': input = <Select aria-label={field.label} style={{ minWidth: 240 }} {...(current === undefined || current === null || current === '' ? {} : { value: String(current) })}
-      allowClear placeholder={field.placeholder ?? 'Select'} disabled={fixed} options={optionsFor(field, value)} onChange={(next?: string) => set(next ?? '')} />; break;
-    case 'multiselect': input = <StringListInput mode="multiple" value={asArray(current).map(String)} disabled={fixed} options={optionsFor(field, value)}
+      allowClear placeholder={field.placeholder ?? 'Select'} disabled={fixed} options={optionsFor(field, props.root)} onChange={(next?: string) => set(next ?? '')} />; break;
+    case 'multiselect': input = <StringListInput mode="multiple" value={asArray(current).map(String)} disabled={fixed} options={optionsFor(field, props.root)}
       onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
     case 'string-list': input = <StringListInput value={asArray(current).map(String)} disabled={fixed} placeholder={field.placeholder}
       onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
