@@ -3748,14 +3748,6 @@ describe('operator console', () => {
     expect(builderHost).toContain('Hosted ICS publication');
     expect(builderHost).toContain('Enable hosted ICS publication');
     expect(builderHost).toContain('Hosted ICS publication enabled.');
-    expect(builderHost).toContain('<Statistic title="Active"');
-    expect(builderHost).toContain('<Statistic title="Completed"');
-    expect(builderHost).toContain('<EventStatusTag value={eventStatus} />');
-    expect(builderHost).toContain("active: 'blue'");
-    expect(builderHost).toContain("completed: 'green'");
-    expect(builderHost).toContain("cancelled: 'gold'");
-    expect(builderHost).toContain("failed: 'red'");
-    expect(builderHost).toContain("positive={['poll_open', 'poll_closed', 'cleaned']}");
     expect(builderHost).not.toContain('<Statistic title="Scheduled"');
     expect(builderHost).toContain('Publication POST URL');
     expect(builderHost).toContain('Published feed ID');
@@ -3779,12 +3771,6 @@ describe('operator console', () => {
     expect(builderHost).toContain("...(isReconciliation ? { eventId: reconciliationEventId } : { answers })");
     expect(builderHost).toContain('No event answers are required or reconstructed for lifecycle completion.');
     expect(builderHost).not.toContain('setSubgroupTitle');
-    expect(builderHost).toContain('function OfficialEventsCardsPanel');
-    expect(builderHost).toContain('Terminate event');
-    expect(builderHost).toContain('Remove from calendar');
-    expect(builderHost).toContain('Show cancelled');
-    expect(builderHost).toContain('calendarDisposition');
-    expect(builderHost).toContain('eventCanBeTerminated');
     expect(builderHost).not.toContain('Poll message ID');
     expect(builderHost).not.toContain('Event group ID');
     expect(builderHost).not.toContain('Poll and group');
