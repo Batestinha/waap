@@ -2788,7 +2788,9 @@ export class ChatArchiveService {
             : {}),
           ...(otherOwnerPeriods.length ? { NOT: { OR: otherOwnerPeriods } } : {})
         })),
-        ...bySegment.map((segment) => ({ runtimeBindingId: segment.runtimeBindingId, chatId: { in: segment.chatIds }, ...range(segment.from, segment.until) }))
+        ...bySegment.map((segment) => ({ runtimeBindingId: segment.runtimeBindingId, chatId: { in: segment.chatIds }, ...range(segment.from, segment.until) })),
+        // Group messages only another bot of the view stored (an owner's outage), once each.
+        ...(view.gapFillMessageIds?.length ? [{ waMessageId: { in: view.gapFillMessageIds } }] : [])
       ]
     };
   }

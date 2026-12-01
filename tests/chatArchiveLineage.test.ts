@@ -107,6 +107,27 @@ describe('a crew shares one archive', () => {
     expect(where.OR).toContainEqual({ runtimeBindingId: { in: ['tb1'] }, chatId: { endsWith: '@g.us', notIn: ['tm@g.us', 'solo@g.us'] } });
     expect(where.OR).toContainEqual({ runtimeBindingId: { in: ['giz', 'mag', 'tb1'] }, NOT: { chatId: { endsWith: '@g.us' } } });
   });
+
+  // 12-01: T&M's groups during MAG's WhatsApp restriction were seen by GIZ alone; the crew archive is one archive.
+  it('adds a member\'s copies of messages the employer chain never stored, once, by chat and WhatsApp message id', async () => {
+    const queryRaw = vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = strings.join('?');
+      expect(sql).toContain("split_part(m.\"waMsgId\", '_', 3)");
+      expect(values).toContainEqual(['tm@g.us', 'solo@g.us']);
+      return [{ id: 'msg-only-tb1' }];
+    });
+    const view = await archiveView({ ...crewDb(), $queryRaw: queryRaw } as never, 'tb1');
+    expect(view.gapFillMessageIds).toEqual(['msg-only-tb1']);
+    // chain first ([giz, mag]), then the other bots in preference order ([tb1]).
+    expect(queryRaw.mock.calls[0]!.slice(1)).toContainEqual(['tb1']);
+    const archive = new ChatArchiveService({} as never, 'acct-tb1', { runtimeBindingId: 'tb1', mediaStore: { read: async () => null } as never,
+      lineage: async () => view }) as unknown as { messageOwnerWhere(): Promise<{ OR: unknown[] }> };
+    expect((await archive.messageOwnerWhere()).OR).toContainEqual({ waMessageId: { in: ['msg-only-tb1'] } });
+    // Without raw SQL (or when it fails) the view keeps the period rule; it never takes the archive down.
+    expect((await archiveView(crewDb() as never, 'tb1')).gapFillMessageIds).toBeUndefined();
+    const failing = vi.fn(async () => { throw new Error('db down'); });
+    expect((await archiveView({ ...crewDb(), $queryRaw: failing } as never, 'tb1')).gapFillMessageIds).toBeUndefined();
+  });
 });
 
 describe('archive scope segments (a community moved away and back keeps its history)', () => {

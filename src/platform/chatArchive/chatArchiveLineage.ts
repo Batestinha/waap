@@ -100,7 +100,16 @@ export interface ArchiveView {
   primaryGroupChatIds: string[];
   /** Periods when another bot owned one of the anchor's communities (absent before 12-01 data). */
   scopeSegments?: ArchiveScopeSegment[] | undefined;
+  /**
+   * Group messages only another bot of the view observed (12-01: during MAG's WhatsApp restriction GIZ alone saw T&M's
+   * groups, but MAG owned T&M on paper, so neither archive showed them). WaMessage ids; a group message has the same
+   * WhatsApp id for every bot in the group, so a copy fills a gap only when no preferred copy of it exists.
+   */
+  gapFillMessageIds?: string[] | undefined;
 }
+
+/** At most this many gap-filling copies per view (a bounded `IN`); a view needing more keeps its period rule. */
+export const ARCHIVE_GAP_FILL_LIMIT = 20_000;
 
 const covers = (segments: readonly ArchiveLineageSegment[], bindingId: string, from: Date | undefined, until: Date | undefined) =>
   segments.some((segment) => segment.runtimeBindingId === bindingId &&
@@ -135,7 +144,32 @@ async function scopeSegments(db: Db & Pick<PrismaClient, 'scopeGroup'>, anchor: 
   return result;
 }
 
-export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'waChat' | 'scopeGroup'>, runtimeBindingId: string): Promise<ArchiveView> {
+/**
+ * Copies held by the view's other bots (crew workers, community owners of other periods) of group chats the chain
+ * also has, whose WhatsApp message the chain never stored. Among the other bots, a community's owner of another
+ * period is preferred, then binding id order, so each message appears once.
+ */
+async function gapFillMessageIds(db: Pick<PrismaClient, '$queryRaw'>, chain: string[], others: string[], chatIds: string[]): Promise<string[]> {
+  if (!others.length || !chatIds.length || typeof db.$queryRaw !== 'function') return [];
+  // The stored id is <fromMe>_<chat>_<message id>_<participant>: the fromMe prefix is each bot's own point of view (a
+  // message GIZ sent is true_… for GIZ and false_… for MAG), so the same message is the same chat and message id.
+  const rows = await db.$queryRaw<Array<{ id: string }>>`
+    WITH keyed AS (
+      SELECT m."id", m."runtimeBindingId", m."chatId",
+        CASE WHEN m."waMsgId" ~ '^(true|false)_[^_]+_[^_]+' THEN split_part(m."waMsgId", '_', 3) ELSE m."waMsgId" END AS "messageKey"
+      FROM "WaMessage" m
+      WHERE m."chatId" = ANY(${chatIds}) AND m."runtimeBindingId" = ANY(${[...chain, ...others]})
+    )
+    SELECT e."id" FROM keyed e
+    WHERE e."runtimeBindingId" = ANY(${others})
+      AND NOT EXISTS (SELECT 1 FROM keyed p WHERE p."runtimeBindingId" = ANY(${chain}) AND p."chatId" = e."chatId" AND p."messageKey" = e."messageKey")
+      AND NOT EXISTS (SELECT 1 FROM keyed q WHERE q."runtimeBindingId" = ANY(${others}) AND q."chatId" = e."chatId" AND q."messageKey" = e."messageKey"
+        AND array_position(${others}::text[], q."runtimeBindingId") < array_position(${others}::text[], e."runtimeBindingId"))
+    LIMIT ${ARCHIVE_GAP_FILL_LIMIT}`;
+  return rows.map((row) => row.id);
+}
+
+export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'waChat' | 'scopeGroup'> & Partial<Pick<PrismaClient, '$queryRaw'>>, runtimeBindingId: string): Promise<ArchiveView> {
   const membership = crewRoleOf(await readCrews(db), runtimeBindingId);
   const anchor = membership ? membership.crew.employerBindingId : runtimeBindingId;
   const segments = await archiveLineage(db, anchor);
@@ -148,5 +182,11 @@ export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'wa
     : [];
   // Extra periods only add history; a failure here must not take the whole archive view down.
   const bySegment = await scopeSegments(db, anchor, segments).catch(() => [] as ArchiveScopeSegment[]);
-  return { segments, extraBindings, primaryGroupChatIds, ...(bySegment.length ? { scopeSegments: bySegment } : {}) };
+  const segmentBindings = [...new Set(bySegment.map((segment) => segment.runtimeBindingId))].filter((bindingId) => !chain.has(bindingId));
+  const others = [...segmentBindings, ...[...extraBindings].sort().filter((bindingId) => !segmentBindings.includes(bindingId))];
+  const gapChats = [...new Set([...primaryGroupChatIds, ...bySegment.flatMap((segment) => segment.chatIds)])];
+  // Like the scope segments, gap filling only adds history; it never takes the view down.
+  const gapFill = db.$queryRaw ? await gapFillMessageIds(db as Pick<PrismaClient, '$queryRaw'>, [...chain], others, gapChats).catch(() => [] as string[]) : [];
+  return { segments, extraBindings, primaryGroupChatIds, ...(bySegment.length ? { scopeSegments: bySegment } : {}),
+    ...(gapFill.length ? { gapFillMessageIds: gapFill } : {}) };
 }
