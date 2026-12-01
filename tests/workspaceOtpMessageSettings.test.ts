@@ -7,7 +7,7 @@ function setup(scopes: Array<{ id: string; kind: ScopeKind }>, configs: Record<s
   const resolveConfig = vi.fn(async (_pluginId: string, scopeId: string) => ({ config: { enabled: true, websiteAccountAccess: true, ...configs[scopeId] } }));
   const run = () => resolveWorkspaceOtpMessageSettings({
     db: { scope: { findMany } } as unknown as Pick<PrismaClient, 'scope'>,
-    whatsAppAccountId: 'account-fixture', resolveConfig
+    whatsAppAccountId: 'account-fixture', pluginId: 'official.integration-manager', resolveConfig
   });
   return { run, findMany, resolveConfig };
 }
