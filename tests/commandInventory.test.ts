@@ -102,10 +102,10 @@ function namespaceCounts(commands: RegisteredCommand[]): Record<string, number> 
 }
 
 function readmeRuntimeCommands(): Set<string> {
-  const readme = readFileSync(path.join(process.cwd(), 'README.md'), 'utf8');
+  const readme = readFileSync(path.join(process.cwd(), 'docs/operations-reference.md'), 'utf8');
   const match = readme.match(/<!-- runtime-command-list:start -->([\s\S]*?)<!-- runtime-command-list:end -->/);
   if (!match?.[1]) {
-    throw new Error('README.md is missing the runtime command list markers.');
+    throw new Error('docs/operations-reference.md is missing the runtime command list markers.');
   }
   return new Set(
     [...match[1].matchAll(/\/[a-z][a-z0-9_-]*(?:\s+[a-z][a-z0-9_-]*)?/g)]

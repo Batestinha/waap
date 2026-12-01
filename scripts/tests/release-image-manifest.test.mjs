@@ -1510,7 +1510,7 @@ test('canonical Compose and documentation expose only the reviewed release bound
     readFile(path.join(sourceRoot, 'docker-compose.production.yml'), 'utf8'),
     readFile(path.join(sourceRoot, '.env.docker.example'), 'utf8'),
     readFile(path.join(sourceRoot, 'docs/docker.md'), 'utf8'),
-    readFile(path.join(sourceRoot, 'README.md'), 'utf8'),
+    readFile(path.join(sourceRoot, 'docs/operations-reference.md'), 'utf8'),
     readFile(path.join(sourceRoot, 'docs/operator-console-central-auth.md'), 'utf8')
   ]);
 
