@@ -2468,10 +2468,6 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.pluginScope.parse(body);
         return { text: await (await this.pluginStore.createPluginManager(context)).status(input.pluginId, input.scopeId) };
       }
-      // Transition alias: send-group-history <= 0.8.5 points its console button here; 0.8.6 uses the shared plugin
-      // operation route (/api/v1/plugins/<id>/:scopeId/operations/ensureSendGroupHistoryPolicy). Remove after it.
-      case 'official.send-group-history.ensureArchivePolicy':
-        return this.ensureSendGroupHistoryPolicy(body ?? {});
       case 'plugin.verify':
         return this.verifyPlugin(actionSchemas.pluginId.parse(body));
       case 'plugin.trust':
@@ -3602,10 +3598,6 @@ export class OperatorConsoleOperationsService {
   /** One collected sticker as the plugin stored it, checked for inline display. */
 
   /** Onboarding's Members card: status, the one-time late welcome, and resending the welcome to one member. */
-
-  async ensureSendGroupHistoryPolicy(input: unknown = {}) {
-    return this.invokePluginConsoleOperation('official.send-group-history', 'ensureSendGroupHistoryPolicy', input);
-  }
 
   private operatorConsolePublicOrigin(): string {
     return this.deps.publicOrigin ?? WABP_CONSOLE_CANONICAL_ORIGIN;
