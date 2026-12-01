@@ -4,8 +4,5 @@
   },
   "src/platform/operatorConsole/machineRead.ts": {
     "community-plugin-id": 4
-  },
-  "src/plugins/official/nl-assistant/manifest.ts": {
-    "community-plugin-id": 3
   }
 }
