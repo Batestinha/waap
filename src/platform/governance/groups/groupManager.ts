@@ -912,7 +912,7 @@ export class GroupManager {
   }
 
   /** `memberCollection`: the people in its groups are its members (one welcome per person, member preferences). */
-  async newScope(actorWid: string, kind: ScopeKind, name: string, options: { memberCollection?: boolean } = {}): Promise<string> {
+  async newScope(actorWid: string, kind: ScopeKind, name: string, options: { memberCollection?: boolean | undefined } = {}): Promise<string> {
     await ensureWhatsAppAccount(this.db, this.whatsAppAccountId);
     const actor = await this.identityAddresses.ensureIdentity(actorWid);
     const memberCollection = options.memberCollection === true;
