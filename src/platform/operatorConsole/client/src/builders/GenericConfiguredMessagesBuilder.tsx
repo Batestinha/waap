@@ -35,7 +35,7 @@ export function parseTextCapabilities(raw: unknown): PluginTextCapabilitiesRespo
       path, variables,
       ...(row.mentions && typeof row.mentions === 'object' ? { mentions: row.mentions as TemplateMentionCapabilities } : {}),
       ...(typeof row.dialect === 'string' && DIALECTS.has(row.dialect) ? { dialect: row.dialect as TextEditorCapabilities['dialect'] } : {}),
-      ...(row.activation === 'always' || row.activation === 'when-used' ? { activation: row.activation } : {}),
+      ...(row.activation === 'always' || row.activation === 'when-used' ? { activation: row.activation as 'always' | 'when-used' } : {}),
       ...(typeof row.maxLength === 'number' && row.maxLength > 0 ? { maxLength: row.maxLength } : {})
     }];
   });
