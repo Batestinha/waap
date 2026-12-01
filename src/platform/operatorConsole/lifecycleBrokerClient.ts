@@ -4,6 +4,8 @@ import net from 'node:net';
 const RELEASE_DIGEST = /^sha256:[a-f0-9]{64}$/u;
 const SAFE_BINDING_ID = /^[a-z0-9][a-z0-9_.-]{0,127}$/u;
 const CANONICAL_SOCKET = '/run/topomare/wabp/lifecycle.sock';
+/** The standalone Compose deployment's broker sidecar (see standaloneLifecycleBroker.ts). */
+export const STANDALONE_LIFECYCLE_SOCKET = '/run/wabp-lifecycle/lifecycle.sock';
 const MAX_OUTPUT_BYTES = 16 * 1024;
 // The JSON envelope can be larger than its decoded output when control bytes,
 // quotes, or backslashes require escaping. Keep the wire response bounded
@@ -65,10 +67,11 @@ export class UnixLifecycleBrokerClient implements LifecycleBroker {
     private readonly releaseDigest: string,
     private readonly timeoutMs = 20 * 60 * 1000
   ) {
-    if (socketPath !== CANONICAL_SOCKET) {
-      throw new Error(`WABP lifecycle broker socket must be ${CANONICAL_SOCKET}.`);
+    if (socketPath !== CANONICAL_SOCKET && socketPath !== STANDALONE_LIFECYCLE_SOCKET) {
+      throw new Error(`WABP lifecycle broker socket must be ${CANONICAL_SOCKET} or ${STANDALONE_LIFECYCLE_SOCKET}.`);
     }
-    if (!RELEASE_DIGEST.test(releaseDigest)) {
+    // The host broker serves one signed release; the standalone sidecar runs the image it was started with.
+    if (socketPath === CANONICAL_SOCKET ? !RELEASE_DIGEST.test(releaseDigest) : releaseDigest !== '' && !RELEASE_DIGEST.test(releaseDigest)) {
       throw new Error('WABP coordinated release digest is invalid.');
     }
   }

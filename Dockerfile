@@ -110,7 +110,7 @@ RUN groupadd --gid 62003 topomare-wabp \
   && useradd --uid 62003 --gid 62003 --home-dir /app --no-create-home \
     --shell /usr/sbin/nologin topomare-wabp
 
-COPY Dockerfile docker-compose.yml docker-compose.production.yml docker-compose.dev.yml docker-compose.external-infra.yml docker-compose.host-ports.yml docker-compose.workspace-connector.yml docker-compose.topomare-mfa.yml .dockerignore .env.docker.example tsconfig.json tsconfig.build.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts README.md AGENTS.md ./
+COPY Dockerfile docker-compose.yml docker-compose.production.yml docker-compose.dev.yml docker-compose.external-infra.yml docker-compose.host-ports.yml docker-compose.workspace-connector.yml docker-compose.topomare-mfa.yml .dockerignore .env.docker.example .env.example tsconfig.json tsconfig.build.json tsconfig.operator-console.json vite.operator-console.config.ts vitest.config.ts README.md AGENTS.md ./
 COPY prisma ./prisma
 COPY packages ./packages
 COPY docs ./docs

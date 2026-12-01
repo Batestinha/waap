@@ -52,7 +52,9 @@ x-wa-bot-app: &wa-bot-app
     WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED: ${WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED:-false}
     BOT_INTERNAL_ADMIN_TOKEN: ${BOT_INTERNAL_ADMIN_TOKEN:-}
     BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-}
-    SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-dev-only-change-me-secret-key-material}
+    SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
+    # Without a configured key the console creates one here on first start.
+    SECRET_ENCRYPTION_KEY_FILE: ${SECRET_ENCRYPTION_KEY_FILE:-/app/data/instance/secret-encryption.key}
     PLUGIN_OFFICIAL_REGISTRY_URL: ${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/wabs/index.json}
     MEDIA_STORAGE_DIR: ${MEDIA_STORAGE_DIR:-/app/data/media-storage}
     PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
@@ -76,6 +78,7 @@ x-wa-bot-app: &wa-bot-app
     - app-logs:/app/logs
     - app-tmp:/app/tmp
     - backups:/app/backups
+    - instance-data:/app/data/instance:ro
 
 services:
   postgres:
@@ -157,6 +160,7 @@ services:
       - app-logs:/app/logs
       - app-tmp:/app/tmp
       - backups:/app/backups
+      - instance-data:/app/data/instance:ro
     healthcheck:
       test: ["CMD-SHELL", 'node -e "const p=process.env.APP_PORT||3000; fetch(''http://127.0.0.1:''+p+''/ready'').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"']
       # Each probe starts a Node process (~0.1 s CPU). Probe every 5 s while starting, then once a minute.
@@ -255,7 +259,8 @@ services:
       WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED: ${WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED:-false}
       BOT_INTERNAL_ADMIN_TOKEN: ${BOT_INTERNAL_ADMIN_TOKEN:-}
       BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-}
-      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-dev-only-change-me-secret-key-material}
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
+      SECRET_ENCRYPTION_KEY_FILE: ${SECRET_ENCRYPTION_KEY_FILE:-/app/data/instance/secret-encryption.key}
       PLUGIN_OFFICIAL_REGISTRY_URL: ${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/wabs/index.json}
       PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
       PLUGIN_DISABLE_OFFICIAL_REGISTRY: ${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}
@@ -268,6 +273,12 @@ services:
       # Built-in sign-in by default. List every address you open the console at
       # (LAN IP, Tailscale name, reverse-proxy domain) as bare origins.
       WABP_CONSOLE_AUTH_PROVIDER: ${WABP_CONSOLE_AUTH_PROVIDER:-}
+      # Standalone: the console applies migrations on start and starts bots
+      # through the lifecycle-broker service below.
+      WABP_AUTO_MIGRATE: ${WABP_AUTO_MIGRATE:-true}
+      WABP_LIFECYCLE_BROKER_SOCKET: ${WABP_LIFECYCLE_BROKER_SOCKET:-/run/wabp-lifecycle/lifecycle.sock}
+      WABP_RUNTIME_CONFIG_ROOT: ${WABP_RUNTIME_CONFIG_ROOT:-/runtime-bindings}
+      WABP_ACCOUNT_ENV_TEMPLATE: ${WABP_ACCOUNT_ENV_TEMPLATE:-.env.example}
       WABP_CONSOLE_PUBLIC_ORIGINS: ${WABP_CONSOLE_PUBLIC_ORIGINS:-}
       START_ON_OPERATOR_CONSOLE_BOOT: ${START_ON_OPERATOR_CONSOLE_BOOT:-false}
     ports:
@@ -285,6 +296,9 @@ services:
       - app-logs:/app/logs
       - app-tmp:/app/tmp
       - backups:/app/backups
+      - instance-data:/app/data/instance
+      - runtime-config:/runtime-bindings
+      - lifecycle-ipc:/run/wabp-lifecycle
     depends_on:
       postgres:
         condition: service_healthy
@@ -293,6 +307,29 @@ services:
     networks:
       default:
       wabp-integration:
+    restart: unless-stopped
+
+  # The only container with Docker access: it starts, stops and restarts
+  # account bots for the console (src/platform/operatorConsole/standaloneLifecycleBroker.ts).
+  # It accepts nothing but those three actions for a bot whose env file the
+  # console wrote, and runs fixed Compose commands; it has no network.
+  lifecycle-broker:
+    image: ${WABP_OPERATOR_CONSOLE_IMAGE:-whatsapp-bot-platform:local}
+    user: root
+    command: ["node", "dist/src/platform/operatorConsole/standaloneLifecycleBroker.js"]
+    network_mode: none
+    security_opt:
+      - label=disable
+    environment:
+      <<: *wa-bot-environment
+      WABP_INTEGRATION_NETWORK: ${WABP_INTEGRATION_NETWORK:-wabp-integration}
+      WABP_SHARED_VOLUME_PREFIX: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}
+      WABP_LIFECYCLE_BROKER_SOCKET: /run/wabp-lifecycle/lifecycle.sock
+      WABP_RUNTIME_CONFIG_ROOT: /runtime-bindings
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - runtime-config:/runtime-bindings:ro
+      - lifecycle-ipc:/run/wabp-lifecycle
     restart: unless-stopped
 
   # External calendar subscriptions have no runtime here pending a future scoped machine capability.
@@ -327,6 +364,14 @@ secrets:
     file: ${WABP_WEB_TURN_HOST_FILE:-/dev/null}
 
 volumes:
+  lifecycle-ipc:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,mode=0700,nosuid,nodev,noexec"
+  instance-data:
+    name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_instance-data
   whatsapp-web-ipc:
     driver: local
     driver_opts:

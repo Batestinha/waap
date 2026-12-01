@@ -1,3 +1,4 @@
+import { withSecretEncryptionKeyFromFile } from './instanceSecret';
 import { chatArchiveWebConfigFromAppConfig } from '../chatArchive/chatArchiveWebConfig';
 import {
   closeSync,
@@ -273,7 +274,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 }
 
 export function parseAppConfigEnv(env: NodeJS.ProcessEnv): AppConfig {
-  return parseAppConfigInput(selectBootstrapEnv(env));
+  const resolved = withSecretEncryptionKeyFromFile(env);
+  if (!resolved.SECRET_ENCRYPTION_KEY?.trim()) {
+    throw new Error('Set SECRET_ENCRYPTION_KEY, or SECRET_ENCRYPTION_KEY_FILE to a file holding the key (the operator console creates it on first start).');
+  }
+  return parseAppConfigInput(selectBootstrapEnv(resolved));
 }
 
 export function parseAppConfigInput(input: Record<string, unknown>): AppConfig {

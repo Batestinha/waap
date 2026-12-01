@@ -28,6 +28,9 @@ x-topomare-integration-environment: &topomare-integration-environment
 
 x-topomare-operator-console-environment: &topomare-operator-console-environment
   WABP_CONSOLE_AUTH_PROVIDER: topomare-session
+  # Release steps migrate; the host lifecycle broker starts bots.
+  WABP_AUTO_MIGRATE: "false"
+  WABP_ACCOUNT_ENV_TEMPLATE: .env.docker.example
   PIWIGO_WABP_NETWORK: ${PIWIGO_WABP_NETWORK:-}
   PIWIGO_WABP_CONFIG_DIR: ${PIWIGO_WABP_CONFIG_DIR:-}
   PIWIGO_WABP_CONFIG_GID: ${PIWIGO_WABP_CONFIG_GID:?PIWIGO_WABP_CONFIG_GID is required for Gallery integration secret-file access}
@@ -152,6 +155,10 @@ services:
       PIWIGO_WABP_CONFIG_DIR: /run/piwigo-wabp
       BOT_INTERNAL_ADMIN_TOKEN: ""
       BOT_INTERNAL_ADMIN_TOKEN_FILE: /run/piwigo-wabp/wabp-bot-admin-token.txt
+
+  # The standalone broker sidecar never runs here: the host broker owns Docker.
+  lifecycle-broker:
+    profiles: ["standalone"]
 
   whatsapp-web-runtime:
     profiles: !reset []

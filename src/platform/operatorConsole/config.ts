@@ -98,7 +98,7 @@ export function loadOperatorConsoleConfig(input: {
     maxBodyBytes: parsePositiveInt(rawEnv.OPERATOR_CONSOLE_MAX_BODY_BYTES, 64 * 1024),
     repoRoot: input.repoRoot,
     runtimeRoot,
-    exampleEnvPath: path.join(input.repoRoot, '.env.docker.example'),
+    exampleEnvPath: path.join(input.repoRoot, accountEnvTemplate(rawEnv.WABP_ACCOUNT_ENV_TEMPLATE)),
     logLimit: parsePositiveInt(rawEnv.OPERATOR_CONSOLE_LOG_LIMIT, 500),
     stopTimeoutMs: {
       graceful: parsePositiveInt(rawEnv.OPERATOR_CONSOLE_GRACEFUL_STOP_MS, 5000),
@@ -144,6 +144,15 @@ export function localPublicOrigins(raw: string | undefined, port: number): strin
     }
     return url.origin;
   }))];
+}
+
+/** New account settings files start from this template in the repository root (default: .env.docker.example). */
+export function accountEnvTemplate(raw: string | undefined): string {
+  const name = raw?.trim() || '.env.docker.example';
+  if (!/^\.env(\.[A-Za-z0-9_-]+)*\.example$/u.test(name)) {
+    throw new Error('WABP_ACCOUNT_ENV_TEMPLATE must be a .env*.example file name in the repository root.');
+  }
+  return name;
 }
 
 export function isLoopbackHost(host: string): boolean {

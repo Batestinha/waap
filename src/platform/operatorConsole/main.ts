@@ -10,6 +10,8 @@ import { createDefaultOperatorConsoleModules } from './defaultModules';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { prisma } from '../db/prisma';
+import { ensureInstanceSecretKey } from '../config/instanceSecret';
+import { spawnSync } from 'node:child_process';
 import { LOCAL_OPERATOR_CONSOLE_OWNER } from './authProvider';
 import { loadConfig } from '../config/runtimeConfig';
 import { warmConsolePluginSources } from './consolePluginSource';
@@ -18,6 +20,8 @@ import { assertContainerRuntime } from '../runtime/containerRuntime';
 async function main(): Promise<void> {
   const repoRoot = process.cwd();
   assertContainerRuntime('Operator console', 'docker compose up operator-console');
+  ensureInstanceSecretKey();
+  applyDatabaseMigrationsIfEnabled();
   const config = loadOperatorConsoleConfig({ repoRoot, env: process.env });
   const accountRuntimes = new OperatorConsoleAccountRuntimeService(config);
   const auth = await createOperatorConsoleAuth(config, prisma, (line) => {
@@ -102,3 +106,21 @@ void main().catch((error) => {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 });
+
+/**
+ * Standalone installations apply pending database migrations when the console
+ * starts (WABP_AUTO_MIGRATE=true in the base Compose file). Release-managed
+ * deployments migrate in their own release step and leave it off.
+ */
+function applyDatabaseMigrationsIfEnabled(): void {
+  if (process.env.WABP_AUTO_MIGRATE?.trim() !== 'true') return;
+  console.log('[operator-console] Applying database migrations...');
+  const result = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--schema', 'prisma/schema.prisma'], {
+    stdio: 'inherit',
+    env: { ...process.env, XDG_CACHE_HOME: '/tmp/prisma-cache' },
+    timeout: 10 * 60 * 1000
+  });
+  if (result.status !== 0) {
+    throw new Error(`Database migration failed (exit ${result.status ?? result.signal ?? 'unknown'}); the console did not start.`);
+  }
+}
