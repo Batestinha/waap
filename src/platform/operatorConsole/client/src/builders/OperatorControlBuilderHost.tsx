@@ -3178,7 +3178,7 @@ function SendGroupHistoryPreparePanel(props: {
   const ensurePolicy = async () => {
     setEnsuring(true);
     try {
-      const result = await api<JsonRecord>(builderEndpoint(props.control, 'ensurePolicy'), {
+      const result = await api<JsonRecord>(builderEndpoint(props.control, 'ensurePolicy', { scopeId: props.scopeId }), {
         method: 'POST',
         bodyJson: {
           runtimeBindingId: props.runtimeBindingId,

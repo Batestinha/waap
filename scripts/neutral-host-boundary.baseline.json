@@ -2,6 +2,9 @@
   "src/platform/governance/groups/groupManager.ts": {
     "community-scope-kind": 1
   },
+  "src/platform/operatorConsole/actionDefinitions.ts": {
+    "community-plugin-id": 1
+  },
   "src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx": {
     "community-plugin-id": 11
   },
@@ -13,6 +16,9 @@
   },
   "src/platform/operatorConsole/machineRead.ts": {
     "community-plugin-id": 4
+  },
+  "src/platform/operatorConsole/operationsService.ts": {
+    "community-plugin-id": 2
   },
   "src/platform/operatorConsole/pluginStoreService.ts": {
     "community-plugin-id": 1
