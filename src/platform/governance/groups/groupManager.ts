@@ -240,7 +240,8 @@ function derivedRootInclude(whatsAppAccountId: string) {
           select: {
             id: true,
             name: true,
-            kind: true
+            kind: true,
+            memberCollection: true
           }
         }
       }
