@@ -1,14 +1,5 @@
 {
-  "src/platform/chatArchive/chatArchiveGroupUrl.ts": {
-    "integration-plugin-id": 1
-  },
-  "src/platform/chatArchive/chatArchiveWebService.ts": {
-    "integration-plugin-id": 2
-  },
   "src/platform/integrations/piwigoGalleryCallback/contracts/uploadOnlyBoundary.ts": {
     "integration-plugin-id": 3
-  },
-  "src/platform/pluginRuntime/manager/pluginReleaseAdoption.ts": {
-    "integration-plugin-id": 1
   }
 }

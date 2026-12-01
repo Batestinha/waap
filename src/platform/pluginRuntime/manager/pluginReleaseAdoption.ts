@@ -118,8 +118,6 @@ export async function preparePluginAdoption(input: {
   const changes: PluginAdoptionPlan['changes'] = [];
   for (const installation of active) {
     const prepared = preparedById.get(installation.pluginId)!;
-    if (installation.pluginId === 'official.piwigo-gallery' && installation.version.startsWith('0.') &&
-        !prepared.packageManifest.version.startsWith('0.')) throw new Error('Use the coordinated Workspace plugin cutover for standalone Piwigo.');
     if (prepared.sourceKind !== 'ARCHIVE' || !/^[a-f0-9]{64}$/.test(prepared.checksumSha256) ||
       !isPackageCompatibleWithCore(prepared.packageManifest)) {
       throw new Error(`Plugin ${installation.pluginId} needs a compatible archive with a SHA-256 checksum`);

@@ -44,7 +44,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const buffers = new Map<string, Buffer>();
     const archive = new ChatArchiveService(db, id, { runtimeBindingId: id, mediaStore: { read: async key => buffers.get(key) ?? null, write: async () => 'unused', delete: async () => {} } });
     const exporter = new ChatArchiveExportService(archive, new ChatArchiveAccessService(db, id, id));
-    const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db, archive, exporter, whatsAppAccountId: id, runtimeBindingId: id, issuer, allowedScopeIds: [scope.id], now: () => now });
+    const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db, archive, exporter, whatsAppAccountId: id, runtimeBindingId: id, issuer, allowedScopeIds: [scope.id], now: () => now });
     const request = (extra: object) => ({ schemaVersion: 1, actor, selection: { scopeId: scope.id }, chatId: chat.id, ...extra });
     async function message(input: { chatId?: string; text: string; timestamp?: Date; waMsgId?: string; reply?: string }) {
       const waMsgId = input.waMsgId ?? randomUUID();

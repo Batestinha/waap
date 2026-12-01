@@ -34,7 +34,7 @@ function harness(
     avatarDataUrlsForMessages: vi.fn(async () => new Map<string, string>())
   };
   const exporter = { exportAuthorizedMessages: vi.fn() };
-  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}) });
+  const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}) });
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {

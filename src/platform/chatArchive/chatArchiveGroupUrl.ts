@@ -7,7 +7,8 @@ export function createChatArchiveGroupUrlResolver(input: {
   whatsAppAccountId: string;
   publicUrl: string;
   allowedScopeIds: readonly string[];
-  scopePluginId?: () => string;
+  /** The plugin that owns archive scopes (from the declared chat-archive-access host contract); '' = none. */
+  scopePluginId: () => string;
   browserLinksEnabled?: (scopeId: string, feature: 'externalAccess' | 'browserLinks') => Promise<boolean>;
 }): (chatId: string, scopeId?: string, feature?: 'externalAccess' | 'browserLinks') => Promise<string | undefined> {
   const base = new URL(input.publicUrl);
@@ -26,7 +27,7 @@ export function createChatArchiveGroupUrlResolver(input: {
         id: { in: scopeId ? [scopeId] : [...input.allowedScopeIds] },
         whatsAppAccountId: input.whatsAppAccountId,
         kind: { not: 'GLOBAL' },
-        pluginInstances: { some: { pluginId: input.scopePluginId?.() ?? 'official.chat-archive', enabled: true } },
+        pluginInstances: { some: { pluginId: input.scopePluginId(), enabled: true } },
         groups: { some: { groupId: chat.groupId } }
       },
       orderBy: { id: 'asc' },
