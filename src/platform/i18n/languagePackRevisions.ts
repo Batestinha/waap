@@ -54,6 +54,16 @@ export function applyGeneratedCatalogs(catalogs: Catalogs, raw: unknown): Catalo
   return result;
 }
 
+async function findOrCreateRevision(db: PrismaClient, data: Prisma.LanguagePackRevisionCreateManyInput & { previousId: string }) {
+  // Prisma's compound upsert can race when two runtimes first see an install.
+  // PostgreSQL arbitrates the insert and each caller reads the winning row.
+  await db.languagePackRevision.createMany({ data: [data], skipDuplicates: true });
+  const { installationId, previousId, sourceDigest } = data;
+  return db.languagePackRevision.findUniqueOrThrow({ where: {
+    installationId_previousId_sourceDigest: { installationId, previousId, sourceDigest }
+  } });
+}
+
 export async function scheduleLanguageRevisions(db: PrismaClient, accountId: string, queue: BotJobQueue) {
   const packs = await db.languagePackInstallation.findMany({ where: { whatsAppAccountId: accountId, enabled: true } });
   if (!packs.length) return;
@@ -71,22 +81,16 @@ export async function scheduleLanguageRevisions(db: PrismaClient, accountId: str
         Object.fromEntries(Object.entries(catalog).filter(([key, source]) => baseline[namespace]?.[key] !== undefined &&
           (baseline[namespace]![key] !== '' || source === '')).map(([key, source]) => [key, sourceTextHash(published[namespace]?.[key] ?? source)]))]));
       const sourceDigest = languageCatalogsSha256(importedHashes);
-      active = await db.languagePackRevision.upsert({
-        where: { installationId_previousId_sourceDigest: { installationId: pack.id, previousId: '', sourceDigest } },
-        create: { installationId: pack.id, previousId: '', sourceDigest, state: 'active', sourceHashesJson: importedHashes,
-          changedKeysJson: [], generatedJson: {}, publicCatalogsJson: baseline }, update: {}
-      });
+      active = await findOrCreateRevision(db, { installationId: pack.id, previousId: '', sourceDigest, state: 'active',
+        sourceHashesJson: importedHashes, changedKeysJson: [], generatedJson: {}, publicCatalogsJson: baseline });
       const installed = await db.languagePackInstallation.updateMany({ where: { id: pack.id, activeRevisionId: null }, data: { activeRevisionId: active.id } });
       if (!installed.count) continue;
     }
     if (active.sourceDigest === digest) continue;
     const previousId = active.id;
     const changes = changedLanguageKeys(languagePackCatalogsSchema.parse(active.sourceHashesJson), hashes);
-    const revision = await db.languagePackRevision.upsert({
-      where: { installationId_previousId_sourceDigest: { installationId: pack.id, previousId, sourceDigest: digest } },
-      create: { installationId: pack.id, previousId, sourceDigest: digest, state: 'pending', sourceHashesJson: hashes,
-        changedKeysJson: changes, generatedJson: active.generatedJson as Prisma.InputJsonObject }, update: {}
-    });
+    const revision = await findOrCreateRevision(db, { installationId: pack.id, previousId, sourceDigest: digest, state: 'pending',
+      sourceHashesJson: hashes, changedKeysJson: changes, generatedJson: active.generatedJson as Prisma.InputJsonObject });
     if (revision.state === 'pending') {
       await enqueueJob(queue, 'languagePack.prepare', { revisionId: revision.id }, {
         jobId: `language-pack-${revision.id}`, priority: JOB_PRIORITIES.maintenance, removeOnComplete: true, removeOnFail: true
