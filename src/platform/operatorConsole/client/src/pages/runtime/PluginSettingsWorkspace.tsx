@@ -45,10 +45,12 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const requestedRuntime = params.get('runtimeBindingId') || '';
-  const tab = params.get('tab') === 'info' ? 'info' : 'settings';
+  // "info" is the earlier name of the Package tab.
+  const requestedTab = params.get('tab');
+  const tab = requestedTab === 'health' ? 'health' : requestedTab === 'package' || requestedTab === 'info' ? 'package' : 'settings';
   // Choosing a bot or shared setting keeps the open tab.
   const choose = (values: Record<string, string>, options?: { replace: boolean }) =>
-    setParams({ ...values, ...(tab === 'info' ? { tab } : {}) }, options);
+    setParams({ ...values, ...(tab === 'settings' ? {} : { tab }) }, options);
   const runtimeBindingId = requestedRuntime || props.runtimeContext.selectedRuntimeBindingId;
   const lastUrlRuntime = useRef<string | undefined>(undefined);
   const previousSelection = useRef(props.runtimeContext.selectedRuntimeBindingId);
@@ -117,12 +119,14 @@ function EditablePluginSettings(props: RoutedPageProps) {
       <Button icon={<ChevronLeft size={15} />} onClick={() => navigate('/plugins/wabs')}>All plugins</Button>
     </header> : null}
     {pluginId && pluginId !== CORE_PLUGIN_ID ? <Tabs activeKey={tab} onChange={key => {
-      const next = new URLSearchParams(params); key === 'info' ? next.set('tab', key) : next.delete('tab'); setParams(next, { replace: true });
+      const next = new URLSearchParams(params); key === 'settings' ? next.delete('tab') : next.set('tab', key); setParams(next, { replace: true });
     }} items={[
       { key: 'settings', label: 'Shared settings', children: settings },
-      { key: 'info', label: 'Plugin info', children: <AsyncBoundary state={store}>{data => <PluginDetailPage embedded pluginId={pluginId} pluginNames={pluginNames} store={data}
+      // Reopening a tab reads the package again, so an update or verification shows in both.
+      ...(['package', 'health'] as const).map(view => ({ key: view, label: view === 'package' ? 'Package' : 'Safety & Health', destroyInactiveTabPane: true,
+        children: <AsyncBoundary state={store}>{data => <PluginDetailPage view={view} pluginId={pluginId} pluginNames={pluginNames} store={data}
         refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={store.reload} runtimeBindingId={runtimeBindingId}
-        workspacePages={props.manifest.modules.find(module => module.id === `plugin:${pluginId}`)?.pages ?? []} />}</AsyncBoundary> }
+        workspacePages={props.manifest.modules.find(module => module.id === `plugin:${pluginId}`)?.pages ?? []} />}</AsyncBoundary> }))
     ]} /> : settings}
   </div>;
 }

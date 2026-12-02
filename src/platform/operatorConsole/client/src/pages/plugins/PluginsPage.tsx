@@ -55,10 +55,10 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       .find(page => page.renderer === 'pluginSettings' && page.rendererOptions?.pluginId === pluginId);
     const selectedSettings = machineRead ? undefined : settingsPageOf(selectedPluginId);
     if (selectedPluginId && selectedSettings) {
-      // A plugin with settings has one workspace; its information is a tab there.
+      // A plugin with settings has one workspace; its package and health are tabs there.
       const next = new URLSearchParams(search);
       for (const key of ['plugin', 'view', 'sort']) next.delete(key);
-      next.set('tab', 'info');
+      next.set('tab', 'package');
       return <Navigate replace to={`${selectedSettings.path}?${next}`} />;
     }
     if (!machineRead && selectedPluginId) return <Space direction="vertical" size="large" className="full-width">
@@ -317,35 +317,32 @@ function PluginAuthorLine(props: { plugin: Record<string, unknown>; linked?: boo
   return props.bare ? <Typography.Text>{shown}</Typography.Text> : <Typography.Text type="secondary">by {shown}</Typography.Text>;
 }
 
-/** A plugin's links, package, relationships, safety and health; the settings workspace shows its own heading. */
-export function PluginDetailPage(props: { embedded?: boolean;  pluginNames: Map<string, string>; workspacePages: import('../../types').OperatorConsolePageDescriptor[]; runtimeBindingId:string; pluginId: string; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+/** A plugin's links, package, relationships, safety and health; the settings workspace shows its own heading and one view per tab. */
+export function PluginDetailPage(props: { view?: 'package' | 'health';  pluginNames: Map<string, string>; workspacePages: import('../../types').OperatorConsolePageDescriptor[]; runtimeBindingId:string; pluginId: string; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const detail = useOptionalPageData<Record<string, unknown>>(props.pluginId ? `/api/v1/plugin-store/${encodeURIComponent(props.pluginId)}` : null, props.refreshKey, props.onAuthLost);
   const storePlugin = pluginFromStore(props.store, props.pluginId);
   const title = stringValue(storePlugin.name ?? props.pluginId, 'Plugin');
   return (
     <section className="plugin-detail-page">
-      {props.embedded ? null : <div className="plugin-store-identity"><PluginIcon plugin={storePlugin} /><div><Typography.Title level={2} style={{marginBottom:0}}>{title}</Typography.Title><PluginAuthorLine plugin={storePlugin} linked /><Typography.Paragraph>{stringValue(storePlugin.description)}</Typography.Paragraph></div></div>}
+      {props.view ? null : <div className="plugin-store-identity"><PluginIcon plugin={storePlugin} /><div><Typography.Title level={2} style={{marginBottom:0}}>{title}</Typography.Title><PluginAuthorLine plugin={storePlugin} linked /><Typography.Paragraph>{stringValue(storePlugin.description)}</Typography.Paragraph></div></div>}
+      {props.view === 'health' ? null : <>
       <Space wrap>{props.workspacePages.filter(page => page.renderer !== 'pluginSettings').map(page => <Link key={page.id} to={`${page.path}?${new URLSearchParams({runtimeBindingId:props.runtimeBindingId})}`}><Button>{page.title}</Button></Link>)}</Space>
       <Space wrap>{['homepageUrl','docsUrl','changelogUrl','supportUrl'].filter(key => storePlugin[key]).map(key => <Typography.Link key={key} href={stringValue(storePlugin[key])} target="_blank" rel="noopener noreferrer">{({homepageUrl:'Website',docsUrl:'Documentation',changelogUrl:'Changelog',supportUrl:'Support'} as Record<string,string>)[key]}</Typography.Link>)}</Space>
       <div className="plugin-store-screenshots">{asArray(storePlugin.screenshots).map(url => <img key={String(url)} src={String(url)} alt={`${title} preview`} referrerPolicy="no-referrer" />)}</div>
+      </>}
       <AsyncBoundary state={detail}>
         {(data) => {
           const plugin = { ...asRecord(data.plugin), ...pluginFromStore(props.store, props.pluginId) };
-          return (
-            <Tabs
-              items={[
-                {
-                  key: 'package',
-                  label: 'Package',
-                  children: <PluginPackagePanel names={props.pluginNames} plugin={plugin} detail={data} onChanged={() => {
-                    props.onChanged();
-                    detail.reload();
-                  }} />
-                },
-                { key: 'health', label: 'Safety & Health', children: <PluginHealthPanels plugin={plugin} detail={data} /> }
-              ]}
-            />
-          );
+          const packagePanel = <PluginPackagePanel names={props.pluginNames} plugin={plugin} detail={data} onChanged={() => {
+            props.onChanged();
+            detail.reload();
+          }} />;
+          const healthPanel = <PluginHealthPanels plugin={plugin} detail={data} />;
+          if (props.view) return props.view === 'package' ? packagePanel : healthPanel;
+          return <Tabs items={[
+            { key: 'package', label: 'Package', children: packagePanel },
+            { key: 'health', label: 'Safety & Health', children: healthPanel }
+          ]} />;
         }}
       </AsyncBoundary>
     </section>
