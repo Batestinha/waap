@@ -19,25 +19,24 @@ WABS lists the versions and the core API range each release needs; see
 | Plugin | ID | What it does |
 | --- | --- | --- |
 | [Address Book Sync](https://github.com/Batestinha/wabp-plugin-address-book-sync) | `official.address-book-sync` | Saves group members to the bot's WhatsApp contacts once it learns their names; retries pending contacts and repairs labels it saved before. |
-| [Archive Courier](https://github.com/Batestinha/wabp-plugin-send-group-history) | `official.archive-courier` | Privately sends readable group archives: automatically to newcomers, or on request to an eligible recipient. |
+| [Archive Courier](https://github.com/Batestinha/wabp-plugin-archive-courier) | `official.archive-courier` | Privately sends readable group archives: automatically to newcomers, or on request to an eligible recipient. |
 | [Bot News](https://github.com/Batestinha/wabp-plugin-bot-news) | `official.bot-news` | News about the bot (new features, commands, rule changes), posted once in a community's updates group, which members join with `/updates`. |
-| [Calendar](https://github.com/Batestinha/wabp-plugin-workspace-calendar) | `official.calendar` | Publishes a community's event schedule to the calendar feed of the workspace connected to the bot account. |
+| [Calendar](https://github.com/Batestinha/wabp-plugin-calendar) | `official.calendar` | Publishes a community's event schedule to the calendar feed of the workspace connected to the bot account. |
 | [Chat Archive](https://github.com/Batestinha/wabp-plugin-chat-archive) | `official.chat-archive` | Decides who may read which retained chats on the archive website, and what `/chatarchive` offers. |
-| [Event Manager](https://github.com/Batestinha/wabp-plugin-community-events) | `official.event-manager` | Creates and edits events, tracks attendance with polls, and manages event groups and announcements (`/event`). |
+| [Event Manager](https://github.com/Batestinha/wabp-plugin-event-manager) | `official.event-manager` | Creates and edits events, tracks attendance with polls, and manages event groups and announcements (`/event`). |
 | [Geocoder](https://github.com/Batestinha/wabp-plugin-geocoder) | `official.geocoder` | Service-only: turns place names into coordinates, time zones and map links for other plugins. |
-| [Admin Assistant](https://github.com/Batestinha/wabp-plugin-community-admin) | `official.admin-assistant` | Membership, join requests, group settings, subgroups, rules and moderation: reports, warnings, suspensions, expulsions, and protection against spam and raids (`/admin`). |
-| [Integration Manager](https://github.com/Batestinha/wabp-plugin-workspace-connector) | `official.integration-manager` | Connects a bot account to an external workspace, such as a community's website: account registration and linking (`/register`), and requests, replies and notices for the enabled integrations (`/workspace`). |
+| [Admin Assistant](https://github.com/Batestinha/wabp-plugin-admin-assistant) | `official.admin-assistant` | Membership, join requests, group settings, subgroups, rules and moderation: reports, warnings, suspensions, expulsions, and protection against spam and raids (`/admin`). |
+| [Integration Manager](https://github.com/Batestinha/wabp-plugin-integration-manager) | `official.integration-manager` | Connects a bot account to an external workspace, such as a community's website: account registration and linking (`/register`), and requests, replies and notices for the enabled integrations (`/workspace`). |
 | [Onboarding](https://github.com/Batestinha/wabp-plugin-onboarding) | `official.onboarding` | Private welcomes with the group rules, a welcome gate and its welcome group, and the late welcome (`/onboarding`). |
 | [Piwigo Gallery](https://github.com/Batestinha/wabp-plugin-piwigo-gallery) | `official.piwigo-gallery` | Members upload photos and videos to Piwigo albums with `/gallery`. |
 | [Poll Assistant](https://github.com/Batestinha/wabp-plugin-poll-assistant) | `official.poll-assistant` | Polls for decisions, surveys and quantity totals, in the group or privately, with configured follow-up actions (`/poll`). |
 | [Sticker Thief](https://github.com/Batestinha/wabp-plugin-sticker-thief) | `official.sticker-thief` | Collects stickers shared in enabled groups or found in their archives; members request them or subscribe to digests (`/stickers`). |
-| [Sticky Member Tags](https://github.com/Batestinha/wabp-plugin-community-permanent-member-tag) | `official.sticky-member-tags` | Keeps the bot's own WhatsApp member tag the same across selected groups. |
+| [Sticky Member Tags](https://github.com/Batestinha/wabp-plugin-sticky-member-tags) | `official.sticky-member-tags` | Keeps the bot's own WhatsApp member tag the same across selected groups. |
 | [Weather](https://github.com/Batestinha/wabp-plugin-weather) | `official.weather` | Current weather and forecasts with `/weather`, including marine conditions and tides for coastal places. |
 
-Integration Manager kept the repository of the plugin it replaced, so its
-repository is still named `wabp-plugin-workspace-connector`. Event
-Manager, Admin Assistant, Sticky Member Tags, Archive Courier and Calendar kept
-theirs too when their IDs changed in December 2026. Services published under a
+Each plugin's repository is named `wabp-plugin-` plus the plugin ID without
+`official.`. GitHub redirects the former repository names; never create a new
+repository under one, or the redirect stops. Services published under a
 former ID (`official.community-events.*.vN` and so on) keep it, except the
 member-subscription services, which must start with the plugin ID.
 
