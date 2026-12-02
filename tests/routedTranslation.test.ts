@@ -61,6 +61,13 @@ describe('routed translation', () => {
     expect(validateTranslatedValue(buildTranslationEntry({ namespace: 'test', key: 'a', source: protectedText.text }),
       protectedText.text.replace(slots[1]!, ''))).not.toEqual([]);
   });
+  it('preserves a command with its subcommand and lets the prose following a URL change language', () => {
+    const source = 'Use /language install. Visit https://example.org/help to read more.';
+    const entry = buildTranslationEntry({ namespace: 'sample', key: 'help', source });
+    expect(entry.slashCommands).toEqual(['/language install']);
+    expect(validateTranslatedValue(entry, 'Usa /language install. Visita https://example.org/help para saberes mais.')).toEqual([]);
+    expect(protectTemplateSyntax(source).text).not.toContain('install');
+  });
   it('allows same-locale dynamic content offline and respects cancellation and input bounds', async () => {
     const service = new I18nService();
     const input = { text: 'a', sourceLocale: 'pt-PT', targetLocale: 'pt-PT' };

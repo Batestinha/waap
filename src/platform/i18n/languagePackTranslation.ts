@@ -49,7 +49,9 @@ export interface TranslationMetadataEntry {
 export type TranslationMetadata = Record<string, TranslationMetadataEntry>;
 
 const PLACEHOLDER_PATTERN = /\{\{\s*#if\s+[A-Za-z][A-Za-z0-9_-]*\s*\}\}|\{\{\s*else\s*\}\}|\{\{\s*\/if\s*\}\}|\{[A-Za-z][A-Za-z0-9_-]*\}/g;
-const SLASH_COMMAND_PATTERN = /(?<!\{)\/[A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z][A-Za-z0-9_-]*)?/g;
+// Inline prose follows the command. URLs and template directives have their own syntax.
+export const SLASH_COMMAND_BODY = String.raw`\/[A-Za-z][A-Za-z0-9_-]*(?:[ \t]+(?!(?:to|for|and|or|in|on|if|when|with|para|e|ou|se|com|em|no|na)\b)[A-Za-z][A-Za-z0-9_-]*)?`;
+const SLASH_COMMAND_PATTERN = new RegExp(`(?<![\\w{/])${SLASH_COMMAND_BODY}`, 'giu');
 
 export function fullTranslationKey(namespace: string, key: string): string {
   return `${namespace}.${key}`;
@@ -84,11 +86,7 @@ export function validateTranslatedValue(entry: LanguagePackTranslationEntry, tra
   }
 
   const translatedSlashCommands = extractSlashCommands(translated);
-  for (const command of entry.slashCommands) {
-    if (!translatedSlashCommands.includes(command)) {
-      warnings.push(`Missing slash command token: ${command}`);
-    }
-  }
+  warnings.push(...compareMultisets(entry.slashCommands, translatedSlashCommands, 'slash command'));
 
   const sourceNewlines = countNewlines(entry.source);
   const translatedNewlines = countNewlines(translated);
@@ -157,7 +155,7 @@ function extractPlaceholders(input: string): string[] {
 }
 
 function extractSlashCommands(input: string): string[] {
-  return input.match(SLASH_COMMAND_PATTERN) ?? [];
+  return input.replace(/https?:\/\/[^\s<>]+|\{\{[^\n]*?\}\}/gu, ' ').match(SLASH_COMMAND_PATTERN) ?? [];
 }
 
 function countNewlines(input: string): number {

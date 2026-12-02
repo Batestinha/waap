@@ -1,5 +1,7 @@
 import { templateDirectiveEnd } from '../../../packages/plugin-sdk/src/templates';
-import { sourceTextHash } from './languagePackTranslation';
+import { SLASH_COMMAND_BODY, sourceTextHash } from './languagePackTranslation';
+
+const literalPattern = new RegExp(String.raw`^(?:\{[A-Za-z][A-Za-z0-9_-]*\}|@\d{5,20}\b|https?:\/\/[^\s<>]+|${SLASH_COMMAND_BODY})`, 'iu');
 
 /** Keep conditions (including JSON predicates), mentions, variables, URLs and
  * commands opaque. Translate prose separately inside each conditional branch. */
@@ -12,7 +14,7 @@ export function protectTemplateSyntax(source: string): { text: string; restore: 
     const rest = source.slice(index);
     const directive = rest.startsWith('{{');
     const literal = directive ? source.slice(index, templateDirectiveEnd(source, index) + 2)
-      : /^(?:\{[A-Za-z][A-Za-z0-9_-]*\}|@\d{5,20}\b|https?:\/\/[^\s<>]+|\/[A-Za-z][A-Za-z0-9_-]*)/u.exec(rest)?.[0];
+      : literalPattern.exec(rest)?.[0];
     if (literal) {
       const token = `{${prefix}${literals.length}}`;
       text += token; literals.push(literal);
