@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CONSOLE_VIEW_LIMITS, consoleViewActionNotice, consoleViewActionUrl, parseConsoleView } from '../packages/plugin-sdk/src/console-view';
-import { cellText, TIME_24H } from '../src/platform/operatorConsole/client/src/builders/GenericConsoleView';
+import { cellText, tableFits, TIME_24H } from '../src/platform/operatorConsole/client/src/builders/GenericConsoleView';
 
 const endpoints = ['state', 'terminate', 'save'];
 const view = {
@@ -51,6 +51,24 @@ describe('console-view.v1', () => {
     expect(parseConsoleView(form([days, { key: 'opens', label: 'Opens', kind: 'time', value: '09:30' }]), endpoints).ok).toBe(true);
     expect(parseConsoleView(form([{ ...days, value: 'Mon' }]), endpoints).ok).toBe(false);
     expect(parseConsoleView(form([{ key: 'opens', label: 'Opens', kind: 'time', value: '25:00' }]), endpoints).ok).toBe(false);
+  });
+
+  it('lets a button ask for choices in a dialog, checked like form fields, but not a form submit', () => {
+    const button = (extra: object) => ({ kind: 'console-view.v1', blocks: [{ type: 'table', columns: [{ key: 'a', label: 'A' }],
+      rows: [{ id: 'r', cells: { a: 'x' }, actions: [{ label: 'End', endpoint: 'terminate', params: { eventId: 'r' }, ...extra }] }] }] });
+    const fields = [{ key: 'calendar', label: 'Calendar', kind: 'select', required: true, options: [{ value: 'hidden', label: 'Remove' }] }];
+    const parsed = parseConsoleView(button({ fields }), endpoints);
+    expect(parsed.ok && parsed.view.blocks[0]).toMatchObject({ rows: [{ actions: [{ label: 'End', params: { eventId: 'r' }, fields }] }] });
+    expect(parseConsoleView(button({ fields: [{ ...fields[0], options: [] }] }), endpoints).ok).toBe(false);
+    expect(parseConsoleView({ kind: 'console-view.v1', blocks: [{ type: 'form', id: 'f', fields, submit: { label: 'Save', endpoint: 'save', fields } }] }, endpoints))
+      .toEqual({ ok: false, reason: expect.stringContaining('only for buttons') });
+  });
+
+  it('turns a table into cards where its columns and buttons would not fit', () => {
+    expect(tableFits(604, 8, true)).toBe(false);
+    expect(tableFits(1200, 8, true)).toBe(true);
+    expect(tableFits(604, 2, true)).toBe(true);
+    expect(tableFits(604, 6, false)).toBe(false);
   });
 
   it('shows empty and boolean cells as text', () => {

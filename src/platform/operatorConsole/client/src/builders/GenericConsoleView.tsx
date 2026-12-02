@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Form, Input, InputNumber, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import {
   consoleViewActionNotice,
@@ -22,7 +22,7 @@ import { WorkflowProgramBuilder, type WorkflowBuilderAction } from './WorkflowPr
 import type { WorkflowProgram } from '../../../../workflows/contracts';
 
 /**
- * Generic renderer for plugin console views (Core API 0.3.41; workflow fields and visibleWhen 0.3.49; date fields, host actions and notices 0.3.50). The panel's `state` endpoint
+ * Generic renderer for plugin console views (Core API 0.3.41; workflow fields and visibleWhen 0.3.49; date fields, host actions and notices 0.3.50; button dialogs 0.3.55). The panel's `state` endpoint
  * returns a console-view.v1 document; this host component draws it. Actions only call the
  * panel's own declared endpoints, and the view reloads after each one.
  */
@@ -55,7 +55,6 @@ function ConsoleViewBody(props: { view: ConsoleView; endpoints: Record<string, s
 
 function ViewBlock(props: { block: ConsoleViewBlock; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement | null {
   const { block } = props;
-  const phone = useIsPhone();
   switch (block.type) {
     case 'heading': return <Typography.Title level={5} style={{ margin: 0 }}>{block.text}</Typography.Title>;
     case 'text': { const type = textType(block.tone); return <Typography.Paragraph {...(type ? { type } : {})} style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{block.text}</Typography.Paragraph>; }
@@ -64,32 +63,63 @@ function ViewBlock(props: { block: ConsoleViewBlock; endpoints: Record<string, s
       key: String(index), label: item.label,
       children: item.tone && item.tone !== 'default' && item.tone !== 'muted' ? <Tag color={tagColor(item.tone)}>{String(item.value)}</Tag> : String(item.value)
     }))} />;
-    // On a phone each row becomes a card of label/value pairs, so nothing wraps mid-value.
-    case 'table': return phone ? <Space direction="vertical" className="full-width">
-      {block.rows.length === 0 ? <Empty description={block.emptyText ?? 'Nothing here yet.'} /> : null}
-      {block.rows.map((row) => <Card key={row.id} size="small">
-        <Descriptions size="small" column={1} items={block.columns.map((column) => ({ key: column.key, label: column.label,
-          children: <span style={{ whiteSpace: 'nowrap' }}>{cellText(row.cells[column.key])}</span> }))} />
-        {row.actions?.length ? <Space wrap style={{ marginTop: 8 }}>{row.actions.map((action, index) =>
-          <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} size="small" />)}</Space> : null}
-      </Card>)}
-      {block.truncated ? <Typography.Text type="secondary">Only the first {block.rows.length} rows are shown.</Typography.Text> : null}
-    </Space> : <Space direction="vertical" className="full-width">
-      <Table size="small" rowKey="id" pagination={block.rows.length > 20 ? { pageSize: 20 } : false} scroll={{ x: true }}
-        locale={{ emptyText: <Empty description={block.emptyText ?? 'Nothing here yet.'} /> }}
-        dataSource={block.rows}
-        columns={[
-          ...block.columns.map((column) => ({ key: column.key, title: <span style={{ whiteSpace: 'nowrap' }}>{column.label}</span>,
-            render: (_: unknown, row: typeof block.rows[number]) => cellText(row.cells[column.key]) })),
-          ...(block.rows.some((row) => row.actions?.length) ? [{ key: '__actions', title: '', render: (_: unknown, row: typeof block.rows[number]) =>
-            <Space wrap>{(row.actions ?? []).map((action, index) => <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} size="small" />)}</Space> }] : [])
-        ]} />
-      {block.truncated ? <Typography.Text type="secondary">Only the first {block.rows.length} rows are shown.</Typography.Text> : null}
-    </Space>;
+    case 'table': return <ViewTable block={block} endpoints={props.endpoints} context={props.context} onDone={props.onDone} />;
     case 'form': return <ViewForm endpoints={props.endpoints} context={props.context} onDone={props.onDone} block={block} />;
     case 'actions': return <Space wrap>{block.items.map((action, index) => <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} />)}</Space>;
     default: return null;
   }
+}
+
+/** Whether a table keeps readable columns (and its buttons in view) in this width. */
+export function tableFits(width: number, columns: number, withActions: boolean): boolean {
+  return width >= columns * 110 + (withActions ? 220 : 0);
+}
+
+const CARD_PAGE = 20;
+
+/** A table where it fits; otherwise each row becomes a card of label/value pairs with its buttons below. */
+function ViewTable(props: { block: Extract<ConsoleViewBlock, { type: 'table' }>; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
+  const { block } = props;
+  const phone = useIsPhone();
+  const holder = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [shown, setShown] = useState(CARD_PAGE);
+  useLayoutEffect(() => {
+    const element = holder.current;
+    if (!element) return undefined;
+    const measure = () => setWidth(element.clientWidth);
+    measure();
+    if (typeof ResizeObserver !== 'function') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const withActions = block.rows.some((row) => row.actions?.length);
+  const cards = phone || (width > 0 && !tableFits(width, block.columns.length, withActions));
+  const buttons = (row: typeof block.rows[number]) => (row.actions ?? []).map((action, index) =>
+    <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} size="small" />);
+  const empty = <Empty description={block.emptyText ?? 'Nothing here yet.'} />;
+  return <div ref={holder} className="full-width"><Space direction="vertical" className="full-width">
+    {cards ? <>
+      {block.rows.length === 0 ? empty : null}
+      {block.rows.slice(0, shown).map((row) => <Card key={row.id} size="small">
+        <Descriptions size="small" column={width >= 560 ? 2 : 1} items={block.columns.map((column) => {
+          const value = cellText(row.cells[column.key]);
+          // Short values such as times never break in the middle; long ones wrap inside the card.
+          return { key: column.key, label: column.label, children: <span style={value.length <= 24 ? { whiteSpace: 'nowrap' } : { overflowWrap: 'anywhere' }}>{value}</span> };
+        })} />
+        {row.actions?.length ? <Space wrap style={{ marginTop: 8 }}>{buttons(row)}</Space> : null}
+      </Card>)}
+      {block.rows.length > shown ? <Button onClick={() => setShown(shown + CARD_PAGE)}>Show more ({block.rows.length - shown} left)</Button> : null}
+    </> : <Table size="small" rowKey="id" pagination={block.rows.length > 20 ? { pageSize: 20 } : false} scroll={{ x: true }}
+      locale={{ emptyText: empty }} dataSource={block.rows}
+      columns={[
+        ...block.columns.map((column) => ({ key: column.key, title: <span style={{ whiteSpace: 'nowrap' }}>{column.label}</span>,
+          render: (_: unknown, row: typeof block.rows[number]) => cellText(row.cells[column.key]) })),
+        ...(withActions ? [{ key: '__actions', title: '', render: (_: unknown, row: typeof block.rows[number]) => <Space wrap>{buttons(row)}</Space> }] : [])
+      ]} />}
+    {block.truncated ? <Typography.Text type="secondary">Only the first {block.rows.length} rows are shown.</Typography.Text> : null}
+  </Space></div>;
 }
 
 function ViewForm(props: { block: Extract<ConsoleViewBlock, { type: 'form' }>; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
@@ -139,6 +169,7 @@ function ViewActionButton(props: { action: ConsoleViewAction; endpoints: Record<
   const run = useViewAction(props);
   const [busy, setBusy] = useState(false);
   const go = async () => { setBusy(true); try { await run(props.action); } finally { setBusy(false); } };
+  if (props.action.fields?.length) return <ViewActionDialog {...props} fields={props.action.fields} />;
   const button = <Button {...(props.size ? { size: props.size } : {})} loading={busy} type={props.action.tone === 'primary' ? 'primary' : 'default'} danger={props.action.tone === 'danger'}
     onClick={props.action.confirm ? undefined : () => void go()}>{props.action.label}</Button>;
   return props.action.confirm
@@ -146,9 +177,35 @@ function ViewActionButton(props: { action: ConsoleViewAction; endpoints: Record<
     : button;
 }
 
+/** A button whose action needs choices: they are made in a dialog that names what they apply to (Core API 0.3.55). */
+function ViewActionDialog(props: { action: ConsoleViewAction; fields: ConsoleViewField[]; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void; size?: 'small' | undefined }): ReactElement {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [form] = Form.useForm();
+  const run = useViewAction(props);
+  const { action } = props;
+  const danger = action.tone === 'danger';
+  const initial = Object.fromEntries(props.fields.map((field) => [field.key, field.value ?? (field.kind === 'switch' ? false : undefined)]));
+  const submit = async (values: Record<string, unknown>) => {
+    setBusy(true);
+    try { if (await run(action, values)) setOpen(false); } finally { setBusy(false); }
+  };
+  return <>
+    <Button {...(props.size ? { size: props.size } : {})} type={action.tone === 'primary' ? 'primary' : 'default'} danger={danger} onClick={() => setOpen(true)}>{action.label}</Button>
+    <Modal open={open} title={action.confirm?.title ?? action.label} okText={action.label} okButtonProps={{ danger, loading: busy }} cancelButtonProps={{ disabled: busy }}
+      destroyOnHidden onCancel={() => setOpen(false)} onOk={() => form.submit()}>
+      {action.confirm?.text ? <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{action.confirm.text}</Typography.Paragraph> : null}
+      <Form form={form} layout="vertical" preserve={false} initialValues={initial} onFinish={(values: Record<string, unknown>) => void submit(values)}>
+        {props.fields.map((field) => <ViewFormItem key={field.key} field={field} endpoints={props.endpoints} context={props.context} />)}
+      </Form>
+    </Modal>
+  </>;
+}
+
 function useViewAction(props: { endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }) {
   const { message } = App.useApp();
-  return async (action: ConsoleViewAction, values: Record<string, unknown> = {}) => {
+  /** True when the action ran; failures are shown, not thrown. */
+  return async (action: ConsoleViewAction, values: Record<string, unknown> = {}): Promise<boolean> => {
     try {
       const template = props.endpoints[action.endpoint];
       if (!template) throw new Error('This action is not one of the panel\'s endpoints.');
@@ -159,8 +216,10 @@ function useViewAction(props: { endpoints: Record<string, string>; context: Reco
       if (notice) message.open({ type: notice.tone, content: notice.text, duration: 8 });
       else message.success(`${action.label}: done.`);
       props.onDone();
+      return true;
     } catch (error) {
       message.error(errorMessage(error));
+      return false;
     }
   };
 }

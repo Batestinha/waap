@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Alert, App, Button, Card, Empty, Input, InputNumber, Popconfirm, Select, Space, Switch, Typography } from 'antd';
+import { Alert, App, Button, Card, Collapse, Empty, Input, InputNumber, Popconfirm, Select, Space, Switch, Typography } from 'antd';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import {
   parseStructuredListLayout,
@@ -128,17 +128,17 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     </Space>
     {dirty ? <Alert type="info" showIcon message="Unsaved changes" description="Save to apply them; the plugin checks the whole list when saving." /> : null}
     {error ? <Alert type="error" showIcon message="Not saved" description={error} /> : null}
-    {!item ? <Empty description={`No ${props.layout.item.noun.toLowerCase()} yet.`} /> : props.layout.sections.map((section, sectionIndex) =>
-      <Card key={sectionIndex} size="small" title={section.title}>
+    {!item ? <Empty description={`No ${props.layout.item.noun.toLowerCase()} yet.`} /> : <Collapse className="structured-list-sections"
+      defaultActiveKey={props.layout.sections.flatMap((section, sectionIndex) => section.collapsed ? [] : [String(sectionIndex)])}
+      items={props.layout.sections.map((section, sectionIndex) => ({ key: String(sectionIndex), label: section.title, children:
         <Space direction="vertical" size="middle" className="full-width">
           {section.help ? <Typography.Text type="secondary">{section.help}</Typography.Text> : null}
-          {section.fields.map((field) => <FieldEditor key={field.path} field={field} value={item} saved={savedIds.has(itemId)} root={item}
+          <FieldGroup fields={section.fields} value={item} saved={savedIds.has(itemId)} root={item}
             onChange={update} textPath={[...textPrefix]} parentIds={[itemId]} capabilities={props.capabilities} endpoints={props.endpoints}
-            builder={props} savedItem={source.find((row) => String(structuredGet(row, props.layout.item.idPath) ?? '') === itemId)} onBeforeApply={() => dirty ? save() : Promise.resolve(true)} />)}
+            builder={props} savedItem={source.find((row) => String(structuredGet(row, props.layout.item.idPath) ?? '') === itemId)} onBeforeApply={() => dirty ? save() : Promise.resolve(true)} />
           {section.panel && savedIds.has(itemId) ? <SectionPanel {...props} panel={section.panel} item={item} /> : null}
           {section.panel && !savedIds.has(itemId) ? <Typography.Text type="secondary">Save this {props.layout.item.noun.toLowerCase()} first.</Typography.Text> : null}
-        </Space>
-      </Card>)}
+        </Space> }))} />}
   </Space>;
 }
 
@@ -155,6 +155,21 @@ interface FieldProps {
   field: StructuredField; value: Item; root: Item; saved: boolean; onChange: (next: Item) => void; textPath: Path; parentIds: string[];
   capabilities: Map<string, TextEditorCapabilities & { path: Path }>; endpoints: Record<string, string>; builder: OperatorControlBuilderProps;
   savedItem?: Item | undefined; onBeforeApply: () => Promise<boolean>;
+}
+
+/** Everyday fields first; the ones marked `advanced` (and visible now) wait in one closed group. */
+export function splitAdvanced(fields: readonly StructuredField[], item: Item): { everyday: StructuredField[]; advanced: StructuredField[] } {
+  return { everyday: fields.filter((field) => !field.advanced), advanced: fields.filter((field) => field.advanced && fieldVisible(field, item)) };
+}
+
+function FieldGroup({ fields, ...props }: Omit<FieldProps, 'field'> & { fields: StructuredField[] }): ReactElement {
+  const { everyday, advanced } = splitAdvanced(fields, props.value);
+  const editor = (field: StructuredField) => <FieldEditor key={field.path} {...props} field={field} />;
+  return <>
+    {everyday.map(editor)}
+    {advanced.length ? <Collapse size="small" ghost items={[{ key: 'advanced', label: 'Advanced',
+      children: <Space direction="vertical" size="middle" className="full-width">{advanced.map(editor)}</Space> }]} /> : null}
+  </>;
 }
 
 function optionsFor(field: StructuredField, item: Item): StructuredOption[] {
@@ -270,10 +285,10 @@ function ListEditor(props: FieldProps & { item: StructuredItem }): ReactElement 
             <Button size="small" danger aria-label={`Remove ${props.item.noun}`} icon={<Trash2 size={14} />} disabled={rows.length <= (props.item.minItems ?? 0)} />
           </Popconfirm></Space>}>
         <Space direction="vertical" size="middle" className="full-width">
-          {props.item.fields.map((field) => <FieldEditor key={field.path} {...props} field={field} value={row} saved={savedIds.has(rowId)}
+          <FieldGroup {...props} fields={props.item.fields} value={row} saved={savedIds.has(rowId)}
             savedItem={savedRows.find((saved) => String(structuredGet(saved, props.item.idPath) ?? '') === rowId)}
             textPath={[...props.textPath, ...props.field.path.split('.'), index]} parentIds={[...props.parentIds, rowId]}
-            onChange={(next) => set(rows.map((candidate, candidateIndex) => candidateIndex === index ? next : candidate))} />)}
+            onChange={(next) => set(rows.map((candidate, candidateIndex) => candidateIndex === index ? next : candidate))} />
         </Space>
       </Card>;
     })}

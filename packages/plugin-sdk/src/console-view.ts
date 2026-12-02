@@ -21,6 +21,11 @@ export interface ConsoleViewAction {
   body?: Record<string, unknown> | undefined;
   confirm?: { title: string; text?: string | undefined } | undefined;
   tone?: 'default' | 'primary' | 'danger' | undefined;
+  /**
+   * Core API 0.3.55: the button opens a dialog with these fields (titled by `confirm.title`, else the label) and posts their
+   * values merged into `body`. Not for a form's `submit`.
+   */
+  fields?: ConsoleViewField[] | undefined;
 }
 
 export interface ConsoleViewField {
@@ -112,7 +117,7 @@ const tone = <T extends string>(value: unknown, allowed: Set<string>, where: str
   return value as T;
 };
 
-function action(raw: unknown, where: string, endpoints: ReadonlySet<string>): ConsoleViewAction {
+function action(raw: unknown, where: string, endpoints: ReadonlySet<string>, withFields = true): ConsoleViewAction {
   const value = record(raw, where);
   const endpoint = key(value.endpoint, `${where}.endpoint`);
   if (!endpoints.has(endpoint)) throw new ViewError(`${where}.endpoint ${endpoint} is not one of the panel's endpoints`);
@@ -124,8 +129,50 @@ function action(raw: unknown, where: string, endpoints: ReadonlySet<string>): Co
   })();
   const body = value.body === undefined ? undefined : record(value.body, `${where}.body`);
   const actionTone = tone<'default' | 'primary' | 'danger'>(value.tone, ACTION_TONES, `${where}.tone`);
+  if (value.fields !== undefined && !withFields) throw new ViewError(`${where}.fields is only for buttons`);
+  const fields = value.fields === undefined ? undefined : formFields(value.fields, where, endpoints);
   return { label: text(value.label, `${where}.label`)!, endpoint, ...(params ? { params } : {}), ...(body ? { body } : {}),
-    ...(confirm ? { confirm } : {}), ...(actionTone ? { tone: actionTone } : {}) };
+    ...(confirm ? { confirm } : {}), ...(actionTone ? { tone: actionTone } : {}), ...(fields?.length ? { fields } : {}) };
+}
+
+function formFields(raw: unknown, where: string, endpoints: ReadonlySet<string>): ConsoleViewField[] {
+  const fields = list(raw, `${where}.fields`, CONSOLE_VIEW_LIMITS.fields).map((rawField, index) => {
+    const f = record(rawField, `${where}.fields[${index}]`);
+    const kind = f.kind;
+    if (typeof kind !== 'string' || !FIELD_KINDS.has(kind)) throw new ViewError(`${where}.fields[${index}].kind is not a known field`);
+    const options = f.options === undefined ? undefined : list(f.options, `${where}.fields[${index}].options`, 200).map((o, i) => {
+      const opt = record(o, `${where}.fields[${index}].options[${i}]`);
+      return { value: text(opt.value, `${where}.fields[${index}].options[${i}].value`)!, label: text(opt.label, `${where}.fields[${index}].options[${i}].label`)! };
+    });
+    if ((kind === 'select' || kind === 'multiselect') && !options?.length) throw new ViewError(`${where}.fields[${index}] needs options`);
+    const v = f.value;
+    if (kind === 'workflow') {
+      if (v !== undefined && v !== null) record(v, `${where}.fields[${index}].value`);
+    } else if (kind === 'multiselect') {
+      if (v !== undefined && (!Array.isArray(v) || v.some((item) => typeof item !== 'string'))) throw new ViewError(`${where}.fields[${index}].value must be a list of option values`);
+    } else if (v !== undefined && v !== null && typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new ViewError(`${where}.fields[${index}].value is not a field value`);
+    if (kind === 'time' && typeof v === 'string' && !TIME.test(v)) throw new ViewError(`${where}.fields[${index}].value must be HH:MM`);
+    if (kind === 'date' && typeof v === 'string' && v !== '' && !DATE.test(v)) throw new ViewError(`${where}.fields[${index}].value must be YYYY-MM-DD`);
+    const catalog = f.catalog === undefined ? undefined : key(f.catalog, `${where}.fields[${index}].catalog`);
+    if (kind === 'workflow' && (!catalog || !endpoints.has(catalog))) throw new ViewError(`${where}.fields[${index}].catalog must be one of the panel's endpoints`);
+    if (kind !== 'workflow' && catalog !== undefined) throw new ViewError(`${where}.fields[${index}].catalog is only for workflow fields`);
+    const visibleWhen = f.visibleWhen === undefined ? undefined : (() => {
+      const w = record(f.visibleWhen, `${where}.fields[${index}].visibleWhen`);
+      return { field: key(w.field, `${where}.fields[${index}].visibleWhen.field`),
+        values: list(w.values, `${where}.fields[${index}].visibleWhen.values`, 50).map((item, i) => text(item, `${where}.fields[${index}].visibleWhen.values[${i}]`)!) };
+    })();
+    return { key: key(f.key, `${where}.fields[${index}].key`), label: text(f.label, `${where}.fields[${index}].label`)!, kind: kind as ConsoleViewField['kind'],
+      ...(v !== undefined ? { value: v as ConsoleViewField['value'] } : {}), ...(options ? { options } : {}),
+      ...(f.help !== undefined ? { help: text(f.help, `${where}.fields[${index}].help`)! } : {}), ...(f.required === true ? { required: true } : {}),
+      ...(catalog ? { catalog } : {}), ...(visibleWhen ? { visibleWhen } : {}) };
+  });
+  const fieldKeys = new Set(fields.map((field) => field.key));
+  for (const [index, field] of fields.entries()) {
+    if (field.visibleWhen && (field.visibleWhen.field === field.key || !fieldKeys.has(field.visibleWhen.field))) {
+      throw new ViewError(`${where}.fields[${index}].visibleWhen.field must be another field of this form`);
+    }
+  }
+  return fields;
 }
 
 function cell(value: unknown, where: string): ConsoleViewCell {
@@ -171,43 +218,8 @@ function block(raw: unknown, where: string, endpoints: ReadonlySet<string>): Con
         ...(value.truncated === true ? { truncated: true } : {}) };
     }
     case 'form': {
-      const fields = list(value.fields, `${where}.fields`, CONSOLE_VIEW_LIMITS.fields).map((rawField, index) => {
-        const f = record(rawField, `${where}.fields[${index}]`);
-        const kind = f.kind;
-        if (typeof kind !== 'string' || !FIELD_KINDS.has(kind)) throw new ViewError(`${where}.fields[${index}].kind is not a known field`);
-        const options = f.options === undefined ? undefined : list(f.options, `${where}.fields[${index}].options`, 200).map((o, i) => {
-          const opt = record(o, `${where}.fields[${index}].options[${i}]`);
-          return { value: text(opt.value, `${where}.fields[${index}].options[${i}].value`)!, label: text(opt.label, `${where}.fields[${index}].options[${i}].label`)! };
-        });
-        if ((kind === 'select' || kind === 'multiselect') && !options?.length) throw new ViewError(`${where}.fields[${index}] needs options`);
-        const v = f.value;
-        if (kind === 'workflow') {
-          if (v !== undefined && v !== null) record(v, `${where}.fields[${index}].value`);
-        } else if (kind === 'multiselect') {
-          if (v !== undefined && (!Array.isArray(v) || v.some((item) => typeof item !== 'string'))) throw new ViewError(`${where}.fields[${index}].value must be a list of option values`);
-        } else if (v !== undefined && v !== null && typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new ViewError(`${where}.fields[${index}].value is not a field value`);
-        if (kind === 'time' && typeof v === 'string' && !TIME.test(v)) throw new ViewError(`${where}.fields[${index}].value must be HH:MM`);
-        if (kind === 'date' && typeof v === 'string' && v !== '' && !DATE.test(v)) throw new ViewError(`${where}.fields[${index}].value must be YYYY-MM-DD`);
-        const catalog = f.catalog === undefined ? undefined : key(f.catalog, `${where}.fields[${index}].catalog`);
-        if (kind === 'workflow' && (!catalog || !endpoints.has(catalog))) throw new ViewError(`${where}.fields[${index}].catalog must be one of the panel's endpoints`);
-        if (kind !== 'workflow' && catalog !== undefined) throw new ViewError(`${where}.fields[${index}].catalog is only for workflow fields`);
-        const visibleWhen = f.visibleWhen === undefined ? undefined : (() => {
-          const w = record(f.visibleWhen, `${where}.fields[${index}].visibleWhen`);
-          return { field: key(w.field, `${where}.fields[${index}].visibleWhen.field`),
-            values: list(w.values, `${where}.fields[${index}].visibleWhen.values`, 50).map((item, i) => text(item, `${where}.fields[${index}].visibleWhen.values[${i}]`)!) };
-        })();
-        return { key: key(f.key, `${where}.fields[${index}].key`), label: text(f.label, `${where}.fields[${index}].label`)!, kind: kind as ConsoleViewField['kind'],
-          ...(v !== undefined ? { value: v as ConsoleViewField['value'] } : {}), ...(options ? { options } : {}),
-          ...(f.help !== undefined ? { help: text(f.help, `${where}.fields[${index}].help`)! } : {}), ...(f.required === true ? { required: true } : {}),
-          ...(catalog ? { catalog } : {}), ...(visibleWhen ? { visibleWhen } : {}) };
-      });
-      const fieldKeys = new Set(fields.map((field) => field.key));
-      for (const [index, field] of fields.entries()) {
-        if (field.visibleWhen && (field.visibleWhen.field === field.key || !fieldKeys.has(field.visibleWhen.field))) {
-          throw new ViewError(`${where}.fields[${index}].visibleWhen.field must be another field of this form`);
-        }
-      }
-      return { type: 'form', id: key(value.id, `${where}.id`), fields, submit: action(value.submit, `${where}.submit`, endpoints) };
+      const fields = formFields(value.fields, where, endpoints);
+      return { type: 'form', id: key(value.id, `${where}.id`), fields, submit: action(value.submit, `${where}.submit`, endpoints, false) };
     }
     case 'actions': return { type: 'actions', items: list(value.items, `${where}.items`, CONSOLE_VIEW_LIMITS.actions).map((a, i) => action(a, `${where}.items[${i}]`, endpoints)) };
     default: throw new ViewError(`${where}.type is not a known block`);

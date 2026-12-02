@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseStructuredListLayout, structuredGet, structuredPrune, structuredSet, structuredTemplate } from '../packages/plugin-sdk/src/structured-list';
+import { splitAdvanced } from '../src/platform/operatorConsole/client/src/builders/StructuredListEditor';
 
 const layout = {
   kind: 'structured-list.v1',
@@ -41,6 +42,18 @@ describe('structured-list.v1 layouts (Core API 0.3.52)', () => {
       : { path: 'l', label: 'L', kind: 'list', item: { idPath: 'id', labelPath: 'id', noun: 'N', newItem: {}, fields: [nest(depth - 1)] } };
     expect(bad(nest(2)).ok).toBe(true);
     expect(bad(nest(3))).toEqual({ ok: false, reason: expect.stringContaining('too deeply') });
+  });
+
+  it('keeps collapsed sections and advanced fields, and groups only the advanced fields that apply now', () => {
+    const parsed = parseStructuredListLayout({ ...layout, sections: [{ title: 'x', collapsed: true, fields: [
+      { path: 'label', label: 'Label', kind: 'text' }, { path: 'id', label: 'ID', kind: 'text', advanced: true },
+      { path: 'lat', label: 'Latitude', kind: 'number', advanced: true, visibleWhen: { path: 'source', values: ['fixed'] } }] }] }, ['layout']);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const section = parsed.layout.sections[0]!;
+    expect(section.collapsed).toBe(true);
+    const split = splitAdvanced(section.fields, { source: 'question' });
+    expect([split.everyday, split.advanced].map((group) => group.map((field) => field.path))).toEqual([['label'], ['id']]);
+    expect(splitAdvanced(section.fields, { source: 'fixed' }).advanced).toHaveLength(2);
   });
 
   it('reads and writes dot paths and fills action templates from the item', () => {

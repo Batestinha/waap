@@ -1,7 +1,7 @@
 # Plugin runtime
 
-This describes the plugin runtime at **Core API 0.3.54** (`@wabs/plugin-sdk`
-0.3.65). The file keeps its old name (`plugin-runtime-v0.2.md`) because other
+This describes the plugin runtime at **Core API 0.3.55** (`@wabs/plugin-sdk`
+0.3.66). The file keeps its old name (`plugin-runtime-v0.2.md`) because other
 repositories link to it. [Core API versions](#core-api-versions) lists what
 each recent version added.
 
@@ -192,6 +192,7 @@ still validates but no longer works.
 | 0.3.52 | `generic.structured-list.v1`, an editor for lists of objects described by the plugin. |
 | 0.3.53 | Neutral identity: federated links carry a generic `accountId`. |
 | 0.3.54 | `configurable: false` on packaged controls that only show a value. |
+| 0.3.55 | Dialog `fields` on console-view buttons; `collapsed` sections and `advanced` fields in `structured-list.v1`. |
 
 Earlier versions are noted where they appear above (for example archived
 stickers in 0.3.16 and sticker packs in 0.3.17). The SDK README lists the

@@ -33,6 +33,8 @@ export interface StructuredField {
   item?: StructuredItem | undefined;
   /** permission: the permission action, with {path} references to fields of the item, e.g. "events.create.{permissionSuffix}". */
   action?: string | undefined;
+  /** Core API 0.3.55: kept in the section's closed "Advanced" part. */
+  advanced?: boolean | undefined;
   /** permission: a boolean path of the item meaning "every scope member may do it" (shown with the permission editor). */
   memberAccessPath?: string | undefined;
 }
@@ -50,6 +52,8 @@ export interface StructuredItem {
 export interface StructuredSection {
   title: string;
   help?: string | undefined;
+  /** Core API 0.3.55: the section starts closed. */
+  collapsed?: boolean | undefined;
   fields: StructuredField[];
   /** A console-view panel for the saved item from an endpoint key; params may reference item paths as {path}. */
   panel?: { endpoint: string; params?: Record<string, string> | undefined } | undefined;
@@ -126,6 +130,7 @@ function field(raw: unknown, where: string, endpoints: ReadonlySet<string>, dept
       return value;
     }) };
   }
+  if (f.advanced === true) out.advanced = true;
   if (f.fixedOnceSaved === true) out.fixedOnceSaved = true;
   if (f.rename !== undefined) out.rename = endpointKey(f.rename, `${where}.rename`, endpoints);
   if (kind === 'list') {
@@ -164,7 +169,7 @@ export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<s
       })();
       return { title: text(section.title, `layout.sections[${index}].title`), ...(section.help !== undefined ? { help: text(section.help, `layout.sections[${index}].help`) } : {}),
         fields: list(section.fields ?? [], `layout.sections[${index}].fields`, STRUCTURED_LIST_LIMITS.fields).map((f, fieldIndex) => field(f, `layout.sections[${index}].fields[${fieldIndex}]`, endpoints, 1)),
-        ...(panel ? { panel } : {}) };
+        ...(section.collapsed === true ? { collapsed: true } : {}), ...(panel ? { panel } : {}) };
     });
     return { ok: true, layout: { kind: STRUCTURED_LIST_KIND, item: item(value.item, 'layout.item', endpoints, 0, false), sections } };
   } catch (error) {
