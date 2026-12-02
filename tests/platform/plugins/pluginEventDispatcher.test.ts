@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { I18nService } from '../../../src/platform/i18n';
+import { withScopeClockContext } from '../../../src/platform/governance/scopes/scopeClockContext';
 import { logger } from '../../../src/platform/logging/logger';
 import { PluginEventDispatcher } from '../../../src/platform/pluginRuntime/runtime/pluginEventDispatcher';
 import { PluginServiceRegistry } from '../../../src/platform/pluginRuntime/runtime/pluginServiceRegistry';
@@ -14,6 +15,21 @@ import { enqueuePluginJob } from '../../../packages/plugin-sdk/src/jobs';
 import { MessageAttachmentStore, deliveryAttachmentSettingKey } from '../../../src/platform/delivery/messageAttachmentStore';
 
 describe('PluginEventDispatcher', () => {
+  it('binds dynamic translation to the invoking scope and an enabled plugin', async () => {
+    const owner = 'wording.plugin';
+    const manager = managerMock({ enabled: { [owner]: true } });
+    const dispatcher = dispatcherFor({ plugins: [plugin(owner, [], {})], manager, actionExecutor: actionExecutorMock() });
+    const context = dispatcher.runtimeContextForPlugin(owner);
+    const input = { text: 'Original wording', sourceLocale: 'en', targetLocale: 'en' };
+    await expect(context.i18n.translateText(input)).resolves.toEqual({ kind: 'unavailable', reason: 'scope' });
+    await expect(withScopeClockContext({ scopeId: 'scope-1' }, () => context.i18n.translateText(input)))
+      .resolves.toEqual({ kind: 'translated', text: input.text });
+    expect(manager.isEnabled).toHaveBeenLastCalledWith(owner, 'scope-1');
+    manager.isEnabled.mockResolvedValueOnce(false);
+    await expect(withScopeClockContext({ scopeId: 'other-scope' }, () => context.i18n.translateText(input)))
+      .resolves.toEqual({ kind: 'unavailable', reason: 'scope' });
+  });
+
   it('reports only the plugin’s catalog slots with effective attachments in an enabled scope', async () => {
     const fixture = plugin('fixture.announce', [], {});
     const inherited = 'fixture.announce.inherited';
