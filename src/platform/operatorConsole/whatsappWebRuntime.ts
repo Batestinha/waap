@@ -46,7 +46,8 @@ export async function runtimeRequest(method: string, route: string, body?: unkno
   });
 }
 
-export async function launchRuntimeBrowser(profile: string, media: boolean): Promise<Browser> {
+/** Every in-page wait is one protocol call, so this timeout also caps `waitForFunction` and `waitForSelector`. */
+export async function launchRuntimeBrowser(profile: string, media: boolean, protocolTimeout = 15_000): Promise<Browser> {
   const instance = z.object({ id: z.string().uuid(), endpoint: z.string(), files: z.string(), media: z.boolean() }).parse(
     await runtimeRequest('POST', '/browsers', { profile, media }));
   const socket = net.connect(instance.endpoint);
@@ -69,7 +70,7 @@ export async function launchRuntimeBrowser(profile: string, media: boolean): Pro
     });
     socket.on('error', () => socket.destroy());
     socket.once('close', () => transport.onclose?.());
-    const browser = await puppeteer.connect({ transport, defaultViewport: null, protocolTimeout: 15000 });
+    const browser = await puppeteer.connect({ transport, defaultViewport: null, protocolTimeout });
     runtimeBrowsers.set(browser, instance);
     return browser;
   } catch (error) {

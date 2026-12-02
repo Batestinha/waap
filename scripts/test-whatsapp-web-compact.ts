@@ -19,6 +19,7 @@ async function main(): Promise<void> {
   try {
     const page = await browser.newPage();
     const html = readFileSync('tests/fixtures/whatsapp-web-compact.html','utf8');
+    if (process.env.WABP_COMPACT_TIMEOUT_MS) page.setDefaultTimeout(Number(process.env.WABP_COMPACT_TIMEOUT_MS));
     await page.setRequestInterception(true);
     page.on('request', request => { void request.respond({status:200,contentType:'text/html',body:html}); });
     const health: CompactLayoutHealth[] = [];
@@ -217,6 +218,33 @@ async function main(): Promise<void> {
       await page.$eval('#compact-panel-fixtures button:last-child', n => n.scrollIntoView({block:'nearest'}));
       await checkControl(page, '#compact-panel-fixtures button:last-child');
     });
+    // A menu opened near the bottom edge is anchored by its bottom. With more
+    // items than the space above, native layout puts its first items off-screen.
+    await page.$eval('#compact-panel-fixtures', n => {
+      n.innerHTML = '<div style="position:fixed;left:8px;bottom:calc(100vh - 184px);z-index:100"><div role="menu" style="width:210px;background:white">' +
+        Array.from({length:9}, (_, i) => '<button role="menuitem" style="display:block;height:36px">Action ' + i + '</button>').join('') + '</div></div>';
+    });
+    await atCompactSizes(page, async () => {
+      await fits(page, '#compact-panel-fixtures [role="menu"]');
+      await checkControl(page, '#compact-panel-fixtures button:first-child');
+      await page.$eval('#compact-panel-fixtures button:last-child', n => n.scrollIntoView({block:'nearest'}));
+      await checkControl(page, '#compact-panel-fixtures button:last-child');
+    });
+    // A coach mark is an anchored, non-modal role=dialog portal. It must not
+    // become a full-screen host that takes every tap on the page behind it.
+    await page.$eval('#compact-panel-fixtures', n => {
+      n.innerHTML = '<button id="behind-tip" style="position:fixed;left:20px;top:20px;z-index:90">Behind</button>';
+      const portal = document.createElement('div');
+      portal.id = 'coach-mark-fixture';
+      portal.innerHTML = '<div style="position:absolute;left:60px;top:120px;z-index:100"><div role="dialog" style="width:170px;background:black;color:white">View recent calls<button>Close</button></div></div>';
+      document.body.append(portal);
+    });
+    await new Promise(resolve => setTimeout(resolve, 400));
+    await atCompactSizes(page, async () => {
+      await checkControl(page, '#behind-tip');
+      await checkControl(page, '#coach-mark-fixture button');
+    });
+    await page.$eval('#coach-mark-fixture', n => n.remove());
     await page.$eval('#compact-panel-fixtures', n => {
       n.innerHTML = '<div data-testid="poll-creation-modal" style="position:fixed;inset:8px;z-index:100;background:white">' +
         '<div style="display:flex;flex-direction:column;height:100px;overflow:hidden"><div style="min-height:95px">Question</div>' +

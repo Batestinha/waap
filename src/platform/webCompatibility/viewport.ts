@@ -11,6 +11,9 @@ import { checkChatPanels, checkContactInfo, checkLanguage, fixtureLocales, viewe
 import { saveViewerEvidence, watchPageSignals } from './viewerEvidence';
 import { checkLocalizedDocument, localizedNavigation } from './viewerLanguage';
 
+/** Above the journey's longest single wait (60 s), or the protocol ends a wait before its own timeout does. */
+export const viewportProtocolTimeoutMs = 75_000;
+
 export interface ViewportResult {
   build: string | null;
   status: 'passed' | 'failed' | 'unavailable' | 'busy';
@@ -18,6 +21,8 @@ export interface ViewportResult {
   languages?: string[];
   probeReport?: TransportPrivateProbeHealthReport;
 }
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 300);
 
 // The console viewer is a separate signed-in Web client. Give its test tab the
 // same helpers the installed whatsapp-web.js Client loads after authentication.
@@ -154,7 +159,8 @@ export async function checkLinkedViewport(input: {
       // The report keeps only the step name; keep what the page showed when that step failed.
       await saveViewerEvidence(page, 'stage', {
         stage,
-        error: (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 300),
+        error: errorText(error),
+        ...(error instanceof Error && error.cause ? { cause: errorText(error.cause) } : {}),
         signals: [...watch.signals]
       }).catch(() => undefined);
     }

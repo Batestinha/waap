@@ -73,7 +73,7 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
   html[data-wabp-compact="ready"] [role="menu"][data-wabp-menu-fit] {
     max-width: calc(100vw - 8px) !important; box-sizing: border-box !important;
     max-height: var(--wabp-menu-room) !important; overflow-y: auto !important;
-    translate: var(--wabp-menu-shift) 0;
+    translate: var(--wabp-menu-shift) var(--wabp-menu-drop, 0px);
   }
   /* The expressions popover uses a desktop pixel offset on its portal. */
   html[data-wabp-compact="ready"] :has(> [data-testid="expressions-panel"]) {
@@ -222,19 +222,40 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
     const emptyColumn = (node, depth = 0) => depth < 5 && ['DIV','SPAN'].includes(node.tagName) &&
       !node.hasAttribute('role') && [...node.childNodes].every(child =>
         child.nodeType === 8 || (child.nodeType === 1 && emptyColumn(child, depth + 1)));
-    // Native fixed-position menus can extend past the bottom at short heights.
-    // Keep their anchor and give each menu its own reachable scrolling area.
+    // Native fixed-position menus can extend past the bottom or the top at short
+    // heights. Keep their anchor where it fits and give each menu its own reachable scrolling area.
     const fitMenus = () => {
       if (innerWidth > 760) return;
       for (const menu of document.querySelectorAll('[role="menu"]:has([role="menuitem"])')) {
         const rect = menu.getBoundingClientRect();
         if (!rect.height) continue;
-        const left = rect.left - (parseFloat(getComputedStyle(menu).translate) || 0);
+        const shifted = () => getComputedStyle(menu).translate.split(' ').map(value => parseFloat(value) || 0);
+        const left = rect.left - shifted()[0];
         const width = Math.min(rect.width, innerWidth - 8);
+        const nativeTop = rect.top - (shifted()[1] || 0);
         menu.style.setProperty('--wabp-menu-shift', (Math.max(4, Math.min(left, innerWidth - width - 4)) - left) + 'px');
-        menu.style.setProperty('--wabp-menu-room', Math.max(1, innerHeight - Math.max(0, rect.top) - 6) + 'px');
+        menu.style.setProperty('--wabp-menu-room', Math.max(1, innerHeight - Math.max(0, nativeTop) - 6) + 'px');
         menu.setAttribute('data-wabp-menu-fit', '');
+        // A menu anchored by its bottom edge grows upwards, past the top of a
+        // short viewer. Measure again: the room above can change its height.
+        const top = menu.getBoundingClientRect().top - (shifted()[1] || 0);
+        menu.style.setProperty('--wabp-menu-drop', (top < 0 ? 4 - top : 0) + 'px');
       }
+    };
+    // The decision is kept: once tagged, this stylesheet itself stretches the host.
+    const modals = new WeakSet();
+    const nativeModal = (dialog, content) => {
+      if (modals.has(dialog)) return true;
+      const covers = node => {
+        const rect = node.getBoundingClientRect();
+        return rect.left <= 2 && rect.top <= 2 && rect.right >= innerWidth - 2 && rect.bottom >= innerHeight - 2 &&
+          getComputedStyle(node).pointerEvents !== 'none';
+      };
+      for (let node = dialog; node && node !== document.body; node = node.parentElement) {
+        if (content.some(part => part && (node === part || node.contains(part)))) break;
+        if (covers(node) || [...node.children].some(covers)) { modals.add(dialog); return true; }
+      }
+      return false;
     };
     const inspect = () => {
       pending = null;
@@ -319,6 +340,10 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
         if (!dialog.matches('[aria-modal="true"], [role="alertdialog"]') &&
             dialog.querySelector('[role="menu"]') &&
             !dialog.querySelector('input, textarea, [role="textbox"], [role="heading"], h1, h2, h3')) continue;
+        // Coach marks and other anchored tips are non-modal dialogs as well. Only
+        // a dialog whose native layer covers the screen is a modal; a full-screen
+        // host around a tip would take every tap on the chats behind it.
+        if (!dialog.matches('[aria-modal="true"], [role="alertdialog"]') && !nativeModal(dialog, [side, main, nav, app, panes])) continue;
         // WhatsApp's inline pinned-message strip also has role="dialog".
         // Only explicit modals/alerts inside content panes need modal sizing.
         if (contentPanes.some(pane => pane.contains(dialog)) && !dialog.matches('[aria-modal="true"], [role="alertdialog"]')) continue;

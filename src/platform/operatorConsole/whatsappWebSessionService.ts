@@ -1,4 +1,4 @@
-import { checkLinkedViewport, type ViewportResult } from '../webCompatibility/viewport';
+import { checkLinkedViewport, viewportProtocolTimeoutMs, type ViewportResult } from '../webCompatibility/viewport';
 import { randomBytes } from 'node:crypto';
 import { attachViewerEvents } from './whatsappWebBrowserEvents';
 import { copyClipboardImage, copyFormatted, pasteFormatted, WhatsAppWebSemantics } from './whatsappWebPageTools';
@@ -249,7 +249,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     signal.throwIfAborted();
     let browser: Browser;
     try {
-      browser = process.env.WABP_WEB_RUNTIME_SOCKET ? await launchRuntimeBrowser(profile, false) : await this.chromium.launch({
+      browser = process.env.WABP_WEB_RUNTIME_SOCKET ? await launchRuntimeBrowser(profile, false, viewportProtocolTimeoutMs) : await this.chromium.launch({
         headless: true, userDataDir: profile, args: puppeteerArgs(),
         ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : {})
       });
