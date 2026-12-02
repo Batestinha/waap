@@ -20,6 +20,12 @@ export const OFFICIAL_PLUGIN_SOURCES = BUNDLED_OFFICIAL_PLUGIN_SOURCES;
 export const OFFICIAL_PLUGIN_CONTROLS = BUNDLED_OFFICIAL_PLUGIN_CONTROLS;
 // Bundled plugins have no config paths without a control. (The Poll Assistant marker that lived here is a test
 // fixture detail: tests/officialPluginsFixture.ts.)
-export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] = [];
+export const OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS: PluginConfigInternalPath[] = [
+  {
+    pluginId: 'official.nl-assistant',
+    path: 'requireConfirmation',
+    reason: 'No assistant tool asks for this confirmation any more: tasks always confirm their complete proposal. Kept so saved settings stay valid.'
+  }
+];
 for (const plugin of BUNDLED_OFFICIAL_PLUGINS) registerPluginConfigControls(plugin.manifest, BUNDLED_OFFICIAL_PLUGIN_CONTROLS);
 export { nlAssistantControls, nlAssistantPlugin };

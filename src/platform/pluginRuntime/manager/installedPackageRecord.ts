@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
  * the load until the plugin is reinstalled through a host that reviews it.
  */
 export const UNRECORDED_FIELDS_TAKEN_FROM_ARTIFACT: readonly string[] = ['hostContracts', 'roles.*.administrator',
-  'operatorConsole.controls.*.machineRead'];
+  'operatorConsole.controls.*.machineRead', 'operatorConsole.controls.*.configurable'];
 
 export interface InstalledPackageComparison {
   matches: boolean;

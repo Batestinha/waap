@@ -7,6 +7,7 @@ import { pluginSettingsSections } from '../src/platform/operatorConsole/pluginSe
 import { pluginOperatorConsoleMetadataSchema } from '../src/platform/pluginRuntime/manager/pluginOperatorConsoleMetadata';
 import type { PluginSettingsSection } from '../packages/plugin-sdk/src/controls-types';
 import { assistantManifest } from '../src/plugins/official/nl-assistant/manifest';
+import { OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS } from '../src/plugins/official';
 import { assistantDeveloperPrompt } from '../src/platform/nlAssistant/model';
 import type { AssistantToolContext, AssistantToolDescriptor } from '../src/platform/nlAssistant/tools';
 import {
@@ -113,7 +114,8 @@ describe('assistant web search', () => {
     ]);
     expect(pluginControlCoverageIssues({
       plugins: [{ manifest: assistantManifest } as never],
-      controls: nlAssistantControls
+      controls: nlAssistantControls,
+      internalPaths: OFFICIAL_PLUGIN_INTERNAL_CONFIG_PATHS
     })).toEqual([]);
   });
 
@@ -143,7 +145,6 @@ describe('assistant web search', () => {
       ['general', [
         'plugin.official.nl-assistant.enabled',
         'plugin.official.nl-assistant.respondToMentions',
-        'plugin.official.nl-assistant.requireConfirmation',
         'plugin.official.nl-assistant.allowCommandExecution',
         'plugin.official.nl-assistant.access.allowScopeMemberMentions',
         'plugin.official.nl-assistant.audit.storeQuestionText'

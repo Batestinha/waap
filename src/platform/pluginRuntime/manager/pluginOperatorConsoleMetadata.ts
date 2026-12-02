@@ -200,7 +200,9 @@ export const operatorConsolePluginControlSchema = z.object({
    * Core API 0.3.48: the read-only machine reader (monitoring login) may show this setting's label and its scalar
    * scope value: a boolean, a safe integer, or one of the control's declared values (ui.options or schema.enum).
    */
-  machineRead: z.boolean().optional()
+  machineRead: z.boolean().optional(),
+  /** Core API 0.3.54: false shows the value without letting the console change it (a status the plugin itself writes). */
+  configurable: z.boolean().optional()
 }).strict().superRefine((control, ctx) => {
   if (control.dangerous && !control.confirmation?.required) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Dangerous controls must require confirmation', path: ['confirmation'] });

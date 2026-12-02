@@ -134,7 +134,6 @@ const assistantMessageConditionVariables = [
 export const nlAssistantControls: ControlDescriptor[] = [
   control('General', 'enabled', 'Enabled', 'Enable the assistant in this scope.', 10, { type: 'boolean' }, { widget: 'toggle' }),
   control('General', 'respondToMentions', 'Group mention replies', 'Respond in group chat when the bot is mentioned. A plain mention starts a new assistant thread; a mention plus a reply to a bot assistant message continues from the quoted point.', 20, { type: 'boolean' }, { widget: 'toggle' }),
-  control('General', 'requireConfirmation', 'Legacy tool confirmation', 'Compatibility setting for older pending tool requests. New tasks always require the requester to confirm a complete proposal before execution.', 30, { type: 'boolean' }, { widget: 'toggle' }),
   defineControl({
     id: 'plugin.official.nl-assistant.personality',
     label: 'Scope personality',

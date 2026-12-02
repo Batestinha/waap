@@ -32,7 +32,7 @@ function pluginPackageControlDescriptor(
     section: control.section ?? pluginName,
     order: control.order,
     visibility: 'bot_admin',
-    configurable: true,
+    configurable: control.configurable ?? true,
     storage: { kind: 'plugin-scope-config', pluginId: effectivePluginId, path: control.path },
     schema: control.schema,
     ui: control.ui,

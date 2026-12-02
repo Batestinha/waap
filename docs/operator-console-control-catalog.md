@@ -145,7 +145,9 @@ the plugin's settings page. A link may select one with `section=<id or title>`.
 - its schema and `ui.helpText` (required);
 - either a `ui.widget` or a `ui.builderId` with `ui.builderEndpoints`;
 - optionally `machineRead: true` (Core API 0.3.48), so the read-only
-  monitoring login may show the control's scalar value.
+  monitoring login may show the control's scalar value;
+- optionally `configurable: false` (Core API 0.3.54), for a value the plugin
+  writes itself: the console shows it and refuses changes.
 
 **`panels`** (Core API 0.3.40) are views that aren't configuration. Each panel
 is `{ id, label, description, section?, order, builderId, stateOperation,

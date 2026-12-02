@@ -249,6 +249,8 @@ describe('operator console', () => {
       'container-runtime',
       'whatsapp-web',
       'scopes',
+      'scope-transfer',
+      'crews',
       'groups',
       'access-permissions',
       'access-administration',

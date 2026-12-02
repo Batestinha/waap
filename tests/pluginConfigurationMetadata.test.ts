@@ -84,4 +84,13 @@ describe('plugin configuration metadata', () => {
     expect(JSON.stringify(context.plugins)).not.toContain('private-fixture-value');
     expect(context.plugins[0]?.config.summary).toContain('credential=configured');
   });
+
+  it('shows a packaged control declared configurable: false without letting the console change it', () => {
+    const packaged = fixture();
+    const [first, ...rest] = packaged.operatorConsole.controls;
+    const controls = pluginPackageControlDescriptors({ pluginId: packaged.pluginId, pluginName: packaged.name,
+      operatorConsole: { ...packaged.operatorConsole, controls: [{ ...first!, configurable: false }, ...rest] } });
+    expect(controls[0]?.configurable).toBe(false);
+    expect(controls.slice(1).every(control => control.configurable)).toBe(true);
+  });
 });
