@@ -133,7 +133,9 @@ COPY --from=whatsmeow-daemon /out/compatibility/ /usr/local/lib/wabp-compatibili
 RUN npm run prisma:generate \
   && npm run contracts:verify \
   && npm run plugin-sdk:build \
-  && NODE_OPTIONS=--max-old-space-size=1024 npm run operator-console:build
+  && NODE_OPTIONS=--max-old-space-size=1024 npm run operator-console:build \
+  && NODE_OPTIONS=--max-old-space-size=1024 npm run member-archive:build \
+  && test -f dist/member-archive-client/archive.html
 
 RUN NODE_OPTIONS=--max-old-space-size=3072 ./node_modules/.bin/tsc -p tsconfig.build.json \
   && rm -rf /app/.cache \
