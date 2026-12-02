@@ -1,5 +1,5 @@
 import { PluginUpdateControls } from './PluginUpdateControls';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -51,6 +51,16 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       && (!category || plugin.category === category)
       && [plugin.name, asRecord(plugin.author).name, plugin.description, plugin.pluginId, ...asArray(plugin.tags)].join(' ').toLowerCase().includes(query.toLowerCase()));
     const categories = [...new Set(plugins.map(plugin => stringValue(plugin.category)).filter(Boolean))];
+    const settingsPageOf = (pluginId: string) => props.manifest.modules.flatMap(module => module.pages)
+      .find(page => page.renderer === 'pluginSettings' && page.rendererOptions?.pluginId === pluginId);
+    const selectedSettings = machineRead ? undefined : settingsPageOf(selectedPluginId);
+    if (selectedPluginId && selectedSettings) {
+      // A plugin with settings has one workspace; its information is a tab there.
+      const next = new URLSearchParams(search);
+      for (const key of ['plugin', 'view', 'sort']) next.delete(key);
+      next.set('tab', 'info');
+      return <Navigate replace to={`${selectedSettings.path}?${next}`} />;
+    }
     if (!machineRead && selectedPluginId) return <Space direction="vertical" size="large" className="full-width">
       <Button icon={<ChevronLeft size={16} />} onClick={() => updateQuery({ plugin: null })}>Back to plugins</Button>
       <PluginDetailPage pluginId={selectedPluginId} pluginNames={pluginNames} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={store.reload} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
@@ -82,9 +92,12 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         </div>
         {filtered.length ? <div className="plugin-store-grid">{filtered.map(plugin => {
           const pluginId = stringValue(plugin.pluginId);
-          const settingsPage = props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'pluginSettings' && page.rendererOptions?.pluginId === pluginId);
-          const workspacePages = props.manifest.modules.find(module => module.id === `plugin:${pluginId}`)?.pages ?? [];
-          const target = settingsPage ?? workspacePages[0];
+          const settingsPage = settingsPageOf(pluginId);
+          const openQuery = new URLSearchParams(settingsPage ? {} : search);
+          if (settingsPage) {
+            if (props.runtimeContext.selectedRuntimeBindingId) openQuery.set('runtimeBindingId', props.runtimeContext.selectedRuntimeBindingId);
+            if (search.get('scopeId')) openQuery.set('scopeId', search.get('scopeId')!);
+          } else openQuery.set('plugin', pluginId);
           return <Card className="plugin-store-card" key={pluginId}>
             <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Typography.Title level={4} style={{margin:0}}>{pluginTitle(plugin)}</Typography.Title><PluginAuthorLine plugin={plugin} /></div></div>
             <Typography.Paragraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</Typography.Paragraph>
@@ -93,7 +106,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
             <Space wrap>{plugin.installed ? <Tag color="green">Installed · {stringValue(plugin.installedVersion)}</Tag> : <Tag>{stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}</Tag>}{plugin.updateAvailable ? <Tag color="gold">Update available</Tag> : null}{plugin.compatible === false ? <Tag color="red">Incompatible</Tag> : null}</Space>
             {machineRead && settingsPage && search.get('scopeId') ?
               <Link to={`${settingsPage.path}?${new URLSearchParams({ scopeId: search.get('scopeId')! })}`}>View settings</Link> : null}
-            {!machineRead ? <Space wrap><Button onClick={() => updateQuery({plugin:pluginId})}>View plugin</Button>{plugin.installed && target ? <Link to={`${target.path}?${new URLSearchParams({ ...(props.runtimeContext.selectedRuntimeBindingId ? {runtimeBindingId:props.runtimeContext.selectedRuntimeBindingId} : {}), ...(search.get('scopeId') ? {scopeId:search.get('scopeId')!} : {}) })}`}><Button type="primary">Open</Button></Link> : null}</Space> : null}
+            {!machineRead ? <Link to={`${settingsPage?.path ?? ''}?${openQuery}`}><Button type="primary">Open</Button></Link> : null}
           </Card>;
         })}</div> : <Empty description="No plugins match this view" />}
       </>}
@@ -304,14 +317,15 @@ function PluginAuthorLine(props: { plugin: Record<string, unknown>; linked?: boo
   return props.bare ? <Typography.Text>{shown}</Typography.Text> : <Typography.Text type="secondary">by {shown}</Typography.Text>;
 }
 
-function PluginDetailPage(props: { pluginNames: Map<string, string>; workspacePages: import('../../types').OperatorConsolePageDescriptor[]; runtimeBindingId:string; pluginId: string; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+/** A plugin's links, package, relationships, safety and health; the settings workspace shows its own heading. */
+export function PluginDetailPage(props: { embedded?: boolean;  pluginNames: Map<string, string>; workspacePages: import('../../types').OperatorConsolePageDescriptor[]; runtimeBindingId:string; pluginId: string; store: Record<string, unknown>; refreshKey: number; onAuthLost: () => void; onChanged: () => void }): ReactElement {
   const detail = useOptionalPageData<Record<string, unknown>>(props.pluginId ? `/api/v1/plugin-store/${encodeURIComponent(props.pluginId)}` : null, props.refreshKey, props.onAuthLost);
   const storePlugin = pluginFromStore(props.store, props.pluginId);
   const title = stringValue(storePlugin.name ?? props.pluginId, 'Plugin');
   return (
     <section className="plugin-detail-page">
-      <div className="plugin-store-identity"><PluginIcon plugin={storePlugin} /><div><Typography.Title level={2} style={{marginBottom:0}}>{title}</Typography.Title><PluginAuthorLine plugin={storePlugin} linked /><Typography.Paragraph>{stringValue(storePlugin.description)}</Typography.Paragraph></div></div>
-      <Space wrap>{props.workspacePages.map(page => <Link key={page.id} to={`${page.path}?${new URLSearchParams({runtimeBindingId:props.runtimeBindingId})}`}><Button>{page.title}</Button></Link>)}</Space>
+      {props.embedded ? null : <div className="plugin-store-identity"><PluginIcon plugin={storePlugin} /><div><Typography.Title level={2} style={{marginBottom:0}}>{title}</Typography.Title><PluginAuthorLine plugin={storePlugin} linked /><Typography.Paragraph>{stringValue(storePlugin.description)}</Typography.Paragraph></div></div>}
+      <Space wrap>{props.workspacePages.filter(page => page.renderer !== 'pluginSettings').map(page => <Link key={page.id} to={`${page.path}?${new URLSearchParams({runtimeBindingId:props.runtimeBindingId})}`}><Button>{page.title}</Button></Link>)}</Space>
       <Space wrap>{['homepageUrl','docsUrl','changelogUrl','supportUrl'].filter(key => storePlugin[key]).map(key => <Typography.Link key={key} href={stringValue(storePlugin[key])} target="_blank" rel="noopener noreferrer">{({homepageUrl:'Website',docsUrl:'Documentation',changelogUrl:'Changelog',supportUrl:'Support'} as Record<string,string>)[key]}</Typography.Link>)}</Space>
       <div className="plugin-store-screenshots">{asArray(storePlugin.screenshots).map(url => <img key={String(url)} src={String(url)} alt={`${title} preview`} referrerPolicy="no-referrer" />)}</div>
       <AsyncBoundary state={detail}>

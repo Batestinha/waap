@@ -1281,13 +1281,34 @@ select {
 .resource-list-field dd,
 .resource-list-field .ant-typography,
 .resource-cell-code,
-.ant-descriptions-item-content,
+.ant-descriptions-item-content {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* Containers pass their wrapping on to everything inside. "anywhere" here would let columns
+   shrink to single letters, so a word may only break when it cannot fit on a line of its own. */
 .ant-card-body,
 .ant-drawer-body {
   min-width: 0;
   max-width: 100%;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+/* Names of things stay whole words, whatever surrounds them. */
+.ant-descriptions-item-label,
+.ant-form-item-label,
+.ant-tabs-tab,
+.ant-btn,
+th,
+dt {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+@media (min-width: 576px) {
+  .ant-descriptions-bordered .ant-descriptions-item-label { white-space: nowrap; }
 }
 
 .resource-cell-code {

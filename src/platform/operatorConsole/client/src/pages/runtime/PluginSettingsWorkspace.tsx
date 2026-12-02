@@ -1,6 +1,6 @@
 import type { PluginIntegrationSection } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
-import { Alert, Button, Descriptions, Select, Space, Typography } from 'antd';
-import { Info, Package } from 'lucide-react';
+import { Alert, Button, Descriptions, Select, Space, Tabs, Typography } from 'antd';
+import { ChevronLeft, Package } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -13,6 +13,7 @@ import { AsyncBoundary } from '../../components/AsyncState';
 import { EmptyState, SettingRow } from '../../components/modern';
 import type { ControlValueResponse } from '../../types';
 import { PluginConfigEditor } from '../plugins/PluginConfigEditor';
+import { PluginDetailPage } from '../plugins/PluginsPage';
 
 const CORE_PLUGIN_ID = 'core';
 
@@ -44,6 +45,10 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const requestedRuntime = params.get('runtimeBindingId') || '';
+  const tab = params.get('tab') === 'info' ? 'info' : 'settings';
+  // Choosing a bot or shared setting keeps the open tab.
+  const choose = (values: Record<string, string>, options?: { replace: boolean }) =>
+    setParams({ ...values, ...(tab === 'info' ? { tab } : {}) }, options);
   const runtimeBindingId = requestedRuntime || props.runtimeContext.selectedRuntimeBindingId;
   const lastUrlRuntime = useRef<string | undefined>(undefined);
   const previousSelection = useRef(props.runtimeContext.selectedRuntimeBindingId);
@@ -59,7 +64,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
     if (selected && selected !== previousSelection.current) {
       previousSelection.current = selected;
       lastUrlRuntime.current = selected;
-      setParams({ runtimeBindingId: selected });
+      choose({ runtimeBindingId: selected });
     }
   }, [requestedRuntime, props.runtimeContext, setParams]);
   const scopeId = params.get('scopeId') ?? '';
@@ -75,7 +80,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
     if (!runtimeBindingId || scopeId || allowAccountDefault || !scopes.data) return;
     const choices = scopeRows.filter(scope => stringValue(scope.kind) !== 'GLOBAL');
     const only = choices.length === 1 ? choices[0] : scopeRows.length === 1 ? scopeRows[0] : undefined;
-    if (only) setParams({ runtimeBindingId, scopeId: stringValue(only.id) }, { replace: true });
+    if (only) choose({ runtimeBindingId, scopeId: stringValue(only.id) }, { replace: true });
   }, [runtimeBindingId, scopeId, allowAccountDefault, scopes.data]);
   const controls = useOptionalPageData<{ controls: ControlValueResponse[]; locale?: string; integrations?: PluginIntegrationSection[] }>(runtimeBindingId && validScope
     ? withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId, ...(scopeId ? { scopeId } : {}), pluginId }) : null, props.refreshKey, props.onAuthLost);
@@ -84,21 +89,14 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const plugin = asArray(asRecord(store.data).plugins).map(asRecord).find(row => stringValue(row.pluginId) === pluginId);
   const scopeOptions = [...(allowAccountDefault ? [{ value: '', label: 'Bot defaults · all chats' }] : []),
     ...scopeRows.map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed shared setting') }))];
-  return <div className="m-page plugin-config-page">
-    {plugin ? <header className="plugin-config-header">
-      <span className="plugin-store-icon"><Package size={26} />{plugin.iconUrl ? <img src={stringValue(plugin.iconUrl)} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.display = 'none'; }} /> : null}</span>
-      <div className="plugin-config-identity">
-        <strong>{stringValue(plugin.name, props.page.title)}</strong>
-        <span>{[plugin.installedVersion ? `Version ${stringValue(plugin.installedVersion)}` : '', stringValue(plugin.description)].filter(Boolean).join(' · ')}</span>
-      </div>
-      <Button icon={<Info size={15} />} onClick={() => navigate(withQueryParams('/plugins/wabs', { plugin: pluginId }))}>About</Button>
-    </header> : null}
+  const pluginNames = new Map(asArray(asRecord(store.data).plugins).map(asRecord).map(row => [stringValue(row.pluginId), stringValue(row.name, stringValue(row.pluginId))]));
+  const settings = <div className="m-page">
     {!runtimeBindingId ? <Alert type="info" showIcon message="Choose a bot at the top of the page." /> : <>
       <div className="plugin-config-scope m-setting-rows">
         <SettingRow label="Settings for" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a shared setting changes them.' : 'Each shared setting keeps its own plugin settings.'}>
           <Select aria-label="Community or group" showSearch optionFilterProp="label" value={scopeId || (allowAccountDefault ? '' : undefined)}
             placeholder="Choose a shared setting" options={scopeOptions}
-            onChange={value => setParams({ runtimeBindingId, scopeId: value ?? '' })} />
+            onChange={value => choose({ runtimeBindingId, scopeId: value ?? '' })} />
         </SettingRow>
       </div>
       {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="That shared setting belongs to another bot. Choose one of this bot's." /> : null}
@@ -108,5 +106,23 @@ function EditablePluginSettings(props: RoutedPageProps) {
         onChanged={() => {}} controls={data.controls} reloadControls={controls.reload} />}</AsyncBoundary>
         : !scopeId ? <EmptyState icon={<Package size={22} />} title="Choose where these settings apply" description="Plugins are set up separately for each shared setting, so each community can work its own way." /> : null}
     </>}
+  </div>;
+  return <div className="m-page plugin-config-page">
+    {plugin ? <header className="plugin-config-header">
+      <span className="plugin-store-icon"><Package size={26} />{plugin.iconUrl ? <img src={stringValue(plugin.iconUrl)} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.display = 'none'; }} /> : null}</span>
+      <div className="plugin-config-identity">
+        <strong>{stringValue(plugin.name, props.page.title)}</strong>
+        <span>{[plugin.installedVersion ? `Version ${stringValue(plugin.installedVersion)}` : '', stringValue(plugin.description)].filter(Boolean).join(' · ')}</span>
+      </div>
+      <Button icon={<ChevronLeft size={15} />} onClick={() => navigate('/plugins/wabs')}>All plugins</Button>
+    </header> : null}
+    {pluginId && pluginId !== CORE_PLUGIN_ID ? <Tabs activeKey={tab} onChange={key => {
+      const next = new URLSearchParams(params); key === 'info' ? next.set('tab', key) : next.delete('tab'); setParams(next, { replace: true });
+    }} items={[
+      { key: 'settings', label: 'Shared settings', children: settings },
+      { key: 'info', label: 'Plugin info', children: <AsyncBoundary state={store}>{data => <PluginDetailPage embedded pluginId={pluginId} pluginNames={pluginNames} store={data}
+        refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={store.reload} runtimeBindingId={runtimeBindingId}
+        workspacePages={props.manifest.modules.find(module => module.id === `plugin:${pluginId}`)?.pages ?? []} />}</AsyncBoundary> }
+    ]} /> : settings}
   </div>;
 }
