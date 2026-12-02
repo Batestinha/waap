@@ -144,6 +144,11 @@ whatsmeow daemon and vendored package tests, the platform adapters and private
 probe fixtures, and Chromium viewer interactions. Live probe checks report
 capability availability.
 
+`GET /api/v1/whatsapp-web/compatibility` returns the installed Core API version
+and source revision with the last check's status (`compatible`, `limited` or
+`unknown`), Web builds and the capabilities it found unavailable. A private
+probe whose WhatsApp module is missing fails before it acts.
+
 The maintainers' private repository, `wabp-maintainers`, holds the job that
 qualifies repairs for confirmed incidents, with its timers and the
 `compatibility-repair/<component>` branch rules. Other installs see the same

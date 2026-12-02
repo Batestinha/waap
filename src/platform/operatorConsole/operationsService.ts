@@ -1,4 +1,5 @@
-import { compatibilityIncidents, fixtureGroupName, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type Target } from '../webCompatibility/report';
+import { compatibilityIncidents, compatibilityStatus, fixtureGroupName, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type Target } from '../webCompatibility/report';
+import { PLUGIN_CORE_API_VERSION } from '../pluginRuntime/coreApiVersion';
 import { deploymentBindingRoles } from '../integrations/deploymentIntegrations';
 import { archiveView } from '../chatArchive/chatArchiveLineage';
 import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymentConfig';
@@ -771,6 +772,14 @@ export class OperatorConsoleOperationsService {
   async webCompatibilityIncidents() {
     const row = await this.db.botSetting.findUnique({ where: { key: REPORT_KEY } });
     return compatibilityIncidents(row ? reportSchema.parse(row.valueJson) : null);
+  }
+
+  async webCompatibilityStatus() {
+    const row = await this.db.botSetting.findUnique({ where: { key: REPORT_KEY } });
+    return compatibilityStatus(row ? reportSchema.parse(row.valueJson) : null, {
+      coreApiVersion: PLUGIN_CORE_API_VERSION, revision: process.env.WABP_RELEASE_SOURCE_COMMIT || null,
+      consoleImage: process.env.WABP_OPERATOR_CONSOLE_IMAGE || null
+    });
   }
 
   async webCompatibilityTarget(): Promise<{ targets: Target[] }> {

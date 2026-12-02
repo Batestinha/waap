@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { checkWebCompatibility } from '../src/platform/webCompatibility/monitor';
-import { compatibilityIncidents, emptyReport, HOUR, reportSchema } from '../src/platform/webCompatibility/report';
+import { compatibilityIncidents, compatibilityStatus, emptyReport, HOUR, reportSchema } from '../src/platform/webCompatibility/report';
 import { checkLinkedViewport, type ViewportResult } from '../src/platform/webCompatibility/viewport';
 import { WhatsAppWebCompactAdapter } from '../src/platform/operatorConsole/whatsappWebCompact';
 import type { Browser, Page } from 'puppeteer';
@@ -269,5 +269,26 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     expect(updated.accounts[0]).toEqual(state.accounts[0]);
     expect(updated.accounts[1]!.issues['probe:chat.list.read']).toBeUndefined();
     expect(runners.viewport.mock.calls.map(([sessionId]) => sessionId)).toEqual(['one', 'two']);
+  });
+});
+
+describe('installed version and compatibility status', () => {
+  const installed = { coreApiVersion: '0.3.53', revision: 'abc', consoleImage: null };
+  const now = Date.parse('2026-12-02T12:00:00Z');
+  const account = { sessionId: 'session-1', label: 'Test bot', expectedProbes: [], viewportBuild: firstBuild, probesBuild: firstBuild,
+    viewportLanguages: [], checkedAt: now, issues: {} as Record<string, string> };
+
+  it('is unknown without a recent completed check', () => {
+    expect(compatibilityStatus(null, installed, now)).toMatchObject({ installed, status: 'unknown', checkedAt: null, accounts: [] });
+    expect(compatibilityStatus({ ...emptyReport(), checkedAt: now - 4 * HOUR }, installed, now).status).toBe('unknown');
+  });
+
+  it('separates unavailable capabilities from other issues and omits session IDs', () => {
+    const report = { ...emptyReport(), checkedAt: now, published: firstBuild, accounts: [account] };
+    expect(compatibilityStatus(report, installed, now).status).toBe('compatible');
+    const limited = compatibilityStatus({ ...report, accounts: [{ ...account, issues: { 'probe:poll.votes.read': 'x', viewport: 'y' } }] }, installed, now);
+    expect(limited).toMatchObject({ status: 'limited', publishedWebBuild: firstBuild,
+      accounts: [{ label: 'Test bot', webBuild: firstBuild, unavailableCapabilities: ['poll.votes.read'], issues: ['viewport'] }] });
+    expect(JSON.stringify(limited)).not.toContain('session-1');
   });
 });

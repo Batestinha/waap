@@ -85,3 +85,29 @@ export function compatibilityIncidents(report: Report | null, now = Date.now()):
   }
   return [...incidents(issues), ...current.accounts.flatMap(account => incidents(account.issues, account))];
 }
+
+export interface CompatibilityStatus {
+  installed: { coreApiVersion: string; revision: string | null; consoleImage: string | null };
+  /** `unknown`: no completed check in the last three hours. `limited`: open incidents or unavailable capabilities. */
+  status: 'compatible' | 'limited' | 'unknown';
+  checkedAt: string | null;
+  publishedWebBuild: string | null;
+  accounts: Array<{ label: string; webBuild: string | null; unavailableCapabilities: string[]; issues: string[] }>;
+  issues: string[];
+}
+
+/** What this installation runs and which WhatsApp capabilities its last check found. Read-only; no identifiers. */
+export function compatibilityStatus(report: Report | null, installed: CompatibilityStatus['installed'], now = Date.now()): CompatibilityStatus {
+  const current = report ?? emptyReport();
+  const accounts = current.accounts.map(account => ({
+    label: account.label, webBuild: account.viewportBuild ?? account.probesBuild,
+    unavailableCapabilities: Object.keys(account.issues).filter(key => key.startsWith('probe:')).map(key => key.slice(6)).sort(),
+    issues: Object.keys(account.issues).filter(key => !key.startsWith('probe:')).sort()
+  }));
+  const issues = Object.keys(current.issues).sort();
+  const stale = !current.checkedAt || now - current.checkedAt > 3 * HOUR;
+  const limited = issues.length > 0 || accounts.some(account => account.issues.length || account.unavailableCapabilities.length);
+  return { installed, status: stale ? 'unknown' : limited ? 'limited' : 'compatible',
+    checkedAt: current.checkedAt ? new Date(current.checkedAt).toISOString() : null,
+    publishedWebBuild: current.published, accounts, issues };
+}
