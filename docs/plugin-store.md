@@ -4,9 +4,11 @@ The plugin store is a local operator-console feature. It is not a hosted marketp
 
 The bot owner opens their own private operator console, reviews plugin metadata from configured static registries, and explicitly chooses install, update, remove, trust, config, and per-scope enablement actions. Registries provide metadata and package source URLs only. Package download, checksum verification, installation, trust decisions, and runtime loading happen locally inside the bot app.
 
-Under **Plugins → Updates**, **Update all** installs available compatible releases across the bot accounts sharing the installation. Its result shows which plugins updated, were skipped, or failed. The batch continues if the browser tab closes. **Automatic updates** starts off and checks hourly when enabled. **Exclude from automatic updates** lets the owner pin individual plugins, including ones that are already current. If a new release requires changing an exempt dependency, the automatic check skips that release. A manual update includes exempt plugins.
+The console reads each registry at most every 5 minutes (`CONSOLE_REGISTRY_CACHE_TTL_MS`), so a release published to a registry can take that long to appear.
 
-Plugin Catalog is the acquisition surface: official and custom registry sources, discovery, install/update, and optional sideloading. Plugin Management is the installed-plugin workspace: downloaded packages appear as cards, and each card opens a per-plugin management page for package operations, scope enablement, safety review, and configuration.
+Under **Plugins → Library & store → Updates**, **Update all** installs available compatible releases across the bot accounts sharing the installation. Its result shows which plugins updated, were skipped, or failed. The batch continues if the browser tab closes. **Automatic updates** starts off and checks hourly when enabled. **Exclude from automatic updates** lets the owner pin individual plugins, including ones that are already current. If a new release requires changing an exempt dependency, the automatic check skips that release. A manual update includes exempt plugins.
+
+**Plugins → Library & store** has four tabs. **Installed** shows the installed packages as cards; each card opens the plugin's page for package operations, scope enablement, safety review and settings. **WABS · Plugin store** browses and installs, with optional sideloading. **Updates** holds the updates described above, and **Sources** holds the official and custom registries.
 
 For trusted host automation, the operator-console image includes a local machine command at
 `/app/dist/src/platform/operatorConsole/machineCli.js`. Invoke it with `docker exec` as
@@ -40,7 +42,7 @@ A plugin author or community can publish without owning a domain:
 4. Publish plugin archives as GitHub Release assets.
 5. Reference release asset HTTPS URLs from the registry index.
 
-The bot owner adds the GitHub Pages URL under Plugins -> Plugin Catalog in their local operator console. Adding a registry does not install anything.
+The bot owner adds the GitHub Pages URL under Plugins → Library & store → **Sources** in their local operator console. Adding a registry does not install anything.
 
 ## Official Registry
 
@@ -52,7 +54,7 @@ PLUGIN_OFFICIAL_REGISTRY_URL=https://batestinha.github.io/wabs/index.json
 
 Set `PLUGIN_DISABLE_OFFICIAL_REGISTRY=true` to hide and stop loading the official source. Custom and bootstrap registries remain explicit owner-controlled sources. The official registry can offer first-party plugins that are not bundled or installed by default. Its metadata is still advisory: local install, trust, configuration, and scope enablement remain operator decisions.
 
-WABP includes the bundled AI Assistant. Group Administration Assistant now provides the former DOAS functionality. Each optional plugin has its own source repository, lockfile, tests, localization catalogs, and immutable release archive. Opening the catalog downloads metadata; installing a plugin downloads its archive and verifies its SHA-256 digest before publishing an immutable local installation. Publishing, installing, and loading packages do not require signing keys. Local development and operator loading policies remain authoritative during upgrades.
+WABP includes the bundled AI Assistant; every other official plugin comes from WABS (see [Official plugins](official-plugins.md)). A registry entry may name a successor in `supersededBy`, as WABS does for Moderation, Community Subgroups and Workspace Connector. Each optional plugin has its own source repository, lockfile, tests, localization catalogs, and immutable release archive. Opening the catalog downloads metadata; installing a plugin downloads its archive and verifies its SHA-256 digest before publishing an immutable local installation. Publishing, installing, and loading packages do not require signing keys. Local development and operator loading policies remain authoritative during upgrades.
 
 An existing installation must migrate in place before using an image that removes the old catalog files. Keep plugin IDs, scope instances, raw configuration JSON, enabled flags, plugin databases, and queued deliveries. Stage verified replacement packages first, then adopt installation references under the release recovery transaction. Never uninstall and reinstall to perform this migration. If staging, compatibility, state checks, or recovery evidence fails, retain the current release.
 
@@ -68,7 +70,7 @@ Rollback restores package references while retaining settings, records, delivery
 
 Every plugin declares its own title and author. WABP shows exactly what the plugin declares, as the title and a "by <author>" line, and never substitutes a registry field, a category or the plugin ID.
 
-- Packaged plugins declare both in `wa-plugin.json`, which must use `"schemaVersion": 2`:
+- Packaged plugins declare both in `wa-plugin.json`, which must use `"schemaVersion"` 2 or 3 (3 for packages that declare `memberSubscriptions`):
 
   ```json
   {
@@ -147,6 +149,16 @@ Optional display fields include `category`, `tags`, `homepageUrl`, `docsUrl`, `c
 Registry `operatorConsole` metadata is advisory preview data. The installed package's `wa-plugin.json` is the local authority and must include matching `operatorConsole` metadata for plugin config paths. Each control may only represent plugin-scope config for that package's own plugin ID. Paths intentionally not surfaced in the console must appear in `internalConfigPaths` with a reason. When trusted plugin code is imported, the runtime compares package-declared config paths with the plugin's actual config defaults.
 
 Every plugin operator-console control must declare `ui.helpText`. The console renders it as the operator-facing tooltip for that setting, and registry/package validation rejects plugin controls that omit it.
+
+## Publishing to WABS
+
+The official plugins publish like this:
+
+1. A plugin release runs the repository's release workflow on a merged commit. It builds `<plugin-id>-<version>.tgz` reproducibly, so the release archive has the same SHA-256 as a local build of that commit.
+2. A WABS pull request adds a version entry to `plugins/<plugin-id>.json`. The entry repeats the manifest fields of the plugin's previous entry, taken from the new archive's `wa-plugin.json`, plus `source` (the release asset URL) and `checksumSha256`. WABS CI validates the index; merging it publishes the index on GitHub Pages.
+3. Operators then see the release in their console (after the registry cache refresh, at most 5 minutes) and install it with **Update all** or from the plugin's page.
+
+Publish a release only once the cores it needs (`coreApiRange`) are live where it will be installed; an older core refuses it.
 
 ## Third-Party Publishing
 

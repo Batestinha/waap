@@ -1,13 +1,58 @@
-# Operator Console Central Authentication
+# Operator console sign-in
+
+The console signs operators in through one provider, chosen with
+`WABP_CONSOLE_AUTH_PROVIDER`. Without that setting, a configured
+`TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID` selects `topomare-session`, so
+existing deployments keep their sign-in; otherwise the console uses `local`.
+
+| Provider | Sign-in | Where it is set up |
+| --- | --- | --- |
+| `local` (default) | The console's own accounts: scrypt password hashes, database sessions, and a setup code in the console log for the first owner. | The [README](../README.md#signing-in); reset a password with `localAccountCli.js reset-password`. |
+| `oidc` | Any OpenID Connect provider (Keycloak, Authentik, Authelia, Entra ID, Google...). | Below. |
+| `topomare-session` | Topomare's central session service, used by the maintainers' production deployment. | The rest of this page. |
+
+All three serve `GET /api/v1/auth/provider`, which says which provider is
+active, and sign out with `POST /api/v1/auth/logout`.
+The code lives in `src/platform/operatorConsole` (`authProvider.ts`,
+`authFactory.ts`, `localAuth.ts`, `oidcAuth.ts` and `auth.ts`).
+
+## OpenID Connect
+
+Register `<console origin>/api/v1/auth/callback` as a redirect URI at your
+identity provider, then set:
+
+```env
+WABP_CONSOLE_AUTH_PROVIDER=oidc
+WABP_OIDC_ISSUER=https://id.example.org/realms/club
+WABP_OIDC_CLIENT_ID=wabp
+WABP_OIDC_CLIENT_SECRET_FILE=/run/secrets/wabp-oidc   # or WABP_OIDC_CLIENT_SECRET
+# Who may operate the console. Set at least one; any match admits.
+WABP_CONSOLE_OIDC_ALLOWED_EMAILS=you@example.org
+# WABP_CONSOLE_OIDC_ALLOWED_GROUPS=wabp-operators
+# WABP_CONSOLE_OIDC_ALLOWED_SUBJECTS=...
+```
+
+Optional settings:
+
+- `WABP_OIDC_SCOPES` (default `openid profile email`);
+- `WABP_OIDC_LABEL`, the sign-in button's name (default: the issuer's host
+  name).
+
+The console refuses to start the `oidc` provider without at least one allow
+list.
+
+## Topomare central session
+
+The rest of this page applies only to the `topomare-session` provider.
 
 The WABP operator console implements the Topomare operator-console v1 session
 contract introduced by Topomare platform commit `4973fcb` (equivalent contract
-commit `3dd7104`). The canonical browser origin is fixed at
-`https://wabp.topomare.de`. Alternate browser hosts and app-managed Tailscale access are no longer supported.
+commit `3dd7104`). In that deployment the browser origin is fixed at
+`https://wabp.topomare.de`, and alternate browser hosts are not accepted.
 
-## Authorization boundary
+### Authorization boundary
 
-Every WABP console/data `/api` request requires a host-bound
+With this provider, every WABP console/data `/api` request requires a host-bound
 `__Host-topomare-session` cookie. The only orchestration exceptions are the
 three exact login/callback/logout routes described below; they are a narrow
 transport to central authentication, not an alternate WABP principal. WABP
@@ -32,7 +77,7 @@ Metadata value when supplied, and an `x-topomare-csrf` header equal to the
 ports, sibling domains, and dynamically discovered Tailscale names are
 rejected.
 
-## Required configuration
+### Required configuration
 
 ```env
 TOPOMARE_OPERATOR_CONSOLE_ORIGIN=https://wabp.topomare.de
@@ -52,7 +97,7 @@ container-to-container control network. The browser origin and every
 login/callback redirect remain exact HTTPS origins, and WABP overwrites the
 upstream `Host` with the browser host selected by the request.
 
-## Gateway routing
+### Gateway routing
 
 The public and private gateway does not proxy directly to the container port.
 Install `ops/release/topomare-operator-runtime.mjs` as the immutable
@@ -110,7 +155,7 @@ remain unavailable until a separate scoped machine capability is designed; do
 not route that feed around central owner authorization. Owner-only local export
 and configured outbound publication remain available.
 
-## Cutover and verification
+### Cutover and verification
 
 Before starting the candidate console, verify that the Central runtime created
 the internal `topomare-browser-control` network and its API owns only the exact

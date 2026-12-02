@@ -3,7 +3,7 @@
 > Historical evidence only. This drill restored the then-current PostgreSQL
 > dump, but it did not destroy and restore the later whatsmeow, Redis, Gallery
 > SQLite, runtime/auth, or Tailscale authorities. The current release gate is
-> [WABP coordinated backup and restore rehearsal](wabp-backup-restore-rehearsal.md).
+> [WABP coordinated backup and restore rehearsal](../wabp-backup-restore-rehearsal.md).
 
 ## Result
 

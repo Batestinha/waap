@@ -1,27 +1,63 @@
 # Docker Runtime
 
-Docker Compose is the required runtime for long-running platform services:
+Docker Compose is the required runtime for long-running platform services. To
+install WABP on your own machine, follow the [README](../README.md#quick-start):
+`docker compose up -d --build` with the base file is the whole installation.
+This page covers the Compose files in depth, development, and the release
+boundary of the maintainers' production deployment.
 
-- `bot`: an explicit WhatsApp account runtime, started from an account-specific env file.
-- `operator-console`: the local/private management console.
+The services:
+
+- `operator-console`: the management console and control plane. With
+  `WABP_AUTO_MIGRATE=true` (the base file's default) it applies database
+  migrations when it starts.
+- `lifecycle-broker`: the only service with the Docker socket. It starts, stops
+  and restarts the bot containers whose settings the console wrote, and nothing
+  else.
+- `bot`: one WhatsApp account runtime per linked account, started through the
+  broker with that account's settings (`--profile account-runtime`).
 - `postgres`: durable platform state.
 - `redis`: BullMQ jobs, plugin ephemeral state, and account group-control cooldown state.
-- `migrate`: one-shot Prisma migration helper.
-- `worker`: optional separate job worker for deployments that do not want jobs embedded in the bot process.
+- `migrate`: one-shot Prisma migration helper (`--profile tools`).
+- `worker`: optional separate job worker for deployments that do not want jobs embedded in the bot process (`--profile worker`).
+- `whatsapp-web-runtime`: the on-demand WhatsApp Web feature runtime (`--profile whatsapp-web-runtime`).
+- `backup`: database and volume backups (`--profile backup`).
+
+## Compose files
+
+| File | Use |
+| --- | --- |
+| `docker-compose.yml` | The standalone base: everything above, console on `127.0.0.1:3100`, local accounts. No external network, domain or identity service. |
+| `docker-compose.dev.yml` | Development override: source bind mounts and watch commands (`npm run dev`, `dev:console`, `dev:worker`). Never for image verification. |
+| `docker-compose.host-ports.yml` | Development only: publishes Postgres and Redis on host ports you choose. |
+| `docker-compose.external-infra.yml` | Use Postgres and Redis you already run (`COMPOSE_INFRA_MODE=external`, with `DATABASE_URL` and `REDIS_URL`). |
+| `docker-compose.workspace-connector.yml` | Mounts the Workspace connector's OIDC client secret into `bot` and `worker`. |
+| `docker-compose.production.yml` | The maintainers' release-managed deployment: digest-pinned images, the Topomare networks and integrations (Piwigo gallery, Topomare identity, the chat archive website). Only `ops/release/image_manifest.py` loads it. |
+| `docker-compose.topomare-mfa.yml` | Added by the release launcher only for the account that sends Topomare's sign-in codes. |
 
 The image installs the whatsmeow daemon and Debian Chromium. Hybrid transport uses whatsmeow for the live event loop and stable operations, while Chromium-backed `whatsapp-web.js` starts on demand only for feature gaps. Puppeteer browser download remains disabled by `.npmrc`. Host runtime scripts are Docker Compose wrappers; use the Compose services below.
 
 ## Local Development Quick Start
 
 ```bash
-cp .env.docker.example .env
-# Configure secrets plus the exact Topomare console owner, origins, and session endpoint.
 docker compose build
-docker compose --profile tools run --rm migrate
-docker compose up operator-console
+docker compose up -d operator-console
+docker compose logs operator-console | grep "setup code"
 ```
 
-The commands above are the local source-building path, not a production launch. The operator-console port is published on host loopback for the domain gateway; the loopback port is not an authentication origin. Start the Central runtime first so its external, internal-only `topomare-browser-control` Docker network and exact `topomare-central-api` alias exist. The WABP operator console is the only service in this Compose model attached to that control network, and its Central session URL is pinned to `http://topomare-central-api:3200/v1/integrations/operator-console/session`. The base Compose project does not start a default WhatsApp bot; account runtimes are started from account-specific env files with explicit `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`, and `WHATSAPP_ACCOUNT_ID`. Postgres and Redis are private Compose services in development. Production publishes only Postgres on the profile-selected loopback port so the least-privileged host lifecycle broker can resolve runtime bindings. Named WhatsApp runtime bindings reach the intended Compose project's Postgres and Redis through project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique per Compose project; generic aliases like `wabp-postgres`, `wabp-redis`, and `wabp-bot` are unsafe when multiple bot projects share the same integration network.
+This is the source-building path; it is also what the README's quick start
+runs. The console applies migrations at start; `docker compose --profile tools
+run --rm migrate` runs them on their own. The base Compose project does not
+start a default WhatsApp bot. Each linked account's runtime is started through
+the lifecycle broker with its own `WHATSAPP_SESSION_ID`, `RUNTIME_BINDING_ID`
+and `WHATSAPP_ACCOUNT_ID`.
+
+In the maintainers' production deployment (`docker-compose.production.yml`),
+the console's port is published on host loopback for the domain gateway, and
+the console alone joins the external, internal-only `topomare-browser-control` Docker network.
+Its Central session URL is pinned to
+`http://topomare-central-api:3200/v1/integrations/operator-console/session`, so
+the Central runtime must be started first. Postgres and Redis are private Compose services in development. Production publishes only Postgres on the profile-selected loopback port so the least-privileged host lifecycle broker can resolve runtime bindings. Named WhatsApp runtime bindings reach the intended Compose project's Postgres and Redis through project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique per Compose project; generic aliases like `wabp-postgres`, `wabp-redis`, and `wabp-bot` are unsafe when multiple bot projects share the same integration network.
 
 ## Development Runtime
 
@@ -33,11 +69,11 @@ npm run dev:console
 npm run dev:worker
 ```
 
-`npm run dev` starts an account bot, operator-console backend, and Vite operator-console frontend, and it requires the selected Compose env to provide explicit account runtime ids. Vite is available at `http://localhost:5173` for frontend development, but localhost is not a central-auth browser origin and cannot obtain an authenticated console API session. Use the canonical HTTPS gateway for end-to-end auth checks. `npm run dev:console` starts only the operator-console backend plus Vite frontend. `npm run dev:worker` starts the standalone worker with source bind mounts.
+`npm run dev` starts an account bot, operator-console backend, and Vite operator-console frontend, and it requires the selected Compose env to provide explicit account runtime ids. Vite is available at `http://localhost:5173` for frontend development. Check sign-in end to end on the console's own origin: `http://localhost:3100` with local accounts, or the canonical HTTPS gateway with the Topomare provider. `npm run dev:console` starts only the operator-console backend plus Vite frontend. `npm run dev:worker` starts the standalone worker with source bind mounts.
 
 Source bind mounts and watch commands belong only in `docker-compose.dev.yml`. Do not add them to the base `docker-compose.yml`. The dev services still use the image's installed dependencies and tools, so rebuild the image after dependency, Dockerfile, package-lock, OS package, or generated-runtime-file changes.
 
-App-managed Tailscale and remote-access setup have been removed; validate central authentication through the canonical HTTPS gateway.
+The console no longer manages Tailscale itself. To reach a standalone console over Tailscale, publish it on the machine's Tailscale address or put `tailscale serve` in front of it (see the README).
 
 Before handoff, verify the affected image-backed service, for example:
 

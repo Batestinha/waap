@@ -1,10 +1,45 @@
 # WABS plugin SDK
 
+`@wabs/plugin-sdk` is the only way a WABP plugin reaches its host. It holds the
+plugin contracts, types and pure helpers; runtime services, account ownership
+and persistence stay in WABP and are passed to plugins through their contexts.
+The SDK never imports WABP's source, production configuration or other plugins.
+
+- **Version:** SDK 0.3.64, for **Core API 0.3.53** (`PLUGIN_CORE_API_VERSION`
+  in `src/version.ts`).
+- **Compatibility:** a package declares the Core API range it needs in
+  `wa-plugin.json` (`coreApiRange`, for example `^0.3.52`).
+- **What each Core API version added:**
+  [the plugin runtime reference](../../docs/plugin-runtime-v0.2.md#core-api-versions).
+- **Console UI** (settings sections, panels, console views, structured lists,
+  configured messages):
+  [the console's plugin vocabulary](../../docs/operator-console-control-catalog.md#plugin-console-vocabulary).
+
+Import from the module subpaths, for example
+`import type { ConsoleView } from '@wabs/plugin-sdk/console-view'`:
+
+- **Plugin shapes:** `command-plugin`, `hook-plugin`, `service-plugin`, `durable-plugin`, `stateful-plugin`, `managed-group-plugin`, `integration-plugin`, `archive-hook-plugin`, `plugin-lifecycle`, `manifest`, `version`, `semver`.
+- **Commands and conversations:** `commands`, `command-parser`, `command-metadata`, `command-interaction`, `command-targets`, `reserved-commands`, `flow-engine`, `flow-types`, `flow-prompts`, `flow-input`, `flow-preview`, `durable-flow`, `choice-parser`, `assistant-flow`, `assistant-tools`, `user-text`.
+- **Actions and delivery:** `actions`, `operator-actions`, `external-actions`, `private-delivery`, `transport`, `transport-errors`, `transport-limits`, `message-ids`, `message-actor`, `cancellation`, `cancellations`, `error-identity`.
+- **State, jobs and time:** `data-store`, `ephemeral-store`, `database`, `media-store`, `owned-data`, `workflow-store`, `jobs`, `clock`, `localized-date-time`, `date-template`, `chrono-locale`.
+- **Configuration and the console:** `configuration`, `configured-text`, `controls`, `controls-types`, `console-operations`, `console-view`, `structured-list`, `templates`, `workflow-form`, `workflows`, `i18n`.
+- **People, groups and access:** `identity`, `identity-access`, `participant-identity`, `participant-evidence`, `permission-holders`, `access-restrictions`, `access-types`, `member-standing`, `member-subscriptions`, `newcomer-guide`, `contacts`, `group-lifecycle`, `community-operations`, `community-errors`, `managed-group-operations`.
+- **Polls:** `host-polls`, `poll-contract`, `poll-ordering`, `poll-readback`, `poll-vote-identity`.
+- **Archive:** `chat-archive`, `archive-policy`.
+- **Services and integrations:** `services`, `hooks`, `client-credentials`.
+
+`member-standing` describes the host standings of Core API 0.3.24, now retired:
+the host no longer keeps them, and a moderation plugin publishes its own
+standings service instead (Group Administration Assistant:
+`official.community-admin.standings.v1`).
+
+The sections below describe the contracts in the order they were added.
+
 ## Plugin relationships
 
 Declare `dependencies` and `integrations` in both the runtime manifest and `wa-plugin.json`. Use an empty array when there are no entries. Each dependency names a `pluginId` and `versionRange` that WABP must resolve before the plugin can run. Each integration also includes a `description` of up to 280 characters describing the feature it enables. WABP shows these peers under **Supports**. A plugin must handle an integration being unavailable, including when the peer is disabled in the active scope. The registry version copies both arrays from the package. Use core API `^0.3.31` or a later compatible range so the host retains those declarations on installation.
 
-Version 0.3.18 supplies portable plugin manifests, service declarations, command parsing and registration, assistant tool contracts, archive export contracts, durable flow and state interfaces, metadata-driven console controls, conditional templates, workflows, ephemeral storage and IANA timezone validation. Runtime services, account ownership and persistence stay in WABP and are passed through plugin contexts. The SDK never imports host source, production configuration or optional plugins.
+The SDK supplies portable plugin manifests, service declarations, command parsing and registration, assistant tool contracts, archive export contracts, durable flow and state interfaces, metadata-driven console controls, conditional templates, workflows, ephemeral storage and IANA timezone validation. Runtime services, account ownership and persistence stay in WABP and are passed through plugin contexts. The SDK never imports host source, production configuration or optional plugins.
 
 Console providers declare `consoleOperations` in signed package metadata and register their handlers through `registerConsoleOperations`. `PluginConsoleContext` fixes the account, runtime and owning plugin for each invocation. It supplies owned configuration reads, updates and compare-and-set, declared databases, account group lookup, scope clocks, audit and declared runtime actions. Read operations open SQLite in native read-only mode; resource-token routes cannot acquire operator or mutation authority. The provider validates its resource token and payload. WABP loads the installed provider and manager from the same catalog snapshot and keeps database resources open until the operation settles. Plugins using this interface require core API `^0.3.4` or a later compatible range.
 

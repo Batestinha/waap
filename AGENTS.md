@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the live runtime event loop and stable WhatsApp operations; `whatsapp-web.js` exists only inside transport feature-gap/private-probe boundaries under `src/platform/transport`. Platform services live under `src/platform`; the admin/control bot command surface lives under `src/adminBot`; runtime-specific bot-instance process code lives under `src/runtime/botInstance`; optional managed-group behavior lives under `src/plugins`.
+This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the live runtime event loop and stable WhatsApp operations; `whatsapp-web.js` exists only inside transport feature-gap/private-probe boundaries under `src/platform/transport`. Platform services, including the operator console (`src/platform/operatorConsole`) and the plugin runtime (`src/platform/pluginRuntime`), live under `src/platform`; the admin/control bot command surface lives under `src/adminBot`; the account runtime process lives under `src/runtime/accountRuntime`. The only bundled plugin is AI Assistant (`src/plugins/official/nl-assistant`); every other plugin lives in its own repository and is published in WABS. Plugins reach the host only through `packages/plugin-sdk`. `docs/README.md` maps the documentation.
 
 ## Build And Test Commands
 
@@ -12,6 +12,7 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the l
 - `npm run typecheck`
 - `npm test`
 - `npm run lint`
+- `npm run boundary:check`
 - `npm run dev`
 - `npm run dev:console`
 - `npm run dev:worker`
@@ -40,6 +41,7 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the l
 
 - Treat changes under `src/platform/operatorConsole`, `public/operator-console`, operator-console action/control catalogs, and plugin controls surfaced in the console as operator-console-affecting changes.
 - After rebuilding, verify the relevant operator-console page or API reflects the change before reporting completion.
+- The host stays neutral: host code names no community plugin (no plugin IDs, plugin-specific builders or pages). Plugins describe their console UI with `settings.sections`, controls, panels and console operations, drawn by the generic builders (`generic.console-view.v1`, `generic.configured-messages.v1`, `generic.structured-list.v1`, ...). `npm run boundary:check` enforces this against `scripts/neutral-host-boundary.baseline.json`, which must stay empty. See `docs/operator-console-control-catalog.md`.
 - Raw JSON editing must never be an operator-console UI path. Replace raw JSON editors with proper UI paths such as forms, selectors, lists, builders, toggles, and validated schema-driven controls.
 - Operator-console navigation, routes, refresh intervals, page labels, overview metrics, action availability, and custom builder selection must be declared through backend/plugin/operator metadata. React client additions should implement reusable renderers or shared builder components; do not add ad-hoc product/domain conditionals in page components.
 - Operator-console pages are selected through the client renderer registry. Prefer safe generic renderers (`controls`, `resource`, `workbench`) for new pages; reserve custom React renderers for first-party workflows that cannot be expressed with shared primitives. Plugin-contributed pages may use only safe generic renderers and must not inject arbitrary plugin JavaScript or React into the console.
@@ -57,6 +59,8 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the l
 - Any change that affects chat archive data capture, replay, retention, media storage, export rendering, author identity display, archive Prisma models/migrations, or archive-facing operator-console behavior must replay chat archiving after the operator console rebuild and before handoff. Use the current replay command/API, not removed legacy console replay paths, and preserve all existing Docker volumes.
 
 ## Agent browser authentication
+
+This section applies to the maintainers' production deployment (Topomare).
 
 - Automated production browser acceptance uses the existing short-lived
   Topomare machine-E2E cohort provisioned in Keycloak and Topomare IAM. The
@@ -102,7 +106,7 @@ This is a TypeScript/Node.js WhatsApp bot hosting platform. whatsmeow owns the l
 4. Add command handlers through the command router instead of coupling to the adapter.
 5. Add policy checks before state changes or transport operations.
 6. Add tests for parser, authorization, flow, manifest behavior, and localization coverage where the plugin emits user-facing text.
-7. Update `README.md` when commands or setup change.
+7. Update the plugin repository's `README.md` when commands or setup change. Describe console UI with the generic builders (see `docs/operator-console-control-catalog.md#plugin-console-vocabulary`), never with plugin-specific host code.
 8. Publish an immutable archive package with its SHA-256 checksum through WABS. Do not add optional implementations to `src/plugins/official/index.ts` or runtime entrypoints. Prepare pinned external integration sources with `npm run test:fixtures`; these live under ignored `.cache/official-plugin-tests` and must never enter the production image.
 
 ## Adding A Prisma Migration

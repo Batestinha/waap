@@ -100,6 +100,7 @@ The operator console exposes:
 - `PATCH /api/v1/operator-console/controls/:id`
 - `POST /api/v1/operator-console/actions/:id`
 - `GET /api/v1/operator-console/catalog/search?q=...`
+- `GET|POST /api/v1/plugins/:pluginId/:scopeId/operations/:operation` (Core API 0.3.38): any installed plugin's declared console operation, by name. `GET` reaches read operations only; `runtimeBindingId` is required in the query or body.
 
 Control value responses include descriptor metadata, effective value, default value, source, env fallback, DB override, pending/restart metadata, redaction state, validation warnings, and last changed metadata when available.
 
@@ -122,8 +123,69 @@ Bot container lifecycle controls belong to Container Runtime and must be scoped 
 
 The platform generates one `pluginSettings` page per configurable installed or bundled plugin at `/bot/plugins/:pluginId/settings`. Sidebar names use plugin display names; Configure links preserve the runtime and scope. The Scopes view links to these pages instead of nesting an editor drawer.
 
-Packages may declare `operatorConsole.settings.sections` as ordered `{ id, title, controlIds }` records and `routeAliases` for existing settings URLs. Packages without this metadata use their existing control sections and order. Registered builders remain reusable editors inside the workspace. Legacy workbench `settingsSections` normalize into the same renderer during upgrades.
+Packages may declare `operatorConsole.settings.sections` as ordered `{ id, title, controlIds }` records and `routeAliases` for existing settings URLs. Packages without this metadata use their existing control sections and order. Builders (see below) are editors inside the workspace. Legacy workbench `settingsSections` normalize into the same renderer during upgrades.
 
 A `localized-text` widget edits the saved source and previews generated translations. Catalog `textDefinitions` may specify `placement: { sectionId, controlId?, slotId?, groupId, groupLabel }`; builder controls declare supported `builderTextSlots`. Every catalog definition in an explicitly organized workspace must have a valid placement. The platform renders compact reply groups at these slots and search opens the target group. Placement and layout are package data; the generic workspace does not branch on plugin IDs.
 
 Autosaves share the control mutation queue, retain focused drafts, and compare expected saved values. Field edits retain literal message-key segments and stable array identity guards. Reordering or concurrent edits must fail visibly instead of applying text to a different item.
+
+## Plugin console vocabulary
+
+Plugins never ship code into the console. A plugin describes its settings and
+panels in `operatorConsole`, in both its runtime manifest and `wa-plugin.json`.
+The host draws them with its own components. The host names no community
+plugin: `scripts/neutral-host-boundary.baseline.json` is empty, and
+`npm run boundary:check` keeps it that way.
+
+**`settings.sections`** (`{ id, title, controlIds }`, in order) are the tabs of
+the plugin's settings page. A link may select one with `section=<id or title>`.
+
+**`controls`** are one per configuration path. Each declares:
+
+- its schema and `ui.helpText` (required);
+- either a `ui.widget` or a `ui.builderId` with `ui.builderEndpoints`;
+- optionally `machineRead: true` (Core API 0.3.48), so the read-only
+  monitoring login may show the control's scalar value.
+
+**`panels`** (Core API 0.3.40) are views that aren't configuration. Each panel
+is `{ id, label, description, section?, order, builderId, stateOperation,
+builderEndpoints, helpText?, relatedCommandIds }`. The panel shows when its
+`stateOperation`, a read operation, is registered.
+
+**`consoleOperations`** are the plugin's bounded read and write operations,
+registered with `registerConsoleOperations`.
+
+- Every declared operation is reachable on the shared route
+  `/api/v1/plugins/<pluginId>/<scopeId>/operations/<name>`.
+- Builder endpoints may only point at the plugin's own operations there, with
+  IDs as query placeholders, for example
+  `.../operations/terminateEvent?eventId=:eventId`.
+- List the operations in `wa-plugin.json` in the order the code registers
+  them. WABP compares the two in order and refuses a mismatch.
+- Operations that list authored texts must read the stored configuration
+  (`configuration.read(scopeId).configJson`). `configuration.resolve()` is the
+  runtime view, where localized texts are already flattened to strings.
+
+### Builders the host provides
+
+| Builder | Used for |
+| --- | --- |
+| `generic.console-view.v1` | Panels and controls whose `state` endpoint returns a `console-view.v1` document (Core API 0.3.41). It can hold headings, text, alerts, stats, tables with row actions, forms (including workflow and date fields, and `visibleWhen`) and actions. Limits: 50 blocks, 500 rows, 12 columns, 40 fields, 12 actions, 4,000 characters of text. Actions name endpoint keys, so they can only reach the plugin's own operations. |
+| `generic.configured-messages.v1` | A plugin's authored message texts (Core API 0.3.51). Its `capabilities` endpoint gives the community language and, for each text path, the variables, mentions, template dialect, activation and length the editor offers. |
+| `generic.structured-list.v1` | A configuration value that is a list of objects (Core API 0.3.52), laid out by the plugin's `layout` endpoint (`structured-list.v1`: sections, fields, nested lists, `optionsFrom`, `visibleWhen`, permission fields). The whole value is saved through the ordinary configuration save, which validates it against the plugin's schema. |
+| `generic.message-catalog.v1` | The source and translation editor for a plugin's message catalog. |
+| `generic.operation-permissions.v1` | Who may run each of the plugin's operations. |
+| `generic.endpoint-action-panel.v1` | One button per builder endpoint; runs it and reports the result. |
+| `generic.endpoint-status-card.v1` | A status card showing the result of the `state` endpoint. |
+| `official.nl-assistant.access.v1`, `.accounts.v1`, `.personality.v1` | The bundled AI Assistant's own editors. |
+| `official.sticker-thief.gallery.v1` | Sticker Thief's sticker gallery. |
+
+The SDK modules `console-view`, `structured-list`, `configured-text` and
+`console-operations` define these contracts and their limits.
+
+When a plugin moves an editor from a host builder to a generic one:
+
+1. Release the core with the new Core API version, still keeping the old builder.
+2. Release the plugin with `coreApiRange` at that version.
+3. Remove the old builder only in a later core, once no installed version
+   declares it.

@@ -178,9 +178,13 @@ browser ──> operator console ──> lifecycle-broker ──> one bot contai
 
 More detail:
 
+- [docs/README.md](docs/README.md): a map of all the documentation.
 - [docs/operations-reference.md](docs/operations-reference.md): configuration,
   commands, permissions, jobs, backups and troubleshooting.
-- [docs/plugin-runtime-v0.2.md](docs/plugin-runtime-v0.2.md): the plugin model.
+- [docs/operator-console-central-auth.md](docs/operator-console-central-auth.md):
+  console sign-in (local accounts, OpenID Connect, Topomare).
+- [docs/plugin-runtime-v0.2.md](docs/plugin-runtime-v0.2.md): the plugin model
+  and what each Core API version added.
 - [docs/plugin-store.md](docs/plugin-store.md): the plugin store.
 - [docs/official-plugins.md](docs/official-plugins.md): the official plugins.
 

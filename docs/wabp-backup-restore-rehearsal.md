@@ -122,7 +122,7 @@ file and no production mounts. Do not run this gate on the live Sidecar host.
 
 ### Expectations v1
 
-`scripts/production-archive-contract.mjs` is the executable strict schema.
+`ops/wabp-backup-restore-rehearsal/scripts/production-archive-contract.mjs` is the executable strict schema.
 Unexpected fields are rejected. The JSON object contains exactly:
 
 | Field | Required contents |

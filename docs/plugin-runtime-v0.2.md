@@ -1,6 +1,46 @@
-# Plugin Runtime v0.2
+# Plugin runtime
 
-The plugin runtime platform lives under `src/platform/pluginRuntime`. Bundled first-party plugins live under `src/plugins/official`; installed plugin packages are loaded through the runtime manager. Plugins export a `BotPlugin` with a manifest plus optional `registerCommands`, `registerHooks`, and `registerServices` functions. Lifecycle install/update/remove hooks use the `lifecycle` property.
+This describes the plugin runtime at **Core API 0.3.53** (`@wabs/plugin-sdk`
+0.3.64). The file keeps its old name (`plugin-runtime-v0.2.md`) because other
+repositories link to it. [Core API versions](#core-api-versions) lists what
+each recent version added.
+
+The runtime lives under `src/platform/pluginRuntime`.
+
+- **Bundled:** AI Assistant (`src/plugins/official/nl-assistant`) is the only
+  plugin built into the image.
+- **Installed packages:** every other plugin is a package installed from a
+  registry such as WABS (see [Plugin store](plugin-store.md)), which the
+  runtime manager verifies and loads.
+
+A plugin exports a `BotPlugin`: a manifest plus optional `registerCommands`,
+`registerHooks` and `registerServices` functions. Lifecycle install, update
+and remove hooks use the `lifecycle` property. Plugins import host types and
+helpers only from the SDK (`packages/plugin-sdk`), never from WABP's source.
+
+## Package manifest
+
+A package carries `wa-plugin.json` next to its compiled code:
+
+- **`schemaVersion`:** 2, or 3 for packages that declare `memberSubscriptions`.
+- **`name` and `author`:** the title and author the console shows.
+- **`coreApiRange`:** the Core API versions the package works with, for
+  example `^0.3.52`. Installing or loading at a core outside the range fails.
+
+The rest mirrors the runtime manifest:
+
+- commands, permissions, event subscriptions and background jobs;
+- dangerous actions, services, dependencies and integrations;
+- databases and member subscriptions;
+- `consoleOperations` and `operatorConsole`.
+
+WABP compares the package manifest with what the code declares when it loads
+the plugin, and refuses a mismatch. `consoleOperations`, for example, must list
+the operations in the order the code registers them.
+
+The console side (settings sections, controls, panels and the generic
+builders) is described in
+[the console's plugin vocabulary](operator-console-control-catalog.md#plugin-console-vocabulary).
 
 ## Manifest
 
@@ -32,6 +72,11 @@ Hooks receive scoped group events:
 
 Hooks return `PluginAction[] | void`. They cannot consume messages or cancel command routing.
 
+Other hooks:
+
+- `onRuntimeReady` (Core API 0.3.1) recovers a plugin's work after the host has verified the account's identity, before the worker starts.
+- `onScopeTransfer` (subscription `scope.transferred`, Core API 0.3.45) tells the receiving account's plugins about every applied "Move a community". It runs at ready and every 2 minutes, at least once per binding, so a bot that was stopped during the move hears about it at its next start. Rolled-back transfers are not delivered.
+
 ## Commands
 
 Plugin command handlers may continue returning ordinary command text. The command context also exposes plugin-scoped config/data/ephemeral-store helpers, declared plugin databases, and `enqueuePluginJob` for bundled and installed runtime plugins that need stateful commands.
@@ -54,6 +99,48 @@ Each offer has a provider-local ID, a localized title, a provider-owned service 
 
 An external offer implements only `read`. It returns a credential-free HTTPS management page and a choice of `on`, `off` or `null` for unknown status. The authenticated provider owns changes. In the Calendar integration, the choice describes issuance of the Workspace Hub feed. Members open `/subscriptions` to discover eligible offers and make changes privately.
 
+## Private messages
+
+Plugins queue private messages with ordinary `message.sendText` actions, and
+WABP's account-wide private-message limits pace them. Plugins don't pace
+themselves. See [Private message safety](private-message-safety.md) for the
+limits and for who counts as a newcomer.
+
+- `deliverBy` (Core API 0.3.42): a message still held when it would pass this
+  time goes to its `privateDeliveryFallback` group as a mention. Without a
+  fallback it is dropped. Either way it fails with a clear reason, audited as
+  `outbox.private_message_expired`, so a burst never arrives days late.
+- `privateDeliveryStatus(scopeId, keys)` on the hook context reads where the
+  plugin's own queued messages stand: queued, held (with `nextAttemptAt`),
+  retrying, sent, failed, fell back, expired or unknown. It covers only the
+  messages that plugin queued in that scope on this binding.
+- A batch (`executeMany`, or the operator capability `executeActions`) reports
+  each action's outcome in order (Core API 0.3.44): executed, deferred (a
+  group fallback was queued), rejected or failed, each with its reason.
+
+## Identity
+
+Plugins see people as stable identity IDs, never as WhatsApp addresses they
+resolve themselves.
+
+The optional `identityAccess` capability returns verified identities and their
+enabled scope memberships. Since Core API 0.3.53 a federated sign-in link names
+the person's account with a generic `accountId`
+(`VerifiedFederatedSubject.accountId`). `topomareUserId` remains as a
+deprecated optional alias.
+
+## Crews and host contracts
+
+- `operator.crewWorkers()` (Core API 0.3.45) lists the worker bots of the crew
+  this bot employs, with each one's identity, WhatsApp ID and whether it is
+  running; it returns `[]` otherwise. Onboarding & Updates, for example,
+  creates groups with a worker bot rather than a person.
+- `hostContracts` (Core API 0.3.47) declares a host role the plugin fulfils,
+  as `[{ contract, serviceId? }]` with contract names like `host.<area>.v<n>`.
+  The runtime finds the workspace-registration owner and the archive-access
+  provider this way. Exactly one declaring plugin wins; two make the lookup
+  fail closed.
+
 ## Controlled Actions
 
 Plugins request side effects by returning controlled actions such as `message.sendText`, `message.sendDocument`, `message.sendMedia`, `message.sendSticker`, `message.delete`, participant add/remove/promote/demote, group locks, invite revoke, subject/description updates, membership approval/rejection, `plugin.enqueueJob`, and `audit.record`.
@@ -70,3 +157,41 @@ Core API 0.3.24 added `member.setStanding` and `member.clearStanding`, and `cont
 - They enforce that through host decisions such as `access.restrict` (capabilities `chat-archive.read` and `private-commands`).
 
 A moderation plugin subscribes to `message` and `participant.change`, keeps flood/link counters in the ephemeral store, records observations through audit actions, sends warnings in `ASSIST`, and requests deletion and removal only in `MANAGE` with the corresponding `dangerousActions` declared. It works over whatever groups its scope covers (`coveredGroupsForScope`), whether that is a community or standalone groups.
+
+## Core API versions
+
+The Core API is the contract between WABP and plugin packages
+(`PLUGIN_CORE_API_VERSION` in `packages/plugin-sdk/src/version.ts`). Versions
+within 0.3 are meant to stay compatible: a package built for an older 0.3
+version keeps loading. A retired capability, like member standings above,
+still validates but no longer works.
+
+| Core API | What it added |
+| --- | --- |
+| 0.3.31 | Versioned plugin relationships: `dependencies` and `integrations` in both manifests. |
+| 0.3.32 | Member subscription providers (`memberSubscriptions`, package schema 3). |
+| 0.3.33 | Plugin assistant reads and integration settings. |
+| 0.3.34 | Versioned operation metadata; permission IDs shared across surfaces. |
+| 0.3.35 | A plugin can own community inheritance: `resolveTopologyCoverage`, for roots an operator granted it. |
+| 0.3.36 | Plugin-recorded access restrictions (`access.restrict`), enforced by the host; Chat Archive owns archive access for moderated members. |
+| 0.3.37 | `interactionPolicy` for commands and flows ([command interactions](plugin-command-interactions.md)). |
+| 0.3.38 | The shared console route for plugin operations: `GET/POST /api/v1/plugins/:pluginId/:scopeId/operations/:operation`. |
+| 0.3.39 | Plugins grant private command reach; workspace registration leaves the host. |
+| 0.3.40 | `operatorConsole.panels`: plugins declare their own console panels. |
+| 0.3.41 | `generic.console-view.v1`: panels return a console view that the host draws. |
+| 0.3.42 | Paced private messages: `deliverBy`, fallbacks and `privateDeliveryStatus`. |
+| 0.3.43 | Community creation works again; join requests say how they were made. |
+| 0.3.44 | Per-action outcomes for action batches. |
+| 0.3.45 | `operator.crewWorkers()` and the `onScopeTransfer` hook. |
+| 0.3.46 | Collections say whether their people are members (replaces the `COMMUNITY_LIKE` scope kind). |
+| 0.3.47 | `hostContracts`: host roles found by contract instead of plugin ID. |
+| 0.3.48 | `machineRead: true` on controls the read-only monitoring login may show. |
+| 0.3.49 | Console views: workflow fields and `visibleWhen`. |
+| 0.3.50 | Console views: date fields, the archive history fetch as a panel endpoint, action notices. |
+| 0.3.51 | `generic.configured-messages.v1`, the configured-messages editor for any plugin. |
+| 0.3.52 | `generic.structured-list.v1`, an editor for lists of objects described by the plugin. |
+| 0.3.53 | Neutral identity: federated links carry a generic `accountId`. |
+
+Earlier versions are noted where they appear above (for example archived
+stickers in 0.3.16 and sticker packs in 0.3.17). The SDK README lists the
+capabilities by module.
