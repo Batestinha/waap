@@ -89,6 +89,8 @@ BEGIN
         JOIN "RuntimeBinding" b ON b."whatsAppSessionId"=u->>'sessionId'
         JOIN "GroupRegistry" g ON g."runtimeBindingId"=b.id AND g."displayName"=u->>'groupName'
         WHERE NOT u ? 'groupChatId'),'[]'),
+      'identities',COALESCE(jsonb_agg(DISTINCT a."identityId") FILTER
+         (WHERE t->>'designated'='true' AND a."identityId" IS NOT NULL),'[]'),
       'senders',COALESCE(jsonb_agg(DISTINCT wabp_stats_address(addresses.wid)) FILTER
          (WHERE t->>'designated'='true' AND addresses.wid IS NOT NULL),'[]')
     ) INTO doc FROM jsonb_array_elements(setting_value) t LEFT JOIN "WhatsAppSession" s ON s.id=t->>'sessionId'
@@ -135,6 +137,12 @@ LANGUAGE sql STABLE AS $$
     WHEN p.document IS NULL THEN 'unclassified'
     WHEN p.document->'sessions' ? (rb.document #>> '{}') OR p.document->'groups' ? chat
       OR p.document->'senders' ? wabp_stats_address(sender) OR p.document->'senders' ? wabp_stats_address(chat) THEN 'fixture'
+    -- Transport LIDs can differ from the account's phone WID. Use the indexed
+    -- identity mapping only when it was already known at the time of the event.
+    WHEN EXISTS (SELECT 1 FROM "WaIdentityAlias" alias JOIN "WaIdentity" identity ON identity.id=alias."identityId"
+      WHERE alias.wid IN (wabp_stats_address(sender),wabp_stats_address(chat),sender,chat)
+        AND alias."firstSeenAt"<=event_at AND (p.document->'identities' ? identity.id
+          OR p.document->'senders' ? wabp_stats_address(identity.wid))) THEN 'fixture'
     WHEN rb.document IS NULL OR p.document->'ambiguousGroups' ? chat THEN 'unclassified'
     WHEN chat LIKE '%@g.us' AND jsonb_array_length(p.document->'unresolved')>0 AND NOT EXISTS
       (SELECT 1 FROM "GroupRegistry" g WHERE g."runtimeBindingId"=b AND g."chatId"=chat

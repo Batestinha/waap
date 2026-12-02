@@ -88,6 +88,9 @@ describe.skipIf(!url)('statistics on a migrated PostgreSQL instance',()=>{
     expect(await category(second)).toBe('unclassified');
     expect(await category(room)).toBe('production');
     expect(await category(room, 'test:4@c.us')).toBe('fixture');
+    const identity = await db.waIdentity.upsert({ where: { wid: 'test@c.us' }, update: {}, create: { wid: 'test@c.us' } });
+    await db.waIdentityAlias.upsert({ where: { wid: 'statistics-test@lid' }, update: {}, create: { identityId: identity.id, wid: 'statistics-test@lid' } });
+    expect(await category(room, 'statistics-test:9@lid')).toBe('fixture');
     await update({ groupChatId: second });
     expect(await category(first)).toBe('production');
     expect(await category(second)).toBe('fixture');
