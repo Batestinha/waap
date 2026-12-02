@@ -40,6 +40,7 @@ export interface AssistantModelTokenUsage {
 }
 
 export interface AssistantClassificationRequest {
+  schemaName?: string | undefined;
   system: string;
   data: string;
   schema: Record<string, unknown>;
@@ -209,12 +210,12 @@ async function requestWithReasoning(mode: AssistantReasoningMode | undefined, in
 }
 
 async function requestAssistantClassification(fetchFn: typeof fetch, endpoint: string, key: string,
-  options: AssistantClassificationRequest, payload: object, provider: string): Promise<unknown> {
+  options: AssistantClassificationRequest, payload: object, provider: string, headers = { Authorization: `Bearer ${key}` } as Record<string, string>): Promise<unknown> {
   const body = JSON.stringify(payload);
   if (Buffer.byteLength(body) > options.inputBytes) throw new Error('Classification input limit exceeded');
   const response = await fetchFn(endpoint, {
     method: 'POST', redirect: 'error', signal: options.signal,
-    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body
+    headers: { ...headers, 'Content-Type': 'application/json' }, body
   });
   if (!response.ok) {
     await response.body?.cancel();
@@ -267,7 +268,7 @@ export class OpenAiAssistantModel implements AssistantModel {
       max_output_tokens: input.outputTokens,
       ...(/^(?:gpt-5|o[134])/u.test(this.model) ? { reasoning: { effort: this.reasoningEffort === 'minimal' ? 'minimal' : 'low' } } : {}),
       input: [{ role: 'developer', content: input.system }, { role: 'user', content: input.data }],
-      text: { format: { type: 'json_schema', name: 'humour_classification', strict: true, schema: input.schema } }
+      text: { format: { type: 'json_schema', name: input.schemaName ?? 'humour_classification', strict: true, schema: input.schema } }
     }, 'OpenAI');
     const usage = isRecord(body) && isRecord(body.usage) ? body.usage : undefined;
     return { text: extractOpenAiOutputText(body), inputTokens: classificationTokenCount(usage?.input_tokens),
@@ -341,6 +342,15 @@ export class AnthropicAssistantModel implements AssistantModel {
     this.fetchFn = options.fetchFn ?? fetch;
   }
 
+  async classify(input: AssistantClassificationRequest): Promise<AssistantClassificationResponse> {
+    const body = await requestAssistantClassification(this.fetchFn, this.endpoint, this.apiKey, input, {
+      model: this.model, max_tokens: input.outputTokens,
+      output_config: { format: { type: 'json_schema', schema: input.schema } },
+      system: input.system, messages: [{ role: 'user', content: input.data }]
+    }, 'Anthropic', { 'x-api-key': this.apiKey, 'anthropic-version': '2023-06-01' });
+    return { text: extractAnthropicText(body), ...providerTokenUsage(body, 'usage', ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'], ['output_tokens']) };
+  }
+
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
     const response = await requestWithReasoning(anthropicModelTakesEffort(this.model) ? this.reasoningEffort : undefined, input, effort => this.fetchFn(this.endpoint, {
       method: 'POST',
@@ -389,6 +399,14 @@ export class GoogleGeminiAssistantModel implements AssistantModel {
     this.fetchFn = options.fetchFn ?? fetch;
   }
 
+  async classify(input: AssistantClassificationRequest): Promise<AssistantClassificationResponse> {
+    const body = await requestAssistantClassification(this.fetchFn, this.endpoint, this.apiKey, input, {
+      systemInstruction: { parts: [{ text: input.system }] }, contents: [{ role: 'user', parts: [{ text: input.data }] }],
+      generationConfig: { responseMimeType: 'application/json', responseJsonSchema: input.schema, maxOutputTokens: input.outputTokens }
+    }, 'Google Gemini', { 'x-goog-api-key': this.apiKey });
+    return { text: extractGeminiText(body), ...providerTokenUsage(body, 'usageMetadata', ['promptTokenCount'], ['candidatesTokenCount', 'thoughtsTokenCount']) };
+  }
+
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {
     const response = await this.fetchFn(this.endpoint, {
       method: 'POST',
@@ -428,6 +446,14 @@ export class OpenRouterAssistantModel implements AssistantModel {
     this.reasoningEffort = options.reasoningEffort;
     this.endpoint = options.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER.openrouter;
     this.fetchFn = options.fetchFn ?? fetch;
+  }
+
+  async classify(input: AssistantClassificationRequest): Promise<AssistantClassificationResponse> {
+    const body = await requestAssistantClassification(this.fetchFn, this.endpoint, this.apiKey, input, {
+      model: this.model, max_tokens: input.outputTokens, messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.data }],
+      response_format: { type: 'json_schema', json_schema: { name: input.schemaName ?? 'classification', strict: true, schema: input.schema } }
+    }, 'OpenRouter');
+    return { text: extractChatCompletionText(body), ...providerTokenUsage(body, 'usage', ['prompt_tokens'], ['completion_tokens']) };
   }
 
   async decide(input: AssistantModelInput): Promise<AssistantModelTurn> {

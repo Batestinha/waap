@@ -20,7 +20,7 @@ import type { DismantleManagedGroupStep } from '../../governance/groups/groupLif
 import type { CurrentManagedGroupMembershipMode } from '../../governance/authz/accessPlanes';
 import type { MessageActor } from '../../identity/messageActor';
 import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
-import type { I18nService } from '../../i18n';
+import type { PluginScopedI18n } from '../../../../packages/plugin-sdk/src/durable-plugin';
 import type { BotJobQueue } from '../../jobs/queue';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
@@ -133,7 +133,7 @@ export interface PluginRuntimeContext {
   enqueuePluginJob?(input: import('../../../../packages/plugin-sdk/src/jobs').PluginJobInput): Promise<void>;
   /** Core API 0.3.42: where the plugin's own queued private messages stand. */
   privateDeliveryStatus?: import('../../../../packages/plugin-sdk/src/private-delivery').PluginPrivateDeliveryStatus | undefined;
-  i18n: I18nService;
+  i18n: PluginScopedI18n;
   messageSlotsWithAttachments?: IntegrationRuntimeContext<unknown>['messageSlotsWithAttachments'];
   flowEngine?: FlowEngine | undefined;
 

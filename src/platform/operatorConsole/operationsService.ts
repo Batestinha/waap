@@ -1,3 +1,5 @@
+import { retryLanguageRevision, rollbackLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
+import { createJobQueue as createLanguageJobQueue } from '../jobs/queue';
 import { compatibilityIncidents, compatibilityStatus, fixtureGroupName, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type Target } from '../webCompatibility/report';
 import { PLUGIN_CORE_API_VERSION } from '../pluginRuntime/coreApiVersion';
 import { deploymentBindingRoles } from '../integrations/deploymentIntegrations';
@@ -90,13 +92,10 @@ import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../p
 import { PluginRuntimeLoader } from '../pluginRuntime/manager/pluginRuntimeLoader';
 import { BUNDLED_PLUGINS, BUNDLED_PLUGIN_SOURCES } from '../pluginRuntime/registry';
 import type { BotPlugin, PluginCommandContext } from '../pluginRuntime/types';
-import { OFFICIAL_PLUGINS } from '../../plugins/official';
+import { collectInstalledLanguageCatalogs } from '../i18n/sourceCatalogs';
+import { PACK_TRANSLATION_TASK, RoutedTranslationProvider } from '../i18n/routedTranslation';
 import {
-  CORE_EN_MESSAGES,
-  CORE_MESSAGE_NAMESPACE,
-  DEFAULT_OPENAI_TRANSLATION_MODEL,
   I18nService,
-  OpenAiTranslationProvider,
   generateLanguagePack,
   normalizeLocale,
   readLanguagePackDirectory,
@@ -111,7 +110,7 @@ import type {
   MessageCatalog,
   ObsoleteKeyStrategy
 } from '../i18n';
-import { BotSettingsService, OPENAI_API_KEY_SETTING_KEY } from '../settings';
+import { BotSettingsService } from '../settings';
 import {
   ChatArchiveAccessService,
   ChatArchiveExportService,
@@ -494,7 +493,7 @@ const actionSchemas = {
     install: z.boolean().optional(),
     scope: languageScopeSchema.optional(),
     translate: z.boolean().optional(),
-    provider: z.enum(['openai']).optional(),
+    provider: z.enum(['openai', 'anthropic', 'google', 'openrouter', 'ollama']).optional(),
     translationModel: z.string().trim().min(1).optional(),
     apiKeySetting: z.string().trim().min(1).optional(),
     sourceLocale: z.string().trim().min(1).optional(),
@@ -2438,12 +2437,12 @@ export class OperatorConsoleOperationsService {
       case 'language.install': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageInstall.parse(body);
-        return new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId }).installFromDirectory(input.sourcePath, languageScope(input.scope));
+        return this.languageServiceForChange(this.configForRuntime(context)).installFromDirectory(input.sourcePath, languageScope(input.scope));
       }
       case 'language.enable': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageLocaleScope.parse(body);
-        const count = await new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId }).setPackLocaleEnabled(input.locale, true, languageScope(input.scope));
+        const count = await this.languageServiceForChange(this.configForRuntime(context)).setPackLocaleEnabled(input.locale, true, languageScope(input.scope));
         return { locale: input.locale, count, enabled: true };
       }
       case 'language.disable': {
@@ -2483,6 +2482,18 @@ export class OperatorConsoleOperationsService {
         const i18n = new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId });
         await i18n.loadInstalledLanguagePacks();
         return { defaultLocale: i18n.getDefaultLocale(), installedLocales: i18n.installedLocales() };
+      }
+      case 'language.revision.retry':
+      case 'language.revision.rollback': {
+        const context = await this.runtimeContextFromBody(body);
+        const { revisionId } = z.object({ revisionId: z.string().min(1) }).parse(body);
+        if (actionId === 'language.revision.rollback') {
+          await rollbackLanguageRevision(this.db, context.whatsAppAccountId, revisionId);
+        } else {
+          const queue = createLanguageJobQueue(this.configForRuntime(context));
+          try { await retryLanguageRevision(this.db, context.whatsAppAccountId, revisionId, queue); } finally { await queue.close(); }
+        }
+        return { revisionId };
       }
       case 'language.generate':
         return this.generateLanguagePackForOperator({ ...actionSchemas.languageGenerate.parse(body), ...selectedRuntimeSchema.parse(body) });
@@ -2577,31 +2588,17 @@ export class OperatorConsoleOperationsService {
     return resolved;
   }
 
-  private async languagePackTranslationOptions(input: LanguageGenerateInput): Promise<GenerateLanguagePackTranslationOptions | undefined> {
-    if (input.translate !== true) {
-      return undefined;
-    }
-    switch (input.provider ?? 'openai') {
-      case 'openai': {
-        const apiKeySetting = input.apiKeySetting ?? OPENAI_API_KEY_SETTING_KEY;
-        const apiKey = await this.settings.getSecret(apiKeySetting, this.config);
-        if (!apiKey) {
-          throw httpError(400, `${apiKeySetting} BotSetting is required for OpenAI language-pack translation.`);
-        }
-        return {
-          provider: new OpenAiTranslationProvider({
-            apiKey,
-            model: input.translationModel ?? DEFAULT_OPENAI_TRANSLATION_MODEL
-          }),
-          sourceLocale: input.sourceLocale,
-          translateExisting: input.translateExisting,
-          translateStale: input.translateStale,
-          batchSize: input.translationBatchSize
-        };
-      }
-      default:
-        throw httpError(400, `Unknown translation provider: ${input.provider}`);
-    }
+  private languagePackTranslationOptions(input: LanguageGenerateInput, context: SelectedRuntimeContext): GenerateLanguagePackTranslationOptions | undefined {
+    if (!input.translate || input.check) return undefined;
+    if (input.apiKeySetting) throw httpError(400, 'Add the credential in AI Accounts and qualify its model for translation.');
+    const scope = languageScope(input.scope);
+    return {
+      provider: new RoutedTranslationProvider(this.db, this.configForRuntime(context), { feature: PACK_TRANSLATION_TASK,
+        accountId: context.whatsAppAccountId, scopeId: scope.kind === 'SCOPE' ? scope.subjectId : undefined,
+        localOnly: scope.kind === 'GROUP' || scope.kind === 'IDENTITY', provider: input.provider, model: input.translationModel }),
+      sourceLocale: input.sourceLocale, translateExisting: input.translateExisting,
+      translateStale: input.translateStale, batchSize: input.translationBatchSize
+    };
   }
 
   private runtimeBridgeActionTarget(envFile?: string | undefined): RuntimeBridgeActionTarget {
@@ -3146,6 +3143,14 @@ export class OperatorConsoleOperationsService {
     return this.db.botSetting.findMany({ orderBy: [{ key: 'asc' }] });
   }
 
+  private languageServiceForChange(config: AppConfig) {
+    return new I18nService({ db: this.db, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, onPackEnabled: async () => {
+      const queue = createLanguageJobQueue(config);
+      try { await scheduleLanguageRevisions(this.db, config.WHATSAPP_ACCOUNT_ID, queue); }
+      finally { await queue.close(); }
+    } });
+  }
+
   async languagePacks(input: unknown = {}) {
     const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
     const database = await this.databaseStatus();
@@ -3154,7 +3159,9 @@ export class OperatorConsoleOperationsService {
     }
     const packs = await this.db.languagePackInstallation.findMany({
       where: { whatsAppAccountId: context.whatsAppAccountId },
-      orderBy: [{ scopeKind: 'asc' }, { scopeId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }]
+      orderBy: [{ scopeKind: 'asc' }, { scopeId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }],
+      include: { revisions: { orderBy: { createdAt: 'desc' }, take: 8,
+        select: { id: true, previousId: true, state: true, changedKeysJson: true, errorCode: true, createdAt: true } } }
     });
     return packs.map(pack => ({ ...pack,
       sourceBaselineKnown: pack.sourceCatalogsJson != null,
@@ -3253,7 +3260,7 @@ export class OperatorConsoleOperationsService {
     const outDir = this.resolveLanguagePackOutputPath(locale, input.outDir);
     const result = await generateLanguagePack({
       outDir,
-      sourceCatalogs: collectDefaultLanguageCatalogs(),
+      sourceCatalogs: await collectInstalledLanguageCatalogs(this.db),
       locale,
       packId: input.packId,
       version: input.version,
@@ -3261,7 +3268,7 @@ export class OperatorConsoleOperationsService {
       fallbackLocale: input.fallbackLocale,
       placeholderMode: input.placeholderMode as LanguagePackPlaceholderMode | undefined,
       obsoleteKeyStrategy: input.obsoleteKeyStrategy as ObsoleteKeyStrategy | undefined,
-      translation: await this.languagePackTranslationOptions(input),
+      translation: this.languagePackTranslationOptions(input, context),
       write: input.check !== true
     });
 
@@ -4247,19 +4254,6 @@ export class OperatorConsoleOperationsService {
 
 function languageScope(scope?: { kind: LocalePreferenceSubjectKind; subjectId: string } | undefined): LanguagePackScope {
   return scope ?? { kind: 'GLOBAL', subjectId: 'global' };
-}
-
-function collectDefaultLanguageCatalogs(): Record<string, MessageCatalog> {
-  const catalogs: Record<string, MessageCatalog> = {
-    [CORE_MESSAGE_NAMESPACE]: CORE_EN_MESSAGES
-  };
-  for (const { manifest } of OFFICIAL_PLUGINS) {
-    if (catalogs[manifest.messageNamespace]) {
-      throw new Error(`Duplicate message namespace: ${manifest.messageNamespace}`);
-    }
-    catalogs[manifest.messageNamespace] = manifest.defaultMessages;
-  }
-  return catalogs;
 }
 
 function languageGenerationResponse(

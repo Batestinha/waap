@@ -6,6 +6,7 @@ export const JOB_TYPES = [
   'outbox.send',
   'group.capabilityCheck',
   'contacts.refresh',
+  'languagePack.prepare',
   'plugin.job'
 ] as const;
 
@@ -19,6 +20,7 @@ export interface BotJobPayloads {
   'outbox.send': { limit?: number };
   'group.capabilityCheck': { chatId: string };
   'contacts.refresh': Record<string, never>;
+  'languagePack.prepare': { revisionId: string };
   'plugin.job': {
     commandConversation?: import('../../../packages/plugin-sdk/src/command-interaction').CommandConversationContext | undefined;
     pluginId: string;

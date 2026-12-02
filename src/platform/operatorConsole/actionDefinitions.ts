@@ -1007,6 +1007,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     ['language.disable', '/language disable', 'Disable a locale for a language-pack scope.', 'durable'],
     ['language.uninstall', '/language uninstall', 'Uninstall a language pack locale.', 'durable'],
     ['language.set', '/language set', 'Set a locale preference.', 'durable'],
+    ['language.revision.retry', '/language revision retry', 'Retry a language pack revision.', 'durable'],
+    ['language.revision.rollback', '/language revision rollback', 'Restore the previous pack revision.', 'durable'],
     ['language.generate', '/language generate', 'Generate or sync a local language pack.', 'durable'],
     ['language.reload', '/language reload', 'Reload runtime language catalogs.', 'cache'],
     ['language.status', '/language status', 'Read language-pack status.', 'none']

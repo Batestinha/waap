@@ -7,6 +7,6 @@ export * from './languagePackLoader';
 export * from './sourceCatalogs';
 export * from './languagePackTranslation';
 export * from './locale';
-export * from './openAiTranslationProvider';
+export * from './routedTranslation';
 export * from './schemas';
 export * from './types';

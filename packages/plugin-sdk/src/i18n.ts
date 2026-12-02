@@ -16,3 +16,18 @@ export interface ResolvedLocale {
   subjectId?: string | undefined;
   languagePackScopes: LanguagePackScope[];
 }
+
+export interface PluginTextTranslationInput {
+  text: string;
+  sourceLocale: string;
+  targetLocale: string;
+  signal?: AbortSignal | undefined;
+}
+export type PluginTextTranslationResult =
+  | { kind: 'translated'; text: string }
+  | { kind: 'unavailable'; reason: 'scope' | 'invalid-input' | 'cancelled' | 'no-route' | 'budget' };
+
+export interface PluginTranslationService {
+  /** For plugin-owned content in the current invocation. The caller owns any saved result. */
+  translateText(input: PluginTextTranslationInput): Promise<PluginTextTranslationResult>;
+}

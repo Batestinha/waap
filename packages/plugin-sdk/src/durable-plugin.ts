@@ -10,7 +10,7 @@ import type { PluginEphemeralStore } from './ephemeral-store';
 import type { StableIdentityAddressResolution } from './identity';
 import type { PollVoteReadback, PollVoteReadbackOptions, GroupParticipantSnapshot, GroupCapabilities, TransportAdapter, NormalizedMessage } from './transport';
 import type { MessageActor } from './message-actor';
-import type { TranslateFn, ResolvedLocale, LanguagePackScope } from './i18n';
+import type { TranslateFn, ResolvedLocale, LanguagePackScope, PluginTranslationService } from './i18n';
 import type { PluginManifest } from './manifest';
 import type { PluginRuntimeHooks } from './hooks';
 import type { PluginCancellationRegistration } from './cancellations';
@@ -18,7 +18,7 @@ import type { PluginServiceRegistration } from './services';
 import type { AssistantTool } from './assistant-tools';
 import type { CurrentManagedGroupMembershipMode } from './access-types';
 
-export interface PluginScopedI18n {
+export interface PluginScopedI18n extends PluginTranslationService {
   getDefaultLocale(): string;
   translator(locale: string, scopes?: LanguagePackScope[]): TranslateFn;
   translatorForIdentity(identityId: string, scopeId?: string): Promise<TranslateFn>;

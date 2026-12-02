@@ -270,13 +270,19 @@ docker compose run --rm operator-console npm run language-pack:generate -- --loc
 
 The generator preserves existing translated values, adds newly introduced source keys, and reports obsolete keys. New keys default to empty strings; use `--mode source` to copy English source text or `--mode todo` to prefix placeholders with `[TODO locale]`. Obsolete keys are kept by default and can be pruned with `--obsolete prune` or moved into `_obsolete.json` with `--obsolete file`.
 
-To machine-translate missing entries at generation time, opt in explicitly with `--translate` and store the OpenAI key in the DB-backed `openai.apiKey` bot setting. Translation defaults are controlled by the DB-backed `languagePack.translateOnSync` bot setting.
+Language packs include the source keys of installed packages. A plugin installation or update schedules a candidate revision for each enabled pack. Existing wording continues to render while the worker prepares the changed keys. **Language packs** shows the changed keys, the revision state and the actions to retry or restore a revision. Community edits remain scoped and take precedence over public wording.
 
-```bash
-docker compose run --rm operator-console npm run language-pack:generate -- --locale pt-BR --out ./language-packs/pt-BR --translate --provider openai --mode todo
+Machine translation uses enabled AI Accounts qualified for the exact source and target languages. The router prefers local accounts and enforces inherited local-only settings, account and installation limits, context size and timeouts on fallback. The database migration copies an existing encrypted `openai.apiKey` reference into a translation account. Register custom credentials in AI Accounts. For this transition, `--provider` and `--translation-model` filter the eligible accounts.
+
+To qualify a model, evaluate the 40 public examples on its account. A reviewer fluent in the target language grades each row of the resulting file as `accepted`, `style` or `meaning`. Approval requires all structural checks, at least 38 accepted outputs and zero meaning errors. Each direction has its own approval. Choose a new report filename for each evaluation.
+
+```sh
+npm run language-pack:qualify -- evaluate --account ACCOUNT --from en --to pt-PT --report trial.json
+npm run language-pack:qualify -- approve --account ACCOUNT --from en --to pt-PT --report trial.json --reviewer NAME
+npm run language-pack:generate -- --installed --locale pt-PT --out ./language-packs/pt-PT --translate --translate-stale
 ```
 
-Translation runs only during pack generation, never at WhatsApp message runtime. The generator validates that placeholders such as `{scopeId}`, slash commands such as `/language install`, and newline counts are preserved. Unsafe provider output falls back to `[TODO locale]` text and is recorded in `_translation-meta.json` for review. Use `--translate-stale` to refresh entries whose source hash changed, `--translate-existing` to re-translate all source keys, `--no-translate` to turn the DB-backed sync-time toggle off for one run, `--translation-model` to choose the OpenAI model, and `--api-key-setting` to use a different encrypted bot setting. Do not store API tokens in the repository.
+Offline `npm run language-pack:check` uses the shipped source snapshot. It validates placeholders, slash commands, conditions and line breaks. `--no-translate` overrides the sync-time toggle for a run. Regular WhatsApp sends render stored text. An explicit plugin content translation runs through the scoped SDK and returns its result to the caller.
 
 Export bounded audit history locally with:
 
@@ -698,7 +704,7 @@ Configuration migration callbacks receive the original layers plus enabled persi
 
 Older packages organized long settings with the shared `workbench` renderer (`rendererOptions.pluginId` and ordered `settingsSections` of control IDs; controls declare `ui.settingsPath` for Configure links). Current packages declare `operatorConsole.settings.sections` instead; see [the console's plugin vocabulary](operator-console-control-catalog.md#plugin-console-vocabulary). The shared message builder sends segmented field paths with expected values and stable array-item guards, keeping dots in message IDs literal. Autosaves retain active drafts and show conflicts without reloading the workspace.
 
-The Messages workspace edits one source value per message. Other languages are read-only generated copies, persisted with the source in the same optimistic write. Source edits update the scope language and all previously saved languages using the platform OpenAI translation provider (the encrypted `openai.apiKey` bot setting, "OpenAI API key"). Templates, conditions, mentions, commands and URLs are protected; translation or schema failures keep the draft and leave the stored configuration unchanged. Changes through structural configuration controls also regenerate changed source fields. Changing a scope or global language prepares and validates missing translations before committing the preference. Existing translations remain intact until their source is edited or the operator chooses Update translations.
+The Messages workspace edits one source value per message. Other languages are read-only generated copies, persisted with the source in the same optimistic write. Source edits update the scope language and all previously saved languages using a qualified model through AI Accounts. Templates, conditions, mentions, commands and URLs are protected; translation or schema failures keep the draft and leave the stored configuration unchanged. Changes through structural configuration controls also regenerate changed source fields. Changing a scope or global language prepares and validates missing translations before committing the preference. Existing translations remain intact until their source is edited or the operator chooses Update translations.
 
 Authored localized templates expose **Original language** beside their editor.
 Select the language the text was written in; you can search existing languages

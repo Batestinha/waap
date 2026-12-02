@@ -1,11 +1,9 @@
 import type { PrismaClient } from '@prisma/client';
 import { configuredMessagesSchema, isLocalizedText, localizedTextSchema } from '../../../packages/plugin-sdk/src/configuration';
-import { templateDirectiveEnd } from '../../../packages/plugin-sdk/src/templates';
+import { protectTemplateSyntax } from './protectedTranslationText';
 import type { AppConfig } from '../config/runtimeConfig';
-import { BotSettingsService, OPENAI_API_KEY_SETTING_KEY } from '../settings';
-import { SecretStore } from '../security/secretStore';
-import { OpenAiTranslationProvider } from './openAiTranslationProvider';
-import { buildTranslationEntry, sourceTextHash, validateTranslatedValue, type TranslationProvider } from './languagePackTranslation';
+import { RoutedTranslationProvider, type TranslationContext } from './routedTranslation';
+import { buildTranslationEntry, validateTranslatedValue, type TranslationProvider } from './languagePackTranslation';
 import { normalizeLocale } from './locale';
 
 type FieldPath = Array<string | number>;
@@ -20,17 +18,8 @@ interface TextField {
 }
 export type ConfiguredTextTranslationProvider = () => Promise<TranslationProvider>;
 
-export async function configuredTextTranslationProvider(db: PrismaClient, config: AppConfig): Promise<TranslationProvider> {
-  const settings = new BotSettingsService(db);
-  const account = await db.assistantModelAccount.findFirst({
-    where: { provider: 'openai', accessType: 'api', enabled: true, encryptedCredential: { not: null } },
-    orderBy: { position: 'asc' }
-  });
-  const apiKey = account?.encryptedCredential
-    ? await new SecretStore(config).decryptSecretAsync(account.encryptedCredential)
-    : await settings.getSecret(OPENAI_API_KEY_SETTING_KEY, config);
-  if (!apiKey) throw Object.assign(new Error('Automatic translation needs an active OpenAI API account in Assistant accounts.'), { statusCode: 503 });
-  return new OpenAiTranslationProvider({ apiKey, fetchFn: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(45_000) }) });
+export function configuredTextTranslationProvider(db: PrismaClient, config: AppConfig, context: TranslationContext): TranslationProvider {
+  return new RoutedTranslationProvider(db, config, { ...context, accountWidePrivate: true });
 }
 
 /** One authored value per field; the other languages are stored outputs. Stable
@@ -162,30 +151,4 @@ async function translateFields(changes: Array<{ field: TextField; targets: strin
     }
   }
   for (const write of writes) write();
-}
-
-/** Keep conditions (including JSON predicates), mentions, variables, URLs and
- * commands opaque. Translate prose separately inside each conditional branch. */
-function protectTemplateSyntax(source: string): { text: string; restore: (text: string) => string } {
-  const literals: string[] = [];
-  const directives: string[] = [];
-  const prefix = `WABP_KEEP_${sourceTextHash(source).slice(0, 12)}_`;
-  let text = '';
-  for (let index = 0; index < source.length;) {
-    const rest = source.slice(index);
-    const directive = rest.startsWith('{{');
-    const literal = directive ? source.slice(index, templateDirectiveEnd(source, index) + 2)
-      : /^(?:\{[A-Za-z][A-Za-z0-9_-]*\}|https?:\/\/[^\s<>]+|\/[A-Za-z][A-Za-z0-9_-]*)/u.exec(rest)?.[0];
-    if (literal) {
-      const token = `{${prefix}${literals.length}}`;
-      text += token; literals.push(literal);
-      if (directive) directives.push(token);
-      index += literal.length;
-    } else { text += source[index]; index += 1; }
-  }
-  return { text, restore: translated => {
-    const directiveOrder = [...translated.matchAll(new RegExp(`\\{${prefix}\\d+\\}`, 'gu'))].map(match => match[0]).filter(token => directives.includes(token));
-    if (JSON.stringify(directiveOrder) !== JSON.stringify(directives)) throw new Error('Translation moved template conditions or mentions.');
-    return translated.replace(new RegExp(`\\{${prefix}(\\d+)\\}`, 'gu'), (_match, index: string) => literals[Number(index)]!);
-  } };
 }

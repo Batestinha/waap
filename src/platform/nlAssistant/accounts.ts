@@ -35,6 +35,8 @@ import {
   createExternalAssistantModel,
   type AssistantModel,
   type AssistantModelInput,
+  type AssistantModelTokenUsage,
+  type AssistantClassificationRequest,
   type ExternalAssistantModelProvider
 } from './model';
 
@@ -161,11 +163,11 @@ export interface AssistantAccountRouteStore {
 }
 
 export class PrismaAssistantAccountRouteStore implements AssistantAccountRouteStore {
-  constructor(private readonly db: PrismaClient = prisma) {}
+  constructor(private readonly db: PrismaClient = prisma, private readonly purpose: 'conversation' | 'translation' = 'conversation') {}
 
   async listActive(): Promise<AssistantAccountRecord[]> {
     return await this.db.assistantModelAccount.findMany({
-      where: { enabled: true, conversationEnabled: true },
+      where: { enabled: true, ...(this.purpose === 'conversation' && { conversationEnabled: true }) },
       orderBy: { position: 'asc' }
     }) as AssistantAccountRecord[];
   }
@@ -219,6 +221,17 @@ export function createSubscriptionAssistantModel(runtime: AssistantSubscriptionR
   timeoutMs: number;
 }): AssistantModel {
   return {
+    classify: async (input) => {
+      const result = await assistantSubscriptionFetch(runtime, `/v1/accounts/${encodeURIComponent(account.id)}/complete`, {
+        method: 'POST', signal: input.signal,
+        body: JSON.stringify({ provider: account.provider, model: account.model, effort: 'low',
+          timeoutMs: options.timeoutMs, system: input.system, prompt: input.data, schema: input.schema })
+      });
+      if (!result || typeof result !== 'object' || !('text' in result) || typeof result.text !== 'string') {
+        throw new Error('Invalid structured completion');
+      }
+      return { text: result.text };
+    },
     decide: async (input) => {
       const result = await assistantSubscriptionFetch(runtime, `/v1/accounts/${encodeURIComponent(account.id)}/complete`, {
         method: 'POST',
@@ -398,6 +411,15 @@ export function assistantAccountModelFactory(appConfig: AppConfig, options: {
   };
 }
 
+interface RoutedOperation<T> {
+  signal?: AbortSignal | undefined;
+  promptTokens: number | (() => number);
+  outputTokens: number;
+  eligible?(account: AssistantAccountRecord): boolean;
+  onUsage?: ((usage: AssistantModelTokenUsage) => void) | undefined;
+  invoke(model: AssistantModel, account: AssistantAccountRecord, signal: AbortSignal, report: (usage: AssistantModelTokenUsage) => void): Promise<T>;
+}
+
 /** Tries accounts in preference order for one model turn. Re-reads the list
  * each turn so operator changes apply immediately, including mid-task.
  * The router narrows the list to the task's locality (a scope that keeps AI
@@ -424,17 +446,45 @@ export class FailoverAssistantModel implements AssistantModel {
   }
 
   async decide(input: AssistantModelInput): Promise<unknown> {
+    return this.route({
+      signal: input.signal, onUsage: input.onUsage,
+      promptTokens: () => estimatePromptTokens(assistantPromptCharacters(input)), outputTokens: ASSISTANT_TURN_OUTPUT_TOKENS,
+      invoke: (model, _account, signal, onUsage) => {
+        input.onReasoningEffort?.(undefined);
+        return model.decide({ ...input, signal, onUsage });
+      }
+    });
+  }
+
+  /** Validation runs inside the attempt so a malformed response can fail over. */
+  async structured<T>(input: Omit<AssistantClassificationRequest, 'signal'> & { signal?: AbortSignal | undefined },
+    eligible: (account: AssistantAccountRecord) => boolean, parse: (text: string, account: AssistantAccountRecord) => T): Promise<T> {
+    return this.route({
+      signal: input.signal, eligible,
+      promptTokens: estimatePromptTokens(input.system.length + input.data.length + JSON.stringify(input.schema).length + 64),
+      outputTokens: input.outputTokens,
+      invoke: async (model, account, signal, report) => {
+        if (!model.classify) throw new Error('Structured completion unavailable');
+        const result = await model.classify({ ...input, signal });
+        report(result);
+        return parse(result.text, account);
+      }
+    });
+  }
+
+  private async route<T>(input: RoutedOperation<T>): Promise<T> {
+    input.signal?.throwIfAborted();
     const now = this.options.now ?? (() => new Date());
     const deadline = now().getTime() + this.turnBudgetMs;
     const task = this.options.task ?? ASSISTANT_CONVERSATION_TASK;
-    const [accounts, scope, snapshot] = await Promise.all([
+    const [available, scope, snapshot] = await Promise.all([
       this.options.store.listActive(),
       this.options.scopeLocality?.() ?? Promise.resolve<AssistantScopeLocality>('any'),
       this.options.budget?.snapshot(now())
     ]);
-    // Only a small context needs the prompt measured; cloud contexts take any assistant turn.
-    const promptTokens = accounts.some((account) => assistantAccountContextTokens(account) < DEFAULT_CLOUD_CONTEXT_TOKENS)
-      ? estimatePromptTokens(assistantPromptCharacters(input)) : 0;
+    const accounts = input.eligible ? available.filter(input.eligible) : available;
+    const promptTokens = typeof input.promptTokens === 'number' ? input.promptTokens
+      : accounts.some(account => assistantAccountContextTokens(account) < DEFAULT_CLOUD_CONTEXT_TOKENS) ? input.promptTokens() : 0;
     const failures: Array<{ accountId: string; code: string }> = [];
     const installation = snapshot?.installation;
     if (installation && monthlyInstallationLimitReached(installation)) {
@@ -442,11 +492,17 @@ export class FailoverAssistantModel implements AssistantModel {
       throw new AssistantAccountsExhaustedError(failures, this.usageSummary());
     }
     const plan = planAssistantRoute({
-      accounts, now: now(), task: task.locality, scope, promptTokens, outputTokens: ASSISTANT_TURN_OUTPUT_TOKENS,
+      accounts, now: now(), task: task.locality, scope, promptTokens, outputTokens: input.outputTokens,
       usage: (accountId) => usageTotals(snapshot?.accounts.get(accountId))
     });
     this.skipped.push(...plan.skipped);
     for (const account of plan.attempts) {
+      input.signal?.throwIfAborted();
+      if (input.eligible && this.options.scopeLocality && assistantAccountLocality(account) === 'cloud' &&
+        await this.options.scopeLocality() === 'local-only') {
+        failures.push({ accountId: account.id, code: 'locality_local_only' });
+        continue;
+      }
       const remaining = deadline - now().getTime();
       if (remaining <= 0) break;
       if (this.options.budget) {
@@ -472,10 +528,10 @@ export class FailoverAssistantModel implements AssistantModel {
         });
       };
       try {
-        const result = await this.attempt(account, { ...input, onUsage: (reported) => {
-          usage = reported;
+        const result = await this.attempt(account, input, (reported) => {
+          usage = { inputTokens: reported.inputTokens, outputTokens: reported.outputTokens };
           input.onUsage?.(reported);
-        } }, Math.min(this.options.attemptTimeoutMs, remaining));
+        }, Math.min(this.options.attemptTimeoutMs, remaining));
         await record(true);
         logger.info({ accountId: account.id, provider: account.provider, accessType: account.accessType, model: account.model,
           reasoningEffort: account.reasoningEffort ?? null, failedAttempts: failures.length,
@@ -494,6 +550,7 @@ export class FailoverAssistantModel implements AssistantModel {
         failures.push({ accountId: account.id, code: failure.code });
         logger.warn({ accountId: account.id, provider: account.provider, accessType: account.accessType, code: failure.code, kind: failure.kind },
           'Assistant account attempt failed');
+        if (input.eligible && failure.code === 'invalid_response') continue;
         await this.options.store.recordFailure(account, failure, now()).catch((stateError: unknown) => {
           logger.warn({ accountId: account.id, error: stateError }, 'Assistant account state update failed');
         });
@@ -505,7 +562,7 @@ export class FailoverAssistantModel implements AssistantModel {
     throw new AssistantAccountsExhaustedError(failures, this.usageSummary());
   }
 
-  private async attempt(account: AssistantAccountRecord, input: AssistantModelInput, timeoutMs: number): Promise<unknown> {
+  private async attempt<T>(account: AssistantAccountRecord, input: RoutedOperation<T>, report: (usage: AssistantModelTokenUsage) => void, timeoutMs: number): Promise<T> {
     const controller = new AbortController();
     const onAbort = () => controller.abort(input.signal?.reason);
     if (input.signal?.aborted) onAbort();
@@ -519,10 +576,9 @@ export class FailoverAssistantModel implements AssistantModel {
       }, timeoutMs);
     });
     try {
-      input.onReasoningEffort?.(undefined);
       const model = await this.options.createModel(account);
       // Raced so a provider call that ignores its signal cannot hold the turn.
-      return await Promise.race([model.decide({ ...input, signal: controller.signal }), timedOut]);
+      return await Promise.race([input.invoke(model, account, controller.signal, report), timedOut]);
     } finally {
       clearTimeout(timer);
       input.signal?.removeEventListener('abort', onAbort);

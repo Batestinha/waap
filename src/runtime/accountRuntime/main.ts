@@ -1,3 +1,4 @@
+import { prepareLanguageRevision, scheduleLanguageRevisions } from '../../platform/i18n/languagePackRevisions';
 import { AssistantCommandDiscovery } from '../../platform/nlAssistant/discoveryCache';
 import { knownGroupSettingsStore } from '../../platform/pluginRuntime/runtime/groupSettingsInEffect';
 import { takeOverStopSignals } from './stopSignals';
@@ -427,7 +428,8 @@ async function main(): Promise<void> {
       .catch((error) => logger.warn({ error }, 'Crew hand-off reclaim failed'));
   }, 2 * 60_000);
   crewReclaimTimer.unref?.();
-  const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
+  const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+    onPackEnabled: () => scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue) });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, undefined, chatReadConfinements);
   const archiveGroupUrl = chatArchiveWebConfig ? createChatArchiveGroupUrlResolver({ db: prisma,
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID,
@@ -477,6 +479,7 @@ async function main(): Promise<void> {
   }
   await i18n.reloadInstalledLanguagePacks();
   await i18n.initializeMessageCatalogs(loadedPluginManifests);
+  await scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue);
   const router = new CommandRouter(
     new CommandGuard(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, identityAddresses, pluginManager, privateCommandReach),
     new PrismaAuditLogger(),
@@ -1545,6 +1548,11 @@ async function main(): Promise<void> {
         groups: groupManager,
         contacts: new ContactCacheService(),
         interactiveMessageActive: () => interactiveMessageOperations > 0,
+        prepareLanguageRevision: async revisionId => {
+          await prepareLanguageRevision(prisma, config, revisionId);
+          await i18n.reloadInstalledLanguagePacks();
+          await i18n.initializeMessageCatalogs(loadedPluginManifests);
+        },
         pluginEvents: pluginEventDispatcher
       });
         outboxWorker = nextOutboxWorker;

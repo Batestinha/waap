@@ -1,3 +1,4 @@
+import type { PluginTranslationService } from './i18n';
 import type { PluginCommandRouter } from './commands';
 import type { ScopeClock, ScopeClockContext } from './clock';
 import type { TranslateFn } from './i18n';
@@ -12,7 +13,7 @@ export interface PluginDiagnosticLogger {
 
 export interface PluginCommandContext {
   router: PluginCommandRouter;
-  i18n: { translator(locale: string): TranslateFn };
+  i18n: Partial<PluginTranslationService> & { translator(locale: string): TranslateFn };
   logger?: PluginDiagnosticLogger | undefined;
   services?: PluginServiceCaller | undefined;
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;

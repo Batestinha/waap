@@ -46,6 +46,34 @@ export function seedMessageCatalog(namespace: string, seeds: Record<string, Mess
   return configuredMessagesSchema.parse({ version: 1, namespace, defaultLocale: saved?.defaultLocale ?? 'en', catalogs });
 }
 
+/**
+ * Project just this plugin's public defaults from enabled packs. Ancestors are
+ * applied before the current scope. Configuration layers already contain any
+ * saved community/identity wording, which always takes precedence.
+ */
+export async function seedConfiguredPackMessages(db: PrismaClient, accountId: string, scopeId: string,
+  manifest: { configuration?: { configuredMessages?: boolean | undefined } | undefined; messageNamespace: string; defaultMessages: MessageCatalog },
+  config: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (!manifest.configuration?.configuredMessages) return config;
+  const namespace = manifest.messageNamespace;
+  const rows = await db.$queryRaw<Array<{ locale: string; catalog: unknown }>>`
+    WITH RECURSIVE lineage AS (
+      SELECT id, "parentScopeId", 0 AS depth FROM "Scope" WHERE id = ${scopeId} AND "whatsAppAccountId" = ${accountId}
+      UNION ALL SELECT parent.id, parent."parentScopeId", child.depth + 1
+        FROM "Scope" parent JOIN lineage child ON child."parentScopeId" = parent.id
+        WHERE parent."whatsAppAccountId" = ${accountId} AND child.depth < 16
+    )
+    SELECT pack.locale, pack."catalogsJson" -> ${namespace}::text AS catalog
+      FROM "LanguagePackInstallation" pack LEFT JOIN lineage ON pack."scopeId" = lineage.id
+      WHERE pack."whatsAppAccountId" = ${accountId} AND pack.enabled AND pack."catalogsJson" ? ${namespace}
+        AND (pack."scopeKind" = 'GLOBAL' OR (pack."scopeKind" = 'SCOPE' AND lineage.id IS NOT NULL))
+      ORDER BY (pack."scopeKind" = 'GLOBAL') DESC, lineage.depth DESC, pack."installedAt", pack.id`;
+  const seeds: MessageCatalogSeeds = { en: manifest.defaultMessages };
+  for (const row of rows) seeds[row.locale] = { ...seeds[row.locale], ...z.record(z.string()).parse(row.catalog) };
+  const saved = config.messages === undefined ? undefined : configuredMessagesSchema.parse(config.messages);
+  return { ...config, messages: seedMessageCatalog(namespace, seeds, saved) };
+}
+
 /** Change only values still equal to the last installed source; preserve operator edits. */
 export function refreshUntouchedMessageCatalog(namespace: string, previous: MessageCatalogSeeds, incoming: MessageCatalogSeeds, saved: ConfiguredMessages): ConfiguredMessages {
   const emptySaved = { ...saved, catalogs: Object.fromEntries(Object.keys(saved.catalogs).map((locale) => [locale, {}])) };

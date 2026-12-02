@@ -1,3 +1,4 @@
+import { seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
 import { migrateMemberRules } from "./memberRulesMigration";
 import { assertRulesCommandOwner, needsWorkspaceCutover } from './retiredPluginAliases';
 import { workspaceDependency, managerId } from './workspacePluginCutover';
@@ -313,9 +314,10 @@ export class PluginManager {
 
   private async resolvedConfig(manifest: PluginManifest, scopeId: string, merged: Record<string, unknown>, clockContext?: ScopeClockContext, forSave = false, actorIdentityId?: string): Promise<Record<string, unknown>> {
     const paths = manifest.scopeClock?.timezoneConfigPaths;
+    const seeded = await seedConfiguredPackMessages(this.db, this.whatsAppAccountId, scopeId, manifest, merged);
     const config = paths?.length
-      ? bindScopeClockDefaults(merged, manifest.scopeClock!, (await this.clockFor(scopeId, clockContext)).timezone)
-      : merged;
+      ? bindScopeClockDefaults(seeded, manifest.scopeClock!, (await this.clockFor(scopeId, clockContext)).timezone)
+      : seeded;
     if (!forSave && manifest.configuration?.localizedText) {
       let locale = configuredTextLocale(scopeId);
       if (!locale) {
@@ -324,7 +326,7 @@ export class PluginManager {
         const resolved = actorIdentityId ? await i18n.resolveIdentityLocale(actorIdentityId, scopeId) : await i18n.resolveScopeLocale(scopeId);
         locale = { locale: resolved.locale, fallbackLocales: i18n.localeFallbackChain(resolved.locale, resolved.languagePackScopes) };
       }
-      return (manifest.runtimeConfigSchema ?? manifest.configSchema).parse(resolveLocalizedTextTree(config, locale.locale, locale.fallbackLocales));
+      return (manifest.runtimeConfigSchema ?? manifest.configSchema).parse(resolveLocalizedTextTree(manifest.configuration.configuredMessages ? manifest.configSchema.parse(config) : config, locale.locale, locale.fallbackLocales));
     }
     return (forSave ? manifest.configSchema : manifest.runtimeConfigSchema ?? manifest.configSchema).parse(config);
   }

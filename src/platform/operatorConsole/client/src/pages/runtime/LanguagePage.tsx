@@ -145,8 +145,10 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction; 
       {packs.length ? <div className="m-list">
         {packs.map((pack) => {
           const enabled = pack.enabled !== false;
-          return <EntityRow
-            key={`${stringValue(pack.locale)}:${stringValue(pack.scopeKind)}:${stringValue(pack.scopeId)}`}
+          const revisions = asArray(pack.revisions).map(asRecord);
+          const act = (id: string, revision: JsonRecord) => props.runAction({ actionId: 'language.revision.' + id,
+            body: { revisionId: stringValue(revision.id) }, confirm: true, successMessage: id === 'retry' ? 'Revision queued.' : 'Previous revision restored.' });
+          return <div key={stringValue(pack.id, stringValue(pack.locale))}><EntityRow
             leading={<RowIcon tone={enabled ? 'neutral' : 'warning'}><PackageCheck size={18} /></RowIcon>}
             title={stringValue(pack.displayName, stringValue(pack.locale))}
             subtitle={[stringValue(pack.locale), stringValue(pack.version) ? `version ${stringValue(pack.version)}` : '', stringValue(pack.scopeKind, 'GLOBAL') === 'GLOBAL' ? 'everywhere' : 'one shared setting',
@@ -157,7 +159,22 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction; 
               {!props.compact ? <Button size="small" onClick={() => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'GLOBAL', subjectId: 'global', locale: stringValue(pack.locale) }, confirm: true, successMessage: 'Bot language updated.' })}>Make default</Button> : null}
               <Button size="small" danger icon={<Trash2 size={14} />} aria-label="Delete language pack" onClick={() => void run('language.uninstall', pack, 'Language pack deleted.')} />
             </Space>}
-          />;
+          />
+            {!props.compact && revisions.length > 0 && <details><summary>Translation revisions</summary>
+              {revisions.map(revision => <div key={stringValue(revision.id)}>
+                <strong>{stringValue(revision.state)}</strong> · {asArray(revision.changedKeysJson).length} changed keys
+                {revision.errorCode ? <span> · Translation or source update needs attention</span> : null}
+                {['failed', 'rolled_back'].includes(stringValue(revision.state)) && revision.previousId === pack.activeRevisionId &&
+                  <Button size="small" onClick={() => void act('retry', revision)}>Retry</Button>}
+                {revision.id === pack.activeRevisionId && Boolean(revision.previousId) &&
+                  <Button size="small" onClick={() => void act('rollback', revision)}>Restore previous</Button>}
+                <ul>{asArray(revision.changedKeysJson).map(asRecord).map(key => <li key={JSON.stringify([key.namespace, key.key])}>{stringValue(key.key)}</li>)}</ul>
+              </div>)}
+            </details>}
+            {!props.compact && asArray(pack.refreshConflictsJson).length > 0 && <details><summary>Wording conflicts</summary><ul>
+              {asArray(pack.refreshConflictsJson).map(asRecord).map(conflict => <li key={JSON.stringify([conflict.namespace, conflict.key])}>{stringValue(conflict.key)} · {stringValue(conflict.reason)}</li>)}
+            </ul></details>}
+          </div>;
         })}
       </div> : <EmptyState compact icon={<PackageCheck size={22} />} title="Only the built-in language" description="Generate or install a pack under Operations → Language packs." />}
     </Section>

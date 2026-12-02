@@ -138,19 +138,23 @@ const MAX_SCOPE_DEPTH = 16;
 
 /** A scope keeps AI local when it or any ancestor says so. Read errors propagate, so nothing reaches the cloud unchecked. */
 export async function resolveAssistantScopeLocality(db: PrismaClient | Prisma.TransactionClient,
-  scopeId: string | null | undefined): Promise<AssistantScopeLocality> {
+  scopeId: string | null | undefined, accountId?: string): Promise<AssistantScopeLocality> {
   const seen = new Set<string>();
   let current = scopeId ?? null;
   while (current && !seen.has(current) && seen.size < MAX_SCOPE_DEPTH) {
     seen.add(current);
     const scope = await db.scope.findUnique({
-      where: { id: current },
+      where: { id: current, ...(accountId && { whatsAppAccountId: accountId }) },
       select: { parentScopeId: true, assistantAiPolicy: { select: { locality: true } } }
     });
-    if (!scope) break;
+    if (!scope) {
+      if (accountId) throw new Error('Translation scope is unavailable.');
+      break;
+    }
     if (scope.assistantAiPolicy?.locality === 'local-only') return 'local-only';
     current = scope.parentScopeId;
   }
+  if (accountId && current) throw new Error('Incomplete translation scope hierarchy.');
   return 'any';
 }
 

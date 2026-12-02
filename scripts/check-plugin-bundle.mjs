@@ -11,12 +11,13 @@ assert.deepEqual(directories('src/plugins/official'), bundled, 'Only the declare
 assert.equal(existsSync(path.join(root, 'src/plugins/official-catalog')), false, 'Optional catalog payloads must be fetched from WABS');
 const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 assert.equal(manifest.dependencies['geo-tz'], undefined, 'Geocoding data belongs to its optional provider');
-const namespaces = ['core', ...bundled.map(name => `official.${name}`)];
+const sourceSnapshot = JSON.parse(readFileSync(path.join(root, 'language-packs/plugin-sources.json'), 'utf8'));
+const namespaces = ['core', ...bundled.map(name => `official.${name}`), ...Object.keys(sourceSnapshot)];
 const pack = JSON.parse(readFileSync(path.join(root, 'language-packs/pt-PT/language-pack.json'), 'utf8'));
 assert.deepEqual([...pack.namespaces].sort(), namespaces.sort());
 const catalogs = readdirSync(path.join(root, 'language-packs/pt-PT'))
   .filter(name => name.startsWith('official.') && name.endsWith('.json')).sort();
-assert.deepEqual(catalogs, bundled.map(name => `official.${name}.json`));
+assert.deepEqual(catalogs, namespaces.filter(ns => ns !== 'core').map(ns => `${ns}.json`).sort());
 if (process.argv.includes('--compiled') || process.argv.includes('--image')) {
   assert.deepEqual(directories('dist/src/plugins/official'), bundled, 'Compiled output retains optional implementations');
   assert.equal(existsSync(path.join(root, 'dist/src/plugins/official-catalog')), false);

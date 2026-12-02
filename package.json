@@ -31,6 +31,7 @@
     "dev:worker": "docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile worker up worker",
     "deps:update": "node scripts/update-dependencies.mjs",
     "deps:update:scheduler": "node scripts/dependency-update-scheduler.mjs",
+    "language-pack:qualify": "tsx src/tools/qualifyTranslation.ts",
     "language-pack:check": "tsx src/tools/generateLanguagePack.ts --check --check-translations --locale pt-PT --out ./language-packs/pt-PT",
     "language-pack:generate": "tsx src/tools/generateLanguagePack.ts",
     "lint": "npm run typecheck && npm run operator-console:lint-ui && npm run boundary:check",

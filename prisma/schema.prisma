@@ -1529,6 +1529,8 @@ model LanguagePackInstallation {
   sourceCatalogsJson   Json?
   sourceProvenanceJson Json?
   refreshConflictsJson Json?
+  activeRevisionId     String?
+  revisions            LanguagePackRevision[]
   installedAt          DateTime                    @default(now())
   updatedAt            DateTime                    @updatedAt
   account              WhatsAppAccount             @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
@@ -1540,6 +1542,25 @@ model LanguagePackInstallation {
   @@index([scopeKind, scopeId, locale, enabled])
   @@index([locale, enabled])
   @@index([enabled])
+}
+
+model LanguagePackRevision {
+  id                 String   @id @default(cuid())
+  installationId     String
+  sourceDigest       String
+  previousId         String   @default("")
+  state              String
+  sourceHashesJson   Json
+  changedKeysJson    Json
+  generatedJson      Json
+  publicCatalogsJson Json?
+  errorCode          String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  installation       LanguagePackInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  @@unique([installationId, previousId, sourceDigest])
+  @@index([installationId, createdAt])
 }
 
 model LocalePreference {

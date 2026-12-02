@@ -1,3 +1,4 @@
+import { prepareLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
 import { createFreshScopeMembershipReader } from '../governance/authz/freshScopeMembership';
 import { historyCourierId } from '../pluginRuntime/hostContracts';
 import { knownGroupSettingsStore } from '../pluginRuntime/runtime/groupSettingsInEffect';
@@ -110,7 +111,8 @@ async function main(): Promise<void> {
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
   }));
 
-  const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID });
+  const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+    onPackEnabled: () => scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue) });
   const ownerManager = new OwnerManager(
     config,
     prisma,
@@ -179,6 +181,7 @@ async function main(): Promise<void> {
     logger
   });
   const queue = createJobQueue(config);
+  await scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue);
   const assistantContinuationQueue = createAssistantContinuationQueue(config);
   const outboxQueue = createOutboxDeliveryQueue(config);
   const outbox = new OutboxService(
@@ -530,6 +533,11 @@ async function main(): Promise<void> {
       flowEngine,
       groups: groupManager,
       contacts: new ContactCacheService(),
+      prepareLanguageRevision: async revisionId => {
+        await prepareLanguageRevision(prisma, config, revisionId);
+        await i18n.reloadInstalledLanguagePacks();
+        await i18n.initializeMessageCatalogs(pluginRuntime.plugins.map(plugin => plugin.manifest));
+      },
       pluginEvents
     });
   } catch (error) {

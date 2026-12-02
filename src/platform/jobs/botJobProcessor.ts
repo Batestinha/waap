@@ -13,6 +13,7 @@ import { createRedisConnection, getBotQueueName, JOB_PRIORITIES } from './queue'
 import { commandConversationExecution } from '../../adminBot/router/commandConversation';
 
 export interface BotJobProcessorDeps {
+  prepareLanguageRevision?: ((revisionId: string) => Promise<void>) | undefined;
   transport: TransportAdapter;
   outboxQueue: OutboxDeliveryQueue;
   flowEngine: FlowEngine;
@@ -24,6 +25,10 @@ export interface BotJobProcessorDeps {
 
 export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJobProcessorDeps): Promise<void> {
   switch (job.data.type) {
+    case 'languagePack.prepare':
+      if (!deps.prepareLanguageRevision) throw new Error('Language pack worker unavailable');
+      await deps.prepareLanguageRevision(job.data.payload.revisionId);
+      break;
     case 'workflow.reconcile':
       logger.info({
         stage: 'queue', workflowId: job.data.payload.runId,

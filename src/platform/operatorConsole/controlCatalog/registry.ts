@@ -1,3 +1,4 @@
+import { seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
 import { workspaceCapabilityOptionsKey, workspaceCapabilityOptionsSchema } from '../../../../packages/plugin-sdk/src/controls';
 import { pluginConfigurationPermissionActions } from '../../../../packages/plugin-sdk/src/configuration';
 import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../../governance/scopes/scopeClock';
@@ -513,7 +514,7 @@ export class ControlCatalogService {
     const { runtime, namespace, seeds, scopeSeeds } = await this.messageCatalogInput(descriptor, patch);
     await new MessageCatalogService(this.db, runtime.whatsAppAccountId).save({ namespace, seeds, scopeSeeds, scopeId: patch.scopeId,
       fieldPath: patch.fieldPath, expectedValue: patch.expectedValue, value: patch.value, scopeLocale: await this.scopeLocale(patch),
-      provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime)) });
+      provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime), { feature: namespace, scopeId: patch.scopeId, accountId: runtime.whatsAppAccountId }) });
   }
 
   private async readPluginScopeConfig(descriptor: ControlDescriptor, context: ControlReadContext, session?: PluginManifestReadSession): Promise<ControlValueResponse> {
@@ -523,7 +524,7 @@ export class ControlCatalogService {
     const runtime = await this.runtimeControlContext(context);
     const scopeId = context.scopeId;
     const topLevelEnablement = isTopLevelPluginEnablementControl(descriptor);
-    const defaultConfig = await this.pluginDefaultConfig(descriptor.storage.pluginId, session);
+    const defaultConfig = await this.pluginDefaultConfig(descriptor.storage.pluginId, session, runtime.whatsAppAccountId, scopeId);
     const staticDefaultValue = topLevelEnablement ? false : getPath(defaultConfig, descriptor.storage.path) ?? descriptor.defaultValue;
     if (!scopeId) {
       return this.valueResponse(descriptor, staticDefaultValue, 'default', {
@@ -891,7 +892,7 @@ export class ControlCatalogService {
     // Compare against the same effective default the editor was shown, including
     // first-time setup where no stored control value exists yet.
     if (getPath(next, descriptor.storage.path) === undefined && Object.hasOwn(context, 'expectedValue')) {
-      const defaults = await this.pluginDefaultConfig(descriptor.storage.pluginId);
+      const defaults = await this.pluginDefaultConfig(descriptor.storage.pluginId, undefined, runtime.whatsAppAccountId, scopeId);
       const fallback = await this.seededDefaultInScopeLocale(descriptor.storage.pluginId, scopeId,
         await this.contextualPluginDefaultValue(descriptor, runtime, scopeId, getPath(defaults, descriptor.storage.path) ?? descriptor.defaultValue), context);
       setPath(next, descriptor.storage.path, structuredClone(fallback));
@@ -929,7 +930,7 @@ export class ControlCatalogService {
     const validatedInput = manifest.scopeClock?.timezoneConfigPaths.length
       ? bindScopeClockDefaults(next, manifest.scopeClock, (await new ScopeClockService(this.db, runtime.whatsAppAccountId).clockFor(scopeId)).timezone)
       : next;
-    let parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(validatedInput), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
+    let parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, validatedInput)), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
     if (!isRecord(parsed)) {
       throw httpError(400, `Plugin ${descriptor.storage.pluginId} config schema must resolve to an object.`);
     }
@@ -940,7 +941,7 @@ export class ControlCatalogService {
       const translation = {
         config: parsed, namespace: manifest.pluginId,
         scopeLocale: scopeLocale!,
-        provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime))
+        provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime), { feature: manifest.pluginId, scopeId, accountId: runtime.whatsAppAccountId })
       };
       if (context.fieldPath) {
         await translateConfiguredText({ ...translation,
@@ -948,7 +949,7 @@ export class ControlCatalogService {
           fieldPath: [...descriptor.storage.path.split('.'), ...context.fieldPath] });
       } else {
         await translateChangedConfiguredText({ ...translation,
-          previous: seededPrevious(manifest.configSchema.parse(cloneJsonRecord(existing?.configJson)) as Record<string, unknown>, existing?.configJson, scopeLocale!) });
+          previous: seededPrevious(manifest.configSchema.parse(await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, cloneJsonRecord(existing?.configJson))) as Record<string, unknown>, existing?.configJson, scopeLocale!) });
       }
       // Validate translated lengths, template syntax and allowed variables too.
       parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(parsed), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
@@ -1071,12 +1072,13 @@ export class ControlCatalogService {
     return seeded;
   }
 
-  private async pluginDefaultConfig(pluginId: string, session?: PluginManifestReadSession): Promise<Record<string, unknown>> {
+  private async pluginDefaultConfig(pluginId: string, session?: PluginManifestReadSession, accountId?: string, scopeId?: string): Promise<Record<string, unknown>> {
     const manifest = await this.pluginManifest(pluginId, session);
     if (!manifest) {
       return {};
     }
-    const parsed = manifest.configSchema.safeParse({});
+    const defaults = accountId && scopeId ? await seedConfiguredPackMessages(this.db, accountId, scopeId, manifest, {}) : {};
+    const parsed = manifest.configSchema.safeParse(defaults);
     return parsed.success && isRecord(parsed.data) ? parsed.data : {};
   }
 

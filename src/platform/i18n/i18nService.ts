@@ -1,3 +1,8 @@
+import type { PluginTextTranslationInput, PluginTextTranslationResult } from '../../../packages/plugin-sdk/src/i18n';
+import type { AppConfig } from '../config/runtimeConfig';
+import { AssistantAccountsExhaustedError } from '../nlAssistant/accounts';
+import { buildTranslationEntry } from './languagePackTranslation';
+import { RoutedTranslationProvider } from './routedTranslation';
 import { isDeepStrictEqual } from 'node:util';
 import { loadConfig } from '../config/runtimeConfig';
 import { configuredTextTranslationProvider, translateMissingConfiguredLocale } from './configuredTextTranslation';
@@ -18,7 +23,7 @@ import {
   CORE_MESSAGE_NAMESPACE,
   CORE_PT_PT_SECURITY_MESSAGES
 } from './defaultCatalog';
-import { localeFallbacks, normalizeLocale } from './locale';
+import { isValidLocale, localeFallbacks, normalizeLocale } from './locale';
 import { readLanguagePackDirectory } from './languagePackLoader';
 import { readyNaturalDateParserForLocale } from '../naturalDate/chronoLocale';
 import {
@@ -39,6 +44,7 @@ import type {
 import { ensureWhatsAppAccount, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 
 interface I18nServiceOptions {
+  onPackEnabled?: (() => Promise<void>) | undefined;
   translationProvider?: TranslationProvider | undefined;
   catalogSources?: LanguageCatalogSourceProvider | undefined;
   db?: PrismaClient | undefined;
@@ -99,6 +105,10 @@ const GLOBAL_LANGUAGE_PACK_SCOPE: LanguagePackScope = {
 };
 
 export class I18nService {
+  private packRevisionSignature = '';
+  private nextRevisionCheck = 0;
+  private refreshPromise: Promise<void> | undefined;
+  private initializedManifests: Pick<PluginManifest, 'messageNamespace' | 'configuration'>[] | undefined;
   private readonly savedCatalogs = new Map<string, Map<string, ConfiguredMessages>>();
   private readonly configuredCatalogs = new Map<string, Map<string, ConfiguredMessages>>();
   private readonly catalogs = new Map<string, Map<string, Map<string, string>>>();
@@ -128,6 +138,25 @@ export class I18nService {
       catalog: CORE_PT_PT_SECURITY_MESSAGES
     });
     this.registerDefaults();
+  }
+
+  async translatePluginText(pluginId: string, scopeId: string, config: AppConfig, input: PluginTextTranslationInput): Promise<PluginTextTranslationResult> {
+    if (!input || typeof input.text !== 'string' || !input.text.trim() || Buffer.byteLength(input.text) > 16_384 ||
+      typeof input.sourceLocale !== 'string' || typeof input.targetLocale !== 'string' || !isValidLocale(input.sourceLocale) || !isValidLocale(input.targetLocale)) return { kind: 'unavailable', reason: 'invalid-input' };
+    const sourceLocale = normalizeLocale(input.sourceLocale);
+    const targetLocale = normalizeLocale(input.targetLocale);
+    if (input.signal?.aborted) return { kind: 'unavailable', reason: 'cancelled' };
+    if (sourceLocale === targetLocale) return { kind: 'translated', text: input.text };
+    try {
+      const provider = new RoutedTranslationProvider(this.requireDb(), config, { scopeId, accountId: this.whatsAppAccountId, feature: pluginId, signal: input.signal });
+      const [result] = await provider.translateBatch({ sourceLocale, targetLocale,
+        entries: [buildTranslationEntry({ namespace: pluginId, key: 'content', source: input.text })] });
+      return result ? { kind: 'translated', text: result.translated } : { kind: 'unavailable', reason: 'no-route' };
+    } catch (error) {
+      if (input.signal?.aborted) return { kind: 'unavailable', reason: 'cancelled' };
+      const budget = error instanceof AssistantAccountsExhaustedError && error.failures.some(f => f.code.includes('budget'));
+      return { kind: 'unavailable', reason: budget ? 'budget' : 'no-route' };
+    }
   }
 
   getDefaultLocale(): string {
@@ -191,6 +220,7 @@ export class I18nService {
     const packs = await this.options.db.languagePackInstallation.findMany({
       where: { whatsAppAccountId: this.whatsAppAccountId, enabled: true }
     });
+    this.packRevisionSignature = this.revisionSignature(packs);
     for (const pack of packs) {
       this.registerLanguagePack({
         manifest: languagePackManifestSchema.parse(pack.manifestJson),
@@ -230,6 +260,7 @@ export class I18nService {
    * No provider calls: every variant is exactly the text the old catalog resolved.
    */
   async initializeMessageCatalogs(manifests: Pick<PluginManifest, 'messageNamespace' | 'configuration'>[]): Promise<void> {
+    this.initializedManifests = manifests;
     const service = new MessageCatalogService(this.requireDb(), this.whatsAppAccountId);
     const namespaces = [CORE_MESSAGE_NAMESPACE, ...manifests.filter(manifest => !manifest.configuration?.configuredMessages).map(manifest => manifest.messageNamespace)];
     const global = this.catalogs.get(scopeKey(GLOBAL_LANGUAGE_PACK_SCOPE));
@@ -297,6 +328,7 @@ export class I18nService {
     });
     const refreshed = await this.refreshInstalledLanguagePack(installed, definition);
     this.registerLanguagePack(refreshed, normalizedScope);
+    await this.options.onPackEnabled?.();
     return definition.manifest;
   }
 
@@ -322,6 +354,7 @@ export class I18nService {
       data: { enabled }
     });
     await this.reloadInstalledLanguagePacks();
+    if (enabled && updated.count) await this.options.onPackEnabled?.();
     return updated.count;
   }
 
@@ -554,7 +587,7 @@ export class I18nService {
         if (!messages.success || messages.data.namespace !== row.pluginId) continue;
         const config = structuredClone(candidate);
         const changed = await translateMissingConfiguredLocale({ config, namespace: row.pluginId, locale: normalizedLocale,
-          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig()) });
+          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig(), { feature: row.pluginId, accountId: this.whatsAppAccountId, scopeId: row.scopeId }) });
         if (!changed) continue;
         const installation = await db.pluginInstallation.findFirst({ where: { pluginId: row.pluginId, status: 'INSTALLED' } });
         const source = installation && await new PluginRuntimeLoader({ db, policy: pluginLoadPolicyFromConfig(loadConfig()) }).loadInstallation(installation);
@@ -575,7 +608,7 @@ export class I18nService {
         const saved = savedMessageCatalogSchema.parse(row.valueJson);
         if (row.key !== messageCatalogSettingKey(saved.messages.namespace, saved.scopeId)) throw new Error('Saved message catalog ownership mismatch.');
         const changed = await translateMissingConfiguredLocale({ config: { messages: saved.messages }, namespace: saved.messages.namespace, locale: normalizedLocale,
-          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig()) });
+          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig(), { feature: saved.messages.namespace, accountId: this.whatsAppAccountId, scopeId: saved.scopeId }) });
         if (changed) translatedCatalogs.push({ id: row.id, updatedAt: row.updatedAt, valueJson: saved as unknown as Prisma.InputJsonObject });
       }
     }
@@ -951,8 +984,17 @@ export class I18nService {
       const source = languagePackSourceProvenanceSchema.parse({ [contribution.namespace]: contribution.provenance });
       const fragment = languagePackCatalogsSchema.parse({ [contribution.namespace]: contribution.catalog });
       if (contribution.provenance.catalogSha256 !== languageCatalogsSha256(fragment)) throw new Error('Plugin language source digest mismatch');
+      // A pack maintainer owns its declared namespaces. Older packages can still supply absent namespaces.
+      if (Object.hasOwn(definition.catalogs, contribution.namespace)) continue;
       Object.assign(catalogs, fragment);
       Object.assign(provenance, source);
+    }
+    if (pack.activeRevisionId) {
+      const active = await this.requireDb().languagePackRevision.findFirst({ where: { id: pack.activeRevisionId, installationId: pack.id }, select: { generatedJson: true } });
+      if (active) {
+        const { applyGeneratedCatalogs } = await import('./languagePackRevisions');
+        Object.assign(catalogs, applyGeneratedCatalogs(catalogs, active.generatedJson));
+      }
     }
     const merged = mergeLanguagePackCatalogs({ current: pack.catalogsJson, previousSource: pack.sourceCatalogsJson,
       incoming: catalogs, previousConflicts: pack.refreshConflictsJson });
@@ -981,7 +1023,29 @@ export class I18nService {
     return { ...definition, manifest, catalogs: merged.catalogs };
   }
 
+  private revisionSignature(packs: Array<{ id: string; activeRevisionId?: string | null }>): string {
+    return JSON.stringify(packs.map(pack => [pack.id, pack.activeRevisionId ?? null]).sort());
+  }
+
+  private async checkActiveRevisions(): Promise<void> {
+    if (this.refreshPromise) return this.refreshPromise;
+    if (!this.initializedManifests || !this.options.db || Date.now() < this.nextRevisionCheck) return;
+    this.nextRevisionCheck = Date.now() + 10_000;
+    const manifests = this.initializedManifests;
+    const db = this.options.db;
+    this.refreshPromise = (async () => {
+      const pointers = await db.languagePackInstallation.findMany({
+        where: { whatsAppAccountId: this.whatsAppAccountId, enabled: true }, select: { id: true, activeRevisionId: true }
+      });
+      if (this.revisionSignature(pointers) === this.packRevisionSignature) return;
+      await this.reloadInstalledLanguagePacks();
+      await this.initializeMessageCatalogs(manifests);
+    })().finally(() => { this.refreshPromise = undefined; });
+    return this.refreshPromise;
+  }
+
   private async readyResolvedLocale(locale: ResolvedLocale): Promise<ResolvedLocale> {
+    await this.checkActiveRevisions();
     // Resolve on each operation, so console saves propagate across bot/worker processes.
     // Reading packs again never mutates this persisted, community-owned catalog.
     const scopeIds = (locale.languagePackScopes ?? []).filter(scope => scope.kind === 'SCOPE').map(scope => scope.subjectId);

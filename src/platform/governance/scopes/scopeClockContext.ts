@@ -10,3 +10,7 @@ export function currentScopeClockContext(scopeId: string): ScopeClockContext {
   const context = operationClockContext.getStore();
   return context && (!context.scopeId || context.scopeId === scopeId) ? context : {};
 }
+
+export function currentInvocationScopeId(): string | undefined {
+  return operationClockContext.getStore()?.scopeId;
+}

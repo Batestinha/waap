@@ -1,18 +1,16 @@
-import { collectDefaultLanguageCatalogs } from '../platform/i18n/sourceCatalogs';
+import { prisma } from '../platform/db/prisma';
+import { collectDistributableCatalogs, collectInstalledLanguageCatalogs } from '../platform/i18n/sourceCatalogs';
 import {
-  DEFAULT_OPENAI_TRANSLATION_MODEL,
-  OpenAiTranslationProvider,
   generateLanguagePack,
   type LanguagePackPlaceholderMode,
   type ObsoleteKeyStrategy
-} from '../platform/i18n';
+} from '../platform/i18n/languagePackGenerator';
 import { loadRuntimeEnv } from '../platform/config/env';
 import { loadConfig } from '../platform/config/runtimeConfig';
 import {
   BotSettingsService,
-  LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY,
-  OPENAI_API_KEY_SETTING_KEY
-} from '../platform/settings';
+  LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY
+} from '../platform/settings/botSettings';
 
 interface CliOptions {
   outDir?: string | undefined;
@@ -23,6 +21,7 @@ interface CliOptions {
   fallbackLocale?: string | undefined;
   placeholderMode?: LanguagePackPlaceholderMode | undefined;
   obsoleteKeyStrategy?: ObsoleteKeyStrategy | undefined;
+  installed?: boolean;
   translate: boolean;
   provider?: string | undefined;
   translationModel?: string | undefined;
@@ -51,7 +50,7 @@ async function main(): Promise<void> {
 
   const result = await generateLanguagePack({
     outDir: cli.outDir,
-    sourceCatalogs: collectDefaultLanguageCatalogs(),
+    sourceCatalogs: cli.installed || (process.env.DATABASE_URL && !cli.check) ? await collectInstalledLanguageCatalogs(prisma) : await collectDistributableCatalogs(),
     locale: cli.locale,
     packId: cli.packId,
     version: cli.version,
@@ -113,6 +112,9 @@ function parseArgs(args: string[], translateDefault: boolean): CliOptions {
       case 'fallback-locale':
         options.fallbackLocale = inlineValue ?? readValue(args, ++index, name);
         break;
+      case 'installed':
+        options.installed = true;
+        break;
       case 'translate':
         options.translate = true;
         break;
@@ -162,39 +164,20 @@ function parseArgs(args: string[], translateDefault: boolean): CliOptions {
 }
 
 async function resolveTranslateDefault(args: string[], earlyCli: CliOptions): Promise<boolean> {
-  if (earlyCli.check || args.some((arg) => arg === '--translate' || arg === '--no-translate')) {
+  if (!process.env.DATABASE_URL || earlyCli.check || args.some((arg) => arg === '--translate' || arg === '--no-translate')) {
     return false;
   }
   return new BotSettingsService().getBoolean(LANGUAGE_PACK_TRANSLATE_ON_SYNC_SETTING_KEY, false);
 }
 
 async function buildTranslationOptions(cli: CliOptions) {
-  if (!cli.translate) {
-    return undefined;
-  }
-
-  const provider = cli.provider ?? 'openai';
-  switch (provider) {
-    case 'openai': {
-      const apiKeySetting = cli.apiKeySetting ?? OPENAI_API_KEY_SETTING_KEY;
-      const apiKey = await new BotSettingsService().getSecret(apiKeySetting, loadConfig());
-      if (!apiKey) {
-        throw new Error(`${apiKeySetting} BotSetting is required when --translate --provider openai is used.`);
-      }
-      return {
-        provider: new OpenAiTranslationProvider({
-          apiKey,
-          model: cli.translationModel ?? DEFAULT_OPENAI_TRANSLATION_MODEL
-        }),
-        sourceLocale: cli.sourceLocale,
-        translateExisting: cli.translateExisting,
-        translateStale: cli.translateStale,
-        batchSize: cli.translationBatchSize
-      };
-    }
-    default:
-      throw new Error(`Unknown translation provider: ${provider}`);
-  }
+  if (!cli.translate || cli.check) return undefined;
+  if (cli.apiKeySetting) throw new Error('Add the credential in AI Accounts and qualify its model for translation.');
+  const { PACK_TRANSLATION_TASK, RoutedTranslationProvider } = await import('../platform/i18n/routedTranslation');
+  return {
+    provider: new RoutedTranslationProvider(prisma, loadConfig(), { feature: PACK_TRANSLATION_TASK, provider: cli.provider, model: cli.translationModel }),
+    sourceLocale: cli.sourceLocale, translateExisting: cli.translateExisting, translateStale: cli.translateStale, batchSize: cli.translationBatchSize
+  };
 }
 
 function readValue(args: string[], index: number, name: string): string {
@@ -284,14 +267,15 @@ function usage(): string {
     '  --obsolete keep|prune|file     Default: keep',
     '  --translate                    Translate missing values through a provider',
     '  --no-translate                 Disable sync-time translation even if enabled in DB',
-    '  --provider openai              Translation provider. Default: openai',
-    '  --translation-model MODEL      Default: gpt-5.5',
-    '  --api-key-setting KEY          Default: openai.apiKey',
+    '  --provider PROVIDER            Restrict eligible AI accounts for this run',
+    '  --translation-model MODEL      Restrict eligible models for this run',
+    '  Translation credentials are managed in AI Accounts.',
     '  --source-locale en             Source catalog locale. Default: en',
     '  --only-missing                 Translate only missing/TODO values. Default behavior',
     '  --translate-existing           Re-translate all source keys',
     '  --translate-stale              Translate keys whose source hash changed',
     '  --translation-batch-size N     Default: 40',
+    '  --installed                    Include installed plugin source catalogs (requires a database)',
     '  --check-translations           In check mode, fail on missing/stale/failed translations'
   ].join('\n');
 }

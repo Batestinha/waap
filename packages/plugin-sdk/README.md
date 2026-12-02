@@ -5,7 +5,7 @@ plugin contracts, types and pure helpers; runtime services, account ownership
 and persistence stay in WABP and are passed to plugins through their contexts.
 The SDK never imports WABP's source, production configuration or other plugins.
 
-- **Version:** SDK 0.3.66, for **Core API 0.3.55** (`PLUGIN_CORE_API_VERSION`
+- **Version:** SDK 0.3.67, for **Core API 0.3.56** (`PLUGIN_CORE_API_VERSION`
   in `src/version.ts`).
 - **Compatibility:** a package declares the Core API range it needs in
   `wa-plugin.json` (`coreApiRange`, for example `^0.3.52`).
@@ -166,3 +166,7 @@ The field is optional. An undeclared command keeps its interaction profile's beh
 and manages its own replies and fallbacks; `effectiveInteractionPolicy` reports the policy
 that profile implies. Use `PluginCommandMetadata` to require a declaration in a migrated
 plugin. See [the full contract](../../docs/plugin-command-interactions.md).
+
+### Plugin translations
+
+Declare source wording in `manifest.defaultMessages`, under your own message namespace. WABP supplies installed target catalogs and applies scope overrides when a plugin calls its translator. For an explicit translation of authored content within a command or hook, call `ctx.i18n.translateText({ text, sourceLocale, targetLocale, signal })`. A successful result contains `{ kind: 'translated', text }`. Handle `kind: 'unavailable'` by retaining the original. The host bills the requesting plugin and applies the invocation scope's AI policy. The plugin decides whether to persist a returned translation in its own record.
