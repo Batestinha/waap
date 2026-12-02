@@ -45,6 +45,15 @@ describe('command parser', () => {
     }
   });
 
+  it('preserves line breaks in the raw text passed to a plugin command', () => {
+    const body = '/event translate en pt-PT Bring a ticket.\nMeet at noon.';
+    const result = parseIncomingMessage(message(body));
+    expect(result).toMatchObject({ type: 'command', command: {
+      namespace: 'event', subcommand: 'translate', rawBody: body,
+      rawArgs: 'translate en pt-PT Bring a ticket.\nMeet at noon.'
+    } });
+  });
+
   it('returns text for non-command messages', () => {
     expect(parseIncomingMessage(message('hello')).type).toBe('text');
   });

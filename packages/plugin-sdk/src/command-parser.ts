@@ -44,7 +44,7 @@ export function parseCommand(rawBody: string, mentions: string[] = []): ParsedCo
   }
 
   const withoutSlash = trimmed.slice(1);
-  const namespaceMatch = withoutSlash.match(/^([A-Za-z][A-Za-z0-9_-]*)(?:\s+(.*))?$/);
+  const namespaceMatch = withoutSlash.match(/^([A-Za-z][A-Za-z0-9_-]*)(?:\s+(.*))?$/s);
   if (!namespaceMatch) {
     return null;
   }
