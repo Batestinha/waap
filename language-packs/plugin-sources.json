@@ -391,9 +391,9 @@
     }
   },
   "official.event-manager": {
-    "version": "0.35.0",
-    "packageSha256": "3b0398466aecee23bfc70af98bfd1bccdd8ab05d882b638bf50140860723cc76",
-    "sourceCommit": "d755a4965025007593adb9d4b2536f5b2432da90",
+    "version": "0.37.0",
+    "packageSha256": null,
+    "sourceCommit": "3584c7a950e58d4137811b7af60237443efe55a3",
     "messages": {
       "official.event-manager.assistant.read.events": "List upcoming community events or events in a local date range. Fetch the first page with mode upcoming to find the next event.",
       "official.event-manager.assistant.read.upcomingPosts": "List the attendance polls closing soon in this chat and the weather forecasts this event group will receive, with their times.",
@@ -516,6 +516,8 @@
       "official.event-manager.help.pollClose.title": "Close an event poll early",
       "official.event-manager.help.status": "Show event plugin status for this scope.",
       "official.event-manager.help.status.example": "/event status",
+      "official.event-manager.help.translate": "Translate supplied event wording.",
+      "official.event-manager.help.translate.example": "/event translate en pt-PT Bring your ticket.",
       "official.event-manager.integrationMissing": "Events here need {requirements}. Ask an administrator to enable it, or to change the event creation settings.",
       "official.event-manager.invalid": "Event setup is no longer valid. Start again.",
       "official.event-manager.lifecycle.event.active": "Active",
@@ -605,6 +607,7 @@
       "official.event-manager.titleManaged": "This subgroup is managed by event {eventId}. Use /event edit {eventId} instead of /title.",
       "official.event-manager.titleManagedAmbiguous": "More than one event record owns this subgroup. Resolve the duplicate records in the operator console before changing it.",
       "official.event-manager.titleOwnershipUnavailable": "I could not verify whether an event owns this subgroup, so I did not change its title. Try again in a moment.",
+      "official.event-manager.translate.unavailable": "Translation is unavailable. Your original wording is preserved.",
       "official.event-manager.unplannedFinalizationPending": "The event group is ready, but its announcement and forecast are still being completed. Event ID: {eventId}.",
       "official.event-manager.unplannedProvisioningOperatorRequired": "The event group “{title}” was created, but automatic setup stopped because its community link needs operator reconciliation. Event ID: {eventId}.",
       "official.event-manager.unplannedProvisioningPending": "The event “{title}” was recorded, but its group setup is still waiting. I will retry automatically and confirm when it is ready. Event ID: {eventId}.",

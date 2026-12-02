@@ -2178,6 +2178,33 @@
     "status": "reviewed",
     "warnings": []
   },
+  "official.event-manager.official.event-manager.help.translate": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "fd81916e7c32a52a64511bf0541d95354889bf591742d73271ef22f93ff3b3c2",
+    "provider": "wabp:catalog",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.event-manager.official.event-manager.help.translate.example": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "78a7d2f3eed1ff9fa4b32b8cd07e961fc6ddd8d1ad4e738c02f1a6e989dca636",
+    "provider": "wabp:catalog",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.event-manager.official.event-manager.translate.unavailable": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "65d8e9286156469ba55eff599170b0055352f4b1b55dea949a1f90a5725daa28",
+    "provider": "wabp:catalog",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
   "official.geocoder.official.geocoder.option.line": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
