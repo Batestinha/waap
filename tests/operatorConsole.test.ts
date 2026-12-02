@@ -235,8 +235,13 @@ describe('operator console', () => {
     const manifest = registry.manifest(config);
 
     expect(manifest.remote.mode).toBe('private');
+    const operationsTabs = manifest.modules.flatMap(module => module.pages)
+      .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
+      .sort((left, right) => left.order - right.order);
+    expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Activity', 'Diagnostics', 'Language packs', 'Statistics']);
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-overview',
+      'operator-statistics',
       'operator-notifications',
       'operator-activity',
       'platform-messages',
