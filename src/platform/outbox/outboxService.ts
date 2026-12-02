@@ -1,4 +1,5 @@
 import { formatPrivateDeliveryFallbackText, normalizePrivateDeliveryFallback } from '../transport/privateDeliveryFallback';
+import { statisticsOrigin, type StatisticsTraffic } from '../statistics/context';
 import { isDeepStrictEqual } from 'node:util';
 import { crewReservedPrivateSend, isPrivateMessageHeldError, type PrivateMessageHeldError } from '../transport/privateMessageSafety';
 import { CrewPrivateDelivery, type CrewReservationMarker, type CrewRoute } from '../governance/crews/crewPrivateDelivery';
@@ -26,6 +27,20 @@ import {
   withBotSendOrigin,
   type BotSendOrigin
 } from '../delivery/sendOrigin';
+
+function inheritedTraffic(value: OutboxMessage['payloadJson']) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const traffic = value.statisticsTraffic;
+    if (traffic === 'fixture' || traffic === 'unclassified') return traffic;
+  }
+  return undefined;
+}
+
+function operatorPayloadMatches(stored: OutboxMessage['payloadJson'], requested: OutboxPayload) {
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return false;
+  const { statisticsTraffic: _origin, ...content } = stored;
+  return isDeepStrictEqual(content, requested);
+}
 
 class IneligiblePrivateDelivery extends Error {}
 
@@ -159,10 +174,12 @@ export class OutboxService {
     dedupeKey: string;
     chatId: string;
     payload: OutboxPayload;
+    statisticsTraffic?: StatisticsTraffic | undefined;
     deliveryClass?: OutboxDeliveryClass | undefined;
   }): Promise<string> {
     const deliveryClass = input.deliveryClass ?? OutboxDeliveryClass.BACKGROUND;
-    const payload = withQueuedSendOrigin(input.payload);
+    const traffic = input.statisticsTraffic ?? statisticsOrigin();
+    const payload = { ...withQueuedSendOrigin(input.payload), ...(traffic && traffic !== 'production' ? { statisticsTraffic: traffic } : {}) };
     const row = await this.db.outboxMessage.upsert({
       where: { dedupeKey: input.dedupeKey },
       create: {
@@ -176,7 +193,7 @@ export class OutboxService {
       },
       update: {}
     });
-    if(input.payload.kind === 'operator-message' && (row.chatId !== input.chatId || !isDeepStrictEqual(row.payloadJson, input.payload))) {
+    if(input.payload.kind === 'operator-message' && (row.chatId !== input.chatId || !operatorPayloadMatches(row.payloadJson, input.payload))) {
       throw Object.assign(new Error('The send request ID was already used for different content.'),{statusCode:409});
     }
     if (
@@ -416,6 +433,7 @@ export class OutboxService {
       await this.enqueue({
         dedupeKey: `${row.dedupeKey}:deliver-by-fallback`,
         chatId: fallback.chatId,
+        statisticsTraffic: inheritedTraffic(row.payloadJson),
         deliveryClass: row.deliveryClass,
         payload: {
           kind: 'text',

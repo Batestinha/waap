@@ -28,18 +28,21 @@ sit behind a reverse proxy, or connect to infrastructure you already run.
 
 ## Quick start
 
-You need Docker with Compose v2 on Linux (x86-64), and about 4 GB of free
-memory for the console and one bot.
+On Linux x86-64, sign in with GitHub CLI as a user with access to the private
+WABP release and GHCR image. Allow about 4 GB of free memory for the console
+and one bot. The installer uses your local Docker Engine and Compose, and can
+install missing components on Ubuntu, Debian, Fedora, RHEL and its AlmaLinux and Rocky Linux derivatives.
 
 ```bash
-git clone https://github.com/Batestinha/whatsapp-bot-platform.git wabp
-cd wabp
-docker compose up -d --build        # the first build takes a while
-docker compose logs operator-console | grep "setup code"
+bash -o pipefail -c 'gh release download -R Batestinha/wabp -p install.sh -O- | bash'
 ```
 
-1. Open <http://localhost:3100>.
-2. Create the owner account with the setup code from the log. The code changes
+The installer prints the console URL, owner setup code and installation directory
+(default `~/.local/share/wabp`). Run it again to resume the same release. A
+private image pull may prompt for a GitHub token with `read:packages`.
+
+1. Open the printed URL (normally <http://localhost:3100/login>).
+2. Create the owner account with the printed setup code. The code changes
    every time the console restarts, until an owner exists.
 3. In the console, connect a WhatsApp account. Scan the QR code from the phone
    that holds the bot's number: **WhatsApp → Settings → Linked devices**.
@@ -142,15 +145,27 @@ Everything WABP keeps lives in Docker volumes prefixed `whatsapp-bot-platform_`:
 key, stored credentials can't be read. To use your own key instead, set
 `SECRET_ENCRYPTION_KEY` in `.env` before the first start.
 
-### Updating
+### Managing the installation
 
-```bash
-git pull
-docker compose up -d --build
-```
+In the printed installation directory, run `docker compose --env-file .wabp-image.env ps`
+to inspect the pinned release. When using a custom `.env`, pass `--env-file .env`
+before `--env-file .wabp-image.env`. Back up your data before changing versions.
+
+For a source installation, clone this repository and run `docker compose up -d --build`.
+Update a source installation with `git pull` followed by the same Compose command.
 
 Running bots are not restarted by the update. Restart them from the console
 when it suits you.
+
+### Statistics
+
+Open **Operations → Statistics** for the selected account. Full operators can also
+choose a crew or all accounts. Production, Fixtures and Unclassified each have
+separate counts. Mark a dedicated fixture account or configure its unique fixture
+group in the WhatsApp Web session information. Test programs that use the live
+schema should set `WABP_STATISTICS_FIXTURE=true` before opening their Prisma
+client, or set the PostgreSQL session setting `wabp.statistics_origin` to
+`fixture`. Historical records with unknown provenance appear under Unclassified.
 
 ## How it fits together
 

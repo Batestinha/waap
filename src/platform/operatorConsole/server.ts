@@ -87,7 +87,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   const pluginPages = deps.pluginPages ?? new OperatorConsolePluginPageService();
   const notifications = deps.notifications ?? new OperatorConsoleNotificationCenterService({ accountRuntimes: deps.accountRuntimes, operations: deps.operations });
   server.addHook('onReady', async () => { deps.notifications?.start?.(); deps.operations.startMaintenance?.(); });
-  server.addHook('onClose', async () => { await deps.notifications?.stop?.(); deps.operations.stopMaintenance?.(); });
+  server.addHook('onClose', async () => { await deps.notifications?.stop?.(); await deps.operations.stopMaintenance?.(); });
   const authenticatedPrincipals = new WeakMap<FastifyRequest, OperatorConsolePrincipal>();
 
   server.addHook('onRequest', async (request, reply) => {
@@ -158,6 +158,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       }
       throw error;
     }
+  });
+  server.get('/api/v1/operator-console/statistics', request => {
+    const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
+    return deps.operations.statistics.report(request.query, principal.permissions.full);
   });
   const personalityEndpoint = '/api/v1/plugins/official.nl-assistant/:scopeId/personality';
   const personalityContext = (request: FastifyRequest) => ({

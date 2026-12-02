@@ -34,6 +34,7 @@ export interface BotJobPayloads {
 
 export type BotJob<T extends JobType = JobType> = T extends JobType
   ? {
+      statisticsTraffic?: import('../statistics/context').StatisticsTraffic;
       type: T;
       payload: BotJobPayloads[T];
     }

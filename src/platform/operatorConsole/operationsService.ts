@@ -1,5 +1,6 @@
 import { retryLanguageRevision, rollbackLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
 import { createJobQueue as createLanguageJobQueue } from '../jobs/queue';
+import { StatisticsService } from '../statistics/service';
 import { compatibilityIncidents, compatibilityStatus, fixtureGroupName, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type Target } from '../webCompatibility/report';
 import { PLUGIN_CORE_API_VERSION } from '../pluginRuntime/coreApiVersion';
 import { deploymentBindingRoles } from '../integrations/deploymentIntegrations';
@@ -741,6 +742,7 @@ const DURABLE_NATIVE_CONTROL_IDS = new Set([
 ]);
 
 export class OperatorConsoleOperationsService {
+  readonly statistics: StatisticsService;
   async accountProfilePicture(accountId: string) {
     return new AccountProfilePictureService(this.db, new LocalChatArchiveMediaStore(this.config.MEDIA_STORAGE_DIR)).read(accountId);
   }
@@ -781,15 +783,26 @@ export class OperatorConsoleOperationsService {
     });
   }
 
+  private async compatibilityTargetChoices(targets: Target[], db: Pick<PrismaClient, 'groupRegistry'>) {
+    return Promise.all(targets.map(async target => {
+      if (!target.groupName || target.groupChatId) return target;
+      const matches = await db.groupRegistry.findMany({
+        where: { binding: { whatsAppSessionId: target.sessionId }, displayName: target.groupName },
+        select: { chatId: true, displayName: true }, orderBy: { chatId: 'asc' }
+      });
+      return { ...target, matches };
+    }));
+  }
+
   async webCompatibilityTarget(): Promise<{ targets: Target[] }> {
     const row = await this.db.botSetting.findUnique({ where: { key: TARGET_KEY } });
-    return { targets: targetSchema.array().parse(row?.valueJson ?? []) };
+    return { targets: await this.compatibilityTargetChoices(targetSchema.array().parse(row?.valueJson ?? []), this.db) };
   }
 
   async selectWebCompatibilityTarget(input: unknown): Promise<{ targets: Target[] }> {
-    const { sessionId, enabled, designated, groupName } = z.object({
+    const { sessionId, enabled, designated, groupName, groupChatId } = z.object({
       sessionId: z.string().min(1).max(128), enabled: z.boolean(), designated: z.boolean().optional(),
-      groupName: fixtureGroupName.nullable().optional()
+      groupName: fixtureGroupName.nullable().optional(), groupChatId: groupChatIdSchema.optional()
     }).strict().parse(input);
     return this.db.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('wabp-web-compatibility', 0))`;
@@ -804,12 +817,15 @@ export class OperatorConsoleOperationsService {
         const previous = current.find(target => target.sessionId === sessionId);
         const dedicated = designated ?? previous?.designated;
         const group = groupName === undefined ? previous?.groupName : groupName;
+        if (groupChatId && (!group || !await tx.groupRegistry.findFirst({ where: {
+          chatId: groupChatId, displayName: group, binding: { whatsAppSessionId: sessionId }
+        }, select: { id: true } }))) throw httpError(409, 'Choose a matching group from this account.');
         targets.push({ sessionId, label: binding.account.displayName || binding.whatsAppSession.displayName || sessionId,
-          ...(dedicated ? { designated: true } : {}), ...(group ? { groupName: group } : {}) });
+          ...(dedicated ? { designated: true } : {}), ...(group ? { groupName: group } : {}), ...(groupChatId ? { groupChatId } : {}) });
       }
       targets.sort((a, b) => a.sessionId.localeCompare(b.sessionId));
-      await tx.botSetting.upsert({ where: { key: TARGET_KEY }, create: { key: TARGET_KEY, valueJson: targets }, update: { valueJson: targets } });
-      return { targets };
+      const saved = await tx.botSetting.upsert({ where: { key: TARGET_KEY }, create: { key: TARGET_KEY, valueJson: targets }, update: { valueJson: targets } });
+      return { targets: await this.compatibilityTargetChoices(targetSchema.array().parse(saved.valueJson), tx) };
     });
   }
 
@@ -841,6 +857,7 @@ export class OperatorConsoleOperationsService {
     private readonly repoRoot: string = process.cwd(),
     private readonly deps: OperatorConsoleOperationsServiceDeps = {}
   ) {
+    this.statistics = new StatisticsService(db);
     this.assistantAccounts = new AssistantAccountsService(db, config);
     this.assistantPersonality = new AssistantPersonalityService(db);
     this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
@@ -895,6 +912,7 @@ export class OperatorConsoleOperationsService {
   private attachmentCleanupTimer:ReturnType<typeof setInterval>|undefined;
   startMaintenance() {
     if (this.attachmentCleanupTimer) return;
+    this.statistics.start();
     const run = () => {
       void cleanupOperatorAttachments(this.db).catch(error => logger.warn({ error }, 'Operator attachment cleanup failed'));
       void this.runAutomaticPluginUpdates().catch(error => logger.warn({ error }, 'Automatic plugin update check failed'));
@@ -903,7 +921,7 @@ export class OperatorConsoleOperationsService {
     this.attachmentCleanupTimer = setInterval(run, 60 * 60_000);
     this.attachmentCleanupTimer.unref();
   }
-  stopMaintenance() { clearInterval(this.attachmentCleanupTimer); this.attachmentCleanupTimer = undefined; }
+  async stopMaintenance() { clearInterval(this.attachmentCleanupTimer); this.attachmentCleanupTimer = undefined; await this.statistics.stop(); }
 
   private async runAutomaticPluginUpdates() {
     if (await this.pluginStore.updates.enabled()) {

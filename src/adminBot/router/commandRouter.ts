@@ -1,3 +1,4 @@
+import { recordStatistic } from '../../platform/statistics/runtime';
 import { withConfiguredTextLocale } from '../../platform/i18n/configuredTextContext';
 import type { CommandRouteInput, CommandContext, CommandResponse, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
 export type { CommandRouteInput, CommandContext, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
@@ -80,7 +81,8 @@ export class CommandRouter {
     private readonly audit?: AuditLogger | undefined,
     private readonly resolveAuditActor = false,
     private readonly i18n: I18nService = new I18nService(),
-    private readonly identityAddresses: IdentityAddressService = new IdentityAddressService()
+    private readonly identityAddresses: IdentityAddressService = new IdentityAddressService(),
+    private readonly statisticsBinding?: string
   ) {}
 
   /** Runs after recognition/authorization, before a handler or target-selection flow. */
@@ -279,6 +281,18 @@ export class CommandRouter {
       };
     }
 
+    const result = await this.executeRegistered(context, delegated, resolved);
+    if (this.statisticsBinding) {
+      const { registration } = resolved;
+      const name = [registration.metadata.pluginId ?? 'core', registration.namespace, registration.subcommand].join('/');
+      await recordStatistic(this.statisticsBinding, context.message.chatId, 'command.' + (result.outcome ?? 'unhandled'),
+        JSON.stringify([context.message.id, name]), name);
+    }
+    return result;
+  }
+
+  private async executeRegistered(context: CommandRouteInput, delegated: DelegatedCommand | undefined,
+    resolved: Extract<Awaited<ReturnType<CommandRouter['resolve']>>, { registration: CommandRegistration }>): Promise<RoutedCommandResult> {
     const { registration, actorContext: baseActorContext, resolvedLocale } = resolved;
     const { actor, command: routeCommand } = baseActorContext;
     let { decision } = resolved;

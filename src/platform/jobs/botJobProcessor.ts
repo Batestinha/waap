@@ -1,3 +1,5 @@
+import { statisticsContext } from '../statistics/context';
+import { recordStatistic, statisticsTrafficFor } from '../statistics/runtime';
 import { loggableError } from '../logging/errorDetails';
 import { DelayedError, Worker, type Job } from 'bullmq';
 import type { FlowEngine } from '../../adminBot/flows/flowEngine';
@@ -110,7 +112,20 @@ export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps,
       if (maintenance) maintenanceActive += 1;
       else interactiveActive += 1;
       try {
-        await processBotJob(job, deps);
+        const chat = job.data.type === 'plugin.job' ? job.data.payload.groupWid ?? '' :
+          job.data.type === 'group.capabilityCheck' ? job.data.payload.chatId : '';
+        const traffic = job.data.statisticsTraffic ?? await statisticsTrafficFor(config.RUNTIME_BINDING_ID, chat);
+        await statisticsContext.run(traffic, async () => {
+          const key = JSON.stringify([queueName, job.id, job.timestamp, job.attemptsMade]);
+          try {
+            await processBotJob(job, deps);
+          } catch (error) {
+            const metric = job.attemptsMade + 1 < (job.opts.attempts ?? 1) ? 'jobs.retry' : 'jobs.failed';
+            await recordStatistic(config.RUNTIME_BINDING_ID, chat, metric, key, job.name);
+            throw error;
+          }
+          await recordStatistic(config.RUNTIME_BINDING_ID, chat, 'jobs.completed', key, job.name);
+        });
       } finally {
         if (maintenance) maintenanceActive -= 1;
         else interactiveActive -= 1;
