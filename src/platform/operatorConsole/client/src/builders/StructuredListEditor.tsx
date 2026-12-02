@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, App, Button, Card, Collapse, Empty, Input, InputNumber, Popconfirm, Select, Space, Switch, Typography } from 'antd';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import {
@@ -58,6 +59,56 @@ export function controlPluginId(props: OperatorControlBuilderProps): string {
   return stringValue(asRecord((props.control.descriptor as unknown as JsonRecord).storage).pluginId);
 }
 
+/** Where the plugin has a Permissions page, a list item's permission is managed there and only linked from the item. */
+export const hasPermissionsPage = (props: OperatorControlBuilderProps): boolean =>
+  props.controls.some((control) => control.descriptor.ui.builderId === 'generic.operation-permissions.v1');
+
+export function useStructuredListLayout(props: OperatorControlBuilderProps): StructuredListLayout | undefined {
+  const state = useOptionalPageData<unknown>(endpointUrl(props.control.descriptor.ui.builderEndpoints?.layout, props.context), props.refreshKey, props.onAuthLost);
+  const parsed = state.data ? parseStructuredListLayout(state.data, Object.keys(props.control.descriptor.ui.builderEndpoints ?? {})) : undefined;
+  return parsed?.ok ? parsed.layout : undefined;
+}
+
+export interface ListPermission { action: string; title: string; description: string; members: Array<{ id: string; label: string; path: string; allowed: boolean }>; }
+
+/** One entry per permission: items that share an action share its entry. */
+export function listPermissions(layout: StructuredListLayout, items: Item[]): ListPermission[] {
+  const rows = new Map<string, ListPermission & { names: string[]; field: string }>();
+  for (const field of layout.sections.flatMap((section) => section.fields)) {
+    if (field.kind !== 'permission' || !field.action) continue;
+    for (const item of items) {
+      const action = structuredTemplate(field.action, item);
+      if (!action) continue;
+      const id = String(structuredGet(item, layout.item.idPath) ?? '');
+      const label = String(structuredGet(item, layout.item.labelPath) || id);
+      const row = rows.get(action) ?? { action, title: '', description: field.help ?? '', members: [], names: [], field: field.label };
+      row.names.push(label);
+      if (field.memberAccessPath) row.members.push({ id, label, path: field.memberAccessPath, allowed: structuredGet(item, field.memberAccessPath) === true });
+      rows.set(action, row);
+    }
+  }
+  return [...rows.values()].map(({ names, field, ...row }) => ({ ...row, title: `${names.join(', ')} · ${field}` }));
+}
+
+/** Keep unsaved edits when the saved list changes elsewhere: untouched fields take the new value. */
+export function rebaseItems(draft: Item[], before: Item[], after: Item[], idPath: string): Item[] {
+  const id = (item: Item) => String(structuredGet(item, idPath) ?? '');
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const kept = draft.flatMap((item) => {
+    const old = before.find((row) => id(row) === id(item));
+    const next = after.find((row) => id(row) === id(item));
+    if (!old) return [item];
+    if (!next) return same(item, old) ? [] : [item];
+    const merged: Item = { ...next };
+    for (const key of new Set([...Object.keys(item), ...Object.keys(old)])) {
+      if (same(item[key], old[key])) continue;
+      if (key in item) merged[key] = item[key]; else delete merged[key];
+    }
+    return [merged];
+  });
+  return [...kept, ...after.filter((row) => !before.some((old) => id(old) === id(row)) && !draft.some((item) => id(item) === id(row)))];
+}
+
 export function StructuredListEditor(props: OperatorControlBuilderProps): ReactElement {
   const endpoints = props.control.descriptor.ui.builderEndpoints ?? {};
   const layoutState = useOptionalPageData<unknown>(endpointUrl(endpoints.layout, props.context), props.refreshKey, props.onAuthLost);
@@ -88,19 +139,28 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const savedIds = useMemo(() => new Set(source.map((item) => String(structuredGet(item, props.layout.item.idPath) ?? ''))), [source, props.layout.item.idPath]);
-  useEffect(() => { setDraft(source); setSelected((current) => Math.min(current, Math.max(0, source.length - 1))); }, [source]);
+  const baseline = useRef(source);
+  const ownSave = useRef(false);
+  useEffect(() => {
+    const before = baseline.current;
+    baseline.current = source;
+    const own = ownSave.current;
+    ownSave.current = false;
+    const next = own ? source : rebaseItems(draft, before, source, props.layout.item.idPath);
+    setDraft(next); setSelected((current) => Math.min(current, Math.max(0, next.length - 1)));
+  }, [source]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(source);
   const item = draft[selected];
   const itemId = item ? String(structuredGet(item, props.layout.item.idPath) ?? '') : '';
   const allFields = props.layout.sections.flatMap((section) => section.fields);
   const save = async (edited = draft): Promise<boolean> => {
     const next = edited.map((row) => structuredPrune(row, allFields));
-    setSaving(true);
+    setSaving(true); ownSave.current = true;
     try {
       await props.onConfigSaved(asRecord(preserveLocalizedTextTree({ ...props.config, [configPath]: next }, props.config)), `${props.layout.item.noun} saved.`,
         { reloadControls: false, changedConfigPaths: [configPath] });
       setError(''); return true;
-    } catch (reason) { setError(errorMessage(reason)); return false; }
+    } catch (reason) { ownSave.current = false; setError(errorMessage(reason)); return false; }
     finally { setSaving(false); }
   };
   const update = (next: Item) => setDraft((current) => current.map((row, index) => index === selected ? next : row));
@@ -208,6 +268,8 @@ function FieldEditor(props: FieldProps): ReactElement | null {
     const action = structuredTemplate(field.action, value);
     const savedAction = props.savedItem ? structuredTemplate(field.action, props.savedItem) : undefined;
     if (!permissionRenderer) return null;
+    // Only while its action is being changed does the grant editor stay here: it moves the grants along.
+    if (props.value === props.root && hasPermissionsPage(props.builder) && action === savedAction && action) return <PermissionsLink label={field.label} />;
     return <Space direction="vertical" className="full-width">{label}{help}
       {action && props.saved && savedAction ? permissionRenderer({ pluginId: controlPluginId(props.builder), action, savedAction, label: field.label,
         itemKey: props.parentIds.join('/'), context: props.builder.context, refreshKey: props.builder.refreshKey, onAuthLost: props.builder.onAuthLost,
@@ -240,6 +302,12 @@ function FieldEditor(props: FieldProps): ReactElement | null {
     {label}{input}{help}
     {fixed && field.rename ? <RenameValue {...props} from={String(current ?? '')} /> : null}
   </Space>;
+}
+
+function PermissionsLink({ label }: { label: string }): ReactElement {
+  const [params] = useSearchParams();
+  const next = new URLSearchParams(params); next.set('section', 'Permissions'); next.delete('text');
+  return <Typography.Text><Typography.Text strong>{label}: </Typography.Text><Link to={`?${next}`}>set in Permissions</Link></Typography.Text>;
 }
 
 function RenameValue(props: FieldProps & { from: string }): ReactElement {

@@ -1,10 +1,12 @@
-import { registerStructuredPermissionRenderer } from './StructuredListEditor';
-import { ConfiguredTextOwnerContext } from '../components/ConfiguredTextContext';
+import { controlConfigPath, listPermissions, registerStructuredPermissionRenderer, useStructuredListLayout } from './StructuredListEditor';
+import { structuredGet, structuredSet } from '../../../../../../packages/plugin-sdk/src/structured-list';
+import { Link } from 'react-router-dom';
+import { ConfiguredTextOwnerContext, resolveSourceTextTree } from '../components/ConfiguredTextContext';
 import { MessageCatalogBuilder } from './MessageCatalogBuilder';
 import { TemplateMentionScopeContext, TemplateBuilderCapabilitiesContext } from '../components/TemplateMentionEditor';
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Checkbox, Empty, Input, Radio, Space, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Checkbox, Collapse, Empty, Input, Radio, Space, Tooltip, Typography } from 'antd';
 import { RefreshCw, Search, ShieldAlert, Upload } from 'lucide-react';
 import { AssistantPersonalityPanel } from './AssistantPersonalityPanel';
 import { AssistantAccountsPanel } from './AssistantAccountsPanel';
@@ -22,7 +24,6 @@ import {
   type OperatorControlBuilderSaveOptions
 } from './operatorControlBuilderRegistry';
 
-const ASSISTANT_ALLOWED_PERMISSION = 'assistant.allowed';
 registerOperatorControlBuilder('generic.operation-permissions.v1', props => <PluginOperationPermissions {...props} />);
 // generic.structured-list.v1 permission fields use the same permission editor, for the plugin's own action.
 registerStructuredPermissionRenderer((permission) => <PluginActionPermissionAssignment pluginId={permission.pluginId}
@@ -50,18 +51,6 @@ registerOperatorControlBuilder('official.nl-assistant.accounts.v1', (props) => (
     control={props.control}
     controls={props.controls}
     onChanged={props.onChanged}
-  />
-));
-
-registerOperatorControlBuilder('official.nl-assistant.access.v1', (props) => (
-  <NlAssistantAccessPanel
-    config={props.config}
-    scopeId={builderContextValue(props.context, 'scopeId')}
-    runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
-    refreshKey={props.refreshKey}
-    onAuthLost={props.onAuthLost}
-    onChanged={props.onChanged}
-    onConfigSaved={props.onConfigSaved}
   />
 ));
 
@@ -145,33 +134,74 @@ function operatorControlBuilderKey(builderId: string, context: JsonRecord): stri
 function PluginOperationPermissions(props: OperatorControlBuilderProps): ReactElement {
   const runtimeBindingId = stringValue(props.context.runtimeBindingId);
   const scopeId = stringValue(props.context.scopeId);
-  const pluginId = stringValue(props.context.pluginId);
   const permissions = useOptionalPageData<JsonRecord>(scopeId && runtimeBindingId
     ? withQueryParams('/api/v1/permissions', { runtimeBindingId, filter: scopeId, scopeId }) : null,
     props.refreshKey, props.onAuthLost);
   const operations = asArray(props.control.descriptor.defaultValue).map(asRecord);
-  const inventory = asRecord(permissions.data?.scopeAccess);
+  const lists = props.controls.filter(control => control.descriptor.ui.builderId === 'generic.structured-list.v1');
   return <AsyncBoundary state={permissions}>{data => <Space direction="vertical" className="full-width">
+    <Typography.Text type="secondary">Roles such as Group Admin are given in <Link to={`/bot/access?${new URLSearchParams({ runtimeBindingId, scopeId })}`}>Access</Link>.</Typography.Text>
     {operations.map(operation => {
-      const action = stringValue(operation.action);
-      const title = stringValue(operation.title);
-      const overrides = asArray(data.overrides).map(asRecord).filter(row => row.scopeId === scopeId && row.permissionAction === action);
-      const accounts = eventPermissionAccounts(inventory, overrides, scopeId);
-      return <Card key={stringValue(operation.id)} title={title}>
-        <Typography.Paragraph>{stringValue(operation.description)}</Typography.Paragraph>
-        <DesiredPermissionSelector action={action} pluginId={pluginId} scopeAccess={inventory}
-          scopeMemberAccess={operation.defaultAccess === 'scope-member' ||
-            (typeof operation.allowScopeMembersConfigPath === 'string'
-              && operation.allowScopeMembersConfigPath.split('.').reduce<unknown>((value, key) => asRecord(value)[key], props.config) === true)}
-          pluginEnablementRequired={operation.defaultAccess !== 'bot-admin'}
-          requireMembership={operation.requiresScopeMembership === true || operation.defaultAccess === 'scope-member'}
-          resourceVisibility={operation.defaultAccess === 'resource-visibility'}
-          accounts={accounts} overrides={overrides} scopeId={scopeId} runtimeBindingId={runtimeBindingId}
-          inventoryLoading={permissions.loading} subjectLabel={title} reason={title}
-          successMessage="Access saved." onApplied={permissions.reload} />
-      </Card>;
+      const path = stringValue(operation.allowScopeMembersConfigPath);
+      return <PermissionRow key={stringValue(operation.id)} {...props} data={data} loading={permissions.loading} reload={permissions.reload}
+        action={stringValue(operation.action)} title={stringValue(operation.title)} description={stringValue(operation.description)}
+        scopeMemberAccess={operation.defaultAccess === 'scope-member' || Boolean(path) && structuredGet(props.config, path) === true}
+        pluginEnablementRequired={operation.defaultAccess !== 'bot-admin'}
+        requireMembership={operation.requiresScopeMembership === true || operation.defaultAccess === 'scope-member'}
+        resourceVisibility={operation.defaultAccess === 'resource-visibility'}
+        memberToggles={path ? [{ key: path, label: 'Every current member', checked: structuredGet(props.config, path) === true,
+          onChange: async enabled => { await props.onConfigSaved(structuredSet(props.config, path, enabled), '', { reloadControls: false, changedConfigPaths: [path] }); } }] : []} />;
     })}
+    {lists.map(control => <ListPermissionRows key={control.descriptor.id} {...props} control={control} data={data}
+      loading={permissions.loading} reload={permissions.reload} />)}
   </Space>}</AsyncBoundary>;
+}
+
+interface PermissionInventory { data: JsonRecord; loading: boolean; reload: () => void; }
+
+/** Permissions a list's items carry (for example who may create each kind of event), one row per permission. */
+function ListPermissionRows(props: OperatorControlBuilderProps & PermissionInventory): ReactElement | null {
+  const layout = useStructuredListLayout(props);
+  if (!layout) return null;
+  const path = controlConfigPath(props);
+  return <>{listPermissions(layout, asArray(asRecord(resolveSourceTextTree(props.config))[path]).map(asRecord)).map(row => <PermissionRow key={row.action} {...props}
+    action={row.action} title={row.title} description={row.description} requireMembership
+    scopeMemberAccess={row.members.length > 0 && row.members.every(member => member.allowed)}
+    memberToggles={row.members.map(member => ({ key: member.id, label: row.members.length > 1 ? `Every current member: ${member.label}` : 'Every current member', checked: member.allowed,
+      onChange: async enabled => {
+        const items = asArray(props.config[path]).map(asRecord).map(item =>
+          String(structuredGet(item, layout.item.idPath) ?? '') === member.id ? structuredSet(item, member.path, enabled) : item);
+        await props.onConfigSaved({ ...props.config, [path]: items }, '', { reloadControls: false, changedConfigPaths: [path] });
+      } }))} />)}</>;
+}
+
+function PermissionRow(props: OperatorControlBuilderProps & PermissionInventory & {
+  action: string; title: string; description: string; scopeMemberAccess: boolean;
+  requireMembership?: boolean | undefined; pluginEnablementRequired?: boolean | undefined; resourceVisibility?: boolean | undefined;
+  memberToggles: Array<{ key: string; label: string; checked: boolean; onChange: (enabled: boolean) => Promise<void> }>;
+}): ReactElement {
+  const scopeId = stringValue(props.context.scopeId);
+  const pluginId = stringValue(props.context.pluginId);
+  const inventory = asRecord(props.data.scopeAccess);
+  const overrides = asArray(props.data.overrides).map(asRecord).filter(row => row.scopeId === scopeId && row.permissionAction === props.action);
+  const accounts = eventPermissionAccounts(inventory, overrides, scopeId);
+  const members = permissionAccessRows({ accounts, overrides, action: props.action,
+    explicitIdentityIds: eventPermissionSelection(props.action, accounts, overrides), allowScopeMembers: props.scopeMemberAccess,
+    requireMembership: props.requireMembership, resourceVisibility: props.resourceVisibility,
+    pluginEnabled: props.pluginEnablementRequired === false || asArray(inventory.enabledPluginIds).includes(pluginId)
+  }).filter(row => row.currentMember);
+  return <Collapse className="permission-row" items={[{ key: props.action,
+    label: <Space wrap size="small"><Typography.Text strong>{props.title}</Typography.Text>
+      <Typography.Text type="secondary">{members.filter(row => row.allowed).length} of {members.length} members</Typography.Text></Space>,
+    children: <Space direction="vertical" size="middle" className="full-width">
+      {props.description ? <Typography.Text type="secondary">{props.description}</Typography.Text> : null}
+      {props.memberToggles.map(toggle => <EffectiveScopeMembershipToggle key={toggle.key} checked={toggle.checked} label={toggle.label}
+        successMessage="Access saved." onChange={toggle.onChange} />)}
+      <DesiredPermissionSelector action={props.action} pluginId={pluginId} scopeAccess={inventory} scopeMemberAccess={props.scopeMemberAccess}
+        pluginEnablementRequired={props.pluginEnablementRequired} requireMembership={props.requireMembership} resourceVisibility={props.resourceVisibility}
+        accounts={accounts} overrides={overrides} scopeId={scopeId} runtimeBindingId={stringValue(props.context.runtimeBindingId)}
+        inventoryLoading={props.loading} countShown subjectLabel={props.title} reason={props.title} successMessage="Access saved." onApplied={props.reload} />
+    </Space> }]} />;
 }
 
 interface DesiredPermissionSelectorProps {
@@ -188,6 +218,8 @@ interface DesiredPermissionSelectorProps {
   scopeId: string;
   runtimeBindingId: string;
   inventoryLoading: boolean;
+  /** The surrounding row already shows how many members have access. */
+  countShown?: boolean | undefined;
   subjectLabel: string;
   reason: string;
   successMessage: string;
@@ -233,14 +265,12 @@ export function DesiredPermissionSelector(props: DesiredPermissionSelectorProps)
   ).sort((left, right) => Number(right.currentMember) - Number(left.currentMember));
   const failedGroups = asArray(props.scopeAccess.groups).map(asRecord).filter(group => group.participantSyncStatus === 'failed');
 
-  const applyPermissionSelection = (notifyWhenUnchanged = true, selection = desiredIdentityIds) => {
+  const applyPermissionSelection = () => {
+    const selection = desiredIdentityIds;
     if (permissionConfirmOpen.current || saveInFlight.current) {
       return;
     }
     if (!previousAction && JSON.stringify(selection) === JSON.stringify(currentSelection)) {
-      if (notifyWhenUnchanged) {
-        message.info(`No ${props.subjectLabel.toLowerCase()} changes to apply.`);
-      }
       return;
     }
     permissionConfirmOpen.current = true;
@@ -299,12 +329,9 @@ export function DesiredPermissionSelector(props: DesiredPermissionSelectorProps)
 
   return (
     <Space direction="vertical" size={8} className="full-width">
-      <Typography.Text strong>
+      {changed || !props.countShown ? <Typography.Text strong>
         {changed ? 'Draft: ' : ''}{allowedCount} of {members.length} current members have access
-      </Typography.Text>
-      <Typography.Text type="secondary">
-        {members.length - allowedCount} without access · {currentSelection.length} explicit grants
-      </Typography.Text>
+      </Typography.Text> : null}
       <Input.Search allowClear placeholder="Search all members" value={memberSearch} onChange={event => setMemberSearch(event.target.value)} />
       <Space wrap>
         <Radio.Group size="small" value={accessFilter} onChange={event => setAccessFilter(event.target.value)}
@@ -330,7 +357,6 @@ export function DesiredPermissionSelector(props: DesiredPermissionSelectorProps)
                   const next = event.target.checked ? uniqueStrings([...desiredIdentityIds, row.identityId]).sort()
                     : desiredIdentityIds.filter(id => id !== row.identityId);
                   setDraftSelection(next);
-                  applyPermissionSelection(false, next);
                 }}>{eventAccountLabel(row.account)}</Checkbox>
             </Tooltip>
             <Typography.Text type="secondary">{row.source}{row.explicit && row.source !== 'Explicit grant' ? ' · explicit grant saved' : ''}</Typography.Text>
@@ -338,24 +364,13 @@ export function DesiredPermissionSelector(props: DesiredPermissionSelectorProps)
         ))}
         {!visibleRows.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching members" /> : null}
       </div>
-      <Space wrap>
-        <Button
-          icon={<ShieldAlert size={15} />}
-          loading={saving}
-          disabled={!changed || props.inventoryLoading || saving}
-          onClick={() => applyPermissionSelection()}
-        >
-          Apply permission changes
-        </Button>
-        {changed ? <Typography.Text type="warning">{draftSelection.length} explicit grants in an unapplied draft</Typography.Text> : null}
-      </Space>
       {changed ? (
-        <Alert
-          type="warning"
-          showIcon
-          message="Permission changes are not applied"
-          description="Review and confirm the permission change, or choose Apply permission changes as a fallback."
-        />
+        <Space wrap>
+          <Button type="primary" icon={<ShieldAlert size={15} />} loading={saving} disabled={props.inventoryLoading || saving}
+            onClick={() => applyPermissionSelection()}>Apply permission changes</Button>
+          <Button disabled={saving} onClick={() => setDraftSelection(currentSelection)}>Discard</Button>
+          <Typography.Text type="warning">Not applied yet</Typography.Text>
+        </Space>
       ) : null}
       {permissionSaveError ? (
         <Alert
@@ -442,106 +457,12 @@ function EffectiveScopeMembershipToggle(props: {
         {props.saving || saving ? 'Saving managed-scope access…' : props.label}
       </Checkbox>
       <Typography.Text type="secondary">
-        Evaluated independently from explicit grants using active membership in any managed group enrolled in this effective scope. New members qualify once active; former members stop qualifying.
+        Includes people who join later and ends when they leave. People chosen below keep their own access.
       </Typography.Text>
       {saveError ? (
         <Alert type="error" showIcon message="Managed-scope access was not saved" description={saveError} />
       ) : null}
     </Space>
-  );
-}
-
-function NlAssistantAccessPanel(props: {
-  config: JsonRecord;
-  scopeId: string;
-  runtimeBindingId: string;
-  refreshKey: number;
-  onAuthLost: () => void;
-  onChanged: () => void;
-  onConfigSaved: (nextConfig: JsonRecord, successMessage?: string, options?: OperatorControlBuilderSaveOptions) => void | Promise<void>;
-}): ReactElement {
-
-  const [localRefresh, setLocalRefresh] = useState(0);
-  const [allowScopeMemberMentions, setAllowScopeMemberMentions] = useState(() =>
-    asRecord(props.config.access).allowScopeMemberMentions === true
-  );
-  const permissions = useOptionalPageData<JsonRecord>(
-    props.runtimeBindingId && props.scopeId
-      ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId, filter: props.scopeId, scopeId: props.scopeId })
-      : null,
-    props.refreshKey + localRefresh,
-    props.onAuthLost
-  );
-
-  useEffect(() => {
-    setAllowScopeMemberMentions(asRecord(props.config.access).allowScopeMemberMentions === true);
-  }, [props.config]);
-
-  const inventory = asRecord(permissions.data?.scopeAccess);
-  const inventoryLoading = permissions.loading;
-  const inventoryError = permissions.error;
-  const overrideRows = asArray(permissions.data?.overrides).map(asRecord)
-    .filter((override) =>
-      stringValue(override.scopeId) === props.scopeId &&
-      stringValue(override.permissionAction) === ASSISTANT_ALLOWED_PERMISSION
-    );
-  const accounts = eventPermissionAccounts(inventory, overrideRows, props.scopeId);
-
-  const saveScopeMemberAccess = async (nextValue: boolean) => {
-    const previous = allowScopeMemberMentions;
-    setAllowScopeMemberMentions(nextValue);
-    try {
-      await props.onConfigSaved({
-        ...props.config,
-        access: {
-          ...asRecord(props.config.access),
-          allowScopeMemberMentions: nextValue
-        }
-      }, '', { reloadControls: false });
-    } catch (error) {
-      setAllowScopeMemberMentions(previous);
-      throw error;
-    }
-  };
-
-  return (
-    <Card title="Assistant access">
-      <Space direction="vertical" size="middle" className="full-width">
-        <Typography.Text type="secondary">{ASSISTANT_ALLOWED_PERMISSION}</Typography.Text>
-        {inventoryError ? <Alert type="error" showIcon message="Unable to load accounts" description={inventoryError} /> : null}
-        <AsyncBoundary state={permissions}>
-          {() => (
-            <>
-              <DesiredPermissionSelector
-                action={ASSISTANT_ALLOWED_PERMISSION}
-                pluginId="official.nl-assistant"
-                scopeMemberAccess={allowScopeMemberMentions}
-                scopeAccess={inventory}
-                accounts={accounts}
-                overrides={overrideRows}
-                scopeId={props.scopeId}
-                runtimeBindingId={props.runtimeBindingId}
-                inventoryLoading={inventoryLoading}
-                subjectLabel="Assistant access"
-                reason="Natural-language assistant access"
-                successMessage="Assistant access saved."
-                onApplied={() => {
-                  permissions.reload();
-                  props.onChanged();
-                  setLocalRefresh((value) => value + 1);
-                }}
-              />
-              <EffectiveScopeMembershipToggle
-                checked={allowScopeMemberMentions}
-                label="Allow active managed-scope members to use the assistant"
-                successMessage="Assistant managed-scope access saved."
-                onChange={saveScopeMemberAccess}
-              />
-            </>
-          )}
-        </AsyncBoundary>
-      </Space>
-    </Card>
   );
 }
 
@@ -640,7 +561,7 @@ function PluginActionPermissionAssignment(props: {
             <EffectiveScopeMembershipToggle
               checked={props.scopeMemberAccess}
               saving={props.scopeMemberAccessSaving}
-              label="Allow active managed-scope members to create this event type"
+              label="Every current member"
               successMessage="Event creation managed-scope access saved."
               onChange={props.onScopeMemberAccessChange}
             />

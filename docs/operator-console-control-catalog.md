@@ -155,7 +155,8 @@ Every plugin's settings follow this order:
    diagnostics, or called Advanced.
 
 A plugin with at most ten plain settings gets one General page with headings
-instead of a page per feature. Section IDs never change, so message placements
+instead of a page per feature. A message catalog with its own Messages page is
+edited only there; its `placement` applies when it has none. Section IDs never change, so message placements
 and saved links keep working.
 
 **`controls`** are one per configuration path. Each declares:
@@ -194,7 +195,7 @@ registered with `registerConsoleOperations`.
 | `generic.configured-messages.v1` | A plugin's authored message texts (Core API 0.3.51). Its `capabilities` endpoint gives the community language and, for each text path, the variables, mentions, template dialect, activation and length the editor offers. |
 | `generic.structured-list.v1` | A configuration value that is a list of objects (Core API 0.3.52), laid out by the plugin's `layout` endpoint (`structured-list.v1`: sections, fields, nested lists, `optionsFrom`, `visibleWhen`, permission fields; `collapsed` sections and `advanced` fields since Core API 0.3.55). The whole value is saved through the ordinary configuration save, which validates it against the plugin's schema. |
 | `generic.message-catalog.v1` | The source and translation editor for a plugin's message catalog. |
-| `generic.operation-permissions.v1` | Who may run each of the plugin's operations. |
+| `generic.operation-permissions.v1` | Who may run each of the plugin's operations, and who holds the permissions its list items carry. It is the only place they are edited: `allowScopeMembersConfigPath` switches and `permission` fields of structured lists appear here, not on other pages. Bundled plugins get it too. |
 | `generic.endpoint-action-panel.v1` | One button per builder endpoint; runs it and reports the result. |
 | `generic.endpoint-status-card.v1` | A status card showing the result of the `state` endpoint. |
 | `official.nl-assistant.access.v1`, `.accounts.v1`, `.personality.v1` | The bundled AI Assistant's own editors. |

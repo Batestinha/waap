@@ -1,6 +1,6 @@
 import type { PluginIntegrationSection } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { App, Button, Select, Space, Tabs, Typography } from 'antd';
 import { Play, Search, ShieldAlert } from 'lucide-react';
 import { sentenceCase, useIsPhone } from '../../components/modern';
@@ -15,7 +15,7 @@ import { SchemaForm } from '../../components/SchemaForm';
 import { ConfiguredTextContext, configuredTextFields, textAt, type TextDraft } from '../../components/ConfiguredTextContext';
 import { ConfiguredTextControl, ConfiguredTextSlot } from '../../components/ConfiguredTextEditors';
 import { api, errorMessage } from '../../api/client';
-import { asRecord, stringValue, type JsonRecord } from '../../components/value';
+import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
 export function PluginConfigEditor(props: { pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[] }>; communityLocale: string; integrations?: PluginIntegrationSection[] }): ReactElement {
@@ -24,10 +24,19 @@ export function PluginConfigEditor(props: { pluginId: string; pluginName: string
   const pluginControls = useMemo(() => pluginScopeControls(props.controls, props.pluginId), [props.controls, props.pluginId]);
   const integrations = props.integrations ?? [];
   const integrationControls = new Set(integrations.flatMap(section => section.controlIds));
+  // "Every member may…" switches live with their permission on the Permissions page, nowhere else.
+  const permissionPaths = new Set(pluginControls.filter(row => row.descriptor.ui.builderId === 'generic.operation-permissions.v1')
+    .flatMap(row => asArray(row.descriptor.defaultValue).map(operation => stringValue(asRecord(operation).allowScopeMembersConfigPath)).filter(Boolean)));
+  const permissionToggles = new Set(pluginControls.filter(row => permissionPaths.has(pluginConfigPath(row) ?? '')).map(row => row.descriptor.id));
+  // Messages with a Messages page are edited there; only those without one appear beside their feature.
+  const ownPage = new Set(pluginSettingsSections(pluginControls.map(row => row.descriptor), props.sections).flatMap(section => section.controlIds));
+  const inlineTexts = pluginControls.filter(row => !ownPage.has(row.descriptor.id));
+  const hasInlineText = (sectionId: string) => inlineTexts.some(row => row.descriptor.ui.textDefinitions?.some(definition => definition.placement?.sectionId === sectionId));
   // The host decides the order of every plugin's settings; a package only says what belongs together.
   const pages = pluginSettingsPages({ pluginId: props.pluginId, pluginName: props.pluginName, integrations,
     controls: pluginControls.map(row => row.descriptor),
-    sections: pluginSettingsSections(pluginControls.filter(row => !integrationControls.has(row.descriptor.id)).map(row => row.descriptor), props.sections) });
+    sections: pluginSettingsSections(pluginControls.filter(row => !integrationControls.has(row.descriptor.id)).map(row => row.descriptor), props.sections)
+      .map(section => ({ ...section, controlIds: section.controlIds.filter(id => !permissionToggles.has(id)) })).filter(section => section.controlIds.length || hasInlineText(section.id)) });
   const sections = pages.flatMap(page => page.sections);
   const [search, setSearch] = useState('');
   const phone = useIsPhone();
@@ -153,7 +162,7 @@ export function PluginConfigEditor(props: { pluginId: string; pluginName: string
           builderControls={[control]} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
           onChanged={builderChanged} onConfigSaved={saveBuilderConfig} /> : null}
       </>}
-      <ConfiguredTextSlot controlId={id} />
+      <ConfiguredTextSlot controlId={id} owners={inlineTexts} />
     </div>;
   };
   const sectionFor = (id: string) => sections.find(section => section.controlIds.includes(id));
@@ -169,22 +178,21 @@ export function PluginConfigEditor(props: { pluginId: string; pluginName: string
           label: field.label, section: section.id, search: `${field.label} ${field.text}` })) : [];
     return [...authored, ...fields, ...(descriptor.ui.textDefinitions ?? []).flatMap(definition => {
       const placement = definition.placement;
-      if (!placement) return [];
+      const home = ownPage.has(descriptor.id) ? section?.id : placement?.sectionId;
+      if (!home) return [];
       const catalogs = asRecord(asRecord(config.messages).catalogs);
-      return [{ value: definition.key, label: `${placement.groupLabel} · ${definition.label}`, section: placement.sectionId, text: definition.key,
+      return [{ value: definition.key, label: `${placement?.groupLabel ?? 'Messages'} · ${definition.label}`, section: home, text: definition.key,
         search: `${definition.label} ${definition.key} ${Object.values(catalogs).map(catalog => asRecord(catalog)[definition.key] ?? '').join(' ')}` }];
     })];
   });
   const requested = settingsParams.get('section');
   const seenBuilders = new Set<string>();
   const declaredBuilders = declaredBuilderIds(props.controls.map(control => control.descriptor));
-  const sectionItems = sections.filter(section => section.controlIds.some(id => props.controls.some(control => control.descriptor.id === id)) || pluginControls.some(control => control.descriptor.ui.textDefinitions?.some(definition => definition.placement?.sectionId === section.id))).map(section => {
+  const sectionItems = sections.filter(section => section.controlIds.some(id => props.controls.some(control => control.descriptor.id === id)) || hasInlineText(section.id)).map(section => {
     const integration = integrations.find(item => item.id === section.id);
     const statusLabel = { missing: 'not installed', incompatible: 'version does not match',
       disabled: 'turned off here', compatible: 'available' };
     return { key: section.id, label: integration ? section.title : sentenceCase(section.title), children: <Space direction="vertical" className="full-width plugin-config-rows" size="small">
-      {section.title.toLowerCase() === 'people and roles' ?
-        <Link to={`/bot/access?${new URLSearchParams({ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId })}`}>Manage people and roles in Access</Link> : null}
       {integration?.features.map(feature => <Typography.Text key={feature.id} type="secondary">
         {feature.required ? 'Required' : 'Optional'} · {statusLabel[feature.status]}
       </Typography.Text>)}
@@ -203,7 +211,7 @@ export function PluginConfigEditor(props: { pluginId: string; pluginName: string
         if (!showBuilder && control.descriptor.ui.widget === 'builder') return [];
         return [renderControl(control, showBuilder)];
       })}
-      <ConfiguredTextSlot sectionId={section.id} />
+      <ConfiguredTextSlot sectionId={section.id} owners={inlineTexts} />
     </Space> };
   });
   const tabItems = pages.flatMap(page => {

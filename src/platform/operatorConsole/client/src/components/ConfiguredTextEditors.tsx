@@ -21,17 +21,17 @@ export function ConfiguredTextControl({ control }: { control: ControlValueRespon
     variables={control.descriptor.ui.templateVariables ?? []} />;
 }
 
-export function ConfiguredTextSlot(props: { sectionId?: string; controlId?: string; slotId?: string }) {
+export function ConfiguredTextSlot(props: { owners: ControlValueResponse[]; sectionId?: string; controlId?: string; slotId?: string }) {
   const context = useContext(ConfiguredTextContext);
   const owner = useContext(ConfiguredTextOwnerContext);
   const controlId = props.controlId ?? (props.slotId ? owner : undefined);
   const [open, setOpen] = useState<string[]>([]);
   const [entries, setEntries] = useState<string[]>([]);
-  const definitions = context?.controls.flatMap(control => (control.descriptor.ui.textDefinitions ?? []).flatMap(definition => {
+  const definitions = props.owners.flatMap(control => (control.descriptor.ui.textDefinitions ?? []).flatMap(definition => {
     const placement = definition.placement;
     return placement && placement.controlId === controlId && placement.slotId === props.slotId
       && (!props.sectionId || placement.sectionId === props.sectionId) ? [{ control, definition }] : [];
-  })).sort((a, b) => a.definition.order - b.definition.order) ?? [];
+  })).sort((a, b) => a.definition.order - b.definition.order);
   const selected = definitions.find(row => row.definition.key === context?.target);
   useEffect(() => {
     if (!selected) return;
