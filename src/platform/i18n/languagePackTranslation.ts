@@ -49,8 +49,10 @@ export interface TranslationMetadataEntry {
 export type TranslationMetadata = Record<string, TranslationMetadataEntry>;
 
 const PLACEHOLDER_PATTERN = /\{\{\s*#if\s+[A-Za-z][A-Za-z0-9_-]*\s*\}\}|\{\{\s*else\s*\}\}|\{\{\s*\/if\s*\}\}|\{[A-Za-z][A-Za-z0-9_-]*\}/g;
-// Inline prose follows the command. URLs and template directives have their own syntax.
-export const SLASH_COMMAND_BODY = String.raw`\/[A-Za-z][A-Za-z0-9_-]*(?:[ \t]+(?!(?:to|for|and|or|in|on|if|when|with|para|e|ou|se|com|em|no|na)\b)[A-Za-z][A-Za-z0-9_-]*)?`;
+// A command can have a subcommand, followed by ordinary prose. Leave connectors
+// visible to the translator, including those ending in an accented letter.
+const commandProse = 'to|for|and|or|in|on|if|when|with|before|after|until|unless|while|without|then|para|e|ou|se|com|em|no|na|antes|depois|até|após|enquanto|quando|sem|exceto';
+export const SLASH_COMMAND_BODY = String.raw`\/[A-Za-z][A-Za-z0-9_-]*(?:[ \t]+(?!(?:${commandProse})(?![\p{L}\p{N}_-]))[A-Za-z][A-Za-z0-9_-]*)?`;
 const SLASH_COMMAND_PATTERN = new RegExp(`(?<![\\w{/])${SLASH_COMMAND_BODY}`, 'giu');
 
 export function fullTranslationKey(namespace: string, key: string): string {

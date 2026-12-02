@@ -68,6 +68,20 @@ describe('routed translation', () => {
     expect(validateTranslatedValue(entry, 'Usa /language install. Visita https://example.org/help para saberes mais.')).toEqual([]);
     expect(protectTemplateSyntax(source).text).not.toContain('install');
   });
+  it('leaves time and conditions after slash commands available for translation', () => {
+    const source = 'Type /agenda before choosing a day.';
+    const target = 'Escreve /agenda antes de escolheres um dia.';
+    const entry = buildTranslationEntry({ namespace: 'sample', key: 'agenda', source });
+    expect(entry.slashCommands).toEqual(['/agenda']);
+    expect(validateTranslatedValue(entry, target)).toEqual([]);
+    for (const [text, prose] of [[source, 'before choosing'], [target, 'antes de escolheres'], ['Usa /agenda até amanhã.', 'até amanhã']] as const) {
+      const protectedText = protectTemplateSyntax(text);
+      expect(protectedText.text).toContain(prose);
+      expect(protectedText.restore(protectedText.text)).toBe(text);
+    }
+    const subcommand = buildTranslationEntry({ namespace: 'sample', key: 'agenda', source: 'Use /agenda afterparty.' });
+    expect(subcommand.slashCommands).toEqual(['/agenda afterparty']);
+  });
   it('allows same-locale dynamic content offline and respects cancellation and input bounds', async () => {
     const service = new I18nService();
     const input = { text: 'a', sourceLocale: 'pt-PT', targetLocale: 'pt-PT' };
