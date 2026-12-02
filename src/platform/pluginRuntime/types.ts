@@ -10,7 +10,7 @@ import type { DismantleManagedGroupResult, DismantleManagedGroupStep } from '../
 import type { CurrentManagedGroupMembershipMode } from '../governance/authz/accessPlanes';
 import type { MessageActor } from '../identity/messageActor';
 import type { StableIdentityAddressResolution } from '../identity/identityAddressService';
-import type { I18nService } from '../i18n';
+import type { PluginScopedI18n } from '../../../packages/plugin-sdk/src/durable-plugin';
 import type { PermissionManager } from '../governance/permissions/permissionManager';
 import type { FlowEngine, FlowSessionSnapshot } from '../../adminBot/flows/flowEngine';
 import type { BotJobQueue } from '../jobs/queue';
@@ -71,7 +71,7 @@ export interface PluginCommandContext {
   config: AppConfig;
   flowEngine: FlowEngine;
   queue: BotJobQueue;
-  i18n: I18nService;
+  i18n: PluginScopedI18n;
   pluginId?: string | undefined;
   manifest?: PluginManifest | undefined;
   dataStore?: PluginDataStore | undefined;
@@ -226,7 +226,7 @@ export interface PluginServiceRegistrationContext {
   mediaStore?: PluginMediaStore | undefined;
   databases?: PluginDatabaseRegistry | undefined;
   queue: BotJobQueue;
-  i18n: I18nService;
+  i18n: PluginScopedI18n;
   services?: PluginServiceCaller | undefined;
   configFor(scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
   enabledFor(scopeId: string): Promise<boolean>;

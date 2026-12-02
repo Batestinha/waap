@@ -5,12 +5,12 @@ import type { PluginArchivedSticker, PluginArchivedStickers } from '../../../../
 import type { TransportFile } from '../../transport/transportTypes';
 import type { PluginAccountStickers } from '../../../../packages/plugin-sdk/src/integration-plugin';
 import type { ScopeClockContext } from '../../governance/scopes/scopeClock';
-import { currentInvocationScopeId, withScopeClockContext } from '../../governance/scopes/scopeClockContext';
+import { withScopeClockContext } from '../../governance/scopes/scopeClockContext';
 import { botSendOriginForPlugin, withBotSendOrigin } from '../../delivery/sendOrigin';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { ChatArchiveExportDocument, ChatArchiveExportDocumentSet, ChatArchivePolicy } from '../../chatArchive';
-import type { I18nService } from '../../i18n';
+import { pluginLanguageService, type I18nService } from '../../i18n/i18nService';
 import type { MessageActor } from '../../identity/messageActor';
 import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
 import type { AppConfig } from '../../config/runtimeConfig';
@@ -1188,24 +1188,6 @@ export class PluginEventDispatcher {
     };
   }
 
-  private pluginLanguageService(pluginId: string): import('../../../../packages/plugin-sdk/src/durable-plugin').PluginScopedI18n {
-    const service = this.deps.i18n;
-    return {
-      getDefaultLocale: () => service.getDefaultLocale(),
-      translator: (...args) => service.translator(...args),
-      translatorForIdentity: (...args) => service.translatorForIdentity(...args),
-      translatorForScope: (...args) => service.translatorForScope(...args),
-      resolveIdentityLocale: (...args) => service.resolveIdentityLocale(...args),
-      resolveScopeLocale: (...args) => service.resolveScopeLocale(...args),
-      resolveLocale: (...args) => service.resolveLocale(...args),
-      translateText: async input => {
-        const scopeId = currentInvocationScopeId();
-        if (!scopeId || !await this.deps.pluginManager.isEnabled(pluginId, scopeId)) return { kind: 'unavailable', reason: 'scope' };
-        return service.translatePluginText(pluginId, scopeId, this.deps.config, input);
-      }
-    };
-  }
-
   private runtimeContext(plugin: BotPlugin) {
     const pluginId = plugin.manifest.pluginId;
     const databases = this.deps.databaseRegistryFactory?.(plugin);
@@ -1229,7 +1211,7 @@ export class PluginEventDispatcher {
       enqueuePluginJob: (input: PluginJobInput) => enqueuePluginJob(this.deps.queue, { ...input, pluginId }),
       ...(this.deps.privateDeliveryStatusFor ? { privateDeliveryStatus: this.deps.privateDeliveryStatusFor(pluginId) } : {}),
       ...(this.deps.identityAccessFactory ? { identityAccess: this.deps.identityAccessFactory(pluginId) } : {}),
-      i18n: this.pluginLanguageService(pluginId),
+      i18n: pluginLanguageService(this.deps.i18n, pluginId, this.deps.config, this.deps.pluginManager),
       ...(messageAttachmentStore ? {
         messageSlotsWithAttachments: async (scopeId: string) => {
           if (!(await this.deps.pluginManager.isEnabled(pluginId, scopeId))) return new Set<string>();

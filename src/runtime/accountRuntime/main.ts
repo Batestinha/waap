@@ -248,7 +248,7 @@ import { PrismaAuditLogger } from '../../platform/audit/auditLog';
 import { prisma } from '../../platform/db/prisma';
 import { bindMessageSlotDelivery } from '../../platform/delivery/deliverMessageSlot';
 import { MessageAttachmentStore } from '../../platform/delivery/messageAttachmentStore';
-import { I18nService, registerLanguageCommands } from '../../platform/i18n';
+import { I18nService, pluginLanguageService, registerLanguageCommands } from '../../platform/i18n';
 import { scheduleContactRefresh } from '../../platform/jobs/contactRefresh';
 import { assertContainerRuntime } from '../../platform/runtime/containerRuntime';
 import {
@@ -2729,7 +2729,7 @@ async function main(): Promise<void> {
       config: pluginDeploymentConfig(config, pluginId, plugin.manifest),
       flowEngine,
       queue,
-      i18n,
+      i18n: pluginLanguageService(i18n, pluginId, config, pluginManager),
       pluginId,
       manifest: plugin.manifest,
       dataStore,
@@ -2861,7 +2861,7 @@ async function main(): Promise<void> {
       identityAccess: new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
       queue,
       enqueuePluginJob: (input) => enqueuePluginJob(queue, { ...input, pluginId }),
-      i18n,
+      i18n: pluginLanguageService(i18n, pluginId, config, pluginManager),
       clockFor: (scopeId: string, context?: ScopeClockContext) => pluginManager.clockFor(scopeId, context),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
         (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,

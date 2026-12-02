@@ -71,7 +71,8 @@ describe('routed translation', () => {
   it('allows same-locale dynamic content offline and respects cancellation and input bounds', async () => {
     const service = new I18nService();
     const input = { text: 'a', sourceLocale: 'pt-PT', targetLocale: 'pt-PT' };
-    const translate = (value: typeof input & { signal?: AbortSignal }) => service.translatePluginText('sample','room', {} as AppConfig, value);
+    const translate = (value: typeof input & { signal?: AbortSignal }) => service.translateText(value, { pluginId: 'sample', scopeId: 'room', config: {} as AppConfig });
+    expect(await service.translateText(input)).toEqual({ kind: 'unavailable', reason: 'scope' });
     expect(await translate(input)).toEqual({ kind: 'translated', text: 'a' });
     expect(await translate({ ...input, signal: AbortSignal.abort() })).toMatchObject({ reason: 'cancelled' });
     expect(await translate({ ...input, text: 'a'.repeat(16_385) })).toMatchObject({ reason: 'invalid-input' });

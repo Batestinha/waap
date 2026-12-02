@@ -57,7 +57,7 @@ describe.skipIf(!url)('durable pack revisions on PostgreSQL', () => {
       await db.whatsAppAccount.create({ data: { id: accountId } });
       const pack = await db.languagePackInstallation.create({ data: { whatsAppAccountId: accountId,
         scopeKind: 'SCOPE', scopeId: 'room-' + suffix, source: directory, packId: manifest.packId, locale: manifest.locale,
-        version: manifest.version, displayName: manifest.displayName, manifestJson: manifest, catalogsJson: catalogs, sourceCatalogsJson: catalogs } });
+        version: manifest.version, displayName: manifest.displayName, manifestJson: { ...manifest }, catalogsJson: catalogs, sourceCatalogsJson: catalogs } });
       await scheduleLanguageRevisions(db, accountId, queue);
       const baseline = await db.languagePackInstallation.findUniqueOrThrow({ where: { id: pack.id } });
       expect(baseline.activeRevisionId).toBeTruthy();

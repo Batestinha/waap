@@ -1,3 +1,5 @@
+import type { PluginScopedI18n } from '../../../packages/plugin-sdk/src/durable-plugin';
+import { currentInvocationScopeId } from '../governance/scopes/scopeClockContext';
 import type { PluginTextTranslationInput, PluginTextTranslationResult } from '../../../packages/plugin-sdk/src/i18n';
 import type { AppConfig } from '../config/runtimeConfig';
 import { AssistantAccountsExhaustedError } from '../nlAssistant/accounts';
@@ -42,6 +44,35 @@ import type {
   TranslateFn
 } from './types';
 import { ensureWhatsAppAccount, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
+
+interface PluginTranslationInvocation {
+  pluginId: string;
+  scopeId: string;
+  config: AppConfig;
+}
+
+/** Give each plugin only its catalog readers and its invocation-bound translation method. */
+export function pluginLanguageService(
+  service: I18nService,
+  pluginId: string,
+  config: AppConfig,
+  manager: { isEnabled(pluginId: string, scopeId: string): Promise<boolean> }
+): PluginScopedI18n {
+  return {
+    getDefaultLocale: () => service.getDefaultLocale(),
+    translator: (...args) => service.translator(...args),
+    translatorForIdentity: (...args) => service.translatorForIdentity(...args),
+    translatorForScope: (...args) => service.translatorForScope(...args),
+    resolveIdentityLocale: (...args) => service.resolveIdentityLocale(...args),
+    resolveScopeLocale: (...args) => service.resolveScopeLocale(...args),
+    resolveLocale: (...args) => service.resolveLocale(...args),
+    translateText: async input => {
+      const scopeId = currentInvocationScopeId();
+      if (!scopeId || !await manager.isEnabled(pluginId, scopeId)) return { kind: 'unavailable', reason: 'scope' };
+      return service.translateText(input, { pluginId, scopeId, config });
+    }
+  };
+}
 
 interface I18nServiceOptions {
   onPackEnabled?: (() => Promise<void>) | undefined;
@@ -140,7 +171,9 @@ export class I18nService {
     this.registerDefaults();
   }
 
-  async translatePluginText(pluginId: string, scopeId: string, config: AppConfig, input: PluginTextTranslationInput): Promise<PluginTextTranslationResult> {
+  async translateText(input: PluginTextTranslationInput, invocation?: PluginTranslationInvocation): Promise<PluginTextTranslationResult> {
+    if (!invocation) return { kind: 'unavailable', reason: 'scope' };
+    const { pluginId, scopeId, config } = invocation;
     if (!input || typeof input.text !== 'string' || !input.text.trim() || Buffer.byteLength(input.text) > 16_384 ||
       typeof input.sourceLocale !== 'string' || typeof input.targetLocale !== 'string' || !isValidLocale(input.sourceLocale) || !isValidLocale(input.targetLocale)) return { kind: 'unavailable', reason: 'invalid-input' };
     const sourceLocale = normalizeLocale(input.sourceLocale);
