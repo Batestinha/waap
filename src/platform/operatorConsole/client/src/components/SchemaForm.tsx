@@ -145,10 +145,13 @@ function ControlField(props: {
     descriptor.restartRequirement !== 'NO_RESTART' ? `Restart: ${descriptor.restartRequirement}` : '',
     props.control.validationWarnings.join(' ')
   ].filter(Boolean).join(' ');
-  const tooltip = descriptor.ui.helpText?.trim();
+  // The text below the label already says it: no help icon repeating it.
+  const helpText = descriptor.ui.helpText?.trim();
+  const tooltip = helpText && !help.includes(helpText) ? helpText : undefined;
 
   return (
     <Form.Item
+      colon={false}
       label={<ControlLabel label={descriptor.label} tooltip={tooltip} />}
       className={`schema-form-item${inlineControl(props.control) ? ' schema-form-item-inline' : ''}`}
       validateStatus={saveError ? 'error' : props.control.validationWarnings.length ? 'warning' : ''}
@@ -177,8 +180,9 @@ function ControlField(props: {
 /** Short values sit beside their label like a settings row; lists, editors and builders keep the full width. */
 function inlineControl(control: ControlValueResponse): boolean {
   const { schema, ui } = control.descriptor;
-  if (ui.widget === 'builder' || ui.widget === 'localized-text' || ui.widget === 'tags' || ui.widget === 'json' || ui.multiline) return false;
-  if (schema.type === 'array' || schema.type === 'object' || (schema.type === 'secret' && schema.format === 'json')) return false;
+  if (ui.widget === 'builder' || ui.widget === 'localized-text' || ui.widget === 'json' || ui.multiline) return false;
+  // A list of plain values sits beside its label like any other setting; structured values need the width.
+  if (schema.type === 'object' || schema.type === 'array' && (schema.items?.type === 'object' || schema.items?.type === 'array') || (schema.type === 'secret' && schema.format === 'json')) return false;
   if (ui.templateVariables?.length || ui.templateMentions) return false;
   return true;
 }
@@ -588,8 +592,22 @@ function ArrayInput(props: {
   };
   return (
     <Space direction="vertical" size="small" className="full-width">
-      {props.value.map((entry, index) => (
-        <Card
+      {props.value.map((entry, index) => {
+        const input = <SchemaValueInput
+          schema={itemSchema}
+          ui={props.ui}
+          value={entry}
+          disabled={Boolean(props.disabled)}
+          stringOptionsByPath={props.stringOptionsByPath}
+          path={[...props.path, String(index)]}
+          autoCommitStringLists={props.autoCommitStringLists}
+          onChange={(value) => update(index, value)}
+          onCommit={(value) => update(index, value, true)}
+        />;
+        const removeButton = <Button aria-label="Remove entry" disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />;
+        // One plain value is one line, with its remove button beside it.
+        if (itemSchema.type !== 'object' && itemSchema.type !== 'array') return <div key={index} className="schema-array-line">{input}{removeButton}</div>;
+        return <Card
           size="small"
           key={index}
           className="schema-array-item"
@@ -598,22 +616,12 @@ function ArrayInput(props: {
               <Button aria-label="Move entry up" disabled={props.disabled || index === 0} type="text" icon={<ArrowUp size={15} />} onClick={() => move(index, -1)} />
               <Button aria-label="Move entry down" disabled={props.disabled || index === props.value.length - 1} type="text" icon={<ArrowDown size={15} />} onClick={() => move(index, 1)} />
             </>}
-            <Button aria-label="Remove entry" disabled={Boolean(props.disabled)} danger type="text" icon={<Trash2 size={15} />} onClick={() => remove(index)} />
+            {removeButton}
           </Space>}
         >
-          <SchemaValueInput
-            schema={itemSchema}
-            ui={props.ui}
-            value={entry}
-            disabled={Boolean(props.disabled)}
-            stringOptionsByPath={props.stringOptionsByPath}
-            path={[...props.path, String(index)]}
-            autoCommitStringLists={props.autoCommitStringLists}
-            onChange={(value) => update(index, value)}
-            onCommit={(value) => update(index, value, true)}
-          />
-        </Card>
-      ))}
+          {input}
+        </Card>;
+      })}
       {!props.value.length ? <Typography.Text type="secondary">No entries.</Typography.Text> : null}
       <Button disabled={Boolean(props.disabled) || (props.schema.max !== undefined && props.value.length >= props.schema.max)} icon={<Plus size={15} />} onClick={add}>Add entry</Button>
     </Space>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { pluginPackageModuleManifest } from '../src/platform/operatorConsole/pluginPackagePages';
 import { OperatorConsolePluginPageService } from '../src/platform/operatorConsole/pluginPageService';
-import { pluginSettingsSections } from '../src/platform/operatorConsole/pluginSettingsLayout';
+import { pluginSettingsPages, pluginSettingsSections } from '../src/platform/operatorConsole/pluginSettingsLayout';
 import { pluginOperatorConsoleMetadataSchema } from '../src/platform/pluginRuntime/manager/pluginOperatorConsoleMetadata';
 
 const control = (path: string, section = 'General', order = 10, ui: Record<string, unknown> = {}) => ({
@@ -66,5 +66,46 @@ describe('platform plugin settings workspaces', () => {
     expect(pluginOperatorConsoleMetadataSchema.parse(base).settings?.sections).toHaveLength(1);
     base.settings.sections[0]!.controlIds.push('plugin.example.test.messages');
     expect(() => pluginOperatorConsoleMetadataSchema.parse(base)).toThrow(/Duplicate/);
+  });
+});
+
+describe('the one order every plugin settings page follows', () => {
+  const id = (path: string) => `plugin.example.weather.${path}`;
+  const section = (title: string, paths: string[], sectionId = title.toLowerCase().replace(/[^a-z0-9]+/g, '-')) => ({ id: sectionId, title, controlIds: paths.map(id) });
+  const pages = (sections: Array<ReturnType<typeof section>>, extra: Partial<Parameters<typeof pluginSettingsPages>[0]> = {}) => pluginSettingsPages({
+    pluginId: 'example.weather', pluginName: 'Weather', sections,
+    controls: sections.flatMap(row => row.controlIds).map(controlId => ({ id: controlId, ui: { widget: 'text' as const } })), ...extra
+  });
+  const many = (prefix: string) => Array.from({ length: 6 }, (_, index) => `${prefix}${index}`);
+
+  it('puts General first, then features, Messages, Integrations and Advanced, whatever the package declares', () => {
+    const result = pages([section('Diagnostics', ['lastFailure']), section('Messages', ['messages']), section('Weather units', many('unit')),
+      section('Marine metrics', many('tide')), section('Weather provider', ['baseUrl']), section('Weather', ['style'])],
+    { integrations: [{ id: 'integration-example.peer', title: 'Peer', controlIds: ['plugin.example.peer.on'] }] });
+    expect(result.map(page => page.title)).toEqual(['General', 'Units', 'Marine metrics', 'Messages', 'Integrations', 'Advanced']);
+    expect(result.at(-1)!.sections.map(row => [row.id, row.title])).toEqual([['diagnostics', 'Diagnostics'], ['weather-provider', 'Provider']]);
+  });
+
+  it('keeps the plugin switch first and test mode and excluded groups last on General', () => {
+    const result = pages([section('People', ['exemptGroupChatIds', 'reports.enabled', 'dryRun', 'enabled', ...many('person')]), section('Actions', many('action'))]);
+    expect(result[0]).toMatchObject({ id: 'general', title: 'General' });
+    expect(result[0]!.sections[0]!.controlIds).toEqual([id('enabled'), id('dryRun'), id('exemptGroupChatIds')]);
+    expect(result[1]!.sections[0]!.controlIds).toContain(id('reports.enabled'));
+  });
+
+  it('shows a small plugin as one page, but keeps pages for panels and placed messages', () => {
+    const small = [section('Bot defaults', ['enabled', 'size']), section('Parents', ['create'])];
+    expect(pages(small).map(page => [page.id, page.sections.map(row => row.id)])).toEqual([['general', ['general', 'bot-defaults', 'parents']]]);
+    const panel = small.flatMap(row => row.controlIds).map(controlId => ({ id: controlId, ui: controlId === id('create')
+      ? { widget: 'builder' as const, builderId: 'generic.console-view.v1' } : { widget: 'text' as const } }));
+    expect(pages(small, { controls: panel }).map(page => page.id)).toEqual(['general', 'bot-defaults', 'parents']);
+  });
+
+  it('loses no setting, repeats none and leaves the sections it was given alone', () => {
+    const input = [section('Limits and retention', ['max', 'exemptGroupChatIds']), section('Closing', ['tie', 'enabled'])];
+    const before = structuredClone(input);
+    const placed = pages(input).flatMap(page => page.sections).flatMap(row => row.controlIds);
+    expect([...placed].sort()).toEqual(input.flatMap(row => row.controlIds).sort());
+    expect(input).toEqual(before);
   });
 });

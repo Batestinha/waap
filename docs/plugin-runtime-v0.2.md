@@ -192,7 +192,7 @@ still validates but no longer works.
 | 0.3.52 | `generic.structured-list.v1`, an editor for lists of objects described by the plugin. |
 | 0.3.53 | Neutral identity: federated links carry a generic `accountId`. |
 | 0.3.54 | `configurable: false` on packaged controls that only show a value. |
-| 0.3.55 | Dialog `fields` on console-view buttons; `collapsed` sections and `advanced` fields in `structured-list.v1`. |
+| 0.3.55 | Dialog `fields` on console-view buttons; `collapsed` sections and `advanced` fields in `structured-list.v1`. The console puts every plugin's settings in one fixed order. |
 
 Earlier versions are noted where they appear above (for example archived
 stickers in 0.3.16 and sticker packs in 0.3.17). The SDK README lists the

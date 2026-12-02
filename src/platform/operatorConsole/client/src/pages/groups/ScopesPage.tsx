@@ -756,7 +756,7 @@ function ScopePluginPanel(props: { inline?: boolean | undefined; scope: JsonReco
     <Space direction="vertical" size="middle" className="full-width">
       {props.inline && editingPlugin ? <>
         <Button icon={<ArrowLeft size={15} />} onClick={() => setEditingPlugin(null)}>All plugins</Button>
-        <InlineScopePluginSettings {...props} pluginId={editingPlugin} scopeId={scopeId} />
+        <InlineScopePluginSettings {...props} pluginId={editingPlugin} pluginName={stringValue(pluginRows.find(row => stringValue(row.pluginId) === editingPlugin)?.name)} scopeId={scopeId} />
       </> : <>
       {pluginRows.length >= 8 ? (
         <Input.Search
@@ -811,7 +811,7 @@ function ScopePluginPanel(props: { inline?: boolean | undefined; scope: JsonReco
   );
 }
 
-function InlineScopePluginSettings(props: { pluginId: string; scopeId: string; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; actions: OperatorConsoleActionDescriptor[] }): ReactElement {
+function InlineScopePluginSettings(props: { pluginId: string; pluginName: string; scopeId: string; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; actions: OperatorConsoleActionDescriptor[] }): ReactElement {
   const controls = useOptionalPageData<{ controls: ControlValueResponse[]; locale?: string }>(withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId }), props.refreshKey, props.onAuthLost);
   const actions = useOperatorActionRunner(undefined, props.runtimeBindingId);
   return <AsyncBoundary state={controls}>{data => <PluginConfigEditor key={`${props.pluginId}:${props.scopeId}`} {...props} communityLocale={data.locale ?? 'en'} controls={data.controls} runAction={actions.runAction} reloadControls={controls.reload} onChanged={() => {}} />}</AsyncBoundary>;

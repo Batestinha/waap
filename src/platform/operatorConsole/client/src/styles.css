@@ -3140,7 +3140,10 @@ button.m-row-main { cursor:pointer; }
 .schema-form-item .ant-form-item-label > label { font-weight:500; color:var(--m-text); }
 .schema-form-item .ant-form-item-extra { font-size:12px; line-height:1.45; }
 .schema-form-item .ant-form-item-extra .ant-typography { color:var(--m-text-muted); font-size:12px; }
-.schema-form-item-inline > .ant-form-item-row { display:grid; grid-template-columns:minmax(200px,0.9fr) minmax(0,1.3fr); column-gap:28px; align-items:start; }
+.schema-form-item:not(.schema-form-item-inline) > .ant-form-item-row { display:block; }
+.schema-form-item:not(.schema-form-item-inline) .ant-form-item-label { text-align:left; padding:0 0 4px; }
+.schema-array-line { display:flex; align-items:center; gap:4px; }
+.schema-form-item-inline > .ant-form-item-row { display:grid; grid-template-columns:minmax(200px,0.9fr) minmax(0,1.3fr); grid-template-rows:auto 1fr; column-gap:28px; align-items:start; }
 .schema-form-item-inline .ant-form-item-label { grid-column:1; grid-row:1; padding:0 0 4px !important; max-width:none; text-align:left; }
 .schema-form-item-inline .ant-form-item-control { display:contents; }
 .schema-form-item-inline .ant-form-item-control-input { grid-column:2; grid-row:1 / span 2; align-self:start; min-height:32px; }

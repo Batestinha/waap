@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { App, Button, Select, Space, Tabs, Typography } from 'antd';
 import { Play, Search, ShieldAlert } from 'lucide-react';
 import { sentenceCase, useIsPhone } from '../../components/modern';
-import { pluginSettingsSections } from '../../../../pluginSettingsLayout';
+import { pluginSettingsPages, pluginSettingsSections } from '../../../../pluginSettingsLayout';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { hasConfigPath, mergeConfigPaths, mergeTranslatedTextField, valueAtConfigPath } from '../../app/pluginConfigAutosave';
 import { queueControlMutation } from '../../api/controlMutations';
@@ -18,16 +18,17 @@ import { api, errorMessage } from '../../api/client';
 import { asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
-export function PluginConfigEditor(props: { pluginId: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[] }>; communityLocale: string; integrations?: PluginIntegrationSection[] }): ReactElement {
+export function PluginConfigEditor(props: { pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[] }>; communityLocale: string; integrations?: PluginIntegrationSection[] }): ReactElement {
   const { message } = App.useApp();
   const [settingsParams, setSettingsParams] = useSearchParams();
   const pluginControls = useMemo(() => pluginScopeControls(props.controls, props.pluginId), [props.controls, props.pluginId]);
   const integrations = props.integrations ?? [];
   const integrationControls = new Set(integrations.flatMap(section => section.controlIds));
-  const sections = [
-    ...pluginSettingsSections(pluginControls.filter(row => !integrationControls.has(row.descriptor.id)).map(row => row.descriptor), props.sections),
-    ...integrations
-  ];
+  // The host decides the order of every plugin's settings; a package only says what belongs together.
+  const pages = pluginSettingsPages({ pluginId: props.pluginId, pluginName: props.pluginName, integrations,
+    controls: pluginControls.map(row => row.descriptor),
+    sections: pluginSettingsSections(pluginControls.filter(row => !integrationControls.has(row.descriptor.id)).map(row => row.descriptor), props.sections) });
+  const sections = pages.flatMap(page => page.sections);
   const [search, setSearch] = useState('');
   const phone = useIsPhone();
   const textDrafts = useRef(new Map<string, TextDraft>());
@@ -174,18 +175,18 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
         search: `${definition.label} ${definition.key} ${Object.values(catalogs).map(catalog => asRecord(catalog)[definition.key] ?? '').join(' ')}` }];
     })];
   });
-  const active = sections.find(section => section.id === settingsParams.get('section') || section.title === settingsParams.get('section'))?.id ?? sections[0]?.id ?? '';
+  const requested = settingsParams.get('section');
   const seenBuilders = new Set<string>();
   const declaredBuilders = declaredBuilderIds(props.controls.map(control => control.descriptor));
-  const tabItems = sections.filter(section => section.controlIds.some(id => props.controls.some(control => control.descriptor.id === id)) || pluginControls.some(control => control.descriptor.ui.textDefinitions?.some(definition => definition.placement?.sectionId === section.id))).map(section => {
+  const sectionItems = sections.filter(section => section.controlIds.some(id => props.controls.some(control => control.descriptor.id === id)) || pluginControls.some(control => control.descriptor.ui.textDefinitions?.some(definition => definition.placement?.sectionId === section.id))).map(section => {
     const integration = integrations.find(item => item.id === section.id);
-    const statusLabel = { missing: 'Peer unavailable', incompatible: 'Peer version is incompatible',
-      disabled: 'Peer disabled in this setting', compatible: 'Peer available' };
-    return { key: section.id, label: integration ? section.title : sentenceCase(section.title), children: <Space direction="vertical" className="full-width" size="large">
+    const statusLabel = { missing: 'not installed', incompatible: 'version does not match',
+      disabled: 'turned off here', compatible: 'available' };
+    return { key: section.id, label: integration ? section.title : sentenceCase(section.title), children: <Space direction="vertical" className="full-width plugin-config-rows" size="small">
       {section.title.toLowerCase() === 'people and roles' ?
         <Link to={`/bot/access?${new URLSearchParams({ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId })}`}>Manage people and roles in Access</Link> : null}
       {integration?.features.map(feature => <Typography.Text key={feature.id} type="secondary">
-        {feature.required ? 'Required dependency' : 'Optional feature'} · {statusLabel[feature.status]}
+        {feature.required ? 'Required' : 'Optional'} · {statusLabel[feature.status]}
       </Typography.Text>)}
       {section.controlIds.flatMap(id => {
         const control = props.controls.find(row => row.descriptor.id === id);
@@ -205,6 +206,20 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
       <ConfiguredTextSlot sectionId={section.id} />
     </Space> };
   });
+  const tabItems = pages.flatMap(page => {
+    const items = page.sections.flatMap(section => sectionItems.filter(item => item.key === section.id));
+    if (!items.length) return [];
+    // General needs no heading of its own; every other section sharing a page is named.
+    const heading = (item: typeof items[number]) => page.id === 'integrations' || items.length > 1 && item.label.toLowerCase() !== page.title.toLowerCase()
+      && !(page.id === 'general' && item === items[0]);
+    return [{ key: page.id, label: sentenceCase(page.title), children: <Space direction="vertical" className="full-width" size="large">
+      {items.map(item => <section key={item.key}>{heading(item) ? <Typography.Title level={5}>{item.label}</Typography.Title> : null}{item.children}</section>)}
+    </Space> }];
+  });
+  // A link may name a page, a section inside one, or a section's title.
+  const requestedPage = pages.find(page => page.id === requested)
+    ?? pages.find(page => page.sections.some(section => section.id === requested || section.title === requested));
+  const activeTab = tabItems.find(item => item.key === requestedPage?.id)?.key ?? tabItems[0]?.key ?? '';
   return <ConfiguredTextContext.Provider value={{ config, controls: props.controls, communityLocale: props.communityLocale,
     target: settingsParams.get('text') ?? '', drafts: textDrafts.current, save: saveBuilderConfig }}>
     <Space direction="vertical" size="middle" className="full-width plugin-config-editor">
@@ -219,7 +234,7 @@ export function PluginConfigEditor(props: { pluginId: string; scopeId: string; a
           window.setTimeout(() => document.getElementById(`${row.text ? 'text' : 'control'}-${row.value}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150);
         }} />
       <PluginRelatedActions actions={relatedActions} scopeId={props.scopeId} runAction={props.runAction} />
-      {tabItems.length > 1 ? <Tabs className="plugin-config-tabs" tabPosition={phone ? 'top' : 'left'} items={tabItems} activeKey={active} onChange={key => {
+      {tabItems.length > 1 ? <Tabs className="plugin-config-tabs" tabPosition={phone ? 'top' : 'left'} items={tabItems} activeKey={activeTab} onChange={key => {
         const next = new URLSearchParams(settingsParams); next.set('section', key); next.delete('text'); setSettingsParams(next, { replace: true });
       }} /> : <div className="plugin-config-single">{tabItems[0]?.children ?? null}</div>}
     </Space>

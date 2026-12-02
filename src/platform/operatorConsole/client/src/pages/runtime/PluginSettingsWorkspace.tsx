@@ -103,7 +103,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
       </div>
       {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="That shared setting belongs to another bot. Choose one of this bot's." /> : null}
       {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
-        pluginId={pluginId} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})}
+        pluginId={pluginId} pluginName={props.page.title} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
         onChanged={() => {}} controls={data.controls} reloadControls={controls.reload} />}</AsyncBoundary>
         : !scopeId ? <EmptyState icon={<Package size={22} />} title="Choose where these settings apply" description="Plugins are set up separately for each shared setting, so each community can work its own way." /> : null}

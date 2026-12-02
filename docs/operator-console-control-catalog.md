@@ -137,8 +137,26 @@ The host draws them with its own components. The host names no community
 plugin: `scripts/neutral-host-boundary.baseline.json` is empty, and
 `npm run boundary:check` keeps it that way.
 
-**`settings.sections`** (`{ id, title, controlIds }`, in order) are the tabs of
-the plugin's settings page. A link may select one with `section=<id or title>`.
+**`settings.sections`** (`{ id, title, controlIds }`, in order) say which
+settings belong together. A link may select one with `section=<id or title>`.
+
+The host decides where they go, and a package cannot opt out
+(`pluginSettingsPages` in `src/platform/operatorConsole/pluginSettingsLayout.ts`).
+Every plugin's settings follow this order:
+
+1. **General**: sections called General, Overview, Defaults, Basics or after the
+   plugin. The plugin's own `enabled` switch is always first; `dryRun` and
+   `exemptGroupChatIds` are always last here.
+2. **Feature pages**, in the package's order. A title does not repeat the
+   plugin's name: "Weather units" in Weather is shown as "Units".
+3. **Messages**.
+4. **Integrations**: every plugin this one works with, on one page.
+5. **Advanced**: sections about providers, caches, limits, retention or
+   diagnostics, or called Advanced.
+
+A plugin with at most ten plain settings gets one General page with headings
+instead of a page per feature. Section IDs never change, so message placements
+and saved links keep working.
 
 **`controls`** are one per configuration path. Each declares:
 
