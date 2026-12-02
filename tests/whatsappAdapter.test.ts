@@ -1484,6 +1484,28 @@ describe('WhatsappWebJsAdapter', () => {
     }
   });
 
+  it('treats listeners the library attached at the same moment as attached', async () => {
+    vi.useFakeTimers();
+    fake.client = new FakeWhatsappClient();
+    fake.client.attachEventListeners = async () => {
+      throw new Error("Failed to add page binding with name onRemoveMessageEvent: window['onRemoveMessageEvent'] already exists!");
+    };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const onReady = vi.fn();
+    const loggerError = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    try {
+      await adapter.start({ onReady });
+      await fake.client.emit('authenticated');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(onReady).toHaveBeenCalledWith('owner@c.us');
+      expect(loggerError).not.toHaveBeenCalledWith(expect.anything(), 'WhatsApp event handler failed');
+    } finally {
+      loggerError.mockRestore();
+      await adapter.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('reports the current push name from client info when ready', async () => {
     const profileName = 'Test WhatsApp profile';
     fake.client = new FakeWhatsappClient();

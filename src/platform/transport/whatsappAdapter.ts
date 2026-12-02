@@ -2904,7 +2904,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
     const client = this.requireClient();
     if (typeof client.attachEventListeners === 'function') {
-      await client.attachEventListeners();
+      try {
+        await client.attachEventListeners();
+      } catch (error) {
+        // After a re-auth the library may attach its own listeners at the same moment; Puppeteer then refuses to
+        // expose a page binding twice. The listeners are in place, so this counts as attached.
+        if (!/page binding .* already exists/i.test(error instanceof Error ? error.message : String(error))) throw error;
+      }
       this.readyFallbackEventListenersAttached = true;
     }
   }
