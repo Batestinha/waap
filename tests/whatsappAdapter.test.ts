@@ -1250,7 +1250,7 @@ describe('WhatsappWebJsAdapter', () => {
       }))).resolves.toBeUndefined();
 
       expect(loggerError).toHaveBeenCalledWith(
-        { event: 'message', errorName: 'Error', detail: 'handler failed for [wid]' },
+        { event: 'message', errorName: 'Error', detail: 'handler failed for [wid]', stack: expect.stringContaining('whatsappAdapter.test.ts') },
         'WhatsApp event handler failed'
       );
     } finally {
@@ -1269,6 +1269,26 @@ describe('WhatsappWebJsAdapter', () => {
         { event: 'message', errorName: 'object', detail: '{"code":"NO_WID","chat":"[wid]"}' },
         'WhatsApp event handler failed'
       );
+    } finally {
+      loggerError.mockRestore();
+    }
+  });
+
+  it('never throws while describing a failure that cannot be serialized', async () => {
+    const loggerError = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const circular = Object.create(null) as Record<string, unknown>;
+    circular.self = circular;
+    const hostile = { get message(): string { throw new Error('getter'); } };
+    try {
+      for (const [id, failure] of [['incoming-message-4', circular], ['incoming-message-5', hostile]] as const) {
+        fake.client = new FakeWhatsappClient();
+        const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+        await adapter.start({ onMessage: vi.fn().mockRejectedValue(failure) });
+        await expect(fake.client.emit('message', rawMessage({ id, from: 'user@c.us', to: 'owner@c.us', fromMe: false, body: '/help' })))
+          .resolves.toBeUndefined();
+      }
+      expect(loggerError).toHaveBeenCalledWith({ event: 'message', errorName: 'object', detail: 'unserializable object' }, 'WhatsApp event handler failed');
+      expect(loggerError).toHaveBeenCalledWith({ event: 'message', errorName: 'unknown', detail: '' }, 'WhatsApp event handler failed');
     } finally {
       loggerError.mockRestore();
     }

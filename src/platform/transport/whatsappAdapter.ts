@@ -3880,20 +3880,31 @@ function describeError(error: unknown): Record<string, unknown> {
   return { message: String(error) };
 }
 
-function describeHandlerFailure(error: unknown): { errorName: string; detail: string } {
-  const record = (typeof error === 'object' && error !== null ? error : {}) as { name?: unknown; message?: unknown };
-  const errorName = typeof record.name === 'string' ? record.name : error === null ? 'null' : typeof error;
-  let message: string;
-  if (typeof record.message === 'string') {
-    message = record.message;
-  } else {
-    try {
-      message = typeof error === 'object' && error !== null ? JSON.stringify(error) ?? String(error) : String(error);
-    } catch {
-      message = String(error);
+/**
+ * A handler failure for the log: its name, a message with identifiers scrubbed, and for a local Error its stack
+ * frames (without the message line). Never throws: a failure that cannot be described logs as unknown.
+ */
+function describeHandlerFailure(error: unknown): { errorName: string; detail: string; stack?: string } {
+  try {
+    const record = (typeof error === 'object' && error !== null ? error : {}) as { name?: unknown; message?: unknown };
+    const errorName = typeof record.name === 'string' ? record.name : error === null ? 'null' : typeof error;
+    let message: string;
+    if (typeof record.message === 'string') {
+      message = record.message;
+    } else {
+      try {
+        message = typeof error === 'object' && error !== null ? JSON.stringify(error) ?? 'object' : String(error);
+      } catch {
+        message = 'unserializable object';
+      }
     }
+    const frames = error instanceof Error && typeof error.stack === 'string'
+      ? error.stack.split('\n').slice(1, 8).map((line) => sanitizeWhatsAppFailureDetail(line)).join('\n')
+      : '';
+    return { errorName, detail: sanitizeWhatsAppFailureDetail(message).slice(0, 300), ...(frames ? { stack: frames } : {}) };
+  } catch {
+    return { errorName: 'unknown', detail: '' };
   }
-  return { errorName, detail: sanitizeWhatsAppFailureDetail(message).slice(0, 300) };
 }
 
 function errorMessage(error: unknown): string {
