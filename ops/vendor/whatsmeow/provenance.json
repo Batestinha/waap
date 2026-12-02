@@ -36,9 +36,14 @@
       "path": "patches/0005-bounded-handler-queue.patch",
       "reason": "Limit how long a stalled incoming handler blocks the queue to ten seconds, with a virtual-clock regression.",
       "sha256": "15e7e5674f799e15f840af555160acdd322fda86196f55f0692747d7d2c1acd3"
+    },
+    {
+      "path": "patches/0006-community-creation-and-join-request-source.patch",
+      "sha256": "00155d6949318fadef2ccf2a590b85b402bb3d595418775fc8fb6e247318cbfa",
+      "reason": "Create communities through the group creation API again and report how a join request was made (Core API 0.3.43)."
     }
   ],
-  "vendoredTreeSha256": "9cd2abb6e2e1bf02ac164994c8ed287167e13f2ae988830641f4a834755c9b4a",
+  "vendoredTreeSha256": "aef97d6237e0ef0734dfa162491abda7b4ec1f8f6f7f9465ff6e858b05b3a07b",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"
