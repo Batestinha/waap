@@ -95,6 +95,10 @@ def main() -> int:
     (out / PROVENANCE).write_text(json.dumps(provenance, indent=2) + '\n')
 
     package = json.loads((out / 'package.json').read_text())
+    # Only the vendored packages the lockfile installs; older builds stay with the private release tooling.
+    lock = (out / 'package-lock.json').read_text()
+    for tarball in (out / 'vendor/topomare').glob('*.tgz'):
+        if tarball.name not in lock: tarball.unlink()
     private_ref = re.compile('|'.join(re.escape(p) for p in PRIVATE_PATHS))
     package['scripts'] = {k: v for k, v in package['scripts'].items() if not private_ref.search(v)}
     (out / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
