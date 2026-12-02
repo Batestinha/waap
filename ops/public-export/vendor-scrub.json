@@ -1,0 +1,8 @@
+{
+ "note": "Private: real identifiers in the vendored whatsmeow test (hash-pinned in the private tree) and their public substitutes.",
+ "replace": {
+  "120363429396203662": "120363000000000016",
+  "118000720031768": "100000000000001",
+  "351920121402": "100000000402"
+ }
+}
