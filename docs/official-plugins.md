@@ -20,13 +20,14 @@ WABS lists the versions and the core API range each release needs; see
 | --- | --- | --- |
 | [Address Book Sync](https://github.com/Batestinha/wabp-plugin-address-book-sync) | `official.address-book-sync` | Saves group members to the bot's WhatsApp contacts once it learns their names; retries pending contacts and repairs labels it saved before. |
 | [Archive Courier](https://github.com/Batestinha/wabp-plugin-send-group-history) | `official.send-group-history` | Privately sends readable group archives: automatically to newcomers, or on request to an eligible recipient. |
+| [Bot News](https://github.com/Batestinha/wabp-plugin-bot-news) | `official.bot-news` | News about the bot (new features, commands, rule changes), posted once in a community's updates group, which members join with `/updates`. Split from Onboarding & Updates. |
 | [Calendar](https://github.com/Batestinha/wabp-plugin-workspace-calendar) | `official.workspace-calendar` | Publishes a community's event schedule to the Workspace calendar feed. |
 | [Chat Archive](https://github.com/Batestinha/wabp-plugin-chat-archive) | `official.chat-archive` | Decides who may read which retained chats on the archive website, and what `/chatarchive` offers. |
 | [Community Events](https://github.com/Batestinha/wabp-plugin-community-events) | `official.community-events` | Creates and edits events, tracks attendance with polls, and manages event groups and announcements (`/event`). |
 | [Geocoder](https://github.com/Batestinha/wabp-plugin-geocoder) | `official.geocoder` | Service-only: turns place names into coordinates, time zones and map links for other plugins. |
 | [Group Administration Assistant](https://github.com/Batestinha/wabp-plugin-community-admin) | `official.community-admin` | Membership, join requests, group settings, subgroups, rules and moderation: reports, warnings, suspensions and expulsions (`/admin`). |
 | [Integration Manager](https://github.com/Batestinha/wabp-plugin-workspace-connector) | `official.integration-manager` | Connects the bot to a Workspace: account registration and linking (`/register`), and requests, replies and notices for the enabled integrations (`/workspace`). |
-| [Onboarding & Updates](https://github.com/Batestinha/wabp-plugin-onboarding) | `official.onboarding` | Private welcomes with the group rules, a welcome gate and group, the late welcome, and update editions in an updates group (`/updates`, `/onboarding`). |
+| [Onboarding](https://github.com/Batestinha/wabp-plugin-onboarding) | `official.onboarding` | Private welcomes with the group rules, a welcome gate and its welcome group, and the late welcome (`/onboarding`). Was Onboarding & Updates up to 0.7.2. |
 | [Piwigo](https://github.com/Batestinha/wabp-plugin-piwigo-gallery) | `official.piwigo-gallery` | Members upload photos and videos to Piwigo albums with `/gallery`. |
 | [Poll Assistant](https://github.com/Batestinha/wabp-plugin-poll-assistant) | `official.poll-assistant` | Polls for decisions, surveys and quantity totals, in the group or privately, with configured follow-up actions (`/poll`). |
 | [Sticker Thief](https://github.com/Batestinha/wabp-plugin-sticker-thief) | `official.sticker-thief` | Collects stickers shared in enabled groups or found in their archives; members request them or subscribe to digests (`/stickers`). |
@@ -62,10 +63,12 @@ Manager 1.3 or later.
 | --- | --- | --- |
 | `official.geocoder.v1` | Geocoder | Community Events (event places and time zones), Weather (named places) |
 | `official.weather.v2` | Weather | Community Events (forecasts and tides in event messages) |
-| `official.community-admin.standings.v1` | Group Administration Assistant | Chat Archive, Integration Manager and Onboarding & Updates, each deciding what an active suspension or expulsion means for it |
-| `official.community-admin.rules.v1` | Group Administration Assistant | Onboarding & Updates (the published group rules in welcomes and updates) |
-| `official.community-subgroups.v1` | Group Administration Assistant | Community Events (each event's own subgroup), Onboarding & Updates (its welcome and updates groups) |
-| `official.onboarding.managed-groups.v1` | Onboarding & Updates | Archive Courier (no archive of the welcome group for newcomers, unless set) |
+| `official.community-admin.standings.v1` | Group Administration Assistant | Chat Archive, Integration Manager, Onboarding and Bot News, each deciding what an active suspension or expulsion means for it |
+| `official.community-admin.rules.v1` | Group Administration Assistant | Onboarding (the published group rules in welcomes), Bot News (what changed in the rules, for the next edition) |
+| `official.community-subgroups.v1` | Group Administration Assistant | Community Events (each event's own subgroup), Onboarding (its welcome group), Bot News (its updates group) |
+| `official.onboarding.managed-groups.v1` | Onboarding | Archive Courier (no archive of the welcome group for newcomers, unless set), Bot News (the welcome group is never offered as the updates group) |
+| `official.onboarding.news-handover.v1` | Onboarding | Bot News (takes each scope's updates group, editions and draft over from Onboarding & Updates, once) |
+| `official.bot-news.updates-group.v1` | Bot News | Onboarding (the late welcome's link, the welcome gate's join approval, the welcome group's choices), Archive Courier (the updates group's history) |
 | `official.chat-archive.access.v1` | Chat Archive | The host: the archive website asks it who may read what |
 | `official.poll-assistant.*` | Poll Assistant | Community Events (attendance and scheduling polls) |
 | `official.community-events.*` | Community Events | Piwigo (an event's date and place for an album), Group Administration Assistant (event-owned subgroups) |

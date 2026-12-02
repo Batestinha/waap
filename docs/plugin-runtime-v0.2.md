@@ -133,8 +133,8 @@ deprecated optional alias.
 
 - `operator.crewWorkers()` (Core API 0.3.45) lists the worker bots of the crew
   this bot employs, with each one's identity, WhatsApp ID and whether it is
-  running; it returns `[]` otherwise. Onboarding & Updates, for example,
-  creates groups with a worker bot rather than a person.
+  running; it returns `[]` otherwise. Onboarding and Bot News, for example,
+  create their groups with a worker bot rather than a person.
 - `hostContracts` (Core API 0.3.47) declares a host role the plugin fulfils,
   as `[{ contract, serviceId? }]` with contract names like `host.<area>.v<n>`.
   The runtime finds the workspace-registration owner and the archive-access
