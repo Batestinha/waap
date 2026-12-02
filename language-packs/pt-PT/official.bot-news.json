@@ -1,0 +1,23 @@
+{
+  "official.bot-news.description": "Publica as novidades sobre o bot (novas funcionalidades, comandos, mudanças nas regras) uma vez no grupo de atualizações de uma comunidade, onde os membros entram com /updates, ou então no grupo de anúncios. Ninguém as recebe em privado.",
+  "official.bot-news.disabled": "As novidades do bot não estão ligadas aqui.",
+  "official.bot-news.editions.added": "Novidades em /help: {topics}",
+  "official.bot-news.editions.message": "Novidades do bot {bot} · Edição {edition}\n\n{body}",
+  "official.bot-news.editions.removed": "Removidos de /help: {topics}",
+  "official.bot-news.editions.rules": "As regras mudaram. Consulta as regras atuais com /rules.",
+  "official.bot-news.help.cmd.updates": "Recebe a ligação para o grupo onde são publicadas as novidades sobre o bot.",
+  "official.bot-news.help.family": "Novidades do bot",
+  "official.bot-news.help.feature.summary": "As novidades sobre o bot (novas funcionalidades, comandos, mudanças nas regras) são publicadas num grupo: /updates dá-te a ligação.",
+  "official.bot-news.help.feature.title": "Novidades do bot",
+  "official.bot-news.help.updates.example": "/updates",
+  "official.bot-news.help.updates.instruction": "Envia /updates para receberes a ligação para o grupo das novidades sobre o bot (novas funcionalidades, comandos, mudanças nas regras; não é sobre eventos), onde só os administradores publicam. Sai desse grupo para deixares de as receber.",
+  "official.bot-news.help.updates.title": "Novidades do bot",
+  "official.bot-news.updates.announcements": "As novidades sobre o bot {bot} são publicadas em {group}.",
+  "official.bot-news.updates.link": "As novidades sobre o bot {bot} (novas funcionalidades, comandos, mudanças nas regras) são publicadas no grupo «{group}». Entra com esta ligação: {link}\nSai do grupo para deixares de as receber.",
+  "official.bot-news.updates.noLink": "As novidades sobre o bot {bot} são publicadas no grupo «{group}». Pede a ligação a um administrador.",
+  "official.bot-news.updates.none": "Ainda não são publicadas aqui novidades sobre o bot.",
+  "official.bot-news.updatesGroup.description": "Novidades sobre o bot {bot}: novas funcionalidades, comandos e mudanças nas regras de {scope}. Os eventos continuam a ser anunciados no grupo de anúncios. Só os administradores publicam aqui. Sai do grupo para deixares de as receber.",
+  "official.bot-news.updatesGroup.invitation": "O bot {bot} passa a publicar as novidades sobre si próprio (novas funcionalidades, comandos e mudanças nas regras) no grupo «{group}». Não é sobre eventos: esses continuam a ser anunciados aqui. Entra para as receberes: {link}\nPodes sair quando quiseres. Envia /updates para voltares a receber esta ligação.",
+  "official.bot-news.updatesGroup.title": "Atualizações de {bot}",
+  "official.bot-news.updatesGroup.titleForScope": "Atualizações de {scope}"
+}

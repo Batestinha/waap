@@ -1,3 +1,4 @@
+import { fullTranslationKey, parseTranslationMetadata, sourceTextHash, TRANSLATION_META_FILE_NAME } from './languagePackTranslation';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -36,6 +37,10 @@ export async function checkLanguagePackCompleteness(input: {
 
   for (const packPath of packPaths) {
     const manifest = languagePackManifestSchema.parse(await readJson(path.join(packPath, 'language-pack.json')));
+    const metadata = parseTranslationMetadata(await readJson(path.join(packPath, TRANSLATION_META_FILE_NAME)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return {};
+      throw error;
+    }));
     const packNamespaces = new Set(manifest.namespaces);
     const sourceNamespaceSet = new Set(sourceNamespaces);
     const enforceTranslatedValues = manifest.locale !== 'en';
@@ -66,7 +71,10 @@ export async function checkLanguagePackCompleteness(input: {
           });
           continue;
         }
-        if (enforceTranslatedValues && isSourcePlaceholder(catalog[key] ?? '', sourceValue)) {
+        const proof = metadata[fullTranslationKey(namespace, key)];
+        const reviewed = proof?.status === 'reviewed' && proof.targetLocale === manifest.locale &&
+          proof.sourceHash === sourceTextHash(sourceValue) && catalog[key] === sourceValue;
+        if (enforceTranslatedValues && !reviewed && isSourcePlaceholder(catalog[key] ?? '', sourceValue)) {
           issues.push({
             packPath,
             locale: manifest.locale,

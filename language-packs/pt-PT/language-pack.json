@@ -6,6 +6,21 @@
   "fallbackLocale": "pt",
   "namespaces": [
     "core",
-    "official.nl-assistant"
+    "official.nl-assistant",
+    "official.address-book-sync",
+    "official.admin-assistant",
+    "official.archive-courier",
+    "official.bot-news",
+    "official.calendar",
+    "official.chat-archive",
+    "official.event-manager",
+    "official.geocoder",
+    "official.integration-manager",
+    "official.onboarding",
+    "official.piwigo-gallery",
+    "official.poll-assistant",
+    "official.sticker-thief",
+    "official.sticky-member-tags",
+    "official.weather"
   ]
 }

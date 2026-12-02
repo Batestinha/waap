@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 export const TRANSLATION_META_FILE_NAME = '_translation-meta.json';
 
-export type TranslationReviewStatus = 'machine' | 'failed';
+export type TranslationReviewStatus = 'machine' | 'reviewed' | 'failed';
 
 export interface LanguagePackTranslationEntry {
   namespace: string;
@@ -21,6 +21,8 @@ export interface TranslationProviderInput {
 }
 
 export interface TranslationProviderResult {
+  provider?: string | undefined;
+  model?: string | undefined;
   namespace: string;
   key: string;
   translated: string;
@@ -114,7 +116,7 @@ export function parseTranslationMetadata(value: unknown): TranslationMetadata {
       typeof entry.sourceHash !== 'string' ||
       typeof entry.provider !== 'string' ||
       typeof entry.translatedAt !== 'string' ||
-      (entry.status !== 'machine' && entry.status !== 'failed')
+      (entry.status !== 'machine' && entry.status !== 'reviewed' && entry.status !== 'failed')
     ) {
       continue;
     }

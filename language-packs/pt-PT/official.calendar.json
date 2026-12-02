@@ -1,0 +1,5 @@
+{
+  "official.calendar.description": "Publica o calendário de eventos de uma comunidade no calendário do espaço de trabalho ligado à conta do bot. Os membros encontram o calendário em /subscriptions. Os administradores podem ativar ou desativar a publicação em cada âmbito.",
+  "official.calendar.subscription.title": "Calendário do espaço de trabalho",
+  "official.calendar.title": "Calendar"
+}

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   checkLanguagePackCompleteness,
-  collectDefaultLanguageCatalogs,
+  collectDistributableCatalogs,
   formatLanguagePackCompletenessIssues
 } from '../src/platform/i18n';
 
@@ -12,7 +12,7 @@ describe('checked-in language packs', () => {
   it('cover every current source namespace and key', async () => {
     const result = await checkLanguagePackCompleteness({
       languagePacksDir: path.resolve(process.cwd(), 'language-packs'),
-      sourceCatalogs: collectDefaultLanguageCatalogs()
+      sourceCatalogs: await collectDistributableCatalogs()
     });
 
     expect(result.issues, formatLanguagePackCompletenessIssues(result)).toEqual([]);

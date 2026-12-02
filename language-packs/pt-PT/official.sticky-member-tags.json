@@ -1,0 +1,8 @@
+{
+  "official.sticky-member-tags.description": "Mantém a etiqueta de membro do próprio bot consistente nos grupos selecionados do WhatsApp. Aplica a etiqueta configurada quando um grupo passa a fazer parte do âmbito e pode voltar a aplicá-la quando o bot entra no grupo.",
+  "official.sticky-member-tags.help.feature.summary": "Defina a etiqueta de membro do bot para os grupos de um âmbito e escolha os grupos que ficam isentos.",
+  "official.sticky-member-tags.help.feature.title": "Etiquetas fixas de membro",
+  "official.sticky-member-tags.help.sync.instruction": "Esta funcionalidade é automática; os administradores definem a etiqueta e as exceções no painel do operador.",
+  "official.sticky-member-tags.help.sync.summary": "Aplica a etiqueta configurada do âmbito quando os grupos ficam cobertos ou o bot entra.",
+  "official.sticky-member-tags.help.sync.title": "Sincronizar a etiqueta do bot"
+}

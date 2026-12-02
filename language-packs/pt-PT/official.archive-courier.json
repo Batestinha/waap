@@ -1,0 +1,14 @@
+{
+  "official.archive-courier.description": "Envia o arquivo do grupo por mensagem privada a quem tenha acesso. Os novos membros podem receber ficheiros automaticamente, e quem tiver autorização pode enviar o arquivo a outro destinatário com acesso.",
+  "official.archive-courier.help.delivery.instruction": "Esta funcionalidade tenta os formatos configurados de forma independente e pela ordem definida. Se um ficheiro exceder o limite fixo de entrega de 100 MiB, as mensagens mais antigas são omitidas até o histórico mais recente caber. Um formato só é omitido se nem o conteúdo mais recente couber ou se a preparação falhar.",
+  "official.archive-courier.help.delivery.summary": "Exporta automaticamente mensagens retidas depois de um membro entrar, ser adicionado ou aprovado.",
+  "official.archive-courier.help.delivery.title": "Entregar histórico do grupo",
+  "official.archive-courier.help.feature.summary": "Use /chatarchive delivery para ativar ou desativar a receção automática do histórico de uma comunidade. Os administradores também podem enviar o arquivo de um grupo a quem tenha acesso.",
+  "official.archive-courier.help.feature.title": "Mensageiro do Arquivo",
+  "official.archive-courier.introText": "Aqui esta o historico arquivado deste grupo.",
+  "official.archive-courier.omittedFormatsNotice": "Alguns formatos de arquivo pedidos foram omitidos porque não puderam ser preparados ou excederam o limite de entrega: {formats}.",
+  "official.archive-courier.subscription.off": "Desativado",
+  "official.archive-courier.subscription.on": "Ativo",
+  "official.archive-courier.subscription.title": "Histórico automático do grupo",
+  "official.archive-courier.subscriptionHint": "Para alterares o envio automático do histórico, usa /chatarchive delivery off ou /chatarchive delivery on."
+}

@@ -119,6 +119,15 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
+  "core.conversation.continuePrivate": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "c2089d7e291dfaf53046a41778fd5c4f35fe192076d8b6775d6c7c53851d169b",
+    "provider": "manual",
+    "translatedAt": "2026-11-16T14:30:00.000Z",
+    "status": "machine",
+    "warnings": []
+  },
   "core.group.addFromGroup": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
@@ -899,16 +908,6 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
-  "core.help.description.pluginWabs": {
-    "sourceLocale": "en",
-    "targetLocale": "pt-PT",
-    "sourceHash": "729cd76cdf37234f8b365b5c5a3c84dd9a33f111963a3e5b528ee258c2d747ce",
-    "provider": "openai",
-    "translatedAt": "2026-06-12T00:44:52.970Z",
-    "status": "machine",
-    "warnings": [],
-    "model": "gpt-5.5"
-  },
   "core.help.description.pluginReload": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
@@ -975,6 +974,16 @@
     "sourceHash": "4781b4cf0404e1dbe0170f00d63bb6c6831aa0b0c38c0063abf55d7957f74970",
     "provider": "openai",
     "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
+  "core.help.description.pluginWabs": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "729cd76cdf37234f8b365b5c5a3c84dd9a33f111963a3e5b528ee258c2d747ce",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.970Z",
     "status": "machine",
     "warnings": [],
     "model": "gpt-5.5"
@@ -1769,16 +1778,6 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
-  "core.plugin.wabsEmpty": {
-    "sourceLocale": "en",
-    "targetLocale": "pt-PT",
-    "sourceHash": "9253df3dc6b7faa42c4af172a4e91632035547afece7185f619e952ff8140f0b",
-    "provider": "openai",
-    "translatedAt": "2026-06-12T00:44:52.971Z",
-    "status": "machine",
-    "warnings": [],
-    "model": "gpt-5.5"
-  },
   "core.plugin.reloadRequested": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
@@ -1999,6 +1998,16 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
+  "core.plugin.wabsEmpty": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "9253df3dc6b7faa42c4af172a4e91632035547afece7185f619e952ff8140f0b",
+    "provider": "openai",
+    "translatedAt": "2026-06-12T00:44:52.971Z",
+    "status": "machine",
+    "warnings": [],
+    "model": "gpt-5.5"
+  },
   "core.router.commandFailed": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
@@ -2079,13 +2088,337 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
-  "core.conversation.continuePrivate": {
+  "official.admin-assistant.official.admin-assistant.actions.help.community-member-add.example": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
-    "sourceHash": "c2089d7e291dfaf53046a41778fd5c4f35fe192076d8b6775d6c7c53851d169b",
-    "provider": "manual",
-    "translatedAt": "2026-11-16T14:30:00.000Z",
-    "status": "machine",
+    "sourceHash": "9869ed825929f26ca6d4cee125455b2a688cf8b6927d88a3514ae87062c997cd",
+    "provider": "package:1.7.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.admin-assistant.official.admin-assistant.actions.help.history-share.example": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "c1b7b54dc2af133e415e64f48ebb505a14d39177964c45c5c4232a4492f1e5d1",
+    "provider": "package:1.7.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.admin-assistant.official.admin-assistant.actions.help.send-history.example": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "5ea8eecebbef86c3b095a3b70f34cf661e7144a376e3ef830e2dc8ba18b6c359",
+    "provider": "package:1.7.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.admin-assistant.official.admin-assistant.cases.item": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "10fa9fb1b97c88785ba7bdd071ce4d212c126fe19a91f17c2c29491e730beda3",
+    "provider": "package:1.7.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.admin-assistant.official.admin-assistant.rules.example": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "933053fc294245bb38de20ab282c5a7e17a3056743ab79e8d19e3eb62c484808",
+    "provider": "package:1.7.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.admin-assistant.official.admin-assistant.warnings.item": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "4880b1d9887fe2dea0d86c1232eb75bea35ab4848e7e60aae57e90dbe9189074",
+    "provider": "package:1.7.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.bot-news.official.bot-news.help.updates.example": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "c323f4d653f9af595ecc164aff34603c0d5641debc9309f7b9bd0f07196d5730",
+    "provider": "package:0.1.4",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.calendar.official.calendar.title": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "d5d0a30b517e3beab07609d7e54c378db5e15066f22280af453f587f7eec7474",
+    "provider": "package:1.2.2",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.chat-archive.official.chat-archive.title": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "8f21edbcd4bd2e8ac4e32ad8287e11b3b5579ceb171d3f24593222479a816a4b",
+    "provider": "package:1.1.6",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.event-manager.official.event-manager.help.overview.example": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "fa362389b6a413dc8d474842e249e28405921cc8a2be8472bc75d1f82c67802f",
+    "provider": "package:0.35.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.geocoder.official.geocoder.option.line": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "826bbf7537585bcf3a18ff1003211ebb1883b315dee7d0d7fbdc9e75cd0fd493",
+    "provider": "package:0.3.6",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.integration-manager.official.integration-manager.help.family": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "022f5101a60a8e14c6a599e34fc2d1a78e493f9df8fce8b7f740c061ed7441b7",
+    "provider": "package:1.6.4",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.integration-manager.official.integration-manager.help.feature.title": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "022f5101a60a8e14c6a599e34fc2d1a78e493f9df8fce8b7f740c061ed7441b7",
+    "provider": "package:1.6.4",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.onboarding.official.onboarding.help.manage.example": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "2820c4fb96f4991fdfa608e6477ea737248313299285c5582af6dbd8ea6ace41",
+    "provider": "package:0.8.2",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.onboarding.official.onboarding.help.rules.example": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "933053fc294245bb38de20ab282c5a7e17a3056743ab79e8d19e3eb62c484808",
+    "provider": "package:0.8.2",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.piwigo-gallery.official.piwigo-gallery.title": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e6a47deb7fde47e4f4082e6f4a1ef4259a71d4523d441ab6c8b7c14d0a9c5433",
+    "provider": "package:1.1.6",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.poll-assistant.official.poll-assistant.template.proposalOption": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "7935fc18f03cadef5a23f427fdb954de073eeea4ba49a5678105c511e40776bb",
+    "provider": "package:0.10.2",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.poll-assistant.official.poll-assistant.template.publicationOption": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e588abb53f23cbb136403d9d4170549ba918ab70f67ce36f179c09075038e4b1",
+    "provider": "package:0.10.2",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.sticker-thief.official.sticker-thief.announce.line.1": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "provider": "package:0.12.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.sticker-thief.official.sticker-thief.announce.line.2": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "provider": "package:0.12.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.sticker-thief.official.sticker-thief.announce.line.3": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "provider": "package:0.12.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.sticker-thief.official.sticker-thief.announce.line.4": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "provider": "package:0.12.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.sticker-thief.official.sticker-thief.announce.line.5": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "provider": "package:0.12.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.sticker-thief.official.sticker-thief.announce.line.6": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "provider": "package:0.12.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.sticker-thief.official.sticker-thief.announce.line.7": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "provider": "package:0.12.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.sticker-thief.official.sticker-thief.announce.line.8": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "provider": "package:0.12.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.sticker-thief.official.sticker-thief.help.forget.example": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "ff2e7931a6b6c435c2ec825a35b40bc35a982befb173cb34f6a38f791a5b559a",
+    "provider": "package:0.12.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.sticker-thief.official.sticker-thief.help.random.example": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "0bb86d79f482fc3c727042815130f8f704f517bd90e03dc601d60df9d9056f10",
+    "provider": "package:0.12.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.sticker-thief.official.sticker-thief.help.resend.example": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "62251552b00107d74e1a62b45ea98ebcde319f477f50eb9ab4dc9110fde19804",
+    "provider": "package:0.12.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.sticker-thief.official.sticker-thief.help.send.example": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "f80ff1990f6024f46fe1446c3550c6b9be768af775fb5f99535d8f78ce71b989",
+    "provider": "package:0.12.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.sticker-thief.official.sticker-thief.help.subscribe.example": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "a62b0128cb595c53866209cd1f52909dc9aa7d5a8fa367c80498592cd7f2effb",
+    "provider": "package:0.12.0",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.weather.official.weather.compass.E": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "a9f51566bd6705f7ea6ad54bb9deb449f795582d6529a0e22207b8981233ec58",
+    "provider": "package:0.7.3",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.weather.official.weather.compass.N": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "8ce86a6ae65d3692e7305e2c58ac62eebd97d3d943e093f577da25c36988246b",
+    "provider": "package:0.7.3",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.weather.official.weather.compass.NE": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "d539cd97ca1a108f9f5e3f611d7606d84c0aa35ea1973304e479b99025124e16",
+    "provider": "package:0.7.3",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.weather.official.weather.compass.S": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "8de0b3c47f112c59745f717a626932264c422a7563954872e237b223af4ad643",
+    "provider": "package:0.7.3",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.weather.official.weather.compass.SE": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "f031b70a2653be44af3a20aa33ad0f35d8a256046c108cfcaa3480988b4b383b",
+    "provider": "package:0.7.3",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
+    "warnings": []
+  },
+  "official.weather.official.weather.day.heading": {
+    "sourceLocale": "en",
+    "targetLocale": "pt-PT",
+    "sourceHash": "7aceb5cc798a7494f5ba0c8e57d6319c401de8803826f314ef836b47f97dd939",
+    "provider": "package:0.7.3",
+    "translatedAt": "2026-12-02",
+    "status": "reviewed",
     "warnings": []
   }
 }

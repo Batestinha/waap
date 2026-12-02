@@ -245,7 +245,7 @@ function collectMissingTranslationKeys(
   for (const [namespace, sourceCatalog] of Object.entries(sourceCatalogs)) {
     const catalog = catalogs[namespace] ?? {};
     for (const key of Object.keys(sourceCatalog)) {
-      if (isMissingTranslation(catalog[key] ?? '', locale)) {
+      if (sourceCatalog[key] !== '' && isMissingTranslation(catalog[key] ?? '', locale)) {
         appendRecordValue(missing, namespace, key);
       }
     }
@@ -394,7 +394,7 @@ async function applyTranslations(input: {
         input.options.translateExisting === true ||
         isMissingTranslation(currentValue, input.locale) ||
         (input.options.translateStale === true && staleKeys.has(key));
-      if (!shouldTranslate) {
+      if (!shouldTranslate || source === '') {
         continue;
       }
       entries.push(buildTranslationEntry({
@@ -462,7 +462,7 @@ async function applyTranslations(input: {
         entry,
         sourceLocale,
         targetLocale: input.locale,
-        provider: input.options.provider,
+        provider: result.provider ? { name: result.provider, model: result.model } : input.options.provider,
         translatedAt: translationTimestamp(input.options),
         status: 'machine',
         warnings: providerWarnings
@@ -507,7 +507,7 @@ function buildMetadataEntry(input: {
   entry: LanguagePackTranslationEntry;
   sourceLocale: string;
   targetLocale: string;
-  provider: TranslationProvider;
+  provider: Pick<TranslationProvider, 'name' | 'model'>;
   translatedAt: string;
   status: TranslationMetadataEntry['status'];
   warnings: string[];
