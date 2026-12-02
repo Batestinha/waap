@@ -36,7 +36,7 @@ describe('operator-console desired permission editors', () => {
     expect(selector).toContain('current members have access');
 
     expect(builderHost).toContain("'generic.operation-permissions.v1'");
-    expect(builderHost.match(/<DesiredPermissionSelector/g)).toHaveLength(3);
+    expect(builderHost.match(/<DesiredPermissionSelector/g)).toHaveLength(2);
     expect(builderHost).toContain('previousAction={previousAction}');
     expect(builderHost).toContain('previousPersistedAction.current');
     expect(builderHost).toContain('function eventAccountIdentityId');
@@ -51,7 +51,7 @@ describe('operator-console desired permission editors', () => {
   it('keeps effective-scope membership independent, confirmation-backed, and single-flight', () => {
     const toggle = sourceBetween(
       'function EffectiveScopeMembershipToggle',
-      'function NlAssistantAccessPanel'
+      'function PluginActionPermissionAssignment'
     );
 
     expect(toggle).toContain('confirmOpen.current');
@@ -60,9 +60,9 @@ describe('operator-console desired permission editors', () => {
     expect(toggle).toContain("okText: nextValue ? 'Enable access' : 'Disable access'");
     expect(toggle).toContain('Explicit user grants remain unchanged.');
     expect(builderHost.match(/<EffectiveScopeMembershipToggle/g)).toHaveLength(2);
-    expect(builderHost).toContain('Allow active managed-scope members to use the assistant');
+    expect(builderHost).not.toContain('official.nl-assistant.access.v1');
     expect(builderHost).not.toContain('Allow active managed-scope members to download');
-    expect(builderHost).toContain('Allow active managed-scope members to create this event type');
+    expect(builderHost).toContain('Every current member');
     expect(builderHost).not.toContain('Allow current and future scope members');
   });
 

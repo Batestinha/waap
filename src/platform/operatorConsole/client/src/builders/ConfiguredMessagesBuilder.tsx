@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Collapse, Input, List, Select, Space, Tag, Typography } from 'antd';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import type { TemplateMentionCapabilities } from '../../../../../../packages/plugin-sdk/src/templates';
@@ -8,7 +8,7 @@ import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../components/Work
 import { asArray, asRecord, stringValue, type JsonRecord } from '../components/value';
 import { errorMessage } from '../api/client';
 import { useOperatorDraftActivity } from '../app/editActivity';
-import { OriginalLanguageControl, TranslationPreview } from '../components/ConfiguredTextContext';
+import { ConfiguredTextContext, OriginalLanguageControl, TranslationPreview } from '../components/ConfiguredTextContext';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
 import { MessageAttachmentRail } from './MessageAttachmentRail';
 
@@ -28,7 +28,9 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
   const [topic, setTopic] = useState('');
   const [profile, setProfile] = useState('');
   const [destination, setDestination] = useState('');
-  const [selectedId, setSelectedId] = useState('');
+  const target = useContext(ConfiguredTextContext)?.target ?? '';
+  const [selectedId, setSelectedId] = useState(target);
+  useEffect(() => { if (target) setSelectedId(target); }, [target]);
   const drafts = useRef(new Map<string, string>());
   const revealOnSmallScreen = (target: HTMLDivElement | null) => {
     if (window.matchMedia('(max-width: 991px)').matches) window.requestAnimationFrame(() => {

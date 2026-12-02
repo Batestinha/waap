@@ -156,10 +156,7 @@ export const nlAssistantControls: ControlDescriptor[] = [
       { type: 'enum', enum: definition.options.map(([value, label]) => ({ value, label })) }, { widget: 'select' })),
   control('Model', 'maxWorkflowTurns', 'Task turn limit', 'Maximum model turns before an unfinished task is saved and paused.', 115, { type: 'number', unit: 'items', min: 1, max: 128 }, { widget: 'number' }),
   control('General', 'allowCommandExecution', 'Allow command tool', 'Allow the assistant to execute known slash commands through the normal parser, guard, access-plane checks, rate limits, response dispatch, and audit path. Unavailable or blocked command families are rejected.', 40, { type: 'boolean' }, { widget: 'toggle' }),
-  control('General', 'access.allowScopeMemberMentions', 'Assistant access', 'Manage who may invoke the assistant in this scope.', 45, { type: 'boolean' }, {
-    widget: 'builder',
-    builderId: 'official.nl-assistant.access.v1'
-  }),
+  control('General', 'access.allowScopeMemberMentions', 'Every member may use the assistant', 'Let every current member of this scope use the assistant.', 45, { type: 'boolean' }, { widget: 'toggle' }),
   control('Replies', 'acknowledgement.enabled', 'Send acknowledgement', 'Send a short quoted message when an assistant request is accepted.', 50, { type: 'boolean' }, { widget: 'toggle' }),
   control('Replies', 'acknowledgement.delaySeconds', 'Acknowledgement delay', 'Seconds to wait before telling the requester the assistant is still thinking.', 55, { type: 'number', min: 0, max: 120 }, { widget: 'number' }),
   control('Model', 'model.provider', 'Assistant accounts', 'Use the shared assistant accounts in this scope, or stay on local deterministic answers.', 60, { type: 'enum', enum: optionValues(ASSISTANT_MODEL_PROVIDERS) }, {

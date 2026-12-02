@@ -3,10 +3,10 @@ import { defineControl } from './define';
 import type { ControlDescriptor } from './types';
 import type { OperatorConsolePluginPanel } from '../../pluginRuntime/manager/pluginOperatorConsoleMetadata';
 
-// Panels are not config paths: plugins declare them (operatorConsole.panels).
-export function installedPluginPanelDescriptors(manifest: PluginPackageManifest): ControlDescriptor[] {
-  const operations = manifest.operationPermissions ?? [];
-  const permissions = operations.length ? [defineControl({
+/** The one place a plugin's permissions are managed, bundled or installed. */
+export function operationPermissionDescriptors(manifest: Pick<PluginPackageManifest, 'pluginId'> & { operationPermissions?: readonly object[] | undefined }): ControlDescriptor[] {
+  const operations = [...manifest.operationPermissions ?? []];
+  return operations.length ? [defineControl({
     id: `plugin.${manifest.pluginId}.operationPermissions`, label: 'Permissions',
     description: 'Choose who may use each operation.',
     plane: 'plugin-scope-config', domain: 'plugin-management', section: 'Permissions',
@@ -19,11 +19,15 @@ export function installedPluginPanelDescriptors(manifest: PluginPackageManifest)
     auditExemptReason: 'Changes use the audited permission reconciliation action.',
     relatedCommandIds: [], relatedActionIds: []
   })] : [];
+}
+
+// Panels are not config paths: plugins declare them (operatorConsole.panels).
+export function installedPluginPanelDescriptors(manifest: PluginPackageManifest): ControlDescriptor[] {
   const panels = (manifest.operatorConsole.panels ?? [])
     .filter((panel) => manifest.consoleOperations.some((operation) =>
       operation.operationId === `${manifest.pluginId}.${panel.stateOperation}` && operation.access === 'read'))
     .map((panel) => declaredPanelDescriptor(manifest, panel));
-  return [...permissions, ...panels];
+  return [...operationPermissionDescriptors(manifest), ...panels];
 }
 
 /** A panel the plugin declared in its manifest, rendered by its builder on the shared operation route. */
