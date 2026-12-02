@@ -41,7 +41,7 @@ function BotTags(props: { binding: Binding | null | undefined; running?: boolean
   return <Space size={4} wrap>
     <Tag color={running ? 'success' : 'default'}>{running ? 'Running' : 'Stopped'}</Tag>
     {props.binding?.linked === false ? <Tag color="warning">Not linked</Tag> : null}
-    {props.binding?.sendsLoginCodes ? <Tooltip title="This bot is the Topomare login-code sender (port 3220)."><Tag color="purple">Sends login codes</Tag></Tooltip> : null}
+    {props.binding?.sendsLoginCodes ? <Tooltip title="This bot sends the deployment's sign-in codes."><Tag color="purple">Sends login codes</Tag></Tooltip> : null}
   </Space>;
 }
 
@@ -169,7 +169,7 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
               href={`${TRANSFER_PATH}?runtimeBindingId=${encodeURIComponent(crew.employerBindingId)}&scopeId=${encodeURIComponent(community.id)}&toBindingId=${encodeURIComponent(workerId ?? '')}`}>Move</Button>]}>
               {community.name}</List.Item>} /> : 'Every community now runs on the worker.' },
           { title: 'Platform roles', description: crew.employer?.sendsLoginCodes
-            ? <Alert type="warning" showIcon message={`${nameOf(crew.employer)} sends Topomare login codes. Move the login-code sender to ${nameOf(worker?.binding)} before stopping it (runbook: port 3220 sender role).`} />
+            ? <Alert type="warning" showIcon message={`${nameOf(crew.employer)} sends the deployment's sign-in codes. Move the login-code sender to ${nameOf(worker?.binding)} before stopping it.`} />
             : 'The employer holds no platform role the worker would need.' },
           { title: 'Make it the employer', description: <Tooltip title={left ? 'Move every community first.' : undefined}>
             <Button type="primary" icon={<ArrowRightLeft size={16} />} disabled={!worker || left > 0} loading={busy === 'crew.employer.swap'}

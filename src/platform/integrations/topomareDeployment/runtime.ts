@@ -1,0 +1,272 @@
+import type { PrismaClient } from '@prisma/client';
+import type { AppConfig } from '../../config/runtimeConfig';
+import type { DeploymentIntegration, DeploymentIntegrationPreparation } from '../deploymentIntegration';
+import { configuredRegistrationScopes } from '../topomareBrowserRegistration/scopes';
+import { TopomareBrowserRegistrationService } from '../topomareBrowserRegistration/service';
+import { piwigoGalleryCallbackOidcConfigFromAppConfig } from '../piwigoGalleryCallback/config';
+import { PrismaPiwigoGalleryCallbackReceiptStore } from '../piwigoGalleryCallback/receiptStore';
+import { PiwigoGalleryCallbackService } from '../piwigoGalleryCallback/service';
+import { PiwigoGalleryCallbackTokenVerifier } from '../piwigoGalleryCallback/tokenVerifier';
+import { topomareRegistrationLinkOidcConfigFromAppConfig } from '../topomareRegistrationLink/config';
+import { TopomareRegistrationLinkService } from '../topomareRegistrationLink/service';
+import { PrismaTopomareProviderSignInNoticeReceiptStore } from '../topomareProviderSignInNotice/receiptStore';
+import { TopomareProviderSignInNoticeService } from '../topomareProviderSignInNotice/service';
+import { topomareMfaWhatsappConfigFromAppConfig } from '../topomareMfaWhatsapp/config';
+import { PrismaTopomareMfaWhatsappReceiptStore } from '../topomareMfaWhatsapp/receiptStore';
+import { loadTopomareMfaReleaseBinding } from '../topomareMfaWhatsapp/releaseReceipt';
+import {
+  hasTopomareMfaWhatsappAuthoritativeAccountIdentity,
+  isTopomareMfaWhatsappTransportReady,
+  TopomareMfaWhatsappService
+} from '../topomareMfaWhatsapp/service';
+import { assertMfaSendPathIsolated, sealMfaTransport } from '../topomareMfaWhatsapp/sendPath';
+import { resolveWorkspaceOtpMessageSettings } from '../topomareMfaWhatsapp/messageSettings';
+import { backfillLegacySensitiveMessages, type SensitiveMessageSuppressionService } from '../../chatArchive/sensitiveMessageSuppression';
+import type { IdentityAddressService } from '../../identity/identityAddressService';
+import type { createRuntimeTransport } from '../../transport/factory';
+import type { TransportAdapter } from '../../transport/transportTypes';
+import type { I18nService } from '../../i18n';
+import type { PluginManager } from '../../pluginRuntime/manager/pluginManager';
+import type { PluginExternalActionRegistry } from '../../pluginRuntime/runtime/pluginExternalActionRegistry';
+import { storedRegistrationIdentityIds } from '../../governance/authz/storedIntegrationScopeMembers';
+import { PrismaAuditLogger } from '../../audit/auditLog';
+import { topomareDeploymentIntegration } from './http';
+
+/**
+ * The Topomare deployment's integrations of the account runtime: the gallery upload callback, website
+ * registration link and browser registration, provider sign-in notices and the WhatsApp login-code (MFA) sender.
+ * Each is inert unless its TOPOMARE_* / PIWIGO_* settings are configured. The account runtime reaches them only
+ * through deploymentIntegrations.ts; nothing else in the host names them.
+ *
+ * The code below is the runtime's own wiring, moved here unchanged, in two phases that keep its order:
+ * prepare() where the runtime used to run it (the legacy login-code suppression backfill, and sealing the
+ * login sender before slot or archive wrappers can replace the transport), then create() once plugins and
+ * host contracts are known.
+ */
+
+type Logger = { info(object: unknown, message?: string): void; error(object: unknown, message?: string): void; warn(object: unknown, message?: string): void };
+
+export interface TopomarePrepareInput {
+  config: AppConfig;
+  prisma: PrismaClient;
+  identityAddresses: IdentityAddressService;
+  runtimeTransport: ReturnType<typeof createRuntimeTransport>;
+  logger: Logger;
+}
+
+export interface TopomareCreateInput {
+  config: AppConfig;
+  loadedEnv: NodeJS.ProcessEnv;
+  prisma: PrismaClient;
+  identityAddresses: IdentityAddressService;
+  transport: TransportAdapter;
+  runtimeTransport: ReturnType<typeof createRuntimeTransport>;
+  sensitiveMessages: SensitiveMessageSuppressionService;
+  i18n: I18nService;
+  pluginManager: PluginManager;
+  pluginExternalActionRegistry: PluginExternalActionRegistry;
+  loadedPluginIds: ReadonlySet<string>;
+  connectionOwnerId: string;
+  managerLoaded: boolean;
+}
+
+export async function prepareTopomareDeployment(input: TopomarePrepareInput): Promise<DeploymentIntegrationPreparation> {
+  const { config, prisma, identityAddresses, runtimeTransport, logger } = input;
+    if (await prisma.topomareMfaWhatsappReceipt.count({ where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID } })) {
+      const privateChats = await prisma.waChat.findMany({ where: { runtimeBindingId: config.RUNTIME_BINDING_ID, context: 'PRIVATE' }, select: { chatId: true } });
+      const candidateChatIds = privateChats.map(chat => chat.chatId);
+      let identityCursor: string | undefined;
+      for (;;) {
+        // Candidate generation grants no access. Include persisted former contacts
+        // whose old LID may no longer have an account access record.
+        const identities = await prisma.waIdentity.findMany({ select: { id: true }, orderBy: { id: 'asc' }, take: 500,
+          ...(identityCursor ? { cursor: { id: identityCursor }, skip: 1 } : {}) });
+        for (const identity of identities) candidateChatIds.push(...await identityAddresses.privateArchiveChatIds(identity.id));
+        if (identities.length < 500) break;
+        identityCursor = identities.at(-1)!.id;
+      }
+      const observedMessageIds: string[] = [];
+      let cursor: string | undefined;
+      for (;;) {
+        const page = await prisma.waMessage.findMany({ where: { runtimeBindingId: config.RUNTIME_BINDING_ID },
+          select: { id: true, chatId: true, waMsgId: true, reply: { select: { targetWaMsgId: true } } },
+          orderBy: { id: 'asc' }, take: 1_000, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+        for (const row of page) {
+          candidateChatIds.push(row.chatId);
+          observedMessageIds.push(row.waMsgId);
+          if (row.reply) observedMessageIds.push(row.reply.targetWaMsgId);
+        }
+        if (page.length < 1_000) break;
+        cursor = page.at(-1)!.id;
+      }
+      const backfill = await backfillLegacySensitiveMessages({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID,
+        whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, candidateChatIds, observedMessageIds });
+      // An unresolved receipt may represent an unsent code or an unknown old alias.
+      // Exact receipt-based checks also guard later private replay/capture.
+      logger.info(backfill, 'Legacy OTP archive suppression backfill completed');
+    }
+    // Copy the login sender before slot or archive wrappers can replace it.
+    // A failed isolation check leaves WhatsApp up and does not register login.
+    let mfaTransport: ReturnType<typeof sealMfaTransport> | undefined;
+    let mfaSendPathReady = false;
+    try {
+      mfaTransport = sealMfaTransport(runtimeTransport);
+      await assertMfaSendPathIsolated();
+      mfaSendPathReady = true;
+    } catch (error) {
+      logger.error(
+        { errorName: error instanceof Error ? error.name : 'Error' },
+        'MFA WhatsApp send path is closed'
+      );
+    }
+  return { mfaTransport, mfaSendPathReady };
+}
+
+export async function createTopomareDeployment(
+  prepared: DeploymentIntegrationPreparation,
+  input: TopomareCreateInput
+): Promise<DeploymentIntegration> {
+  const { config, loadedEnv, prisma, identityAddresses, transport, runtimeTransport, sensitiveMessages, i18n,
+    pluginManager, pluginExternalActionRegistry, loadedPluginIds, connectionOwnerId, managerLoaded } = input;
+  const { mfaTransport, mfaSendPathReady } = prepared as { mfaTransport: ReturnType<typeof sealMfaTransport> | undefined; mfaSendPathReady: boolean };
+    const registrationScopes = () => configuredRegistrationScopes({
+      installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
+      pluginLoaded: loadedPluginIds.has(connectionOwnerId),
+      listScopes: () => pluginManager.listEnabledScopes(connectionOwnerId),
+      resolveConfig: async scopeId => {
+        const { config: settings } = await pluginManager.resolveConfig(connectionOwnerId, scopeId);
+        return managerLoaded ? settings : { ...settings, websiteAccountAccess: Array.isArray(settings.allowedCapabilities) &&
+          settings.allowedCapabilities.some(id => id === 'account.registration.v1' || id === 'account.whatsapp-link.v1') };
+      }
+    });
+    const piwigoGalleryCallbackOidcConfig = piwigoGalleryCallbackOidcConfigFromAppConfig(config);
+    const piwigoGalleryCallback = piwigoGalleryCallbackOidcConfig
+      ? new PiwigoGalleryCallbackService({
+          whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+          tokenVerifier: new PiwigoGalleryCallbackTokenVerifier(piwigoGalleryCallbackOidcConfig),
+          receipts: new PrismaPiwigoGalleryCallbackReceiptStore(prisma),
+          executeExternalAction: (actionId, body) => pluginExternalActionRegistry.execute(actionId, body),
+          audit: new PrismaAuditLogger(prisma)
+        })
+      : undefined;
+    const topomareRegistrationLinkOidcConfig =
+      topomareRegistrationLinkOidcConfigFromAppConfig(config);
+    const topomareRegistrationLink = topomareRegistrationLinkOidcConfig
+      ? new TopomareRegistrationLinkService({
+          config: topomareRegistrationLinkOidcConfig,
+          websiteAccountAccess: async () => (await registrationScopes()).length > 0,
+          tokenVerifier: new PiwigoGalleryCallbackTokenVerifier(
+            topomareRegistrationLinkOidcConfig
+          ),
+          db: prisma,
+          resolveNumber: (number) => identityAddresses.resolveSensitiveStableIdentityReference(number, 'whatsmeow'),
+          isKnownContact: (chatId) => transport.isKnownContact(chatId, { requiredProviderId: 'whatsmeow' })
+        })
+      : undefined;
+    const topomareMfaWhatsappConfig = topomareMfaWhatsappConfigFromAppConfig(config);
+    const topomareMfaReleaseBinding = topomareMfaWhatsappConfig
+      ? loadTopomareMfaReleaseBinding({
+          config: topomareMfaWhatsappConfig,
+          whatsAppSessionId: config.WHATSAPP_SESSION_ID,
+          runtimeBindingId: config.RUNTIME_BINDING_ID,
+          whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+          releaseEnvironment: loadedEnv
+        })
+      : undefined;
+    const topomareMfaWhatsappReceipts = topomareMfaWhatsappConfig
+      ? new PrismaTopomareMfaWhatsappReceiptStore(prisma)
+      : undefined;
+    if (topomareMfaWhatsappConfig && topomareMfaWhatsappReceipts) {
+      await topomareMfaWhatsappReceipts.assertFingerprintKeyNamespace({
+        whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+        fingerprintKeyNamespace: topomareMfaWhatsappConfig.fingerprintKeyNamespace,
+        fingerprintKeyId: topomareMfaWhatsappConfig.fingerprintKeyId
+      });
+    }
+    const topomareMfaWhatsapp = topomareMfaWhatsappConfig && mfaTransport && mfaSendPathReady
+      ? new TopomareMfaWhatsappService({
+          whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+          whatsAppSessionId: config.WHATSAPP_SESSION_ID,
+          runtimeBindingId: config.RUNTIME_BINDING_ID,
+          config: topomareMfaWhatsappConfig,
+          receipts: topomareMfaWhatsappReceipts!,
+          sensitiveMessages,
+          identities: identityAddresses,
+          // Sealed before slot and archive wrappers. The copy keeps provider
+          // pinning and stable send IDs, and a later assignment cannot replace it.
+          transport: mfaTransport,
+          i18n,
+          audit: new PrismaAuditLogger(prisma),
+          releaseBinding: topomareMfaReleaseBinding!,
+          websiteAccountAccess: async () => (await registrationScopes()).length > 0,
+          explanationNamespace: () => connectionOwnerId,
+          resolveMessageSettings: async () => {
+            const pluginId = connectionOwnerId;
+            if (!loadedPluginIds.has(pluginId)) return {};
+            return resolveWorkspaceOtpMessageSettings({
+              pluginId, db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+              resolveConfig: (id, scopeId) => pluginManager.resolveConfig(id, scopeId)
+            });
+          }
+        })
+      : undefined;
+    const topomareMfaWhatsappTransportReady = topomareMfaWhatsappConfig
+      ? async (): Promise<boolean> => {
+          if (!(await registrationScopes()).length) return false;
+          const [status, account] = await Promise.all([
+            runtimeTransport.getTransportStatus?.(),
+            prisma.whatsAppAccount.findUnique({
+              where: { id: config.WHATSAPP_ACCOUNT_ID },
+              select: { identityId: true, wid: true, phoneNumber: true }
+            })
+          ]);
+          return isTopomareMfaWhatsappTransportReady({
+            status,
+            matchesExpectedAccount: async (userWid) => Boolean(
+              hasTopomareMfaWhatsappAuthoritativeAccountIdentity(account)
+              && account
+              && (await identityAddresses.matchConfiguredAccount(account, userWid)).ok
+            )
+          });
+        }
+      : undefined;
+    // Same platform-api provisioner principal as the registration routes; no new secret.
+    const topomareProviderSignInNotice = topomareRegistrationLinkOidcConfig
+      ? new TopomareProviderSignInNoticeService({
+          config: topomareRegistrationLinkOidcConfig,
+          tokenVerifier: new PiwigoGalleryCallbackTokenVerifier(topomareRegistrationLinkOidcConfig),
+          receipts: new PrismaTopomareProviderSignInNoticeReceiptStore(prisma),
+          resolveNumber: (number) => identityAddresses.resolveSensitiveStableIdentityReference(number, 'whatsmeow'),
+          // Same provider-pinned routed transport the OTP routes use for a DM.
+          transport: runtimeTransport,
+          transportReady: topomareMfaWhatsappTransportReady,
+          audit: new PrismaAuditLogger(prisma)
+        })
+      : undefined;
+    const topomareBrowserRegistration = topomareRegistrationLinkOidcConfig && topomareMfaWhatsapp && topomareMfaWhatsappTransportReady
+      ? new TopomareBrowserRegistrationService({
+          config: topomareRegistrationLinkOidcConfig,
+          tokenVerifier: new PiwigoGalleryCallbackTokenVerifier(topomareRegistrationLinkOidcConfig),
+          identities: identityAddresses,
+          isKnownContact: chatId => runtimeTransport.isKnownContact(chatId, { requiredProviderId: 'whatsmeow' }),
+          otp: topomareMfaWhatsapp, transportReady: topomareMfaWhatsappTransportReady,
+          configuredScopes: registrationScopes,
+          eligibleScopes: async identityId => {
+            const eligible = [];
+            for (const scope of await registrationScopes()) {
+              const members = await storedRegistrationIdentityIds(prisma, scope.scopeId, connectionOwnerId);
+              if (members?.includes(identityId)) eligible.push(scope);
+            }
+            return eligible;
+          }
+        })
+      : undefined;
+  return topomareDeploymentIntegration({
+    ...(piwigoGalleryCallback ? { piwigoGalleryCallback } : {}),
+    ...(topomareRegistrationLink ? { topomareRegistrationLink } : {}),
+    ...(topomareProviderSignInNotice ? { topomareProviderSignInNotice } : {}),
+    ...(topomareBrowserRegistration ? { topomareBrowserRegistration } : {}),
+    ...(topomareMfaWhatsapp ? { topomareMfaWhatsapp } : {}),
+    ...(topomareMfaWhatsappTransportReady ? { topomareMfaWhatsappTransportReady } : {})
+  });
+}

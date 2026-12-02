@@ -41,6 +41,15 @@ const bundledPluginManifests = [
   'src/plugins/official/nl-assistant/manifest.ts'
 ];
 
+/**
+ * Where a deployment's own integration may name that deployment: its integration directory and its sign-in
+ * provider for the operator console (one of the console's sign-in providers).
+ */
+const deploymentIntegrationPaths = [
+  'src/platform/integrations/',
+  'src/platform/operatorConsole/auth.ts'
+];
+
 const rules = [
   { id: 'community-plugin-id', pattern: /official\.(community-[a-z-]+|onboarding[a-z-]*|send-group-history|archive-courier|workspace-calendar|integration-manager|poll-assistant)\b/g },
   // Integration plugins (gallery, chat archive): measured since 12-01; the host keeps their deployment
@@ -48,7 +57,11 @@ const rules = [
   { id: 'integration-plugin-id', pattern: /official\.(piwigo-gallery|chat-archive)\b|['"]piwigo-gallery\.[a-z-]+['"]/g },
   { id: 'community-scope-kind', pattern: /\bCOMMUNITY_LIKE\b/g },
   { id: 'community-inheritance-policy', pattern: /\b[Cc]ommunityInheritancePolicy\b|\bcommunityPolicy\b/g },
-  { id: 'member-standing', pattern: /\b[Mm]emberStanding\w*/g }
+  { id: 'member-standing', pattern: /\b[Mm]emberStanding\w*/g },
+  // One deployment's integration (Topomare and its Piwigo gallery) belongs in src/platform/integrations/, which the
+  // runtime reaches only through deploymentIntegrations.ts. Measured since 12-02; the baseline records what remains
+  // (env-key lists, control descriptors, container launch settings) and may only shrink.
+  { id: 'deployment-topomare', pattern: /topomare|piwigo/gi, exempt: deploymentIntegrationPaths }
 ];
 
 function walk(dir) {
@@ -87,6 +100,7 @@ for (const scanRoot of scannedRoots) {
     }
     const text = readFileSync(path, 'utf8');
     for (const rule of rules) {
+      if (rule.exempt?.some((path) => path.endsWith('/') ? file.startsWith(path) : file === path)) continue;
       const matches = text.match(rule.pattern)?.length ?? 0;
       if (matches > 0) {
         counts[file] ??= {};
@@ -125,8 +139,8 @@ for (const [file, fileCounts] of Object.entries(baseline)) {
 }
 
 if (grown.length > 0) {
-  console.error('Community behaviour is growing inside the WABP host. Ship it through its plugin, or');
-  console.error('through a reusable WhatsApp capability, instead:');
+  console.error('Community or deployment behaviour is growing inside the WABP host. Ship it through its plugin,');
+  console.error('a reusable WhatsApp capability, or the deployment\'s integration (src/platform/integrations/) instead:');
   for (const line of grown) console.error(`  ${line}`);
   process.exit(1);
 }

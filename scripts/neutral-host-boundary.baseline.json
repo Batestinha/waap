@@ -1,1 +1,122 @@
-{}
+{
+  "src/platform/chatArchive/chatArchiveExportService.ts": {
+    "deployment-topomare": 2
+  },
+  "src/platform/chatArchive/chatArchiveHtmlEnhancement.ts": {
+    "deployment-topomare": 12
+  },
+  "src/platform/chatArchive/chatArchiveWebConfig.ts": {
+    "deployment-topomare": 16
+  },
+  "src/platform/chatArchive/chatArchiveWebContracts.ts": {
+    "deployment-topomare": 5
+  },
+  "src/platform/chatArchive/chatArchiveWebHttp.ts": {
+    "deployment-topomare": 11
+  },
+  "src/platform/chatArchive/chatArchiveWebService.ts": {
+    "deployment-topomare": 3
+  },
+  "src/platform/chatArchive/sensitiveMessageSuppression.ts": {
+    "deployment-topomare": 9
+  },
+  "src/platform/config/bindingConfigDrift.ts": {
+    "deployment-topomare": 15
+  },
+  "src/platform/config/configModel.ts": {
+    "deployment-topomare": 27
+  },
+  "src/platform/config/runtimeConfig.ts": {
+    "deployment-topomare": 20
+  },
+  "src/platform/i18n/defaultCatalog.ts": {
+    "deployment-topomare": 8
+  },
+  "src/platform/identity/federatedSubjectLink.ts": {
+    "deployment-topomare": 10
+  },
+  "src/platform/jobs/processors.ts": {
+    "deployment-topomare": 2
+  },
+  "src/platform/operatorConsole/accountRuntimeService.ts": {
+    "deployment-topomare": 52
+  },
+  "src/platform/operatorConsole/authProvider.ts": {
+    "deployment-topomare": 11
+  },
+  "src/platform/operatorConsole/client/src/api/client.ts": {
+    "deployment-topomare": 2
+  },
+  "src/platform/operatorConsole/client/src/app/App.tsx": {
+    "deployment-topomare": 1
+  },
+  "src/platform/operatorConsole/client/src/components/modern.tsx": {
+    "deployment-topomare": 1
+  },
+  "src/platform/operatorConsole/client/src/member/main.tsx": {
+    "deployment-topomare": 2
+  },
+  "src/platform/operatorConsole/client/src/pages/LoginPage.tsx": {
+    "deployment-topomare": 1
+  },
+  "src/platform/operatorConsole/client/src/pages/archive/ArchivePage.tsx": {
+    "deployment-topomare": 2
+  },
+  "src/platform/operatorConsole/client/src/pages/operations/ActivityPage.tsx": {
+    "deployment-topomare": 2
+  },
+  "src/platform/operatorConsole/client/src/pages/whatsapp/ConversationsPage.tsx": {
+    "deployment-topomare": 1
+  },
+  "src/platform/operatorConsole/client/src/pages/whatsapp/MessageComposer.tsx": {
+    "deployment-topomare": 1
+  },
+  "src/platform/operatorConsole/client/src/pages/whatsapp/ProviderOperationsPanel.tsx": {
+    "deployment-topomare": 1
+  },
+  "src/platform/operatorConsole/client/src/pages/whatsapp/conversationDirectory.ts": {
+    "deployment-topomare": 1
+  },
+  "src/platform/operatorConsole/client/src/pages/whatsapp/useMessageMenu.tsx": {
+    "deployment-topomare": 1
+  },
+  "src/platform/operatorConsole/client/src/types.ts": {
+    "deployment-topomare": 4
+  },
+  "src/platform/operatorConsole/config.ts": {
+    "deployment-topomare": 43
+  },
+  "src/platform/operatorConsole/controlCatalog/builtinControls.ts": {
+    "deployment-topomare": 60
+  },
+  "src/platform/operatorConsole/envFile.ts": {
+    "deployment-topomare": 30
+  },
+  "src/platform/operatorConsole/lifecycleBrokerClient.ts": {
+    "deployment-topomare": 5
+  },
+  "src/platform/operatorConsole/localAuthPermissions.ts": {
+    "deployment-topomare": 6
+  },
+  "src/platform/operatorConsole/machineCli.ts": {
+    "deployment-topomare": 1
+  },
+  "src/platform/operatorConsole/main.ts": {
+    "deployment-topomare": 1
+  },
+  "src/platform/operatorConsole/operationsService.ts": {
+    "deployment-topomare": 9
+  },
+  "src/platform/operatorConsole/standaloneLifecycleBroker.ts": {
+    "deployment-topomare": 4
+  },
+  "src/platform/operatorConsole/types.ts": {
+    "deployment-topomare": 4
+  },
+  "src/platform/pluginRuntime/runtime/pluginIdentityAccess.ts": {
+    "deployment-topomare": 3
+  },
+  "src/runtime/accountRuntime/main.ts": {
+    "deployment-topomare": 8
+  }
+}

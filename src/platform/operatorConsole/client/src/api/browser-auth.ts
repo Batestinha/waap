@@ -1,7 +1,7 @@
 export type AuthenticationLocale = "pt-PT" | "en";
-const attemptKey = "topomare-auto-login";
-export const AUTH_INVALID_EVENT = "topomare:auth-invalid";
-export const SIGNED_OUT_EVENT = "topomare:signed-out";
+const attemptKey = "wabp-auto-login";
+export const AUTH_INVALID_EVENT = "wabp:auth-invalid";
+export const SIGNED_OUT_EVENT = "wabp:signed-out";
 export function authenticationLocale(): AuthenticationLocale {
   return document.documentElement.lang.startsWith("en") ? "en" : "pt-PT";
 }

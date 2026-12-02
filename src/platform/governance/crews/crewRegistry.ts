@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { deploymentBindingRoles } from '../../integrations/deploymentIntegrations';
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 /**
@@ -332,8 +333,8 @@ export class CrewRegistry {
     }).then((rows) => rows.map(({ config, whatsAppSession, ...binding }) => ({
       ...binding,
       linked: String(whatsAppSession?.state) === 'READY',
-      // Port 3220 is the attested Topomare login-code sender (wabp-port-3220-sender-role); only one bot holds it.
-      sendsLoginCodes: String((config?.configJson as Record<string, unknown> | null | undefined)?.ACCOUNT_RUNTIME_HOST_PORT ?? '') === '3220'
+      // The deployment's sign-in code sender, from the bot's own settings (only one bot holds the role).
+      sendsLoginCodes: deploymentBindingRoles((config?.configJson ?? {}) as Record<string, unknown>).sendsLoginCodes
     })));
   }
 

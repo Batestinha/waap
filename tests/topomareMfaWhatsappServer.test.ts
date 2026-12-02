@@ -1,4 +1,5 @@
 import { createConnection } from 'node:net';
+import { topomareDeploymentIntegration } from '../src/platform/integrations/topomareDeployment/http';
 import { describe, expect, it, vi } from 'vitest';
 import { parseAppConfigInput } from '../src/platform/config/runtimeConfig';
 import {
@@ -98,8 +99,7 @@ describe('account-runtime Topomare MFA WhatsApp route', () => {
     const receiver = receiverStub({ authenticated: false });
     const server = createServer({
       config: testConfig({ BOT_INTERNAL_ADMIN_TOKEN: 'broad-runtime-admin-token' }),
-      topomareMfaWhatsapp: receiver.service,
-      topomareMfaWhatsappTransportReady: async () => true
+      deploymentIntegrations: [topomareDeploymentIntegration({ topomareMfaWhatsapp: receiver.service, topomareMfaWhatsappTransportReady: async () => true })]
     });
 
     const response = await server.inject({
@@ -281,8 +281,7 @@ describe('account-runtime Topomare MFA WhatsApp route', () => {
     const receiver = receiverStub({ transportDeadlineReady: false });
     const server = createServer({
       config: testConfig(),
-      topomareMfaWhatsapp: receiver.service,
-      topomareMfaWhatsappTransportReady: transportReady
+      deploymentIntegrations: [topomareDeploymentIntegration({ topomareMfaWhatsapp: receiver.service, topomareMfaWhatsappTransportReady: transportReady })]
     });
 
     const response = await server.inject({
@@ -321,8 +320,7 @@ describe('account-runtime Topomare MFA WhatsApp route', () => {
     const config = testConfig();
     const server = createServer({
       config,
-      topomareMfaWhatsapp: receiver.service,
-      topomareMfaWhatsappTransportReady: async () => true,
+      deploymentIntegrations: [topomareDeploymentIntegration({ topomareMfaWhatsapp: receiver.service, topomareMfaWhatsappTransportReady: async () => true })],
       runtimeStatus: () => ({
         ...defaultRuntimeStatus(config),
         whatsappReady: true,
@@ -353,8 +351,7 @@ describe('account-runtime Topomare MFA WhatsApp route', () => {
     const receiver = receiverStub();
     const server = createServer({
       config: testConfig(),
-      topomareMfaWhatsapp: receiver.service,
-      topomareMfaWhatsappTransportReady: async () => false,
+      deploymentIntegrations: [topomareDeploymentIntegration({ topomareMfaWhatsapp: receiver.service, topomareMfaWhatsappTransportReady: async () => false })],
       runtimeStatus: () => ({
         ...defaultRuntimeStatus(testConfig()),
         whatsappReady: true,
@@ -465,8 +462,7 @@ function sendRawHttpRequest(port: number, request: string): Promise<string> {
 function mfaServer(service: TopomareMfaWhatsappService) {
   return createServer({
     config: testConfig(),
-    topomareMfaWhatsapp: service,
-    topomareMfaWhatsappTransportReady: async () => true
+    deploymentIntegrations: [topomareDeploymentIntegration({ topomareMfaWhatsapp: service, topomareMfaWhatsappTransportReady: async () => true })]
   });
 }
 

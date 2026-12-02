@@ -1,4 +1,5 @@
 import { compatibilityIncidents, fixtureGroupName, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type Target } from '../webCompatibility/report';
+import { deploymentBindingRoles } from '../integrations/deploymentIntegrations';
 import { archiveView } from '../chatArchive/chatArchiveLineage';
 import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymentConfig';
 import { cleanupOperatorAttachments } from './operatorAttachmentStore';
@@ -2011,11 +2012,8 @@ export class OperatorConsoleOperationsService {
     for (const [key, value] of Object.entries((row?.configJson ?? {}) as Record<string, unknown>)) {
       if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') merged[key] = String(value);
     }
-    const value = (key: string) => (merged[key] ?? '').trim().replace(/^"(.*)"$/, '$1');
-    const chatArchiveScopeIds = value('TOPOMARE_CHATARCHIVE_MODE') === 'active'
-      ? value('TOPOMARE_CHATARCHIVE_SCOPE_IDS').split(',').map((id) => id.trim()).filter(Boolean) : [];
-    return { chatArchiveScopeIds,
-      registrationSender: Boolean(value('TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_HOST_FILE') || value('WORKSPACE_CONNECTOR_INSTALLATION_ID')) };
+    const { chatArchiveScopeIds, registrationSender } = deploymentBindingRoles(merged);
+    return { chatArchiveScopeIds, registrationSender };
   }
 
   private async executeImplementedOperatorConsoleAction(actionId: string, body: unknown): Promise<unknown> {

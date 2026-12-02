@@ -26,7 +26,7 @@ interface CachedToken {
 }
 
 /**
- * Narrow OAuth client-credentials client for Topomare service calls.
+ * Narrow OAuth client-credentials client for service-to-service calls.
  * It deliberately accepts no alternate token URL or grant type.
  */
 export class OidcClientCredentialsTokenProvider implements ClientCredentialsTokenProvider {
@@ -82,32 +82,32 @@ export class OidcClientCredentialsTokenProvider implements ClientCredentialsToke
         }
       );
     } catch (error) {
-      throw new Error('Topomare service token request failed.', { cause: sanitizedCause(error) });
+      throw new Error('Service token request failed.', { cause: sanitizedCause(error) });
     } finally {
       clearTimeout(timeout);
     }
 
     const declaredLength = Number(response.headers.get('content-length') ?? '0');
     if (Number.isFinite(declaredLength) && declaredLength > 65_536) {
-      throw new Error('Topomare service token response exceeded the size limit.');
+      throw new Error('Service token response exceeded the size limit.');
     }
     const text = await response.text();
     if (Buffer.byteLength(text, 'utf8') > 65_536) {
-      throw new Error('Topomare service token response exceeded the size limit.');
+      throw new Error('Service token response exceeded the size limit.');
     }
     if (!response.ok) {
-      throw new Error(`Topomare service token request was rejected with HTTP ${response.status}.`);
+      throw new Error(`Service token request was rejected with HTTP ${response.status}.`);
     }
 
     let payload: unknown;
     try {
       payload = JSON.parse(text);
     } catch {
-      throw new Error('Topomare service token response was not valid JSON.');
+      throw new Error('Service token response was not valid JSON.');
     }
     const parsed = tokenResponseSchema.safeParse(payload);
     if (!parsed.success) {
-      throw new Error('Topomare service token response had an invalid contract.');
+      throw new Error('Service token response had an invalid contract.');
     }
 
     const now = this.#now();
@@ -127,7 +127,7 @@ export function parseCanonicalHttpsIssuer(input: string): string {
   try {
     url = new URL(trimmed);
   } catch {
-    throw new Error('Topomare OIDC issuer must be an exact HTTPS URL.');
+    throw new Error('OIDC issuer must be an exact HTTPS URL.');
   }
   if (
     url.protocol !== 'https:' ||
@@ -139,7 +139,7 @@ export function parseCanonicalHttpsIssuer(input: string): string {
     url.pathname.endsWith('/') ||
     url.toString() !== trimmed
   ) {
-    throw new Error('Topomare OIDC issuer must be an exact canonical HTTPS realm URL.');
+    throw new Error('OIDC issuer must be an exact canonical HTTPS realm URL.');
   }
   return trimmed;
 }
@@ -155,7 +155,7 @@ function requiredIdentifier(input: string, label: string): string {
 function requiredSecret(input: string): string {
   const value = input.trim();
   if (value.length < 16 || value.length > 8_192 || /[\r\n\0]/u.test(value)) {
-    throw new Error('Topomare OIDC client secret is invalid.');
+    throw new Error('OIDC client secret is invalid.');
   }
   return value;
 }

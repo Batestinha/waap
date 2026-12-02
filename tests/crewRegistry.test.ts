@@ -158,7 +158,9 @@ describe('CrewRegistry', () => {
     db.runtimeBinding.findMany.mockImplementation((async () => [MAG, GIZ, TB1].map((id) => ({ id, whatsAppAccountId: `acct-${id}`, displayName: id,
       desiredRunning: id !== TB1, lastReadyAt: null, account: { displayName: id.toUpperCase(), phoneNumber: null },
       whatsAppSession: { state: id === MAG ? 'DISCONNECTED' : 'READY' },
-      config: { configJson: { ACCOUNT_RUNTIME_HOST_PORT: id === GIZ ? '3220' : '3222' } } }))) as never);
+      config: { configJson: id === GIZ
+        ? { ACCOUNT_RUNTIME_HOST_PORT: '3220', TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '/run/secrets/mfa-bearer' }
+        : { ACCOUNT_RUNTIME_HOST_PORT: '3220', TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: '' } } }))) as never);
     const overview = await crews.overview();
     const crew = overview.crews[0]!;
     expect(crew.communities).toEqual([{ id: 's1', name: 'Topo & Maré', kind: 'GROUP_BUNDLE' }]);

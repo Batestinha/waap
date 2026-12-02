@@ -140,7 +140,7 @@ export async function planScopeAccountTransfer(db: Db, input: {
       notes.push(`The source's host roles could not be read; check its archive website and login-code sender settings before applying.`);
     } else {
       if (roles.chatArchiveScopeIds.includes(scope.id)) {
-        blockers.push(`The source bot's members' archive website serves this scope (TOPOMARE_CHATARCHIVE_SCOPE_IDS): move the website role to the target first, or the source bot cannot start after the move.`);
+        blockers.push(`The source bot's members' archive website serves this scope (its archive website scope list): move the website role to the target first, or the source bot cannot start after the move.`);
       }
       if (roles.registrationSender && await isRegistrationScope(db, scope.id)) {
         blockers.push(`The source bot is the login-code and registration sender and this scope is one of its registration scopes: move the platform roles (login-code sender, workspace connector, registration provisioner) to the target first, or login codes and registration stop.`);

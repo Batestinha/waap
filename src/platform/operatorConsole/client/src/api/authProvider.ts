@@ -1,4 +1,4 @@
-import { SIGNED_OUT_EVENT } from "./browser-auth";
+import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT } from "./browser-auth";
 import type { AuthProvider } from '@refinedev/core';
 import type { OperatorConsoleManifest, OperatorConsoleSession } from '../types';
 import { api, centralLoginUrl, checkSession } from './client';
@@ -26,7 +26,7 @@ export function createOperatorAuthProvider(input: {
     },
     async onError(error) {
       if (error && typeof error === 'object' && 'status' in error && error.status === 401) {
-        window.dispatchEvent(new Event('topomare:auth-invalid'));
+        window.dispatchEvent(new Event(AUTH_INVALID_EVENT));
         return {};
       }
       return {};

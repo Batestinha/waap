@@ -3,7 +3,7 @@ import { previewTemplateFragment, renderValueTemplate, validateValueTemplate, ty
 
 export const CHAT_ARCHIVE_NOTICE_TEMPLATE_DEFINITION = {
   variables: [
-    { token: 'archiveUrl', label: 'Archive URL', sampleValue: 'https://chatarchive.topomare.de' },
+    { token: 'archiveUrl', label: 'Archive URL', sampleValue: 'https://archive.example.org' },
     { token: 'scopeName', label: 'Scope name', sampleValue: 'Coastal community' },
     { token: 'userDisplayName', label: 'Your name', sampleValue: 'Alex' }
   ], allowDefault: true, activation: 'always'

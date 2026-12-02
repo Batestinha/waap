@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { topomareDeploymentIntegration } from '../src/platform/integrations/topomareDeployment/http';
 import { parseAppConfigInput } from '../src/platform/config/runtimeConfig';
 import {
   PIWIGO_GALLERY_CALLBACK_BODY_LIMIT_BYTES,
@@ -12,7 +13,7 @@ import { createServer } from '../src/runtime/accountRuntime/httpServer';
 describe('account-runtime Piwigo Gallery callback route', () => {
   it('authenticates in onRequest before malformed JSON can be parsed', async () => {
     const callback = callbackStub({ authenticated: false });
-    const server = createServer({ config: testConfig(), piwigoGalleryCallback: callback.service });
+    const server = createServer({ config: testConfig(), deploymentIntegrations: [topomareDeploymentIntegration({ piwigoGalleryCallback: callback.service })] });
 
     const response = await server.inject({
       method: 'POST',
@@ -30,7 +31,7 @@ describe('account-runtime Piwigo Gallery callback route', () => {
 
   it('returns a generic no-store parse error after successful authentication', async () => {
     const callback = callbackStub();
-    const server = createServer({ config: testConfig(), piwigoGalleryCallback: callback.service });
+    const server = createServer({ config: testConfig(), deploymentIntegrations: [topomareDeploymentIntegration({ piwigoGalleryCallback: callback.service })] });
 
     const response = await server.inject({
       method: 'POST',
@@ -51,7 +52,7 @@ describe('account-runtime Piwigo Gallery callback route', () => {
 
   it('enforces the callback body limit after authentication', async () => {
     const callback = callbackStub();
-    const server = createServer({ config: testConfig(), piwigoGalleryCallback: callback.service });
+    const server = createServer({ config: testConfig(), deploymentIntegrations: [topomareDeploymentIntegration({ piwigoGalleryCallback: callback.service })] });
 
     const response = await server.inject({
       method: 'POST',
@@ -71,7 +72,7 @@ describe('account-runtime Piwigo Gallery callback route', () => {
 
   it('returns the unwrapped contract receipt and generic rate-limit errors', async () => {
     const callback = callbackStub();
-    const server = createServer({ config: testConfig(), piwigoGalleryCallback: callback.service });
+    const server = createServer({ config: testConfig(), deploymentIntegrations: [topomareDeploymentIntegration({ piwigoGalleryCallback: callback.service })] });
     const request = {
       method: 'POST' as const,
       url: PIWIGO_GALLERY_CALLBACK_PATH,
@@ -100,7 +101,8 @@ describe('account-runtime Piwigo Gallery callback route', () => {
     const runtimeExecute = vi.fn(async () => ({ legacy: true }));
     const server = createServer({
       config: testConfig({ BOT_INTERNAL_ADMIN_TOKEN: 'admin-token' }),
-      runtimeActions: { execute: runtimeExecute }
+      runtimeActions: { execute: runtimeExecute },
+      deploymentIntegrations: [topomareDeploymentIntegration({})]
     });
 
     const response = await server.inject({

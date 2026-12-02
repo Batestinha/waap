@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { topomareDeploymentIntegration } from '../src/platform/integrations/topomareDeployment/http';
 import type { GalleryConnection } from '../.cache/official-plugin-tests/piwigo-gallery/src/config';
 import { piwigoGalleryPlugin } from '../.cache/official-plugin-tests/piwigo-gallery/src';
 import { PiwigoGalleryClient } from '../.cache/official-plugin-tests/piwigo-gallery/src/piwigoClient';
@@ -192,7 +193,7 @@ describe('official Piwigo Gallery upload-only boundary', () => {
       rateLimit: vi.fn(),
       process
     } as unknown as PiwigoGalleryCallbackService;
-    const server = createServer({ config: testConfig(), piwigoGalleryCallback: callback });
+    const server = createServer({ config: testConfig(), deploymentIntegrations: [topomareDeploymentIntegration({ piwigoGalleryCallback: callback })] });
 
     const response = await server.inject({
       method: 'POST',

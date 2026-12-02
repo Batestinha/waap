@@ -175,6 +175,12 @@ browser ──> operator console ──> lifecycle-broker ──> one bot contai
   (`packages/plugin-sdk`). Where a plugin needs an outside service (a
   calendar, a gallery, an identity provider), it gets it through a declared
   capability rather than a hard-coded website.
+- **Deployment integrations:** code that exists for one particular deployment
+  lives in `src/platform/integrations/`, and the bot reaches it only through
+  `deploymentIntegrations.ts`. Today that is the Topomare integration (sign-in
+  codes, website registration, gallery callback). It stays inert unless its
+  `TOPOMARE_*` settings are set. `npm run boundary:check` keeps it from
+  spreading into the rest of the host.
 
 More detail:
 

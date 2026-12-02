@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { topomareDeploymentIntegration } from '../src/platform/integrations/topomareDeployment/http';
 import { describe, expect, it, vi } from 'vitest';
 import { parseAppConfigInput } from '../src/platform/config/runtimeConfig';
 import { PiwigoGalleryCallbackAuthenticationError } from '../src/platform/integrations/piwigoGalleryCallback/tokenVerifier';
@@ -423,6 +424,6 @@ function noticeServer(service: TopomareProviderSignInNoticeService) {
       SECRET_ENCRYPTION_KEY: 'test-secret-key-material',
       LOG_LEVEL: 'silent'
     }),
-    topomareProviderSignInNotice: service
+    deploymentIntegrations: [topomareDeploymentIntegration({ topomareProviderSignInNotice: service })]
   });
 }
