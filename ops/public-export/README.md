@@ -1,6 +1,6 @@
 # Public export (private)
 
-The public repository `Batestinha/whatsapp-bot-platform` is exported from a released commit of this private
+The public repository `Batestinha/wabp-platform` is exported from a released commit of this private
 repository. Nothing here is published.
 
     sh ops/public-export/deny-from-live.sh <scratch>/deny.txt         # live identifiers and full names, never committed

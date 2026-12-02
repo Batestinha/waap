@@ -4,7 +4,7 @@
   python3 ops/public-export/export.py --rev <commit> --out <empty dir> [--deny <file>]
 
 The private repository (Batestinha/wabp) keeps the maintainers' release and deployment tooling. The public
-repository (Batestinha/whatsapp-bot-platform) gets everything else, exported from a released commit:
+repository (Batestinha/wabp-platform) gets everything else, exported from a released commit:
 
 1. `git archive <rev>` into --out, then the private paths below are removed.
 2. Transforms: the vendored whatsmeow test (hash-pinned here) gets synthetic identifiers, with its patch and
