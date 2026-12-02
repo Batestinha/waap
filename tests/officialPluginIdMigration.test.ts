@@ -1,12 +1,24 @@
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PluginInstallationStatus } from '@prisma/client';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { migrateOfficialPluginIds } from '../src/platform/pluginRuntime/manager/officialPluginIdMigration';
+import { PLUGIN_REIDS, forward, renameText } from '../src/platform/pluginRuntime/manager/pluginReidMigration';
 import { pluginDatabaseDirectory } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 
-const packageDirectoryFor = async (pluginId: string) => path.resolve('.cache/official-plugin-tests', pluginId.slice('official.'.length));
+// The pinned fixtures predate the 12-2026 plugin ID rename: the migration only reads the manifest, so rename a copy.
+const formerIds = new Map(Object.entries(PLUGIN_REIDS).map(([former, current]) => [current, former]));
+const renamedPackages: string[] = [];
+const packageDirectoryFor = async (pluginId: string) => {
+  const former = formerIds.get(pluginId) ?? pluginId;
+  const fixture = path.resolve('.cache/official-plugin-tests', former.slice('official.'.length), 'wa-plugin.json');
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'renamed-plugin-package-'));
+  renamedPackages.push(directory);
+  await writeFile(path.join(directory, 'wa-plugin.json'), renameText(await readFile(fixture, 'utf8'), forward));
+  return directory;
+};
+afterAll(async () => { for (const directory of renamedPackages) await rm(directory, { recursive: true, force: true }); });
 
 describe('official plugin id migration', () => {
   it('does not need optional source packages when legacy IDs are absent', async () => {

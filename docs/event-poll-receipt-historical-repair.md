@@ -1,6 +1,6 @@
 # Historical Event Poll Receipt Repair
 
-Use `events:repair-poll-receipts` only after the receipt-ordering transport and archive migration are live. The tool reads the authoritative whatsmeow revision history and a Community Events SQLite database. It never sends WhatsApp messages or changes `event_group_participants`.
+Use `events:repair-poll-receipts` only after the receipt-ordering transport and archive migration are live. The tool reads the authoritative whatsmeow revision history and a Event Manager SQLite database. It never sends WhatsApp messages or changes `event_group_participants`.
 
 Before applying a repair, create and verify a full backup containing the platform and whatsmeow PostgreSQL dumps, Redis, plugin SQLite databases, and configured runtime paths.
 
@@ -19,7 +19,7 @@ npm run events:repair-poll-receipts -- \
   --cutoff <canonical-UTC-timestamp>
 ```
 
-The plan, apply and check modes find the event's Community Events database under `PLUGIN_DATABASE_DIR`; pass `--plugin-database-file <path>` to name the SQLite file instead.
+The plan, apply and check modes find the event's Event Manager database under `PLUGIN_DATABASE_DIR`; pass `--plugin-database-file <path>` to name the SQLite file instead.
 
 Review the event, poll generation, coverage boundary, before/after attendance, snapshot digests, participant-ledger digest, projected vote evidence, and conflict revisions. Apply only that exact plan digest:
 

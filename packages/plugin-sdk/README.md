@@ -30,7 +30,7 @@ Import from the module subpaths, for example
 
 `member-standing` describes the host standings of Core API 0.3.24, now retired:
 the host no longer keeps them, and a moderation plugin publishes its own
-standings service instead (Group Administration Assistant:
+standings service instead (Admin Assistant:
 `official.community-admin.standings.v1`).
 
 The sections below describe the contracts in the order they were added.

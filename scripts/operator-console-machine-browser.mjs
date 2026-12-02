@@ -22,7 +22,7 @@ const settingsScope = await readFile('/probe/settings-scope.txt', 'utf8').then(r
 if (settingsScope !== undefined) {
   assert.match(settingsScope, /^[a-zA-Z0-9_-]{1,80}$/);
   targets.push({ name: 'settings',
-    path: '/bot/plugins/official.community-admin/settings?' + new URLSearchParams({ scopeId: settingsScope }),
+    path: '/bot/plugins/official.admin-assistant/settings?' + new URLSearchParams({ scopeId: settingsScope }),
     selector: '.ant-descriptions .ant-descriptions-item-label', api: '/api/v1/plugin-store' });
 }
 

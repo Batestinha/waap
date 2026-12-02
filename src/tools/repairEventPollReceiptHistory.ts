@@ -936,7 +936,7 @@ function discoverEventDatabase(rootDir: string, eventId: string): string {
   const root = path.resolve(rootDir);
   const candidates = readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
-    .map((entry) => path.join(root, entry.name, 'official.community-events', 'events.sqlite'))
+    .flatMap((entry) => ['official.event-manager', 'official.community-events'].map((id) => path.join(root, entry.name, id, 'events.sqlite')))
     .filter(existsSync)
     .filter((candidate) => {
       const db = openRepairDatabase(candidate, true);
@@ -947,7 +947,7 @@ function discoverEventDatabase(rootDir: string, eventId: string): string {
       }
     });
   if (candidates.length !== 1) {
-    throw new Error(`Expected exactly one Community Events database for ${eventId}; found ${candidates.length}.`);
+    throw new Error(`Expected exactly one Event Manager database for ${eventId}; found ${candidates.length}.`);
   }
   return candidates[0]!;
 }

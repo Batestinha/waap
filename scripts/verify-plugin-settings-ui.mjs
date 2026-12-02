@@ -20,7 +20,7 @@ const descriptors = require(path.join(pluginRoot, 'dist/controls.js')).eventsCon
 let config = plugin.manifest.configSchema.parse({ enabled: true });
 const original = structuredClone(config);
 let reads = 0, writes = 0, conflict = false, translationFailure = false;
-const key = 'official.community-events.location.select';
+const key = 'official.event-manager.location.select';
 const at = (value, parts) => parts.reduce((item, part) => item?.[part], value);
 const controlValue = descriptor => ({ descriptor, effectiveValue: descriptor.storage.kind === 'plugin-scope-config' ? at(config, descriptor.storage.path.split('.')) : {},
   source: 'db', restartRequirement: 'NO_RESTART', redacted: false, validationWarnings: [] });
@@ -96,14 +96,14 @@ try {
   await page.setViewport({ width: 1440, height: 1000 });
   await page.goto(`${base}/plugins/community-events/settings?scopeId=fixture-scope&runtimeBindingId=fixture-bot`, { waitUntil: 'networkidle0' });
   await page.waitForSelector('[role="tab"]');
-  assert.match(page.url(), /bot\/plugins\/official.community-events\/settings/);
+  assert.match(page.url(), /bot\/plugins\/official.event-manager\/settings/);
   assert.deepEqual(await page.$$eval('[role="tab"]', tabs => tabs.map(tab => tab.textContent)), ['General', 'Event profiles', 'Calendars', 'Events & recovery']);
   const tab = async label => page.evaluate(label => [...document.querySelectorAll('[role="tab"]')].find(tab => tab.textContent === label).click(), label);
   // Condition-only variables must be declared by the package too. These title
   // defaults use startTime only in an if, rather than as an interpolated value.
   for (const kind of ['poll', 'group']) {
-    const titleKey = `official.community-events.profile.climbing.${kind}.titleTemplate`;
-    await page.goto(`${base}/bot/plugins/official.community-events/settings?scopeId=fixture-scope&runtimeBindingId=fixture-bot&section=event-profiles&text=${titleKey}`, { waitUntil: 'networkidle0' });
+    const titleKey = `official.event-manager.profile.climbing.${kind}.titleTemplate`;
+    await page.goto(`${base}/bot/plugins/official.event-manager/settings?scopeId=fixture-scope&runtimeBindingId=fixture-bot&section=event-profiles&text=${titleKey}`, { waitUntil: 'networkidle0' });
     const root = `[id="text-${titleKey}"]`;
     await page.waitForSelector(`${root} textarea`, { visible: true });
     assert.equal(await page.$eval(`${root} textarea`, element => element.value), original.messages.catalogs.en[titleKey]);

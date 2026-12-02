@@ -293,8 +293,8 @@ describe('Baileys pending invite-v4 correction boundary', () => {
         tag: 'revoke',
         attrs: {},
         content: [
-          { tag: 'participant', attrs: { jid: '351911111111@s.whatsapp.net' } },
-          { tag: 'participant', attrs: { jid: '10000000000029@lid' } }
+          { tag: 'participant', attrs: { jid: '10000000000029@lid' } },
+          { tag: 'participant', attrs: { jid: '351911111111@s.whatsapp.net' } }
         ]
       }]
     });

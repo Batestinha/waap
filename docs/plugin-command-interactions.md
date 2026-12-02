@@ -139,7 +139,7 @@ A task requested in a private chat is unchanged.
 These classifications come from the original design (11-16). Check each one against the
 plugin's current commands when you migrate it.
 
-By 12-02 the installed releases of Group Administration Assistant, Community Events,
+By 12-02 the installed releases of Admin Assistant, Event Manager,
 Integration Manager, Poll Assistant, Sticker Thief and Weather declare policies for some
 or all of their commands; Piwigo declares none yet.
 
@@ -147,7 +147,7 @@ or all of their commands; Piwigo declares none yet.
 | --- | --- |
 | Community events | `new`, `edit`, `cancel`, `poll`: guided requester workflow. `status`, `list`, help: immediate invoking-chat reply. |
 | Poll assistant | `create` and the default creation route: guided requester workflow. Lifecycle operations: brief. List, status, actions: immediate. |
-| Group Administration Assistant (subgroups, DOAS) | Subgroup `create`: guided. Pin duration: brief. Title, description, unpin: immediate. DOAS target and confirmation exchanges: brief, reply in the invoking chat. |
+| Admin Assistant (subgroups, DOAS) | Subgroup `create`: guided. Pin duration: brief. Title, description, unpin: immediate. DOAS target and confirmation exchanges: brief, reply in the invoking chat. |
 | Piwigo gallery | Upload setup and media collection: guided requester workflow. Status, configure: immediate. |
 | Integration Manager (formerly Workspace Connector) | Dynamic remote workflows: guided requester workflow. Status: immediate. See [integration command interactions](integration-command-interactions.md). |
 | Weather | Brief clarification, answer in the invoking chat. |
