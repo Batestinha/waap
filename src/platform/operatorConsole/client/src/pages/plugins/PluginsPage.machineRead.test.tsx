@@ -41,7 +41,7 @@ describe('machine reader plugin catalog', () => {
     expect(html).toContain('Group Administration Assistant');
     expect(html).toContain('Manage community groups');
     expect(html).not.toContain('Sideload');
-    expect(html).not.toContain('View plugin');
+    expect(html).not.toContain('<span>Open</span>');
     expect(html).not.toContain('Plugin runtime status');
     expect(html).not.toContain('Sources');
     expect(html).not.toContain('Back to plugins');
@@ -108,7 +108,8 @@ describe('machine reader plugin catalog', () => {
     usePageData.mockReturnValue({ data: store, loading: false, error: '', reload: vi.fn() });
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs?view=store']}><PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} /></MemoryRouter>);
     expect(html).toContain('Group Administration Assistant');
-    expect(html).toContain('View plugin');
+    expect(html).toContain('<span>Open</span>');
+    expect(html).not.toContain('View plugin');
     expect(html).toContain('Plugin runtime status');
   });
 });
