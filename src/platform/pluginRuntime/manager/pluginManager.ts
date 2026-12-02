@@ -1043,7 +1043,7 @@ export class PluginManager {
       },
       update: {
         configJson: {
-          ...((current?.configJson as Record<string, unknown> | null) ?? {}),
+          ...(asConfigRecord(current?.configJson) as Prisma.InputJsonObject),
           ...parsed
         }
       }
