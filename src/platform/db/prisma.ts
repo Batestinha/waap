@@ -1,10 +1,10 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, type Prisma } from '@prisma/client';
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
 };
 
-function fixtureDatasource() {
+function fixtureDatasource(): Pick<Prisma.PrismaClientOptions, 'datasourceUrl'> {
   if (process.env.WABP_STATISTICS_FIXTURE !== 'true' || !process.env.DATABASE_URL) return {};
   const url = new URL(process.env.DATABASE_URL);
   const options = [url.searchParams.get('options'), '-c wabp.statistics_origin=fixture'].filter(Boolean).join(' ');
