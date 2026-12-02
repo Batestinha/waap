@@ -17,12 +17,12 @@ import argparse, hashlib, io, json, re, shutil, subprocess, sys, tarfile
 from pathlib import Path
 
 PRIVATE_PATHS = [
-    'ops/transport-updates', 'ops/release', 'ops/portability', 'ops/identity-cutover', 'ops/historical', 'ops/docs',
+    'ops/release', 'ops/portability', 'ops/identity-cutover', 'ops/historical', 'ops/docs',
     'ops/wabp-backup-restore-rehearsal', 'ops/dependency-maintenance', 'ops/public-export', 'ops/AGENTS.production.md',
     '.github/workflows/dependency-qualification.yml', '.github/workflows/release-candidate-image.yml',
     '.github/workflows/topomare-mfa-image.yml',
     # Tests and scripts of the private tooling above.
-    'scripts/update-dependencies.mjs', 'scripts/check-production-container-contract.mjs', 'scripts/check-topomare-port-plan.mjs',
+    'scripts/check-production-container-contract.mjs', 'scripts/check-topomare-port-plan.mjs',
     'scripts/tests/coordinated-backup.test.py', 'scripts/tests/host-evidence-file.test.mjs',
     'scripts/tests/release-image-manifest.test.mjs', 'scripts/tests/sqlite-row-contract.test.mjs',
     'tests/hostPortabilityContract.test.ts', 'tests/legacyPiwigoGalleryCutover.test.ts',

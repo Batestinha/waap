@@ -581,13 +581,7 @@ Run the isolated destroy/restore gate from a clean checkout:
 npm run rehearsal:backup-restore
 ```
 
-In the maintainers' deployment, the operator's weekly timer qualifies WABP runtime and transport updates on the production host. To check runtime candidates from the operator checkout, run:
-
-```bash
-npm run deps:update -- --check
-```
-
-Run `npm run deps:update` on the operator to release a qualified runtime candidate through the same signed lane. The console's dependency check verifies the inventory in its running image. The timer, version selection and rollback procedure are documented in [WABP dependency releases](../ops/dependencies/README.md).
+`npm run deps:update -- --check`, also the console's dependency check, verifies the dependency inventory of the running release image. Version selection, qualification, release and rollback are the maintainers' tooling in the private `wabp-maintainers` repository; the patches and regression tests stay here, see [WABP dependency releases](../ops/dependencies/README.md).
 
 ## Testing
 

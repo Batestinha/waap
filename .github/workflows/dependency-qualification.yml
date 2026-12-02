@@ -7,7 +7,6 @@ on:
       - package-lock.json
       - patches/**
       - ops/dependencies/**
-      - ops/transport-updates/**
       - packages/plugin-sdk/package*.json
       - Dockerfile
       - src/platform/transport/baileys*
@@ -42,8 +41,6 @@ jobs:
           cache: npm
       - name: Install upstream dependencies, apply patches, and verify pairing behavior
         run: npm ci
-      - name: Check guarded release selection and rollback
-        run: python3 -m unittest discover -s ops/transport-updates
       - run: npm run prisma:generate
       - name: Build WABP backend, plugin SDK, and operator console
         run: npm run build
