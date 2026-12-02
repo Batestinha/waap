@@ -1626,7 +1626,7 @@ function puppeteerArgs(): string[] {
     .split(',')
     .map((arg) => arg.trim())
     .filter(Boolean);
-  const required = ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'];
+  const required = ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--force-dark-mode'];
   return [...new Set([...fromEnv, ...required])];
 }
 

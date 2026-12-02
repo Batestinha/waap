@@ -53,7 +53,7 @@ async function journey(native: boolean) {
   };
   let remote!: Page;
   const service = new OperatorConsoleWhatsAppWebSessionService(config, db as never, {
-    launch: options => puppeteer.launch({ ...options, args: [...args, '--host-resolver-rules=MAP * ~NOTFOUND'] }),
+    launch: options => puppeteer.launch({ ...options, args: [...(options?.args ?? []), ...args, '--host-resolver-rules=MAP * ~NOTFOUND'] }),
     async preparePage(page) {
       remote = page;
       await remote.setRequestInterception(true);
@@ -147,6 +147,7 @@ async function journey(native: boolean) {
     await page.waitForSelector('.whatsapp-web-frame-shell.interactive');
     await page.keyboard.type('native fixture');
     await remote.waitForFunction(() => document.querySelector('textarea')?.value === 'native fixture');
+    assert.equal(await remote.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), true, 'the viewer browser runs in dark mode');
     if (native && benchmark) await compareViewerDisplay(page, remote);
     else if (native) {
       const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7);

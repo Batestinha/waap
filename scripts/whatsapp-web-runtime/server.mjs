@@ -135,7 +135,9 @@ async function launch(input) {
   try {
     instance.home = await mkdtemp(path.join(os.tmpdir(), 'wabp-browser-'));
     instance.files = await mkdtemp(path.join(shared, 'session-'));
-    instance.env = { PATH: process.env.PATH, HOME: instance.home, XDG_RUNTIME_DIR: instance.home, LANG: 'C.UTF-8' };
+    instance.env = { PATH: process.env.PATH, HOME: instance.home, XDG_RUNTIME_DIR: instance.home, LANG: 'C.UTF-8',
+      // --force-dark-mode covers pages; the window's own tabs and toolbar follow the GTK theme.
+      GTK_THEME: 'Adwaita:dark' };
     if (instance.media) {
       instance.env.WABP_SHARE_WINDOW = 'WABP shared screen ' + instance.id;
       try { await prepareDevices(instance); } catch {
@@ -146,7 +148,7 @@ async function launch(input) {
       }
     }
     const chromeArgs = puppeteer.defaultArgs({ userDataDir: profile, headless: !instance.media,
-      args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-session-crashed-bubble',
+      args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-session-crashed-bubble', '--force-dark-mode',
         '--remote-debugging-pipe', ...(instance.media ? ['--app=about:blank', '--window-position=0,0', '--window-size=1280,900', '--force-device-scale-factor=1',
           '--auto-select-window-capture-source-by-title=' + instance.env.WABP_SHARE_WINDOW] : [])] })
       .filter(arg => !(instance.media && (arg === '--mute-audio' || arg === 'about:blank')));

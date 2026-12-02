@@ -332,7 +332,8 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     page.emit('error', new Error('Late error from previous renderer'));
     await expect(service.status()).resolves.toMatchObject({ state: 'running', lastError: null });
     expect(launch).toHaveBeenLastCalledWith(expect.objectContaining({
-      userDataDir: path.join(root, 'operator-console-browser')
+      userDataDir: path.join(root, 'operator-console-browser'),
+      args: expect.arrayContaining(['--force-dark-mode'])
     }));
     expect(existsSync(retainedFile)).toBe(true);
     await service.shutdown();
