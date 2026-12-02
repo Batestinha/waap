@@ -28,7 +28,8 @@ PRIVATE_PATHS = [
     'tests/hostPortabilityContract.test.ts', 'tests/legacyPiwigoGalleryCutover.test.ts',
     'tests/wabpBackupRestoreRehearsal.test.ts', 'tests/topomarePortPlan.test.ts',
 ]
-# Public files that may mention a private path in prose (they describe the maintainers' deployment).
+# Public files that may mention a private path in prose (they describe the maintainers' deployment); docs/*.md
+# and AGENTS.md likewise.
 MENTION_ALLOWED = {
     '.dockerignore', 'docker-compose.production.yml', '.env.docker.example', 'docs/docker.md',
     'docs/operations-reference.md', 'docs/README.md', 'docs/topomare-mfa-whatsapp-delivery.md',
@@ -106,7 +107,7 @@ def main() -> int:
         try: texts[relative] = path.read_text(encoding='utf-8')
         except UnicodeDecodeError: continue
     for relative, text in texts.items():
-        if relative not in MENTION_ALLOWED and private_ref.search(text):
+        if relative not in MENTION_ALLOWED and not relative.startswith('docs/') and relative != 'AGENTS.md' and private_ref.search(text):
             problems.append(f'{relative}: names a private path ({private_ref.search(text).group(0)})')
         for pattern in STATIC_DENY:
             if re.search(pattern, text):

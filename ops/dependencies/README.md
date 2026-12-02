@@ -75,7 +75,7 @@ they never pair a live account or send WhatsApp messages.
 
 ## Transport releases
 
-The operator machine runs `wabp-transport-updates.timer` every Monday at 07:20 Europe/Lisbon. Its persistent timer catches up after downtime. `ops/transport-updates/run.py --check` reports the three transport selections and the WABP runtime candidate. Run the same command without `--check` to qualify and release them. Install the checked-in runner and units with `ops/transport-updates/install.sh` on the operator machine. It uses that account's existing GitHub and strongsidecar SSH access.
+The maintainers' deployment runs a weekly transport release job (in their private release tooling) that selects new upstream versions, qualifies them against the patch series below and releases them through their signed lane. Other installs update by rebuilding from a newer WABP release.
 
 Baileys and whatsapp-web.js select newer nondeprecated stable npm releases. A release candidate tagged `latest` stays ineligible. A running release candidate moves forward to the same major's stable release or a newer version. Whatsmeow selects tagged stable Go modules when available. While the project has no stable tag, the job pins a descendant on upstream main at least seven days old and authenticates the exact Go module through the checksum database.
 

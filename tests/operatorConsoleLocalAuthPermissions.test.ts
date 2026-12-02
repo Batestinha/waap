@@ -47,7 +47,7 @@ describe('operator console LocalAuth permissions', () => {
     mockGetuid(1000);
     const { runtimeUserChildEnvironment } = await import('../src/platform/operatorConsole/localAuthPermissions');
 
-    expect(runtimeUserChildEnvironment({ HOME: '/home/sidecar' })).toEqual({});
+    expect(runtimeUserChildEnvironment({ HOME: '/home/operator' })).toEqual({});
   });
 
   it('isolates the session linker from bot-only secret files and integration configuration', async () => {

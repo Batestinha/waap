@@ -81,7 +81,7 @@ function walk(dir) {
  * here. They are opt-in deployment integrations, inert unless configured, never steady-state host behaviour.
  */
 const vendoredContracts = [
-  // Topomare gallery upload-only boundary; scripts/check-production-container-contract.mjs pins its hash.
+  // Topomare gallery upload-only boundary; the deployment's container contract pins its hash.
   'src/platform/integrations/piwigoGalleryCallback/contracts/uploadOnlyBoundary.ts'
 ];
 
