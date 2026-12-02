@@ -1,11 +1,19 @@
 # Topomare MFA WhatsApp Delivery
 
+This applies only to the maintainers' Topomare deployment. A standalone
+installation doesn't use it.
+
 The selected account runtime can provide two private, purpose-bound delivery
-boundary for the Topomare Keycloak MFA provider. It is disabled unless its
-dedicated supplemental group, bearer, stable fingerprint key, and
-artifact-derived runtime receipt are all configured. This boundary is
-independent of the Piwigo Gallery plugin and is never exposed through
-`/internal/admin/actions`.
+routes (login codes and password recovery codes) for the Topomare Keycloak MFA
+provider. They are disabled unless the account's dedicated supplemental group,
+bearer, stable fingerprint key, and artifact-derived runtime receipt are all
+configured. This boundary is independent of the Piwigo Gallery plugin and is
+never exposed through `/internal/admin/actions`.
+
+Sending login codes is a role of one account (the sender, on host port `3220`).
+**Move a community** refuses to move a registration scope away from the sender
+account, so move the sender role first (see
+[Moving a community](account-runtime-isolation.md#moving-a-community-to-another-account)).
 
 ## Network boundary
 

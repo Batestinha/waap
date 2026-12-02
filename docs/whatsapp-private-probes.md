@@ -3,6 +3,8 @@
 Private probes are the managed compatibility layer for WhatsApp Web internals. All raw `pupPage.evaluate(...)` usage in transport code must live under `src/platform/transport/privateProbes/`.
 Community group link and unlink are not private probes: they are stable Baileys-owned operations and must not route through whatsmeow or WhatsApp Web.
 
+WABP has used whatsapp-web.js 1.34.8 since 2026-11-26. The "Last confirmed" columns below record the last manual confirmation, which predates that update; the status checks re-test each probe against the running build.
+
 Run read-only status checks with:
 
 ```bash

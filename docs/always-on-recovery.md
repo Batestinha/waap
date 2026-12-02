@@ -1,6 +1,8 @@
 # Always-on account recovery
 
-The Container Runtime page has an **Always on** switch for each runtime binding. It is off for every existing and newly created binding. Turning it on for a running bot also records `desiredRunning=true`. Start records that intent before asking the host lifecycle broker to launch the bot; Stop records `desiredRunning=false` before asking it to stop. A stopped binding is never restarted by the recovery loop.
+This recovery loop belongs to the host lifecycle broker of the maintainers' production deployment. A standalone installation has no recovery loop: its `lifecycle-broker` container leaves restarts to Docker's restart policy and reports no recovery state.
+
+Each account's runtime panel (Accounts → the account → **Transport Providers**; formerly the Container Runtime page) has an **Always on** switch for its runtime binding. It is off for every existing and newly created binding. Turning it on for a running bot also records `desiredRunning=true`. Start records that intent before asking the host lifecycle broker to launch the bot; Stop records `desiredRunning=false` before asking it to stop. A stopped binding is never restarted by the recovery loop.
 
 The root-owned lifecycle broker stays active under `topomare-wabp-lifecycle.service`. Every 10 seconds it reads only eligible bindings through the restricted lifecycle view, inspects the binding's Compose bot container, resolves the application port's published IPv4 loopback port from Docker, checks `/health` and `/ready`, and reads cgroup v2 memory and OOM counters. A missing or exited container restarts immediately; two failed `/health` observations trigger a restart. A healthy process with `/ready` unavailable is reported as a WhatsApp disconnection and is not recycled for that condition alone.
 

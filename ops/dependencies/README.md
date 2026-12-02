@@ -1,5 +1,16 @@
 # Upstream dependencies with maintained patches
 
+Currently installed, with their `patch-package` patches under `patches/`:
+
+- `whatsapp-web.js` 1.34.8 (since 2026-11-26): lazy forwarding, digits-only
+  address-book deletion and missing-LID handling. 1.34.8 absorbed the
+  identifier and contact-action backports below.
+- `@whiskeysockets/baileys` 7.0.0-rc14: one patch (see below).
+
+The whatsmeow module is reconstructed separately; see
+[ops/vendor/whatsmeow](../vendor/whatsmeow/README.md). The sections below record
+how each patch came about.
+
 The former `whatsapp-web.js` 1.34.7 baseline retained its npm integrity and receives the identifier
 compatibility fix from upstream [PR #201832](https://github.com/wwebjs/whatsapp-web.js/pull/201832),
 merged on 2026-09-26. Current WhatsApp Web message keys expose `$1` where the

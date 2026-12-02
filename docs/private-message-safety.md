@@ -4,8 +4,8 @@ WhatsApp restricts accounts whose private messages look like bulk or automated m
 are many people messaged first, identical texts and bursts. A restriction stops the account from
 starting chats for 24 hours or more, and it can remove the account's linked devices, which takes the
 bot offline until someone re-links it. On 2026-11-30 a late welcome (about 200 private messages, mostly
-to people who had never written to the bot) plus a correction burst got MAG restricted in under two
-hours.
+to people who had never written to the bot) plus a correction burst got the maintainers' bot account
+restricted in under two hours.
 
 So every private message passes an account-wide guard **before** any WhatsApp provider is called. The
 guard doesn't depend on who sends: plugins, flows, the assistant, operator console sends and scripts
@@ -35,7 +35,7 @@ Very slow on purpose: a slow bot is better than a restricted one.
 - When WhatsApp rate-limits a private message, **first contacts stop for 6 hours**. Repeats double the
   pause, up to 24 hours.
 
-The Cautious and Extra cautious presets on the Traffic policy page are slower still: 2 and 1 first
+The Cautious and Extra cautious presets on Settings → **Delivery** (formerly the Traffic policy page) are slower still: 2 and 1 first
 contacts a day. Every value is editable per account within hard bounds, for example at most 20 first
 contacts a day, so no setting makes the account fast. `firstContactsPerDay: 0` stops first contacts
 entirely, which suits a recently restricted account.
@@ -79,8 +79,10 @@ the account's limits allow. A burst of 60 welcomes simply takes as long as the b
   `fell-back`, `expired` or `unknown`. A panel can show progress without the plugin keeping its own
   copy. It reads only rows that plugin queued in that scope.
 
-Spreading a burst over several accounts (worker bots) builds on this queue; plugins won't need to
-change.
+Worker bots spread a burst over several accounts on top of this queue: the employer hands a background
+private message to a crew worker whose own limits allow a send now (see
+[crews](account-runtime-isolation.md#crews-employer-and-worker-bots)). Each account keeps its own limits,
+and plugins don't change.
 
 ## Designing features with this in mind
 

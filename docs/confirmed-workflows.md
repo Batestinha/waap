@@ -24,7 +24,7 @@ The finalized result and its action handoff are committed in one SQLite transact
 
 Use `/poll actions <poll ID>` to inspect action status separately from the voting result. The requester can use `review` to prepare a new approval for unfinished actions, `retry` for retryable failures, and `cancel` to stop remaining work. Dependencies wait for successful predecessors; independent actions continue after a failure. Completed actions retain their receipts during review and retry. Cancellation cannot undo an operation already in progress.
 
-The existing operator-console creation preset builder includes an action graph form with schema-based values, conditions, mappings and dependencies. Changes use the existing autosave mechanism and preserve the local draft. Targets and dynamic fields are revalidated for the actual requester in chat before publication.
+Poll Assistant's **Creation presets** panel edits the action graph with the host's workflow editor: a `workflow` field in a console view (Core API 0.3.49), with schema-based values, conditions, mappings and dependencies. Targets and dynamic fields are revalidated for the actual requester in chat before publication.
 
 ## Declaring an action
 
@@ -45,4 +45,4 @@ Register the command once through `registerCommands`. The router discovers it by
 
 The proposal binds mutating commands to the requester, original chat, exact arguments, and resolved target. The router rechecks current permission and target resolution when the command runs. Existing command preparation and verification hooks still work with installed plugins. For commands that open a menu, the assistant can submit the exact values the requester approved. Additional choices require the requester’s input.
 
-The additive PostgreSQL migration is `20260912000100_confirmed_workflows`; Poll Assistant uses data version 5 and Community Events version 18. No existing poll is assigned new consequences by migration. Existing specialized event start-time agreements retain their original owner and are not executed twice through this mechanism.
+Confirmed workflows arrived with the additive PostgreSQL migration `20260912000100_confirmed_workflows`, Poll Assistant data version 5 and Community Events data version 18. No existing poll is assigned new consequences by migration. Existing specialized event start-time agreements retain their original owner and are not executed twice through this mechanism.

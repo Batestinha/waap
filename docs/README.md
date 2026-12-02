@@ -14,7 +14,7 @@ the console, signing in, backups, updating and how the parts fit together.
 | [Always-on recovery](always-on-recovery.md) | The **Always on** switch and how stopped bots are brought back. |
 | [Outbox delivery](outbox-delivery.md) | How outgoing messages are stored, retried and delivered. |
 | [Private message safety](private-message-safety.md) | The account-wide private-message limits, pacing and newcomer audience. |
-| [Backup and restore rehearsal](wabp-backup-restore-rehearsal.md) | The coordinated backup and the executable restore check. |
+| [Backups and restore rehearsal](wabp-backup-restore-rehearsal.md) | Ordinary backups, the coordinated backup, and the executable restore check. |
 | [Language pack refresh](language-pack-refresh.md) | Keeping customized wording when language packs update. |
 
 ## Plugins

@@ -1,5 +1,25 @@
 # WABP coordinated backup and restore rehearsal
 
+## Ordinary backups
+
+`docker compose --profile backup run --rm backup` runs `npm run backup`
+(`scripts/backup.mjs`). It writes one verified archive into the `backups`
+volume, covering:
+
+- PostgreSQL (`platform.pgdump` and `whatsmeow.pgdump`) and Redis;
+- the plugin SQLite databases, captured with `VACUUM INTO`;
+- the auth, media, plugin-installation and runtime-configuration trees.
+
+It keeps the newest 14 archives (`BACKUP_RETENTION_COUNT`).
+
+- The archive doesn't include the `instance-data` volume, which holds the key
+  that encrypts stored credentials. Back that volume up separately, alongside
+  the archives (see the [README](../README.md#backups)).
+- A backup is coordinated only when every writer is stopped; see
+  [Production capture epoch](#production-capture-epoch).
+
+## Restore rehearsal
+
 `npm run rehearsal:backup-restore` is the current executable restore gate. It
 uses a unique `wabp-restore-rehearsal-*` Compose project, publishes no host
 ports, never loads the repository `.env`, and never mounts production state.
@@ -118,7 +138,7 @@ bind mounts; original inputs and their containing directory are never mounted
 or relabeled. The Docker endpoint is fixed to the local
 `unix:///var/run/docker.sock`, never an inherited remote context. Containers
 have only an internal network, no host ports, no Docker socket, no live env
-file and no production mounts. Do not run this gate on the live Sidecar host.
+file and no production mounts. Do not run this gate on a production host.
 
 ### Expectations v1
 
@@ -239,8 +259,9 @@ scheduler, migration/cutover jobs, whatsmeow daemon, and operator-console
 browser. PostgreSQL and Redis may remain online only to serve their logical
 snapshot protocols during the coordinated capture.
 
-On the portable host, do not invoke `npm run backup` directly. Start the
-root-owned template unit with a safe capture identifier:
+In the maintainers' deployment, do not invoke `npm run backup` directly. Start
+the root-owned template unit (`ops/portability/systemd`) with a safe capture
+identifier:
 
 ```bash
 sudo systemctl start topomare-wabp-coordinated-backup@cutover-20260908.service

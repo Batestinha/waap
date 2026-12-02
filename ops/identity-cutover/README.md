@@ -1,8 +1,14 @@
 # WABP identity cutover tooling
 
 This directory contains standalone, one-shot tooling for the coordinated
-Topomare identity cutover. It is excluded from WABP runtime images and is not
-called by the bot, worker, operator console, or gallery plugin.
+Topomare identity cutover (migration
+`20260817020000_bind_federated_links_to_topomare_users`). It applies only to
+the maintainers' Topomare deployment. It is excluded from WABP runtime images
+and is not called by the bot, worker, operator console, or gallery plugin.
+
+Since Core API 0.3.53 (2026-12-01), federated sign-in links also carry a
+generic `accountId`. This importer predates that and writes only
+`topomareUserId`; WABP's link lookups still accept it, in either column.
 
 The only accepted central ledger contract is `IdentityMigrationLedgerV2` from
 Topomare platform commit `c1d323890e1b33605328e617aa5f887e2f94657c`.
@@ -249,5 +255,5 @@ images, WABP PostgreSQL snapshot, and gallery store set together. Do not run an
 older image against the migrated database and do not restore only one member of
 the capture epoch. The WABP archive/restore order and executable disposable
 gate are documented in `docs/wabp-backup-restore-rehearsal.md`; Redis,
-whatsmeow SQL, runtime/auth trees, Tailscale identity, and externally owned
-Piwigo secret/config backups must belong to that same epoch.
+whatsmeow SQL, runtime/auth trees, any retired Tailscale identity, and
+externally owned Piwigo secret/config backups must belong to that same epoch.

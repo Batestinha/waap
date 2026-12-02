@@ -19,6 +19,8 @@ npm run events:repair-poll-receipts -- \
   --cutoff <canonical-UTC-timestamp>
 ```
 
+The plan, apply and check modes find the event's Community Events database under `PLUGIN_DATABASE_DIR`; pass `--plugin-database-file <path>` to name the SQLite file instead.
+
 Review the event, poll generation, coverage boundary, before/after attendance, snapshot digests, participant-ledger digest, projected vote evidence, and conflict revisions. Apply only that exact plan digest:
 
 ```bash

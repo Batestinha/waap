@@ -2,11 +2,14 @@
 
 The browser soak drives the built operator console through Chromium with Puppeteer. It is intended for manual pre-handoff verification and longer unattended checks of metadata-driven console pages.
 
+The runner was written for the maintainers' deployment. It waits for the console shell or a sign-in link to `/api/v1/auth/login`, which the Topomare and OpenID Connect sign-in providers show. It doesn't drive the local-accounts sign-in form.
+
 For the dedicated read-only WABP machine browser check, Platform's
 `monitor-run --profile wabp-monitor` supplies a separate OIDC browser identity.
 The WABP server requires `WABP_MACHINE_READ_RUNTIME_BINDING_ID` to match one
-reviewed runtime and serves only GET projections for Access roles and the WABS
-plugin catalog to that identity. The normal soak below uses an owner session;
+reviewed runtime and serves that identity only GET projections: Access roles,
+the WABS plugin catalog, and the settings pages of plugins that mark controls
+`machineRead: true` (their labels and scalar values; Core API 0.3.48). The normal soak below uses an owner session;
 the machine check uses the narrow Playwright probe and runner procedure in
 Platform's `ops/platform-runtime/ROCKDEV-MACHINE-E2E.md`.
 Set the optional pin in the named operator runtime descriptor used by the
@@ -49,8 +52,10 @@ screenshots under `tmp/operator-console-browser-soak/<timestamp>/`.
 
 ## Configuration
 
-- `OPERATOR_CONSOLE_SOAK_BASE_URL`: exact console origin. It defaults to the canonical `https://wabp.topomare.de`. Alternate browser hosts are rejected.
-- `OPERATOR_CONSOLE_SOAK_USER_DATA_DIR`: dedicated Chromium profile used to retain the central Topomare session between headed and headless runs. There is no local-token or API-session fallback.
+- `OPERATOR_CONSOLE_SOAK_BASE_URL`: exact console origin. It defaults to the Topomare deployment's `https://wabp.topomare.de`; the console itself refuses origins it doesn't serve.
+- `OPERATOR_CONSOLE_SOAK_HEADED`: `1` opens a visible browser (what `operator-console:soak:browser:headed` sets).
+- `OPERATOR_CONSOLE_SOAK_REQUEST_TIMEOUT_MS`: per-request timeout.
+- `OPERATOR_CONSOLE_SOAK_USER_DATA_DIR`: dedicated Chromium profile used to retain the session between headed and headless runs. There is no local-token or API-session fallback.
 - `OPERATOR_CONSOLE_SOAK_LOGIN_TIMEOUT_MS`: maximum time allowed to complete the interactive Topomare login in a headed run. Defaults to five minutes.
 - `OPERATOR_CONSOLE_SOAK_DURATION_MS`: total soak duration. A full desktop and mobile manifest pass always completes even if it exceeds this duration.
 - `OPERATOR_CONSOLE_SOAK_PAGE_DWELL_MS`: delay after each page visit.

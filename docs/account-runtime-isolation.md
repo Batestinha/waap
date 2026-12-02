@@ -37,6 +37,20 @@ Runtime leases elect the active processor for the account runtime. A stale lease
 
 ## Runtime Selection
 
+In a standalone installation you don't write these files. The console writes
+one env file per account under `WABP_RUNTIME_CONFIG_ROOT` (`/runtime-bindings`
+in the containers), and the `lifecycle-broker` container starts that account's
+bot as its own Compose project, `<prefix>-<env file key>`.
+
+- `WABP_BOT_PROJECT_PREFIX` sets the prefix (default `wa-bot`). Set it when two
+  installations share one Docker host.
+- `WABP_BOT_COMPOSE_OVERLAY`, an absolute path, adds an installation-wide
+  Compose file to every bot, for example resource limits.
+
+The console calls its bots over the Compose network with the per-installation
+internal token (`BOT_INTERNAL_ADMIN_TOKEN_FILE`, created in the instance-data
+volume on first start).
+
 Each development `.env` or `.env.*` file, and each production broker-owned
 `.env.bot-<binding-id>` descriptor, selects:
 
@@ -54,21 +68,26 @@ docker compose --env-file .env.session-a -p wa-bot-session-a up -d bot
 ```
 
 `APP_PORT` is the listener inside the account-runtime container.
-`ACCOUNT_RUNTIME_HOST_PORT` is the required, explicit host listener used by a
-gateway or host-side operator process. Compose publishes it only on
-`127.0.0.1`; it has no default and does not fall back to `APP_PORT`. Named
+`ACCOUNT_RUNTIME_HOST_PORT` is recorded with each account. The standalone base
+file doesn't publish it. In the maintainers' production deployment it is the
+required, explicit host listener used by a gateway or host-side operator
+process: the production overlay publishes it only on `127.0.0.1`, with no
+default and no fallback to `APP_PORT`. Named
 runtimes must have unique `RUNTIME_BINDING_ID`, `WHATSAPP_ACCOUNT_ID`,
 `ACCOUNT_RUNTIME_HOST_PORT`, `APP_BASE_URL`, and Compose project names. One
 runtime binding owns one WhatsApp account; switching the selected linked-device
 session for that account updates the binding instead of creating another
 behavior layer.
 
-Managed allocation begins at host port `3220`. Central Topomare reserves host
-ports `3200` and `3210` through `3213` for its API, Hub, Catalog, Rockdev, and
-media gateway, so none may be assigned to a WABP account runtime. Existing
+Managed allocation begins at host port `3220`. In the Topomare deployment,
+Central Topomare reserves host ports `3200` and `3210` through `3213` for its
+API, Hub, Catalog, Rockdev, and media gateway, so none may be assigned to a WABP
+account runtime. Existing
 runtime env files must be given an explicit `ACCOUNT_RUNTIME_HOST_PORT` before
 their next recreate; there is no legacy env alias or inferred compatibility
 value.
+
+### Production host safety (Topomare deployment)
 
 A legacy container discovered with host port `3200` published on a wildcard
 address must not remain reachable while its immutable replacement is prepared.
@@ -101,6 +120,8 @@ npm run topomare:port-plan:check
 
 The check is fail-closed: missing, duplicate, non-numeric, out-of-range, or
 colliding assignments in any required example manifest reject the release.
+
+### Shared infrastructure
 
 The default development `.env` Compose project owns local `postgres` and `redis`. Named runtime bindings use `COMPOSE_INFRA_MODE=external` and project-scoped Docker network aliases such as `wabp-whatsapp-bot-platform-postgres` and `wabp-whatsapp-bot-platform-redis`, so they update the intended operator-console database instead of accidentally resolving another bot project's database. They also mount the same persistent volumes through `WABP_SHARED_VOLUME_PREFIX`, including WhatsApp Web feature-provider auth storage; whatsmeow device state is shared through the configured SQL store. Keep `WABP_POSTGRES_NETWORK_ALIAS`, `WABP_REDIS_NETWORK_ALIAS`, and `WABP_BOT_NETWORK_ALIAS` unique for every Compose project attached to the shared integration network.
 
@@ -136,7 +157,7 @@ Hard isolation means running a separate platform deployment with its own operato
 ## Moving a community to another account
 
 A scope can move to another bot account and keep its ID, settings and links:
-**Move a community** in the console (`scope.transfer.*` actions), or the CLI
+Accounts → **Move a community** in the console (`scope.transfer.*` actions), or the CLI
 `node dist/src/tools/scopeAccountTransfer.js`.
 
 1. **Plan** only reads. It returns a fingerprint and any blockers.
@@ -164,8 +185,8 @@ source bot cannot start after the move.
 
 ## Crews: employer and worker bots
 
-An employer bot account can have worker accounts (`crew.*` actions on the
-console's Accounts page). Each worker has duties:
+An employer bot account can have worker accounts (Accounts → **Worker bots**;
+`crew.*` actions). Each worker has duties:
 
 - **Standby** sends nothing. The console shows how ready the worker is to take
   the employer's place: running, a member and admin of the employer's managed

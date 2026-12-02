@@ -12,11 +12,13 @@ Command responses and outbox-backed plugin actions executed synchronously by tha
 
 The selector prefers interactive rows, uses `createdAt` then `id` as deterministic FIFO order inside a class, and grants a waiting background row the next turn after eight consecutive interactive sends. A restart reconstructs that fairness state from recent sent rows. Each worker turn claims one row, performs one transport send, persists the result, retains the 750 ms post-send pause after success, and yields.
 
+A private message that the account's [private message safety](private-message-safety.md) limits hold is not a failure. Nothing is sent and the attempt is given back. The row waits as `RETRYING` until the hold ends, and later messages to the same chat wait behind it, so their order holds. Past its `deliverBy` deadline it goes to its fallback group, or is dropped. With a crew, the employer may hand a background private message to a worker bot that can send it sooner (see [crews](account-runtime-isolation.md#crews-employer-and-worker-bots)).
+
 Failed provider sends persist a retry time 60 seconds after failure. Automatic delivery stops after five attempts. Rows with a future retry time are not selectable, while legacy retry rows with no time are immediately eligible. Manual retry changes `FAILED` to `PENDING`, retains the attempt history, clears the retry time, audits the action, and wakes the dedicated queue.
 
 ## Ownership And Lifecycle
 
-Both the account runtime and standalone worker create, recover, report, start, and close the general queue and dedicated outbox queue. They are alternative owners: never run them concurrently for the same runtime binding or WhatsApp linked-device session. Use an isolated binding to verify the standalone worker, or stop the account runtime first. Preserve PostgreSQL, Redis, WhatsApp auth, media, plugin, log, temporary, backup, and Tailscale volumes during rebuilds.
+Both the account runtime and standalone worker create, recover, report, start, and close the general queue and dedicated outbox queue. They are alternative owners: never run them concurrently for the same runtime binding or WhatsApp linked-device session. Use an isolated binding to verify the standalone worker, or stop the account runtime first. Preserve PostgreSQL, Redis, WhatsApp auth, media, plugin, log, temporary and backup volumes (and any retired Tailscale state) during rebuilds.
 
 Structured delivery-turn logs include the queue and wake IDs, delivery class, `createdAt`-to-result dwell, attempt count, result, remaining eligible count, and next retry time where applicable. They do not include payload text. Runtime assistant diagnostics expose general-job and outbox-queue counts separately.
 

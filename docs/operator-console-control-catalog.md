@@ -71,7 +71,7 @@ Normal mutable config lives in the database:
 
 ### Group-Control Traffic Controls
 
-WhatsApp Accounts & Providers > Traffic policy exposes the selected account's `transport.groupControlGovernor` object as individual schema-backed duration controls. They auto-save as `NO_RESTART` account `RuntimeSetting` fields; the running account runtime refreshes its cached policy on demand within five seconds. Plugins and platform domains do not own separate pacing settings because every group/community control method enters the same governor at the transport-router boundary. Provider adapters also apply the live mutation spacing and jitter to consecutive provider-native mutation primitives inside a compound public operation.
+Settings → **Delivery** (formerly WhatsApp Accounts & Providers > Traffic policy) exposes the selected account's `transport.groupControlGovernor` object as individual schema-backed duration controls. They auto-save as `NO_RESTART` account `RuntimeSetting` fields; the running account runtime refreshes its cached policy on demand within five seconds. Plugins and platform domains do not own separate pacing settings because every group/community control method enters the same governor at the transport-router boundary. Provider adapters also apply the live mutation spacing and jitter to consecutive provider-native mutation primitives inside a compound public operation.
 
 | Field | Default | Purpose |
 | --- | ---: | --- |
@@ -86,7 +86,7 @@ WhatsApp Accounts & Providers > Traffic policy exposes the selected account's `t
 
 The governor never automatically replays the operation that received a provider 429. A successful group creation whose participant result contains a 429 is returned as created, without replay, while the participant throttle still opens cooldown for later work. Redis persists only the account cooldown and strike state; the serialized request queue stays in the single transport-owning account process. Redis operations are bounded to 2 seconds, with failures opening a 60-second degraded circuit before the next persistence probe while in-memory pacing and known cooldown state stay active.
 
-WhatsApp Accounts & Providers > Traffic status shows the selected account runtime's queue, current wait, provider cooldown, cooldown-persistence health, and counters, refreshing every five seconds. These controls reduce bot-generated bursts but cannot guarantee zero 429 responses under WhatsApp's undocumented and dynamic provider limits.
+The same page (formerly Traffic status) shows the selected account runtime's queue, current wait, provider cooldown, cooldown-persistence health, and counters, refreshing every five seconds. These controls reduce bot-generated bursts but cannot guarantee zero 429 responses under WhatsApp's undocumented and dynamic provider limits.
 
 ## APIs
 
@@ -116,7 +116,7 @@ When adding a new platform knob:
 
 Coverage tests fail when app config keys, bootstrap keys, account keys, runtime settings, official plugin config paths, dangerous actions, mutable controls, secret-like keys, numeric unit controls, enum controls, or command parity entries lack required catalog metadata.
 
-Bot container lifecycle controls belong to Container Runtime and must be scoped to a WhatsApp account/runtime binding. Bot-admin commands are for bot-admin/domain operations, not host bootstrap. Legacy host-process lifecycle and PID-file-centered process control are not supported.
+Bot container lifecycle controls belong to the `container-runtime` plane (each account's runtime panel in the console) and must be scoped to a WhatsApp account/runtime binding. Bot-admin commands are for bot-admin/domain operations, not host bootstrap. Legacy host-process lifecycle and PID-file-centered process control are not supported.
 
 
 ## Plugin settings workspaces

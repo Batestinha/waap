@@ -31,6 +31,9 @@ SHA-256: `c5c2ff42e1758f899d57faf6f647de3c4348b1707d36e811c5aeabc638b00d56`.
 The shared reader supplies message previews, cached conversation photos, and
 persisted pointer/keyboard resizing as well as community and retired nesting.
 
+The other `topomare-archive-ui-*.tgz` files are earlier builds, kept for retained
+releases; the sections below describe some of them.
+
 `topomare-archive-ui-0.1.0.cb2d5c2280df.tgz` is built from
 `packages/archive-ui` at Topomare platform commit
 `15c7e9fd1848fb8422c02762bacea02881cc071c` without source changes.

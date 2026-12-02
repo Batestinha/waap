@@ -1,8 +1,10 @@
 # Interaction policies for integration commands (proposal)
 
 Status: agreed with Integration Manager's owner, 2026-11-30. Follows #149 (command
-audiences). Integration Manager 1.6.0 ships first; the remote catalog declares aliases only
-after it is installed (see Rollout).
+audiences). Rollout steps 1 and 2 are done: `@wabp/workspace-connector-contracts` 0.8.0 is
+in this repository, and Integration Manager 1.6.0 shipped (1.6.2 is installed as of 12-02).
+Step 3, the remote catalog declaring `interaction` on its aliases, belongs to the Workspace
+platform repository (see Rollout).
 
 ## Problem
 

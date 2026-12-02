@@ -1,5 +1,7 @@
 # Workspace connector contracts
 
+Current package version: 0.8.0 (wire protocol v2).
+
 This package is the canonical, application-neutral protocol shared by WABP and
 Workspace implementations. Protocol v1 remains frozen for the live calendar
 connector. Protocol v2 is additive and supplies routed conversations, ambient
