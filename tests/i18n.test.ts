@@ -330,7 +330,7 @@ describe('I18nService', () => {
     const catalogSources = vi.fn(async () => contributions);
     const i18n = new I18nService({ db, whatsAppAccountId: 'tenant-a', catalogSources });
     await i18n.installFromDirectory(sourcePath);
-    expect(catalogSources).toHaveBeenCalledWith('tenant-a', 'pt');
+    expect(catalogSources).toHaveBeenCalledWith('tenant-a', 'pt', new Set(['core']));
     contributions = [];
     await i18n.refreshSourceBackedLanguagePacks();
     await i18n.loadInstalledLanguagePacks();

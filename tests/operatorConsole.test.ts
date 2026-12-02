@@ -3448,7 +3448,13 @@ describe('operator console', () => {
   it('generates language packs under the repo language-packs directory', async () => {
     const repoRoot = makeTempDir();
     const operations = new OperatorConsoleOperationsService(
-      migratedLanguageDb() as never,
+      {
+        ...migratedLanguageDb(),
+        pluginInstallation: { findMany: vi.fn(async () => [{
+          pluginId: 'example.venue', version: '1.0.0',
+          manifestJson: { messageNamespace: 'example.venue', defaultMessages: { 'example.venue.join': 'Join the event.' } }
+        }]) }
+      } as never,
       appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' }),
       repoRoot
     );
@@ -3470,7 +3476,8 @@ describe('operator console', () => {
       manifest: {
         locale: 'pt-BR',
         packId: 'community.pt-br',
-        displayName: 'Portuguese (Brazil)'
+        displayName: 'Portuguese (Brazil)',
+        namespaces: expect.arrayContaining(['example.venue'])
       },
       summary: {
         counts: expect.objectContaining({
