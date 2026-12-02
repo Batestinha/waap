@@ -227,6 +227,8 @@ async function main(): Promise<void> {
     await atCompactSizes(page, async () => {
       await fits(page, '#compact-panel-fixtures [role="menu"]');
       await checkControl(page, '#compact-panel-fixtures button:first-child');
+      // The adapter fits menus again shortly after a resize; a strip below the menu stays free to tap.
+      await page.waitForFunction(() => innerHeight - document.querySelector('#compact-panel-fixtures [role="menu"]')!.getBoundingClientRect().bottom >= 40);
       await page.$eval('#compact-panel-fixtures button:last-child', n => n.scrollIntoView({block:'nearest'}));
       await checkControl(page, '#compact-panel-fixtures button:last-child');
     });
@@ -245,6 +247,15 @@ async function main(): Promise<void> {
       await checkControl(page, '#coach-mark-fixture button');
     });
     await page.$eval('#coach-mark-fixture', n => n.remove());
+    // WhatsApp's Calls tip points at the hidden navigation rail.
+    await page.evaluate(() => {
+      const tip = document.createElement('div');
+      tip.id = 'rail-tip-fixture';
+      tip.innerHTML = '<div data-testid="popover" style="position:fixed;left:2px;top:4px;z-index:801"><div role="dialog" data-testid="voip-calling-nav-nux-tooltip" style="width:230px;height:60px;background:black"></div></div>';
+      document.body.append(tip);
+    });
+    await atCompactSizes(page, async () => { await checkControl(page, '#behind-tip'); });
+    await page.$eval('#rail-tip-fixture', n => n.remove());
     await page.$eval('#compact-panel-fixtures', n => {
       n.innerHTML = '<div data-testid="poll-creation-modal" style="position:fixed;inset:8px;z-index:100;background:white">' +
         '<div style="display:flex;flex-direction:column;height:100px;overflow:hidden"><div style="min-height:95px">Question</div>' +

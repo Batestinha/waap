@@ -75,6 +75,10 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
     max-height: var(--wabp-menu-room) !important; overflow-y: auto !important;
     translate: var(--wabp-menu-shift) var(--wabp-menu-drop, 0px);
   }
+  /* A tip for a navigation-rail button covers the chat search while the rail is hidden. */
+  html[data-wabp-compact="ready"]:not([data-wabp-nav-open]) [data-testid="popover"]:has([data-testid$="-nav-nux-tooltip"]) {
+    display: none !important;
+  }
   /* The expressions popover uses a desktop pixel offset on its portal. */
   html[data-wabp-compact="ready"] :has(> [data-testid="expressions-panel"]) {
     inset-inline: 0 !important; bottom: 70px !important; margin-inline: auto !important;
@@ -238,7 +242,13 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
         menu.setAttribute('data-wabp-menu-fit', '');
         // A menu anchored by its bottom edge grows upwards, past the top of a
         // short viewer. Measure again: the room above can change its height.
-        const top = menu.getBoundingClientRect().top - (shifted()[1] || 0);
+        const measured = () => menu.getBoundingClientRect().top - (shifted()[1] || 0);
+        let top = measured();
+        if (top < 0) {
+          // Keep a strip of the page below it, or a menu taller than the viewer leaves nowhere to tap it away.
+          menu.style.setProperty('--wabp-menu-room', Math.max(1, innerHeight - 48) + 'px');
+          top = measured();
+        }
         menu.style.setProperty('--wabp-menu-drop', (top < 0 ? 4 - top : 0) + 'px');
       }
     };

@@ -63,9 +63,11 @@ async function messageMenu(page: Page): Promise<void> {
       // WhatsApp can leave its click-away backdrop mounted after dismissing
       // the reaction strip with Escape. Tap its plain margin, away from actions.
       const point = await page.evaluate(() => {
-        for (const y of [4, 70, innerHeight - 4]) for (const x of [3, innerWidth - 3, innerWidth / 2]) {
+        // Prefer the strip the compact layout keeps free below a tall menu.
+        for (const y of [innerHeight - 4, 4, 70]) for (const x of [3, innerWidth - 3, innerWidth / 2]) {
           const hit = document.elementFromPoint(x, y);
-          if (hit && !hit.closest('[role=menu], button, a, [role=button], [contenteditable=true]')) return { x, y };
+          // An ancestor of the menu is part of its popover, not the backdrop.
+          if (hit && !hit.querySelector('[role=menu]') && !hit.closest('[role=menu], button, a, [role=button], [contenteditable=true]')) return { x, y };
         }
         return null;
       });
