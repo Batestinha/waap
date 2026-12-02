@@ -21,6 +21,7 @@ const execute = promisify(execFile);
 const browsers = new Map();
 const profiles = new Set();
 const maxBody = 128 * 1024;
+const closeGraceMs = 8000;
 const camera = '/dev/video71';
 const blackFrame = Buffer.alloc(640 * 480 * 2, Buffer.from([16, 128, 16, 128]));
 let interactive = false;
@@ -39,6 +40,20 @@ async function stop(child) {
   if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
   const timer = setTimeout(() => child.kill('SIGKILL'), 2500);
   try { await child.done; } finally { clearTimeout(timer); }
+}
+
+// SIGTERM ends Chromium without writing localStorage changes it still holds. Chromium
+// delays those writes, by minutes on a busy page, so WhatsApp Web settings such as the
+// theme were lost. Ask for a normal close and signal only a browser that does not exit.
+async function stopChromium(instance) {
+  const chrome = instance.chromium;
+  if (!chrome) return;
+  if (chrome.exitCode === null && chrome.signalCode === null) {
+    chrome.stdio[4].resume();
+    chrome.stdio[3].write(JSON.stringify({ id: 2147483647, method: 'Browser.close' }) + '\0');
+    await Promise.race([chrome.done, delay(closeGraceMs, undefined, { ref: false })]);
+  }
+  await stop(chrome);
 }
 
 async function prepareDevices(instance) {
@@ -94,7 +109,7 @@ async function closeBrowser(instance) {
     instance.channel?.close();
     await Promise.allSettled([...instance.peers.keys()].map(id => closePeer(instance, id)));
     if (instance.cameraOutput) await releaseCamera(instance, instance.cameraOutput.owner).catch(() => {});
-    await stop(instance.chromium);
+    await stopChromium(instance);
     await Promise.all([stop(instance.display), stop(instance.pulse), stop(instance.notifications), stop(instance.bus)]);
     if (instance.files) await rm(instance.files, { recursive: true, force: true });
     if (instance.home) await rm(instance.home, { recursive: true, force: true });
@@ -111,6 +126,8 @@ async function launch(input) {
   // The console creates the account directory in its existing LocalAuth volume.
   const profile = await realpath(input.profile);
   if (!roots.some(root => profile.startsWith(root + '/'))) throw new Error('Profile is outside the mounted LocalAuth roots');
+  // A viewer reopened at once waits for the previous browser to finish saving.
+  await Promise.allSettled([...browsers.values()].map(browser => browser.closing));
   if (profiles.has(profile) || (input.media && interactive) || profiles.size >= 2) throw new Error('Browser profile is in use');
   const instance = { id: randomUUID(), profile, media: input.media === true, peers: new Map(), listeners: new Set() };
   profiles.add(profile);
