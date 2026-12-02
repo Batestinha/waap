@@ -1,16 +1,35 @@
 import type { PluginManifest } from '../../platform/pluginRuntime/manifest';
 import type { RegisteredCommand } from './commandRouter';
 
-export function assertHelpCoverage(commands: RegisteredCommand[], manifests: PluginManifest[]): void {
+/** Problems found by the help coverage check: the host's own (core) and each plugin's, in discovery order. */
+export interface HelpCoverageProblems {
+  core: string[];
+  plugins: Map<string, string[]>;
+  all: string[];
+}
+
+type ProblemSink = { push(problem: string): void };
+
+export function collectHelpCoverageProblems(commands: RegisteredCommand[], manifests: PluginManifest[]): HelpCoverageProblems {
+  const result: HelpCoverageProblems = { core: [], plugins: new Map(), all: [] };
+  const sink = (pluginId: string | undefined): ProblemSink => ({
+    push(problem: string) {
+      result.all.push(problem);
+      if (!pluginId) { result.core.push(problem); return; }
+      const list = result.plugins.get(pluginId) ?? [];
+      list.push(problem);
+      result.plugins.set(pluginId, list);
+    }
+  });
   const manifestsByPlugin = new Map(manifests.map((manifest) => [manifest.pluginId, manifest]));
   const registeredCommands = new Map(commands.map(command => [normalizeCommandUsage(formatCommand(command)), command]));
 
-  const problems: string[] = [];
   for (const manifest of manifests) {
-    validateManifestHelp(manifest, problems);
+    validateManifestHelp(manifest, sink(manifest.pluginId));
   }
 
   for (const command of commands) {
+    const problems = sink(command.metadata.pluginId);
     if (!command.metadata.help && !command.metadata.pluginId) {
       problems.push(`${formatCommand(command)} is registered without help metadata.`);
     } else if (command.metadata.help && !discoverableFeatureId(command, manifestsByPlugin.get(command.metadata.pluginId ?? ''))) {
@@ -34,6 +53,7 @@ export function assertHelpCoverage(commands: RegisteredCommand[], manifests: Plu
   }
 
   for (const manifest of manifests) {
+    const problems = sink(manifest.pluginId);
     for (const commandUsage of manifest.commands.map(normalizeCommandUsage)) {
       const command = registeredCommands.get(commandUsage);
       if (!command) {
@@ -47,13 +67,22 @@ export function assertHelpCoverage(commands: RegisteredCommand[], manifests: Plu
       }
     }
   }
+  return result;
+}
 
-  if (problems.length > 0) {
-    throw new Error(`Help coverage is stale:\n${problems.map((problem) => `- ${problem}`).join('\n')}`);
+export function formatHelpCoverageProblems(problems: readonly string[]): string {
+  return `Help coverage is stale:\n${problems.map((problem) => `- ${problem}`).join('\n')}`;
+}
+
+/** Strict form for tests, CI and plugin release checks: any problem, core or plugin, fails. */
+export function assertHelpCoverage(commands: RegisteredCommand[], manifests: PluginManifest[]): void {
+  const { all } = collectHelpCoverageProblems(commands, manifests);
+  if (all.length > 0) {
+    throw new Error(formatHelpCoverageProblems(all));
   }
 }
 
-function validateManifestHelp(manifest: PluginManifest, problems: string[]): void {
+function validateManifestHelp(manifest: PluginManifest, problems: ProblemSink): void {
   const help = manifest.help;
   if (!help) {
     return;
@@ -91,7 +120,7 @@ function validatePluginCommandHelp(
   command: RegisteredCommand,
   manifest: PluginManifest,
   registeredUsage: string,
-  problems: string[]
+  problems: ProblemSink
 ): void {
   const help = command.metadata.help;
   if (!help) {
@@ -139,7 +168,7 @@ function requireDefaultMessage(
   manifest: PluginManifest,
   key: string,
   context: string,
-  problems: string[]
+  problems: ProblemSink
 ): void {
   if (!manifest.defaultMessages[key]?.trim()) {
     problems.push(`${manifest.pluginId} ${context} is missing default catalog string ${key}.`);

@@ -117,8 +117,8 @@ import { registerHelpCommand, resolveHelpPrincipals } from '../../adminBot/route
 import { buildHelpCatalog } from '../../adminBot/router/helpCatalog';
 import { createNewcomerGuideFor } from '../../platform/pluginRuntime/runtime/pluginNewcomerGuide';
 import { createPluginPermissionHolders } from '../../platform/governance/authz/pluginPermissionHolders';
-import { assertCommandOperationCoverage } from '../../adminBot/router/commandOperations';
-import { assertHelpCoverage } from '../../adminBot/router/helpCoverage';
+import { collectCommandOperationProblems } from '../../adminBot/router/commandOperations';
+import { collectHelpCoverageProblems, formatHelpCoverageProblems } from '../../adminBot/router/helpCoverage';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../../platform/governance/owners/ownerManager';
 import { registerOwnerCommands } from '../../adminBot/commands/ownerCommands';
 import { SubownerManager } from '../../platform/governance/subowners/subownerManager';
@@ -3184,8 +3184,15 @@ async function main(): Promise<void> {
     }
   }
   const registeredCommands = router.listCommands();
-  assertHelpCoverage(registeredCommands, loadedPluginManifests);
-  assertCommandOperationCoverage(registeredCommands, loadedPluginManifests);
+  // The host's own help must be complete. A plugin's stale help or operation metadata only makes its help and
+  // operation descriptions incomplete: report it and keep the runtime (and every other plugin) running.
+  const helpProblems = collectHelpCoverageProblems(registeredCommands, loadedPluginManifests);
+  if (helpProblems.core.length) throw new Error(formatHelpCoverageProblems(helpProblems.core));
+  const operationProblems = collectCommandOperationProblems(registeredCommands, loadedPluginManifests);
+  for (const pluginId of new Set([...helpProblems.plugins.keys(), ...operationProblems.keys()])) {
+    logger.error({ pluginId, problems: [...(helpProblems.plugins.get(pluginId) ?? []), ...(operationProblems.get(pluginId) ?? [])] },
+      'Plugin command metadata is stale; its help may be incomplete until the plugin is updated');
+  }
 
   let pluginRuntimeInitializationInFlight: Promise<void> | undefined;
   let pluginRuntimeInitialized = false;

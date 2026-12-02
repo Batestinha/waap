@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { resolveCommandMetadata, type CommandMetadata } from '../src/adminBot/router/commandMetadata';
 import type { RegisteredCommand } from '../src/adminBot/router/commandRouter';
-import { assertHelpCoverage } from '../src/adminBot/router/helpCoverage';
+import { assertHelpCoverage, collectHelpCoverageProblems } from '../src/adminBot/router/helpCoverage';
 import type { PluginManifest } from '../src/platform/pluginRuntime/manifest';
 
 describe('hierarchical help coverage', () => {
@@ -84,6 +84,28 @@ describe('hierarchical help coverage', () => {
     expect(() => assertHelpCoverage([withoutLeaf, withoutFeature], [])).toThrowError(expect.objectContaining({
       message: expect.stringContaining('/blank does not belong to a discoverable help feature.')
     }));
+  });
+
+  it('attributes each problem to its plugin, so a runtime can keep running past one plugin\'s stale help', () => {
+    const good = manifest({ help: featureHelp(), defaultMessages: helpMessages() });
+    const stale = manifest({
+      pluginId: 'vendor.news', messageNamespace: 'vendor.news', descriptionKey: 'vendor.news.description',
+      commands: ['/news'], defaultMessages: { 'vendor.news.description': 'News.', 'vendor.news.help.command': 'News.' }
+    });
+    const problems = collectHelpCoverageProblems([
+      registeredCommand('vendor', 'run', 'vendor.plugin', {
+        familyKey: 'vendor.plugin.help.family', descriptionKey: 'vendor.plugin.help.command', featureId: 'vendor-feature', topicId: 'run'
+      }),
+      registeredCommand('news', '*', 'vendor.news', {
+        familyKey: 'vendor.news.help.family', descriptionKey: 'vendor.news.help.command', featureId: 'vendor.news', topicId: 'news-updates'
+      }),
+      registeredCommand('bare', '*', undefined, undefined)
+    ], [good, stale]);
+    expect(problems.core).toEqual(['/bare is registered without help metadata.']);
+    expect([...problems.plugins.keys()]).toEqual(['vendor.news']);
+    expect(problems.plugins.get('vendor.news')!.join('\n')).toContain('news-updates');
+    expect(problems.all).toEqual([...problems.plugins.get('vendor.news')!, ...problems.core].sort((a, b) => problems.all.indexOf(a) - problems.all.indexOf(b)));
+    expect(() => assertHelpCoverage([registeredCommand('bare', '*', undefined, undefined)], [])).toThrow('/bare is registered without help metadata.');
   });
 
   it('assigns stable hierarchical feature and topic IDs to core command families', () => {

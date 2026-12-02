@@ -48,7 +48,7 @@ import { z, ZodError } from 'zod';
 import { MessageAttachmentStore, messageSlotAttachmentSchema } from '../delivery/messageAttachmentStore';
 import { pluginPackageManifestSchema } from '../pluginRuntime/manager/pluginPackageManifest';
 import { prisma } from '../db/prisma';
-import { assertCommandOperationCoverage, commandOperationId } from '../../adminBot/router/commandOperations';
+import { commandOperationId } from '../../adminBot/router/commandOperations';
 import { effectiveInteractionPolicy } from '../../adminBot/router/commandMetadata';
 import { CommandRouter } from '../../adminBot/router/commandRouter';
 import { CommandGuard } from '../../adminBot/router/commandGuard';
@@ -3762,7 +3762,7 @@ export class OperatorConsoleOperationsService {
     const actionsByCommand = operatorConsoleActionsByCommand();
     const commands = router.listCommands();
     const manifests = new Map(loadedPlugins.map(({ manifest }) => [manifest.pluginId, manifest]));
-    assertCommandOperationCoverage(commands, [...manifests.values()]);
+    // A plugin's stale operation metadata is reported by its runtime; the inventory still lists its commands.
     return commands.map((command) => {
       const commandName = registeredCommandName(command);
       const operatorConsoleActions = actionsByCommand.get(commandName) ?? [];

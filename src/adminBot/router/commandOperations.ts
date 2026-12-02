@@ -9,22 +9,30 @@ export function commandOperationId(command: RegisteredCommand, manifest?: Plugin
   return (command.metadata.pluginId ?? 'core') + '.command.' + command.namespace + subcommand;
 }
 
-export function assertCommandOperationCoverage(commands: RegisteredCommand[], manifests: PluginManifest[]): void {
+/** Each plugin's command operation problems (every problem here belongs to one plugin's manifest). */
+export function collectCommandOperationProblems(commands: RegisteredCommand[], manifests: PluginManifest[]): Map<string, string[]> {
   const strict = new Map(manifests.filter(manifest => manifest.operationCatalogVersion === 1)
     .map(manifest => [manifest.pluginId, manifest]));
-  const errors: string[] = [];
+  const problems = new Map<string, string[]>();
+  const add = (pluginId: string, problem: string) => problems.set(pluginId, [...(problems.get(pluginId) ?? []), problem]);
   for (const command of commands) {
     const manifest = command.metadata.pluginId ? strict.get(command.metadata.pluginId) : undefined;
     if (!manifest || command.dynamicAliasOwner) continue;
     const route = command.subcommand === '*' ? `/${command.namespace}` : `/${command.namespace} ${command.subcommand}`;
     if (!manifest.commands.includes(route) || !command.metadata.help || !command.metadata.help.descriptionKey) {
-      errors.push(`${manifest.pluginId} ${route} requires a declared route and localized operation description`);
+      add(manifest.pluginId, `${manifest.pluginId} ${route} requires a declared route and localized operation description`);
     }
     const action = command.metadata.permission;
     if (action && !manifest.requiredPermissions.includes(action)
         && !(DEFAULT_PERMISSION_ACTIONS as readonly string[]).includes(action)) {
-      errors.push(`${manifest.pluginId} ${route} uses an undeclared permission ${action}`);
+      add(manifest.pluginId, `${manifest.pluginId} ${route} uses an undeclared permission ${action}`);
     }
   }
+  return problems;
+}
+
+/** Strict form for tests, CI and plugin release checks. */
+export function assertCommandOperationCoverage(commands: RegisteredCommand[], manifests: PluginManifest[]): void {
+  const errors = [...collectCommandOperationProblems(commands, manifests).values()].flat();
   if (errors.length) throw new Error('Command operation coverage is stale:\n' + errors.join('\n'));
 }

@@ -3251,7 +3251,7 @@ function toJsonInput(value: unknown): Prisma.InputJsonValue {
   return value as Prisma.InputJsonValue;
 }
 
-function assertRemovalConsumersCanBeSnapshotted(
+export function assertRemovalConsumersCanBeSnapshotted(
   activations: readonly PluginRuntimeActivation[],
   accountIds: readonly string[],
   now: Date = new Date()
@@ -3262,6 +3262,9 @@ function assertRemovalConsumersCanBeSnapshotted(
       continue;
     }
     if (activation.state === PluginRuntimeActivationState.FAILED) {
+      // A consumer that failed and stopped heartbeating is gone (e.g. it exited on the very revision being
+      // removed): snapshot it like any other process, then abandon it explicitly once removal has begun.
+      if (activation.heartbeatAt.getTime() < freshnessCutoff) continue;
       throw new Error(
         `Cannot begin plugin removal while runtime consumer ${activation.consumerKey} is FAILED: ${activation.lastError ?? 'no failure detail'}.`
       );
