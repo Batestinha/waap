@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { Alert, App, Button, Card, Collapse, Empty, Input, List, Select, Space, Statistic, Steps, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { ArrowRightLeft, ExternalLink, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, errorMessage } from '../../api/client';
+import { ScopeTransferPage } from '../groups/ScopeTransferPage';
 
 /**
- * Worker bots (user 11-30, redesigned 12-01): an employer bot and the workers that help it. Tabs for the crew at a
+ * Bot crews (user 11-30, redesigned 12-01, under Settings since 12-02): an employer bot and the workers that help it. Tabs for the crew at a
  * glance, a guided takeover (move each community to the worker with Move a community, then make it the employer) and
  * what the crew did in the last 24 h. Every change is an operator-console action; removals and the employer swap are
  * dangerous and ask for their reason in the confirmation itself.
@@ -22,7 +24,7 @@ type Crew = { id: string; employerBindingId: string; employer: Binding | null; w
 type Overview = { crews: Crew[]; available: Binding[]; duties: string[] };
 
 const ACTION = (id: string) => `/api/v1/operator-console/actions/${id}`;
-const TRANSFER_PATH = '/bot/scopes/transfer';
+const CREWS_PATH = '/bot/crews';
 const nameOf = (binding: Binding | null | undefined, fallback = '—') => binding ? binding.account?.displayName ?? binding.displayName ?? binding.id : fallback;
 const label = (binding: Binding | null | undefined, fallback = '—') => binding
   ? `${nameOf(binding)}${binding.account?.phoneNumber ? ` (${binding.account.phoneNumber})` : ''}` : fallback;
@@ -47,6 +49,7 @@ function BotTags(props: { binding: Binding | null | undefined; running?: boolean
 
 export function CrewsPage(props: RoutedPageProps): ReactElement {
   const { modal, message } = App.useApp();
+  const [params, setParams] = useSearchParams();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -166,7 +169,7 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
           { title: 'Choose the worker', description: worker ? `${nameOf(worker.binding)} · ${worker.readiness.ready ? 'ready' : 'not ready yet: see What is missing on the Crew tab'}` : undefined },
           { title: `Move the communities (${left} left)`, description: left ? <List size="small" dataSource={crew.communities} renderItem={community =>
             <List.Item actions={[<Button key="move" size="small" icon={<ExternalLink size={14} />}
-              href={`${TRANSFER_PATH}?runtimeBindingId=${encodeURIComponent(crew.employerBindingId)}&scopeId=${encodeURIComponent(community.id)}&toBindingId=${encodeURIComponent(workerId ?? '')}`}>Move</Button>]}>
+              href={`${CREWS_PATH}?tab=move&runtimeBindingId=${encodeURIComponent(crew.employerBindingId)}&scopeId=${encodeURIComponent(community.id)}&toBindingId=${encodeURIComponent(workerId ?? '')}`}>Move</Button>]}>
               {community.name}</List.Item>} /> : 'Every community now runs on the worker.' },
           { title: 'Platform roles', description: crew.employer?.sendsLoginCodes
             ? <Alert type="warning" showIcon message={`${nameOf(crew.employer)} sends the deployment's sign-in codes. Move the login-code sender to ${nameOf(worker?.binding)} before stopping it.`} />
@@ -213,11 +216,12 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
 
   return <Space direction="vertical" size="large" className="full-width crews-page">
     <Space className="full-width" style={{ justifyContent: 'space-between' }} wrap>
-      <Typography.Title level={4} style={{ margin: 0 }}>Worker bots</Typography.Title>
+      <Typography.Title level={4} style={{ margin: 0 }}>Bot crews</Typography.Title>
       <Button icon={<RefreshCw size={16} />} onClick={() => void load()}>Refresh</Button>
     </Space>
     {error ? <Alert type="error" showIcon message={error} /> : null}
-    <Tabs items={[
+    <Tabs activeKey={['takeover', 'move', 'activity'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'crew'}
+      onChange={key => { const next = new URLSearchParams(params); next.set('tab', key); setParams(next, { replace: true }); }} items={[
       { key: 'crew', label: 'Crew', children: <Space direction="vertical" size="large" className="full-width">
         {overview && !crews.length ? <Empty description="No crews yet." /> : null}
         {crews.map(crewCard)}
@@ -226,6 +230,8 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
       { key: 'takeover', label: 'Take over', children: <Space direction="vertical" size="large" className="full-width">
         {crews.length ? crews.map(takeoverCard) : <Empty description="Create a crew first." />}
       </Space> },
+      // A new account starts its own move: nothing chosen for the previous one carries over.
+      { key: 'move', label: 'Move a community', children: <ScopeTransferPage key={props.runtimeContext.selectedRuntimeBindingId} {...props} /> },
       { key: 'activity', label: 'Activity', children: <Space direction="vertical" size="large" className="full-width">
         {crews.length ? crews.map(activityCard) : <Empty description="No crews yet." />}
       </Space> }

@@ -157,7 +157,7 @@ Hard isolation means running a separate platform deployment with its own operato
 ## Moving a community to another account
 
 A scope can move to another bot account and keep its ID, settings and links:
-Accounts → **Move a community** in the console (`scope.transfer.*` actions), or the CLI
+Settings → Bot crews → **Move a community** in the console (`scope.transfer.*` actions), or the CLI
 `node dist/src/tools/scopeAccountTransfer.js`.
 
 1. **Plan** only reads. It returns a fingerprint and any blockers.
@@ -185,7 +185,7 @@ source bot cannot start after the move.
 
 ## Crews: employer and worker bots
 
-An employer bot account can have worker accounts (Accounts → **Worker bots**;
+An employer bot account can have worker accounts (Settings → **Bot crews**;
 `crew.*` actions). Each worker has duties:
 
 - **Standby** sends nothing. The console shows how ready the worker is to take

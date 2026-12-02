@@ -249,7 +249,6 @@ describe('operator console', () => {
       'container-runtime',
       'whatsapp-web',
       'scopes',
-      'scope-transfer',
       'crews',
       'groups',
       'access-permissions',
@@ -341,6 +340,12 @@ describe('operator console', () => {
       defaultPage:false,
       refreshIntervalMs: 5000
     });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'crews')).toMatchObject({
+      title: 'Bot crews', navLabel: 'Bot crews', workspace: { id: 'settings' }, path: '/bot/crews',
+      routeAliases: [{ path: '/bot/scopes/transfer', search: '?tab=move' }]
+    });
+    // Accounts live in the rail, so the section menu has no Accounts entry.
+    expect(manifest.modules.flatMap((module) => module.pages).filter((page) => page.workspace?.id === 'accounts' && !page.navHidden)).toEqual([]);
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-traffic')).toMatchObject({
       title: 'Delivery',
       renderer: 'controls',

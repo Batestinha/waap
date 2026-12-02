@@ -16,7 +16,7 @@ export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean
   const accounts = normalized ? context.accounts.filter(account => accountSearchText(account).toLocaleLowerCase().includes(normalized)) : context.accounts;
   const settingsOpen = location.pathname === context.settingsPage?.path;
   const select = (account: WhatsAppAccountGroup, settings = false) => { context.selectAccount(account, settings); props.onSelected(settings || account.runtimeCount === 0); };
-  // Worker bots sit under their employer (Accounts → Worker bots); a search shows a flat list.
+  // Worker bots sit under their employer (Settings → Bot crews); a search shows a flat list.
   const bots = context.runtimeContext.state?.bots ?? [];
   const crewOf = (account: WhatsAppAccountGroup) => {
     const runtime = selectAccountRuntime(account.runtimes);

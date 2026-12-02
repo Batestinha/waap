@@ -12,7 +12,6 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'whatsapp-accounts-providers': { workspace: 'accounts', label: 'Accounts', order: 1 },
   'container-runtime': { workspace: 'accounts', label: 'Runtime', order: 2 },
   'whatsapp-web': { workspace: 'accounts', label: 'WhatsApp Web', order: 3 },
-  crews: { workspace: 'accounts', label: 'Worker bots', order: 4 },
   'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10, home: true },
   'access-permissions': { workspace: 'whatsapp', label: 'Contacts & bot access', order: 11 },
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },
@@ -21,8 +20,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'platform-language': { workspace: 'settings', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'settings', label: 'Bot replies', order: 32 },
   scopes: { workspace: 'settings', label: 'Shared settings', order: 35 },
-  // With Worker bots: moving communities is the first half of a takeover (user 12-01).
-  'scope-transfer': { workspace: 'accounts', label: 'Move a community', order: 5 },
+  crews: { workspace: 'settings', label: 'Bot crews', order: 36 },
   'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40 },
   'operator-overview': { workspace: 'operations', label: 'Diagnostics', order: 41 }
 };

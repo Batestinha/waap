@@ -441,7 +441,7 @@ export interface RuntimeContextBot {
   running: boolean;
   managed: boolean;
   task: string | null;
-  /** The bot's place in a crew of worker bots (Accounts → Worker bots), when it has one. */
+  /** The bot's place in a crew of worker bots (Settings → Bot crews), when it has one. */
   crew?: { role: 'employer' | 'worker'; crewId: string; employerBindingId: string } | undefined;
 }
 
@@ -907,7 +907,6 @@ export type OperatorConsolePageRenderer =
   | 'containerRuntime'
   | 'groups'
   | 'scopes'
-  | 'scopeTransfer'
   | 'crews'
   | 'pluginCatalog'
   | 'contacts'

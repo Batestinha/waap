@@ -893,25 +893,13 @@ function scopesModule(): OperatorConsoleModule {
         runtimeContext: 'single-required',
         mutation: 'none'
       }, {
-        id: 'scope-transfer',
-        title: 'Move a community',
-        navLabel: 'Move a community',
-        description: 'Move a community to another bot account, keeping its ID, settings, links and history.',
-        path: '/bot/scopes/transfer',
-        apiPath: '/api/v1/scopes/list',
-        renderer: 'scopeTransfer',
-        order: 42,
-        navGroup: NAV_GROUPS.platform,
-        navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
-        navSection: NAV_SECTIONS.accountBot,
-        runtimeContext: 'single-required',
-        mutation: 'durable'
-      }, {
         id: 'crews',
-        title: 'Worker bots',
-        navLabel: 'Worker bots',
+        title: 'Bot crews',
+        navLabel: 'Bot crews',
         description: 'Employer bots and the worker bots that stand by to take over their communities.',
         path: '/bot/crews',
+        // Move a community is a tab of Bot crews: moving communities is the first half of a takeover.
+        routeAliases: [{ path: '/bot/scopes/transfer', search: '?tab=move' }],
         apiPath: '/api/v1/scopes/list',
         renderer: 'crews',
         order: 43,
