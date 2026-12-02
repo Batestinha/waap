@@ -393,7 +393,7 @@
   "official.event-manager": {
     "version": "0.37.0",
     "packageSha256": null,
-    "sourceCommit": "3584c7a950e58d4137811b7af60237443efe55a3",
+    "sourceCommit": "c91f57c5e72165540c61eefbd5ddb2a4a2306ff4",
     "messages": {
       "official.event-manager.assistant.read.events": "List upcoming community events or events in a local date range. Fetch the first page with mode upcoming to find the next event.",
       "official.event-manager.assistant.read.upcomingPosts": "List the attendance polls closing soon in this chat and the weather forecasts this event group will receive, with their times.",
