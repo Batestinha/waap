@@ -1235,7 +1235,7 @@ describe('WhatsappWebJsAdapter', () => {
   it('logs message event handler failures without rejecting the event', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
-    const error = new Error('handler failed');
+    const error = new Error('handler failed for 351911111111@c.us');
     const loggerError = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
 
     try {
@@ -1250,7 +1250,23 @@ describe('WhatsappWebJsAdapter', () => {
       }))).resolves.toBeUndefined();
 
       expect(loggerError).toHaveBeenCalledWith(
-        { error, event: 'message' },
+        { event: 'message', errorName: 'Error', detail: 'handler failed for [wid]' },
+        'WhatsApp event handler failed'
+      );
+    } finally {
+      loggerError.mockRestore();
+    }
+  });
+
+  it('describes non-Error handler failures instead of logging them as {}', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    const loggerError = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    try {
+      await adapter.start({ onMessage: vi.fn().mockRejectedValue({ code: 'NO_WID', chat: '120363000000000001@g.us' }) });
+      await fake.client.emit('message', rawMessage({ id: 'incoming-message-3', from: 'user@c.us', to: 'owner@c.us', fromMe: false, body: '/help' }));
+      expect(loggerError).toHaveBeenCalledWith(
+        { event: 'message', errorName: 'object', detail: '{"code":"NO_WID","chat":"[wid]"}' },
         'WhatsApp event handler failed'
       );
     } finally {
