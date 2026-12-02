@@ -50,7 +50,7 @@ export function PluginRelationshipSummary(props: RelationshipProps): ReactElemen
     <dl className="plugin-relationship-summary">
       {groups.map(group => <div key={group.label}>
         <dt>{group.label}</dt>
-        <dd><ul>{group.rows.map(row => <li key={row.pluginId}>
+        <dd><ul>{group.rows.filter((row, index, rows) => rows.findIndex(other => other.pluginId === row.pluginId) === index).map(row => <li key={row.pluginId}>
           <span>{props.names.get(row.pluginId) ?? row.pluginId}</span>
           {group.required && row.versionRange !== '*' && <Typography.Text code>{row.versionRange}</Typography.Text>}
         </li>)}</ul></dd>

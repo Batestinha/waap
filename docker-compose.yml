@@ -56,11 +56,11 @@ x-wa-bot-app: &wa-bot-app
     SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
     # Without a configured key the console creates one here on first start.
     SECRET_ENCRYPTION_KEY_FILE: ${SECRET_ENCRYPTION_KEY_FILE:-/app/data/instance/secret-encryption.key}
-    PLUGIN_OFFICIAL_REGISTRY_URL: ${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/wabs/index.json}
+    WABS_INDEX_URL: ${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/wabs/index.json}}
     MEDIA_STORAGE_DIR: ${MEDIA_STORAGE_DIR:-/app/data/media-storage}
     PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
-    PLUGIN_DISABLE_OFFICIAL_REGISTRY: ${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}
-    PLUGIN_REGISTRY_INDEX_PATHS: ${PLUGIN_REGISTRY_INDEX_PATHS:-}
+    WABS_DISABLED: ${WABS_DISABLED:-${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}}
+    PLUGIN_SOURCE_INDEX_PATHS: ${PLUGIN_SOURCE_INDEX_PATHS:-${PLUGIN_REGISTRY_INDEX_PATHS:-}}
     PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}
     LOG_LEVEL: ${LOG_LEVEL:-info}
     # WABP's own member archive site (optional): its public origin. Bots then send members one-time sign-in links.
@@ -268,10 +268,10 @@ services:
       BOT_INTERNAL_ADMIN_TOKEN_FILE: ${BOT_INTERNAL_ADMIN_TOKEN_FILE:-/app/data/instance/bot-admin-token}
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
       SECRET_ENCRYPTION_KEY_FILE: ${SECRET_ENCRYPTION_KEY_FILE:-/app/data/instance/secret-encryption.key}
-      PLUGIN_OFFICIAL_REGISTRY_URL: ${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/wabs/index.json}
+      WABS_INDEX_URL: ${WABS_INDEX_URL:-${PLUGIN_OFFICIAL_REGISTRY_URL:-https://batestinha.github.io/wabs/index.json}}
       PLUGIN_DATABASE_DIR: ${PLUGIN_DATABASE_DIR:-/app/data/plugin-databases}
-      PLUGIN_DISABLE_OFFICIAL_REGISTRY: ${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}
-      PLUGIN_REGISTRY_INDEX_PATHS: ${PLUGIN_REGISTRY_INDEX_PATHS:-}
+      WABS_DISABLED: ${WABS_DISABLED:-${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}}
+      PLUGIN_SOURCE_INDEX_PATHS: ${PLUGIN_SOURCE_INDEX_PATHS:-${PLUGIN_REGISTRY_INDEX_PATHS:-}}
       PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       WABP_ARCHIVE_PUBLIC_URL: ${WABP_ARCHIVE_PUBLIC_URL:-}

@@ -276,7 +276,7 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('database-settings');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'plugin-catalog')).toMatchObject({
       title: 'Plugins',
-      description: 'WhatsApp Bot Store. Discover, inspect, install, update, and manage plugin registry sources.',
+      description: 'WhatsApp Bot Store. Discover, inspect, install and update plugins, and manage other plugin sources.',
       apiPath: '/api/v1/plugin-store',
       path: '/plugins/wabs',
       workspace: { label: 'Plugins' },
@@ -3605,13 +3605,13 @@ describe('operator console', () => {
     expect(app).toContain('/api/v1/plugin-store');
     expect(app).toContain('function PluginsPage');
     expect(app).toContain("mode: 'catalog' | 'installed'");
-    expect(app).toContain('Plugin store');
+    expect(app).toContain('WABS');
     expect(app).toContain('Installed (');
     expect(app).toContain('Registries');
     expect(app).toContain('Sources');
     expect(app).toContain('function RegistriesPanel');
     expect(app).toContain('/api/v1/plugin-store/registries');
-    expect(app).toContain('Add registry');
+    expect(app).toContain('Add plugin source');
     expect(app).toContain('function PluginSideloadForm');
     expect(pluginsPage).toContain('<PluginSideloadForm');
     expect(modules).toContain('/api/v1/plugins/sideload');

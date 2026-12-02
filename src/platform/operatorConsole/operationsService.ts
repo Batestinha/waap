@@ -2488,7 +2488,7 @@ export class OperatorConsoleOperationsService {
         return this.generateLanguagePackForOperator({ ...actionSchemas.languageGenerate.parse(body), ...selectedRuntimeSchema.parse(body) });
 
       case 'plugin.list':
-      case 'plugin.registry':
+      case 'plugin.wabs':
         return this.pluginStoreOverview();
       case 'plugin.install':
         return this.installPlugin(actionSchemas.pluginVersion.parse(body));

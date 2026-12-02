@@ -238,7 +238,7 @@ describe('runtime env loading', () => {
         'DATABASE_URL=postgresql://user:pass@localhost:5432/bot_a',
         'REDIS_URL=redis://localhost:6379/2',
         'SECRET_ENCRYPTION_KEY=test-secret-key-material',
-        'PLUGIN_REGISTRY_INDEX_PATHS=./registry-a.json, https://registry.example.test/index.json',
+        'PLUGIN_SOURCE_INDEX_PATHS=./registry-a.json, https://registry.example.test/index.json',
         'PLUGIN_ALLOW_LOCAL_DEV=true'
       ].join('\n')
     );
@@ -248,7 +248,7 @@ describe('runtime env loading', () => {
     }, dir).env);
     expect(config.PLUGIN_INSTALL_DIR).toBe('/app/data/plugin-installations');
     expect(config.PLUGIN_DATABASE_DIR).toBe('/app/data/plugin-databases');
-    expect(config.PLUGIN_REGISTRY_INDEX_PATHS).toEqual([]);
+    expect(config.PLUGIN_SOURCE_INDEX_PATHS).toEqual([]);
     expect(config.PLUGIN_ALLOW_SIDELOAD).toBe(false);
     expect(config.PLUGIN_ALLOW_LOCAL_DEV).toBe(false);
     expect(config.PLUGIN_ALLOW_UNVERIFIED_LOAD).toBe(false);

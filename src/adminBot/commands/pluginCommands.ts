@@ -80,18 +80,18 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
     text: await formatPluginList(plugins, context.t, context.targets?.scope?.id ?? context.scopeId)
   }));
 
-  router.register('plugin', 'registry', {
+  router.register('plugin', 'wabs', {
     ...admin,
     help: {
       familyKey: 'core.help.family.plugins',
       familyOrder: 60,
       order: 15,
-      usage: '/plugin registry [plugin.id]',
-      descriptionKey: 'core.help.description.pluginRegistry'
+      usage: '/plugin wabs [plugin.id]',
+      descriptionKey: 'core.help.description.pluginWabs'
     }
   }, async ({ command, t }) => {
     const rows = await plugins.listRegistry(command.args[0]);
-    return { handled: true, text: rows.join('\n') || t('core.plugin.registryEmpty') };
+    return { handled: true, text: rows.join('\n') || t('core.plugin.wabsEmpty') };
   });
 
   router.register('plugin', 'install', {

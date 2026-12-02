@@ -8,7 +8,7 @@ For the dedicated read-only WABP machine browser check, Platform's
 `monitor-run --profile wabp-monitor` supplies a separate OIDC browser identity.
 The WABP server requires `WABP_MACHINE_READ_RUNTIME_BINDING_ID` to match one
 reviewed runtime and serves that identity only GET projections: Access roles,
-the WABS plugin catalog, and the settings pages of plugins that mark controls
+WABS, and the settings pages of plugins that mark controls
 `machineRead: true` (their labels and scalar values; Core API 0.3.48). The normal soak below uses an owner session;
 the machine check uses the narrow Playwright probe and runner procedure in
 Platform's `ops/platform-runtime/ROCKDEV-MACHINE-E2E.md`.
@@ -106,5 +106,5 @@ directory. Removing the container discards the credential copy and browser home.
 
 The probe completes the regular tenant sign-in and TOTP challenge. It allows
 only GET requests to WABP, checks the restricted session and one denied read,
-then loads the role list and plugin catalog at desktop and phone widths.
+then loads the role list and WABS at desktop and phone widths.
 Inspect the four screenshots and `report.json` in the output directory.

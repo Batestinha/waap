@@ -2742,9 +2742,9 @@ function fixture(input: {
     APP_PORT: 3000,
     APP_BASE_URL: 'http://localhost:3000',
     SECRET_ENCRYPTION_KEY: '0123456789abcdef',
-    PLUGIN_OFFICIAL_REGISTRY_URL: '',
-    PLUGIN_DISABLE_OFFICIAL_REGISTRY: false,
-    PLUGIN_REGISTRY_INDEX_PATHS: []
+    WABS_INDEX_URL: '',
+    WABS_DISABLED: false,
+    PLUGIN_SOURCE_INDEX_PATHS: []
   });
   const db = input.db ?? fakeDb();
   if (!db.state.runtimeBindings.some((binding) => binding.id === 'docker-local')) {

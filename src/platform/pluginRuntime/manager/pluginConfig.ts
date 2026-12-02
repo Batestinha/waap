@@ -13,7 +13,7 @@ export function pluginManagerOptionsFromConfig(config: AppConfig): PluginManager
     },
     installDir: config.PLUGIN_INSTALL_DIR,
     pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
-    registryIndexPaths: config.PLUGIN_REGISTRY_INDEX_PATHS,
+    registryIndexPaths: config.PLUGIN_SOURCE_INDEX_PATHS,
     allowSideload: true,
     allowLocalDev: config.PLUGIN_ALLOW_LOCAL_DEV,
     allowUnverifiedLoad: true,

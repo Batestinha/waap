@@ -882,7 +882,7 @@
   "core.help.description.pluginInstall": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
-    "sourceHash": "3571acdba897e6eb1161e4fc646dc5d714f6b469cecb6016f340f2864d6014a6",
+    "sourceHash": "7069624b601fd5ddfcc0bec606272e76ab74ae4e8da6ff57067607efabe72013",
     "provider": "openai",
     "translatedAt": "2026-06-12T00:44:52.971Z",
     "status": "machine",
@@ -899,10 +899,10 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
-  "core.help.description.pluginRegistry": {
+  "core.help.description.pluginWabs": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
-    "sourceHash": "00719d7f2cbc9dd7a61509ce60da618100d9df156e69eaf79a6f696b6d1fc19c",
+    "sourceHash": "729cd76cdf37234f8b365b5c5a3c84dd9a33f111963a3e5b528ee258c2d747ce",
     "provider": "openai",
     "translatedAt": "2026-06-12T00:44:52.970Z",
     "status": "machine",
@@ -1769,10 +1769,10 @@
     "warnings": [],
     "model": "gpt-5.5"
   },
-  "core.plugin.registryEmpty": {
+  "core.plugin.wabsEmpty": {
     "sourceLocale": "en",
     "targetLocale": "pt-PT",
-    "sourceHash": "37bb7d2ffea27afc01724f3549706decf72e7332a2441403e47151c6597480eb",
+    "sourceHash": "9253df3dc6b7faa42c4af172a4e91632035547afece7185f619e952ff8140f0b",
     "provider": "openai",
     "translatedAt": "2026-06-12T00:44:52.971Z",
     "status": "machine",

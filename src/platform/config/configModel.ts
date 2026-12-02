@@ -4,6 +4,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { ConfigRestartRequirement } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { loadRuntimeEnv } from './env';
+import { withCurrentSettingNames } from './formerSettingNames';
 import { appConfigSchema, type AppConfig, parseAppConfigEnv, parseAppConfigInput } from './runtimeConfig';
 import type { ChatArchivePolicy } from '../chatArchive';
 import {
@@ -78,9 +79,9 @@ export const RUNTIME_BINDING_BOOTSTRAP_KEYS = [
   'MEDIA_STORAGE_DIR',
   'PLUGIN_INSTALL_DIR',
   'PLUGIN_DATABASE_DIR',
-  'PLUGIN_OFFICIAL_REGISTRY_URL',
-  'PLUGIN_DISABLE_OFFICIAL_REGISTRY',
-  'PLUGIN_REGISTRY_INDEX_PATHS',
+  'WABS_INDEX_URL',
+  'WABS_DISABLED',
+  'PLUGIN_SOURCE_INDEX_PATHS',
   'PLUGIN_ALLOW_LOCAL_DEV',
   'PLUGIN_MAX_PACKAGE_BYTES',
   'PIWIGO_GALLERY_DEFAULT_BASE_URL',
@@ -239,8 +240,9 @@ export async function loadConfigWithDbOverrides(
       where: { runtimeBindingId: base.RUNTIME_BINDING_ID }
     });
     if (instanceConfig && isRecord(instanceConfig.configJson)) {
+      const stored = withCurrentSettingNames(instanceConfig.configJson);
       for (const key of RUNTIME_BINDING_BOOTSTRAP_KEYS) {
-        const value = instanceConfig.configJson[key];
+        const value = stored[key];
         if (value !== undefined) {
           configInput[key] = value;
         }

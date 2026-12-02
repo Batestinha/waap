@@ -942,7 +942,7 @@ function pluginsModule(): OperatorConsoleModule {
     manifest: {
       id: 'plugins',
       title: 'Plugins',
-      description: 'Plugin catalog acquisition and installed-plugin management.',
+      description: 'Installing plugins from WABS and managing installed plugins.',
       navOrder: 90,
       permissions: ['operator_console.read', 'plugin.inspect', 'plugin.install', 'plugin.update', 'plugin.remove', 'plugin.trust', 'plugin.enable', 'plugin.configure'],
       actions: [
@@ -954,7 +954,7 @@ function pluginsModule(): OperatorConsoleModule {
           id: 'plugin-catalog',
           title: 'WABS',
           navLabel: 'WABS',
-          description: 'WhatsApp Bot Store. Discover, inspect, install, update, and manage plugin registry sources.',
+          description: 'WhatsApp Bot Store. Discover, inspect, install and update plugins, and manage other plugin sources.',
           path: '/plugins/wabs',
           apiPath: '/api/v1/plugin-store',
           renderer: 'pluginCatalog',

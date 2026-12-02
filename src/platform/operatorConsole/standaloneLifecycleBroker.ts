@@ -53,6 +53,8 @@ const INSTALLATION_ENV = [
   'REDIS_URL',
   'SECRET_ENCRYPTION_KEY',
   'SECRET_ENCRYPTION_KEY_FILE',
+  'WABS_INDEX_URL',
+  // Former name, read by docker-compose.yml when the new one is unset.
   'PLUGIN_OFFICIAL_REGISTRY_URL',
   'WABP_ARCHIVE_PUBLIC_URL',
   'NODE_ENV'

@@ -9,8 +9,8 @@ The runtime lives under `src/platform/pluginRuntime`.
 
 - **Bundled:** AI Assistant (`src/plugins/official/nl-assistant`) is the only
   plugin built into the image.
-- **Installed packages:** every other plugin is a package installed from a
-  registry such as WABS (see [Plugin store](plugin-store.md)), which the
+- **Installed packages:** every other plugin is a package installed from
+  WABS or another plugin source (see [WABS](wabs.md)), which the
   runtime manager verifies and loads.
 
 A plugin exports a `BotPlugin`: a manifest plus optional `registerCommands`,

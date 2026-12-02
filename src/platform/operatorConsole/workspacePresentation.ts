@@ -16,7 +16,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10, home: true },
   'access-permissions': { workspace: 'whatsapp', label: 'Contacts & bot access', order: 11 },
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },
-  'plugin-catalog': { workspace: 'plugins', label: 'Library & store', order: 20 },
+  'plugin-catalog': { workspace: 'plugins', label: 'Library & WABS', order: 20 },
   'group-control-traffic': { workspace: 'settings', label: 'Delivery', order: 30 },
   'platform-language': { workspace: 'settings', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'settings', label: 'Bot replies', order: 32 },

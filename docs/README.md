@@ -22,7 +22,7 @@ the console, signing in, backups, updating and how the parts fit together.
 | Document | What it covers |
 | --- | --- |
 | [Official plugins](official-plugins.md) | The official plugins, the superseded ones, and the services they offer each other. |
-| [Plugin store](plugin-store.md) | Registries, installing and updating, publishing to WABS, sideloading, security. |
+| [WABS (WhatsApp Bot Store)](wabs.md) | Plugin sources, installing and updating, publishing to WABS, sideloading, security. |
 | [Plugin runtime](plugin-runtime-v0.2.md) | Manifests, hooks, commands, services, private messages, identity, and what each Core API version added. |
 | [Plugin SDK](../packages/plugin-sdk/README.md) | `@wabs/plugin-sdk`, module by module. |
 | [Command audiences and conversations](plugin-command-interactions.md) | `interactionPolicy`: where a command's questions and results go. |

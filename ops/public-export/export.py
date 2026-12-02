@@ -34,7 +34,7 @@ MENTION_ALLOWED = {
     '.dockerignore', 'docker-compose.production.yml', '.env.docker.example', 'docs/docker.md',
     'docs/operations-reference.md', 'docs/README.md', 'docs/topomare-mfa-whatsapp-delivery.md',
     'docs/wabp-backup-restore-rehearsal.md', 'docs/phone-ui-testing.md', 'scripts/check-plugin-bundle.mjs',
-    'docs/official-plugins.md', 'docs/plugin-store.md', 'ops/dependencies/README.md',
+    'docs/official-plugins.md', 'docs/wabs.md', 'ops/dependencies/README.md',
 }
 STATIC_DENY = [r'strongsidecar', r'topomare-private', r'169\.254\.74\.1', r'/home/(?:sidecar|strongsidecar)\b',
                r'disroot\.org', r'simplelogin', r'Diogo', r'Magn[eé]lson', r'Giz\.ela']

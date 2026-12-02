@@ -376,7 +376,7 @@ export class PluginStoreService {
   ): Promise<OperatorConsoleRegistryStatus> {
     const source = await this.registrySourceById(id);
     if (source && !source.mutable) {
-      throw new Error(`Registry source ${id} is managed by configuration.`);
+      throw new Error(`Plugin source ${id} is managed by configuration.`);
     }
     const row = await this.db.pluginRegistrySource.update({
       where: { id },
@@ -394,7 +394,7 @@ export class PluginStoreService {
   async deleteRegistrySource(id: string): Promise<{ ok: true; id: string }> {
     const source = await this.registrySourceById(id);
     if (source && !source.mutable) {
-      throw new Error(`Registry source ${id} is managed by configuration.`);
+      throw new Error(`Plugin source ${id} is managed by configuration.`);
     }
     const row = await this.db.pluginRegistrySource.delete({ where: { id } });
     await this.auditOperatorConsole('plugin.registry_source.deleted', { id: row.id, url: row.url });
@@ -404,7 +404,7 @@ export class PluginStoreService {
   async checkRegistrySource(id: string): Promise<RegistryLoadResult> {
     const source = await this.registrySourceById(id);
     if (!source) {
-      throw new Error(`Unknown registry source: ${id}`);
+      throw new Error(`Unknown plugin source: ${id}`);
     }
     return this.loadRegistryIndexForSource(source, true);
   }
@@ -443,7 +443,7 @@ export class PluginStoreService {
     return this.updates.run(mode, async () => {
       const store = await this.getStore();
       if (store.registries.some(r => r.enabled) && !store.registries.some(r => r.enabled && r.ok)) {
-        throw new Error('No enabled plugin registry could be reached. Check Sources and retry.');
+        throw new Error('Neither WABS nor another enabled plugin source could be reached. Check Sources and retry.');
       }
       return store.plugins;
     }, async (pluginId, version, check) => {
@@ -697,14 +697,14 @@ export class PluginStoreService {
   }
 
   private officialRegistrySource(existing: OperatorConsoleRegistrySource[]): OperatorConsoleRegistrySource | undefined {
-    const url = this.config.PLUGIN_OFFICIAL_REGISTRY_URL.trim();
-    if (!url || this.config.PLUGIN_DISABLE_OFFICIAL_REGISTRY || existing.some((source) => source.url === url)) {
+    const url = this.config.WABS_INDEX_URL.trim();
+    if (!url || this.config.WABS_DISABLED || existing.some((source) => source.url === url)) {
       return undefined;
     }
     return {
       id: 'official',
       type: 'official',
-      name: 'Official Plugin Registry',
+      name: 'WABS',
       url,
       enabled: true,
       mutable: false,
@@ -719,7 +719,7 @@ export class PluginStoreService {
     const rows = [...existing];
     const existingUrls = new Set(rows.map((source) => source.url));
     const seenBootstrapUrls = new Set<string>();
-    for (const [index, rawUrl] of this.config.PLUGIN_REGISTRY_INDEX_PATHS.entries()) {
+    for (const [index, rawUrl] of this.config.PLUGIN_SOURCE_INDEX_PATHS.entries()) {
       const url = rawUrl.trim();
       if (!url || existingUrls.has(url) || seenBootstrapUrls.has(url)) {
         continue;
@@ -727,7 +727,7 @@ export class PluginStoreService {
       seenBootstrapUrls.add(url);
       const row = await this.db.pluginRegistrySource.create({
         data: {
-          name: `Bootstrap registry ${index + 1}`,
+          name: `Plugin source ${index + 1}`,
           url,
           trustLabel: 'environment',
           enabled: true
@@ -1152,7 +1152,7 @@ function installBlockedReason(input: {
     return `Requires core API ${input.latest.version.coreApiRange}; current core API is ${PLUGIN_CORE_API_VERSION}.`;
   }
   if (!input.installed && !input.bundled && !input.latestCompatible) {
-    return 'No compatible registry source is configured.';
+    return 'No plugin source offers a compatible version.';
   }
   if (!input.installed && !input.bundled && input.latestCompatible?.version.integrations === undefined) {
     return 'This release needs an updated package that declares its plugin relationships.';
@@ -1221,7 +1221,7 @@ function safetyReview(
     requiredBotCapabilities: row?.requiredBotCapabilities ?? packageManifest?.requiredBotCapabilities ?? [],
     trustLevel: installation?.trustLevel ?? row?.trust ?? 'UNSAFE',
     hasChecksum: row?.hasChecksum ?? Boolean(installation?.checksumSha256),
-    note: 'Registry metadata is advisory. Package manifests, SHA-256 checksums, compatibility, and local loading policy are checked before loading.'
+    note: 'Metadata from WABS and other plugin sources is advisory. Package manifests, SHA-256 checksums, compatibility, and local loading policy are checked before loading.'
   };
 }
 

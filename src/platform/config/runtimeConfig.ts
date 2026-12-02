@@ -2,8 +2,9 @@ import { withSecretEncryptionKeyFromFile } from './instanceSecret';
 import { chatArchiveWebConfigFromAppConfig } from '../chatArchive/chatArchiveWebConfig';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { WABS_OFFICIAL_REGISTRY_URL } from '../pluginRuntime/manager/wabsOfficialRegistry';
+import { DEFAULT_WABS_INDEX_URL } from '../pluginRuntime/manager/wabsIndex';
 import { loadRuntimeEnv } from './env';
+import { withCurrentSettingNames } from './formerSettingNames';
 import { commaSeparatedList, optionalUrlString, readStrictDeploymentSecretFile } from './configPrimitives';
 import {
   readTopomareDeploymentSecrets,
@@ -105,9 +106,9 @@ export const appConfigSchema = z.object({
   MEDIA_STORAGE_DIR: z.string().min(1).default('/app/data/media-storage'),
   PLUGIN_INSTALL_DIR: z.string().min(1).default('/app/data/plugin-installations'),
   PLUGIN_DATABASE_DIR: z.string().min(1).default('/app/data/plugin-databases'),
-  PLUGIN_OFFICIAL_REGISTRY_URL: optionalUrlStringWithDefault(WABS_OFFICIAL_REGISTRY_URL),
-  PLUGIN_DISABLE_OFFICIAL_REGISTRY: booleanValue(false),
-  PLUGIN_REGISTRY_INDEX_PATHS: commaSeparatedList,
+  WABS_INDEX_URL: optionalUrlStringWithDefault(DEFAULT_WABS_INDEX_URL),
+  WABS_DISABLED: booleanValue(false),
+  PLUGIN_SOURCE_INDEX_PATHS: commaSeparatedList,
   PLUGIN_ALLOW_SIDELOAD: booleanValue(false),
   PLUGIN_ALLOW_LOCAL_DEV: booleanValue(false),
   PLUGIN_ALLOW_UNVERIFIED_LOAD: booleanValue(false),
@@ -204,7 +205,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 }
 
 export function parseAppConfigEnv(env: NodeJS.ProcessEnv): AppConfig {
-  return parseAppConfigInput(selectBootstrapEnv(withSecretEncryptionKeyFromFile(env)));
+  return parseAppConfigInput(selectBootstrapEnv(withCurrentSettingNames(withSecretEncryptionKeyFromFile(env))));
 }
 
 /**

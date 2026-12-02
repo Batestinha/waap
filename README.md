@@ -5,7 +5,7 @@ communities: groups and their sub-groups, members and roles, events, polls,
 welcomes for newcomers, chat archives and more. You run it on your own machine
 or server, link one or more WhatsApp accounts to it, and manage everything from
 a web console. Features beyond the core come as plugins from the
-[WABS registry](https://github.com/Batestinha/wabs), which you install from the
+[WABS](https://github.com/Batestinha/wabs), which you install from the
 console.
 
 WABP needs no website, domain or external login service. It works on a home
@@ -195,7 +195,7 @@ More detail:
   console sign-in (local accounts, OpenID Connect, Topomare).
 - [docs/plugin-runtime-v0.2.md](docs/plugin-runtime-v0.2.md): the plugin model
   and what each Core API version added.
-- [docs/plugin-store.md](docs/plugin-store.md): the plugin store.
+- [docs/wabs.md](docs/wabs.md): WABS (WhatsApp Bot Store).
 - [docs/official-plugins.md](docs/official-plugins.md): the official plugins.
 
 ## Development

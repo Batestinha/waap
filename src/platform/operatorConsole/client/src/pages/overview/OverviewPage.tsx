@@ -140,7 +140,7 @@ function OverviewPlugins(props: { data: OperatorConsoleOverviewState }): ReactEl
   const plugins = props.data.plugins;
   const rows = plugins.rows.filter(plugin => plugin.updateAvailable || !plugin.compatible).slice(0, 8);
   const issues = [
-    plugins.registryIssues ? `${plugins.registryIssues} store ${plugins.registryIssues === 1 ? 'problem' : 'problems'}` : null,
+    plugins.registryIssues ? `${plugins.registryIssues} plugin source ${plugins.registryIssues === 1 ? 'problem' : 'problems'}` : null,
     plugins.incompatible ? `${plugins.incompatible} incompatible` : null,
     plugins.skippedRuntimePlugins ? `${plugins.skippedRuntimePlugins} not loaded` : null
   ].filter(Boolean);

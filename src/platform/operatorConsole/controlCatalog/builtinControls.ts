@@ -1,5 +1,5 @@
 import { CHAT_ARCHIVE_NOTICE_TEMPLATE_UI } from '../../chatArchive/chatArchiveNoticeTemplate';
-import { WABS_OFFICIAL_REGISTRY_URL } from '../../pluginRuntime/manager/wabsOfficialRegistry';
+import { DEFAULT_WABS_INDEX_URL } from '../../pluginRuntime/manager/wabsIndex';
 import { defineControl } from './define';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from './types';
 import { DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID, primaryEligibleTransportProviders } from '../../transport/providerRegistry';
@@ -298,9 +298,9 @@ export const RUNTIME_BINDING_CONFIG_CONTROL_KEYS = [
   'MEDIA_STORAGE_DIR',
   'PLUGIN_INSTALL_DIR',
   'PLUGIN_DATABASE_DIR',
-  'PLUGIN_OFFICIAL_REGISTRY_URL',
-  'PLUGIN_DISABLE_OFFICIAL_REGISTRY',
-  'PLUGIN_REGISTRY_INDEX_PATHS',
+  'WABS_INDEX_URL',
+  'WABS_DISABLED',
+  'PLUGIN_SOURCE_INDEX_PATHS',
   'PLUGIN_ALLOW_LOCAL_DEV',
   'PLUGIN_MAX_PACKAGE_BYTES',
   'START_ON_OPERATOR_CONSOLE_BOOT'
@@ -386,9 +386,9 @@ export const builtinControls: ControlDescriptor[] = [
   runtimeBindingConfigControl({ key: 'MEDIA_STORAGE_DIR', description: 'Media storage directory inside the named volume.', order: 130, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/media-storage', domain: 'container-runtime', section: 'Storage' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_INSTALL_DIR', description: 'Trusted plugin installation directory inside the named volume.', order: 140, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/plugin-installations', domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_DATABASE_DIR', description: 'Plugin-owned SQLite database directory inside the named volume.', order: 150, schema: { type: 'string', format: 'path' }, ui: { widget: 'path' }, defaultValue: '/app/data/plugin-databases', domain: 'plugins', section: 'Plugin Runtime' }),
-  runtimeBindingConfigControl({ key: 'PLUGIN_OFFICIAL_REGISTRY_URL', description: 'Default official plugin registry index URL shown in Plugin Catalog.', order: 160, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: WABS_OFFICIAL_REGISTRY_URL, domain: 'plugins', section: 'Plugin Runtime' }),
-  runtimeBindingConfigControl({ key: 'PLUGIN_DISABLE_OFFICIAL_REGISTRY', description: 'Disable loading the configured official plugin registry.', order: 170, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
-  runtimeBindingConfigControl({ key: 'PLUGIN_REGISTRY_INDEX_PATHS', description: 'Bootstrap registry index paths used by plugin discovery.', order: 180, schema: { type: 'array', items: { type: 'string', format: 'path' } }, ui: { widget: 'tags' }, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'WABS_INDEX_URL', description: 'Index URL of WABS (WhatsApp Bot Store).', order: 160, schema: { type: 'string', format: 'url' }, ui: { widget: 'url' }, defaultValue: DEFAULT_WABS_INDEX_URL, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'WABS_DISABLED', description: 'Stop loading plugins from WABS.', order: 170, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
+  runtimeBindingConfigControl({ key: 'PLUGIN_SOURCE_INDEX_PATHS', description: 'Index paths or URLs of additional plugin sources.', order: 180, schema: { type: 'array', items: { type: 'string', format: 'path' } }, ui: { widget: 'tags' }, domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_ALLOW_LOCAL_DEV', description: 'Allow local development plugin directories to load.', order: 190, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'PLUGIN_MAX_PACKAGE_BYTES', description: 'Maximum accepted plugin package size.', order: 210, schema: { type: 'number', unit: 'bytes', min: 1, max: 1073741824 }, ui: { widget: 'number' }, defaultValue: 52428800, domain: 'plugins', section: 'Plugin Runtime' }),
   runtimeBindingConfigControl({ key: 'START_ON_OPERATOR_CONSOLE_BOOT', label: 'Start on console boot', description: 'Start this account when the operator console starts.', order: 230, schema: { type: 'boolean' }, ui: { widget: 'toggle' }, defaultValue: false, domain: 'container-runtime', section: 'Container Runtime' }),

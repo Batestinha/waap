@@ -26,8 +26,8 @@ describe('plugin lifecycle commands', () => {
     const router = new CommandRouter({ authorize: async () => ({ allowed: true }), enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision } as never);
     registerPluginCommands(router, plugins as never, {} as never);
 
-    await expect(route(router, '/plugin registry')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'vendor.plugin@1.0.0 registry=test compatible=true trust=verified checksum=yes source=archive' }
+    await expect(route(router, '/plugin wabs')).resolves.toMatchObject({
+      response: { kind: 'text', text: 'vendor.plugin@1.0.0 from=test compatible=true trust=verified checksum=yes source=archive' }
     });
     await expect(route(router, '/plugin install')).resolves.toMatchObject({
       response: { kind: 'text', text: 'Usage: /plugin install plugin.id [version]' }
@@ -124,7 +124,7 @@ describe('plugin lifecycle commands', () => {
 function lifecyclePlugins(overrides: Record<string, unknown> = {}) {
   return {
     listPluginSummaries: vi.fn(async () => []),
-    listRegistry: vi.fn(async () => ['vendor.plugin@1.0.0 registry=test compatible=true trust=verified checksum=yes source=archive']),
+    listRegistry: vi.fn(async () => ['vendor.plugin@1.0.0 from=test compatible=true trust=verified checksum=yes source=archive']),
     install: vi.fn(async () => summary('ARCHIVE', 'VERIFIED')),
     installSource: vi.fn(async () => summary('DIRECTORY', 'LOCAL_DEV')),
     update: vi.fn(async () => summary('ARCHIVE', 'VERIFIED')),

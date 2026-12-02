@@ -1090,7 +1090,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
 
   ...([
     ['plugin.list', '/plugin list', 'Read plugin instances.'],
-    ['plugin.registry', '/plugin registry', 'Read plugin registry metadata.'],
+    ['plugin.wabs', '/plugin wabs', 'Read WABS metadata.'],
     ['plugin.status', '/plugin status', 'Read plugin status.'],
     ['plugin.test', '/plugin test', 'Validate plugin manifest and empty config.'],
     ['plugin.explain', '/plugin explain', 'Explain plugin metadata and policy.']

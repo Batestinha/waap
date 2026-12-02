@@ -58,7 +58,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
     return <Space direction="vertical" size="large" className="full-width">
       {machineRead ? null : <Tabs activeKey={view} onChange={key => updateQuery({ view:key })} items={[
         { key:'installed', label:`Installed (${plugins.filter(plugin => plugin.installed).length})` },
-        { key:'store', label:'WABS · Plugin store' },
+        { key:'store', label:'WABS' },
         { key:'updates', label:`Updates (${plugins.filter(plugin => plugin.updateAvailable).length})` },
         { key:'sources', label:'Sources' }
       ]} />}
@@ -215,7 +215,7 @@ function RegistriesPanel(props: { data: Record<string, unknown>; onChanged: () =
         onFinish={async (values) => {
           try {
             await api('/api/v1/plugin-store/registries', { method: 'POST', bodyJson: { ...values, enabled: true } });
-            message.success('Registry added.');
+            message.success('Plugin source added.');
             props.onChanged();
           } catch (error) {
             message.error(errorMessage(error));
@@ -223,13 +223,13 @@ function RegistriesPanel(props: { data: Record<string, unknown>; onChanged: () =
         }}
       >
         <Form.Item name="name" label="Name"><Input /></Form.Item>
-        <Form.Item name="url" label="Registry URL" rules={[{ required: true }]}><Input /></Form.Item>
+        <Form.Item name="url" label="Index URL" rules={[{ required: true }]}><Input /></Form.Item>
         <Form.Item name="trustLabel" label="Trust label"><Input /></Form.Item>
-        <Button htmlType="submit" icon={<Plus size={15} />}>Add registry</Button>
+        <Button htmlType="submit" icon={<Plus size={15} />}>Add plugin source</Button>
       </Form>
       <Space direction="vertical" className="full-width">
         {registries.map((registry, index) => <PluginRegistryCard key={stringValue(registry.id, String(index))} registry={registry} onChanged={props.onChanged} />)}
-        {!registries.length ? <Typography.Text type="secondary">No registries configured.</Typography.Text> : null}
+        {!registries.length ? <Typography.Text type="secondary">No plugin sources configured.</Typography.Text> : null}
       </Space>
     </Space>
   );
@@ -253,7 +253,7 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
     if (!id || !mutable) return;
     try {
       await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}`, { method: 'PATCH', bodyJson });
-      message.success('Registry saved.');
+      message.success('Plugin source saved.');
       props.onChanged();
     } catch (error) {
       message.error(errorMessage(error));
@@ -262,14 +262,14 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
   const check = async () => {
     try {
       await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}/check`, { method: 'POST' });
-      message.success('Registry checked.');
+      message.success('Plugin source checked.');
       props.onChanged();
     } catch (error) {
       message.error(errorMessage(error));
     }
   };
   const remove = () => modal.confirm({
-    title: 'Delete registry',
+    title: 'Delete plugin source',
     content: `Delete ${name || url || id}?`,
     okButtonProps: { danger: true },
     onOk: async () => {

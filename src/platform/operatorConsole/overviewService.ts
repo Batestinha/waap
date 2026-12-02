@@ -103,7 +103,7 @@ export async function operatorNotificationSnapshot(deps: OperatorConsoleOverview
       const registry = record(raw);
       if (registry.ok !== false) continue;
       const id = stringValue(registry.id ?? registry.url);
-      result.incidents.push({ id: `plugin-registry:${id}`, severity: 'warning', domain: 'plugins', title: 'Plugin registry needs attention', detail: stringValue(registry.lastError, 'The registry could not be checked.'), primaryLabel: stringValue(registry.name, id), referenceId: id, actions: [pluginsAction()] });
+      result.incidents.push({ id: `plugin-registry:${id}`, severity: 'warning', domain: 'plugins', title: 'Plugin source needs attention', detail: stringValue(registry.lastError, 'The plugin source could not be checked.'), primaryLabel: stringValue(registry.name, id), referenceId: id, actions: [pluginsAction()] });
     }
     for (const raw of array(data.skippedRuntimePlugins)) {
       const plugin = record(raw);
@@ -461,8 +461,8 @@ function pluginIncidents(plugins: OperatorConsoleOverviewState['plugins']): Oper
       id: 'plugin-registry-issues',
       severity: 'warning',
       domain: 'plugins',
-      title: 'Plugin registry issue',
-      detail: `${plugins.registryIssues} plugin registry source${plugins.registryIssues === 1 ? '' : 's'} reported an error.`,
+      title: 'Plugin source problem',
+      detail: `${plugins.registryIssues} plugin source${plugins.registryIssues === 1 ? '' : 's'} reported an error.`,
       actions: [pluginsAction()]
     });
   }

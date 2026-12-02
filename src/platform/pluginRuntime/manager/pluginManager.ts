@@ -598,7 +598,7 @@ export class PluginManager {
     const indexes = await this.getRegistryIndexes();
     return registryVersions(indexes, pluginId).map((entry) => [
       `${entry.plugin.pluginId}@${entry.version.version}`,
-      `registry=${entry.registry.registryName}`,
+      `from=${entry.registry.registryName}`,
       `compatible=${entry.compatible}`,
       `trust=${entry.plugin.trust}`,
       `checksum=${entry.version.checksumSha256 ? 'yes' : 'no'}`,
@@ -628,7 +628,7 @@ export class PluginManager {
       const installation = installed.get(pluginId);
       return [
         `${pluginId}${manifest ? `: ${this.defaultDescription(manifest)}` : ''}`,
-        `registry=${registryIds.has(pluginId)}`,
+        `listed=${registryIds.has(pluginId)}`,
         `installed=${Boolean(installation)}`,
         `enabled=${enabledIds.has(pluginId)}`
       ].join(' ');
@@ -1412,7 +1412,7 @@ export class PluginManager {
     const indexes = await this.getRegistryIndexes();
     const selection = selectCompatibleRegistryVersion(indexes, pluginId, version);
     if (!selection) {
-      throw new Error(`Plugin ${pluginId}${version ? `@${version}` : ''} was not found in configured registries.`);
+      throw new Error(`Plugin ${pluginId}${version ? `@${version}` : ''} was not found in WABS or another configured plugin source.`);
     }
     if (selection.plugin.supersededBy) throw new Error(`Plugin ${pluginId} was replaced by ${selection.plugin.supersededBy}.`);
     if (!selection.compatible) {

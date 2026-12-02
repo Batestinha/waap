@@ -380,7 +380,7 @@ The operator console is a DB-backed configuration editor, account control surfac
 
 - **Accounts:** each account's Transport Providers tab (provider linking, the runtime panel with start/stop and **Always on**) and WhatsApp Web tab; Worker bots; Move a community.
 - **WhatsApp:** Chats (conversations and archives), Contacts & bot access, Groups & communities.
-- **Plugins:** Library & store, and each plugin's settings page.
+- **Plugins:** Library & WABS, and each plugin's settings page.
 - **Settings:** Delivery (pacing, cooldowns, private-message limits, read receipts), Language, Bot replies, Shared settings (scopes).
 - **Operations:** Attention (unresolved problems) and Diagnostics.
 

@@ -1,14 +1,14 @@
-# Plugin Store
+# WABS (WhatsApp Bot Store)
 
-The plugin store is a local operator-console feature. It is not a hosted marketplace and it does not let a remote service push code into a bot.
+WABS is the list of plugins WABP installs from. It is used from the local operator console: it is not a hosted marketplace and it does not let a remote service push code into a bot.
 
-The bot owner opens their own private operator console, reviews plugin metadata from configured static registries, and explicitly chooses install, update, remove, trust, config, and per-scope enablement actions. Registries provide metadata and package source URLs only. Package download, checksum verification, installation, trust decisions, and runtime loading happen locally inside the bot app.
+The bot owner opens their own private operator console, reviews plugin metadata from WABS and any other configured plugin source, and explicitly chooses install, update, remove, trust, config, and per-scope enablement actions. These sources provide metadata and package source URLs only. Package download, checksum verification, installation, trust decisions, and runtime loading happen locally inside the bot app.
 
-The console reads each registry at most every 5 minutes (`CONSOLE_REGISTRY_CACHE_TTL_MS`), so a release published to a registry can take that long to appear.
+The console reads each source at most every 5 minutes (`CONSOLE_REGISTRY_CACHE_TTL_MS`), so a newly published release can take that long to appear.
 
-Under **Plugins → Library & store → Updates**, **Update all** installs available compatible releases across the bot accounts sharing the installation. Its result shows which plugins updated, were skipped, or failed. The batch continues if the browser tab closes. **Automatic updates** starts off and checks hourly when enabled. **Exclude from automatic updates** lets the owner pin individual plugins, including ones that are already current. If a new release requires changing an exempt dependency, the automatic check skips that release. A manual update includes exempt plugins.
+Under **Plugins → Library & WABS → Updates**, **Update all** installs available compatible releases across the bot accounts sharing the installation. Its result shows which plugins updated, were skipped, or failed. The batch continues if the browser tab closes. **Automatic updates** starts off and checks hourly when enabled. **Exclude from automatic updates** lets the owner pin individual plugins, including ones that are already current. If a new release requires changing an exempt dependency, the automatic check skips that release. A manual update includes exempt plugins.
 
-**Plugins → Library & store** has four tabs. **Installed** shows the installed packages as cards; each card opens the plugin's page for package operations, scope enablement, safety review and settings. **WABS · Plugin store** browses and installs, with optional sideloading. **Updates** holds the updates described above, and **Sources** holds the official and custom registries.
+**Plugins → Library & WABS** has four tabs. **Installed** shows the installed packages as cards; each card opens the plugin's page for package operations, scope enablement, safety review and settings. **WABS** browses and installs, with optional sideloading. **Updates** holds the updates described above, and **Sources** holds WABS and any other plugin sources.
 
 For trusted host automation, the operator-console image includes a local machine command at
 `/app/dist/src/platform/operatorConsole/machineCli.js`. Invoke it with `docker exec` as
@@ -24,37 +24,37 @@ Per-plugin management detail also reports declared plugin-owned SQLite database 
 ## Architecture
 
 - Local operator console: owns install, update, remove, trust, config, and scope enablement.
-- Official registry: WABS at `https://batestinha.github.io/wabs/index.json`, configured by `PLUGIN_OFFICIAL_REGISTRY_URL` in the runtime policy.
-- Static registries: JSON indexes hosted anywhere the owner can reach, such as GitHub Pages.
+- WABS: the index at `https://batestinha.github.io/wabs/index.json`, configured by `WABS_INDEX_URL`.
+- Other plugin sources: JSON indexes hosted anywhere the owner can reach, such as GitHub Pages.
 - Package assets: archives hosted by plugin authors, commonly on GitHub Releases.
-- Local authority: registry metadata is advisory; the bot verifies package manifests and trust policy locally.
-- No remote mutation: a registry cannot install, enable, update, or trust a plugin by itself.
+- Local authority: source metadata is advisory; the bot verifies package manifests and trust policy locally.
+- No remote mutation: a plugin source cannot install, enable, update, or trust a plugin by itself.
 
-The model is closest to HACS/Home Assistant Community Store: local admin UI, external community repositories, default or curated registry lists, custom registries, and owner-controlled installs. This bot is stricter because plugins can request group-admin actions such as sending or deleting messages, removing members, locking groups, approving joins, or revoking invite links.
+The model is closest to HACS/Home Assistant Community Store: local admin UI, external community repositories, a default list, custom sources, and owner-controlled installs. This bot is stricter because plugins can request group-admin actions such as sending or deleting messages, removing members, locking groups, approving joins, or revoking invite links.
 
-## No-Domain Registry Setup
+## Hosting Your Own Plugin Source
 
 A plugin author or community can publish without owning a domain:
 
-1. Create a GitHub repository for registry metadata.
-2. Commit an `index.json` file matching the registry schema.
+1. Create a GitHub repository for the metadata.
+2. Commit an `index.json` file matching the index schema.
 3. Enable GitHub Pages for the repository.
 4. Publish plugin archives as GitHub Release assets.
-5. Reference release asset HTTPS URLs from the registry index.
+5. Reference release asset HTTPS URLs from the index.
 
-The bot owner adds the GitHub Pages URL under Plugins → Library & store → **Sources** in their local operator console. Adding a registry does not install anything.
+The bot owner adds the GitHub Pages URL under Plugins → Library & WABS → **Sources** in their local operator console. Adding a source does not install anything.
 
-## Official Registry
+## The WABS Index
 
-The platform loads an official registry by default from:
+WABP loads the WABS index by default from:
 
 ```env
-PLUGIN_OFFICIAL_REGISTRY_URL=https://batestinha.github.io/wabs/index.json
+WABS_INDEX_URL=https://batestinha.github.io/wabs/index.json
 ```
 
-Set `PLUGIN_DISABLE_OFFICIAL_REGISTRY=true` to hide and stop loading the official source. Custom and bootstrap registries remain explicit owner-controlled sources. The official registry can offer first-party plugins that are not bundled or installed by default. Its metadata is still advisory: local install, trust, configuration, and scope enablement remain operator decisions.
+Set `WABS_DISABLED=true` to hide WABS and stop loading it. Other plugin sources (added in the console, or listed in `PLUGIN_SOURCE_INDEX_PATHS`) remain owner-controlled. WABS can offer first-party plugins that are not bundled or installed by default. Its metadata is still advisory: local install, trust, configuration, and scope enablement remain operator decisions.
 
-WABP includes the bundled AI Assistant; every other official plugin comes from WABS (see [Official plugins](official-plugins.md)). A registry entry may name a successor in `supersededBy`, as WABS does for Moderation, Community Subgroups and Workspace Connector. Each optional plugin has its own source repository, lockfile, tests, localization catalogs, and immutable release archive. Opening the catalog downloads metadata; installing a plugin downloads its archive and verifies its SHA-256 digest before publishing an immutable local installation. Publishing, installing, and loading packages do not require signing keys. Local development and operator loading policies remain authoritative during upgrades.
+WABP includes the bundled AI Assistant; every other official plugin comes from WABS (see [Official plugins](official-plugins.md)). An entry may name a successor in `supersededBy`, as WABS does for Moderation, Community Subgroups and Workspace Connector. Each optional plugin has its own source repository, lockfile, tests, localization catalogs, and immutable release archive. Opening WABS downloads metadata; installing a plugin downloads its archive and verifies its SHA-256 digest before publishing an immutable local installation. Publishing, installing, and loading packages do not require signing keys. Local development and operator loading policies remain authoritative during upgrades.
 
 An existing installation must migrate in place before using an image that removes the old catalog files. Keep plugin IDs, scope instances, raw configuration JSON, enabled flags, plugin databases, and queued deliveries. Stage verified replacement packages first, then adopt installation references under the release recovery transaction. Never uninstall and reinstall to perform this migration. If staging, compatibility, state checks, or recovery evidence fails, retain the current release.
 
@@ -68,7 +68,7 @@ Rollback restores package references while retaining settings, records, delivery
 
 ## Plugin Title And Author
 
-Every plugin declares its own title and author. WABP shows exactly what the plugin declares, as the title and a "by <author>" line, and never substitutes a registry field, a category or the plugin ID.
+Every plugin declares its own title and author. WABP shows exactly what the plugin declares, as the title and a "by <author>" line, and never substitutes an index field, a category or the plugin ID.
 
 - Packaged plugins declare both in `wa-plugin.json`, which must use `"schemaVersion"` 2 or 3 (3 for packages that declare `memberSubscriptions`):
 
@@ -85,7 +85,7 @@ Every plugin declares its own title and author. WABP shows exactly what the plug
 - WABP refuses to install or update a package that doesn't declare them. `schemaVersion` 1 packages are no longer installable; ones installed before the rule keep loading and show "Author not declared" until they are updated.
 - If the exported `BotPlugin.manifest` repeats `name` or `author`, they must match `wa-plugin.json`.
 - Plugins bundled into WABP declare `name` and `author` in their `PluginManifest`; WABP will not start one that doesn't.
-- Registries republish each plugin's declared `name` and `author` in its entry, so plugins that aren't installed yet show them too. WABP rejects a registry index with an entry that lacks them.
+- WABS and other sources republish each plugin's declared `name` and `author` in its entry, so plugins that aren't installed yet show them too. WABP rejects an index with an entry that lacks them.
 
 
 ```json
@@ -146,9 +146,9 @@ Every plugin declares its own title and author. WABP shows exactly what the plug
 
 Optional display fields include `category`, `tags`, `homepageUrl`, `docsUrl`, `changelogUrl`, `supportUrl`, `license`, `iconUrl`, `screenshots`, `privacyNotes`, `dataStored`, `networkAccess`, and `configUiSchema`. Do not rely on `configUiSchema` for security. Runtime config is still validated by the plugin config schema.
 
-Registry `operatorConsole` metadata is advisory preview data. The installed package's `wa-plugin.json` is the local authority and must include matching `operatorConsole` metadata for plugin config paths. Each control may only represent plugin-scope config for that package's own plugin ID. Paths intentionally not surfaced in the console must appear in `internalConfigPaths` with a reason. When trusted plugin code is imported, the runtime compares package-declared config paths with the plugin's actual config defaults.
+`operatorConsole` metadata in an index is advisory preview data. The installed package's `wa-plugin.json` is the local authority and must include matching `operatorConsole` metadata for plugin config paths. Each control may only represent plugin-scope config for that package's own plugin ID. Paths intentionally not surfaced in the console must appear in `internalConfigPaths` with a reason. When trusted plugin code is imported, the runtime compares package-declared config paths with the plugin's actual config defaults.
 
-Every plugin operator-console control must declare `ui.helpText`. The console renders it as the operator-facing tooltip for that setting, and registry/package validation rejects plugin controls that omit it.
+Every plugin operator-console control must declare `ui.helpText`. The console renders it as the operator-facing tooltip for that setting, and index/package validation rejects plugin controls that omit it.
 
 ## Publishing to WABS
 
@@ -156,7 +156,7 @@ The official plugins publish like this:
 
 1. A plugin release runs the repository's release workflow on a merged commit. It builds `<plugin-id>-<version>.tgz` reproducibly, so the release archive has the same SHA-256 as a local build of that commit.
 2. A WABS pull request adds a version entry to `plugins/<plugin-id>.json`. The entry repeats the manifest fields of the plugin's previous entry, taken from the new archive's `wa-plugin.json`, plus `source` (the release asset URL) and `checksumSha256`. WABS CI validates the index; merging it publishes the index on GitHub Pages.
-3. Operators then see the release in their console (after the registry cache refresh, at most 5 minutes) and install it with **Update all** or from the plugin's page.
+3. Operators then see the release in their console (after the cache refresh, at most 5 minutes) and install it with **Update all** or from the plugin's page.
 
 Publish a release only once the cores it needs (`coreApiRange`) are live where it will be installed; an older core refuses it.
 
@@ -166,10 +166,10 @@ Publishing is intentionally decentralized:
 
 1. The plugin author packages a plugin with a safe `wa-plugin.json` manifest.
 2. The author publishes a release asset, usually a `.tgz` archive.
-3. The author either submits a registry-index PR to a curated registry or hosts an independent registry URL.
-4. The bot owner adds the registry URL locally and chooses what to install.
+3. The author either submits a pull request to WABS or hosts an independent index.
+4. The bot owner adds that index URL locally, if it is not WABS, and chooses what to install.
 
-There are no public upload accounts, payments, ratings, comments, popularity metrics, or remote registry-driven bot mutations in this design.
+There are no public upload accounts, payments, ratings, comments, popularity metrics, or remotely driven bot changes in this design.
 
 ## Sideloading
 
@@ -189,16 +189,16 @@ Supported sideload source kinds are `directory`, `archive`, `npm`, and `git`. Fo
 
 - Installs and updates never enable a plugin in any scope.
 - Scope enablement is explicit and per scope.
-- Dangerous actions must be declared and shown before install or update when registry metadata provides them; the package manifest is verified locally before installation.
+- Dangerous actions must be declared and shown before install or update when source metadata provides them; the package manifest is verified locally before installation.
 - Checksum verification is strict where metadata is provided.
 - Remote package archive downloads require HTTPS, HTTPS-preserving redirects, and the `PLUGIN_MAX_PACKAGE_BYTES` limit.
-- Registry metadata is not authority. The local package manifest and trust policy are authority.
-- Untrusted code is not imported for registry listing or install previews.
+- Source metadata is not authority. The local package manifest and trust policy are authority.
+- Untrusted code is not imported for listings or install previews.
 - Runtime code is imported only after compatibility checks and operator confirmation for unverified packages.
 - `UNSAFE` installations load after operator confirmation; the warning is advisory and audited.
 - In-process Node plugins are not a strong sandbox. Once loaded, trusted plugin code runs with normal Node process privileges.
 - Updates that add dangerous actions should be reviewed before installation and before any scope is enabled.
-- All install, update, remove, trust, enable, config, registry-source, and sideload changes from the operator console are audited with `source: "operator-console"` metadata.
+- All install, update, remove, trust, enable, config, plugin-source, and sideload changes from the operator console are audited with `source: "operator-console"` metadata.
 
 
 ## Immutable release preparation
@@ -207,8 +207,8 @@ Archive and Git packages are prepared privately and published by atomic rename u
 
 Verification retains the pinned source checksum. It checks extracted files against their content identity and reports drift without adopting the changed checksum. Unreferenced prepared candidates may remain on disk after validation failure; release-aware retention must protect every active, previous and retained release before removing unreferenced artifacts.
 
-`PluginPackageSourceService({ requireChecksum: true, ... })` is the preparation boundary for adoption and automated promotion. It accepts only archives with an explicit matching SHA-256 checksum. Registry labels and operator trust arguments cannot bypass the checksum requirement. The ordinary manual sideload policy remains separate.
+`PluginPackageSourceService({ requireChecksum: true, ... })` is the preparation boundary for adoption and automated promotion. It accepts only archives with an explicit matching SHA-256 checksum. Source labels and operator trust arguments cannot bypass the checksum requirement. The ordinary manual sideload policy remains separate.
 
 Both local and downloaded archives have a default 50 MiB compressed limit and 256 MiB expanded tar limit. Extraction validates header checksums, bounds, end markers and unique paths, rejects links/devices and ambiguous package roots, and never runs package code. Git preparation checks the private snapshot against the source before publishing it. Plugin installation, configuration adoption and data migrations remain separate operations.
 
-Existing registry entries using the retired `signed_bundle` source kind decode as ordinary archives; historical signature fields are ignored. The database migration converts installed source kinds to `ARCHIVE`, removes obsolete signature fields and publisher-key settings, and preserves package paths, checksums, versions, plugin data, and scope configuration. Registry conversion changes only retired signing metadata: archive bytes, URLs, checksums, permissions, and compatibility remain immutable.
+Existing index entries using the retired `signed_bundle` source kind decode as ordinary archives; historical signature fields are ignored. The database migration converts installed source kinds to `ARCHIVE`, removes obsolete signature fields and publisher-key settings, and preserves package paths, checksums, versions, plugin data, and scope configuration. Index conversion changes only retired signing metadata: archive bytes, URLs, checksums, permissions, and compatibility remain immutable.

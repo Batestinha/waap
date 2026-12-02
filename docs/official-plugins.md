@@ -5,14 +5,14 @@ conversations, jobs and the console. Community features come as plugins:
 
 - **Bundled:** AI Assistant (`official.nl-assistant`) ships inside the image,
   under `src/plugins/official/nl-assistant`.
-- **Everything else** lives in its own repository and is published in the
-  [WABS registry](https://github.com/Batestinha/wabs). You install it from the
-  console (Plugins → Library & store → **WABS · Plugin store**), then enable and configure it per scope.
+- **Everything else** lives in its own repository and is published in
+  [WABS](https://github.com/Batestinha/wabs). You install it from the
+  console (Plugins → Library & WABS → **WABS**), then enable and configure it per scope.
 
-Opening the catalog downloads only metadata. Installing or updating a plugin
+Opening WABS downloads only metadata. Installing or updating a plugin
 downloads its immutable release archive and checks its SHA-256 checksum first.
 WABS lists the versions and the core API range each release needs; see
-[Plugin store](plugin-store.md).
+[WABS](wabs.md).
 
 ## The plugins
 
@@ -20,19 +20,19 @@ WABS lists the versions and the core API range each release needs; see
 | --- | --- | --- |
 | [Address Book Sync](https://github.com/Batestinha/wabp-plugin-address-book-sync) | `official.address-book-sync` | Saves group members to the bot's WhatsApp contacts once it learns their names; retries pending contacts and repairs labels it saved before. |
 | [Archive Courier](https://github.com/Batestinha/wabp-plugin-send-group-history) | `official.archive-courier` | Privately sends readable group archives: automatically to newcomers, or on request to an eligible recipient. |
-| [Bot News](https://github.com/Batestinha/wabp-plugin-bot-news) | `official.bot-news` | News about the bot (new features, commands, rule changes), posted once in a community's updates group, which members join with `/updates`. Split from Onboarding & Updates. |
-| [Calendar](https://github.com/Batestinha/wabp-plugin-workspace-calendar) | `official.calendar` | Publishes a community's event schedule to the Workspace calendar feed. |
+| [Bot News](https://github.com/Batestinha/wabp-plugin-bot-news) | `official.bot-news` | News about the bot (new features, commands, rule changes), posted once in a community's updates group, which members join with `/updates`. |
+| [Calendar](https://github.com/Batestinha/wabp-plugin-workspace-calendar) | `official.calendar` | Publishes a community's event schedule to the calendar feed of the workspace connected to the bot account. |
 | [Chat Archive](https://github.com/Batestinha/wabp-plugin-chat-archive) | `official.chat-archive` | Decides who may read which retained chats on the archive website, and what `/chatarchive` offers. |
 | [Event Manager](https://github.com/Batestinha/wabp-plugin-community-events) | `official.event-manager` | Creates and edits events, tracks attendance with polls, and manages event groups and announcements (`/event`). |
 | [Geocoder](https://github.com/Batestinha/wabp-plugin-geocoder) | `official.geocoder` | Service-only: turns place names into coordinates, time zones and map links for other plugins. |
-| [Admin Assistant](https://github.com/Batestinha/wabp-plugin-community-admin) | `official.admin-assistant` | Membership, join requests, group settings, subgroups, rules and moderation: reports, warnings, suspensions and expulsions (`/admin`). |
-| [Integration Manager](https://github.com/Batestinha/wabp-plugin-workspace-connector) | `official.integration-manager` | Connects the bot to a Workspace: account registration and linking (`/register`), and requests, replies and notices for the enabled integrations (`/workspace`). |
-| [Onboarding](https://github.com/Batestinha/wabp-plugin-onboarding) | `official.onboarding` | Private welcomes with the group rules, a welcome gate and its welcome group, and the late welcome (`/onboarding`). Was Onboarding & Updates up to 0.7.2. |
+| [Admin Assistant](https://github.com/Batestinha/wabp-plugin-community-admin) | `official.admin-assistant` | Membership, join requests, group settings, subgroups, rules and moderation: reports, warnings, suspensions, expulsions, and protection against spam and raids (`/admin`). |
+| [Integration Manager](https://github.com/Batestinha/wabp-plugin-workspace-connector) | `official.integration-manager` | Connects a bot account to an external workspace, such as a community's website: account registration and linking (`/register`), and requests, replies and notices for the enabled integrations (`/workspace`). |
+| [Onboarding](https://github.com/Batestinha/wabp-plugin-onboarding) | `official.onboarding` | Private welcomes with the group rules, a welcome gate and its welcome group, and the late welcome (`/onboarding`). |
 | [Piwigo Gallery](https://github.com/Batestinha/wabp-plugin-piwigo-gallery) | `official.piwigo-gallery` | Members upload photos and videos to Piwigo albums with `/gallery`. |
 | [Poll Assistant](https://github.com/Batestinha/wabp-plugin-poll-assistant) | `official.poll-assistant` | Polls for decisions, surveys and quantity totals, in the group or privately, with configured follow-up actions (`/poll`). |
 | [Sticker Thief](https://github.com/Batestinha/wabp-plugin-sticker-thief) | `official.sticker-thief` | Collects stickers shared in enabled groups or found in their archives; members request them or subscribe to digests (`/stickers`). |
 | [Sticky Member Tags](https://github.com/Batestinha/wabp-plugin-community-permanent-member-tag) | `official.sticky-member-tags` | Keeps the bot's own WhatsApp member tag the same across selected groups. |
-| [Weather](https://github.com/Batestinha/wabp-plugin-weather) | `official.weather` | Current weather and forecasts with `/weather`, plus marine conditions and tides for supported Portuguese stations. |
+| [Weather](https://github.com/Batestinha/wabp-plugin-weather) | `official.weather` | Current weather and forecasts with `/weather`, including marine conditions and tides for coastal places. |
 
 Integration Manager kept the repository of the plugin it replaced, so its
 repository is still named `wabp-plugin-workspace-connector`. Event

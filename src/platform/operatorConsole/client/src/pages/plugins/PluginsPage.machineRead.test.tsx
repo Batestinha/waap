@@ -75,6 +75,13 @@ describe('machine reader plugin catalog', () => {
     expect(html).toMatch(/Requires<\/dt>[^]*?Integration Manager[^]*?\^1\.0\.0/);
     expect(html).toMatch(/Supports<\/dt>[^]*?Calendar/);
   });
+  it('names a plugin once under Supports when it backs several integrations', () => {
+    const integration = catalog[0]!.integrations![0]!;
+    usePageData.mockReturnValue({data:{plugins:[{...catalog[0],integrations:[integration,{...integration,description:'Second use'}]}]},loading:false,error:'',reload:vi.fn()});
+    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/wabs']}><PluginsPage {...props} /></MemoryRouter>);
+    const supports=html.match(/Supports<\/dt><dd><ul>([^]*?)<\/ul>/)![1]!;
+    expect(supports.match(/<li/g)).toHaveLength(1);
+  });
   it('shows installed and update requirements in the Package tab and preserves the scope in dependency links', () => {
     usePageData.mockReturnValue({data:{plugins:catalog},loading:false,error:'',reload:vi.fn()});
     useOptionalPageData.mockReturnValue({data:{plugin:catalog[0],dependencyStatus:[
