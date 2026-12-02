@@ -144,7 +144,7 @@ export class StandaloneLifecycleBroker {
       ...(overlay ? ['-f', overlay] : []), '-p', project, '--profile', 'account-runtime'];
     const args = request.action === 'stop'
       ? [...base, 'stop', 'bot']
-      : [...base, 'up', '-d', '--no-build', '--force-recreate', 'bot'];
+      : [...base, 'up', '-d', '--no-build', ...(env.WABP_APPLICATION_IMAGE?.includes('@sha256:') ? ['--pull', 'never'] : []), '--force-recreate', 'bot'];
     this.log(`[lifecycle-broker] ${request.action} ${request.runtimeBindingId} (${project})`);
     const outcome = await this.run(args, env);
     this.log(`[lifecycle-broker] ${request.action} ${request.runtimeBindingId} exited ${outcome.exitCode}`);
