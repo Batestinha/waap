@@ -30,7 +30,7 @@ describe('private archive notice', () => {
     await h.service.sendForInvocation(context('scope'));
     expect([...h.rows.values()]).toEqual([{ ...[...h.rows.values()][0], chatId: '351900000001@c.us', payload: {
       kind: 'text', text: `Alex, Coast: ${url}`, idempotencyKey: [...h.rows.keys()][0],
-      urlPreview: { url, title: 'Topo & Maré Chat Archive', description: 'Browse the group history and personal conversations available to you.' }
+      urlPreview: { url, title: 'Chat Archive', description: 'Browse the group history and personal conversations available to you.' }
     } }]);
     expect(h.rows.size).toBe(1);
   });
@@ -62,7 +62,7 @@ describe('private archive notice', () => {
   it('uses localized defaults and cannot suppress the configured URL with an empty conditional result', async () => {
     const h = harness({ archiveUrl: url, template: '', scopeTemplates: {} });
     await h.service.sendForInvocation(context(undefined, 'pt-PT'));
-    expect([...h.rows.values()][0]?.payload).toMatchObject({ text: expect.stringContaining('Arquivo de Conversas de Topo & Maré') });
+    expect([...h.rows.values()][0]?.payload).toMatchObject({ text: expect.stringContaining('Arquivo de Conversas') });
     expect(renderChatArchiveNotice({ archiveUrl: url, defaultSource: 'Open {archiveUrl}', template: '{{#if scopeName}}Scope{{/if}}' })).toBe(url);
     expect(chatArchiveNoticeTemplateSchema.safeParse('{unknown}').success).toBe(false);
   });

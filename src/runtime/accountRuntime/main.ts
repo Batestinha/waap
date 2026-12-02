@@ -80,7 +80,7 @@ import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
 import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
 import { archiveView } from '../../platform/chatArchive/chatArchiveLineage';
 import { reconcileTransferredArchivePolicies } from '../../platform/chatArchive/archivePolicyTransfer';
-import { HOST_CONTRACTS, LEGACY_PROVIDERS, historyCourierId, hostContractProvider } from '../../platform/pluginRuntime/hostContracts';
+import { historyCourierId } from '../../platform/pluginRuntime/hostContracts';
 import { ScopeTransferNotices } from '../../platform/governance/scopes/scopeTransferNotices';
 import { createRuntimeTransport } from '../../platform/transport/factory';
 import { archivedPrivateContactLookup, createRedisPrivateMessageSafetyStore, markPrivateMessageNewcomer, markPrivateMessageRequester } from '../../platform/transport/privateMessageSafety';
@@ -281,6 +281,7 @@ import { executeVerifiedAdminRoleMutation, type AdminRoleOperation } from './adm
 import { replayTargetChats } from './chatArchiveReplayTargets';
 import { cleanWhatsAppAccountDisplayName, formattedPhoneNumber } from '../../platform/whatsapp/accountService';
 import { createDeploymentIntegrations, prepareDeploymentIntegrations } from '../../platform/integrations/deploymentIntegrations';
+import { resolveArchiveAccess } from '../../platform/chatArchive/archiveAccessResolution';
 
 const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
 // Participant changes (join, leave, add, remove, promote, demote) refresh the affected group at once;
@@ -938,27 +939,16 @@ async function main(): Promise<void> {
     audit: new PrismaAuditLogger(prisma),
     logger
   });
-  // Neutral host: who owns registration and who decides archive access come from declared host contracts; the
-  // plugin ids are only the legacy fallback for plugins that predate the declaration (hostContracts.ts).
+  // Neutral host: who owns registration and who decides archive access (archiveAccessResolution.ts).
   const loadedManifests = loadedPlugins.map((plugin) => plugin.manifest);
-  const registrationOwner = hostContractProvider(loadedManifests, HOST_CONTRACTS.workspaceRegistration, LEGACY_PROVIDERS.workspaceRegistration);
-  const archiveAccessProvider = hostContractProvider(loadedManifests, HOST_CONTRACTS.chatArchiveAccess,
-    LEGACY_PROVIDERS.chatArchiveAccess(registrationOwner?.pluginId));
-  // A registration owner that delegates archive access (the manager) vs one that decides it itself (the bare connector).
-  const managerLoaded = Boolean(registrationOwner && (archiveAccessProvider || LEGACY_PROVIDERS.delegatesArchiveAccess(registrationOwner.pluginId)));
-  const connectionOwnerId = registrationOwner?.pluginId ?? LEGACY_PROVIDERS.workspaceRegistration[1].pluginId;
-  // With a delegating owner but no archive-access provider loaded, no plugin owns archive scopes (as before).
-  const archiveOwnerId = managerLoaded ? archiveAccessProvider?.pluginId ?? '' : connectionOwnerId;
-  const archiveAccess = async (scopeId: string, feature: 'externalAccess' | 'browserLinks' | 'websiteNotices') => {
-    const denied = { allowed: false, noticeTemplate: '' };
-    if (!chatArchiveWebConfig?.allowedScopeIds.includes(scopeId)) return denied;
-    if (!managerLoaded) return { allowed: loadedPluginIds.has(connectionOwnerId) && await pluginManager.isEnabled(connectionOwnerId, scopeId), noticeTemplate: '' };
-    if (!archiveAccessProvider?.serviceId || !loadedPluginIds.has(connectionOwnerId) || !await pluginManager.isEnabled(connectionOwnerId, scopeId) ||
-      !(await pluginManager.resolveConfig(connectionOwnerId, scopeId)).config.enabled) return denied;
-    return pluginServiceRegistry.forPlugin(archiveAccessProvider.pluginId).call<{ allowed: boolean; noticeTemplate?: string }>({
-      serviceId: archiveAccessProvider.serviceId, method: 'resolve', scopeId, input: { feature }
-    }).catch(() => denied);
-  };
+  const { managerLoaded, connectionOwnerId, archiveOwnerId, archiveAccess } = resolveArchiveAccess({
+    manifests: loadedManifests, loadedPluginIds, nativeSite: chatArchiveWebConfig?.mode === 'native',
+    allowedScopeIds: () => chatArchiveWebConfig?.allowedScopeIds,
+    isEnabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+    resolveConfig: (pluginId, scopeId) => pluginManager.resolveConfig(pluginId, scopeId),
+    callAccessService: (pluginId, serviceId, scopeId, feature) => pluginServiceRegistry.forPlugin(pluginId)
+      .call<{ allowed: boolean; noticeTemplate?: string }>({ serviceId, method: 'resolve', scopeId, input: { feature } })
+  });
   const deploymentIntegrations = await createDeploymentIntegrations(deploymentPreparation, {
     config, loadedEnv, prisma, identityAddresses, transport, runtimeTransport, sensitiveMessages, i18n, pluginManager,
     pluginExternalActionRegistry, loadedPluginIds, connectionOwnerId, managerLoaded

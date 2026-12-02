@@ -203,7 +203,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'help.description.opsOutbox': 'List recent sanitized outbox records.',
   'help.description.opsOutboxShow': 'Show one sanitized outbox record in detail.',
   'help.description.opsOutboxRetry': 'Queue one failed outbox record for retry through the normal worker path.',
-  'help.description.chatArchive': "Browse readable archives or search with --search [--<groupname>--] <query>; export full conversations or single-match snippets as PDF, HTML, or both.",
+  'help.description.chatArchive': "Browse readable archives or search with --search [--<groupname>--] <query>; export full conversations or single-match snippets as PDF, HTML, or both. When this bot has an archive website, the menu also sends you a personal sign-in link.",
   'help.description.pluginList': 'List registry, installation, and scope enablement state for operational plugins.',
   'help.description.pluginRegistry': 'List configured plugin registry entries and versions.',
   'help.description.pluginInstall': 'Install a plugin package from the configured registry without enabling it.',
@@ -261,8 +261,8 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'archive.deliveryOn': "Automatic group history is on for {scope}. Use /chatarchive delivery off to stop it.",
   'archive.deliveryOff': "Automatic group history is off for {scope}. Use /chatarchive delivery on to resume it.",
   'archive.usage': "Usage: /chatarchive [--search [--<groupname>--] <query>]",
-  'archive.webNotice': 'You can also browse your available conversations in the Topo & Maré Chat Archive: {archiveUrl}',
-  'archive.webNoticeTitle': 'Topo & Maré Chat Archive',
+  'archive.webNotice': 'You can also browse your available conversations in the Chat Archive: {archiveUrl}',
+  'archive.webNoticeTitle': 'Chat Archive',
   'archive.webNoticeDescription': 'Browse the group history and personal conversations available to you.',
   'archive.empty': 'No archived chats are available to you.',
   'archive.flow.scopePrompt': 'You have archives in more than one scope. Which scope should I use?',
@@ -532,8 +532,8 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
 export const CORE_PT_PT_SECURITY_MESSAGES: MessageCatalog = {
   'mfa.topomareLoginOtp': 'Código de início de sessão em Topo & Maré: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.',
   'mfa.topomareRegistrationOtp': 'Código de registo de Topo & Maré: {code}\n\nExpira em 5 minutos. Se não pediste este código, ignora esta mensagem.',
-  'archive.webNotice': 'Também podes consultar as conversas disponíveis para ti no Arquivo de Conversas de Topo & Maré: {archiveUrl}',
-  'archive.webNoticeTitle': 'Arquivo de Conversas de Topo & Maré',
+  'archive.webNotice': 'Também podes consultar as conversas disponíveis para ti no Arquivo de Conversas: {archiveUrl}',
+  'archive.webNoticeTitle': 'Arquivo de Conversas',
   'archive.webNoticeDescription': 'Consulta o histórico dos grupos e as tuas conversas pessoais disponíveis.',
   'mfa.topomarePasswordRecoveryOtp': 'Código de recuperação da palavra-passe de Topo & Maré: {code}\n\nExpira dentro de 5 minutos. Se não pediste este código, ignora esta mensagem.'
 };

@@ -31,6 +31,8 @@ export const LEGACY_PROVIDERS = {
   /** Only behind the manager: a bare connector decides archive access itself. */
   chatArchiveAccess: (registrationOwnerId: string | undefined) => registrationOwnerId === 'official.integration-manager'
     ? [{ pluginId: 'official.chat-archive', serviceId: 'official.chat-archive.access.v1' }] : [],
+  /** WABP's own archive site with no registration owner: Chat Archive decides access itself. */
+  standaloneChatArchiveAccess: [{ pluginId: 'official.chat-archive', serviceId: 'official.chat-archive.access.v1' }],
   historyCourier: [{ pluginId: 'official.send-group-history' }],
   /** By workflow source (workflowCallerContract). */
   workflowCaller: {
