@@ -95,8 +95,8 @@ func TestMessageObservationWaitsForRecoveredQuotedPinContent(t *testing.T) {
 			Text: proto.String("/pin"),
 			ContextInfo: &waE2E.ContextInfo{
 				StanzaID:    proto.String("message-to-pin"),
-				RemoteJID:   proto.String("120363412501842744@g.us"),
-				Participant: proto.String("56560625647847@lid"),
+				RemoteJID:   proto.String("120363000000000013@g.us"),
+				Participant: proto.String("10000000000026@lid"),
 				QuotedMessage: &waE2E.Message{
 					Conversation: proto.String("important message"),
 				},
@@ -106,7 +106,7 @@ func TestMessageObservationWaitsForRecoveredQuotedPinContent(t *testing.T) {
 	server.handleWhatsmeowEvent(recovered)
 
 	got := receiveBrokerEvent(t, eventChannel)
-	if got.Type != "message" || got.SourceEventID != "false_120363412501842744@g.us_pin-command-1_118000720031768@lid" {
+	if got.Type != "message" || got.SourceEventID != "false_120363000000000013@g.us_pin-command-1_100000000000001@lid" {
 		t.Fatalf("recovered event identity = %#v", got)
 	}
 	if got.MessageKind != rpc.MessageKindContent {
@@ -115,7 +115,7 @@ func TestMessageObservationWaitsForRecoveredQuotedPinContent(t *testing.T) {
 	if got.NormalizedMessage == nil || got.NormalizedMessage.Body != "/pin" || got.NormalizedMessage.ReplyTo == nil {
 		t.Fatalf("recovered normalized message = %#v", got.NormalizedMessage)
 	}
-	if got.NormalizedMessage.ReplyTo.MessageID != "false_120363412501842744@g.us_message-to-pin_56560625647847@lid" {
+	if got.NormalizedMessage.ReplyTo.MessageID != "false_120363000000000013@g.us_message-to-pin_10000000000026@lid" {
 		t.Fatalf("ReplyTo = %#v", got.NormalizedMessage.ReplyTo)
 	}
 	journal := server.messages[recovered.Info.Chat.String()]
@@ -156,8 +156,8 @@ func TestMessageObservationWaitsForDecodedTextWhenRawProjectionIsOpaque(t *testi
 			Text: proto.String("/pin"),
 			ContextInfo: &waE2E.ContextInfo{
 				StanzaID:    proto.String("message-to-pin"),
-				RemoteJID:   proto.String("120363412501842744@g.us"),
-				Participant: proto.String("56560625647847@lid"),
+				RemoteJID:   proto.String("120363000000000013@g.us"),
+				Participant: proto.String("10000000000026@lid"),
 			},
 		},
 	})
@@ -170,7 +170,7 @@ func TestMessageObservationWaitsForDecodedTextWhenRawProjectionIsOpaque(t *testi
 	if got.NormalizedMessage.Body != "/pin" || got.NormalizedMessage.ReplyTo == nil {
 		t.Fatalf("recovered command projection = %#v", got.NormalizedMessage)
 	}
-	if got.NormalizedMessage.ReplyTo.MessageID != "false_120363412501842744@g.us_message-to-pin_56560625647847@lid" {
+	if got.NormalizedMessage.ReplyTo.MessageID != "false_120363000000000013@g.us_message-to-pin_10000000000026@lid" {
 		t.Fatalf("recovered command ReplyTo = %#v", got.NormalizedMessage.ReplyTo)
 	}
 	journal := server.messages[recovered.Info.Chat.String()]
@@ -277,8 +277,8 @@ func TestMessageObservationRecoversLiveContentAfterHistoryAndPlaceholder(t *test
 			Text: proto.String("/pin"),
 			ContextInfo: &waE2E.ContextInfo{
 				StanzaID:    proto.String("target-from-history"),
-				RemoteJID:   proto.String("120363412501842744@g.us"),
-				Participant: proto.String("56560625647847@lid"),
+				RemoteJID:   proto.String("120363000000000013@g.us"),
+				Participant: proto.String("10000000000026@lid"),
 			},
 		},
 	})
@@ -341,8 +341,8 @@ func TestMessageObservationJournalSuppressesAcknowledgedDuplicateAfterStateEvict
 			Text: proto.String("hello"),
 			ContextInfo: &waE2E.ContextInfo{
 				StanzaID:    proto.String("quoted-after-eviction"),
-				RemoteJID:   proto.String("120363412501842744@g.us"),
-				Participant: proto.String("56560625647847@lid"),
+				RemoteJID:   proto.String("120363000000000013@g.us"),
+				Participant: proto.String("10000000000026@lid"),
 			},
 		},
 	})
@@ -367,8 +367,8 @@ func TestMessageObservationPreservesEverEmittedAcrossHistoryAndStateEviction(t *
 			Text: proto.String("hello"),
 			ContextInfo: &waE2E.ContextInfo{
 				StanzaID:    proto.String("history-quote"),
-				RemoteJID:   proto.String("120363412501842744@g.us"),
-				Participant: proto.String("56560625647847@lid"),
+				RemoteJID:   proto.String("120363000000000013@g.us"),
+				Participant: proto.String("10000000000026@lid"),
 			},
 		},
 	})
@@ -451,8 +451,8 @@ func TestMessageObservationEmitsEnrichmentAsUpdate(t *testing.T) {
 			Text: proto.String("hello"),
 			ContextInfo: &waE2E.ContextInfo{
 				StanzaID:    proto.String("quoted-1"),
-				RemoteJID:   proto.String("120363412501842744@g.us"),
-				Participant: proto.String("56560625647847@lid"),
+				RemoteJID:   proto.String("120363000000000013@g.us"),
+				Participant: proto.String("10000000000026@lid"),
 			},
 		},
 	})
@@ -646,8 +646,8 @@ func TestMessageObservationNormalizesPinActionsAsFriendlySemanticSystemMessages(
 			event := groupObservationEvent(test.name+"-event-1", "protocol", &waE2E.Message{
 				PinInChatMessage: &waE2E.PinInChatMessage{
 					Key: &waCommon.MessageKey{
-						RemoteJID:   proto.String("120363412501842744@g.us"),
-						Participant: proto.String("56560625647847@lid"),
+						RemoteJID:   proto.String("120363000000000013@g.us"),
+						Participant: proto.String("10000000000026@lid"),
 						ID:          proto.String("message-to-pin"),
 					},
 					Type:              test.action.Enum(),
@@ -770,10 +770,10 @@ func TestMessageObservationEmitsDeclaredTypeOnlySystemMessage(t *testing.T) {
 }
 
 func TestMessageKeyTargetResolutionIsActorRelative(t *testing.T) {
-	groupID := "120363412501842744@g.us"
+	groupID := "120363000000000013@g.us"
 	botWid := "351999000101@s.whatsapp.net"
-	botAliases := []string{botWid, "219606660714619@lid"}
-	aliceWid := "118000720031768@lid"
+	botAliases := []string{botWid, "100000000000021@lid"}
+	aliceWid := "100000000000001@lid"
 
 	tests := []struct {
 		name           string
@@ -794,9 +794,9 @@ func TestMessageKeyTargetResolutionIsActorRelative(t *testing.T) {
 		{
 			name:           "incoming actor targets bot message",
 			actorWid:       aliceWid,
-			participantWid: "219606660714619@lid",
+			participantWid: "100000000000021@lid",
 			wantFromMe:     true,
-			wantSenderWid:  "219606660714619@lid",
+			wantSenderWid:  "100000000000021@lid",
 		},
 		{
 			name:          "bot actor targets own message",
@@ -844,8 +844,8 @@ func TestMessageKeyTargetResolutionIsActorRelative(t *testing.T) {
 
 func TestMessageKeyTargetResolutionPrefersJournalCanonicalIdentity(t *testing.T) {
 	server := newMessageObservationTestServer()
-	groupID := "120363412501842744@g.us"
-	canonicalID := "true_120363412501842744@g.us_target-message_219606660714619@lid"
+	groupID := "120363000000000013@g.us"
+	canonicalID := "true_120363000000000013@g.us_target-message_100000000000021@lid"
 	server.messages[groupID] = []journalMessage{{
 		message: rpc.NormalizedMessage{ID: canonicalID, ChatID: groupID},
 		info: types.MessageInfo{
@@ -961,8 +961,8 @@ func groupObservationEvent(id string, infoType string, message *waE2E.Message) *
 	return &events.Message{
 		Info: types.MessageInfo{
 			MessageSource: types.MessageSource{
-				Chat:    types.NewJID("120363412501842744", types.GroupServer),
-				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				Chat:    types.NewJID("120363000000000013", types.GroupServer),
+				Sender:  types.NewJID("100000000000001", types.HiddenUserServer),
 				IsGroup: true,
 			},
 			ID:        types.MessageID(id),

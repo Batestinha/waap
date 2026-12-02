@@ -340,14 +340,14 @@ describe('dispatchCommandResponse', () => {
     await dispatchCommandResponse({
       message: normalizedMessage({
         chatId: 'group@g.us',
-        senderWid: '118000720031768@lid',
-        authorWid: '118000720031768@lid',
+        senderWid: '100000000000001@lid',
+        authorWid: '100000000000001@lid',
         context: 'group'
       }),
       actor: testMessageActor(
-        '118000720031768@lid',
-        ['118000720031768@lid', '351900000001@c.us'],
-        { deliveryChatId: '118000720031768@lid' }
+        '100000000000001@lid',
+        ['100000000000001@lid', '351900000001@c.us'],
+        { deliveryChatId: '100000000000001@lid' }
       ),
       metadata: resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_private_continuation', mutation: 'none' }),
       response: { kind: 'text', text: 'Started.' },
@@ -356,8 +356,8 @@ describe('dispatchCommandResponse', () => {
     });
 
     expect(enqueue).toHaveBeenCalledWith({
-      dedupeKey: 'command-response:message-1:118000720031768@lid:0:text',
-      chatId: '118000720031768@lid',
+      dedupeKey: 'command-response:message-1:100000000000001@lid:0:text',
+      chatId: '100000000000001@lid',
       deliveryClass: OutboxDeliveryClass.INTERACTIVE,
       payload: {
         kind: 'text',

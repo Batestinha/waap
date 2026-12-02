@@ -57,7 +57,7 @@ describe('MessageLedger', () => {
     } as never, 'test-bot', 'test-bot');
 
     await expect(ledger.isKnownBotMessage({
-      waMsgId: 'true_chat@g.us_3EB0GROUP_219606660714619@lid',
+      waMsgId: 'true_chat@g.us_3EB0GROUP_100000000000021@lid',
       chatId: 'chat@g.us'
     })).resolves.toBe(true);
 
@@ -70,7 +70,7 @@ describe('MessageLedger', () => {
           {
             waMsgId: {
               in: [
-                'true_chat@g.us_3EB0GROUP_219606660714619@lid',
+                'true_chat@g.us_3EB0GROUP_100000000000021@lid',
                 'true_chat@g.us_3EB0GROUP'
               ]
             }

@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 describe('historical event poll receipt repair', () => {
-  it('projects Pedro\'s same-interaction withdrawal by first durable receipt and excludes post-cutoff revisions', () => {
+  it('projects Afonso\'s same-interaction withdrawal by first durable receipt and excludes post-cutoff revisions', () => {
     const revisions = [
       revision({
         sourceWaMsgId: 'false_group_3EB049E77C3AB7E2F9F23E_pedro',
@@ -65,7 +65,7 @@ describe('historical event poll receipt repair', () => {
     ]);
     expect(findReceiptOrderingConflicts(revisions)).toEqual([
       expect.objectContaining({
-        voterWid: '161228928327922@lid',
+        voterWid: '100000000000019@lid',
         legacySourceWinner: 'false_group_3EB049E77C3AB7E2F9F23E_pedro',
         receiptSourceWinner: 'false_group_3EB0030F3897A870CB7DFA_pedro'
       })
@@ -205,7 +205,7 @@ function revision(overrides: Partial<PollRevision>): PollRevision {
     canonicalMessageId: 'poll-attendance',
     revisionId: `${revision.nextId++}`,
     sourceWaMsgId: 'vote-source',
-    voterWid: '161228928327922@lid',
+    voterWid: '100000000000019@lid',
     selectedOptions: [],
     selectedOptionIds: [],
     selectedOptionNames: [],
@@ -231,7 +231,7 @@ function eventVotes(withdrawPedro: boolean): EventVoteSnapshot[] {
   }));
   return [...voters, {
     voterIdentityId: 'identity-pedro',
-    voterWid: '161228928327922@lid',
+    voterWid: '100000000000019@lid',
     selectedOptionIds: withdrawPedro ? [] : ['ride-hash'],
     selectedOptionNames: withdrawPedro ? [] : ['2) Ride'],
     selectedOptionNumbers: withdrawPedro ? [] : [2],
@@ -242,7 +242,7 @@ function eventVotes(withdrawPedro: boolean): EventVoteSnapshot[] {
 }
 
 function participantRows() {
-  return ['alice@lid', 'bruno@lid', 'carla@lid', 'diana@lid', '161228928327922@lid', 'creator@s.whatsapp.net']
+  return ['alice@lid', 'bruno@lid', 'carla@lid', 'diana@lid', '100000000000019@lid', 'creator@s.whatsapp.net']
     .map((wid, index) => ({
       event_id: 'evt-2ad4bae7',
       wid,

@@ -145,14 +145,14 @@ func requiredCreatorTestPrincipal() (string, string, string) {
 func TestParseRequiredCreatorProviderJIDAcceptsOnlyNormalizedPrivateUsers(t *testing.T) {
 	for _, accepted := range []string{
 		"351900000001@s.whatsapp.net",
-		"118000720031768@lid",
+		"100000000000001@lid",
 	} {
 		if _, err := parseRequiredCreatorProviderJID(accepted); err != nil {
 			t.Fatalf("normalized private provider %q rejected: %v", accepted, err)
 		}
 	}
 	for _, rejected := range []string{
-		"120363428998815595@g.us",
+		"120363000000000015@g.us",
 		"status@broadcast",
 		"351900000001@c.us",
 		"351900000001:12@s.whatsapp.net",
@@ -443,9 +443,9 @@ func TestRequiredCreatorInviteDeliveryFailureTruthReplaysExactly(t *testing.T) {
 						CreatorIdentityID: identityID,
 						ProviderWID:       providerWID,
 						ProviderObservation: &rpc.RequiredGroupCreatorProviderObservation{
-							JID:         "118000720031768@lid",
+							JID:         "100000000000001@lid",
 							PhoneNumber: providerWID,
-							LID:         "118000720031768@lid",
+							LID:         "100000000000001@lid",
 						},
 						Status:               "action_required",
 						StatusCode:           http.StatusForbidden,
@@ -465,7 +465,7 @@ func TestRequiredCreatorInviteDeliveryFailureTruthReplaysExactly(t *testing.T) {
 			if err != nil || replay.Result == nil ||
 				replay.Result.InviteDeliveryStatus != deliveryStatus || !replay.Result.Replayed ||
 				replay.Result.ProviderObservation == nil ||
-				replay.Result.ProviderObservation.JID != "118000720031768@lid" ||
+				replay.Result.ProviderObservation.JID != "100000000000001@lid" ||
 				replay.Result.ProviderObservation.PhoneNumber != providerWID {
 				t.Fatalf("replay = %#v, %v", replay, err)
 			}

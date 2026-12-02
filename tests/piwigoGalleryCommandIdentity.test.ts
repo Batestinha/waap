@@ -43,7 +43,7 @@ describe('Piwigo command identity contract', () => {
     vi.stubGlobal('fetch', fetchMock);
     const harness = commandHarness();
 
-    const result = await harness.route('/gallery signup Diogo', privateMessage());
+    const result = await harness.route('/gallery signup Bruno', privateMessage());
 
     expect(result).toMatchObject({ handled: false });
     expect(eligibilityMocks.listConfiguredScopes).not.toHaveBeenCalled();
@@ -186,7 +186,7 @@ function message(patch: Partial<NormalizedMessage>): NormalizedMessage {
     chatId: 'group@g.us',
     authorWid: ACTOR_DELIVERY_WID,
     senderWid: ACTOR_DELIVERY_WID,
-    senderDisplayName: 'Diogo',
+    senderDisplayName: 'Bruno',
     fromMe: false,
     timestamp: new Date(),
     type: 'chat',

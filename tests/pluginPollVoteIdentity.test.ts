@@ -7,20 +7,20 @@ describe('plugin poll voter identity projection', () => {
   it('collapses PN and LID observations by authoritative identity and keeps the platform delivery address', async () => {
     const resolve = vi.fn(async (wid: string) => identityAddressResolution(
       wid,
-      ['351912345678@c.us', '118000720031768@lid'],
-      '118000720031768@lid',
+      ['351912345678@c.us', '100000000000001@lid'],
+      '100000000000001@lid',
       'Voter',
       'identity-voter'
     ));
 
     const votes = await resolvePluginPollVotes([
       vote('351912345678@c.us', ['going'], 1),
-      vote('118000720031768@lid', ['ride'], 2)
+      vote('100000000000001@lid', ['ride'], 2)
     ], resolve);
 
     expect(votes).toEqual([expect.objectContaining({
       voterIdentityId: 'identity-voter',
-      voterWid: '118000720031768@lid',
+      voterWid: '100000000000001@lid',
       selectedOptionIds: ['ride']
     })]);
     expect(resolve).toHaveBeenCalledTimes(2);

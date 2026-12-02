@@ -433,14 +433,14 @@ describe('official.community-events command flow startup', () => {
       allowed: false,
       reasons: ['Current managed group membership is required for this action.']
     }));
-    const actorAliases = ['118000720031768@lid', '351900000001@c.us'];
+    const actorAliases = ['100000000000001@lid', '351900000001@c.us'];
     const actorIdentityId = 'identity-lid-actor';
     const resolveIdentityAddress = vi.fn(async (wid: string) => ({
-      ...identityAddressResolution(wid, actorAliases, '118000720031768@lid'),
+      ...identityAddressResolution(wid, actorAliases, '100000000000001@lid'),
       identityId: actorIdentityId
     }));
     const resolveStableIdentityById = vi.fn(async () => ({
-      ...identityAddressResolution('118000720031768@lid', actorAliases, '118000720031768@lid'),
+      ...identityAddressResolution('100000000000001@lid', actorAliases, '100000000000001@lid'),
       identityId: actorIdentityId
     }));
 
@@ -468,8 +468,8 @@ describe('official.community-events command flow startup', () => {
     const message = normalizedMessage({
       body: '/event new',
       chatId: 'group@g.us',
-      senderWid: '118000720031768@lid',
-      authorWid: '118000720031768@lid',
+      senderWid: '100000000000001@lid',
+      authorWid: '100000000000001@lid',
       context: 'group'
     });
     const command = parseCommand('/event new', message.mentions.map((mention) => mention.wid));
@@ -481,7 +481,7 @@ describe('official.community-events command flow startup', () => {
       message,
       command,
       transport: new MockTransportAdapter(),
-      actor: testActor('118000720031768@lid', actorAliases, actorIdentityId)
+      actor: testActor('100000000000001@lid', actorAliases, actorIdentityId)
     });
 
     expect(result.response).toMatchObject({
@@ -509,7 +509,7 @@ describe('official.community-events command flow startup', () => {
     }));
     expect(dataStore.values()[0]).toMatchObject({
       flowSessionId: 'flow-session-1',
-      chatId: '118000720031768@lid',
+      chatId: '100000000000001@lid',
       actorWid: '351900000001@c.us',
       actorIdentityId
     });
@@ -552,7 +552,7 @@ describe('official.community-events command flow startup', () => {
       currentManagedGroupMembershipMode: 'effective_scope'
     }));
     expect(activeTransport.sentMessages[0]).toMatchObject({
-      chatId: '118000720031768@lid',
+      chatId: '100000000000001@lid',
       kind: 'text',
       payload: {
         text: eventsManifest.defaultMessages['official.community-events.permissionDenied']

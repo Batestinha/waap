@@ -171,7 +171,7 @@ describe('official.community-events event-record migrations', () => {
       '2026-08-05T08:00:00.000Z',
       'Bloco em Baía do Mexilhoeiro',
       180,
-      '120363428626050741@g.us',
+      '120363000000000014@g.us',
       'Bloco em Baía do Mexilhoeiro',
       '2026-08-03T22:59:00.000Z',
       '2026-08-03T23:00:25.570Z',
@@ -194,7 +194,7 @@ describe('official.community-events event-record migrations', () => {
     expect(getEvent(migratedDb, 'failed-with-exact-group')).toMatchObject({
       eventStatus: 'failed',
       groupLifecycleStatus: 'none',
-      subgroupChatId: '120363428626050741@g.us',
+      subgroupChatId: '120363000000000014@g.us',
       provisioningRecoveryGeneration: expect.stringMatching(/^migration-[a-f0-9]{32}$/),
       provisioningRecoveryAttempt: 1,
       provisioningRecoveryNextRunAt: '2026-08-03T23:00:25.570Z'

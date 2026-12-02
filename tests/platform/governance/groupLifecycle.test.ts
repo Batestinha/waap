@@ -416,7 +416,7 @@ describe('dismantleManagedGroup', () => {
   it('never removes the bot when group participants expose a LID alias for its PN identity', async () => {
     class AliasedBotParticipantTransport extends MockTransportAdapter {
       private roster = [
-        { wid: '118000720031768@lid', isAdmin: true, isSuperAdmin: false },
+        { wid: '100000000000001@lid', isAdmin: true, isSuperAdmin: false },
         { wid: '351911111111@c.us', isAdmin: false, isSuperAdmin: false }
       ];
 
@@ -436,7 +436,7 @@ describe('dismantleManagedGroup', () => {
     const identityAddresses = new IdentityAddressTestDouble([
       {
         wid: '351999000101@c.us',
-        aliases: ['351999000101@c.us', '118000720031768@lid'],
+        aliases: ['351999000101@c.us', '100000000000001@lid'],
         identityId: 'identity-bot'
       },
       { wid: '351911111111@c.us', identityId: 'identity-member' }

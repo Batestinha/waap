@@ -30,12 +30,12 @@ describe('ChatArchiveService', () => {
     const findMany = vi.fn(async () => [{ id: 'last', chatId: 'group@g.us', timestamp: new Date('2026-11-06T18:42:00Z'),
       authorWid: '111@c.us', fromMe: false, bodyText: 'Hello @222\n' + '🙂'.repeat(170), messageType: 'chat',
       mentions: [{ mentionedWid: '222@c.us', token: '@222', startOffset: 6, length: 4 }] }]);
-    const identityAddresses = new IdentityAddressTestDouble([{ wid: '111@c.us', displayName: 'Ana' }, { wid: '222@c.us', displayName: 'Diogo' }]);
+    const identityAddresses = new IdentityAddressTestDouble([{ wid: '111@c.us', displayName: 'Ana' }, { wid: '222@c.us', displayName: 'Bruno' }]);
     const service = new ChatArchiveService({ waMessageSearchDocument: { findMany }, sensitiveMessageSuppression: { findMany: vi.fn(async () => []) } } as never,
       'test', { runtimeBindingId: 'runtime', identityAddresses });
     const previews = await service.messagePreviewsById({ searchDocumentIds: ['last'] });
     expect(previews[0]).toMatchObject({ authorName: 'Ana', sentAt: '2026-11-06T18:42:00.000Z', type: 'chat' });
-    expect(previews[0]!.text).toContain('Hello @Diogo ');
+    expect(previews[0]!.text).toContain('Hello @Bruno ');
     expect(previews[0]!.text).not.toContain('@222');
     expect(Array.from(previews[0]!.text)).toHaveLength(161);
     expect(previews[0]!.text.endsWith('…')).toBe(true);
@@ -1946,32 +1946,32 @@ describe('ChatArchiveService', () => {
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
-    const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: '153176149872686@lid' }));
+    const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId: '100000000000018@lid' }));
     const getChatMessages = vi.fn(async () => [
       message({
         id: 'private-history-msg',
         context: 'private',
-        chatId: '153176149872686@lid',
-        authorWid: '153176149872686@lid',
-        senderWid: '153176149872686@lid',
+        chatId: '100000000000018@lid',
+        authorWid: '100000000000018@lid',
+        senderWid: '100000000000018@lid',
         body: 'hello from history'
       })
     ]);
 
     await expect(service.replayChatHistoryIfEligible(
       { prepareChatHistoryForArchive, getChatMessages } as never,
-      '153176149872686@lid',
+      '100000000000018@lid',
       {},
       { limit: 25, chatDisplayName: 'Readable Contact' }
     )).resolves.toMatchObject({
-      chatId: '153176149872686@lid',
+      chatId: '100000000000018@lid',
       fetched: 1,
       considered: 1,
       archived: 1,
       skipped: 0
     });
     expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: '153176149872686@lid' } },
+      where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: '100000000000018@lid' } },
       create: expect.objectContaining({
         context: 'PRIVATE',
         displayName: 'Readable Contact'
@@ -2185,9 +2185,9 @@ describe('ChatArchiveService', () => {
     const tx = transactionHarness();
     const oldestTimestamp = new Date('2026-06-10T09:00:00.000Z');
     const waMessageFindFirst = vi.fn(async () => ({
-      chatId: '53901889921234@lid',
-      waMsgId: 'false_53901889921234@lid_stanza-1',
-      authorWid: '53901889921234@lid',
+      chatId: '10000000000025@lid',
+      waMsgId: 'false_10000000000025@lid_stanza-1',
+      authorWid: '10000000000025@lid',
       fromMe: false,
       timestamp: oldestTimestamp
     }));
@@ -2198,18 +2198,18 @@ describe('ChatArchiveService', () => {
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
     const prepareChatHistoryForArchive = vi.fn(async () => ({
-      chatId: '53901889921234@lid',
+      chatId: '10000000000025@lid',
       historySync: { requested: true, started: false }
     }));
     const getChatMessages = vi.fn(async () => []);
 
     await expect(service.replayChatHistoryIfEligible(
       { prepareChatHistoryForArchive, getChatMessages } as never,
-      '53901889921234@lid',
+      '10000000000025@lid',
       { archivePrivateChats: true },
       { limit: 25 }
     )).resolves.toMatchObject({
-      chatId: '53901889921234@lid',
+      chatId: '10000000000025@lid',
       fetched: 0,
       considered: 0,
       archived: 0
@@ -2218,7 +2218,7 @@ describe('ChatArchiveService', () => {
     expect(waMessageFindFirst).toHaveBeenCalledWith({
       where: {
         runtimeBindingId: 'test-bot',
-        chatId: '53901889921234@lid'
+        chatId: '10000000000025@lid'
       },
       orderBy: { timestamp: 'asc' },
       select: {
@@ -2229,16 +2229,16 @@ describe('ChatArchiveService', () => {
         timestamp: true
       }
     });
-    expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('53901889921234@lid', {
+    expect(prepareChatHistoryForArchive).toHaveBeenCalledWith('10000000000025@lid', {
       syncHistory: undefined,
       syncWaitMs: 3000,
       syncMessageCount: 25,
       oldestMessage: {
-        chatId: '53901889921234@lid',
-        messageId: 'false_53901889921234@lid_stanza-1',
+        chatId: '10000000000025@lid',
+        messageId: 'false_10000000000025@lid_stanza-1',
         fromMe: false,
         timestamp: oldestTimestamp,
-        senderWid: '53901889921234@lid'
+        senderWid: '10000000000025@lid'
       }
     });
   });

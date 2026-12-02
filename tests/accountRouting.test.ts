@@ -233,7 +233,7 @@ describe('WhatsAppAccountRoutingService', () => {
     },
     {
       label: 'LID address',
-      sessionWid: '118000720031768@lid',
+      sessionWid: '100000000000001@lid',
       accountWid: '351999000101@c.us'
     }
   ])('routes a $label as the same account only when the platform identity agrees', async ({ sessionWid, accountWid }) => {
@@ -256,13 +256,13 @@ describe('WhatsAppAccountRoutingService', () => {
   it('fails closed when session and account addresses resolve to different stable identities', async () => {
     const db = routingDbFixture({
       session: sessionFixture({
-        wid: '118000720031768@lid',
+        wid: '100000000000001@lid',
         account: { wid: '351999000101@c.us' }
       })
     });
     const service = routingService(db, {
       identities: identityAddressesFixture({
-        '118000720031768@lid': 'identity:other',
+        '100000000000001@lid': 'identity:other',
         '351999000101@c.us': 'identity:bot'
       })
     });
@@ -276,7 +276,7 @@ describe('WhatsAppAccountRoutingService', () => {
 
   it('fails closed when authoritative session identity resolution is unavailable', async () => {
     const db = routingDbFixture({
-      session: sessionFixture({ wid: '118000720031768@lid' })
+      session: sessionFixture({ wid: '100000000000001@lid' })
     });
     const service = routingService(db, {
       identities: {

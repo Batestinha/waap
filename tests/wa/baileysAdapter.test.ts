@@ -21,9 +21,9 @@ const identityAddresses = new IdentityAddressTestDouble([{
   aliases: [
     '351111111111@c.us',
     '351111111111@s.whatsapp.net',
-    '219606660714619@lid'
+    '100000000000021@lid'
   ],
-  deliveryChatId: '219606660714619@lid',
+  deliveryChatId: '100000000000021@lid',
   identityId: 'identity:connected-bot'
 }]);
 
@@ -51,13 +51,13 @@ function participantEvidence(
 
 describe('BaileysAdapter', () => {
   it.each([
-    ['lid', '219606660714619@lid'],
+    ['lid', '100000000000021@lid'],
     ['pn', '351111111111@s.whatsapp.net']
   ])('includes the %s group sender in an event send receipt', async (addressingMode, expectedSender) => {
     const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-event-receipt-'));
     const module = fakeBaileysModule([], {
       connectionUpdates: [{ connection: 'open' }],
-      socketUser: { id: '351111111111:1@s.whatsapp.net', lid: '219606660714619:1@lid' },
+      socketUser: { id: '351111111111:1@s.whatsapp.net', lid: '100000000000021:1@lid' },
       groupMetadata: { id: 'fixture@g.us', addressingMode, participants: [] }
     });
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, { authPath, importBaileys: async () => module });
@@ -113,9 +113,9 @@ describe('BaileysAdapter', () => {
     const importBaileys = vi.fn(async () => fakeBaileysModule([]));
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, { importBaileys });
 
-    await expect(adapter.createGroup('Launch Crew', ['75570285142027@lid']))
+    await expect(adapter.createGroup('Launch Crew', ['10000000000027@lid']))
       .rejects.toThrow(
-        'Baileys group participant 75570285142027@lid is not an authoritative PN JID.'
+        'Baileys group participant 10000000000027@lid is not an authoritative PN JID.'
       );
     expect(importBaileys).not.toHaveBeenCalled();
   });
@@ -291,8 +291,8 @@ describe('BaileysAdapter', () => {
     const importBaileys = vi.fn(async () => fakeBaileysModule([]));
     const adapter = new BaileysAdapter({ WA_PAIRING_PHONE_NUMBER: '' } as never, { importBaileys });
 
-    await expect(invoke(adapter, '75570285142027@lid')).rejects.toThrow(
-      'Baileys group participant 75570285142027@lid is not an authoritative PN JID.'
+    await expect(invoke(adapter, '10000000000027@lid')).rejects.toThrow(
+      'Baileys group participant 10000000000027@lid is not an authoritative PN JID.'
     );
     await expect(invoke(adapter, '351999000104@c.us')).rejects.toThrow(
       'Baileys group participant 351999000104@c.us is not an authoritative PN JID.'
@@ -1249,7 +1249,7 @@ describe('BaileysAdapter', () => {
     };
     const privacyToken = Buffer.from('trusted-contact-token');
     socket.authState.keys.get.mockResolvedValue({
-      '118000720031768@lid': {
+      '100000000000001@lid': {
         token: privacyToken,
         timestamp: Math.floor(Date.now() / 1000)
       }
@@ -1257,7 +1257,7 @@ describe('BaileysAdapter', () => {
     const evidence = participantEvidence(
       'creator-id',
       '351900000001@s.whatsapp.net',
-      '118000720031768@lid'
+      '100000000000001@lid'
     );
 
     await expect(adapter.createCommunitySubgroupCandidate(
@@ -1272,7 +1272,7 @@ describe('BaileysAdapter', () => {
     });
 
     expect(socket.authState.keys.get).toHaveBeenCalledWith('tctoken', [
-      '118000720031768@lid'
+      '100000000000001@lid'
     ]);
     const createRequest = socket.query.mock.calls.find(
       ([request]) => request.content?.[0]?.tag === 'create'
@@ -1311,7 +1311,7 @@ describe('BaileysAdapter', () => {
     };
     const timestamp = Math.floor(Date.now() / 1000);
     socket.authState.keys.get.mockResolvedValue({
-      '118000720031768@lid': { token: Buffer.from('lid-token'), timestamp },
+      '100000000000001@lid': { token: Buffer.from('lid-token'), timestamp },
       '351900000001@s.whatsapp.net': { token: Buffer.from('pn-token'), timestamp }
     });
 
@@ -1321,7 +1321,7 @@ describe('BaileysAdapter', () => {
       participantEvidence(
         'creator-id',
         '351900000001@s.whatsapp.net',
-        '118000720031768@lid'
+        '100000000000001@lid'
       )
     )).rejects.toMatchObject({
       certainty: 'not_created',
@@ -1569,7 +1569,7 @@ describe('BaileysAdapter', () => {
     const baileys = fakeBaileysModule([], {
       connectionUpdates: [{ connection: 'open' }],
       candidateCreatorResponse: {
-        jid: '118000720031768@lid',
+        jid: '100000000000001@lid',
         phoneNumber: '351999999999@s.whatsapp.net'
       }
     });
@@ -1589,7 +1589,7 @@ describe('BaileysAdapter', () => {
       participantEvidence(
         'creator-id',
         '351900000001@s.whatsapp.net',
-        '118000720031768@lid'
+        '100000000000001@lid'
       )
     ).catch((error: unknown) => error);
 
@@ -1767,7 +1767,7 @@ describe('BaileysAdapter', () => {
 
     await expect(adapter.clearCommunityPendingInviteV4Participants(
       'child@g.us',
-      [participantEvidence('creator-id', '351900000001@s.whatsapp.net', '93467279667268@lid')]
+      [participantEvidence('creator-id', '351900000001@s.whatsapp.net', '10000000000029@lid')]
     )).resolves.toEqual({
       childGroupJid: 'child@g.us',
       participants: [{
@@ -1817,9 +1817,9 @@ describe('BaileysAdapter', () => {
         participantEvidence: participantEvidence(
           'creator-id',
           '351900000001@s.whatsapp.net',
-          '93467279667268@lid'
+          '10000000000029@lid'
         ),
-        providerWid: '93467279667268@lid'
+        providerWid: '10000000000029@lid'
       }]
     );
 
@@ -1834,7 +1834,7 @@ describe('BaileysAdapter', () => {
       attrs: { to: 'child@g.us' },
       content: [{
         tag: 'revoke',
-        content: [{ attrs: { jid: '93467279667268@lid' } }]
+        content: [{ attrs: { jid: '10000000000029@lid' } }]
       }]
     });
     expect(socket.communityLinkGroup).toHaveBeenCalledTimes(1);
@@ -1868,9 +1868,9 @@ describe('BaileysAdapter', () => {
         participantEvidence: participantEvidence(
           'creator-id',
           '351900000001@s.whatsapp.net',
-          '93467279667268@lid'
+          '10000000000029@lid'
         ),
-        providerWid: '93467279667268@lid'
+        providerWid: '10000000000029@lid'
       }]
     );
 
@@ -1886,7 +1886,7 @@ describe('BaileysAdapter', () => {
     expect(socket.query.mock.calls.find(
       ([request]) => request.content?.[0]?.tag === 'revoke'
     )?.[0]).toMatchObject({
-      content: [{ content: [{ attrs: { jid: '93467279667268@lid' } }] }]
+      content: [{ content: [{ attrs: { jid: '10000000000029@lid' } }] }]
     });
   });
 
@@ -1917,9 +1917,9 @@ describe('BaileysAdapter', () => {
         participantEvidence: participantEvidence(
           'creator-id',
           '351900000001@s.whatsapp.net',
-          '93467279667268@lid'
+          '10000000000029@lid'
         ),
-        providerWid: '93467279667268@lid'
+        providerWid: '10000000000029@lid'
       }]
     );
 
@@ -3671,14 +3671,14 @@ describe('BaileysAdapter', () => {
       connectionUpdates: [{ connection: 'open' }],
       socketUser: {
         id: '351111111111:35@s.whatsapp.net',
-        lid: '219606660714619:35@lid'
+        lid: '100000000000021:35@lid'
       },
       groupMetadata: {
-        id: '120363409724432311@g.us',
+        id: '120363000000000006@g.us',
         subject: 'Test group 1',
         participants: [
-          { id: '219606660714619@lid', admin: 'admin' },
-          { id: '118000720031768@lid' }
+          { id: '100000000000021@lid', admin: 'admin' },
+          { id: '100000000000001@lid' }
         ]
       }
     });
@@ -3689,7 +3689,7 @@ describe('BaileysAdapter', () => {
 
     await adapter.start({});
 
-    await expect(adapter.getGroupCapabilities('120363409724432311@g.us')).resolves.toMatchObject({
+    await expect(adapter.getGroupCapabilities('120363000000000006@g.us')).resolves.toMatchObject({
       botIsMember: true,
       botIsAdmin: true,
       canDeleteMessages: true

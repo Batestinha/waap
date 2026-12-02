@@ -1692,7 +1692,7 @@ export class BaileysAdapter implements TransportAdapter {
     const statusCode = baileysDisconnectStatusCode(error);
     // A QR login never sets creds.registered: after the scan WhatsApp stores the account (creds.me) and closes the
     // stream with 515 "restart required"; the login completes on the reconnect. Refusing it lost every new Baileys
-    // link since 11-23 (Magnélson's relink, 12-01).
+    // link since 11-23 (Marcelo's relink, 12-01).
     const pairedAwaitingRestart = statusCode === BAILEYS_RESTART_REQUIRED_STATUS_CODE && Boolean(socket.authState.creds.me?.id);
     if (
       !this.running ||

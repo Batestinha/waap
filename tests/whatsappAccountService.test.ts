@@ -40,8 +40,8 @@ describe('WhatsApp account service', () => {
   it('does not derive a principal from an operator-entered phone number', async () => {
     const db = fakeDb();
     const identities = new IdentityAddressTestDouble([{
-      wid: '118000720031768@lid',
-      aliases: ['118000720031768@lid', '351999000101@c.us'],
+      wid: '100000000000001@lid',
+      aliases: ['100000000000001@lid', '351999000101@c.us'],
       identityId: 'existing-provider-principal'
     }]);
     const resolveTypedPhone = vi.spyOn(identities, 'resolveStableIdentityReference');
@@ -63,8 +63,8 @@ describe('WhatsApp account service', () => {
   it('reuses the unbound phone account after the provider resolves its principal', async () => {
     const db = fakeDb();
     const identities = new IdentityAddressTestDouble([{
-      wid: '118000720031768@lid',
-      aliases: ['118000720031768@lid', '351999000101@c.us'],
+      wid: '100000000000001@lid',
+      aliases: ['100000000000001@lid', '351999000101@c.us'],
       identityId: 'provider-proven-principal'
     }]);
     const pending = await ensureWhatsAppAccountForPhone(
@@ -75,7 +75,7 @@ describe('WhatsApp account service', () => {
 
     const resolved = await ensureWhatsAppAccountForResolvedIdentity(
       db as never,
-      await identities.resolveStableIdentity('118000720031768@lid'),
+      await identities.resolveStableIdentity('100000000000001@lid'),
       profileName
     );
 
@@ -90,8 +90,8 @@ describe('WhatsApp account service', () => {
   it('selects an account from the service principal instead of matching raw PN/LID aliases', async () => {
     const db = fakeDb();
     const identities = new IdentityAddressTestDouble([{
-      wid: '118000720031768@lid',
-      aliases: ['118000720031768@lid', '351999000101@c.us'],
+      wid: '100000000000001@lid',
+      aliases: ['100000000000001@lid', '351999000101@c.us'],
       identityId: 'bot-identity'
     }]);
 
@@ -102,7 +102,7 @@ describe('WhatsApp account service', () => {
     );
     const fromLid = await ensureWhatsAppAccountForResolvedIdentity(
       db as never,
-      await identities.resolveStableIdentity('118000720031768@lid'),
+      await identities.resolveStableIdentity('100000000000001@lid'),
       profileName
     );
 

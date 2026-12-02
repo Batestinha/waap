@@ -58,7 +58,6 @@ These apply to the Topomare deployment, not to a standalone installation.
 | --- | --- |
 | [Topomare MFA delivery](topomare-mfa-whatsapp-delivery.md) | Sending Topomare's sign-in codes over WhatsApp. |
 | [Event poll receipt repair](event-poll-receipt-historical-repair.md) | A one-off repair tool for historical event poll receipts. |
-| [Identity cutover tooling](../ops/identity-cutover/README.md) | One-shot identity cutover tools. |
 | [Assistant subscription sidecar](../ops/assistant-subscription/README.md) | Subscription clients for the AI Assistant. |
 | [Private inference](../ops/ollama/README.md) | The private Ollama deployment. |
 | [Vendored Topomare contracts](../vendor/topomare/README.md) | The compiled Topomare contracts package. |
@@ -68,9 +67,5 @@ These apply to the Topomare deployment, not to a standalone installation.
 
 Kept for reading old releases and records; they no longer describe WABP as it is.
 
-- [Official plugins before WABS](historical/official-plugins-before-wabs.md)
-- [Workspace plugin cutover](historical/workspace-plugin-cutover.md)
-- [Operator console parity checklist](historical/operator-console-parity-checklist.md)
-- [Soak test, 2026-06-12](historical/soak-test-20260612.md)
-- [Restore drill, 2026-06-13](historical/restore-drill-20260613.md)
-- [Gallery-to-Workspace cutover files](../ops/historical/gallery-workspace-cutover/README.md)
+- The maintainers keep the records of earlier releases (plugin model before WABS,
+  workspace cutovers, soak tests, restore drills) in their deployment repository.

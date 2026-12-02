@@ -71,16 +71,16 @@ describe('shared conditional templates', () => {
     expect(conditionalTemplateHasCondition('{{#if actor}}Hello.{{/if}}')).toBe(true);
     expect(conditionalTemplateIsActive('A literal {keepsake}.', ['actor'])).toBe(false);
     expect(validateConditionalTemplateIfActive('A literal {keepsake}.', ['actor'])).toEqual([]);
-    expect(renderConditionalTemplateIfActive('A literal {keepsake}.', ['actor'], { actor: 'Diogo' }))
+    expect(renderConditionalTemplateIfActive('A literal {keepsake}.', ['actor'], { actor: 'Bruno' }))
       .toBe('A literal {keepsake}.');
-    expect(renderConditionalTemplateIfActive('Hello {actor}.', ['actor'], { actor: 'Diogo' }))
-      .toBe('Hello Diogo.');
+    expect(renderConditionalTemplateIfActive('Hello {actor}.', ['actor'], { actor: 'Bruno' }))
+      .toBe('Hello Bruno.');
     expect(renderConditionalTemplateIfActive('{{#if actor}}Hello {actor}.{{/if}}', ['actor'], {}))
       .toBe('');
     expect(() => renderConditionalTemplateIfActive(
       '{{#if actor}}Hello {typo}.{{/if}}',
       ['actor'],
-      { actor: 'Diogo' }
+      { actor: 'Bruno' }
     )).toThrow('unknown template variable {typo}');
   });
 });

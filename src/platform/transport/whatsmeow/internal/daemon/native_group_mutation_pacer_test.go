@@ -119,7 +119,7 @@ func TestReconcileGroupSettingsPacesEveryChangedNativeField(t *testing.T) {
 		},
 		jitter: func(time.Duration) time.Duration { return 100 * time.Millisecond },
 	}
-	chat := types.NewJID("120363428998815595", types.GroupServer)
+	chat := types.NewJID("120363000000000015", types.GroupServer)
 	client := &fakeGroupSettingsClient{info: &types.GroupInfo{
 		JID:                         chat,
 		MemberAddMode:               types.GroupMemberAddModeAllMember,

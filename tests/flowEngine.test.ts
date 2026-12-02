@@ -1993,10 +1993,10 @@ describe('flow step resolution', () => {
     const result = await engine.startFlow({
       definition: textDefinition,
       message: message('/event', {
-        chatId: '118000720031768@lid',
-        senderWid: '118000720031768@lid'
+        chatId: '100000000000001@lid',
+        senderWid: '100000000000001@lid'
       }),
-      conversationChatId: '118000720031768@lid',
+      conversationChatId: '100000000000001@lid',
       conversationContext: 'private',
       privateDeliveryFallback: {
         chatId: 'group@g.us',
@@ -2020,7 +2020,7 @@ describe('flow step resolution', () => {
       conversationContext: 'GROUP'
     }));
     expect(transport.sentMessages).toContainEqual(expect.objectContaining({
-      chatId: '118000720031768@lid',
+      chatId: '100000000000001@lid',
       payload: expect.objectContaining({
         options: expect.objectContaining({
           privateDeliveryFallback: {

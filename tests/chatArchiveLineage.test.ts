@@ -159,13 +159,13 @@ describe('archive scope segments (a community moved away and back keeps its hist
   // 12-01 user: "no duplication is justified; perhaps the employer's": the MAG–GIZ private chat once, from MAG's side.
   it('keeps a private chat between two bots once, from the higher-ranked bot', () => {
     const identities = new Map([
-      ['mag', new Set(['351999000101@c.us', '219606660714619@lid'])],
-      ['giz', new Set(['351999000102@c.us', '227260393062502@lid'])],
+      ['mag', new Set(['351999000101@c.us', '100000000000021@lid'])],
+      ['giz', new Set(['351999000102@c.us', '100000000000022@lid'])],
       ['tb1', new Set(['351999000103@c.us'])]
     ]);
     expect(hiddenPrivateChats(['mag', 'giz', 'tb1'], identities)).toEqual([
-      { runtimeBindingId: 'giz', chatIds: ['351999000101@c.us', '219606660714619@lid'] },
-      { runtimeBindingId: 'tb1', chatIds: ['351999000101@c.us', '219606660714619@lid', '351999000102@c.us', '227260393062502@lid'] }
+      { runtimeBindingId: 'giz', chatIds: ['351999000101@c.us', '100000000000021@lid'] },
+      { runtimeBindingId: 'tb1', chatIds: ['351999000101@c.us', '100000000000021@lid', '351999000102@c.us', '100000000000022@lid'] }
     ]);
     // A bot's chat with itself (its own number) is never hidden; one bot alone hides nothing.
     expect(hiddenPrivateChats(['mag'], identities)).toEqual([]);
@@ -173,11 +173,11 @@ describe('archive scope segments (a community moved away and back keeps its hist
 
   it('reads the hidden private chats out of the lower-ranked bot only', async () => {
     const view = { segments: [{ runtimeBindingId: 'mag' }], extraBindings: ['giz'], primaryGroupChatIds: [],
-      hiddenPrivateChats: [{ runtimeBindingId: 'giz', chatIds: ['219606660714619@lid'] }] };
+      hiddenPrivateChats: [{ runtimeBindingId: 'giz', chatIds: ['100000000000021@lid'] }] };
     const archive = new ChatArchiveService({} as never, 'acct-mag', { runtimeBindingId: 'mag', mediaStore: { read: async () => null } as never,
       lineage: async () => view }) as unknown as { messageOwnerWhere(): Promise<{ OR: unknown[] }> };
     const where = await archive.messageOwnerWhere();
     expect(where.OR).toContainEqual({ runtimeBindingId: { in: ['mag'] }, NOT: { chatId: { endsWith: '@g.us' } } });
-    expect(where.OR).toContainEqual({ runtimeBindingId: 'giz', NOT: { OR: [{ chatId: { endsWith: '@g.us' } }, { chatId: { in: ['219606660714619@lid'] } }] } });
+    expect(where.OR).toContainEqual({ runtimeBindingId: 'giz', NOT: { OR: [{ chatId: { endsWith: '@g.us' } }, { chatId: { in: ['100000000000021@lid'] } }] } });
   });
 });

@@ -843,11 +843,11 @@ func TestSupportedMethodsExcludeBaileysOwnedCommunityLinking(t *testing.T) {
 func TestSerializeMessageIDCanonicalizesGroupParticipantDeviceSuffix(t *testing.T) {
 	got := serializeMessageID(
 		false,
-		"120363412501842744@g.us",
+		"120363000000000013@g.us",
 		"3EB009CE8C60A39424C226",
-		"118000720031768:12@lid",
+		"100000000000001:12@lid",
 	)
-	want := "false_120363412501842744@g.us_3EB009CE8C60A39424C226_118000720031768@lid"
+	want := "false_120363000000000013@g.us_3EB009CE8C60A39424C226_100000000000001@lid"
 	if got != want {
 		t.Fatalf("serializeMessageID() = %q, want %q", got, want)
 	}
@@ -855,14 +855,14 @@ func TestSerializeMessageIDCanonicalizesGroupParticipantDeviceSuffix(t *testing.
 
 func TestCanonicalGroupMessageActionTargetUsesJournalLIDForPNAlias(t *testing.T) {
 	const (
-		groupID        = "120363412307436643@g.us"
+		groupID        = "120363000000000010@g.us"
 		stanzaID       = "AC2B0224262DC714EF515FEBBE786FEE"
-		canonicalLID   = "118000720031768@lid"
+		canonicalLID   = "100000000000001@lid"
 		quotedPhoneJID = "351900000001@s.whatsapp.net"
 	)
 	server := NewServer(Config{})
-	group := types.NewJID("120363412307436643", types.GroupServer)
-	sender := types.NewJID("118000720031768", types.HiddenUserServer)
+	group := types.NewJID("120363000000000010", types.GroupServer)
+	sender := types.NewJID("100000000000001", types.HiddenUserServer)
 	canonicalID := serializeMessageID(false, groupID, stanzaID, canonicalLID)
 	server.messages[groupID] = []journalMessage{{
 		message: rpc.NormalizedMessage{ID: canonicalID, ChatID: groupID},
@@ -901,8 +901,8 @@ func TestCanonicalGroupMessageActionTargetUsesJournalLIDForPNAlias(t *testing.T)
 
 func TestResolveGroupMessageActionTargetPreservesJournalPN(t *testing.T) {
 	pn := types.NewJID("351900000001", types.DefaultUserServer)
-	lid := types.NewJID("118000720031768", types.HiddenUserServer)
-	const groupID = "120363412307436643@g.us"
+	lid := types.NewJID("100000000000001", types.HiddenUserServer)
+	const groupID = "120363000000000010@g.us"
 	const stanzaID = "AC2B0224262DC714EF515FEBBE786FEE"
 	server := NewServer(Config{})
 	server.messages[groupID] = []journalMessage{{
@@ -933,7 +933,7 @@ func TestResolveGroupMessageActionTargetPreservesJournalPN(t *testing.T) {
 func TestGroupMessageActionTargetAllowsOwnMessageWithoutParticipant(t *testing.T) {
 	server := NewServer(Config{})
 	target, journalAuthoritative, err := server.canonicalGroupMessageActionTarget(
-		"true_120363412307436643@g.us_BOTAUTHOREDMESSAGE",
+		"true_120363000000000010@g.us_BOTAUTHOREDMESSAGE",
 	)
 	if err != nil {
 		t.Fatalf("canonicalGroupMessageActionTarget() error = %v", err)
@@ -963,7 +963,7 @@ func TestGroupMessageActionTargetAllowsOwnMessageWithoutParticipant(t *testing.T
 
 func TestGroupMessageActionParticipantUsesGroupAddressingMode(t *testing.T) {
 	pn := types.NewJID("351900000001", types.DefaultUserServer)
-	lid := types.NewJID("118000720031768", types.HiddenUserServer)
+	lid := types.NewJID("100000000000001", types.HiddenUserServer)
 	client := &whatsmeow.Client{Store: &store.Device{LIDs: fakeLIDStore{err: errors.New("mapping store unavailable")}}}
 	participant := types.GroupParticipant{JID: lid, PhoneNumber: pn, LID: lid}
 
@@ -974,8 +974,8 @@ func TestGroupMessageActionParticipantUsesGroupAddressingMode(t *testing.T) {
 		want   types.JID
 	}{
 		{name: "LID mode maps phone alias", sender: "351900000001@c.us", mode: types.AddressingModeLID, want: lid},
-		{name: "PN mode maps device LID alias", sender: "118000720031768:25@lid", mode: types.AddressingModePN, want: pn},
-		{name: "default mode follows PN envelope behavior", sender: "118000720031768@lid", mode: "", want: pn},
+		{name: "PN mode maps device LID alias", sender: "100000000000001:25@lid", mode: types.AddressingModePN, want: pn},
+		{name: "default mode follows PN envelope behavior", sender: "100000000000001@lid", mode: "", want: pn},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -1001,7 +1001,7 @@ func TestGroupMessageActionParticipantUsesGroupAddressingMode(t *testing.T) {
 
 func TestGroupMessageActionParticipantUsesPersistentMappingForFormerMember(t *testing.T) {
 	pn := types.NewJID("351900000001", types.DefaultUserServer)
-	lid := types.NewJID("118000720031768", types.HiddenUserServer)
+	lid := types.NewJID("100000000000001", types.HiddenUserServer)
 	client := &whatsmeow.Client{Store: &store.Device{LIDs: fakeLIDStore{
 		lidByPN: map[types.JID]types.JID{pn: lid},
 		pnByLID: map[types.JID]types.JID{lid: pn},
@@ -1049,7 +1049,7 @@ func TestGroupMessageActionParticipantRejectsMissingAddressModeAlias(t *testing.
 
 func TestPinMessageTargetKeyUsesCurrentIdentityAndBareParticipants(t *testing.T) {
 	botPN := types.NewJID("351999000101", types.DefaultUserServer)
-	botLID := types.NewJID("75570285142027", types.HiddenUserServer)
+	botLID := types.NewJID("10000000000027", types.HiddenUserServer)
 	client := &whatsmeow.Client{Store: &store.Device{ID: &botPN, LID: botLID}}
 
 	tests := []struct {
@@ -1065,14 +1065,14 @@ func TestPinMessageTargetKeyUsesCurrentIdentityAndBareParticipants(t *testing.T)
 		},
 		{
 			name:       "own device LID overrides stale fromMe false",
-			messageID:  "false_group@g.us_message-lid_75570285142027:25@lid",
+			messageID:  "false_group@g.us_message-lid_10000000000027:25@lid",
 			wantFromMe: true,
 		},
 		{
 			name:            "other device LID overrides stale fromMe true",
-			messageID:       "true_group@g.us_message-other_118000720031768:25@lid",
+			messageID:       "true_group@g.us_message-other_100000000000001:25@lid",
 			wantFromMe:      false,
-			wantParticipant: "118000720031768@lid",
+			wantParticipant: "100000000000001@lid",
 		},
 	}
 	for _, test := range tests {
@@ -1094,7 +1094,7 @@ func TestPinMessageTargetKeyUsesCurrentIdentityAndBareParticipants(t *testing.T)
 
 func TestBuildPinInChatMessageUsesCanonicalTargetKeyAndDuration(t *testing.T) {
 	target, err := parseSerializedMessageID(
-		"false_120363412307436643@g.us_AC2B0224262DC714EF515FEBBE786FEE_118000720031768@lid",
+		"false_120363000000000010@g.us_AC2B0224262DC714EF515FEBBE786FEE_100000000000001@lid",
 	)
 	if err != nil {
 		t.Fatalf("parseSerializedMessageID() error = %v", err)
@@ -1117,9 +1117,9 @@ func TestBuildPinInChatMessageUsesCanonicalTargetKeyAndDuration(t *testing.T) {
 		t.Fatalf("PinInChatMessage = nil")
 	}
 	builtKey := pin.GetKey()
-	if builtKey.GetRemoteJID() != "120363412307436643@g.us" ||
+	if builtKey.GetRemoteJID() != "120363000000000010@g.us" ||
 		builtKey.GetID() != "AC2B0224262DC714EF515FEBBE786FEE" ||
-		builtKey.GetParticipant() != "118000720031768@lid" || builtKey.GetFromMe() {
+		builtKey.GetParticipant() != "100000000000001@lid" || builtKey.GetFromMe() {
 		t.Fatalf("pin key = %#v", builtKey)
 	}
 	if pin.GetType() != waE2E.PinInChatMessage_PIN_FOR_ALL {
@@ -1135,9 +1135,9 @@ func TestBuildPinInChatMessageUsesCanonicalTargetKeyAndDuration(t *testing.T) {
 
 func TestBuildPinInChatMessageBuildsUnpinWithZeroDuration(t *testing.T) {
 	botPN := types.NewJID("351999000101", types.DefaultUserServer)
-	botLID := types.NewJID("75570285142027", types.HiddenUserServer)
+	botLID := types.NewJID("10000000000027", types.HiddenUserServer)
 	client := &whatsmeow.Client{Store: &store.Device{ID: &botPN, LID: botLID}}
-	target, err := parseSerializedMessageID("false_group@g.us_message-1_75570285142027:25@lid")
+	target, err := parseSerializedMessageID("false_group@g.us_message-1_10000000000027:25@lid")
 	if err != nil {
 		t.Fatalf("parseSerializedMessageID() error = %v", err)
 	}
@@ -1348,7 +1348,7 @@ func TestPNLookupJIDAcceptsLegacyPhoneWid(t *testing.T) {
 
 func TestBuildSaveContactPatchUsesPrimaryAddressBookFlag(t *testing.T) {
 	target := types.NewJID("351900000001", types.DefaultUserServer)
-	lid := types.NewJID("219606660714619", types.HiddenUserServer)
+	lid := types.NewJID("100000000000021", types.HiddenUserServer)
 
 	patch := buildSaveContactPatch(target, "Ana Rocha (Escalada)", target, lid)
 
@@ -1375,7 +1375,7 @@ func TestBuildSaveContactPatchUsesPrimaryAddressBookFlag(t *testing.T) {
 	if action.GetPnJID() != "351900000001@s.whatsapp.net" {
 		t.Fatalf("PnJID = %q, want phone JID", action.GetPnJID())
 	}
-	if action.GetLidJID() != "219606660714619@lid" {
+	if action.GetLidJID() != "100000000000021@lid" {
 		t.Fatalf("LidJID = %q, want LID", action.GetLidJID())
 	}
 }
@@ -1429,7 +1429,7 @@ func TestIsAddressBookContactRequiresSavedName(t *testing.T) {
 
 func TestIsKnownContactAcceptsOnlyVerifiedPNLIDAddressBookAliases(t *testing.T) {
 	pn := types.NewJID("351900000001", types.DefaultUserServer)
-	lid := types.NewJID("219606660714619", types.HiddenUserServer)
+	lid := types.NewJID("100000000000021", types.HiddenUserServer)
 	addressBookContact := types.ContactInfo{Found: true, FullName: "Ana Rocha"}
 
 	for _, test := range []struct {
@@ -1528,7 +1528,7 @@ func TestIsKnownContactAcceptsOnlyVerifiedPNLIDAddressBookAliases(t *testing.T) 
 
 func TestGroupParticipantDisplayNameUsesContactAlias(t *testing.T) {
 	pn := types.NewJID("351900000001", types.DefaultUserServer)
-	lid := types.NewJID("219606660714619", types.HiddenUserServer)
+	lid := types.NewJID("100000000000021", types.HiddenUserServer)
 	client := &whatsmeow.Client{Store: &store.Device{
 		Contacts: fakeContactStore{
 			pn: types.ContactInfo{Found: true, PushName: "Ana Rocha"},
@@ -1546,7 +1546,7 @@ func TestGroupParticipantDisplayNameUsesContactAlias(t *testing.T) {
 
 func TestContactProfileNamesReadsOnlyPushNameAndUsernameAcrossAliases(t *testing.T) {
 	pn := types.NewJID("351900000001", types.DefaultUserServer)
-	lid := types.NewJID("219606660714619", types.HiddenUserServer)
+	lid := types.NewJID("100000000000021", types.HiddenUserServer)
 	client := &whatsmeow.Client{Store: &store.Device{
 		Contacts: fakeContactStore{
 			pn:  types.ContactInfo{Found: true, PushName: "Ana Rocha", FullName: "Saved Address Book Name"},
@@ -1739,11 +1739,11 @@ func TestGroupParticipantMatchesBotAliasWithBareLID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseJID(botPN) error = %v", err)
 	}
-	botLID, err := types.ParseJID("219606660714619:25@lid")
+	botLID, err := types.ParseJID("100000000000021:25@lid")
 	if err != nil {
 		t.Fatalf("ParseJID(botLID) error = %v", err)
 	}
-	participantLID, err := types.ParseJID("219606660714619@lid")
+	participantLID, err := types.ParseJID("100000000000021@lid")
 	if err != nil {
 		t.Fatalf("ParseJID(participantLID) error = %v", err)
 	}
@@ -1826,26 +1826,26 @@ func TestQuotedMessageIDRecognizesBareLIDBotAlias(t *testing.T) {
 	contextInfo := &waE2E.ContextInfo{
 		StanzaID:    proto.String("message-1"),
 		RemoteJID:   proto.String("120363425587996803@g.us"),
-		Participant: proto.String("219606660714619@lid"),
+		Participant: proto.String("100000000000021@lid"),
 	}
 	currentBotWids := []string{
 		"351999000101:25@s.whatsapp.net",
 		"351999000101@s.whatsapp.net",
-		"219606660714619:25@lid",
-		"219606660714619@lid",
+		"100000000000021:25@lid",
+		"100000000000021@lid",
 	}
 
 	got := quotedMessageID(contextInfo, "120363425587996803@g.us", currentBotWids)
-	want := "true_120363425587996803@g.us_message-1_219606660714619@lid"
+	want := "true_120363425587996803@g.us_message-1_100000000000021@lid"
 	if got != want {
 		t.Fatalf("quotedMessageID() = %q, want %q", got, want)
 	}
 }
 
 func TestHistorySyncSeedMessageInfoExtractsSerializedMessageID(t *testing.T) {
-	got, ok, err := historySyncSeedMessageInfo("53901889921234@lid", &rpc.ChatHistorySyncMessage{
-		ChatID:    "53901889921234@lid",
-		MessageID: "false_53901889921234@lid_stanza-1",
+	got, ok, err := historySyncSeedMessageInfo("10000000000025@lid", &rpc.ChatHistorySyncMessage{
+		ChatID:    "10000000000025@lid",
+		MessageID: "false_10000000000025@lid_stanza-1",
 		FromMe:    false,
 		Timestamp: "2026-06-10T09:00:00.000Z",
 	})
@@ -1855,8 +1855,8 @@ func TestHistorySyncSeedMessageInfoExtractsSerializedMessageID(t *testing.T) {
 	if !ok {
 		t.Fatalf("historySyncSeedMessageInfo() ok = false, want true")
 	}
-	if got.Chat.String() != "53901889921234@lid" {
-		t.Fatalf("Chat = %q, want 53901889921234@lid", got.Chat.String())
+	if got.Chat.String() != "10000000000025@lid" {
+		t.Fatalf("Chat = %q, want 10000000000025@lid", got.Chat.String())
 	}
 	if got.ID != "stanza-1" {
 		t.Fatalf("ID = %q, want stanza-1", got.ID)
@@ -1864,8 +1864,8 @@ func TestHistorySyncSeedMessageInfoExtractsSerializedMessageID(t *testing.T) {
 	if got.IsFromMe {
 		t.Fatalf("IsFromMe = true, want false")
 	}
-	if got.Sender.String() != "53901889921234@lid" {
-		t.Fatalf("Sender = %q, want 53901889921234@lid", got.Sender.String())
+	if got.Sender.String() != "10000000000025@lid" {
+		t.Fatalf("Sender = %q, want 10000000000025@lid", got.Sender.String())
 	}
 	if got.Timestamp.Format(time.RFC3339Nano) != "2026-06-10T09:00:00Z" {
 		t.Fatalf("Timestamp = %q, want 2026-06-10T09:00:00Z", got.Timestamp.Format(time.RFC3339Nano))
@@ -1877,7 +1877,7 @@ func TestNormalizeMessageRecoversBotInvokeTextAndMention(t *testing.T) {
 		ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 			Text: proto.String("tudo ok?"),
 			ContextInfo: &waE2E.ContextInfo{
-				MentionedJID: []string{"219606660714619@lid"},
+				MentionedJID: []string{"100000000000021@lid"},
 			},
 		},
 	}
@@ -1885,7 +1885,7 @@ func TestNormalizeMessageRecoversBotInvokeTextAndMention(t *testing.T) {
 		Info: types.MessageInfo{
 			MessageSource: types.MessageSource{
 				Chat:    types.NewJID("120363425587996803", types.GroupServer),
-				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				Sender:  types.NewJID("100000000000001", types.HiddenUserServer),
 				IsGroup: true,
 			},
 			ID:        "message-1",
@@ -1899,7 +1899,7 @@ func TestNormalizeMessageRecoversBotInvokeTextAndMention(t *testing.T) {
 
 	got := normalizeMessage(event, false, "351999000101@s.whatsapp.net", []string{
 		"351999000101@s.whatsapp.net",
-		"219606660714619@lid",
+		"100000000000021@lid",
 	})
 
 	if got.Body != "tudo ok?" {
@@ -1912,7 +1912,7 @@ func TestNormalizeMessageRecoversBotInvokeTextAndMention(t *testing.T) {
 	for _, mention := range got.Mentions {
 		mentionWIDs = append(mentionWIDs, mention.WID)
 	}
-	if strings.Join(mentionWIDs, ",") != "219606660714619@lid,351999000101@s.whatsapp.net" {
+	if strings.Join(mentionWIDs, ",") != "100000000000021@lid,351999000101@s.whatsapp.net" {
 		t.Fatalf("Mentions = %#v", got.Mentions)
 	}
 }
@@ -1922,7 +1922,7 @@ func TestNormalizeMessageTreatsStickersAsDownloadableMedia(t *testing.T) {
 		Info: types.MessageInfo{
 			MessageSource: types.MessageSource{
 				Chat:    types.NewJID("120363425587996803", types.GroupServer),
-				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				Sender:  types.NewJID("100000000000001", types.HiddenUserServer),
 				IsGroup: true,
 			},
 			ID:        "sticker-1",
@@ -1970,7 +1970,7 @@ func TestNormalizeMessageTreatsAlbumWrappersAsAlbumWithoutDownloadableMedia(t *t
 		Info: types.MessageInfo{
 			MessageSource: types.MessageSource{
 				Chat:    types.NewJID("120363425587996803", types.GroupServer),
-				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				Sender:  types.NewJID("100000000000001", types.HiddenUserServer),
 				IsGroup: true,
 			},
 			ID:        "album-1",
@@ -2157,8 +2157,8 @@ func assertCanonicalPayloadFixtures(t *testing.T, payloads []*rpc.NormalizedMess
 func TestBuildEventResponseStateUpdateProjectsSafeSemanticFields(t *testing.T) {
 	event := &events.Message{Info: types.MessageInfo{
 		MessageSource: types.MessageSource{
-			Chat:    types.NewJID("120363429396203662", types.GroupServer),
-			Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+			Chat:    types.NewJID("120363000000000016", types.GroupServer),
+			Sender:  types.NewJID("100000000000001", types.HiddenUserServer),
 			IsGroup: true,
 		},
 		ID:        "event-response-1",
@@ -2167,7 +2167,7 @@ func TestBuildEventResponseStateUpdateProjectsSafeSemanticFields(t *testing.T) {
 	responseTimestamp := time.Date(2026, 8, 4, 10, 5, 0, 0, time.UTC)
 	update, err := buildEventResponseStateUpdate(
 		event,
-		"true_120363429396203662@g.us_event-1_351999000101@c.us",
+		"true_120363000000000016@g.us_event-1_351999000101@c.us",
 		&waE2E.EventResponseMessage{
 			Response:        waE2E.EventResponseMessage_MAYBE.Enum(),
 			TimestampMS:     proto.Int64(responseTimestamp.UnixMilli()),
@@ -2178,8 +2178,8 @@ func TestBuildEventResponseStateUpdateProjectsSafeSemanticFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildEventResponseStateUpdate() error = %v", err)
 	}
-	if update.SourceWaMsgID != "false_120363429396203662@g.us_event-response-1_118000720031768@lid" ||
-		update.ActorWid != "118000720031768@lid" || update.OccurredAt != responseTimestamp.Format(time.RFC3339Nano) {
+	if update.SourceWaMsgID != "false_120363000000000016@g.us_event-response-1_100000000000001@lid" ||
+		update.ActorWid != "100000000000001@lid" || update.OccurredAt != responseTimestamp.Format(time.RFC3339Nano) {
 		t.Fatalf("event response identity = %#v", update)
 	}
 	if update.Payload.Kind != "event_response" || update.Payload.Response != "maybe" || update.Payload.GuestCount == nil || *update.Payload.GuestCount != 2 {
@@ -2205,8 +2205,8 @@ func TestLiveLocationStateUpdateEmitsInsteadOfNormalMessage(t *testing.T) {
 	event := &events.Message{
 		Info: types.MessageInfo{
 			MessageSource: types.MessageSource{
-				Chat:    types.NewJID("120363429396203662", types.GroupServer),
-				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				Chat:    types.NewJID("120363000000000016", types.GroupServer),
+				Sender:  types.NewJID("100000000000001", types.HiddenUserServer),
 				IsGroup: true,
 			},
 			ID:        "live-update-1",
@@ -2219,8 +2219,8 @@ func TestLiveLocationStateUpdateEmitsInsteadOfNormalMessage(t *testing.T) {
 			JPEGThumbnail:    []byte("private-thumbnail"),
 			ContextInfo: &waE2E.ContextInfo{
 				StanzaID:    proto.String("live-origin-1"),
-				RemoteJID:   proto.String("120363429396203662@g.us"),
-				Participant: proto.String("118000720031768@lid"),
+				RemoteJID:   proto.String("120363000000000016@g.us"),
+				Participant: proto.String("100000000000001@lid"),
 			},
 		}},
 	}
@@ -2231,8 +2231,8 @@ func TestLiveLocationStateUpdateEmitsInsteadOfNormalMessage(t *testing.T) {
 		t.Fatalf("broker event = %#v", got)
 	}
 	update := got.ObjectStateUpdate
-	if update.SourceWaMsgID != "false_120363429396203662@g.us_live-update-1_118000720031768@lid" ||
-		update.TargetWaMsgID != "false_120363429396203662@g.us_live-origin-1_118000720031768@lid" {
+	if update.SourceWaMsgID != "false_120363000000000016@g.us_live-update-1_100000000000001@lid" ||
+		update.TargetWaMsgID != "false_120363000000000016@g.us_live-origin-1_100000000000001@lid" {
 		t.Fatalf("live location ids = %#v", update)
 	}
 	if update.Payload.Location == nil || update.Payload.Location.Latitude != 38.7223 || update.Payload.Location.SequenceNumber == nil || *update.Payload.Location.SequenceNumber != 4 {
@@ -2255,8 +2255,8 @@ func TestObjectStateUpdateRetriesAfterBrokerBackpressure(t *testing.T) {
 	event := &events.Message{
 		Info: types.MessageInfo{
 			MessageSource: types.MessageSource{
-				Chat:    types.NewJID("120363429396203662", types.GroupServer),
-				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				Chat:    types.NewJID("120363000000000016", types.GroupServer),
+				Sender:  types.NewJID("100000000000001", types.HiddenUserServer),
 				IsGroup: true,
 			},
 			ID:        "live-update-backpressure",
@@ -2268,8 +2268,8 @@ func TestObjectStateUpdateRetriesAfterBrokerBackpressure(t *testing.T) {
 			SequenceNumber:   proto.Int64(2),
 			ContextInfo: &waE2E.ContextInfo{
 				StanzaID:    proto.String("live-origin-1"),
-				RemoteJID:   proto.String("120363429396203662@g.us"),
-				Participant: proto.String("118000720031768@lid"),
+				RemoteJID:   proto.String("120363000000000016@g.us"),
+				Participant: proto.String("100000000000001@lid"),
 			},
 		}},
 	}
@@ -2297,8 +2297,8 @@ func TestInitialLiveLocationWithoutTargetRemainsANormalMessage(t *testing.T) {
 	event := &events.Message{
 		Info: types.MessageInfo{
 			MessageSource: types.MessageSource{
-				Chat:   types.NewJID("118000720031768", types.HiddenUserServer),
-				Sender: types.NewJID("118000720031768", types.HiddenUserServer),
+				Chat:   types.NewJID("100000000000001", types.HiddenUserServer),
+				Sender: types.NewJID("100000000000001", types.HiddenUserServer),
 			},
 			ID:        "live-origin-1",
 			Timestamp: time.Date(2026, 8, 4, 11, 0, 0, 0, time.UTC),
@@ -2320,8 +2320,8 @@ func TestNewLiveLocationThatQuotesAnotherMessageIsNotAStateUpdate(t *testing.T) 
 	event := &events.Message{
 		Info: types.MessageInfo{
 			MessageSource: types.MessageSource{
-				Chat:    types.NewJID("120363429396203662", types.GroupServer),
-				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				Chat:    types.NewJID("120363000000000016", types.GroupServer),
+				Sender:  types.NewJID("100000000000001", types.HiddenUserServer),
 				IsGroup: true,
 			},
 			ID:        "live-origin-quoted",
@@ -2333,7 +2333,7 @@ func TestNewLiveLocationThatQuotesAnotherMessageIsNotAStateUpdate(t *testing.T) 
 			SequenceNumber:   proto.Int64(0),
 			ContextInfo: &waE2E.ContextInfo{
 				StanzaID:    proto.String("quoted-chat-message"),
-				RemoteJID:   proto.String("120363429396203662@g.us"),
+				RemoteJID:   proto.String("120363000000000016@g.us"),
 				Participant: proto.String("351999000101@c.us"),
 			},
 		}},
@@ -2352,8 +2352,8 @@ func TestEncryptedEventResponseIsNeverEmittedAsANormalMessageWhenDecryptionFails
 	event := &events.Message{
 		Info: types.MessageInfo{
 			MessageSource: types.MessageSource{
-				Chat:    types.NewJID("120363429396203662", types.GroupServer),
-				Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+				Chat:    types.NewJID("120363000000000016", types.GroupServer),
+				Sender:  types.NewJID("100000000000001", types.HiddenUserServer),
 				IsGroup: true,
 			},
 			ID:        "event-response-encrypted",
@@ -2361,7 +2361,7 @@ func TestEncryptedEventResponseIsNeverEmittedAsANormalMessageWhenDecryptionFails
 		},
 		Message: &waE2E.Message{EncEventResponseMessage: &waE2E.EncEventResponseMessage{
 			EventCreationMessageKey: &waCommon.MessageKey{
-				RemoteJID:   proto.String("120363429396203662@g.us"),
+				RemoteJID:   proto.String("120363000000000016@g.us"),
 				Participant: proto.String("351999000101@c.us"),
 				ID:          proto.String("event-1"),
 			},
@@ -2403,11 +2403,11 @@ func TestMutableObjectStateMessageClassifiesHistoryUpdatesOnly(t *testing.T) {
 
 func TestBuildObjectStateUpdateAllowsActorlessLiveLocationOnly(t *testing.T) {
 	event := &events.Message{Info: types.MessageInfo{
-		MessageSource: types.MessageSource{Chat: types.NewJID("120363429396203662", types.GroupServer), IsGroup: true},
+		MessageSource: types.MessageSource{Chat: types.NewJID("120363000000000016", types.GroupServer), IsGroup: true},
 		ID:            "actorless-live-update",
 		Timestamp:     time.Date(2026, 8, 4, 11, 0, 0, 0, time.UTC),
 	}}
-	live, err := buildObjectStateUpdate(event, "false_120363429396203662@g.us_live-origin", event.Info.Timestamp, rpc.ObjectStateUpdatePayload{
+	live, err := buildObjectStateUpdate(event, "false_120363000000000016@g.us_live-origin", event.Info.Timestamp, rpc.ObjectStateUpdatePayload{
 		Version: 1,
 		Kind:    "live_location",
 		Location: &rpc.ObjectStateLiveLocation{
@@ -2418,7 +2418,7 @@ func TestBuildObjectStateUpdateAllowsActorlessLiveLocationOnly(t *testing.T) {
 	if err != nil || live == nil || live.ActorWid != "" {
 		t.Fatalf("actorless live update = %#v, error %v", live, err)
 	}
-	response, err := buildObjectStateUpdate(event, "false_120363429396203662@g.us_event-origin", event.Info.Timestamp, rpc.ObjectStateUpdatePayload{
+	response, err := buildObjectStateUpdate(event, "false_120363000000000016@g.us_event-origin", event.Info.Timestamp, rpc.ObjectStateUpdatePayload{
 		Version:  1,
 		Kind:     "event_response",
 		Response: "going",
@@ -2433,8 +2433,8 @@ func TestHistoryLiveLocationUpdateIsTypedAndIdempotent(t *testing.T) {
 	server := NewServer(Config{})
 	server.polls = registry
 	server.pollAccountID = "351999000101@c.us"
-	chat := types.NewJID("120363429396203662", types.GroupServer)
-	sender := types.NewJID("118000720031768", types.HiddenUserServer)
+	chat := types.NewJID("120363000000000016", types.GroupServer)
+	sender := types.NewJID("100000000000001", types.HiddenUserServer)
 	origin := &events.Message{
 		Info: types.MessageInfo{
 			MessageSource: types.MessageSource{Chat: chat, Sender: sender, IsGroup: true},
@@ -2491,13 +2491,13 @@ func TestHistoryPollVoteChangeAndClearAreChronologicalAndIdempotentWhenReplayedO
 	server := NewServer(Config{})
 	server.polls = registry
 	server.pollAccountID = "351999000101@c.us"
-	chat := types.NewJID("120363429396203662", types.GroupServer)
+	chat := types.NewJID("120363000000000016", types.GroupServer)
 	pollOwner := types.NewJID("351910000001", types.DefaultUserServer)
 	voter := types.NewJID("351999000101", types.DefaultUserServer)
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	server.client = whatsmeow.NewClient(&store.Device{
 		ID:  &voter,
-		LID: types.NewJID("118000720031768", types.HiddenUserServer),
+		LID: types.NewJID("100000000000001", types.HiddenUserServer),
 		MsgSecrets: historyPollMessageSecretStore{
 			secret: secret,
 			sender: pollOwner,
@@ -2624,12 +2624,12 @@ func TestHistoryPollVoteChangeAndClearAreChronologicalAndIdempotentWhenReplayedO
 }
 
 func TestGroupParticipantInviteMessageUsesAddRequest(t *testing.T) {
-	groupJID := types.NewJID("120363412307436643", types.GroupServer)
+	groupJID := types.NewJID("120363000000000010", types.GroupServer)
 	phoneJID := types.NewJID("351999000106", types.DefaultUserServer)
 	expiration := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
 
 	target, message, err := groupParticipantInviteMessage(groupJID, "Saturday Event", types.GroupParticipant{
-		JID:         types.NewJID("56560625647847", types.HiddenUserServer),
+		JID:         types.NewJID("10000000000026", types.HiddenUserServer),
 		PhoneNumber: phoneJID,
 		Error:       http.StatusForbidden,
 		AddRequest: &types.GroupParticipantAddRequest{
@@ -2657,7 +2657,7 @@ func TestGroupParticipantInviteMessageUsesAddRequest(t *testing.T) {
 
 func TestGroupParticipantInviteMessageRequiresAddRequest(t *testing.T) {
 	_, _, err := groupParticipantInviteMessage(
-		types.NewJID("120363412307436643", types.GroupServer),
+		types.NewJID("120363000000000010", types.GroupServer),
 		"Saturday Event",
 		types.GroupParticipant{JID: types.NewJID("351999000106", types.DefaultUserServer)},
 	)
@@ -2670,7 +2670,7 @@ func TestGroupParticipantInviteDeliveryClassifiesFailureBeforeSend(t *testing.T)
 	sendCalls := 0
 	err := sendGroupParticipantInviteV4WithSender(
 		context.Background(),
-		types.NewJID("120363412307436643", types.GroupServer),
+		types.NewJID("120363000000000010", types.GroupServer),
 		"Saturday Event",
 		types.GroupParticipant{JID: types.NewJID("351999000106", types.DefaultUserServer)},
 		func(context.Context, types.JID, *waE2E.Message) error {
@@ -2690,10 +2690,10 @@ func TestGroupParticipantInviteDeliveryClassifiesSendErrorAsOutcomeUncertain(t *
 	sendCalls := 0
 	err := sendGroupParticipantInviteV4WithSender(
 		context.Background(),
-		types.NewJID("120363412307436643", types.GroupServer),
+		types.NewJID("120363000000000010", types.GroupServer),
 		"Saturday Event",
 		types.GroupParticipant{
-			JID:         types.NewJID("56560625647847", types.HiddenUserServer),
+			JID:         types.NewJID("10000000000026", types.HiddenUserServer),
 			PhoneNumber: types.NewJID("351999000106", types.DefaultUserServer),
 			AddRequest: &types.GroupParticipantAddRequest{
 				Code:       "invite-code",
@@ -2716,10 +2716,10 @@ func TestGroupParticipantInviteDeliveryClassifiesSendErrorAsOutcomeUncertain(t *
 func TestGroupParticipantInviteDeliveryPreservesRateLimitCause(t *testing.T) {
 	err := sendGroupParticipantInviteV4WithSender(
 		context.Background(),
-		types.NewJID("120363412307436643", types.GroupServer),
+		types.NewJID("120363000000000010", types.GroupServer),
 		"Saturday Event",
 		types.GroupParticipant{
-			JID:         types.NewJID("56560625647847", types.HiddenUserServer),
+			JID:         types.NewJID("10000000000026", types.HiddenUserServer),
 			PhoneNumber: types.NewJID("351999000106", types.DefaultUserServer),
 			AddRequest: &types.GroupParticipantAddRequest{
 				Code:       "invite-code",
@@ -2740,7 +2740,7 @@ func TestGroupParticipantInviteDeliveryPreservesRateLimitCause(t *testing.T) {
 }
 
 func TestRequiredCreatorParticipantResultPreservesSingleProviderObservation(t *testing.T) {
-	observedLID := types.NewJID("118000720031768", types.HiddenUserServer)
+	observedLID := types.NewJID("100000000000001", types.HiddenUserServer)
 	observedPN := types.NewJID("351900000001", types.DefaultUserServer)
 	participant := types.GroupParticipant{
 		JID:         observedLID,
@@ -2772,8 +2772,8 @@ func TestRequiredCreatorParticipantResultRejectsEveryMultirowOrdering(t *testing
 		PhoneNumber: types.NewJID("351900000001", types.DefaultUserServer),
 	}
 	unexpectedLID := types.GroupParticipant{
-		JID: types.NewJID("118000720031768", types.HiddenUserServer),
-		LID: types.NewJID("118000720031768", types.HiddenUserServer),
+		JID: types.NewJID("100000000000001", types.HiddenUserServer),
+		LID: types.NewJID("100000000000001", types.HiddenUserServer),
 	}
 
 	for _, rows := range [][]types.GroupParticipant{

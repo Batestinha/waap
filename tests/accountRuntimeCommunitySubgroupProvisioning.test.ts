@@ -23,8 +23,8 @@ describe('account runtime community subgroup provisioning', () => {
     });
     const identityAddresses = new IdentityAddressTestDouble([{
       wid: '351900000001@c.us',
-      aliases: ['351900000001@c.us', '93467279667268@lid'],
-      deliveryChatId: '93467279667268@lid',
+      aliases: ['351900000001@c.us', '10000000000029@lid'],
+      deliveryChatId: '10000000000029@lid',
       identityId: 'identity-creator'
     }]);
     identityAddresses.resolveStableIdentity = resolveStableIdentity;

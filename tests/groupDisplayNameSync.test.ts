@@ -86,16 +86,16 @@ describe('GroupManager follows a rename made in WhatsApp', () => {
 
   it('replaces a real name with the one WhatsApp now reports (a person renamed it on their phone)', async () => {
     const { db, registryUpdate, waChatUpdate, scopeLinkUpdate } = dbWith('Atualizações de Topo & Maré');
-    await follow(db, 'Atualizações de Magnélson');
-    expect(registryUpdate).toHaveBeenCalledWith({ where: { id: 'group-1' }, data: { displayName: 'Atualizações de Magnélson' } });
-    expect(waChatUpdate).toHaveBeenCalledWith({ where: { runtimeBindingId: 'binding-a', chatId: 'updates@g.us' }, data: { displayName: 'Atualizações de Magnélson' } });
-    expect(scopeLinkUpdate).toHaveBeenCalledWith({ where: { runtimeBindingId: 'binding-a', chatId: 'updates@g.us', validUntil: null }, data: { displayName: 'Atualizações de Magnélson' } });
+    await follow(db, 'Atualizações de Marcelo');
+    expect(registryUpdate).toHaveBeenCalledWith({ where: { id: 'group-1' }, data: { displayName: 'Atualizações de Marcelo' } });
+    expect(waChatUpdate).toHaveBeenCalledWith({ where: { runtimeBindingId: 'binding-a', chatId: 'updates@g.us' }, data: { displayName: 'Atualizações de Marcelo' } });
+    expect(scopeLinkUpdate).toHaveBeenCalledWith({ where: { runtimeBindingId: 'binding-a', chatId: 'updates@g.us', validUntil: null }, data: { displayName: 'Atualizações de Marcelo' } });
   });
 
   it('writes nothing when the name is unchanged or WhatsApp reports none', async () => {
-    const same = dbWith('Atualizações de Magnélson');
-    await follow(same.db, 'Atualizações de Magnélson');
-    const none = dbWith('Atualizações de Magnélson');
+    const same = dbWith('Atualizações de Marcelo');
+    await follow(same.db, 'Atualizações de Marcelo');
+    const none = dbWith('Atualizações de Marcelo');
     await follow(none.db, undefined);
     await follow(none.db, 'updates@g.us');
     expect(same.db.$transaction).not.toHaveBeenCalled();

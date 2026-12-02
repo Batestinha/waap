@@ -111,7 +111,7 @@ describe('assistant task corrections and private targets', () => {
     const proposed = (await f.store.list())[0]!;
     const handler = f.handlers.get('official.nl-assistant.task.confirm.v1')!;
     const transport = { sendText: vi.fn(async () => ({ messageId: 'notice' })) };
-    const correction = "a pergunta deve ser 'Como se vai chamar o gato do Diogo?'";
+    const correction = "a pergunta deve ser 'Como se vai chamar o gato do Bruno?'";
     await expect(handler({ flowPromptId: 'approval', purpose: 'official.nl-assistant.task.confirm.v1', subjectType: 'AssistantTask',
       subjectId: proposed.id, voterIdentityId: 'requester', voterWid: 'requester@c.us', selectionRule: 'SINGLE',
       selectedOptions: [{ id: `revise:${proposed.state.proposalDigest}`, label: correction, number: 0, isFreeText: true }] }, transport)).resolves.toBe(true);
@@ -126,7 +126,7 @@ describe('assistant task corrections and private targets', () => {
     // The worker plans again with the correction appended to the original request.
     await runConfirmedAssistant({ question: revised.state.request, context: f.context.context, config: f.context.assistantConfig,
       toolContext: f.context, registry: new StaticAssistantToolRegistry([]), tools: [], run: revised, workerPass: true,
-      model: { decide: f.decide.mockImplementationOnce(async () => call('assistant.task.propose', proposal('main@g.us', 'Como se vai chamar o gato do Diogo?'))) },
+      model: { decide: f.decide.mockImplementationOnce(async () => call('assistant.task.propose', proposal('main@g.us', 'Como se vai chamar o gato do Bruno?'))) },
       executeTool: vi.fn(), executeApproved: vi.fn() });
     expect(f.decide.mock.lastCall![0].question).toContain(correction);
     const reproposed = (await f.store.get(proposed.id))!;

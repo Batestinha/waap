@@ -12,8 +12,8 @@ import {
 import type { CommunityGroupSuggestion } from '../../src/platform/transport/transportTypes';
 import { TransportRateLimitError } from '../../src/platform/transport/transportErrors';
 
-const communityJid = '120363409514566205@g.us';
-const childGroupJid = '120363411345804279@g.us';
+const communityJid = '120363000000000005@g.us';
+const childGroupJid = '120363000000000009@g.us';
 const joinedSubgroupHintJid = '120363411345804281@g.us';
 const creatorJid = '120363952630421@lid';
 const creatorPnJid = '351999000101@s.whatsapp.net';

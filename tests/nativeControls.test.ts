@@ -150,24 +150,24 @@ describe('native WhatsApp controls', () => {
   it('infers bot membership and community ownership across PN/LID aliases by stable identity', async () => {
     const identities = identityResolver({
       '351999000101@c.us': 'identity:bot',
-      '118000720031768@lid': 'identity:bot'
+      '100000000000001@lid': 'identity:bot'
     });
     const identity = await resolveNativeControlIdentitySnapshot({
       botWid: '351999000101@c.us',
-      participants: [participant('118000720031768@lid', true, false)],
+      participants: [participant('100000000000001@lid', true, false)],
       metadata: {
         chatId: 'community@g.us',
         isCommunity: true,
         metadataKeys: [],
         source: 'whatsmeow.GetGroupInfo',
-        raw: { ownerWid: '118000720031768@lid' }
+        raw: { ownerWid: '100000000000001@lid' }
       },
       identities
     });
 
     expect(identity.participants).toEqual([
       expect.objectContaining({
-        wid: '118000720031768@lid',
+        wid: '100000000000001@lid',
         identityId: 'identity:bot',
         isBot: true
       })
@@ -187,12 +187,12 @@ describe('native WhatsApp controls', () => {
   it('projects and deduplicates known contacts by stable identity while omitting unresolved contacts', async () => {
     const resolved = identityResolver({
       '351911111111@c.us': 'identity:alex',
-      '118000720031768@lid': 'identity:alex'
+      '100000000000001@lid': 'identity:alex'
     });
     const identity = await resolveNativeControlIdentitySnapshot({
       contacts: [
         { wid: '351911111111@c.us', displayName: 'Alex Ramos' },
-        { wid: '118000720031768@lid', displayName: 'Alex Ramos' },
+        { wid: '100000000000001@lid', displayName: 'Alex Ramos' },
         { wid: '351933333333@c.us', displayName: 'Unresolved' }
       ],
       identities: {
@@ -206,7 +206,7 @@ describe('native WhatsApp controls', () => {
     });
 
     expect(identity.contacts).toEqual([{
-      wid: '118000720031768@lid',
+      wid: '100000000000001@lid',
       identityId: 'identity:alex',
       displayName: 'Alex Ramos'
     }]);
@@ -218,12 +218,12 @@ describe('native WhatsApp controls', () => {
   it('rejects destructive targeting of the bot through any authoritative alias', async () => {
     const identities = identityResolver({
       '351999000101@c.us': 'identity:bot',
-      '118000720031768@lid': 'identity:bot',
+      '100000000000001@lid': 'identity:bot',
       '351911111111@c.us': 'identity:member'
     });
 
     await expect(assertNativeControlTargetsExcludeBot({
-      targetWids: ['118000720031768@lid'],
+      targetWids: ['100000000000001@lid'],
       botIdentityId: 'identity:bot',
       identities
     })).rejects.toThrow('Refusing to target the bot account');

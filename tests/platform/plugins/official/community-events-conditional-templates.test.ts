@@ -249,20 +249,20 @@ describe('community-events conditional participant text', () => {
       answers: noTimeAnswers,
       timezone: 'Europe/Lisbon',
       locale: 'en',
-      creatorDisplayName: 'Diogo Batista'
+      creatorDisplayName: 'Bruno Lopes'
     });
     const timedLifecycle = materializeEventLifecycle({
       profile,
       answers: timedAnswers,
       timezone: 'Europe/Lisbon',
       locale: 'en',
-      creatorDisplayName: 'Diogo Batista'
+      creatorDisplayName: 'Bruno Lopes'
     });
 
     expect(noTimeLifecycle.pollQuestion)
-      .toBe('Bloco em "Praia da Califórnia": Sun, 30-08-26 Por: Diogo Batista');
+      .toBe('Bloco em "Praia da Califórnia": Sun, 30-08-26 Por: Bruno Lopes');
     expect(timedLifecycle.pollQuestion)
-      .toBe('Bloco em "Praia da Califórnia": Sun, 30-08-26, 17h00 Por: Diogo Batista');
+      .toBe('Bloco em "Praia da Califórnia": Sun, 30-08-26, 17h00 Por: Bruno Lopes');
     expect(noTimeLifecycle.pollOptions.map((option) => option.label)).toEqual([
       'Going, time TBD',
       'Not going, time TBD'
@@ -292,7 +292,7 @@ describe('community-events conditional participant text', () => {
       answers: injectedAnswers,
       timezone: 'Europe/Lisbon',
       locale: 'en',
-      creatorDisplayName: 'Diogo'
+      creatorDisplayName: 'Bruno'
     }).pollQuestion).toContain('{{#if startTime}}forged{{else}}literal{{/if}}');
 
     const noTimeAnswers = eventFlowAnswersFromRaw({
@@ -312,7 +312,7 @@ describe('community-events conditional participant text', () => {
       answers: noTimeAnswers,
       timezone: 'Europe/Lisbon',
       locale: 'en',
-      creatorDisplayName: 'Diogo'
+      creatorDisplayName: 'Bruno'
     })).toThrow(expect.objectContaining<EventConditionalTextConfigurationError>({
       name: 'EventConditionalTextConfigurationError',
       message: expect.any(String),
@@ -342,7 +342,7 @@ describe('community-events conditional participant text', () => {
       answers: timedAnswers,
       timezone: 'Europe/Lisbon',
       locale: 'en',
-      creatorDisplayName: 'Diogo'
+      creatorDisplayName: 'Bruno'
     })).toThrow(expect.objectContaining<EventConditionalTextConfigurationError>({
       name: 'EventConditionalTextConfigurationError',
       message: expect.any(String),
@@ -360,7 +360,7 @@ describe('community-events conditional participant text', () => {
       answers: oversizedAnswers,
       timezone: 'Europe/Lisbon',
       locale: 'en',
-      creatorDisplayName: 'Diogo'
+      creatorDisplayName: 'Bruno'
     })).toThrow(expect.objectContaining<EventConditionalTextConfigurationError>({
       name: 'EventConditionalTextConfigurationError',
       message: expect.any(String),

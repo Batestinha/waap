@@ -313,7 +313,7 @@ describe('PluginActionExecutor', () => {
       managementMode: 'ASSIST',
       action: {
         type: 'message.sendText',
-        chatId: '118000720031768@lid',
+        chatId: '100000000000001@lid',
         text: 'Started.',
         privateDeliveryFallback: {
           chatId: 'group@g.us',
@@ -325,7 +325,7 @@ describe('PluginActionExecutor', () => {
     expect(transport.sentMessages).toMatchObject([
       {
         kind: 'text',
-        chatId: '118000720031768@lid',
+        chatId: '100000000000001@lid',
         payload: {
           text: 'Started.',
           options: {
@@ -541,14 +541,14 @@ describe('PluginActionExecutor', () => {
     const audit = auditMock();
     const identityAddresses = {
       resolveStableIdentity: vi.fn(async () => ({
-        originalWid: '75570285142027@lid',
-        deliveryChatId: '75570285142027@lid',
+        originalWid: '10000000000027@lid',
+        deliveryChatId: '10000000000027@lid',
         canonicalWid: '351999000104@c.us',
         mentionWid: '351999000104@c.us',
         addressBookWid: '351999000104@c.us',
         phoneWids: ['351999000104@c.us'],
-        lidWids: ['75570285142027@lid'],
-        aliases: ['351999000104@c.us', '75570285142027@lid'],
+        lidWids: ['10000000000027@lid'],
+        aliases: ['351999000104@c.us', '10000000000027@lid'],
         dedupeKey: 'identity:ivo-id',
         identityId: 'ivo-id'
       }))
@@ -560,8 +560,8 @@ describe('PluginActionExecutor', () => {
       managementMode: 'ASSIST',
       action: {
         type: 'message.sendDocument',
-        chatId: '75570285142027@lid',
-        requiredRemoteChatId: '75570285142027@lid',
+        chatId: '10000000000027@lid',
+        requiredRemoteChatId: '10000000000027@lid',
         file: {
           filename: 'archive.pdf',
           mimeType: 'application/pdf',
@@ -572,12 +572,12 @@ describe('PluginActionExecutor', () => {
 
     expect(transport.sentMessages).toEqual([
       {
-        chatId: '75570285142027@lid',
+        chatId: '10000000000027@lid',
         kind: 'document',
         payload: {
           filename: 'archive.pdf',
           mimeType: 'application/pdf',
-          options: { requiredRemoteChatId: '75570285142027@lid' }
+          options: { requiredRemoteChatId: '10000000000027@lid' }
         }
       }
     ]);
@@ -586,12 +586,12 @@ describe('PluginActionExecutor', () => {
       targetJson: expect.objectContaining({
         action: expect.objectContaining({
           type: 'message.sendDocument',
-          chatId: '75570285142027@lid',
-          requiredRemoteChatId: '75570285142027@lid'
+          chatId: '10000000000027@lid',
+          requiredRemoteChatId: '10000000000027@lid'
         }),
         recipientResolution: {
-          originalChatId: '75570285142027@lid',
-          resolvedChatId: '75570285142027@lid',
+          originalChatId: '10000000000027@lid',
+          resolvedChatId: '10000000000027@lid',
           canonicalWid: '351999000104@c.us',
           identityId: 'ivo-id'
         }
@@ -612,7 +612,7 @@ describe('PluginActionExecutor', () => {
       action: {
         type: 'message.sendMedia',
         chatId: 'group@g.us',
-        caption: 'New album Praia added to topomare.de by Diogo',
+        caption: 'New album Praia added to topomare.de by Bruno',
         waitUntilMsgSent: true,
         file: {
           filename: 'photo.jpg',
@@ -632,7 +632,7 @@ describe('PluginActionExecutor', () => {
           filename: 'photo.jpg',
           mimeType: 'image/jpeg',
           options: {
-            caption: 'New album Praia added to topomare.de by Diogo',
+            caption: 'New album Praia added to topomare.de by Bruno',
             waitUntilMsgSent: true
           }
         }
@@ -644,7 +644,7 @@ describe('PluginActionExecutor', () => {
         action: {
           type: 'message.sendMedia',
           chatId: 'group@g.us',
-          caption: 'New album Praia added to topomare.de by Diogo',
+          caption: 'New album Praia added to topomare.de by Bruno',
           file: {
             filename: 'photo.jpg',
             mimeType: 'image/jpeg',
@@ -893,7 +893,7 @@ describe('PluginActionExecutor', () => {
   });
 
   it('sends assistant text directly when outbound message capture needs the send result', async () => {
-    const transport = new MockTransportAdapter('219606660714619:42@lid');
+    const transport = new MockTransportAdapter('100000000000021:42@lid');
     const queue = { add: vi.fn().mockResolvedValue(undefined) };
     const outbox = { enqueue: vi.fn().mockResolvedValue('outbox-1') };
     const audit = auditMock();
@@ -912,7 +912,7 @@ describe('PluginActionExecutor', () => {
         fromMe: false,
         timestamp: new Date('2026-07-29T00:44:41.000Z'),
         type: 'chat',
-        body: '@bot help Bernardo',
+        body: '@bot help Simão',
         hasMedia: false,
         links: [],
         mentions: [],
@@ -939,7 +939,7 @@ describe('PluginActionExecutor', () => {
         text: 'assistant answer'
       }),
       result: expect.objectContaining({
-        messageId: expect.stringContaining('true_group@g.us_mock-text-1_219606660714619@lid')
+        messageId: expect.stringContaining('true_group@g.us_mock-text-1_100000000000021@lid')
       }),
       sourceMessage: expect.objectContaining({ id: 'false_group@g.us_3EB0USER_admin@c.us' })
     }));
@@ -1784,17 +1784,17 @@ describe('PluginActionExecutor', () => {
       override async sendDocument(...args: Parameters<MockTransportAdapter['sendDocument']>): ReturnType<MockTransportAdapter['sendDocument']> {
         await super.sendDocument(...args);
         return Promise.resolve({
-          messageId: 'true_75570285142027@lid_document',
-          remoteChatId: '75570285142027@lid',
+          messageId: 'true_10000000000027@lid_document',
+          remoteChatId: '10000000000027@lid',
           ack: 1,
           addressMode: 'lid',
-          deliveryChatId: '75570285142027@lid',
+          deliveryChatId: '10000000000027@lid',
           attempts: [
             {
               addressMode: 'lid',
-              chatId: '75570285142027@lid',
-              messageId: 'true_75570285142027@lid_document',
-              remoteChatId: '75570285142027@lid',
+              chatId: '10000000000027@lid',
+              messageId: 'true_10000000000027@lid_document',
+              remoteChatId: '10000000000027@lid',
               ack: 1
             }
           ]
@@ -1806,13 +1806,13 @@ describe('PluginActionExecutor', () => {
     const identityAddresses = {
       resolveStableIdentity: vi.fn(async () => ({
         originalWid: '351999000104@c.us',
-        deliveryChatId: '75570285142027@lid',
+        deliveryChatId: '10000000000027@lid',
         canonicalWid: '351999000104@c.us',
         mentionWid: '351999000104@c.us',
         addressBookWid: '351999000104@c.us',
         phoneWids: ['351999000104@c.us'],
-        lidWids: ['75570285142027@lid'],
-        aliases: ['351999000104@c.us', '75570285142027@lid'],
+        lidWids: ['10000000000027@lid'],
+        aliases: ['351999000104@c.us', '10000000000027@lid'],
         dedupeKey: 'identity:ivo-id',
         identityId: 'ivo-id'
       }))
@@ -1844,7 +1844,7 @@ describe('PluginActionExecutor', () => {
     expect(transport.sentMessages).toMatchObject([
       {
         kind: 'document',
-        chatId: '75570285142027@lid',
+        chatId: '10000000000027@lid',
         payload: {
           options: {
             caption: 'Catch up here.',
@@ -1856,13 +1856,13 @@ describe('PluginActionExecutor', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
       action: 'send-group-history.sent',
       metadataJson: expect.objectContaining({
-        deliveryChatId: '75570285142027@lid',
+        deliveryChatId: '10000000000027@lid',
         documentAddressMode: 'lid',
-        documentDeliveryChatId: '75570285142027@lid',
+        documentDeliveryChatId: '10000000000027@lid',
         documentAttempts: [
           expect.objectContaining({
             addressMode: 'lid',
-            chatId: '75570285142027@lid',
+            chatId: '10000000000027@lid',
             ack: 1
           })
         ],
@@ -2115,8 +2115,8 @@ function executorFor(input: {
 }): PluginActionExecutor {
   const identityAddresses = Object.assign(new IdentityAddressTestDouble([{
     wid: '351900000001@c.us',
-    aliases: ['351900000001@c.us', '93467279667268@lid'],
-    deliveryChatId: '93467279667268@lid',
+    aliases: ['351900000001@c.us', '10000000000029@lid'],
+    deliveryChatId: '10000000000029@lid',
     identityId: 'identity-actor'
   }]), input.identityAddresses ?? {});
   return new PluginActionExecutor({

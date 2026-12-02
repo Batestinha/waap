@@ -24,10 +24,10 @@ describe('WhatsappWebJsAdapter', () => {
   it('keeps contact information usable when an optional upstream profile lookup fails', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.getContactByIdResult = { id: { server: 'c.us', user: '351999000101', _serialized: '351999000101@c.us' },
-      number: '219606660714619', name: 'Test bot', isMyContact: true, isBlocked: false,
+      number: '100000000000021', name: 'Test bot', isMyContact: true, isBlocked: false,
       getAbout: async () => { throw new Error('Removed upstream API'); }, getCommonGroups: async () => [], getProfilePicUrl: async () => undefined };
     const adapter = new WhatsappWebJsAdapter({} as AppConfig); await adapter.start({});
-    await expect(adapter.operateContact('219606660714619@lid', { kind: 'inspect' })).resolves.toMatchObject({
+    await expect(adapter.operateContact('100000000000021@lid', { kind: 'inspect' })).resolves.toMatchObject({
       name: 'Test bot', number: '351999000101', saved: true, blocked: false, about: null, commonGroups: [], unavailableFields: ['about']
     });
   });
@@ -36,12 +36,12 @@ describe('WhatsappWebJsAdapter', () => {
     fake.client = new FakeWhatsappClient();
     const remove = vi.fn(async () => undefined);
     Object.assign(fake.client, { deleteAddressbookContact: remove });
-    fake.client.getContactByIdResult = { id: { server: 'c.us', user: '351999000101', _serialized: '351999000101@c.us' }, number: '219606660714619' };
+    fake.client.getContactByIdResult = { id: { server: 'c.us', user: '351999000101', _serialized: '351999000101@c.us' }, number: '100000000000021' };
     const adapter = new WhatsappWebJsAdapter({} as AppConfig); await adapter.start({});
-    await adapter.operateContact('219606660714619@lid', { kind: 'remove' });
+    await adapter.operateContact('100000000000021@lid', { kind: 'remove' });
     expect(remove).toHaveBeenCalledWith('351999000101');
-    fake.client.getContactByIdResult = { id: { server: 'lid', user: '219606660714619', _serialized: '219606660714619@lid' }, number: '219606660714619' };
-    await expect(adapter.operateContact('219606660714619@lid', { kind: 'remove' })).rejects.toThrow('verified phone number');
+    fake.client.getContactByIdResult = { id: { server: 'lid', user: '100000000000021', _serialized: '100000000000021@lid' }, number: '100000000000021' };
+    await expect(adapter.operateContact('100000000000021@lid', { kind: 'remove' })).rejects.toThrow('verified phone number');
     expect(remove).toHaveBeenCalledTimes(1);
   });
   it.each(['android', 'smba', 'smbi'])('gates conversation labels for account platform %s', async (platform) => {
@@ -2532,7 +2532,7 @@ describe('WhatsappWebJsAdapter', () => {
 
   it('rejects private sends when WhatsApp remaps a required phone JID to a LID remote', async () => {
     fake.client = new FakeWhatsappClient();
-    fake.client.sendMessageIds = ['true_75570285142027@lid_3EB0LID'];
+    fake.client.sendMessageIds = ['true_10000000000027@lid_3EB0LID'];
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
@@ -2541,55 +2541,55 @@ describe('WhatsappWebJsAdapter', () => {
     })).rejects.toMatchObject({
       certainty: 'unknown',
       code: 'remote_verification_failed',
-      message: 'sendText failed for 351999000104@c.us; attempts: pn:351999000104@c.us message=true_75570285142027@lid_3EB0LID remote=75570285142027@lid error=sendText returned remote 75570285142027@lid for 351999000104@c.us; expected 351999000104@c.us.'
+      message: 'sendText failed for 351999000104@c.us; attempts: pn:351999000104@c.us message=true_10000000000027@lid_3EB0LID remote=10000000000027@lid error=sendText returned remote 10000000000027@lid for 351999000104@c.us; expected 351999000104@c.us.'
     });
-    expect(fake.client.deletedMessageIds).toEqual(['true_75570285142027@lid_3EB0LID']);
+    expect(fake.client.deletedMessageIds).toEqual(['true_10000000000027@lid_3EB0LID']);
   });
 
   it('does not retry aliases or use group fallback after an unknown Web send outcome', async () => {
     fake.client = new FakeWhatsappClient();
-    fake.client.contactLidAndPhone.set('75570285142027@lid', {
+    fake.client.contactLidAndPhone.set('10000000000027@lid', {
       pn: '351999000104@c.us',
-      lid: '75570285142027@lid'
+      lid: '10000000000027@lid'
     });
     fake.client.privatePageSendErrors.set(
-      '75570285142027@lid',
+      '10000000000027@lid',
       new Error('Browser connection closed after dispatch')
     );
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
-    await expect(adapter.sendText('75570285142027@lid', 'Catch up here.', {
+    await expect(adapter.sendText('10000000000027@lid', 'Catch up here.', {
       privateDeliveryFallback: {
         chatId: 'group@g.us',
-        mentionedWids: ['75570285142027@lid']
+        mentionedWids: ['10000000000027@lid']
       }
     })).rejects.toMatchObject({
       certainty: 'unknown',
       code: 'delivery_unknown',
       message: expect.stringContaining(
-        'sendText failed for 75570285142027@lid; attempts: lid:75570285142027@lid error=Browser connection closed after dispatch'
+        'sendText failed for 10000000000027@lid; attempts: lid:10000000000027@lid error=Browser connection closed after dispatch'
       )
     });
     expect(fake.client.sentMessages).toHaveLength(1);
     expect(fake.client.sentMessages[0]).toMatchObject({
-      chatId: '75570285142027@lid',
+      chatId: '10000000000027@lid',
       privatePage: true
     });
   });
 
   it('does not retry another identity address after the authoritative LID is rejected', async () => {
     fake.client = new FakeWhatsappClient();
-    fake.client.contactLidAndPhone.set('75570285142027@lid', {
+    fake.client.contactLidAndPhone.set('10000000000027@lid', {
       pn: '351999000104@c.us',
-      lid: '75570285142027@lid'
+      lid: '10000000000027@lid'
     });
-    fake.client.sendMessageIds = ['true_75570285142027@lid_3EB0LID'];
+    fake.client.sendMessageIds = ['true_10000000000027@lid_3EB0LID'];
     fake.client.sendMessageAcks = [-1];
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
-    await expect(adapter.sendDocument('75570285142027@lid', {
+    await expect(adapter.sendDocument('10000000000027@lid', {
       filename: 'history.pdf',
       mimeType: 'application/pdf',
       buffer: Buffer.from('%PDF')
@@ -2600,7 +2600,7 @@ describe('WhatsappWebJsAdapter', () => {
       code: 'private_address_unavailable'
     });
     expect(fake.client.sentMessages).toMatchObject([
-      { chatId: '75570285142027@lid', privatePage: true }
+      { chatId: '10000000000027@lid', privatePage: true }
     ]);
   });
 
@@ -2704,12 +2704,12 @@ describe('WhatsappWebJsAdapter', () => {
 
   it('waits for WhatsApp server ACK when requested', async () => {
     fake.client = new FakeWhatsappClient();
-    fake.client.sendMessageIds = ['true_188321565282367@lid_3EB0ACK'];
+    fake.client.sendMessageIds = ['true_100000000000020@lid_3EB0ACK'];
     fake.client.sendMessageAcks = [0];
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
-    const send = adapter.sendDocument('188321565282367@lid', {
+    const send = adapter.sendDocument('100000000000020@lid', {
       filename: 'history.pdf',
       mimeType: 'application/pdf',
       buffer: Buffer.from('%PDF')
@@ -2718,33 +2718,33 @@ describe('WhatsappWebJsAdapter', () => {
       deliveryAckTimeoutMs: 1_000
     });
     await fake.client.emit('message_ack', {
-      id: { _serialized: 'true_188321565282367@lid_3EB0ACK' }
+      id: { _serialized: 'true_100000000000020@lid_3EB0ACK' }
     }, 1);
 
     await expect(send).resolves.toMatchObject({
-      messageId: 'true_188321565282367@lid_3EB0ACK',
-      remoteChatId: '188321565282367@lid',
+      messageId: 'true_100000000000020@lid_3EB0ACK',
+      remoteChatId: '100000000000020@lid',
       ack: 1,
       addressMode: 'lid',
-      deliveryChatId: '188321565282367@lid'
+      deliveryChatId: '100000000000020@lid'
     });
   });
 
   it('fails verified sends when WhatsApp never ACKs local message creation', async () => {
     fake.client = new FakeWhatsappClient();
-    fake.client.sendMessageIds = ['true_75570285142027@lid_3EB0LOCALONLY'];
+    fake.client.sendMessageIds = ['true_10000000000027@lid_3EB0LOCALONLY'];
     fake.client.sendMessageAcks = [0];
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
     await adapter.start({});
-    await expect(adapter.sendDocument('75570285142027@lid', {
+    await expect(adapter.sendDocument('10000000000027@lid', {
       filename: 'history.pdf',
       mimeType: 'application/pdf',
       buffer: Buffer.from('%PDF')
     }, {
       waitForServerAck: true,
       deliveryAckTimeoutMs: 1
-    })).rejects.toThrow('sendDocument failed for 75570285142027@lid; attempts: lid:75570285142027@lid message=true_75570285142027@lid_3EB0LOCALONLY remote=75570285142027@lid ack=0 error=Timed out waiting for WhatsApp server ACK for true_75570285142027@lid_3EB0LOCALONLY.');
+    })).rejects.toThrow('sendDocument failed for 10000000000027@lid; attempts: lid:10000000000027@lid message=true_10000000000027@lid_3EB0LOCALONLY remote=10000000000027@lid ack=0 error=Timed out waiting for WhatsApp server ACK for true_10000000000027@lid_3EB0LOCALONLY.');
   });
 
   it('sends media without the document flag and preserves captions', async () => {
@@ -2760,7 +2760,7 @@ describe('WhatsappWebJsAdapter', () => {
       mimeType: 'image/jpeg',
       path
     }, {
-      caption: 'New album Praia added to topomare.de by Diogo',
+      caption: 'New album Praia added to topomare.de by Bruno',
       waitUntilMsgSent: true
     })).resolves.toEqual({ messageId: 'true_group@g.us_sent-message-1', remoteChatId: 'group@g.us' });
 
@@ -2768,7 +2768,7 @@ describe('WhatsappWebJsAdapter', () => {
     expect(fake.client.sentMessages[0]).toMatchObject({
       chatId: 'group@g.us',
       options: {
-        caption: 'New album Praia added to topomare.de by Diogo',
+        caption: 'New album Praia added to topomare.de by Bruno',
         waitUntilMsgSent: true
       }
     });

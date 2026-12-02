@@ -36,18 +36,18 @@ const REQUIRED_CREATOR_EVIDENCE = buildGroupParticipantIdentityEvidence({
   canonicalWid: '351900000001@c.us',
   providerTargets: {
     baileys: '351900000001@s.whatsapp.net',
-    whatsmeow: '118000720031768@lid'
+    whatsmeow: '100000000000001@lid'
   },
   correlationWids: [
     '351900000001@s.whatsapp.net',
-    '118000720031768@lid'
+    '100000000000001@lid'
   ]
 });
 
 const REQUIRED_CREATOR_PROVIDER_OBSERVATION = {
-  jid: '118000720031768@lid',
+  jid: '100000000000001@lid',
   phoneNumber: '351900000001@s.whatsapp.net',
-  lid: '118000720031768@lid'
+  lid: '100000000000001@lid'
 } as const;
 
 describe('WhatsmeowRpcAdapter', () => {
@@ -764,8 +764,8 @@ describe('WhatsmeowRpcAdapter', () => {
       const url = String(input);
       if (url.endsWith('/v1/send/poll')) {
         return jsonResponse({
-          messageId: 'true_118000720031768:12@lid_poll_bot@lid',
-          remoteChatId: '118000720031768:12@lid',
+          messageId: 'true_100000000000001:12@lid_poll_bot@lid',
+          remoteChatId: '100000000000001:12@lid',
           addressMode: 'lid'
         });
       }
@@ -774,17 +774,17 @@ describe('WhatsmeowRpcAdapter', () => {
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
     await expect(adapter.sendPoll(
-      '118000720031768:12@lid',
+      '100000000000001:12@lid',
       'Choose a location',
       ['Merlin, Budapest', 'Merlin, Ontario']
     )).resolves.toMatchObject({
-      messageId: 'true_118000720031768:12@lid_poll_bot@lid',
-      remoteChatId: '118000720031768:12@lid',
+      messageId: 'true_100000000000001:12@lid_poll_bot@lid',
+      remoteChatId: '100000000000001:12@lid',
       addressMode: 'lid',
-      deliveryChatId: '118000720031768:12@lid',
+      deliveryChatId: '100000000000001:12@lid',
       attempts: [expect.objectContaining({
         addressMode: 'lid',
-        chatId: '118000720031768:12@lid'
+        chatId: '100000000000001:12@lid'
       })]
     });
 
@@ -795,7 +795,7 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/poll', expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
-        chatId: '118000720031768:12@lid',
+        chatId: '100000000000001:12@lid',
         question: 'Choose a location',
         options: ['1) Merlin, Budapest', '2) Merlin, Ontario'],
         allowMultipleAnswers: false
@@ -808,23 +808,23 @@ describe('WhatsmeowRpcAdapter', () => {
       const url = String(input);
       if (url.endsWith('/v1/send/poll')) {
         return jsonResponse({
-          messageId: 'true_118000720031768@lid_poll_bot@lid',
-          remoteChatId: '118000720031768@lid'
+          messageId: 'true_100000000000001@lid_poll_bot@lid',
+          remoteChatId: '100000000000001@lid'
         });
       }
       throw new Error(`Unexpected request: ${url}`);
     });
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
-    await expect(adapter.sendPoll('118000720031768@lid', 'Choose', ['Yes', 'No'], {
-      requiredRemoteChatId: '118000720031768@lid'
+    await expect(adapter.sendPoll('100000000000001@lid', 'Choose', ['Yes', 'No'], {
+      requiredRemoteChatId: '100000000000001@lid'
     })).resolves.toMatchObject({
-      remoteChatId: '118000720031768@lid',
-      deliveryChatId: '118000720031768@lid'
+      remoteChatId: '100000000000001@lid',
+      deliveryChatId: '100000000000001@lid'
     });
     expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/send/poll', expect.objectContaining({
       body: JSON.stringify({
-        chatId: '118000720031768@lid',
+        chatId: '100000000000001@lid',
         question: 'Choose',
         options: ['1) Yes', '2) No'],
         allowMultipleAnswers: false
@@ -837,7 +837,7 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.includes('/v1/contact-aliases?')) {
-        return jsonResponse(['351900000001@c.us', '118000720031768@lid']);
+        return jsonResponse(['351900000001@c.us', '100000000000001@lid']);
       }
       if (url.endsWith('/v1/send/poll')) {
         sendAttempts += 1;
@@ -847,7 +847,7 @@ describe('WhatsmeowRpcAdapter', () => {
     });
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
-    await expect(adapter.sendPoll('118000720031768@lid', 'Choose', ['Yes', 'No'])).rejects.toMatchObject({
+    await expect(adapter.sendPoll('100000000000001@lid', 'Choose', ['Yes', 'No'])).rejects.toMatchObject({
       name: 'TransportDeliveryError',
       certainty: 'unknown',
       code: 'delivery_unknown'
@@ -859,14 +859,14 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.includes('/v1/contact-aliases?')) {
-        return jsonResponse(['351900000001@c.us', '118000720031768@lid']);
+        return jsonResponse(['351900000001@c.us', '100000000000001@lid']);
       }
       return jsonResponse({ message: 'recipient address rejected' }, 400);
     });
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
     try {
-      await adapter.sendPoll('118000720031768@lid', 'Choose', ['Yes', 'No']);
+      await adapter.sendPoll('100000000000001@lid', 'Choose', ['Yes', 'No']);
       throw new Error('expected sendPoll to reject');
     } catch (error) {
       expect(isPrivateAddressUnavailableTransportError(error)).toBe(true);
@@ -878,7 +878,7 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.includes('/v1/contact-aliases?')) {
-        return jsonResponse(['351900000001@c.us', '118000720031768@lid']);
+        return jsonResponse(['351900000001@c.us', '100000000000001@lid']);
       }
       sendAttempts += 1;
       return jsonResponse({
@@ -888,7 +888,7 @@ describe('WhatsmeowRpcAdapter', () => {
     });
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
-    await expect(adapter.sendPoll('118000720031768@lid', 'Choose', ['Yes', 'No'])).rejects.toMatchObject({
+    await expect(adapter.sendPoll('100000000000001@lid', 'Choose', ['Yes', 'No'])).rejects.toMatchObject({
       certainty: 'not_sent',
       code: 'poll_content_invalid'
     });
@@ -1305,7 +1305,7 @@ describe('WhatsmeowRpcAdapter', () => {
       await expect(adapter.addRequiredGroupCreatorOnce(
         'child@g.us',
         'identity-123',
-        '118000720031768@lid',
+        '100000000000001@lid',
         'community-subgroup-required-creator:v1:key',
         'one-use token'
       )).rejects.toMatchObject({
@@ -1324,13 +1324,13 @@ describe('WhatsmeowRpcAdapter', () => {
         return jsonResponse({
           status: 'claimed_pre_execute',
           creatorIdentityId: 'identity-123',
-          providerWid: '118000720031768@lid',
+          providerWid: '100000000000001@lid',
           claimToken: 'one-use token'
         });
       }
       return jsonResponse({
         creatorIdentityId: 'identity-123',
-        providerWid: '118000720031768@lid',
+        providerWid: '100000000000001@lid',
         providerObservation: REQUIRED_CREATOR_PROVIDER_OBSERVATION,
         status: 'invited',
         statusCode: 403,
@@ -1352,18 +1352,18 @@ describe('WhatsmeowRpcAdapter', () => {
     )).resolves.toEqual({
       status: 'claimed_pre_execute',
       creatorIdentityId: 'identity-123',
-      providerWid: '118000720031768@lid',
+      providerWid: '100000000000001@lid',
       claimToken: 'one-use token'
     });
     await expect(adapter.addRequiredGroupCreatorOnce(
       'child@g.us',
       'identity-123',
-      '118000720031768@lid',
+      '100000000000001@lid',
       idempotencyKey,
       'one-use token'
     )).resolves.toEqual({
       creatorIdentityId: 'identity-123',
-      providerWid: '118000720031768@lid',
+      providerWid: '100000000000001@lid',
       providerObservation: REQUIRED_CREATOR_PROVIDER_OBSERVATION,
       status: 'invited',
       statusCode: 403,
@@ -1382,7 +1382,7 @@ describe('WhatsmeowRpcAdapter', () => {
         body: JSON.stringify({
           chatId: 'child@g.us',
           creatorIdentityId: 'identity-123',
-          providerWid: '118000720031768@lid',
+          providerWid: '100000000000001@lid',
           idempotencyKey,
           mode: 'create_or_rearm'
         })
@@ -1396,7 +1396,7 @@ describe('WhatsmeowRpcAdapter', () => {
         body: JSON.stringify({
           chatId: 'child@g.us',
           creatorIdentityId: 'identity-123',
-          providerWid: '118000720031768@lid',
+          providerWid: '100000000000001@lid',
           idempotencyKey,
           claimToken: 'one-use token',
           nativeMutationPacing: { quietPeriodMs: 2_000, jitterMs: 500 }
@@ -1429,7 +1429,7 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       status: 'executing_ambiguous',
       creatorIdentityId: 'identity-123',
-      providerWid: '118000720031768@lid',
+      providerWid: '100000000000001@lid',
       message: 'execution fence crossed'
     }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -1442,7 +1442,7 @@ describe('WhatsmeowRpcAdapter', () => {
     )).resolves.toEqual({
       status: 'executing_ambiguous',
       creatorIdentityId: 'identity-123',
-      providerWid: '118000720031768@lid',
+      providerWid: '100000000000001@lid',
       message: 'execution fence crossed'
     });
   });
@@ -1463,7 +1463,7 @@ describe('WhatsmeowRpcAdapter', () => {
         body: JSON.stringify({
           chatId: 'child@g.us',
           creatorIdentityId: 'identity-123',
-          providerWid: '118000720031768@lid',
+          providerWid: '100000000000001@lid',
           idempotencyKey: 'community-subgroup-required-creator:v1:key',
           mode: 'rearm_existing_only'
         })
@@ -1490,7 +1490,7 @@ describe('WhatsmeowRpcAdapter', () => {
   ])('normalizes structured required-creator action truth: $actionReason', async (outcome) => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       creatorIdentityId: 'identity-123',
-      providerWid: '118000720031768@lid',
+      providerWid: '100000000000001@lid',
       providerObservation: REQUIRED_CREATOR_PROVIDER_OBSERVATION,
       status: 'action_required',
       statusCode: 403,
@@ -1507,7 +1507,7 @@ describe('WhatsmeowRpcAdapter', () => {
     await expect(adapter.addRequiredGroupCreatorOnce(
       'child@g.us',
       'identity-123',
-      '118000720031768@lid',
+      '100000000000001@lid',
       'community-subgroup-required-creator:v1:key',
       'one-use token'
     )).resolves.toMatchObject({
@@ -1522,7 +1522,7 @@ describe('WhatsmeowRpcAdapter', () => {
   it('rejects the obsolete generic invite-delivery failure instead of guessing its certainty', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       creatorIdentityId: 'identity-123',
-      providerWid: '118000720031768@lid',
+      providerWid: '100000000000001@lid',
       providerObservation: REQUIRED_CREATOR_PROVIDER_OBSERVATION,
       status: 'action_required',
       statusCode: 403,
@@ -1536,7 +1536,7 @@ describe('WhatsmeowRpcAdapter', () => {
     await expect(adapter.addRequiredGroupCreatorOnce(
       'child@g.us',
       'identity-123',
-      '118000720031768@lid',
+      '100000000000001@lid',
       'community-subgroup-required-creator:v1:key',
       'one-use token'
     )).rejects.toThrow('invalid required-creator receipt result');
@@ -1550,7 +1550,7 @@ describe('WhatsmeowRpcAdapter', () => {
     };
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       creatorIdentityId: 'identity-123',
-      providerWid: '118000720031768@lid',
+      providerWid: '100000000000001@lid',
       providerObservation,
       status: 'invited',
       statusCode: 403,
@@ -1564,7 +1564,7 @@ describe('WhatsmeowRpcAdapter', () => {
     await expect(adapter.addRequiredGroupCreatorOnce(
       'child@g.us',
       'identity-123',
-      '118000720031768@lid',
+      '100000000000001@lid',
       'community-subgroup-required-creator:v1:key',
       'one-use token'
     )).resolves.toMatchObject({ providerObservation });
@@ -1575,7 +1575,7 @@ describe('WhatsmeowRpcAdapter', () => {
     async (status) => {
       const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
         creatorIdentityId: 'identity-123',
-        providerWid: '118000720031768@lid',
+        providerWid: '100000000000001@lid',
         status,
         statusCode: 403,
         actionReason: 'privacy_restriction',
@@ -1588,7 +1588,7 @@ describe('WhatsmeowRpcAdapter', () => {
       await expect(adapter.addRequiredGroupCreatorOnce(
         'child@g.us',
         'identity-123',
-        '118000720031768@lid',
+        '100000000000001@lid',
         'community-subgroup-required-creator:v1:key',
         'one-use token'
       )).rejects.toThrow('invalid required-creator receipt result');
@@ -1599,7 +1599,7 @@ describe('WhatsmeowRpcAdapter', () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       status: 'completed',
       creatorIdentityId: 'identity-123',
-      providerWid: '118000720031768@lid',
+      providerWid: '100000000000001@lid',
       result: {
         creatorIdentityId: 'identity-123',
         providerWid: 'creator@s.whatsapp.net',
@@ -2330,18 +2330,18 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
 
-    await expect(adapter.prepareChatHistoryForArchive('53901889921234@lid', {
+    await expect(adapter.prepareChatHistoryForArchive('10000000000025@lid', {
       syncWaitMs: 0,
       syncMessageCount: 25,
       oldestMessage: {
-        chatId: '53901889921234@lid',
-        messageId: 'false_53901889921234@lid_stanza-1',
+        chatId: '10000000000025@lid',
+        messageId: 'false_10000000000025@lid_stanza-1',
         fromMe: false,
         timestamp: new Date('2026-06-10T09:00:00.000Z'),
-        senderWid: '53901889921234@lid'
+        senderWid: '10000000000025@lid'
       }
     })).resolves.toEqual({
-      chatId: '53901889921234@lid',
+      chatId: '10000000000025@lid',
       historySync: {
         requested: true,
         started: true
@@ -2351,14 +2351,14 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/chats/history-sync', expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
-        chatId: '53901889921234@lid',
+        chatId: '10000000000025@lid',
         count: 25,
         oldestMessage: {
-          chatId: '53901889921234@lid',
-          messageId: 'false_53901889921234@lid_stanza-1',
+          chatId: '10000000000025@lid',
+          messageId: 'false_10000000000025@lid_stanza-1',
           fromMe: false,
           timestamp: '2026-06-10T09:00:00.000Z',
-          senderWid: '53901889921234@lid'
+          senderWid: '10000000000025@lid'
         }
       })
     }));

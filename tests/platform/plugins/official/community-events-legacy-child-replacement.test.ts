@@ -36,8 +36,8 @@ import {
 } from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import { runtimeContext } from './testUtils';
 
-const originalChild = '120363429783989533@g.us';
-const parentCommunity = '120363409858426692@g.us';
+const originalChild = '120363000000000017@g.us';
+const parentCommunity = '120363000000000007@g.us';
 const generation = '11896713-cb69-47b3-b352-bbf024168904';
 const haltedAt = '2026-08-11T11:40:37.541Z';
 const operationId = '7a76b6de-b794-48f1-89be-47dbf23ad642';
@@ -520,9 +520,9 @@ async function expectFreshChildUsesNewCreatorReceipt(
     canonicalWid: creatorWid,
     providerTargets: {
       baileys: creatorWid,
-      whatsmeow: '118000720031768@lid'
+      whatsmeow: '100000000000001@lid'
     },
-    correlationWids: [creatorWid, '118000720031768@lid']
+    correlationWids: [creatorWid, '100000000000001@lid']
   });
   const identities = {
     resolveGroupParticipantEvidenceByIdentityId: vi.fn().mockResolvedValue(evidence),
@@ -537,7 +537,7 @@ async function expectFreshChildUsesNewCreatorReceipt(
   const claim = vi.fn().mockResolvedValue({
     status: 'claimed_pre_execute',
     creatorIdentityId,
-    providerWid: '118000720031768@lid',
+    providerWid: '100000000000001@lid',
     claimToken: 'fresh-child-token'
   } satisfies RequiredGroupCreatorAddClaim);
   const clear = vi.fn().mockResolvedValue({ childGroupJid: 'replacement-child@g.us', participants: [] });
@@ -546,7 +546,7 @@ async function expectFreshChildUsesNewCreatorReceipt(
     creatorPresent = true;
     return {
       creatorIdentityId,
-      providerWid: '118000720031768@lid',
+      providerWid: '100000000000001@lid',
       status: 'added',
       isInviteV4Sent: false,
       replayed: false
@@ -554,7 +554,7 @@ async function expectFreshChildUsesNewCreatorReceipt(
   });
   const transport = {
     getGroupParticipants: vi.fn(async () => creatorPresent
-      ? [{ wid: '118000720031768@lid', isAdmin: false, isSuperAdmin: false }]
+      ? [{ wid: '100000000000001@lid', isAdmin: false, isSuperAdmin: false }]
       : []),
     claimRequiredGroupCreatorAdd: claim,
     clearCommunityPendingInviteV4Participants: clear,
@@ -628,7 +628,7 @@ function failedRejectedEvent(id: string): NewStoredEventRecord {
     calendarOwnershipStatus: 'assigned',
     actorIdentityId: creatorIdentityId,
     actorWid: '351900000001@c.us',
-    actorLabel: 'Diogo',
+    actorLabel: 'Bruno',
     announcementGroupWid: 'announce@g.us',
     pollWaMsgId: 'poll-evt-988d96e9',
     pollQuestion: "Bloco em 'Praia da Califórnia': terça-feira, 11-08-26",

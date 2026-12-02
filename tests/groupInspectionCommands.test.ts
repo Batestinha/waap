@@ -954,7 +954,7 @@ describe('group inspection commands', () => {
       'bot@mock',
       [
         { chatId: GROUP_CHAT_ID, displayName: 'Ops Group' },
-        { chatId: '219606660714619@lid', displayName: 'Not a group' }
+        { chatId: '100000000000021@lid', displayName: 'Not a group' }
       ],
       [],
       {},
@@ -985,7 +985,7 @@ describe('group inspection commands', () => {
       where: {
         runtimeBindingId_chatId: {
           runtimeBindingId: 'test-bot',
-          chatId: '219606660714619@lid'
+          chatId: '100000000000021@lid'
         }
       }
     }));

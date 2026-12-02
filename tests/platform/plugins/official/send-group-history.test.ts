@@ -919,16 +919,16 @@ describe('official.send-group-history', () => {
 
     const first = await hookActions(hooks.onParticipantChange?.(participantEvent({
       affectedIdentities: [participantIdentity(
-        '75570285142027@lid',
-        ['351999000104@c.us', '75570285142027@lid'],
-        '75570285142027@lid'
+        '10000000000027@lid',
+        ['351999000104@c.us', '10000000000027@lid'],
+        '10000000000027@lid'
       )]
     })));
     const second = await hookActions(hooks.onParticipantChange?.(participantEvent({
       affectedIdentities: [participantIdentity(
         '351999000104@c.us',
-        ['351999000104@c.us', '75570285142027@lid'],
-        '75570285142027@lid'
+        ['351999000104@c.us', '10000000000027@lid'],
+        '10000000000027@lid'
       )]
     })));
 
@@ -944,15 +944,15 @@ describe('official.send-group-history', () => {
     expect(first).toEqual([
       expect.objectContaining({
         type: 'message.sendTextAndDocument',
-        chatId: '75570285142027@lid',
-        requiredRemoteChatId: '75570285142027@lid',
+        chatId: '10000000000027@lid',
+        requiredRemoteChatId: '10000000000027@lid',
         text: 'Catch up here.',
         successAudit: expect.objectContaining({
           action: 'send-group-history.sent',
           targetJson: expect.objectContaining({
             userWid: '351999000104@c.us',
-            sourceWid: '75570285142027@lid',
-            deliveryChatId: '75570285142027@lid',
+            sourceWid: '10000000000027@lid',
+            deliveryChatId: '10000000000027@lid',
             identityId: 'identity:351999000104@c.us'
           })
         })

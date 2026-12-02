@@ -23,9 +23,9 @@ const CREATOR_EVIDENCE = buildGroupParticipantIdentityEvidence({
   canonicalWid: '351900000001@c.us',
   providerTargets: {
     baileys: '351900000001@s.whatsapp.net',
-    whatsmeow: '93467279667268@lid'
+    whatsmeow: '10000000000029@lid'
   },
-  correlationWids: ['351900000001@s.whatsapp.net', '93467279667268@lid']
+  correlationWids: ['351900000001@s.whatsapp.net', '10000000000029@lid']
 });
 const REQUIRED_CREATOR = {
   identityId: CREATOR_EVIDENCE.identityId,
@@ -55,8 +55,8 @@ function createPluginCommunityOperations(
   }));
   const defaultIdentityAddresses = new IdentityAddressTestDouble([{
     wid: '351900000001@c.us',
-    aliases: ['351900000001@c.us', '93467279667268@lid', 'creator@c.us', 'creator@lid'],
-    deliveryChatId: '93467279667268@lid',
+    aliases: ['351900000001@c.us', '10000000000029@lid', 'creator@c.us', 'creator@lid'],
+    deliveryChatId: '10000000000029@lid',
     identityId: 'identity:creator'
   }]);
   const identityAddresses = Object.assign(defaultIdentityAddresses, deps.identityAddresses ?? {});
@@ -1829,8 +1829,8 @@ describe('PluginCommunityOperations', () => {
       identityAddresses: new IdentityAddressTestDouble([
         {
           wid: '351900000001@c.us',
-          aliases: ['351900000001@c.us', '93467279667268@lid', 'creator@c.us', 'creator@lid'],
-          deliveryChatId: '93467279667268@lid',
+          aliases: ['351900000001@c.us', '10000000000029@lid', 'creator@c.us', 'creator@lid'],
+          deliveryChatId: '10000000000029@lid',
           identityId: 'identity:creator'
         },
         {
@@ -2231,7 +2231,7 @@ describe('PluginCommunityOperations', () => {
         return 1;
       })
     };
-    const exactPendingInviteEvidenceWid = '268375460692042@lid';
+    const exactPendingInviteEvidenceWid = '100000000000024@lid';
     const persistedInvite = {
       statusCode: 403,
       message: 'private invitation sent',

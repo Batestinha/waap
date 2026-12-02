@@ -33,19 +33,19 @@ describe('normalizeWhatsappWebMessage', () => {
         id: 'ACD8DD3DC36FEBC7D5D989D260083F40',
         fromMe: false,
         remote: { _serialized: '120363425587996803@g.us' },
-        participant: { _serialized: '118000720031768@lid' }
+        participant: { _serialized: '100000000000001@lid' }
       },
       from: '120363425587996803@g.us',
-      author: '118000720031768@lid',
-      body: '@219606660714619 tudo ok?',
+      author: '100000000000001@lid',
+      body: '@100000000000021 tudo ok?',
       _data: {
         quotedStanzaID: '3EB0CA2AFE00A035A3411F',
-        quotedParticipant: { _serialized: '219606660714619@lid' }
+        quotedParticipant: { _serialized: '100000000000021@lid' }
       }
     });
 
-    expect(message.id).toBe('false_120363425587996803@g.us_ACD8DD3DC36FEBC7D5D989D260083F40_118000720031768@lid');
-    expect(message.replyTo?.messageId).toBe('false_120363425587996803@g.us_3EB0CA2AFE00A035A3411F_219606660714619@lid');
+    expect(message.id).toBe('false_120363425587996803@g.us_ACD8DD3DC36FEBC7D5D989D260083F40_100000000000001@lid');
+    expect(message.replyTo?.messageId).toBe('false_120363425587996803@g.us_3EB0CA2AFE00A035A3411F_100000000000021@lid');
   });
 
   it('normalizes object-shaped from and to WIDs from fetched Web models', () => {
@@ -53,9 +53,9 @@ describe('normalizeWhatsappWebMessage', () => {
       id: {
         id: 'RECENT',
         fromMe: false,
-        remote: { _serialized: '93467279667268@lid' }
+        remote: { _serialized: '10000000000029@lid' }
       },
-      from: { user: '93467279667268', server: 'lid' },
+      from: { user: '10000000000029', server: 'lid' },
       to: { _serialized: '351999000101@c.us' },
       body: 'hello'
     }, {
@@ -63,10 +63,10 @@ describe('normalizeWhatsappWebMessage', () => {
     });
 
     expect(message).toMatchObject({
-      id: 'false_93467279667268@lid_RECENT',
-      chatId: '93467279667268@lid',
-      authorWid: '93467279667268@lid',
-      senderWid: '93467279667268@lid',
+      id: 'false_10000000000029@lid_RECENT',
+      chatId: '10000000000029@lid',
+      authorWid: '10000000000029@lid',
+      senderWid: '10000000000029@lid',
       context: 'private',
       body: 'hello'
     });

@@ -165,8 +165,8 @@ describe('Feature transport capabilities', () => {
       groupControlGovernor: createTestGroupControlGovernorRuntime()
     });
     const suggestion = {
-      communityJid: '120363409514566205@g.us',
-      childGroupJid: '120363411345804279@g.us',
+      communityJid: '120363000000000005@g.us',
+      childGroupJid: '120363000000000009@g.us',
       creatorJid: '120363952630421@lid'
     };
 

@@ -104,7 +104,7 @@ describe('operator event provisioning resume recovery', () => {
         });
         const legacyCreatorWid = '351999000105@c.us';
         const protocolCreatorWid = '351999000105@s.whatsapp.net';
-        const creatorLid = '93467279667268@lid';
+        const creatorLid = '10000000000029@lid';
         const creatorIdentityId = 'identity-alice';
         saveCreatedGroupParticipants(db, eventId, {
           [legacyCreatorWid]: {

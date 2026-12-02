@@ -22,11 +22,11 @@ describe('IdentityAddressService repository integration', () => {
   it('normalizes a durable device-scoped WID inside the authoritative persisted lookup', async () => {
     const db = identityDb({
       identities: [identity({ id: 'voter-id', wid: '351900000001@c.us' })],
-      aliases: [{ identityId: 'voter-id', wid: '219606660714619@lid' }]
+      aliases: [{ identityId: 'voter-id', wid: '100000000000021@lid' }]
     });
     const resolver = new IdentityAddressService(db);
 
-    await expect(resolver.findByWid('219606660714619:46@lid')).resolves.toMatchObject({
+    await expect(resolver.findByWid('100000000000021:46@lid')).resolves.toMatchObject({
       id: 'voter-id'
     });
   });
@@ -71,7 +71,7 @@ describe('IdentityAddressService repository integration', () => {
       identities: [identity({ id: 'bot-id', wid: '351999000101@c.us' })],
       aliases: [
         { identityId: 'bot-id', wid: '351999000101@c.us' },
-        { identityId: 'bot-id', wid: '118000720031768@lid' }
+        { identityId: 'bot-id', wid: '100000000000001@lid' }
       ]
     });
     const resolver = new IdentityAddressService(db);
@@ -79,7 +79,7 @@ describe('IdentityAddressService repository integration', () => {
     await expect(resolver.matchConfiguredAccount({
       wid: '351999000101@c.us',
       phoneNumber: '351999000101'
-    }, '118000720031768@lid')).resolves.toEqual({
+    }, '100000000000001@lid')).resolves.toEqual({
       ok: true,
       identityId: 'bot-id',
       accountWid: '351999000101@c.us',
@@ -113,11 +113,11 @@ describe('IdentityAddressService repository integration', () => {
     const db = identityDb({
       identities: [
         identity({ id: 'phone-id', wid: '351900000001@c.us', displayName: 'Phone contact' }),
-        identity({ id: 'lid-id', wid: '219606660714619@lid' })
+        identity({ id: 'lid-id', wid: '100000000000021@lid' })
       ],
       aliases: [
         { identityId: 'phone-id', wid: '351900000001@s.whatsapp.net' },
-        { identityId: 'lid-id', wid: '219606660714619@lid' }
+        { identityId: 'lid-id', wid: '100000000000021@lid' }
       ]
     });
     const getContactAliases = vi.fn(async () => ['unexpected@lid']);
@@ -126,7 +126,7 @@ describe('IdentityAddressService repository integration', () => {
 
     const matches = await resolver.resolvePersistedStableIdentities([
       '351900000001@s.whatsapp.net',
-      '219606660714619:46@lid',
+      '100000000000021:46@lid',
       'unknown@lid'
     ], 'web');
 
@@ -140,10 +140,10 @@ describe('IdentityAddressService repository integration', () => {
       }
     });
     expect(matches[1]).toMatchObject({
-      wid: '219606660714619:46@lid',
+      wid: '100000000000021:46@lid',
       resolution: {
         identityId: 'lid-id',
-        deliveryChatId: '219606660714619@lid'
+        deliveryChatId: '100000000000021@lid'
       }
     });
     expect(getContactAliases).not.toHaveBeenCalled();

@@ -285,7 +285,7 @@ describe('Baileys pending invite-v4 correction boundary', () => {
     expect(buildBaileysPendingInviteV4ClearIq({
       requestId: 'request-2',
       childGroupJid: childJid,
-      participantJids: ['351911111111@s.whatsapp.net', '93467279667268@lid']
+      participantJids: ['351911111111@s.whatsapp.net', '10000000000029@lid']
     })).toEqual({
       tag: 'iq',
       attrs: { id: 'request-2', type: 'set', xmlns: 'w:g2', to: childJid },
@@ -294,7 +294,7 @@ describe('Baileys pending invite-v4 correction boundary', () => {
         attrs: {},
         content: [
           { tag: 'participant', attrs: { jid: '351911111111@s.whatsapp.net' } },
-          { tag: 'participant', attrs: { jid: '93467279667268@lid' } }
+          { tag: 'participant', attrs: { jid: '10000000000029@lid' } }
         ]
       }]
     });
@@ -304,7 +304,7 @@ describe('Baileys pending invite-v4 correction boundary', () => {
     const first = participantEvidence(
       'first-id',
       '351911111111@s.whatsapp.net',
-      '93467279667268@lid'
+      '10000000000029@lid'
     );
     const second = participantEvidence(
       'second-id',
@@ -321,7 +321,7 @@ describe('Baileys pending invite-v4 correction boundary', () => {
           {
             tag: 'participant',
             attrs: {
-              jid: '93467279667268@lid',
+              jid: '10000000000029@lid',
               phone_number: '351911111111@s.whatsapp.net',
               username: 'test-user'
             }
@@ -346,7 +346,7 @@ describe('Baileys pending invite-v4 correction boundary', () => {
           identityId: 'first-id',
           requestedJid: '351911111111@s.whatsapp.net',
           observed: {
-            jid: '93467279667268@lid',
+            jid: '10000000000029@lid',
             phoneNumber: '351911111111@s.whatsapp.net'
           },
           status: 'revoked'

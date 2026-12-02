@@ -8,8 +8,8 @@ describe('community subgroup link rearm runtime action', () => {
     const rearm = vi.spyOn(transport, 'rearmNeverAttemptedCommunitySubgroupLink');
 
     await expect(executeCommunitySubgroupLinkRearmAction(transport, {
-      childGroupJid: '120363428998815595@g.us',
-      parentCommunityJid: '120363409858426692@g.us'
+      childGroupJid: '120363000000000015@g.us',
+      parentCommunityJid: '120363000000000007@g.us'
     })).resolves.toMatchObject({
       recoveryDisposition: 'mutation_allowed',
       mutationDisposition: 'not_attempted'
@@ -17,8 +17,8 @@ describe('community subgroup link rearm runtime action', () => {
 
     expect(rearm).toHaveBeenCalledOnce();
     expect(rearm).toHaveBeenCalledWith(
-      '120363428998815595@g.us',
-      '120363409858426692@g.us'
+      '120363000000000015@g.us',
+      '120363000000000007@g.us'
     );
   });
 
@@ -28,7 +28,7 @@ describe('community subgroup link rearm runtime action', () => {
 
     await expect(executeCommunitySubgroupLinkRearmAction(transport, {
       childGroupJid: 'user@lid',
-      parentCommunityJid: '120363409858426692@g.us',
+      parentCommunityJid: '120363000000000007@g.us',
       force: true
     })).rejects.toThrow();
 

@@ -513,7 +513,7 @@ describe('official.doas', () => {
     const identities = new IdentityAddressTestDouble([
       {
         wid: '351999000101@c.us',
-        aliases: ['351999000101@c.us', '118000720031768@lid'],
+        aliases: ['351999000101@c.us', '100000000000001@lid'],
         identityId: 'identity-bot'
       }
     ]);
@@ -522,7 +522,7 @@ describe('official.doas', () => {
       resolveIdentityAddress: (wid) => identities.resolveStableIdentity(wid)
     });
 
-    const result = await harness.run('/doas remove 118000720031768@lid --confirm');
+    const result = await harness.run('/doas remove 100000000000001@lid --confirm');
     expect(result).toMatchObject({
       text: 'Refusing to demote, remove, or otherwise destructively target the WhatsApp session.'
     });
@@ -533,7 +533,7 @@ describe('official.doas', () => {
       config: parseDoasConfig({ enabled: true }),
       confirmed: true,
       fanout: false,
-      userWid: '118000720031768@lid',
+      userWid: '100000000000001@lid',
       userIdentityId: 'identity-bot',
       botIdentityId: 'identity-bot'
     })).toEqual({ ok: false, reason: 'bot-target-protected' });

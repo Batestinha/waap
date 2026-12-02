@@ -102,9 +102,8 @@ time zone; existing UTC deadlines and stored event time zones stay as they were.
 
 Installations from before WABS adopted the published packages in place. Plugin
 IDs, scope settings, enablement, plugin databases and queued work were kept.
-The [previous plugin reference](historical/official-plugins-before-wabs.md)
-describes the earlier in-image model and the retired plugins, for reading old
-releases and settings.
+The previous plugin reference, describing the earlier in-image model and the
+retired plugins, is kept with the maintainers' release records.
 
 Integration tests use the exact repository commits and archive versions in
 `tests/fixtures/official-plugins.lock.json`. `npm test` prepares them; run

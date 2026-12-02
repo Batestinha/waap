@@ -354,7 +354,7 @@ describe('archive web service authorization', () => {
     archive.getMessageDetail.mockResolvedValue({
       searchDocumentId: 'private-message', waMessageId: 'private-row', waMsgId: 'private-transport-id',
       chatId: '111@c.us', authorWid: '111@c.us',
-      authorIdentity: { identityId: 'identity', displayName: 'Diogo Batista', wids: ['111@c.us'], lids: [], aliases: [] },
+      authorIdentity: { identityId: 'identity', displayName: 'Bruno Lopes', wids: ['111@c.us'], lids: [], aliases: [] },
       timestamp, messageType: 'chat', bodyText: 'Hello bot', fromMe: false, hasMedia: false,
       media: [], mentions: [], reactions: [], objectStateEvents: []
     });

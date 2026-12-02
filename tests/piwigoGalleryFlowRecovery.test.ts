@@ -43,7 +43,7 @@ describe('stable Piwigo gallery upload flow', () => {
     const initialData = galleryUploadFlowInitialData({
       t: persistedTranslator,
       people: [
-        { id: 17, label: 'Diogo Batista' },
+        { id: 17, label: 'Bruno Lopes' },
         { id: 29, label: 'Maria Silva' }
       ]
     });
@@ -62,7 +62,7 @@ describe('stable Piwigo gallery upload flow', () => {
     expect(afterRestart.steps.quando?.promptForState?.(state)).toBe(persistedCopy['official.piwigo-gallery.flow.when']);
     expect(afterRestart.steps.com?.promptForState?.(state)).toBe(persistedCopy['official.piwigo-gallery.flow.with']);
     expect(afterRestart.steps.com?.optionsForState?.(state)).toEqual([
-      { label: 'Diogo Batista', value: 17 },
+      { label: 'Bruno Lopes', value: 17 },
       { label: 'Maria Silva', value: 29 }
     ]);
     expect(afterRestart.steps.com?.maxSelectionsForState?.(state)).toBe(2);
@@ -84,7 +84,7 @@ describe('stable Piwigo gallery upload flow', () => {
         ...galleryUploadFlowInitialData({
           t: persistedTranslator,
           people: [
-            { id: 17, label: 'Diogo Batista' },
+            { id: 17, label: 'Bruno Lopes' },
             { id: 29, label: 'Maria Silva' }
           ]
         }),
@@ -159,7 +159,7 @@ describe('stable Piwigo gallery upload flow', () => {
         data: {
           ...galleryUploadFlowInitialData({
             t: persistedTranslator,
-            people: [{ id: 17, label: 'Diogo Batista' }],
+            people: [{ id: 17, label: 'Bruno Lopes' }],
             eventCandidates: [event]
           }),
           source: ['community-event'],

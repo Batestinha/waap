@@ -1388,7 +1388,7 @@ export class GroupManager {
 
   /**
    * The registry name mirrors WhatsApp's group name. A rename made in WhatsApp itself (a person on their phone,
-   * 2026-11-30: «Atualizações de Topo & Maré» → «Atualizações de Magnélson») reaches it here, from the metadata
+   * 2026-11-30: «Atualizações de Topo & Maré» → «Atualizações de Marcelo») reaches it here, from the metadata
    * sync; before, only a placeholder name was ever filled in, so plugins and the console kept the old name.
    * Same rows as setGroupSubject: the registry, the chat and the open archive scope links.
    */

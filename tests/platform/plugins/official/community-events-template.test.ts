@@ -19,7 +19,7 @@ describe('Community Events conditional templates', () => {
     }] }).eventProfiles[0]!;
     const common = {
       template, profile, answers: {}, startsAt: new Date('2026-08-23T16:00:00Z'),
-      timezone: 'Europe/Lisbon', locale: 'pt-PT', creatorDisplayName: 'Diogo'
+      timezone: 'Europe/Lisbon', locale: 'pt-PT', creatorDisplayName: 'Bruno'
     };
     expect(renderEventTemplate({ ...common, spanKind: 'multi_day', endsAt: new Date('2026-08-25T23:30:00Z') }))
       .toBe('23-08-26 até 26-08-26, 00h30');
@@ -48,18 +48,18 @@ describe('Community Events conditional templates', () => {
       startsAt,
       timezone: 'Europe/Lisbon',
       locale: 'pt-PT',
-      creatorDisplayName: 'Diogo Batista'
+      creatorDisplayName: 'Bruno Lopes'
     };
 
     expect(renderEventTemplate({
       ...common,
       answers: { style: 'Bloco', place: 'Praia da Califórnia' }
-    })).toBe("Bloco em 'Praia da Califórnia': dom, 23-08-26 Por: Diogo Batista");
+    })).toBe("Bloco em 'Praia da Califórnia': dom, 23-08-26 Por: Bruno Lopes");
 
     expect(renderEventTemplate({
       ...common,
       answers: { style: 'Bloco', place: 'Praia da Califórnia', startTime: '17:00' }
-    })).toBe("Bloco em 'Praia da Califórnia': dom, 23-08-26, 17h00 Por: Diogo Batista");
+    })).toBe("Bloco em 'Praia da Califórnia': dom, 23-08-26, 17h00 Por: Bruno Lopes");
   });
 
   it('supports nested conditions and one optional else branch', () => {

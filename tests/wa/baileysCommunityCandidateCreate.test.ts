@@ -8,7 +8,7 @@ import {
 import { IdentityAddressTestDouble } from '../identityAddressTestDouble';
 
 const creatorPn = '351999000105@s.whatsapp.net';
-const creatorLid = '93467279667268@lid';
+const creatorLid = '10000000000029@lid';
 const creatorEvidence = buildGroupParticipantIdentityEvidence({
   identityId: 'identity:creator',
   canonicalWid: '351999000105@c.us',

@@ -3,19 +3,19 @@ import { messageMentionsIdentity } from '../src/runtime/accountRuntime/botIdenti
 
 describe('account runtime bot identity envelope', () => {
   it('matches a mentioned transport address only through its authoritative stable identity', async () => {
-    const resolveIdentityId = vi.fn(async (wid: string) => wid === '219606660714619@lid'
+    const resolveIdentityId = vi.fn(async (wid: string) => wid === '100000000000021@lid'
       ? 'identity-bot'
       : 'identity-other');
 
     await expect(messageMentionsIdentity({
       message: {
-        mentions: [{ wid: '219606660714619@lid', token: '@Robô' }]
+        mentions: [{ wid: '100000000000021@lid', token: '@Robô' }]
       },
       targetIdentityId: 'identity-bot',
       resolveIdentityId
     })).resolves.toBe(true);
 
-    expect(resolveIdentityId).toHaveBeenCalledWith('219606660714619@lid');
+    expect(resolveIdentityId).toHaveBeenCalledWith('100000000000021@lid');
   });
 
   it('fails closed when mention identity resolution is unavailable', async () => {

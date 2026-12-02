@@ -1650,7 +1650,7 @@ describe('official.community-events', () => {
     }
   });
 
-  it('treats Pedro\'s later same-interaction empty revision as an authoritative withdrawal', async () => {
+  it('treats Afonso\'s later same-interaction empty revision as an authoritative withdrawal', async () => {
     const rootDir = mkdtempSync(path.join(tmpdir(), 'events-pedro-withdrawal-'));
     try {
       await migratePluginDatabases({
@@ -9976,9 +9976,9 @@ describe('official.community-events', () => {
         const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
         const resolveStableIdentityById = vi.fn(async (identityId: string) =>
           identityAddressResolution(
-            '118000720031768:12@lid',
-            ['118000720031768@lid', '351920123456@c.us'],
-            '118000720031768@lid',
+            '100000000000001:12@lid',
+            ['100000000000001@lid', '351920123456@c.us'],
+            '100000000000001@lid',
             'Operator',
             identityId
           )

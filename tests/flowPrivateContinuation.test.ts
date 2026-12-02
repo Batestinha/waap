@@ -77,9 +77,9 @@ describe('FlowEngine private continuations', () => {
   it('uses authoritative identity-id delivery metadata without resolving aliases downstream', async () => {
     const address = identityAddressResolution(
       '351900000001@c.us',
-      ['351900000001@c.us', '118000720031768@lid'],
-      '118000720031768@lid',
-      'Diogo Batista',
+      ['351900000001@c.us', '100000000000001@lid'],
+      '100000000000001@lid',
+      'Bruno Lopes',
       'identity-diogo'
     );
     const resolveStableIdentity = vi.fn(async () => {
@@ -105,8 +105,8 @@ describe('FlowEngine private continuations', () => {
     expect(resolveStableIdentityById).toHaveBeenCalledWith('identity-diogo');
     expect(resolveStableIdentity).not.toHaveBeenCalled();
     expect(fixture.createdSession()).toMatchObject({
-      chatId: '118000720031768@lid',
-      conversationChatId: '118000720031768@lid',
+      chatId: '100000000000001@lid',
+      conversationChatId: '100000000000001@lid',
       identityId: 'identity-diogo'
     });
   });
@@ -619,7 +619,7 @@ function groupMessage(body: string): NormalizedMessage {
     chatId: 'cordas@g.us',
     authorWid: 'diogo@lid',
     senderWid: 'diogo@lid',
-    senderDisplayName: 'Diogo Batista',
+    senderDisplayName: 'Bruno Lopes',
     fromMe: false,
     timestamp: new Date('2026-08-02T22:31:37.000Z'),
     type: 'chat',

@@ -2367,27 +2367,27 @@ describe('ChatArchiveExportService', () => {
   });
 
   it('renders WhatsApp-style replies, readable mentions, reactions, and image captions', async () => {
-    const archived = message('@87217984778477 porque a rocha tem este aspeto', {
+    const archived = message('@10000000000028 porque a rocha tem este aspeto', {
       waMsgId: 'image-message',
       authorWid: 'sender@c.us',
       authorIdentity: {
         identityId: 'identity-sender',
-        displayName: 'Diogo Batista',
+        displayName: 'Bruno Lopes',
         wids: ['sender@c.us'],
-        lids: ['118000720031768@lid'],
-        aliases: ['sender@c.us', '118000720031768@lid']
+        lids: ['100000000000001@lid'],
+        aliases: ['sender@c.us', '100000000000001@lid']
       },
       mentions: [{
         wid: 'david@c.us',
-        token: '@87217984778477',
+        token: '@10000000000028',
         start: 0,
         length: 15,
         identity: {
           identityId: 'identity-david',
-          displayName: 'David Vieira',
+          displayName: 'Henrique Moura',
           wids: ['david@c.us'],
-          lids: ['87217984778477@lid'],
-          aliases: ['david@c.us', '87217984778477@lid']
+          lids: ['10000000000028@lid'],
+          aliases: ['david@c.us', '10000000000028@lid']
         }
       }],
       replyTo: {
@@ -2395,7 +2395,7 @@ describe('ChatArchiveExportService', () => {
         authorWid: 'diogo@c.us',
         authorIdentity: {
           identityId: 'identity-diogo',
-          displayName: 'Diogo Felicíssimo',
+          displayName: 'Bruno Felicíssimo',
           wids: ['diogo@c.us'],
           lids: [],
           aliases: ['diogo@c.us']
@@ -2409,10 +2409,10 @@ describe('ChatArchiveExportService', () => {
         reactorWid: 'david@c.us',
         reactorIdentity: {
           identityId: 'identity-david',
-          displayName: 'David Vieira',
+          displayName: 'Henrique Moura',
           wids: ['david@c.us'],
-          lids: ['87217984778477@lid'],
-          aliases: ['david@c.us', '87217984778477@lid']
+          lids: ['10000000000028@lid'],
+          aliases: ['david@c.us', '10000000000028@lid']
         },
         emoji: '👍',
         removed: false,
@@ -2465,20 +2465,20 @@ describe('ChatArchiveExportService', () => {
       format: 'html'
     })).buffer.toString('utf8');
 
-    expect(html).toContain('Diogo Felicíssimo');
+    expect(html).toContain('Bruno Felicíssimo');
     expect(html).toContain('Como é que é a rocha?');
-    expect(html).toContain('title="David Vieira"');
-    expect(html).toContain('David Vieira reacted to:');
+    expect(html).toContain('title="Henrique Moura"');
+    expect(html).toContain('Henrique Moura reacted to:');
     expect(html).toContain('class="reaction-event-lead"');
     expect(html).toContain('class="reaction-event-emoji">👍');
-    expect(html).toContain('aria-label="Diogo Batista profile picture"');
-    expect(html).toContain('aria-label="David Vieira profile picture"');
+    expect(html).toContain('aria-label="Bruno Lopes profile picture"');
+    expect(html).toContain('aria-label="Henrique Moura profile picture"');
     expect(html).toContain('data:image/jpeg;base64,');
     expect(html).toContain('porque a rocha tem este aspeto');
     expect(html).not.toContain('[reaction]');
     expect(html).not.toContain('[image] porque a rocha tem este aspeto image/jpeg');
-    expect(html).not.toContain('87217984778477@lid');
-    expect(html).not.toContain('118000720031768@lid');
+    expect(html).not.toContain('10000000000028@lid');
+    expect(html).not.toContain('100000000000001@lid');
     expect(html).toContain('Attachment · Sticker');
     expect(html).not.toContain('[sticker]');
     expect(html).not.toContain('sha256:abcd');

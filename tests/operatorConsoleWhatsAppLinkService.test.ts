@@ -948,7 +948,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     };
     const identityAddresses = identityAddressLookup({
       '351111111111@c.us': 'identity-a',
-      '118000720031768@lid': 'identity-a'
+      '100000000000001@lid': 'identity-a'
     });
     const service = new OperatorConsoleWhatsAppLinkService(
       { repoRoot: process.cwd() } as never,
@@ -960,7 +960,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     await service.startSessionLink('session-a');
     child.emit('message', {
       type: 'ready',
-      botWid: '118000720031768@lid',
+      botWid: '100000000000001@lid',
       identity: readyIdentityMatch(null, 'identity-a', '351111111111@c.us', '351111111111')
     });
     await flushPromises();
@@ -977,7 +977,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       label: 'different',
       identities: {
         '351111111111@c.us': 'identity-a',
-        '118000720031768@lid': 'identity-b'
+        '100000000000001@lid': 'identity-b'
       }
     },
     {
@@ -1005,13 +1005,13 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     if (label === 'unresolved') {
       child.emit('message', {
         type: 'error',
-        message: 'Authoritative identity resolution failed for 118000720031768@lid.'
+        message: 'Authoritative identity resolution failed for 100000000000001@lid.'
       });
     } else {
       child.emit('message', {
         type: 'ready',
-        botWid: '118000720031768@lid',
-        identity: readyIdentityMatch(null, 'identity-b', '118000720031768@lid', null)
+        botWid: '100000000000001@lid',
+        identity: readyIdentityMatch(null, 'identity-b', '100000000000001@lid', null)
       });
     }
     await flushPromises();
@@ -1492,12 +1492,12 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       providerId: 'baileys',
       role: 'feature',
       status: WhatsAppProviderLinkStatus.LINKED,
-      linkedWid: '118000720031768@lid',
+      linkedWid: '100000000000001@lid',
       lastError: null
     });
     const identityAddresses = identityAddressLookup({
       '351111111111@c.us': 'identity-a',
-      '118000720031768@lid': 'identity-a'
+      '100000000000001@lid': 'identity-a'
     });
     const service = new OperatorConsoleWhatsAppLinkService(
       { repoRoot: process.cwd() } as never,
@@ -1514,7 +1514,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       }
     });
     expect(identityAddresses.findByWid).toHaveBeenCalledWith('351111111111@c.us');
-    expect(identityAddresses.findByWid).toHaveBeenCalledWith('118000720031768@lid');
+    expect(identityAddresses.findByWid).toHaveBeenCalledWith('100000000000001@lid');
   });
 
   it('verifies a ready runtime when its LID and the session PN have the same authoritative identity', async () => {
@@ -1531,10 +1531,10 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       linkedWid: '351111111111@c.us',
       lastError: null
     });
-    const profiles = runtimeProviderProfiles('baileys', '118000720031768@lid');
+    const profiles = runtimeProviderProfiles('baileys', '100000000000001@lid');
     const identityAddresses = identityAddressLookup({
       '351111111111@c.us': 'identity-a',
-      '118000720031768@lid': 'identity-a'
+      '100000000000001@lid': 'identity-a'
     });
     const service = new OperatorConsoleWhatsAppLinkService(
       { repoRoot: process.cwd() } as never,
@@ -1557,7 +1557,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       label: 'different',
       identities: {
         '351111111111@c.us': 'identity-a',
-        '118000720031768@lid': 'identity-b'
+        '100000000000001@lid': 'identity-b'
       }
     },
     {
@@ -1575,7 +1575,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       providerId: 'baileys',
       role: 'feature',
       status: WhatsAppProviderLinkStatus.LINKED,
-      linkedWid: '118000720031768@lid',
+      linkedWid: '100000000000001@lid',
       lastError: null
     });
     const service = new OperatorConsoleWhatsAppLinkService(
@@ -1599,7 +1599,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       label: 'different',
       identities: {
         '351111111111@c.us': 'identity-a',
-        '118000720031768@lid': 'identity-b'
+        '100000000000001@lid': 'identity-b'
       }
     },
     {
@@ -1622,7 +1622,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     });
     const service = new OperatorConsoleWhatsAppLinkService(
       { repoRoot: process.cwd() } as never,
-      runtimeProviderProfiles('baileys', '118000720031768@lid') as never,
+      runtimeProviderProfiles('baileys', '100000000000001@lid') as never,
       db as never,
       identityAddressLookup(identities) as never
     );

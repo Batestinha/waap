@@ -492,7 +492,7 @@ describe('official.nl-assistant', () => {
     const ambientStore = new MemoryAssistantAmbientContextStore();
     const prompt = normalizedMessage({
       id: 'prompt-1',
-      body: '@bot what did Diogo say?',
+      body: '@bot what did Bruno say?',
       timestamp: new Date('2026-06-12T12:00:00Z')
     });
 
@@ -504,10 +504,10 @@ describe('official.nl-assistant', () => {
       supplementalRecords: [{
         chatId: prompt.chatId,
         waMsgId: 'persisted-1',
-        authorWid: '256967977214104@lid',
-        senderWid: '256967977214104@lid',
+        authorWid: '100000000000023@lid',
+        senderWid: '100000000000023@lid',
         authorIdentityId: 'identity-diogo',
-        authorDisplayName: 'Diogo Felicissimo',
+        authorDisplayName: 'Vasco Teixeira',
         fromMe: false,
         timestamp: '2026-06-11T12:00:00.000Z',
         type: 'chat',
@@ -523,7 +523,7 @@ describe('official.nl-assistant', () => {
     expect(context?.messages[0]).toMatchObject({
       waMsgId: 'persisted-1',
       authorIdentityId: 'identity-diogo',
-      authorDisplayName: 'Diogo Felicissimo',
+      authorDisplayName: 'Vasco Teixeira',
       ageMinutes: 1440
     });
   });
@@ -853,14 +853,14 @@ describe('official.nl-assistant', () => {
           text: '{{#if senderDisplayName}}Hi {senderDisplayName}.{{else}}Unknown sender.{{/if}}'
         }
       },
-      identityAddressFor: (wid) => identityAddressResolution(wid, [wid], wid, 'Resolved Diogo'),
+      identityAddressFor: (wid) => identityAddressResolution(wid, [wid], wid, 'Resolved Bruno'),
       model: slowModel({ kind: 'final', text: 'assistant answer' })
     });
 
     await harness.ask('what can you do?');
 
     expect(harness.transport.sentMessages).toContainEqual(expect.objectContaining({
-      payload: expect.objectContaining({ text: 'Hi Resolved Diogo.' })
+      payload: expect.objectContaining({ text: 'Hi Resolved Bruno.' })
     }));
   });
 
@@ -1039,7 +1039,7 @@ describe('official.nl-assistant', () => {
 
     const actions = await enabled.onMessage?.(messageEvent({
       body: '@Robô como funciona o plugin de piwigo?',
-      mentionedWids: ['219606660714619@lid'],
+      mentionedWids: ['100000000000021@lid'],
       botIdentityId: 'identity-bot',
       mentionsBot: true
     }));
@@ -1294,7 +1294,7 @@ describe('official.nl-assistant', () => {
       timestamp: new Date('2026-07-29T00:44:41Z')
     });
     const assistantReply = normalizedMessage({
-      id: 'true_group@g.us_3EB0BOT_219606660714619:42@lid',
+      id: 'true_group@g.us_3EB0BOT_100000000000021:42@lid',
       chatId: 'group@g.us',
       senderWid: 'bot@mock',
       authorWid: 'bot@mock',
@@ -1336,9 +1336,9 @@ describe('official.nl-assistant', () => {
 
     await enabled.onMessage?.(messageEvent({
       id: 'false_group@g.us_3EB0FOLLOWUP_admin@c.us',
-      body: '@bot can Bernardo just ask normally?',
+      body: '@bot can Simão just ask normally?',
       mentionedWids: ['bot@mock'],
-      replyToMessageId: 'true_group@g.us_3EB0BOT_219606660714619@lid',
+      replyToMessageId: 'true_group@g.us_3EB0BOT_100000000000021@lid',
       isQuoteReplyToBot: true
     }));
 
@@ -1348,13 +1348,13 @@ describe('official.nl-assistant', () => {
           messages: expect.arrayContaining([
             expect.objectContaining({
               role: 'assistant',
-              waMsgId: 'true_group@g.us_3EB0BOT_219606660714619:42@lid',
+              waMsgId: 'true_group@g.us_3EB0BOT_100000000000021:42@lid',
               text: 'I can answer scoped group questions.'
             }),
             expect.objectContaining({
               role: 'user',
-              replyToMessageId: 'true_group@g.us_3EB0BOT_219606660714619@lid',
-              text: 'can Bernardo just ask normally?'
+              replyToMessageId: 'true_group@g.us_3EB0BOT_100000000000021@lid',
+              text: 'can Simão just ask normally?'
             })
           ])
         })

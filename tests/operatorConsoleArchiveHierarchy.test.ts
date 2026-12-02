@@ -231,7 +231,7 @@ describe('operator console archive hierarchy', () => {
     const rows = managedArchiveGroups({
       groups: [
         group('discovered@g.us', 'Discovered', 'DISCOVERED'),
-        group('219606660714619@lid', 'Not a group', 'DISCOVERED')
+        group('100000000000021@lid', 'Not a group', 'DISCOVERED')
       ],
       communities: [{
         community: group('community@g.us', 'Community', 'ENROLLED'),

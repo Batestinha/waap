@@ -67,7 +67,7 @@ describe('Piwigo plugin external actions', () => {
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo',
+      userDisplayName: 'Bruno',
       observedAt: '2026-07-07T09:30:00.000Z',
       files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'photo.jpg', mimeType: 'image/jpeg' }]
     };
@@ -178,7 +178,7 @@ describe('Piwigo plugin external actions', () => {
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo'
+      userDisplayName: 'Bruno'
     };
 
     await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
@@ -246,7 +246,7 @@ describe('Piwigo plugin external actions', () => {
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo'
+      userDisplayName: 'Bruno'
     };
     await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
       ...base,
@@ -316,7 +316,7 @@ describe('Piwigo plugin external actions', () => {
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo'
+      userDisplayName: 'Bruno'
     };
 
     await expect(harness.actions.execute(
@@ -368,7 +368,7 @@ describe('Piwigo plugin external actions', () => {
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo'
+      userDisplayName: 'Bruno'
     };
     await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
       ...base,
@@ -417,7 +417,7 @@ describe('Piwigo plugin external actions', () => {
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo'
+      userDisplayName: 'Bruno'
     };
 
     const payload = {
@@ -466,7 +466,7 @@ describe('Piwigo plugin external actions', () => {
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo',
+      userDisplayName: 'Bruno',
       files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'first.jpg', mimeType: 'image/jpeg' }]
     };
     const first = await harness.actions.execute(
@@ -503,7 +503,7 @@ describe('Piwigo plugin external actions', () => {
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo'
+      userDisplayName: 'Bruno'
     };
     await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
       ...base,
@@ -580,7 +580,7 @@ describe('Piwigo plugin external actions', () => {
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo'
+      userDisplayName: 'Bruno'
     };
     await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
       ...base,
@@ -646,7 +646,7 @@ describe('Piwigo plugin external actions', () => {
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo'
+      userDisplayName: 'Bruno'
     };
     await harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
       ...base,
@@ -748,7 +748,7 @@ describe('Piwigo plugin external actions', () => {
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo',
+      userDisplayName: 'Bruno',
       files: [{ imageId: 100, sha256: sha256ForImage(100), filename: 'photo.jpg', mimeType: 'image/jpeg' }]
     };
     await expect(accepted.actions.execute(

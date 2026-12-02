@@ -278,7 +278,7 @@ describe('createTransportRouter', () => {
 
   it('maps private targets, pins, and mentions only through the authoritative service', async () => {
     const provider = new MockTransportAdapter();
-    const resolveDeliveryAddress = vi.fn(async () => '75570285142027@lid');
+    const resolveDeliveryAddress = vi.fn(async () => '10000000000027@lid');
     const resolveGroupParticipantAddress = vi.fn(async (wid: string) => wid);
     const resolveMentionAddress = vi.fn(async () => '351999000104@s.whatsapp.net');
     const transport = createPlatformTransportRouter([{
@@ -305,12 +305,12 @@ describe('createTransportRouter', () => {
     });
 
     expect(provider.sentMessages).toEqual([{
-      chatId: '75570285142027@lid',
+      chatId: '10000000000027@lid',
       kind: 'text',
       payload: {
         text: 'private',
         options: {
-          requiredRemoteChatId: '75570285142027@lid',
+          requiredRemoteChatId: '10000000000027@lid',
           mentionedWids: ['351999000104@s.whatsapp.net'],
           privateDeliveryFallback: {
             chatId: 'group@g.us',
@@ -1088,7 +1088,7 @@ describe('createTransportRouter', () => {
     const creatorEvidence = participantEvidence({
       identityId: 'member-id',
       phoneWid: '351999000111@s.whatsapp.net',
-      lidWid: '118000720031768@lid'
+      lidWid: '100000000000001@lid'
     });
     const transport = createPlatformTransportRouter([
       {
@@ -1197,17 +1197,17 @@ describe('createTransportRouter', () => {
     const creatorEvidence = participantEvidence({
       identityId: 'identity-123',
       phoneWid: '351911111111@s.whatsapp.net',
-      lidWid: '118000720031768@lid'
+      lidWid: '100000000000001@lid'
     });
     const claim = vi.spyOn(provider, 'claimRequiredGroupCreatorAdd').mockResolvedValue({
       status: 'claimed_pre_execute',
       creatorIdentityId: 'identity-123',
-      providerWid: '118000720031768@lid',
+      providerWid: '100000000000001@lid',
       claimToken: 'provider-token'
     });
     const addOnce = vi.spyOn(provider, 'addRequiredGroupCreatorOnce').mockResolvedValue({
       creatorIdentityId: 'identity-123',
-      providerWid: '118000720031768@lid',
+      providerWid: '100000000000001@lid',
       status: 'added',
       statusCode: 200,
       isInviteV4Sent: false,
@@ -1240,13 +1240,13 @@ describe('createTransportRouter', () => {
     )).resolves.toEqual({
       status: 'claimed_pre_execute',
       creatorIdentityId: 'identity-123',
-      providerWid: '118000720031768@lid',
+      providerWid: '100000000000001@lid',
       claimToken: 'provider-token'
     });
     await expect(transport.addRequiredGroupCreatorOnce(
       'child@g.us',
       'identity-123',
-      '118000720031768@lid',
+      '100000000000001@lid',
       idempotencyKey,
       claimToken
     )).resolves.toMatchObject({ status: 'added' });
@@ -1260,7 +1260,7 @@ describe('createTransportRouter', () => {
     expect(addOnce).toHaveBeenCalledWith(
       'child@g.us',
       'identity-123',
-      '118000720031768@lid',
+      '100000000000001@lid',
       idempotencyKey,
       claimToken
     );
@@ -1297,16 +1297,16 @@ describe('createTransportRouter', () => {
     const expectedEvidence = participantEvidence({
       identityId: 'expected-id',
       phoneWid: '351999000111@s.whatsapp.net',
-      lidWid: '118000720031768@lid'
+      lidWid: '100000000000001@lid'
     });
     const creatorEvidence = participantEvidence({
       identityId: 'creator-id',
       phoneWid: '351900000001@s.whatsapp.net',
-      lidWid: '93467279667268@lid'
+      lidWid: '10000000000029@lid'
     });
     const pendingEvidence = {
       participantEvidence: creatorEvidence,
-      providerWid: '93467279667268@lid'
+      providerWid: '10000000000029@lid'
     } as const;
 
     await transport.probeCommunitySubgroupLink(

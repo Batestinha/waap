@@ -119,7 +119,7 @@ const webSearchKeyControls: Array<{ provider: string; label: string; key: string
 ];
 
 const assistantMessageTemplateVariables = [
-  { token: 'senderDisplayName', label: 'Sender display name', sampleValue: 'Diogo' }
+  { token: 'senderDisplayName', label: 'Sender display name', sampleValue: 'Bruno' }
 ];
 
 const assistantMessageConditionVariables = [

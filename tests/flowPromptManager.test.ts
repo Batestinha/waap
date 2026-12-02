@@ -641,7 +641,7 @@ describe('FlowPromptManager', () => {
   it('locks a multiple-choice prompt from one submitted numeric reply', async () => {
     const fixture = createFlowPromptFixture();
     const transport = new MockTransportAdapter('bot@mock', [], [
-      { wid: '351999000101@c.us', displayName: 'Diogo Batista' }
+      { wid: '351999000101@c.us', displayName: 'Bruno Lopes' }
     ]);
 
     await fixture.manager.prompt({
@@ -1357,10 +1357,10 @@ describe('FlowPromptManager', () => {
 
     const sentBefore = transport.sentMessages.length;
     const correction = await fixture.manager.observePlainReply({
-      chatId: 'owner@c.us', voterWid: 'owner@c.us', body: 'a pergunta deve ser sobre o gato do Diogo', transport
+      chatId: 'owner@c.us', voterWid: 'owner@c.us', body: 'a pergunta deve ser sobre o gato do Bruno', transport
     });
     expect(correction).toMatchObject({ handled: true, locked: true,
-      lock: { selectedOptions: [{ id: 'revise:digest', label: 'a pergunta deve ser sobre o gato do Diogo', isFreeText: true }] } });
+      lock: { selectedOptions: [{ id: 'revise:digest', label: 'a pergunta deve ser sobre o gato do Bruno', isFreeText: true }] } });
     // The prompt owner answers; the manager does not echo the correction as a choice.
     expect(transport.sentMessages).toHaveLength(sentBefore);
   });
@@ -2593,15 +2593,15 @@ describe('FlowPromptManager', () => {
         { id: 'scope-a', label: 'Testing community' },
         { id: 'scope-b', label: 'Topo & Maré' }
       ],
-      recipientWids: ['118000720031768@lid'],
-      eligibleVoterIdentityIds: ['identity:118000720031768@lid'],
+      recipientWids: ['100000000000001@lid'],
+      eligibleVoterIdentityIds: ['identity:100000000000001@lid'],
       selectionRule: PollSelectionRule.SINGLE
     }, transport);
 
     const result = await fixture.manager.observeVote(
       pollVote(
-        mockMessageId('118000720031768@lid', 'mock-poll-1'),
-        '118000720031768@lid',
+        mockMessageId('100000000000001@lid', 'mock-poll-1'),
+        '100000000000001@lid',
         '2) Topo & Maré',
         2
       ),
@@ -2612,7 +2612,7 @@ describe('FlowPromptManager', () => {
       handled: true,
       locked: true,
       lock: {
-        voterWid: '118000720031768@lid',
+        voterWid: '100000000000001@lid',
         selectedOptions: [{ id: 'scope-b', label: 'Topo & Maré', number: 2 }]
       }
     });

@@ -6,7 +6,7 @@ describe('Baileys trusted-contact token lookup', () => {
   it('reads a current token from the authoritative LID key supplied by IAS evidence', async () => {
     const token = Buffer.from('trusted-contact-token');
     const get = vi.fn(async () => ({
-      '118000720031768@lid': {
+      '100000000000001@lid': {
         token,
         timestamp: Math.floor(Date.now() / 1000)
       }
@@ -17,11 +17,11 @@ describe('Baileys trusted-contact token lookup', () => {
     } as never, participantEvidence({
       identityId: 'creator-id',
       phoneWid: '351900000001@s.whatsapp.net',
-      lidWid: '118000720031768@lid'
+      lidWid: '100000000000001@lid'
     }))).resolves.toEqual(Uint8Array.from(token));
 
     expect(get).toHaveBeenCalledWith('tctoken', [
-      '118000720031768@lid'
+      '100000000000001@lid'
     ]);
   });
 
@@ -69,11 +69,11 @@ describe('Baileys trusted-contact token lookup', () => {
     const evidence = participantEvidence({
       identityId: 'creator-id',
       phoneWid: '351900000001@s.whatsapp.net',
-      lidWid: '118000720031768@lid'
+      lidWid: '100000000000001@lid'
     });
     await expect(readBaileysTrustedContactPrivacyToken({
       authState: { keys: { get: async () => ({
-        '93467279667268@lid': {
+        '10000000000029@lid': {
           token: Buffer.from('unrelated'),
           timestamp: Math.floor(Date.now() / 1000)
         }

@@ -130,8 +130,8 @@ describe('Piwigo gallery scoped contract', () => {
     expect(renderPiwigoAlbumAnnouncementTemplate(config.newAlbumAnnouncementTemplate, {
       album: 'Praia',
       site: 'topomare.de',
-      user: 'Diogo'
-    })).toBe('Novo álbum Praia em topomare.de, por Diogo. Arquivo {2026}.');
+      user: 'Bruno'
+    })).toBe('Novo álbum Praia em topomare.de, por Bruno. Arquivo {2026}.');
     expect(renderPiwigoAlbumAnnouncementTemplate(
       '{{#if user}}Novo álbum {album}, por {user}.{{else}}Novo álbum {album}.{{/if}}',
       { album: 'Praia', site: 'topomare.de', user: '' }
@@ -406,17 +406,17 @@ describe('Piwigo gallery scoped contract', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const result = await routePiwigoCommand(router, '/gallery upload', {
-      chatId: '118000720031768@lid',
-      senderWid: '118000720031768@lid',
-      authorWid: '118000720031768@lid',
-      senderDisplayName: 'Diogo Batista',
+      chatId: '100000000000001@lid',
+      senderWid: '100000000000001@lid',
+      authorWid: '100000000000001@lid',
+      senderDisplayName: 'Bruno Lopes',
       context: 'private'
-    }, ['118000720031768@lid', '351900000001@c.us']);
+    }, ['100000000000001@lid', '351900000001@c.us']);
 
     expect(result.response).toEqual({ kind: 'none' });
     expect(getDraft(galleryDb, 'scope-1', 'flow-1')).toMatchObject({
       chatId: 'group@g.us',
-      collectionChatId: '118000720031768@lid',
+      collectionChatId: '100000000000001@lid',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       actorWid: '351900000001@c.us',
@@ -425,14 +425,14 @@ describe('Piwigo gallery scoped contract', () => {
       piwigoUserId: TEST_PIWIGO_USER_ID
     });
     expect(startFlow).toHaveBeenCalledWith(expect.objectContaining({
-      recipientWid: '118000720031768@lid',
+      recipientWid: '100000000000001@lid',
       scopeId: 'scope-1',
       startStepId: 'onde',
       initialPromptTranslator: expect.any(Function),
       onSessionCreated: expect.any(Function),
       onSessionStartFailed: expect.any(Function),
       originMessage: expect.objectContaining({
-        chatId: '118000720031768@lid',
+        chatId: '100000000000001@lid',
         context: 'private'
       })
     }));
@@ -533,11 +533,11 @@ describe('Piwigo gallery scoped contract', () => {
 
     const result = await routePiwigoCommand(router, '/gallery upload', {
       chatId: 'group@g.us',
-      senderWid: '118000720031768@lid',
-      authorWid: '118000720031768@lid',
-      senderDisplayName: 'Diogo Batista',
+      senderWid: '100000000000001@lid',
+      authorWid: '100000000000001@lid',
+      senderDisplayName: 'Bruno Lopes',
       context: 'group'
-    }, ['118000720031768@lid', '351900000001@c.us']);
+    }, ['100000000000001@lid', '351900000001@c.us']);
 
     expect(result.response).toMatchObject({
       kind: 'text',
@@ -554,7 +554,7 @@ describe('Piwigo gallery scoped contract', () => {
       piwigoUserId: TEST_PIWIGO_USER_ID
     });
     expect(startFlow).toHaveBeenCalledWith(expect.objectContaining({
-      recipientWid: '118000720031768@lid',
+      recipientWid: '100000000000001@lid',
       scopeId: 'scope-1',
       startStepId: 'source',
       initialData: expect.objectContaining({
@@ -571,8 +571,8 @@ describe('Piwigo gallery scoped contract', () => {
       },
       originMessage: expect.objectContaining({
         chatId: 'group@g.us',
-        senderWid: '118000720031768@lid',
-        authorWid: '118000720031768@lid'
+        senderWid: '100000000000001@lid',
+        authorWid: '100000000000001@lid'
       })
     }));
     expect(startFlow).toHaveBeenCalledOnce();
@@ -645,7 +645,7 @@ describe('Piwigo gallery scoped contract', () => {
       chatId: '351900000001@c.us',
       senderWid: '351900000001@c.us',
       authorWid: '351900000001@c.us',
-      senderDisplayName: 'Diogo Batista',
+      senderDisplayName: 'Bruno Lopes',
       context: 'private'
     });
 
@@ -666,11 +666,11 @@ describe('Piwigo gallery scoped contract', () => {
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
       collectionChatId: 'group@g.us',
-      actorWid: '118000720031768@lid',
+      actorWid: '100000000000001@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       topomareUserId: TEST_TOPOMARE_USER_ID,
       piwigoUserId: TEST_PIWIGO_USER_ID,
-      actorLabel: 'Diogo Batista',
+      actorLabel: 'Bruno Lopes',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
@@ -706,11 +706,11 @@ describe('Piwigo gallery scoped contract', () => {
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
       collectionChatId: privateChatId,
-      actorWid: '118000720031768@lid',
+      actorWid: '100000000000001@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       topomareUserId: TEST_TOPOMARE_USER_ID,
       piwigoUserId: TEST_PIWIGO_USER_ID,
-      actorLabel: 'Diogo Batista',
+      actorLabel: 'Bruno Lopes',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
@@ -856,7 +856,7 @@ describe('Piwigo gallery scoped contract', () => {
       senderWid: privateChatId,
       authorWid: privateChatId,
       context: 'private'
-    }, ['118000720031768@lid', privateChatId]);
+    }, ['100000000000001@lid', privateChatId]);
 
     expect(result.response).toBeUndefined();
     expect(getBatch(galleryDb, 'scope-1', 'batch-private-upload')).toMatchObject({
@@ -898,7 +898,7 @@ describe('Piwigo gallery scoped contract', () => {
       senderWid: privateChatId,
       authorWid: privateChatId,
       context: 'private'
-    }, ['118000720031768@lid', privateChatId]);
+    }, ['100000000000001@lid', privateChatId]);
 
     expect(repeated.response).toEqual({
       kind: 'text',
@@ -943,7 +943,7 @@ describe('Piwigo gallery scoped contract', () => {
       senderWid: privateChatId,
       authorWid: privateChatId,
       context: 'private'
-    }, ['118000720031768@lid', privateChatId]);
+    }, ['100000000000001@lid', privateChatId]);
 
     expect(result.response).toEqual({
       kind: 'text',
@@ -995,7 +995,7 @@ describe('Piwigo gallery scoped contract', () => {
       senderWid: privateChatId,
       authorWid: privateChatId,
       context: 'private'
-    }, ['118000720031768@lid', privateChatId]);
+    }, ['100000000000001@lid', privateChatId]);
 
     expect(result.response).toEqual({
       kind: 'text',
@@ -1044,7 +1044,7 @@ describe('Piwigo gallery scoped contract', () => {
       senderWid: '351900000001@c.us',
       authorWid: '351900000001@c.us',
       context: 'group'
-    }, ['118000720031768@lid', '351900000001@c.us']);
+    }, ['100000000000001@lid', '351900000001@c.us']);
 
     expect(result.response).toEqual({
       kind: 'text',
@@ -1102,7 +1102,7 @@ describe('Piwigo gallery scoped contract', () => {
       senderWid: '351900000001@c.us',
       authorWid: '351900000001@c.us',
       context: 'group'
-    }, ['118000720031768@lid', '351900000001@c.us']);
+    }, ['100000000000001@lid', '351900000001@c.us']);
 
     expect(result.response).toEqual({
       kind: 'text',
@@ -1131,7 +1131,7 @@ describe('Piwigo gallery scoped contract', () => {
     const legacyUpload = await routePiwigoCommand(router, `/${'upload'}`, {
       context: 'group'
     });
-    const legacyRegister = await routePiwigoCommand(router, '/register gallery Diogo', {
+    const legacyRegister = await routePiwigoCommand(router, '/register gallery Bruno', {
       context: 'private'
     });
 
@@ -1192,7 +1192,7 @@ describe('Piwigo gallery scoped contract', () => {
         wid: privateChatId,
         identityAddress: piwigoTestIdentityAddress(
           privateChatId,
-          ['118000720031768@lid', privateChatId],
+          ['100000000000001@lid', privateChatId],
           privateChatId
         ),
         fromMe: false
@@ -1275,7 +1275,7 @@ describe('Piwigo gallery scoped contract', () => {
         chatId: 'group@g.us',
         messageId: 'album-message-1',
         actorIdentityId: TEST_ACTOR_IDENTITY_ID,
-        actorDisplayName: 'Diogo Batista',
+        actorDisplayName: 'Bruno Lopes',
         chatSurface: 'group'
       },
       dedupeKey: `${PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB}:scope-1:group@g.us:${TEST_ACTOR_IDENTITY_ID}:album-message-1`
@@ -1291,7 +1291,7 @@ describe('Piwigo gallery scoped contract', () => {
       ...event.actor,
       identityAddress: {
         ...event.actor.identityAddress,
-        displayName: 'Resolved Diogo'
+        displayName: 'Resolved Bruno'
       }
     };
 
@@ -1300,7 +1300,7 @@ describe('Piwigo gallery scoped contract', () => {
     expect(actions).toEqual([
       expect.objectContaining({
         type: 'plugin.enqueueJob',
-        payload: expect.objectContaining({ actorDisplayName: 'Resolved Diogo' })
+        payload: expect.objectContaining({ actorDisplayName: 'Resolved Bruno' })
       })
     ]);
   });
@@ -1367,8 +1367,8 @@ describe('Piwigo gallery scoped contract', () => {
 
     const actions = await hooks.onPluginJob?.(piwigoMediaDumpHintJob('legacy-album-message', {
       actorIdentityId: undefined,
-      actorWid: '118000720031768@lid',
-      actorAliases: ['118000720031768@lid', '351900000001@c.us']
+      actorWid: '100000000000001@lid',
+      actorAliases: ['100000000000001@lid', '351900000001@c.us']
     }));
 
     expect(actions).toEqual([{
@@ -1419,7 +1419,7 @@ describe('Piwigo gallery scoped contract', () => {
         chatId: 'group@g.us',
         messageId: 'album-message-1',
         actorIdentityId: TEST_ACTOR_IDENTITY_ID,
-        actorDisplayName: 'Diogo Batista',
+        actorDisplayName: 'Bruno Lopes',
         chatSurface: 'group'
       },
       dedupeKey: `${PIWIGO_GALLERY_MEDIA_DUMP_HINT_JOB}:scope-1:group@g.us:${TEST_ACTOR_IDENTITY_ID}:album-message-1`
@@ -1468,7 +1468,7 @@ describe('Piwigo gallery scoped contract', () => {
     });
 
     const actions = await hooks.onPluginJob?.(piwigoMediaDumpHintJob('album-message-conditional', {
-      actorDisplayName: 'Diogo {{#if isPrivate}}unchanged{{/if}}',
+      actorDisplayName: 'Bruno {{#if isPrivate}}unchanged{{/if}}',
       chatSurface: 'private',
       chatId: '351900000001@c.us'
     }));
@@ -1476,7 +1476,7 @@ describe('Piwigo gallery scoped contract', () => {
       type: 'message.sendText',
       chatId: '351900000001@c.us',
       quotedMessageId: 'album-message-conditional',
-      text: 'Hi Diogo {{#if isPrivate}}unchanged{{/if}}. Private upload.'
+      text: 'Hi Bruno {{#if isPrivate}}unchanged{{/if}}. Private upload.'
     }]);
 
     const suppressingStore = new MemoryPluginEphemeralStore(piwigoGalleryPlugin.manifest.pluginId);
@@ -1538,11 +1538,11 @@ describe('Piwigo gallery scoped contract', () => {
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
       collectionChatId: 'group@g.us',
-      actorWid: '118000720031768@lid',
+      actorWid: '100000000000001@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       topomareUserId: TEST_TOPOMARE_USER_ID,
       piwigoUserId: TEST_PIWIGO_USER_ID,
-      actorLabel: 'Diogo Batista',
+      actorLabel: 'Bruno Lopes',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
@@ -1585,11 +1585,11 @@ describe('Piwigo gallery scoped contract', () => {
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
       collectionChatId: 'group@g.us',
-      actorWid: '118000720031768@lid',
+      actorWid: '100000000000001@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       topomareUserId: TEST_TOPOMARE_USER_ID,
       piwigoUserId: TEST_PIWIGO_USER_ID,
-      actorLabel: 'Diogo Batista',
+      actorLabel: 'Bruno Lopes',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
@@ -1688,11 +1688,11 @@ describe('Piwigo gallery scoped contract', () => {
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
       collectionChatId: 'group@g.us',
-      actorWid: '118000720031768@lid',
+      actorWid: '100000000000001@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       topomareUserId: TEST_TOPOMARE_USER_ID,
       piwigoUserId: TEST_PIWIGO_USER_ID,
-      actorLabel: 'Diogo Batista',
+      actorLabel: 'Bruno Lopes',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
@@ -1834,7 +1834,7 @@ describe('Piwigo gallery scoped contract', () => {
       albumId: '7',
       albumName: 'Praia',
       siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo Batista',
+      userDisplayName: 'Bruno Lopes',
       observedAt: '2026-07-06T12:00:00.000Z',
       announceAt: '2026-07-06T14:00:00.000Z',
       status: 'pending',
@@ -1933,7 +1933,7 @@ describe('Piwigo gallery scoped contract', () => {
     expect(mediaActions[0]).toMatchObject({
       type: 'message.sendMedia',
       chatId: 'announcements@g.us',
-      caption: 'Novo álbum Praia adicionado a topomare.de por Diogo Batista.',
+      caption: 'Novo álbum Praia adicionado a topomare.de por Bruno Lopes.',
       waitUntilMsgSent: true,
       abortBatchOnFailure: true,
       idempotencyKey: 'album-announcement:scope-1:announcement-1:file:0',
@@ -1977,7 +1977,7 @@ describe('Piwigo gallery scoped contract', () => {
       albumId: '7',
       albumName: 'Praia',
       siteLabel: 'topomare.de',
-      userDisplayName: 'Diogo Batista',
+      userDisplayName: 'Bruno Lopes',
       observedAt: '2026-07-06T12:00:00.000Z',
       announceAt: '2026-07-06T14:00:00.000Z',
       status: 'pending',
@@ -2062,11 +2062,11 @@ describe('Piwigo gallery scoped contract', () => {
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
       collectionChatId: 'group@g.us',
-      actorWid: '118000720031768@lid',
+      actorWid: '100000000000001@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       topomareUserId: TEST_TOPOMARE_USER_ID,
       piwigoUserId: TEST_PIWIGO_USER_ID,
-      actorLabel: 'Diogo Batista',
+      actorLabel: 'Bruno Lopes',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
@@ -2165,11 +2165,11 @@ describe('Piwigo gallery scoped contract', () => {
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
       collectionChatId: 'group@g.us',
-      actorWid: '118000720031768@lid',
+      actorWid: '100000000000001@lid',
       actorIdentityId: TEST_ACTOR_IDENTITY_ID,
       topomareUserId: TEST_TOPOMARE_USER_ID,
       piwigoUserId: TEST_PIWIGO_USER_ID,
-      actorLabel: 'Diogo Batista',
+      actorLabel: 'Bruno Lopes',
       albumSource: { kind: 'manual' },
       onde: 'Praia',
       quando: '06-07-2026',
@@ -2240,7 +2240,7 @@ describe('Piwigo gallery scoped contract', () => {
             principal: galleryPrincipal(),
             piwigoUserId: TEST_PIWIGO_USER_ID,
             peopleResult: {
-              people: [{ id: 4, label: 'Diogo Batista' }],
+              people: [{ id: 4, label: 'Bruno Lopes' }],
               piwigoUserId: TEST_PIWIGO_USER_ID
             }
           }
@@ -2285,11 +2285,11 @@ function privateUploadBatch(
     groupWid: 'group@g.us',
     chatId: 'group@g.us',
     collectionChatId: privateChatId,
-    actorWid: '118000720031768@lid',
+    actorWid: '100000000000001@lid',
     actorIdentityId: TEST_ACTOR_IDENTITY_ID,
     topomareUserId: TEST_TOPOMARE_USER_ID,
     piwigoUserId: TEST_PIWIGO_USER_ID,
-    actorLabel: 'Diogo Batista',
+    actorLabel: 'Bruno Lopes',
     albumSource: { kind: 'manual' },
     onde: 'Praia',
     quando: '06-07-2026',
@@ -2383,8 +2383,8 @@ function piwigoDocumentEvent(messageId: string): PluginMessageEvent {
     actor: {
       wid: '351900000001@c.us',
       identityAddress: piwigoTestIdentityAddress(
-        '118000720031768@lid',
-        ['118000720031768@lid', '351900000001@c.us']
+        '100000000000001@lid',
+        ['100000000000001@lid', '351900000001@c.us']
       ),
       fromMe: false
     },
@@ -2393,9 +2393,9 @@ function piwigoDocumentEvent(messageId: string): PluginMessageEvent {
     message: {
       id: messageId,
       chatId: 'group@g.us',
-      authorWid: '118000720031768@lid',
-      senderWid: '118000720031768@lid',
-      senderDisplayName: 'Diogo Batista',
+      authorWid: '100000000000001@lid',
+      senderWid: '100000000000001@lid',
+      senderDisplayName: 'Bruno Lopes',
       fromMe: false,
       timestamp: new Date('2026-07-06T12:01:00.000Z'),
       type: 'document',
@@ -2430,8 +2430,8 @@ function piwigoMediaEvent(
     actor: {
       wid: '351900000001@c.us',
       identityAddress: piwigoTestIdentityAddress(
-        '118000720031768@lid',
-        ['118000720031768@lid', '351900000001@c.us']
+        '100000000000001@lid',
+        ['100000000000001@lid', '351900000001@c.us']
       ),
       fromMe: false
     },
@@ -2440,9 +2440,9 @@ function piwigoMediaEvent(
     message: {
       id: messageId,
       chatId: 'group@g.us',
-      authorWid: '118000720031768@lid',
-      senderWid: '118000720031768@lid',
-      senderDisplayName: 'Diogo Batista',
+      authorWid: '100000000000001@lid',
+      senderWid: '100000000000001@lid',
+      senderDisplayName: 'Bruno Lopes',
       fromMe: false,
       timestamp: new Date('2026-07-06T12:01:00.000Z'),
       type,
@@ -2505,9 +2505,9 @@ function createPiwigoMessageHooks(input: {
 
 function piwigoIdentityRuntime() {
   const identity = piwigoTestIdentityAddress(
-    '118000720031768@lid',
-    ['118000720031768@lid', '351900000001@c.us'],
-    '118000720031768@lid'
+    '100000000000001@lid',
+    ['100000000000001@lid', '351900000001@c.us'],
+    '100000000000001@lid'
   );
   return {
     resolveStableIdentityById: vi.fn(async (identityId: string) => {
@@ -2641,7 +2641,7 @@ function subjectIdentityEcho() {
 function subjectPeopleResult() {
   return {
     ...subjectIdentityEcho(),
-    people: [{ id: 4, label: 'Diogo Batista' }]
+    people: [{ id: 4, label: 'Bruno Lopes' }]
   };
 }
 
@@ -2774,7 +2774,7 @@ function stubGallerySubjectContract(): void {
     }
   });
   vi.spyOn(PiwigoGalleryClient.prototype, 'people').mockResolvedValue({
-    people: [{ id: 4, label: 'Diogo Batista' }],
+    people: [{ id: 4, label: 'Bruno Lopes' }],
     piwigoUserId: TEST_PIWIGO_USER_ID
   });
 }

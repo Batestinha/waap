@@ -47,8 +47,8 @@ import { MemoryPluginDataStore } from './testUtils';
 
 const EVENT_ID = 'evt-unplanned-recovery-hook';
 const SCOPE_ID = 'scope-1';
-const EXACT_SUBGROUP_CHAT_ID = '120363409927010862@g.us';
-const PARENT_COMMUNITY_CHAT_ID = '120363409858426692@g.us';
+const EXACT_SUBGROUP_CHAT_ID = '120363000000000008@g.us';
+const PARENT_COMMUNITY_CHAT_ID = '120363000000000007@g.us';
 const CREATOR_IDENTITY_ID = 'identity-creator';
 const STALE_CREATOR_WID = 'creator-stale@lid';
 const CANONICAL_CREATOR_WID = '351999000111@c.us';

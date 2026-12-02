@@ -145,7 +145,7 @@ describe('Community Events start-time agreement', () => {
       },
       timezone: 'Europe/Lisbon',
       locale: 'pt-PT',
-      creatorDisplayName: 'Diogo Batista',
+      creatorDisplayName: 'Bruno Lopes',
       eventLocation: {
         source: 'question',
         displayLabel: 'Praia da Califórnia',
@@ -567,7 +567,7 @@ describe('Community Events start-time agreement', () => {
     expect(getEventStartTimeAgreement(db, event.id)?.status).toBe('applied');
     expect(updated?.pollOptions).toEqual(event.pollOptions);
     expect(updated?.pollQuestion).toBe(
-      'Bloco em Praia da Califórnia: dom, 23-08-26, 17h00 Por: Diogo Batista'
+      'Bloco em Praia da Califórnia: dom, 23-08-26, 17h00 Por: Bruno Lopes'
     );
     expect(updated?.groupTitle).toBe('Bloco em Praia da Califórnia: dom, 23-08-26, 17h00');
     expect(actions).toContainEqual(expect.objectContaining({
@@ -696,7 +696,7 @@ function startTimeRuntimeContext(
       if (identityId !== 'identity-diogo') {
         throw new Error(`Unknown identity ${identityId}`);
       }
-      return identityAddressResolution('diogo@c.us', ['diogo@c.us'], 'diogo@c.us', 'Diogo Batista', identityId);
+      return identityAddressResolution('diogo@c.us', ['diogo@c.us'], 'diogo@c.us', 'Bruno Lopes', identityId);
     }),
     services: {
       call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
@@ -735,11 +735,11 @@ function dateOnlyEventRecord(): NewStoredEventRecord & StoredEventRecord {
     calendarOwnershipStatus: 'assigned',
     actorIdentityId: 'identity-diogo',
     actorWid: 'diogo@c.us',
-    actorLabel: 'Diogo Batista',
+    actorLabel: 'Bruno Lopes',
     announcementGroupWid: 'announcement@g.us',
     pollWaMsgId: 'attendance-poll',
     pollGeneration: 1,
-    pollQuestion: "Bloco em 'Praia da Califórnia': domingo, 23-08-26 Por: Diogo Batista",
+    pollQuestion: "Bloco em 'Praia da Califórnia': domingo, 23-08-26 Por: Bruno Lopes",
     pollOptions: [{ id: 'going', label: 'Vou', responseClassId: 'event_group_member' }],
     responseClasses: [{
       id: 'event_group_member',

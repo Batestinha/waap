@@ -25,7 +25,7 @@ describe('a WhatsApp device that was logged out', () => {
   });
 
   it('tells the operator to link the phone again rather than restart the bot', () => {
-    const rows = [{ whatsAppAccountId: 'mag', displayName: 'Magnélson', wid: '351999000101@c.us', sessionIds: ['wa-mag'], providerLinks: [] }] as unknown as WhatsAppAccountSummary[];
+    const rows = [{ whatsAppAccountId: 'mag', displayName: 'Marcelo', wid: '351999000101@c.us', sessionIds: ['wa-mag'], providerLinks: [] }] as unknown as WhatsAppAccountSummary[];
     const runtime = {
       runtimeBindingId: 'bot-mag', whatsAppAccountId: 'mag', whatsAppSessionId: 'wa-mag', whatsAppSessionWid: '351999000101@c.us',
       whatsAppSessionState: 'DISCONNECTED', whatsAppSessionLastReadyAt: null, whatsAppSessionLoggedOut: true, bot: { running: true }

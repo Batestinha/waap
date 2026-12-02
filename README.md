@@ -180,7 +180,11 @@ browser ──> operator console ──> lifecycle-broker ──> one bot contai
   `deploymentIntegrations.ts`. Today that is the Topomare integration (sign-in
   codes, website registration, gallery callback). It stays inert unless its
   `TOPOMARE_*` settings are set. `npm run boundary:check` keeps it from
-  spreading into the rest of the host.
+  spreading into the rest of the host. `docker-compose.production.yml`,
+  `docker-compose.topomare-mfa.yml` and `docker-compose.workspace-connector.yml`
+  are that deployment's overlays; a standalone install uses
+  `docker-compose.yml` alone (plus `docker-compose.external-infra.yml` if you
+  bring your own PostgreSQL and Redis).
 
 More detail:
 

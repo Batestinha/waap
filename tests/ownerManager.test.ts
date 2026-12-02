@@ -346,21 +346,21 @@ describe('OwnerManager owner onboarding gate', () => {
     fixture.identityAliases.push({
       id: 'alias-lid',
       identityId: botIdentity.id,
-      wid: '118000720031768@lid',
+      wid: '100000000000001@lid',
       kind: 'lid',
       source: 'whatsmeow',
       firstSeenAt: NOW,
       lastSeenAt: NOW
     });
 
-    await expect(fixture.manager.handleBotReady('118000720031768@lid')).resolves.toBeUndefined();
+    await expect(fixture.manager.handleBotReady('100000000000001@lid')).resolves.toBeUndefined();
 
-    expect(fixture.whatsAppSessions[0]?.wid).toBe('118000720031768@lid');
+    expect(fixture.whatsAppSessions[0]?.wid).toBe('100000000000001@lid');
     expect(fixture.auditRecords).toContainEqual(expect.objectContaining({
       action: 'owner.rebound.identity_alias',
       targetJson: {
         previousWid: '351999000101@c.us',
-        botWid: '118000720031768@lid'
+        botWid: '100000000000001@lid'
       }
     }));
   });

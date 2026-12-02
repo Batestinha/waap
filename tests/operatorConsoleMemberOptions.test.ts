@@ -15,7 +15,7 @@ describe('operator-console member options', () => {
           participant('111@c.us', false, false),
           participant('222@c.us', true, false, false, '222@c.us'),
           participant('333@c.us', true, true),
-          participant('118000720031768@lid', true, false, true)
+          participant('100000000000001@lid', true, false, true)
         ],
         contacts: [
           contact('111@c.us', 'Alex Ramos'),
@@ -65,7 +65,7 @@ describe('operator-console member options', () => {
         participants: [
           participant('111@c.us', false, false),
           participant('222@c.us', true, false),
-          participant('118000720031768@lid', true, false, true)
+          participant('100000000000001@lid', true, false, true)
         ],
         contacts: [
           contact('111@c.us', 'Alex Ramos'),
@@ -92,7 +92,7 @@ describe('operator-console member options', () => {
           participant('111@c.us', false, false),
           participant('222@c.us', true, false),
           participant('333@c.us', true, true),
-          participant('118000720031768@lid', true, false, true)
+          participant('100000000000001@lid', true, false, true)
         ],
         contacts: [
           contact('222@c.us', 'Bea Costa'),
@@ -184,9 +184,9 @@ describe('operator-console member options', () => {
         {
           status: { chatId: 'two@g.us', displayName: 'Two' },
           participants: [
-            participant('118000720031768@lid', false, false, false, undefined, 'identity:alex')
+            participant('100000000000001@lid', false, false, false, undefined, 'identity:alex')
           ],
-          contacts: [contact('118000720031768@lid', 'Alex Ramos', 'identity:alex')]
+          contacts: [contact('100000000000001@lid', 'Alex Ramos', 'identity:alex')]
         }
       ]
     );
@@ -206,7 +206,7 @@ describe('operator-console member options', () => {
       },
       {
         participants: [
-          participant('118000720031768@lid', false, false, false, undefined, 'identity:alex')
+          participant('100000000000001@lid', false, false, false, undefined, 'identity:alex')
         ],
         contacts: [
           contact('351911111111@c.us', 'Alex Ramos', 'identity:alex'),
@@ -252,7 +252,7 @@ describe('operator-console member options', () => {
       },
       {
         participants: [
-          participant('118000720031768@lid', true, false, true),
+          participant('100000000000001@lid', true, false, true),
           participant('351911111111@c.us', false, false)
         ]
       }
@@ -275,7 +275,7 @@ describe('operator-console member options', () => {
 
   it('uses contact names in the visible members list fallback', () => {
     expect(memberDisplayName(
-      { wid: '118000720031768@lid', identityId: 'identity:alex' },
+      { wid: '100000000000001@lid', identityId: 'identity:alex' },
       [contact('111@c.us', 'Alex Ramos', 'identity:alex')]
     )).toBe('Alex Ramos');
   });

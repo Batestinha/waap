@@ -846,7 +846,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
       elector.voterIdentityId)).not.toContain('identity-1');
   });
 
-  it('replaces Bernardo\'s retained failed issuance job without duplicating publication', async () => {
+  it('replaces Simão\'s retained failed issuance job without duplicating publication', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(CREATED_AT));
     const fixture = await openDatabase(roots, registries);
@@ -873,7 +873,7 @@ describe('official.poll-assistant ballot mapping and lifecycle', () => {
       queueGetJob,
       queueRemove,
       participants: [
-        { wid: '111@s.whatsapp.net', displayName: 'Bernardo', isAdmin: false, isSuperAdmin: false }
+        { wid: '111@s.whatsapp.net', displayName: 'Simão', isAdmin: false, isSuperAdmin: false }
       ]
     });
 

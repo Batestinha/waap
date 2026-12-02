@@ -734,15 +734,15 @@ func TestRegisterPollCreationResolvesGroupAndPrivateVoteAliases(t *testing.T) {
 	}{
 		{
 			name:      "group",
-			canonical: "true_120363429396203662@g.us_3EB01DD143994E069007E2_219606660714619:42@lid",
-			alias:     "false_120363429396203662@g.us_3EB01DD143994E069007E2_219606660714619@lid",
-			chatID:    "120363429396203662@g.us",
+			canonical: "true_120363000000000016@g.us_3EB01DD143994E069007E2_100000000000021:42@lid",
+			alias:     "false_120363000000000016@g.us_3EB01DD143994E069007E2_100000000000021@lid",
+			chatID:    "120363000000000016@g.us",
 		},
 		{
 			name:      "private",
-			canonical: "true_118000720031768@lid_3EB0845184D79C1D68DDB2",
-			alias:     "false_219606660714619@lid_3EB0845184D79C1D68DDB2",
-			chatID:    "118000720031768@lid",
+			canonical: "true_100000000000001@lid_3EB0845184D79C1D68DDB2",
+			alias:     "false_100000000000021@lid_3EB0845184D79C1D68DDB2",
+			chatID:    "100000000000001@lid",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -777,21 +777,21 @@ func TestRegisterPollCreationResolvesGroupAndPrivateVoteAliases(t *testing.T) {
 func TestBuildPollVoteUpdateUsesCanonicalIdentityAndOptionMetadata(t *testing.T) {
 	hashes := whatsmeow.HashPollOptions([]string{"1) Going", "2) Not going"})
 	creation := pollCreationRecord{
-		CanonicalMessageID: "true_120363429396203662@g.us_poll-1_219606660714619:42@lid",
-		ChatID:             "120363429396203662@g.us",
+		CanonicalMessageID: "true_120363000000000016@g.us_poll-1_100000000000021:42@lid",
+		ChatID:             "120363000000000016@g.us",
 		Options: []pollOptionRecord{
 			{ID: hex.EncodeToString(hashes[0]), Name: "1) Going", Number: 1},
 			{ID: hex.EncodeToString(hashes[1]), Name: "2) Not going", Number: 2},
 		},
 	}
 	voter := platformUserWid(types.JID{
-		User:   "118000720031768",
+		User:   "100000000000001",
 		Device: 11,
 		Server: types.HiddenUserServer,
 	})
 	got := buildPollVoteUpdate(
 		creation,
-		"false_120363429396203662@g.us_vote-1_118000720031768:11@lid",
+		"false_120363000000000016@g.us_vote-1_100000000000001:11@lid",
 		voter,
 		false,
 		[][]byte{hashes[1]},
@@ -801,10 +801,10 @@ func TestBuildPollVoteUpdateUsesCanonicalIdentityAndOptionMetadata(t *testing.T)
 	if got.PollWaMsgID != creation.CanonicalMessageID {
 		t.Fatalf("PollWaMsgID = %q, want canonical %q", got.PollWaMsgID, creation.CanonicalMessageID)
 	}
-	if got.SourceWaMsgID != "false_120363429396203662@g.us_vote-1_118000720031768:11@lid" {
+	if got.SourceWaMsgID != "false_120363000000000016@g.us_vote-1_100000000000001:11@lid" {
 		t.Fatalf("SourceWaMsgID = %q, want canonical update message id", got.SourceWaMsgID)
 	}
-	if got.VoterWid != "118000720031768@lid" {
+	if got.VoterWid != "100000000000001@lid" {
 		t.Fatalf("VoterWid = %q, want device-free LID", got.VoterWid)
 	}
 	if len(got.SelectedOptionNames) != 1 || got.SelectedOptionNames[0] != "2) Not going" {
@@ -841,22 +841,22 @@ func TestPollVoteInteractionTimeUsesSenderMillisecondsThenEnvelopeThenReceipt(t 
 func TestPollVoteSourceMessageIDUsesActualUpdateMessageKey(t *testing.T) {
 	event := &events.Message{Info: types.MessageInfo{
 		MessageSource: types.MessageSource{
-			Chat:    types.NewJID("120363429396203662", types.GroupServer),
-			Sender:  types.NewJID("118000720031768", types.HiddenUserServer),
+			Chat:    types.NewJID("120363000000000016", types.GroupServer),
+			Sender:  types.NewJID("100000000000001", types.HiddenUserServer),
 			IsGroup: true,
 		},
 		ID: "vote-update-1",
 	}}
 
 	got := pollVoteSourceMessageID(event, "351999000101@c.us")
-	if got != "false_120363429396203662@g.us_vote-update-1_118000720031768@lid" {
+	if got != "false_120363000000000016@g.us_vote-update-1_100000000000001@lid" {
 		t.Fatalf("pollVoteSourceMessageID() = %q", got)
 	}
 
 	event.Info.IsFromMe = true
 	event.Info.Sender = types.EmptyJID
 	got = pollVoteSourceMessageID(event, "351999000101@c.us")
-	if got != "true_120363429396203662@g.us_vote-update-1_351999000101@c.us" {
+	if got != "true_120363000000000016@g.us_vote-update-1_351999000101@c.us" {
 		t.Fatalf("pollVoteSourceMessageID() from me = %q", got)
 	}
 }
@@ -868,9 +868,9 @@ func TestPollVotesEndpointDistinguishesCompleteEmptyFromUnknown(t *testing.T) {
 	server.pollAccountID = "351999000101@c.us"
 	creation := pollCreationRecord{
 		AccountID:          server.pollAccountID,
-		CanonicalMessageID: "true_118000720031768@lid_poll-1",
+		CanonicalMessageID: "true_100000000000001@lid_poll-1",
 		StanzaID:           "poll-1",
-		ChatID:             "118000720031768@lid",
+		ChatID:             "100000000000001@lid",
 		CreatorWID:         server.pollAccountID,
 		Options:            []pollOptionRecord{},
 		CreatedAt:          time.Now(),
@@ -884,8 +884,8 @@ func TestPollVotesEndpointDistinguishesCompleteEmptyFromUnknown(t *testing.T) {
 		coverage  string
 		reason    string
 	}{
-		{messageID: "false_219606660714619@lid_poll-1", coverage: "complete"},
-		{messageID: "false_219606660714619@lid_missing", coverage: "incomplete", reason: "poll_not_registered"},
+		{messageID: "false_100000000000021@lid_poll-1", coverage: "complete"},
+		{messageID: "false_100000000000021@lid_missing", coverage: "incomplete", reason: "poll_not_registered"},
 	} {
 		request := httptest.NewRequest(http.MethodGet, "/v1/polls/"+test.messageID+"/votes", nil)
 		request.SetPathValue("messageId", test.messageID)
@@ -1920,9 +1920,9 @@ func TestPollVoteRegistryReadbackRetainsSourceUpdateMessageID(t *testing.T) {
 	registry := newMemoryPollRegistry()
 	creation := pollCreationRecord{
 		AccountID:          "351999000101@c.us",
-		CanonicalMessageID: "true_120363429396203662@g.us_poll-1_351999000101@c.us",
+		CanonicalMessageID: "true_120363000000000016@g.us_poll-1_351999000101@c.us",
 		StanzaID:           "poll-1",
-		ChatID:             "120363429396203662@g.us",
+		ChatID:             "120363000000000016@g.us",
 		CreatorWID:         "351999000101@c.us",
 		CreatedAt:          time.Now(),
 	}
@@ -1930,7 +1930,7 @@ func TestPollVoteRegistryReadbackRetainsSourceUpdateMessageID(t *testing.T) {
 		t.Fatalf("RegisterCreation() error = %v", err)
 	}
 	vote := rpc.PollVoteUpdate{
-		SourceWaMsgID: "false_120363429396203662@g.us_vote-1_member@lid",
+		SourceWaMsgID: "false_120363000000000016@g.us_vote-1_member@lid",
 		PollWaMsgID:   creation.CanonicalMessageID,
 		PollChatID:    creation.ChatID,
 		VoterWid:      "member@lid",
@@ -2090,7 +2090,7 @@ func TestSQLPollRegistryOrdersReceiptsEnrichesSourcesAndReadsImmutableCutoff(t *
 	}
 	currentPedro := requirePollVoteForVoter(t, current, "pedro@lid")
 	if currentPedro.SourceWaMsgID != postCutoff.SourceWaMsgID || len(currentPedro.SelectedOptionIDs) != 1 {
-		t.Fatalf("current Pedro vote = %#v", currentPedro)
+		t.Fatalf("current Afonso vote = %#v", currentPedro)
 	}
 	currentEnriched := requirePollVoteForVoter(t, current, "enriched@lid")
 	if currentEnriched.InteractedAt != partial.InteractedAt || currentEnriched.ReceivedAt != partial.ReceivedAt ||
@@ -2120,7 +2120,7 @@ func TestSQLPollRegistryOrdersReceiptsEnrichesSourcesAndReadsImmutableCutoff(t *
 	}
 	historicalPedro := requirePollVoteForVoter(t, historical, "pedro@lid")
 	if historicalPedro.SourceWaMsgID != withdrawn.SourceWaMsgID || len(historicalPedro.SelectedOptions) != 0 {
-		t.Fatalf("historical Pedro vote = %#v", historicalPedro)
+		t.Fatalf("historical Afonso vote = %#v", historicalPedro)
 	}
 	historicalEnriched := requirePollVoteForVoter(t, historical, "enriched@lid")
 	if historicalEnriched.InteractedAt != partial.InteractedAt || historicalEnriched.ReceivedAt != partial.ReceivedAt ||

@@ -167,7 +167,7 @@ func allGroupSettingsFields() []string {
 }
 
 func TestReconcileGroupSettingsSkipsAuthoritativeMatches(t *testing.T) {
-	chat := types.NewJID("120363428998815595", types.GroupServer)
+	chat := types.NewJID("120363000000000015", types.GroupServer)
 	client := &fakeGroupSettingsClient{info: &types.GroupInfo{
 		JID: chat,
 		GroupTopic: types.GroupTopic{
@@ -203,7 +203,7 @@ func TestReconcileGroupSettingsSkipsAuthoritativeMatches(t *testing.T) {
 }
 
 func TestReconcileGroupSettingsMutatesDifferencesInDeterministicOrderWithOneRead(t *testing.T) {
-	chat := types.NewJID("120363428998815595", types.GroupServer)
+	chat := types.NewJID("120363000000000015", types.GroupServer)
 	client := &fakeGroupSettingsClient{info: &types.GroupInfo{
 		JID:                         chat,
 		MemberAddMode:               types.GroupMemberAddModeAllMember,
@@ -236,7 +236,7 @@ func TestReconcileGroupSettingsMutatesDifferencesInDeterministicOrderWithOneRead
 }
 
 func TestReconcileGroupSettingsPreservesExplicitFalseAndZero(t *testing.T) {
-	chat := types.NewJID("120363428998815595", types.GroupServer)
+	chat := types.NewJID("120363000000000015", types.GroupServer)
 	client := &fakeGroupSettingsClient{info: &types.GroupInfo{
 		JID:                         chat,
 		GroupEphemeral:              types.GroupEphemeral{IsEphemeral: true, DisappearingTimer: 86400},
@@ -271,7 +271,7 @@ func TestReconcileGroupSettingsPreservesExplicitFalseAndZero(t *testing.T) {
 }
 
 func TestReconcileGroupSettingsTreatsDeletedEmptyTopicAsUnchanged(t *testing.T) {
-	chat := types.NewJID("120363428998815595", types.GroupServer)
+	chat := types.NewJID("120363000000000015", types.GroupServer)
 	client := &fakeGroupSettingsClient{info: &types.GroupInfo{
 		JID: chat,
 		GroupTopic: types.GroupTopic{
@@ -300,7 +300,7 @@ func TestReconcileGroupSettingsTreatsDeletedEmptyTopicAsUnchanged(t *testing.T) 
 }
 
 func TestReconcileGroupSettingsFailsClosedOnReadAndMutationErrors(t *testing.T) {
-	chat := types.NewJID("120363428998815595", types.GroupServer)
+	chat := types.NewJID("120363000000000015", types.GroupServer)
 
 	t.Run("authoritative read", func(t *testing.T) {
 		client := &fakeGroupSettingsClient{getErr: errors.New("metadata unavailable")}
@@ -345,7 +345,7 @@ func TestReconcileGroupSettingsFailsClosedOnReadAndMutationErrors(t *testing.T) 
 }
 
 func TestReconcileGroupSettingsRetrySkipsAnEarlierAppliedField(t *testing.T) {
-	chat := types.NewJID("120363428998815595", types.GroupServer)
+	chat := types.NewJID("120363000000000015", types.GroupServer)
 	client := &fakeGroupSettingsClient{
 		info:      &types.GroupInfo{JID: chat},
 		failField: groupSettingsFieldInfoAdminsOnly,
@@ -403,7 +403,7 @@ func TestDirectGroupSettingResponsePreservesOKContract(t *testing.T) {
 }
 
 func TestReconcileGroupSettingsSerializesAuthoritativeReadAndWriteSequences(t *testing.T) {
-	chat := types.NewJID("120363428998815595", types.GroupServer)
+	chat := types.NewJID("120363000000000015", types.GroupServer)
 	server := NewServer(Config{})
 	client := &fakeGroupSettingsClient{
 		info:      &types.GroupInfo{JID: chat, GroupLocked: types.GroupLocked{IsLocked: true}},

@@ -91,7 +91,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
     } as never);
     vi.spyOn(PiwigoGalleryClient.prototype, 'people').mockResolvedValue({
       piwigoUserId: 17,
-      people: [{ id: 4, label: 'Diogo Batista' }]
+      people: [{ id: 4, label: 'Bruno Lopes' }]
     });
     let promptLocked = true;
     const acknowledgePromptLock = vi.fn(async () => {
@@ -128,7 +128,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
                 yes: 'Yes',
                 no: 'No'
               },
-              people: [{ id: 4, label: 'Diogo Batista' }],
+              people: [{ id: 4, label: 'Bruno Lopes' }],
               eventCandidates: [{ ...eventSource, label: 'Cordas — 02-08-2026' }],
               targetLabel: 'Topo & Maré'
             },
@@ -150,11 +150,11 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       groupWid: exactGroupWid,
       chatId: exactGroupWid,
       collectionChatId: privateChatWid,
-      actorWid: '118000720031768@lid',
+      actorWid: '100000000000001@lid',
       actorIdentityId: 'identity-diogo',
       topomareUserId: '0198b63a-c716-7ced-a969-7e11f03a9085',
       piwigoUserId: 17,
-      actorLabel: 'Diogo Batista',
+      actorLabel: 'Bruno Lopes',
       acceptedExtensions: ['jpg', 'png'],
       maxFileBytes: 12_000_000,
       autoFinalizeMinutes: 30,
@@ -342,7 +342,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
                 yes: 'Yes',
                 no: 'No'
               },
-              people: [{ id: 4, label: 'Diogo Batista' }],
+              people: [{ id: 4, label: 'Bruno Lopes' }],
               eventCandidates: [],
               targetLabel: 'Topo & Maré'
             },

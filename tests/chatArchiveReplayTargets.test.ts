@@ -31,8 +31,8 @@ describe('chat archive replay targets', () => {
     const transport = { getKnownChats: vi.fn(), getKnownContacts: vi.fn() };
     const addresses = new IdentityAddressTestDouble([{
       wid: '351999000104@c.us',
-      aliases: ['351999000104@c.us', '75570285142027@lid'],
-      deliveryChatId: '75570285142027@lid'
+      aliases: ['351999000104@c.us', '10000000000027@lid'],
+      deliveryChatId: '10000000000027@lid'
     }]);
 
     await expect(replayTargetChatIds(
@@ -41,7 +41,7 @@ describe('chat archive replay targets', () => {
       addresses,
       'knownPrivateChats',
       '351999000104@c.us'
-    )).resolves.toEqual(['75570285142027@lid']);
+    )).resolves.toEqual(['10000000000027@lid']);
     expect(groups.discover).not.toHaveBeenCalled();
     expect(transport.getKnownContacts).not.toHaveBeenCalled();
   });
@@ -93,7 +93,7 @@ describe('chat archive replay targets', () => {
     };
     const transport = {
       getKnownChats: vi.fn(async () => [
-        { chatId: '153176149872686@lid', displayName: 'Readable Contact', context: 'private' },
+        { chatId: '100000000000018@lid', displayName: 'Readable Contact', context: 'private' },
         { chatId: 'group-a@g.us', context: 'group' }
       ]),
       getKnownContacts: vi.fn(async () => [])
@@ -106,7 +106,7 @@ describe('chat archive replay targets', () => {
       'allKnownNonEmptyChats'
     )).resolves.toEqual([
       { chatId: 'group-a@g.us', displayName: 'Group A' },
-      { chatId: '153176149872686@lid', displayName: 'Readable Contact' }
+      { chatId: '100000000000018@lid', displayName: 'Readable Contact' }
     ]);
   });
 

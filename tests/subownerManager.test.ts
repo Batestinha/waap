@@ -14,7 +14,7 @@ describe('SubownerManager identity projection', () => {
       'resolveStableIdentityById'
     ).mockResolvedValue(identityAddressResolution(
       '351912345678@c.us',
-      ['351912345678@c.us', '118000720031768@lid'],
+      ['351912345678@c.us', '100000000000001@lid'],
       '351912345678@c.us',
       'Current Name',
       'identity-subowner'
@@ -23,7 +23,7 @@ describe('SubownerManager identity projection', () => {
       subowner: {
         findMany: vi.fn().mockResolvedValue([{
           identityId: 'identity-subowner',
-          identity: { wid: '118000720031768@lid', displayName: 'Old Name' },
+          identity: { wid: '100000000000001@lid', displayName: 'Old Name' },
           createdAt: new Date('2026-08-05T00:00:00.000Z')
         }])
       }
@@ -38,7 +38,7 @@ describe('SubownerManager identity projection', () => {
     await expect(manager.listSubowners()).resolves.toEqual([{
       identityId: 'identity-subowner',
       wid: '351912345678@c.us',
-      lid: '118000720031768@lid',
+      lid: '100000000000001@lid',
       displayName: 'Current Name',
       createdAt: new Date('2026-08-05T00:00:00.000Z')
     }]);

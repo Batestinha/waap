@@ -2202,9 +2202,9 @@ describe('operator console', () => {
       groupParticipantSync: [],
       rows: [{
         identityId: 'identity-1',
-        displayName: 'Diogo Batista',
+        displayName: 'Bruno Lopes',
         wid: '351900000001@c.us',
-        lid: '118000720031768@lid',
+        lid: '100000000000001@lid',
         knownType: 'bot_group',
         accessPlane: 'group_member',
         accessPlanes: ['group_member'],
@@ -2222,7 +2222,7 @@ describe('operator console', () => {
     const listAssignments = vi.spyOn(PermissionManager.prototype, 'listAssignments').mockResolvedValue([{
       id: 'assignment-1',
       principalWid: '351900000001@c.us',
-      principalDisplayName: 'Diogo Batista',
+      principalDisplayName: 'Bruno Lopes',
       roleName: 'member',
       scopeId: 'scope-1',
       scopeName: 'Grupo de ensaio',
@@ -2247,9 +2247,9 @@ describe('operator console', () => {
       ok: true,
       result: {
         rows: [{
-          displayName: 'Diogo Batista',
+          displayName: 'Bruno Lopes',
           wid: '351900000001@c.us',
-          lid: '118000720031768@lid'
+          lid: '100000000000001@lid'
         }]
       }
     });

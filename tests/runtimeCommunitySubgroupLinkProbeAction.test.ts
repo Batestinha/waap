@@ -12,24 +12,24 @@ describe('community subgroup link probe runtime action', () => {
       canonicalWid: '351900000001@c.us',
       providerTargets: {
         baileys: '351900000001@s.whatsapp.net',
-        whatsmeow: '93467279667268@lid'
+        whatsmeow: '10000000000029@lid'
       },
-      correlationWids: ['351900000001@s.whatsapp.net', '93467279667268@lid']
+      correlationWids: ['351900000001@s.whatsapp.net', '10000000000029@lid']
     });
     const identityAddresses = {
       resolveGroupParticipantEvidenceByIdentityId: vi.fn(async () => evidence)
     };
 
     await executeCommunitySubgroupLinkProbeAction(transport, identityAddresses, {
-      childGroupJid: '120363428998815595@g.us',
-      parentCommunityJid: '120363409858426692@g.us',
+      childGroupJid: '120363000000000015@g.us',
+      parentCommunityJid: '120363000000000007@g.us',
       expectedParticipantIdentityIds: ['creator-id']
     });
 
     expect(probe).toHaveBeenCalledOnce();
     expect(probe).toHaveBeenCalledWith(
-      '120363428998815595@g.us',
-      '120363409858426692@g.us',
+      '120363000000000015@g.us',
+      '120363000000000007@g.us',
       [evidence]
     );
   });
@@ -42,7 +42,7 @@ describe('community subgroup link probe runtime action', () => {
 
     await expect(executeCommunitySubgroupLinkProbeAction(transport, identityAddresses, {
       childGroupJid: 'user@lid',
-      parentCommunityJid: '120363409858426692@g.us',
+      parentCommunityJid: '120363000000000007@g.us',
       expectedParticipantIdentityIds: [],
       mutate: true
     })).rejects.toThrow();

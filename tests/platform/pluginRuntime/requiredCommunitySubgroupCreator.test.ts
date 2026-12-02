@@ -19,7 +19,7 @@ import type {
 const IDENTITY_ID = 'identity-creator';
 const PHONE_WID = '351999000105@s.whatsapp.net';
 const LEGACY_PHONE_WID = '351999000105@c.us';
-const LID_WID = '93467279667268@lid';
+const LID_WID = '10000000000029@lid';
 const CHAT_ID = '120363499999999999@g.us';
 
 describe('required community subgroup creator reconciliation', () => {

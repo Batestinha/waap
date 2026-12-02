@@ -10,10 +10,10 @@ describe('PrismaAssistantThreadStore', () => {
       parentId: null,
       scopeId: 'scope-1',
       role: 'assistant',
-      providerMessageId: 'true_group@g.us_3EB0BOT_219606660714619:42@lid',
+      providerMessageId: 'true_group@g.us_3EB0BOT_100000000000021:42@lid',
       quotedProviderMessageId: 'false_group@g.us_3EB0USER_admin@c.us',
       chatId: 'group@g.us',
-      actorWid: '219606660714619:42@lid',
+      actorWid: '100000000000021:42@lid',
       fromMe: true,
       messageType: 'chat',
       text: 'assistant answer',
@@ -27,11 +27,11 @@ describe('PrismaAssistantThreadStore', () => {
       assistantThreadMessage: { findFirst }
     } as never, 'account-1', 'runtime-1');
 
-    const record = await store.get('group@g.us', 'true_group@g.us_3EB0BOT_219606660714619@lid');
+    const record = await store.get('group@g.us', 'true_group@g.us_3EB0BOT_100000000000021@lid');
 
     expect(record).toMatchObject({
       role: 'assistant',
-      waMsgId: 'true_group@g.us_3EB0BOT_219606660714619:42@lid',
+      waMsgId: 'true_group@g.us_3EB0BOT_100000000000021:42@lid',
       replyToMessageId: 'false_group@g.us_3EB0USER_admin@c.us'
     });
     expect(findFirst).toHaveBeenCalledWith({
@@ -42,7 +42,7 @@ describe('PrismaAssistantThreadStore', () => {
           {
             providerMessageId: {
               in: [
-                'true_group@g.us_3EB0BOT_219606660714619@lid',
+                'true_group@g.us_3EB0BOT_100000000000021@lid',
                 'true_group@g.us_3EB0BOT'
               ]
             }

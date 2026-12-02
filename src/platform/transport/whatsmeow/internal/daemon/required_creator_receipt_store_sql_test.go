@@ -368,9 +368,9 @@ func TestSQLRequiredCreatorReceiptSurvivesRestartRotatesClaimAndReplaysExactly(t
 			CreatorIdentityID: identityID,
 			ProviderWID:       providerWID,
 			ProviderObservation: &rpc.RequiredGroupCreatorProviderObservation{
-				JID:         "118000720031768@lid",
+				JID:         "100000000000001@lid",
 				PhoneNumber: providerWID,
-				LID:         "118000720031768@lid",
+				LID:         "100000000000001@lid",
 			},
 			Status:               "action_required",
 			StatusCode:           403,
@@ -384,7 +384,7 @@ func TestSQLRequiredCreatorReceiptSurvivesRestartRotatesClaimAndReplaysExactly(t
 		completed.Response.Status != "action_required" ||
 		completed.Response.InviteDeliveryStatus != rpc.RequiredGroupCreatorInviteDeliveryOutcomeUncertain ||
 		completed.Response.ProviderObservation == nil ||
-		completed.Response.ProviderObservation.JID != "118000720031768@lid" ||
+		completed.Response.ProviderObservation.JID != "100000000000001@lid" ||
 		completed.Response.ProviderObservation.PhoneNumber != providerWID {
 		t.Fatalf("durable completion = %#v, %v", completed, err)
 	}
@@ -491,7 +491,7 @@ func TestSQLRequiredCreatorLegacyClaimBindsIdentityAndPreservesFrozenProvider(t 
 	db, state, _ := openReceiptPersistenceTestDB(t)
 	registry := &sqlPollRegistry{db: db}
 	key, child, identityID := requiredCreatorTestPrincipal()
-	frozenProvider := "118000720031768@lid"
+	frozenProvider := "100000000000001@lid"
 	state.mu.Lock()
 	state.receipts["account\x00"+key] = persistedRequiredCreatorReceipt{
 		accountID:      "account",
@@ -536,7 +536,7 @@ func TestSQLRequiredCreatorExactLegacySchemaMigratesAndRecoversClaimEndToEnd(t *
 	db, state, _ := openReceiptPersistenceTestDB(t)
 	registry := &sqlPollRegistry{db: db}
 	key, child, identityID := requiredCreatorTestPrincipal()
-	frozenProvider := "118000720031768@lid"
+	frozenProvider := "100000000000001@lid"
 	legacyPayload := requiredCreatorAddPayloadSHA256(child, frozenProvider)
 	stateKey := "account\x00" + key
 	state.mu.Lock()
@@ -655,7 +655,7 @@ func TestSQLRequiredCreatorLegacyPostFenceRowsRemainUnbound(t *testing.T) {
 	db, state, _ := openReceiptPersistenceTestDB(t)
 	registry := &sqlPollRegistry{db: db}
 	key, child, identityID := requiredCreatorTestPrincipal()
-	frozenProvider := "118000720031768@lid"
+	frozenProvider := "100000000000001@lid"
 	legacyPayload := requiredCreatorAddPayloadSHA256(child, frozenProvider)
 	stateKey := "account\x00" + key
 	state.mu.Lock()
@@ -683,7 +683,7 @@ func TestSQLRequiredCreatorLegacyPostFenceRowsRemainUnbound(t *testing.T) {
 		t.Fatalf("legacy executing row was reinterpreted: %#v", persisted)
 	}
 
-	legacyResponse := []byte(`{"participantWid":"118000720031768@lid","status":"invited","isInviteV4Sent":true,"replayed":false}`)
+	legacyResponse := []byte(`{"participantWid":"100000000000001@lid","status":"invited","isInviteV4Sent":true,"replayed":false}`)
 	state.mu.Lock()
 	persisted.state = "completed"
 	persisted.outcome = "invited"
