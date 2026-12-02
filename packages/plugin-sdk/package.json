@@ -619,6 +619,9 @@
       "contacts": [
         "dist/contacts.d.ts"
       ],
+      "private-delivery": [
+        "dist/private-delivery.d.ts"
+      ],
       "configured-text": [
         "dist/configured-text.d.ts"
       ],
