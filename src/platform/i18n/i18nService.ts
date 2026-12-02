@@ -975,7 +975,7 @@ export class I18nService {
       kind: 'directory', source: definition.source ?? pack.source ?? definition.manifest.packId,
       version: definition.manifest.version, catalogSha256: languageCatalogsSha256({ [namespace]: catalog })
     };
-    const contributions = await this.catalogSources?.(pack.whatsAppAccountId, pack.locale) ?? [];
+    const contributions = await this.catalogSources?.(pack.whatsAppAccountId, pack.locale, new Set(Object.keys(definition.catalogs))) ?? [];
     const contributed = new Set<string>();
     for (const contribution of contributions) {
       if (normalizeLocale(contribution.locale) !== normalizeLocale(pack.locale)) throw new Error('Language source locale mismatch');

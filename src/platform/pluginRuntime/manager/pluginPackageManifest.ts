@@ -682,6 +682,13 @@ export function assertRuntimeManifestMatchesPackage(
   compareField('version', runtimeManifest.version, packageManifest.version);
   compareField('kind', runtimeManifest.kind, packageManifest.kind);
   compareField('messageNamespace', runtimeManifest.messageNamespace, packageManifest.messageNamespace);
+  if (runtimeManifest.defaultMessages) {
+    const { messageNamespace, pluginId } = runtimeManifest;
+    if (messageNamespace !== pluginId && !messageNamespace.startsWith(pluginId + '.')) throw new Error('Plugin must own its message namespace.');
+    for (const [key, value] of Object.entries(runtimeManifest.defaultMessages)) {
+      if (!key.startsWith(messageNamespace + '.') || typeof value !== 'string') throw new Error(`Invalid source message in ${pluginId}: ${key}`);
+    }
+  }
   compareField('coreApiRange', runtimeManifest.coreApiRange, packageManifest.coreApiRange);
   compareArray('commands', runtimeManifest.commands, packageManifest.commands);
   compareArray('eventSubscriptions', runtimeManifest.eventSubscriptions ?? [], packageManifest.eventSubscriptions);

@@ -18,7 +18,7 @@ export interface LanguageCatalogContribution {
   catalog: MessageCatalog;
   provenance: LanguagePackSourceProvenance[string];
 }
-export type LanguageCatalogSourceProvider = (whatsAppAccountId: string, locale: string) => Promise<readonly LanguageCatalogContribution[]>;
+export type LanguageCatalogSourceProvider = (whatsAppAccountId: string, locale: string, packNamespaces?: ReadonlySet<string>) => Promise<readonly LanguageCatalogContribution[]>;
 
 function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;

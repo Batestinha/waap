@@ -1,4 +1,4 @@
-import { seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
+import { compactConfiguredMessages, seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
 import { migrateMemberRules } from "./memberRulesMigration";
 import { assertRulesCommandOwner, needsWorkspaceCutover } from './retiredPluginAliases';
 import { workspaceDependency, managerId } from './workspacePluginCutover';
@@ -995,7 +995,9 @@ export class PluginManager {
     const current = await this.db.pluginInstance.findUnique({
       where: { pluginId_scopeId: { pluginId, scopeId } }
     });
-    const configJson = configWithEnablement(manifest.configSchema.parse({}), current?.configJson, enabled) as Prisma.InputJsonObject;
+    const defaults = await seedConfiguredPackMessages(this.db, this.whatsAppAccountId, scopeId, manifest, {});
+    const enabledConfig = configWithEnablement(manifest.configSchema.parse(defaults), current?.configJson, enabled);
+    const configJson = compactConfiguredMessages(asConfigRecord(enabledConfig), defaults.messages, asConfigRecord(current?.configJson).messages) as Prisma.InputJsonObject;
     await this.seedTextInScopeLocale(manifest, scopeId, configJson, current?.configJson);
     await this.db.pluginInstance.upsert({
       where: { pluginId_scopeId: { pluginId, scopeId } },
@@ -1024,10 +1026,13 @@ export class PluginManager {
     });
     if (manifest.configuration?.localizedText) config = preserveLocalizedTextTree(config, current?.configJson);
     if (manifest.scopeClock?.timezoneConfigPaths.length && (!config || typeof config !== 'object' || Array.isArray(config))) throw new Error('Plugin configuration must be an object');
-    const parsed = manifest.scopeClock?.timezoneConfigPaths.length
+    const resolved = manifest.scopeClock?.timezoneConfigPaths.length || manifest.configuration?.configuredMessages
       ? preserveStoredScopeClockDefaults(await this.resolvedConfig(manifest, scopeId, asConfigRecord(config), undefined, true), manifest.scopeClock, asConfigRecord(current?.configJson))
       : manifest.configSchema.parse(config);
-    await this.seedTextInScopeLocale(manifest, scopeId, parsed, current?.configJson);
+    await this.seedTextInScopeLocale(manifest, scopeId, resolved, current?.configJson);
+    const defaults = manifest.configuration?.configuredMessages
+      ? (await seedConfiguredPackMessages(this.db, this.whatsAppAccountId, scopeId, manifest, {})).messages : undefined;
+    const parsed = compactConfiguredMessages(asConfigRecord(resolved), defaults, asConfigRecord(current?.configJson).messages) as Prisma.InputJsonObject;
     await this.db.pluginInstance.upsert({
       where: { pluginId_scopeId: { pluginId, scopeId } },
       create: {

@@ -74,6 +74,20 @@ export async function seedConfiguredPackMessages(db: PrismaClient, accountId: st
   return { ...config, messages: seedMessageCatalog(namespace, seeds, saved) };
 }
 
+/** Keep explicit community wording. A default shown in an editor must still be
+ * able to follow a later pack revision after an unrelated setting is saved. */
+export function compactConfiguredMessages(config: Record<string, unknown>, defaults: unknown, previous: unknown): Record<string, unknown> {
+  if (!defaults || !config.messages) return config;
+  const messages = configuredMessagesSchema.parse(config.messages);
+  const seeds = configuredMessagesSchema.parse(defaults);
+  const prior = previous ? configuredMessagesSchema.parse(previous) : undefined;
+  const catalogs = Object.fromEntries(Object.entries(messages.catalogs).map(([locale, catalog]) => [
+    locale, Object.fromEntries(Object.entries(catalog).filter(([key, text]) =>
+      text !== seeds.catalogs[locale]?.[key] || Object.hasOwn(prior?.catalogs[locale] ?? {}, key)))
+  ]));
+  return { ...config, messages: { ...messages, catalogs } };
+}
+
 /** Change only values still equal to the last installed source; preserve operator edits. */
 export function refreshUntouchedMessageCatalog(namespace: string, previous: MessageCatalogSeeds, incoming: MessageCatalogSeeds, saved: ConfiguredMessages): ConfiguredMessages {
   const emptySaved = { ...saved, catalogs: Object.fromEntries(Object.keys(saved.catalogs).map((locale) => [locale, {}])) };

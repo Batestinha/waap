@@ -15,6 +15,15 @@ type RunAction = ReturnType<typeof useOperatorActionRunner>['runAction'];
 const GLOBAL_SCOPE = { kind: 'GLOBAL', subjectId: 'global' };
 const LANGUAGE_PACKS_PATH = '/operations/language-packs';
 
+const revisionErrors: Record<string, string> = {
+  no_qualified_model: 'No model is qualified for this language pair.',
+  budget: 'AI account or installation budget reached.',
+  local_only: 'This scope requires a qualified local model.',
+  invalid_output: 'The model returned an invalid translation.',
+  account_unavailable: 'The eligible AI accounts are unavailable.',
+  source_or_revision_changed: 'The source pack or revision could not be prepared.'
+};
+
 export function LanguagePage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const mode = stringValue(asRecord(props.page.rendererOptions).mode) === 'tools' ? 'tools' : 'settings';
@@ -163,7 +172,7 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction; 
             {!props.compact && revisions.length > 0 && <details><summary>Translation revisions</summary>
               {revisions.map(revision => <div key={stringValue(revision.id)}>
                 <strong>{stringValue(revision.state)}</strong> · {asArray(revision.changedKeysJson).length} changed keys
-                {revision.errorCode ? <span> · Translation or source update needs attention</span> : null}
+                {revision.errorCode ? <span> · {revisionErrors[stringValue(revision.errorCode)] ?? 'Translation needs attention.'}</span> : null}
                 {['failed', 'rolled_back'].includes(stringValue(revision.state)) && revision.previousId === pack.activeRevisionId &&
                   <Button size="small" onClick={() => void act('retry', revision)}>Retry</Button>}
                 {revision.id === pack.activeRevisionId && Boolean(revision.previousId) &&

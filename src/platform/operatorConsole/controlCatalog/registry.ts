@@ -1,4 +1,4 @@
-import { seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
+import { compactConfiguredMessages, seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
 import { workspaceCapabilityOptionsKey, workspaceCapabilityOptionsSchema } from '../../../../packages/plugin-sdk/src/controls';
 import { pluginConfigurationPermissionActions } from '../../../../packages/plugin-sdk/src/configuration';
 import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../../governance/scopes/scopeClock';
@@ -550,7 +550,10 @@ export class ControlCatalogService {
     const configured = topLevelEnablement
       ? row?.enabled
       : isRecord(row?.configJson) ? getPath(row.configJson, descriptor.storage.path) : undefined;
-    const effective = configured ?? defaultValue;
+    const manifest = descriptor.storage.path === 'messages' && configured ? await this.pluginManifest(descriptor.storage.pluginId, session) : undefined;
+    const effective = manifest?.configuration?.configuredMessages
+      ? (await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, { messages: configured })).messages
+      : configured ?? defaultValue;
     const capabilityWarnings: string[] = [];
     if (descriptor.ui.dynamicOptions?.source === 'workspace-capabilities') {
       if (!dynamicOptions?.length) capabilityWarnings.push('The capability catalog is unavailable or stale. Existing selections are preserved; refresh the Workspace connection before adding permissions.');
@@ -888,7 +891,9 @@ export class ControlCatalogService {
       },
       select: { id: true, configJson: true, enabled: true, updatedAt: true }
     });
-    const next = cloneJsonRecord(existing?.configJson);
+    const stored = cloneJsonRecord(existing?.configJson);
+    const next = descriptor.storage.path === 'messages'
+      ? await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, stored) : stored;
     // Compare against the same effective default the editor was shown, including
     // first-time setup where no stored control value exists yet.
     if (getPath(next, descriptor.storage.path) === undefined && Object.hasOwn(context, 'expectedValue')) {
@@ -956,10 +961,13 @@ export class ControlCatalogService {
     } else if (context.translateFromSource) {
       throw httpError(400, 'This plugin does not support automatic saved-text translation.');
     }
+    const publicMessages = manifest.configuration?.configuredMessages
+      ? (await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, {})).messages : undefined;
+    const forStorage = compactConfiguredMessages(parsed, publicMessages, cloneJsonRecord(existing?.configJson).messages);
     if (existing) {
       const result = await this.db.pluginInstance.updateMany({
         where: { id: existing.id, updatedAt: existing.updatedAt },
-        data: { configJson: parsed as Prisma.InputJsonObject }
+        data: { configJson: forStorage as Prisma.InputJsonObject }
       });
       if (result.count !== 1) throw httpError(409, 'Configuration changed while saving. Your draft has been kept; retry the edit.');
     } else await this.db.pluginInstance.create({
@@ -967,7 +975,7 @@ export class ControlCatalogService {
         pluginId: descriptor.storage.pluginId,
         scopeId,
         enabled: false,
-        configJson: parsed as Prisma.InputJsonObject
+        configJson: forStorage as Prisma.InputJsonObject
       }
     }).catch((error: unknown) => {
       if (isRecord(error) && error.code === 'P2002') throw httpError(409, 'Configuration was created elsewhere. Your draft has been kept; reopen it before saving.');

@@ -11,7 +11,7 @@ const MAX_CATALOG_BYTES = 4 * 1024 * 1024;
 
 /** Installed package data only; reading a translation never imports plugin code. */
 export function installedPluginLanguageCatalogs(db: Pick<PrismaClient, 'pluginInstallation'>): LanguageCatalogSourceProvider {
-  return async (_whatsAppAccountId, requestedLocale) => {
+  return async (_whatsAppAccountId, requestedLocale, packNamespaces) => {
     const locale = normalizeLocale(requestedLocale);
     const installations = await db.pluginInstallation.findMany({
       where: { status: 'INSTALLED', installedPath: { not: null } },
@@ -25,7 +25,7 @@ export function installedPluginLanguageCatalogs(db: Pick<PrismaClient, 'pluginIn
       if (manifest.pluginId !== installation.pluginId || manifest.version !== installation.version) {
         throw new Error('Installed plugin language source identity mismatch');
       }
-      if (!isPackageCompatibleWithCore(manifest)) continue;
+      if (packNamespaces?.has(manifest.messageNamespace) || !isPackageCompatibleWithCore(manifest)) continue;
       const catalog = await readPackageCatalog(installation.installedPath, locale, manifest.messageNamespace);
       if (!catalog) continue;
       if (manifest.messageNamespace !== manifest.pluginId && !manifest.messageNamespace.startsWith(`${manifest.pluginId}.`)) {

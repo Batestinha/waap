@@ -1549,7 +1549,9 @@ async function main(): Promise<void> {
         contacts: new ContactCacheService(),
         interactiveMessageActive: () => interactiveMessageOperations > 0,
         prepareLanguageRevision: async revisionId => {
-          await prepareLanguageRevision(prisma, config, revisionId);
+          const state = await prepareLanguageRevision(prisma, config, revisionId);
+          if (state === 'superseded') await scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue);
+          if (state !== 'active') return;
           await i18n.reloadInstalledLanguagePacks();
           await i18n.initializeMessageCatalogs(loadedPluginManifests);
         },

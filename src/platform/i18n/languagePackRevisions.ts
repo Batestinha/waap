@@ -5,7 +5,8 @@ import { enqueueJob, JOB_PRIORITIES, type BotJobQueue } from '../jobs/queue';
 import { collectDistributableCatalogs, collectInstalledLanguageCatalogs } from './sourceCatalogs';
 import { languageCatalogsSha256, mergeLanguagePackCatalogs } from './languagePackRefresh';
 import { buildTranslationEntry, sourceTextHash, type TranslationProvider } from './languagePackTranslation';
-import { PACK_TRANSLATION_TASK, RoutedTranslationProvider } from './routedTranslation';
+import { AssistantAccountsExhaustedError } from '../nlAssistant/accounts';
+import { NoQualifiedTranslationRoute, PACK_TRANSLATION_TASK, RoutedTranslationProvider } from './routedTranslation';
 import { languagePackCatalogsSchema, languagePackManifestSchema } from './schemas';
 import { readLanguagePackDirectory } from './languagePackLoader';
 
@@ -14,7 +15,17 @@ const changesSchema = z.array(z.object({ namespace: z.string(), key: z.string() 
 const generatedSchema = z.record(z.record(z.object({
   text: z.string(), sourceHash: z.string(), directoryHash: z.string().nullable(), provider: z.string(), model: z.string().optional()
 })));
-type Generated = z.infer<typeof generatedSchema>;
+
+function revisionFailureCode(error: unknown): string {
+  if (error instanceof NoQualifiedTranslationRoute) return 'no_qualified_model';
+  if (error instanceof AssistantAccountsExhaustedError) {
+    if (error.failures.some(item => item.code.includes('budget'))) return 'budget';
+    if (error.failures.some(item => item.code.startsWith('locality'))) return 'local_only';
+    if (error.failures.some(item => item.code === 'invalid_response')) return 'invalid_output';
+    return 'account_unavailable';
+  }
+  return 'source_or_revision_changed';
+}
 
 export function sourceHashes(catalogs: Catalogs): Catalogs {
   return Object.fromEntries(Object.entries(catalogs).map(([namespace, catalog]) => [namespace,
@@ -97,18 +108,18 @@ export async function prepareLanguageRevision(db: PrismaClient, config: AppConfi
   const revision = await db.languagePackRevision.findFirst({ where: { id, installation: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, enabled: true } }, include: { installation: true } });
   if (!revision || !['pending', 'failed'].includes(revision.state)) return;
   const pack = revision.installation;
-  const sources = await collectInstalledLanguageCatalogs(db);
-  const digest = languageCatalogsSha256(sourceHashes(sources));
-  if (digest !== revision.sourceDigest || pack.activeRevisionId !== revision.previousId) {
-    await db.languagePackRevision.updateMany({ where: { id, state: { in: ['pending', 'failed'] } }, data: { state: 'superseded' } });
-    return;
-  }
   let fence = revision.updatedAt;
-  const generated = generatedSchema.parse(revision.generatedJson);
-  const directory = await publicDirectory(pack);
-  const distributed = await collectDistributableCatalogs();
-  const changes = changesSchema.parse(revision.changedKeysJson);
   try {
+    const sources = await collectInstalledLanguageCatalogs(db);
+    const digest = languageCatalogsSha256(sourceHashes(sources));
+    if (digest !== revision.sourceDigest || pack.activeRevisionId !== revision.previousId) {
+      await db.languagePackRevision.updateMany({ where: { id, state: { in: ['pending', 'failed'] } }, data: { state: 'superseded' } });
+      return 'superseded' as const;
+    }
+    const generated = generatedSchema.parse(revision.generatedJson);
+    const directory = await publicDirectory(pack);
+    const distributed = await collectDistributableCatalogs();
+    const changes = changesSchema.parse(revision.changedKeysJson);
     for (const namespace of new Set(changes.map(item => item.namespace))) {
       const translator = provider ?? new RoutedTranslationProvider(db, config, {
         feature: namespace === 'core' ? PACK_TRANSLATION_TASK : namespace, accountId: pack.whatsAppAccountId,
@@ -139,11 +150,11 @@ export async function prepareLanguageRevision(db: PrismaClient, config: AppConfi
         fence = saved.updatedAt;
       }
     }
-    await db.$transaction(async tx => {
+    return await db.$transaction(async tx => {
       const current = await tx.languagePackInstallation.findFirstOrThrow({ where: { id: pack.id, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, enabled: true, activeRevisionId: revision.previousId } });
       if (languageCatalogsSha256(sourceHashes(await collectInstalledLanguageCatalogs(tx))) !== revision.sourceDigest) {
         await tx.languagePackRevision.update({ where: { id, updatedAt: fence }, data: { state: 'superseded' } });
-        return;
+        return 'superseded' as const;
       }
       const baseline = languagePackCatalogsSchema.parse(current.sourceCatalogsJson ?? {});
       const incoming = applyGeneratedCatalogs(directory, generated);
@@ -153,10 +164,11 @@ export async function prepareLanguageRevision(db: PrismaClient, config: AppConfi
       await tx.languagePackRevision.update({ where: { id, updatedAt: fence }, data: {
         state: 'active', generatedJson: generated, publicCatalogsJson: merged.sourceCatalogs, errorCode: null } });
       await tx.languagePackRevision.update({ where: { id: revision.previousId }, data: { state: 'previous', publicCatalogsJson: baseline } });
+      return 'active' as const;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (error) {
     await db.languagePackRevision.updateMany({ where: { id, updatedAt: fence, state: { in: ['pending','failed'] } },
-      data: { state: 'failed', errorCode: 'translation_or_revision_unavailable' } });
+      data: { state: 'failed', errorCode: revisionFailureCode(error) } });
     throw error;
   }
 }

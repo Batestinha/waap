@@ -2,6 +2,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
+import { compactConfiguredMessages, seedConfiguredPackMessages } from '../src/platform/i18n/messageCatalogs';
 import { readLanguagePackDirectory } from '../src/platform/i18n/languagePackLoader';
 import { scheduleLanguageRevisions, prepareLanguageRevision, rollbackLanguageRevision } from '../src/platform/i18n/languagePackRevisions';
 import type { TranslationProvider } from '../src/platform/i18n/languagePackTranslation';
@@ -10,6 +11,39 @@ import type { AppConfig } from '../src/platform/config/runtimeConfig';
 
 const url = process.env.LANGUAGE_PACK_TEST_DATABASE_URL;
 describe.skipIf(!url)('durable pack revisions on PostgreSQL', () => {
+  it('seeds configured plugin text in ancestry order and preserves saved community wording', async () => {
+    const db = new PrismaClient({ datasourceUrl: url! });
+    const suffix = randomUUID(), account = 'seed-' + suffix, foreign = 'foreign-' + suffix;
+    const parent = 'parent-' + suffix, child = 'child-' + suffix;
+    const plugin = { configuration: { configuredMessages: true }, messageNamespace: 'fixture.seed',
+      defaultMessages: { 'fixture.seed.first': 'First', 'fixture.seed.second': 'Second' } };
+    try {
+      await db.whatsAppAccount.createMany({ data: [{ id: account }, { id: foreign }] });
+      await db.scope.create({ data: { id: parent, name: 'Parent', kind: 'GROUP_BUNDLE', whatsAppAccountId: account } });
+      await db.scope.create({ data: { id: child, name: 'Child', kind: 'SINGLE_GROUP', whatsAppAccountId: account, parentScopeId: parent } });
+      for (const [owner, scopeId, value] of [[account,'global','global'],[account,parent,'parent'],[account,child,'child'],[foreign,'global','foreign']] as const) {
+        await db.languagePackInstallation.create({ data: { whatsAppAccountId: owner, scopeKind: scopeId === 'global' ? 'GLOBAL' : 'SCOPE', scopeId,
+          packId: 'fixture', version: '1', locale: 'pt-PT', displayName: 'Português', manifestJson: {},
+          catalogsJson: { 'fixture.seed': { 'fixture.seed.first': value, ...(scopeId === parent && { 'fixture.seed.second': 'inherited' }) } } } });
+      }
+      const defaults = await seedConfiguredPackMessages(db, account, child, plugin, {});
+      expect(defaults.messages).toMatchObject({ catalogs: { 'pt-PT': { 'fixture.seed.first': 'child', 'fixture.seed.second': 'inherited' } } });
+      const saved = { version: 1, namespace: 'fixture.seed', defaultLocale: 'en', catalogs: { en: plugin.defaultMessages, 'pt-PT': { 'fixture.seed.first': 'custom' } } };
+      expect((await seedConfiguredPackMessages(db, account, child, plugin, { messages: saved })).messages)
+        .toMatchObject({ catalogs: { 'pt-PT': { 'fixture.seed.first': 'custom', 'fixture.seed.second': 'inherited' } } });
+      const edited = structuredClone(defaults.messages) as typeof saved;
+      edited.catalogs['pt-PT']['fixture.seed.first'] = 'personal wording';
+      const stored = compactConfiguredMessages({ messages: edited }, defaults.messages, undefined);
+      await db.languagePackInstallation.updateMany({ where: { whatsAppAccountId: account, scopeId: parent },
+        data: { catalogsJson: { 'fixture.seed': { 'fixture.seed.second': 'new pack wording' } } } });
+      expect((await seedConfiguredPackMessages(db, account, child, plugin, stored)).messages)
+        .toMatchObject({ catalogs: { 'pt-PT': { 'fixture.seed.first': 'personal wording', 'fixture.seed.second': 'new pack wording' } } });
+    } finally {
+      await db.whatsAppAccount.deleteMany({ where: { id: { in: [account,foreign] } } });
+      await db.$disconnect();
+    }
+  });
+
   it('deduplicates work, retains the active revision on failure and rolls back without losing an edit', async () => {
     const db = new PrismaClient({ datasourceUrl: url! });
     const suffix = randomUUID();

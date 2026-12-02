@@ -12,18 +12,23 @@ export function collectDefaultLanguageCatalogs(): Record<string, MessageCatalog>
 }
 
 /** Only immutable installed source defaults belong in a redistributable pack. */
-export async function collectInstalledLanguageCatalogs(db: Pick<PrismaClient, 'pluginInstallation'>): Promise<Record<string, MessageCatalog>> {
+export async function collectInstalledLanguageCatalogs(db: Pick<PrismaClient, 'pluginInstallation' | 'pluginDefinition'>): Promise<Record<string, MessageCatalog>> {
   const sources = collectDefaultLanguageCatalogs();
   const rows = await db.pluginInstallation.findMany({ where: { status: 'INSTALLED' },
-    select: { pluginId: true, manifestJson: true }, orderBy: { pluginId: 'asc' } });
+    select: { pluginId: true, version: true, manifestJson: true }, orderBy: { pluginId: 'asc' } });
   for (const row of rows) {
     if (row.pluginId === 'official.nl-assistant') continue;
-    const manifest = row.manifestJson;
+    let manifest = row.manifestJson;
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest) || !Object.hasOwn(manifest, 'defaultMessages')) {
+      const definition = await db.pluginDefinition.findUnique({ where: { pluginId_version: { pluginId: row.pluginId, version: row.version } },
+        select: { manifestJson: true } });
+      manifest = definition?.manifestJson ?? manifest;
+    }
     if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error(`Invalid stored manifest for ${row.pluginId}`);
     const namespace = messageNamespaceSchema.parse(manifest.messageNamespace);
     if (namespace !== row.pluginId && !namespace.startsWith(row.pluginId + '.')) throw new Error(`Foreign message namespace for ${row.pluginId}`);
     if (Object.hasOwn(sources, namespace)) throw new Error(`Duplicate message namespace: ${namespace}`);
-    if (!manifest.defaultMessages) continue;
+    if (!manifest.defaultMessages) throw new Error(`Reinstall ${row.pluginId} ${row.version} to restore its source message catalog.`);
     const catalog = messageCatalogSchema.parse(manifest.defaultMessages);
     if (Object.keys(catalog).some(key => !key.startsWith(namespace + '.'))) throw new Error(`Foreign message key in ${namespace}`);
     sources[namespace] = catalog;
