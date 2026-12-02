@@ -198,6 +198,19 @@ function overviewModule(): OperatorConsoleModule {
           permission: 'operator_console.read'
         },
         {
+          id: 'operator-statistics',
+          title: 'Statistics',
+          navLabel: 'Statistics',
+          description: 'Community activity and bot reliability over time.',
+          path: '/operations/statistics',
+          apiPath: '/api/v1/operator-console/statistics',
+          renderer: 'statistics',
+          order: 43,
+          runtimeContext: 'internal-multi',
+          mutation: 'none',
+          permission: 'operator_console.read'
+        },
+        {
           id: 'operator-notifications',
           title: 'Notifications',
           navLabel: 'Notifications',

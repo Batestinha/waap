@@ -1,3 +1,4 @@
+import { statisticsOrigin } from '../statistics/context';
 import { Queue, type ConnectionOptions, type JobsOptions } from 'bullmq';
 import { queuedJobPluginId } from '../pluginRuntime/manager/retiredPluginAliases';
 import type { AppConfig } from '../config/runtimeConfig';
@@ -51,7 +52,8 @@ export async function enqueueJob<T extends JobType>(
   options: JobsOptions = {}
 ): Promise<void> {
   const queueOptions = normalizeJobOptions(options);
-  await queue.add(type, { type, payload } as BotJob<T>, {
+  const traffic = statisticsOrigin();
+  await queue.add(type, { type, payload, ...(traffic ? { statisticsTraffic: traffic } : {}) } as BotJob<T>, {
     attempts: 3,
     backoff: { type: 'exponential', delay: 5_000 },
     removeOnComplete: 100,

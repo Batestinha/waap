@@ -88,6 +88,8 @@ export async function checkWebCompatibility(
     };
     const changedFixture = account.groupName !== target.groupName || account.designated !== target.designated;
     account.label = target.label;
+    if (target.groupChatId) account.groupChatId = target.groupChatId;
+    else delete account.groupChatId;
     if (target.groupName) account.groupName = target.groupName;
     else delete account.groupName;
     if (target.designated) account.designated = true;

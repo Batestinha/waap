@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Alert, Button, Input, Popover, Switch } from 'antd';
+import { Alert, Button, Input, Popover, Select, Switch } from 'antd';
 import { Info, RefreshCw, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -83,16 +83,16 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
 
 function CompatibilityTargetSwitch(props: { sessionId: string; onAuthLost: () => void }): ReactElement {
   const path = '/api/v1/whatsapp-web/compatibility-target';
-  type Targets = { targets: { sessionId: string; designated?: boolean; groupName?: string }[] };
+  type Targets = { targets: { sessionId: string; designated?: boolean; groupName?: string; groupChatId?: string; matches?: { displayName: string | null; chatId: string }[] }[] };
   const target = useOptionalPageData<Targets>(path, 0, props.onAuthLost);
   const [saved, setSaved] = useState<Targets>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const save = async (enabled: boolean, groupName?: string | null) => {
+  const save = async (enabled: boolean, groupName?: string | null, designated?: boolean, groupChatId?: string) => {
     setSaving(true);
     setError('');
     try {
-      setSaved(await api<Targets>(path, { method: 'PUT', bodyJson: { sessionId: props.sessionId, enabled, groupName } }));
+      setSaved(await api<Targets>(path, { method: 'PUT', bodyJson: { sessionId: props.sessionId, enabled, groupName, designated, groupChatId } }));
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) props.onAuthLost();
       else setError(errorMessage(failure));
@@ -103,7 +103,12 @@ function CompatibilityTargetSwitch(props: { sessionId: string; onAuthLost: () =>
     <label><Switch size="small" aria-label="Use this account for live compatibility checks"
       checked={Boolean(selected)} loading={saving} disabled={!target.data || target.loading || saving}
       onChange={enabled => void save(enabled)} /> Use this account for live compatibility checks</label>
-    {selected?.designated && <p>Designated WhatsApp Web compatibility test account.</p>}
+    {selected && <p><label><Switch size="small" checked={Boolean(selected.designated)} loading={saving}
+      aria-label="Dedicated fixture account" onChange={value => void save(true, undefined, value)} /> Dedicated fixture account</label></p>}
+    {selected?.groupName && !selected.groupChatId && <Alert type="warning" message="Fixture group identity is unresolved."
+      description={selected.matches?.length ? <Select aria-label="Choose fixture group" placeholder="Choose the matching group"
+        disabled={saving} options={selected.matches.map(group => ({ value: group.chatId, label: (group.displayName ?? '') + ' · ' + group.chatId }))}
+        onChange={id => void save(true, selected.groupName, undefined, id)} /> : 'Enter the exact name of a group known to this account.'} />}
     {selected && <label>Group for the Group info check
       <Input key={props.sessionId} size="small" defaultValue={selected.groupName} maxLength={128}
         placeholder="Exact test group name" readOnly={saving}

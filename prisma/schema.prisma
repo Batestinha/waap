@@ -2217,3 +2217,65 @@ model ScopeAccountTransfer {
 
   @@index([scopeId, createdAt])
 }
+
+model StatisticPolicy {
+  kind     String
+  since    DateTime
+  document Json
+
+  @@id([kind, since])
+}
+
+model StatisticInput {
+  id      BigInt   @id @default(autoincrement())
+  at      DateTime
+  binding String
+  crew    String
+  traffic String
+  metric  String
+  source  String
+  room    String
+  detail  String
+  millis  BigInt
+}
+
+model StatisticSeen {
+  scope  String
+  traffic String
+  metric String
+  source String
+  at     DateTime
+
+  @@id([scope, traffic, metric, source])
+  @@index([at])
+}
+
+model StatisticHour {
+  scope  String
+  traffic String
+  hour   DateTime
+  metric String
+  room   String
+  detail String
+  count  BigInt
+  millis BigInt
+
+  @@id([scope, traffic, hour, metric, room, detail])
+  @@index([hour])
+}
+
+model StatisticImport {
+  binding  String
+  kind     String
+  cutoff   DateTime
+  cursorAt DateTime @map("cursor_at")
+  cursorId String   @default("") @map("cursor_id")
+  done     Boolean  @default(false)
+
+  @@id([binding, kind])
+}
+
+model StatisticCoverage {
+  id      Int      @id
+  started DateTime
+}

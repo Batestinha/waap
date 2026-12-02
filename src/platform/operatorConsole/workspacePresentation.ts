@@ -21,6 +21,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'platform-messages': { workspace: 'settings', label: 'Bot replies', order: 32 },
   scopes: { workspace: 'settings', label: 'Shared settings', order: 35 },
   crews: { workspace: 'settings', label: 'Bot crews', order: 36 },
+  'operator-statistics': { workspace: 'operations', label: 'Statistics', order: 43 },
   'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40 },
   'operator-overview': { workspace: 'operations', label: 'Diagnostics', order: 41 }
 };

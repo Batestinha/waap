@@ -1,4 +1,5 @@
 import { ConversationsPage } from '../pages/whatsapp/ConversationsPage';
+import { StatisticsPage } from '../pages/operations/StatisticsPage';
 import { ActivityPage } from '../pages/operations/ActivityPage';
 import { PluginSettingsWorkspace } from '../pages/runtime/PluginSettingsWorkspace';
 import type { ReactElement } from 'react';
@@ -41,6 +42,7 @@ const PAGE_RENDERERS = {
   language: (props) => <LanguagePage {...props} />,
   chatArchive: (props) => <ArchivePage {...props} />,
   whatsAppWeb: (props) => <WhatsAppWebPage {...props} />,
+  statistics: props => <StatisticsPage {...props} />,
   activity: (props) => <ActivityPage {...props} />
 } satisfies Record<OperatorConsolePageRenderer, OperatorPageRenderer>;
 

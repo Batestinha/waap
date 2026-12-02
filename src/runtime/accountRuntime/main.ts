@@ -111,6 +111,8 @@ import {
   type PrivateManagedTarget
 } from '../../adminBot/router/privateManagedTargetResolver';
 import { createJobQueue, createAssistantContinuationQueue, enqueuePluginJob } from '../../platform/jobs/queue';
+import { asStatisticsFixture, statisticsTrafficFor } from '../../platform/statistics/runtime';
+import { statisticsContext } from '../../platform/statistics/context';
 import { createBotJobWorker } from '../../platform/jobs/botJobProcessor';
 import { recoverStartupJobs } from '../../platform/jobs/startupRecovery';
 import { registerHelpCommand, resolveHelpPrincipals } from '../../adminBot/router/help';
@@ -482,7 +484,8 @@ async function main(): Promise<void> {
     new PrismaAuditLogger(),
     true,
     i18n,
-    identityAddresses
+    identityAddresses,
+    config.RUNTIME_BINDING_ID
   );
   const ownerManager = new OwnerManager(config, prisma, new PrismaAuditLogger(prisma), i18n, identityAddresses);
   const subownerManager = new SubownerManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
@@ -3358,7 +3361,8 @@ async function main(): Promise<void> {
           remember: (candidate) => messageLedger.remember(candidate),
           claim: (candidate, accountId) => accountRouting.claimMessageProcessing(candidate, accountId),
           release: (candidate, accountId) => accountRouting.releaseMessageProcessing(candidate, accountId),
-          operate: async (message) => {
+          operate: async (message) => statisticsContext.run(await statisticsTrafficFor(config.RUNTIME_BINDING_ID,
+            message.chatId, message.authorWid ?? message.senderWid, message.timestamp), async () => {
             interactiveMessageOperations += 1;
             try {
             await rememberOutboundAssistantThreadMessage({
@@ -3507,7 +3511,7 @@ async function main(): Promise<void> {
             } finally {
               interactiveMessageOperations -= 1;
             }
-          }
+          })
         });
         observation.processingReceiptStatus = admission.outcome === 'processed' ? 'completed' : 'suppressed';
         observation.processingReceiptReason = admission.reason;
@@ -4210,8 +4214,8 @@ function createRuntimeAdminActions(input: {
           if (!input.transport.getPrivateProbeStatuses) {
             throw httpError(501, 'Current transport does not expose private probe status.');
           }
-          return input.transport.getPrivateProbeStatuses(z.object({ startIfIdle: z.boolean().optional() }).parse(body ?? {}).startIfIdle
-            ? { startIfIdle: true } : undefined);
+          return asStatisticsFixture(() => input.transport.getPrivateProbeStatuses!(z.object({ startIfIdle: z.boolean().optional() }).parse(body ?? {}).startIfIdle
+            ? { startIfIdle: true } : undefined));
         case 'transport.pollVotes.read': {
           const parsed = runtimeActionSchemas.transportPollVotes.parse(body);
           const readback = await input.transport.getPollVotes(parsed.pollWaMsgId);

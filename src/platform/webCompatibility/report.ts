@@ -7,7 +7,7 @@ export const HOUR = 60 * 60 * 1000;
 export const buildSchema = z.string().regex(/^\d+(?:\.\d+){1,5}$/);
 export const fixtureGroupName = z.string().trim().min(1).max(128);
 export const targetSchema = z.object({
-  sessionId: z.string(), label: z.string(), designated: z.literal(true).optional(), groupName: fixtureGroupName.optional()
+  sessionId: z.string(), label: z.string(), designated: z.literal(true).optional(), groupName: fixtureGroupName.optional(), groupChatId: z.string().optional()
 });
 export type Target = z.infer<typeof targetSchema>;
 const probeReportSchema = z.object({

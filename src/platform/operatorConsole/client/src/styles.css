@@ -3473,3 +3473,10 @@ button.m-row-main { cursor:pointer; }
 }
 .login-local-form { width:100%; text-align:left; }
 .login-local-alert { width:100%; text-align:left; }
+
+.statistics-page { display: grid; gap: 16px; }
+.statistics-trend { margin: 0 0 8px; }
+.statistics-bars { display: flex; align-items: flex-end; gap: 1px; height: 64px; margin: 8px 0 4px; }
+.statistics-bars > span { flex: 1; background: var(--ant-color-primary, #309577); }
+.statistics-bars > .no-coverage { background: repeating-linear-gradient(45deg, transparent 0 3px, #8883 3px 4px); }
+.statistics-axis { display: flex; justify-content: space-between; opacity: .75; }
