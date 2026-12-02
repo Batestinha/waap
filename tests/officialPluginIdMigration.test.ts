@@ -24,9 +24,9 @@ describe('official plugin id migration', () => {
     const state = migrationState();
     const before = JSON.stringify(state);
     await expect(migrateOfficialPluginIds(fakeDb(state), {
-      packageDirectoryFor: async pluginId => pluginId === 'official.send-group-history'
+      packageDirectoryFor: async pluginId => pluginId === 'official.archive-courier'
         ? packageDirectoryFor(pluginId) : undefined
-    })).rejects.toThrow('requires a verified official.community-events package');
+    })).rejects.toThrow('requires a verified official.event-manager package');
     expect(JSON.stringify(state)).toBe(before);
   });
 
@@ -44,13 +44,13 @@ describe('official plugin id migration', () => {
         whatsAppAccountId: 'profile-1'
       });
 
-      expect(result.find((entry) => entry.pluginId === 'official.community-events')).toMatchObject({
+      expect(result.find((entry) => entry.pluginId === 'official.event-manager')).toMatchObject({
         previousPluginId: 'official.events',
         pluginInstancesMerged: 1,
         pluginInstallationsPromoted: 1,
         pluginDatabaseDirectoriesMoved: 1
       });
-      expect(result.find((entry) => entry.pluginId === 'official.send-group-history')).toMatchObject({
+      expect(result.find((entry) => entry.pluginId === 'official.archive-courier')).toMatchObject({
         previousPluginId: 'official.archive-history-on-join',
         pluginInstancesRenamed: 1,
         pluginInstallationsPromoted: 1
@@ -59,7 +59,7 @@ describe('official plugin id migration', () => {
       expect(state.pluginInstances).toEqual(expect.arrayContaining([
         expect.objectContaining({
           id: 'events-new',
-          pluginId: 'official.community-events',
+          pluginId: 'official.event-manager',
           scopeId: 'scope-1',
           enabled: true,
           configJson: {
@@ -69,7 +69,7 @@ describe('official plugin id migration', () => {
         }),
         expect.objectContaining({
           id: 'history-old',
-          pluginId: 'official.send-group-history',
+          pluginId: 'official.archive-courier',
           scopeId: 'scope-2',
           enabled: true,
           configJson: { introText: 'Welcome.' }
@@ -81,30 +81,30 @@ describe('official plugin id migration', () => {
       expect(state.pluginInstallations).toEqual(expect.arrayContaining([
         expect.objectContaining({
           id: 'events-install',
-          pluginId: 'official.community-events',
+          pluginId: 'official.event-manager',
           status: PluginInstallationStatus.INSTALLED,
           packageManifestJson: expect.objectContaining({
-            pluginId: 'official.community-events',
+            pluginId: 'official.event-manager',
             name: 'Community Events'
           })
         }),
         expect.objectContaining({
           id: 'history-install',
-          pluginId: 'official.send-group-history',
+          pluginId: 'official.archive-courier',
           status: PluginInstallationStatus.INSTALLED,
           packageManifestJson: expect.objectContaining({
-            pluginId: 'official.send-group-history',
+            pluginId: 'official.archive-courier',
             name: 'Send Group History'
           })
         })
       ]));
       expect(state.pluginDefinitions.some((row) => row.pluginId === 'official.events')).toBe(false);
-      expect(state.pluginDataRecords[0]?.pluginId).toBe('official.community-events');
-      expect(state.pluginDataMigrations[0]?.pluginId).toBe('official.community-events');
-      expect(state.pluginQuotaUsages[0]?.pluginId).toBe('official.community-events');
+      expect(state.pluginDataRecords[0]?.pluginId).toBe('official.event-manager');
+      expect(state.pluginDataMigrations[0]?.pluginId).toBe('official.event-manager');
+      expect(state.pluginQuotaUsages[0]?.pluginId).toBe('official.event-manager');
 
       await expect(access(path.join(
-        pluginDatabaseDirectory(pluginDatabaseDir, 'profile-1', 'official.community-events'),
+        pluginDatabaseDirectory(pluginDatabaseDir, 'profile-1', 'official.event-manager'),
         'events.sqlite'
       ))).resolves.toBeUndefined();
       await expect(access(oldEventsDbDir)).rejects.toThrow();
@@ -117,7 +117,7 @@ describe('official plugin id migration', () => {
     const state = migrationState();
     state.pluginInstances.push({
       id: 'events-legacy-config',
-      pluginId: 'official.community-events',
+      pluginId: 'official.event-manager',
       scopeId: 'scope-legacy',
       enabled: true,
       configJson: {
@@ -147,7 +147,7 @@ describe('official plugin id migration', () => {
     });
 
     const result = await migrateOfficialPluginIds(fakeDb(state), { packageDirectoryFor });
-    expect(result.find((entry) => entry.pluginId === 'official.community-events')).toMatchObject({
+    expect(result.find((entry) => entry.pluginId === 'official.event-manager')).toMatchObject({
       pluginConfigsMigrated: 1
     });
     expect(state.pluginInstances.find((row) => row.id === 'events-legacy-config')?.configJson).toEqual({
@@ -172,7 +172,7 @@ describe('official plugin id migration', () => {
     const state = migrationState();
     state.pluginInstances.push({
       id: 'events-legacy-publication',
-      pluginId: 'official.community-events',
+      pluginId: 'official.event-manager',
       scopeId: 'scope-publication',
       enabled: true,
       configJson: {
@@ -193,7 +193,7 @@ describe('official plugin id migration', () => {
 
     const result = await migrateOfficialPluginIds(fakeDb(state), { packageDirectoryFor });
 
-    expect(result.find((entry) => entry.pluginId === 'official.community-events')).toMatchObject({
+    expect(result.find((entry) => entry.pluginId === 'official.event-manager')).toMatchObject({
       pluginConfigsMigrated: 1
     });
     expect(state.pluginInstances.find((row) => row.id === 'events-legacy-publication')?.configJson).toEqual({
@@ -224,7 +224,7 @@ function migrationState() {
       },
       {
         id: 'events-new',
-        pluginId: 'official.community-events',
+        pluginId: 'official.event-manager',
         scopeId: 'scope-1',
         enabled: false,
         configJson: { timezone: 'Europe/Lisbon' }
@@ -349,5 +349,8 @@ function matchesWhere<T extends Record<string, unknown>>(row: T, where: Partial<
   if (!where) {
     return true;
   }
-  return Object.entries(where).every(([key, value]) => row[key] === value);
+  return Object.entries(where).every(([key, value]) => {
+    const list = (value as { in?: unknown[] } | undefined)?.in;
+    return Array.isArray(list) ? list.includes(row[key]) : row[key] === value;
+  });
 }

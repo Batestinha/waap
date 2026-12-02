@@ -6,11 +6,13 @@
  */
 import { PluginInstallationStatus, type Prisma } from '@prisma/client';
 import { pluginPackageManifestSchema } from './pluginPackageManifest';
+import { PLUGIN_REIDS } from './pluginReidMigration';
 
 const WORKSPACE_CONNECTOR = 'official.workspace-connector';
 const INTEGRATION_MANAGER = 'official.integration-manager';
 const MODERATION = 'official.moderation';
-const GROUP_ADMINISTRATION = 'official.community-admin';
+const GROUP_ADMINISTRATION = 'official.admin-assistant';
+const FORMER_GROUP_ADMINISTRATION = 'official.community-admin';
 const ONBOARDING = 'official.onboarding';
 const PIWIGO = 'official.piwigo-gallery';
 const MODERATION_JOBS = ['suspension.end', 'lock.expire'];
@@ -18,7 +20,7 @@ const MODERATION_JOBS = ['suspension.end', 'lock.expire'];
 /** The plugin ID a newly queued job is written under, readable by both sides of a cutover rollback. */
 export function queuedJobPluginId(pluginId: string, jobName: string): string {
   if (pluginId === INTEGRATION_MANAGER) return WORKSPACE_CONNECTOR;
-  if (pluginId === GROUP_ADMINISTRATION && MODERATION_JOBS.includes(jobName)) return MODERATION;
+  if ([GROUP_ADMINISTRATION, FORMER_GROUP_ADMINISTRATION].includes(pluginId) && MODERATION_JOBS.includes(jobName)) return MODERATION;
   return pluginId;
 }
 
@@ -26,7 +28,13 @@ export function queuedJobPluginId(pluginId: string, jobName: string): string {
 export function dispatchedJobPluginId(pluginId: string, jobName: string, loaded: (pluginId: string) => boolean): string {
   if (pluginId === WORKSPACE_CONNECTOR && loaded(INTEGRATION_MANAGER)) return INTEGRATION_MANAGER;
   if (pluginId === INTEGRATION_MANAGER && loaded(WORKSPACE_CONNECTOR)) return WORKSPACE_CONNECTOR;
-  if (pluginId === MODERATION && MODERATION_JOBS.includes(jobName) && loaded(GROUP_ADMINISTRATION)) return GROUP_ADMINISTRATION;
+  if (pluginId === MODERATION && MODERATION_JOBS.includes(jobName)) {
+    const owner = [GROUP_ADMINISTRATION, FORMER_GROUP_ADMINISTRATION].find(loaded);
+    if (owner) return owner;
+  }
+  // The 12-2026 rename: jobs queued under either ID run in whichever plugin is loaded.
+  const renamed = PLUGIN_REIDS[pluginId] ?? Object.entries(PLUGIN_REIDS).find(([, to]) => to === pluginId)?.[0];
+  if (renamed && !loaded(pluginId) && loaded(renamed)) return renamed;
   return pluginId;
 }
 
@@ -44,10 +52,11 @@ export async function needsWorkspaceCutover(input: {
 
 /** /rules moved from Onboarding (before 0.3.0) to Group Administration; never let both own it. */
 export async function assertRulesCommandOwner(ledger: Prisma.TransactionClient, pluginId: string, commands: readonly string[]): Promise<void> {
-  if ((pluginId !== GROUP_ADMINISTRATION && pluginId !== ONBOARDING) || !commands.includes('/rules')) return;
+  const admins = [GROUP_ADMINISTRATION, FORMER_GROUP_ADMINISTRATION];
+  if ((!admins.includes(pluginId) && pluginId !== ONBOARDING) || !commands.includes('/rules')) return;
   await ledger.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('official.rules-command-owner', 0))`;
   const peer = await ledger.pluginInstallation.findFirst({
-    where: { status: PluginInstallationStatus.INSTALLED, pluginId: pluginId === GROUP_ADMINISTRATION ? ONBOARDING : GROUP_ADMINISTRATION },
+    where: { status: PluginInstallationStatus.INSTALLED, pluginId: admins.includes(pluginId) ? ONBOARDING : { in: admins } },
     select: { packageManifestJson: true }
   });
   if (peer && pluginPackageManifestSchema.parse(peer.packageManifestJson).commands.includes('/rules')) {

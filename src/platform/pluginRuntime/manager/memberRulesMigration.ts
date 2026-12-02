@@ -2,13 +2,17 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import type { PluginManifest } from '../manifest';
 
 const onboarding = 'official.onboarding';
-const admin = 'official.community-admin';
+const adminIds = ['official.admin-assistant', 'official.community-admin'];
+/** The service keeps its name from before the rename. */
+const rulesService = 'official.community-admin.rules.v1';
 const key = 'host.onboarding-rules.v1';
 
 /** Preserve the raw scope overrides before a scrubbed Onboarding config can be saved. */
 export async function migrateMemberRules(db: PrismaClient, account: string, manifests: readonly PluginManifest[]) {
   const writer = manifests.find(m => m.pluginId === onboarding);
-  const reader = manifests.find(m => m.pluginId === admin)?.services?.some(s => s.serviceId === admin + '.rules.v1');
+  const provider = manifests.find(m => adminIds.includes(m.pluginId));
+  const reader = provider?.services?.some(s => s.serviceId === rulesService);
+  const admin = provider?.pluginId ?? adminIds[0]!;
   if ((!writer && !reader) || writer?.commands.includes('/rules')) return;
   await db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key + ':' + account}, 0))`;

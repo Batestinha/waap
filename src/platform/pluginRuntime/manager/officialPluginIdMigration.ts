@@ -62,11 +62,11 @@ type MigrationDb = Pick<
 const OFFICIAL_PLUGIN_ID_RENAMES: OfficialPluginIdRename[] = [
   {
     oldPluginId: 'official.archive-history-on-join',
-    newPluginId: 'official.send-group-history'
+    newPluginId: 'official.archive-courier'
   },
   {
     oldPluginId: 'official.events',
-    newPluginId: 'official.community-events'
+    newPluginId: 'official.event-manager'
   }
 ];
 
@@ -101,7 +101,7 @@ export async function migrateOfficialPluginIds(
     results.push(result);
   }
   const configMigrations = await migrateCommunityEventsConfigShapes(db);
-  const eventsResult = results.find((result) => result.pluginId === 'official.community-events');
+  const eventsResult = results.find((result) => result.pluginId === 'official.event-manager');
   if (eventsResult) {
     eventsResult.pluginConfigsMigrated = configMigrations;
   }
@@ -135,7 +135,7 @@ export async function migrateCommunityAdminOwner(db: MigrationDb, oldPluginId: s
 async function migrateCommunityEventsConfigShapes(db: MigrationDb): Promise<number> {
   let migrated = 0;
   const instances = await db.pluginInstance.findMany({
-    where: { pluginId: 'official.community-events' }
+    where: { pluginId: { in: ['official.event-manager', 'official.community-events'] } }
   });
   for (const instance of instances) {
     const configJson = migratedCommunityEventsConfig(instance.configJson);
@@ -149,7 +149,7 @@ async function migrateCommunityEventsConfigShapes(db: MigrationDb): Promise<numb
     migrated += 1;
   }
   const identityConfigs = await db.pluginIdentityConfig.findMany({
-    where: { pluginId: 'official.community-events' }
+    where: { pluginId: { in: ['official.event-manager', 'official.community-events'] } }
   });
   for (const identityConfig of identityConfigs) {
     const configJson = migratedCommunityEventsConfig(identityConfig.configJson);

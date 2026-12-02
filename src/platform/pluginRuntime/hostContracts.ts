@@ -33,7 +33,7 @@ export const LEGACY_PROVIDERS = {
     ? [{ pluginId: 'official.chat-archive', serviceId: 'official.chat-archive.access.v1' }] : [],
   /** WABP's own archive site with no registration owner: Chat Archive decides access itself. */
   standaloneChatArchiveAccess: [{ pluginId: 'official.chat-archive', serviceId: 'official.chat-archive.access.v1' }],
-  historyCourier: [{ pluginId: 'official.send-group-history' }],
+  historyCourier: [{ pluginId: 'official.archive-courier' }, { pluginId: 'official.send-group-history' }],
   /** By workflow source (workflowCallerContract). */
   workflowCaller: {
     assistant: [{ pluginId: 'official.nl-assistant' }],

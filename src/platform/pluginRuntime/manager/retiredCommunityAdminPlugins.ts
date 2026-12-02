@@ -1,4 +1,4 @@
-/** Plugins absorbed by official.community-admin. Loading one beside it registers the same service and exits the account runtime. */
+/** Plugins absorbed by official.admin-assistant (official.community-admin until 12-2026). Loading one beside it registers the same service and exits the account runtime. */
 export const RETIRED_COMMUNITY_ADMIN_PLUGIN_IDS = [
   'official.moderation',
   'official.doas',
@@ -12,7 +12,7 @@ export function isRetiredCommunityAdminPlugin(pluginId: string): boolean {
 }
 
 export function retiredCommunityAdminPluginMessage(pluginId: string): string {
-  return `Plugin ${pluginId} was replaced by official.community-admin and cannot be installed.`;
+  return `Plugin ${pluginId} was replaced by official.admin-assistant and cannot be installed.`;
 }
 
 export function assertCommunityAdminPredecessorNotInstallable(pluginId: string): void {
