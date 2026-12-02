@@ -68,6 +68,8 @@ export async function seedConfiguredPackMessages(db: PrismaClient, accountId: st
       WHERE pack."whatsAppAccountId" = ${accountId} AND pack.enabled AND pack."catalogsJson" ? ${namespace}
         AND (pack."scopeKind" = 'GLOBAL' OR (pack."scopeKind" = 'SCOPE' AND lineage.id IS NOT NULL))
       ORDER BY (pack."scopeKind" = 'GLOBAL') DESC, lineage.depth DESC, pack."installedAt", pack.id`;
+  // An absent catalog lets older plugins materialize their own localized defaults.
+  if (!rows.length) return config;
   const seeds: MessageCatalogSeeds = { en: manifest.defaultMessages };
   for (const row of rows) seeds[row.locale] = { ...seeds[row.locale], ...z.record(z.string()).parse(row.catalog) };
   const saved = config.messages === undefined ? undefined : configuredMessagesSchema.parse(config.messages);

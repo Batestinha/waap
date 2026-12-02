@@ -3532,7 +3532,8 @@ function fakeDb(seed: {
         return created;
       }
     },
-    // Configured-text translation resolves the scope locale (no stored preference, no installed packs).
+    // Both language-pack projections are empty in this fixture.
+    $queryRaw: async () => [],
     languagePackInstallation: {
       findMany: async () => []
     },

@@ -1228,6 +1228,7 @@ describe('operator console', () => {
     const translationProvider = { name: 'test', translateBatch: vi.fn(async (input: import('../src/platform/i18n/languagePackTranslation').TranslationProviderInput) =>
       input.entries.map(entry => ({ namespace: entry.namespace, key: entry.key, translated: `Translated: ${entry.source}`, warnings: [] }))) };
     const db = {
+      $queryRaw: vi.fn(async () => []),
       languagePackInstallation: { findMany: vi.fn(async () => []) },
       localePreference: { findUnique: vi.fn(async () => null) },
       pluginInstallation: {
