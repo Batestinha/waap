@@ -8,6 +8,8 @@ import { logger } from '../logging/logger';
 import type { GroupManager } from '../governance/groups/groupManager';
 import { enqueueOutboxWake, type OutboxDeliveryQueue } from '../outbox/outboxDeliveryQueue';
 import type { TransportAdapter } from '../transport/transportTypes';
+import { TRANSPORT_GROUP_CONTROL_POLICIES } from '../transport/groupControlGovernor';
+import { findTransportRateLimitError } from '../transport/transportErrors';
 import type { ContactCacheService } from '../governance/authz/contactCache';
 import type { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
 import type { BotJob, JobType } from './jobTypes';
@@ -96,6 +98,29 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
   }
 }
 
+/** A job gives up on WhatsApp's group rate limit after this long and then counts as failed like any other. */
+const RATE_LIMIT_WAIT_MAX_MS = 6 * 3_600_000;
+const RATE_LIMIT_FALLBACK_MS = 60_000;
+const RATE_LIMIT_JITTER_MS = 5_000;
+
+/**
+ * 12-03: WABP, not each plugin, waits out WhatsApp's rate limit on group operations. A job that ran into it goes back
+ * until the account's pause ends, without using one of its attempts (BullMQ's own retries after 5 and 10 seconds would
+ * all land inside a 60-second pause, and the work was lost). Only for group operations WhatsApp refused or the host held back:
+ * when the outcome is unknown, or the sender asked for a single try, the job fails as before.
+ */
+export function rateLimitRetryAt(job: Pick<Job<BotJob, void, JobType>, 'opts' | 'timestamp'>, error: unknown, now = Date.now(),
+  random: () => number = Math.random): number | undefined {
+  const limit = findTransportRateLimitError(error);
+  if (!limit || limit.outcome === 'unknown') return undefined;
+  const policy = (TRANSPORT_GROUP_CONTROL_POLICIES as Record<string, { lane: string } | undefined>)[limit.method];
+  if (policy?.lane !== 'group_control') return undefined;
+  if ((job.opts.attempts ?? 1) < 2) return undefined;
+  if (now - job.timestamp - (job.opts.delay ?? 0) > RATE_LIMIT_WAIT_MAX_MS) return undefined;
+  const until = limit.retryAt?.getTime() ?? now + (limit.retryAfterMs ?? RATE_LIMIT_FALLBACK_MS);
+  return Math.max(until, now) + 1_000 + Math.floor(random() * RATE_LIMIT_JITTER_MS);
+}
+
 export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps, queueName = getBotQueueName(config)): Worker<BotJob, void, JobType> {
   let interactiveActive = 0;
   let maintenanceActive = 0;
@@ -120,6 +145,13 @@ export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps,
           try {
             await processBotJob(job, deps);
           } catch (error) {
+            const retryAt = rateLimitRetryAt(job, error);
+            if (retryAt !== undefined) {
+              logger.info({ jobId: job.id, name: job.name, method: findTransportRateLimitError(error)?.method, retryAt: new Date(retryAt).toISOString() },
+                'Job waits until WhatsApp accepts group operations again');
+              await job.moveToDelayed(retryAt, token);
+              throw new DelayedError();
+            }
             const metric = job.attemptsMade + 1 < (job.opts.attempts ?? 1) ? 'jobs.retry' : 'jobs.failed';
             await recordStatistic(config.RUNTIME_BINDING_ID, chat, metric, key, job.name);
             throw error;

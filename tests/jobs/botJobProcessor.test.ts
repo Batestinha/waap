@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Job } from 'bullmq';
-import { processBotJob } from '../../src/platform/jobs/botJobProcessor';
+import { processBotJob, rateLimitRetryAt } from '../../src/platform/jobs/botJobProcessor';
+import { TransportRateLimitError } from '../../src/platform/transport/transportErrors';
 import type { BotJob, JobType } from '../../src/platform/jobs/jobTypes';
 
 describe('processBotJob', () => {
@@ -42,5 +43,33 @@ describe('processBotJob', () => {
     } as never);
 
     expect(flowEngine.expirePromptIfDue).toHaveBeenCalledWith('flow-prompt-1', transport);
+  });
+});
+
+describe('rateLimitRetryAt', () => {
+  const now = Date.parse('2026-12-03T02:32:51Z');
+  const job = (overrides: Record<string, unknown> = {}) => ({ timestamp: now - 10_000, opts: { attempts: 3 }, ...overrides }) as never;
+  const limit = (details: Partial<ConstructorParameters<typeof TransportRateLimitError>[0]> = {}) => new TransportRateLimitError({
+    providerId: 'transport-governor', method: 'getGroupParticipantSnapshot', source: 'local_cooldown', outcome: 'not_attempted', ...details });
+
+  it('waits until the account pause ends, plus a little, so waiting jobs do not all return at once', () => {
+    const retryAt = new Date(now + 41_000);
+    expect(rateLimitRetryAt(job(), limit({ retryAt }), now, () => 0)).toBe(now + 42_000);
+    expect(rateLimitRetryAt(job(), limit({ retryAt }), now, () => 0.999)).toBe(now + 42_000 + 4_995);
+  });
+
+  it('waits a minute when WhatsApp refused and did not say how long, also through an error cause', () => {
+    const refused = limit({ source: 'provider', outcome: 'rejected', method: 'setGroupDescription' });
+    expect(rateLimitRetryAt(job(), new Error('hook failed', { cause: refused }), now, () => 0)).toBe(now + 61_000);
+  });
+
+  it('fails as before when the outcome is unknown, the sender wants a single try, the operation is not a group one, or it waited too long', () => {
+    const retryAt = new Date(now + 41_000);
+    expect(rateLimitRetryAt(job(), limit({ outcome: 'unknown', retryAt }), now)).toBeUndefined();
+    expect(rateLimitRetryAt(job({ opts: { attempts: 1 } }), limit({ retryAt }), now)).toBeUndefined();
+    expect(rateLimitRetryAt(job({ opts: {} }), limit({ retryAt }), now)).toBeUndefined();
+    expect(rateLimitRetryAt(job(), limit({ method: 'sendText', retryAt }), now)).toBeUndefined();
+    expect(rateLimitRetryAt(job({ timestamp: now - 7 * 3_600_000 }), limit({ retryAt }), now)).toBeUndefined();
+    expect(rateLimitRetryAt(job(), new Error('other'), now)).toBeUndefined();
   });
 });
