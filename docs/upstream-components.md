@@ -39,6 +39,7 @@ audit, the database, and the compatibility monitor's schedule and reports.
 | `offlineSuites`, `liveTests` | Suites in `webCompatibility/suites.ts` and the monitor's live checks. |
 | `release`, `rollback` | `core` ships with WABP, `sidecar` ships separately; how to go back. |
 | `repairPaths`, `repairSuites` | What the maintainers' repair job may change (full-match regular expressions) and which failed suites select it. |
+| `repairTestPaths` | The tests a repair may change instead. A repair changes code or tests, never both; a test-only repair is qualified and waits for review. |
 
 ## The check
 

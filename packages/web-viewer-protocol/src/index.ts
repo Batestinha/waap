@@ -22,14 +22,17 @@ export const WEB_VIEWER_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
 export const WEB_VIEWER_MESSAGE_DELIMITER = '\0';
 
 export const layoutSchema = z.enum(['auto', 'phone', 'desktop']);
-export const displayViewportSchema = z.object({
-  width: z.number().int().min(240).max(3840),
-  height: z.number().int().min(160).max(2160),
-  layout: layoutSchema
+/** A display size; parts left out keep their current value. */
+export const viewportPatchSchema = z.object({
+  width: z.number().int().min(1).max(8192).optional(),
+  height: z.number().int().min(1).max(8192).optional(),
+  layout: layoutSchema.optional()
 }).strict();
-export type DisplayViewport = z.infer<typeof displayViewportSchema>;
+export type ViewportPatch = z.infer<typeof viewportPatchSchema>;
 
 export const epochSchema = z.number().int().nonnegative();
+/** An opaque viewer key chosen by the core. The engine only compares it. */
+export const viewerKeySchema = z.string().min(1).max(128);
 
 const point = { x: z.number().finite(), y: z.number().finite() };
 export const inputSchema = z.object({
@@ -44,8 +47,8 @@ export const inputSchema = z.object({
   clickCount: z.number().int().min(0).max(3).optional(),
   deltaX: z.number().finite().optional(),
   deltaY: z.number().finite().optional(),
-  key: z.string().max(64).optional(),
-  code: z.string().max(64).optional(),
+  key: z.string().max(256).optional(),
+  code: z.string().max(256).optional(),
   text: z.string().max(2000).optional(),
   modifiers: z.number().int().min(0).max(15).optional()
 }).strict();
@@ -71,94 +74,111 @@ export const permissionSchema = z.enum([
   'camera', 'microphone', 'notifications', 'clipboard-read', 'clipboard-sanitized-write', 'display-capture'
 ]);
 
-export const compactHealthSchema = z.object({
-  state: z.enum(['loading', 'ready', 'unavailable']),
+export const engineLayoutSchema = z.object({
+  compactLayout: z.enum(['desktop', 'loading', 'active', 'unavailable']),
   chatOpen: z.boolean(),
-  backAvailable: z.boolean().optional(),
+  backAvailable: z.boolean(),
   navAvailable: z.boolean()
 }).strict();
-export type CompactHealth = z.infer<typeof compactHealthSchema>;
 
 export const filesStatusSchema = z.object({
-  chooser: z.object({ id: z.string(), viewerId: z.string(), multiple: z.boolean(), accept: z.string() }).strict().nullable(),
-  downloads: z.array(z.object({ id: z.string(), viewerId: z.string(), name: z.string(), bytes: z.number().int().nonnegative(),
-    ready: z.boolean() }).strict()),
-  error: z.string().nullable()
+  chooser: z.object({ id: z.string(), viewerId: viewerKeySchema, multiple: z.boolean(), accept: z.string().max(4096) }).strict().nullable(),
+  downloads: z.array(z.object({ id: z.string(), viewerId: viewerKeySchema, name: z.string().max(1024), bytes: z.number().int().nonnegative(),
+    ready: z.boolean() }).strict()).max(256),
+  error: z.string().max(512).nullable()
 }).strict();
 
-/** A live compatibility check of the linked account's own viewer, run by the engine. */
-export const checkParamsSchema = z.object({
-  phone: z.string().regex(/^\d{6,15}$/),
-  checkIdleProbes: z.boolean(),
-  groupName: z.string().min(1).max(256).optional(),
-  /** SHA-256 of the private-probe code the core will accept results from. */
-  probeCodeSha256: z.string().regex(/^[0-9a-f]{64}$/).optional()
-}).strict();
+/** What a compatibility check found. `probeReport` is the private-probe health report, checked by the core. */
 export const checkResultSchema = z.object({
-  build: z.string().nullable(),
   status: z.enum(['passed', 'failed', 'unavailable', 'busy']),
-  detail: z.string().max(4096),
-  languages: z.array(z.string().max(16)).max(16).optional(),
-  probeCodeSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-  probeReport: z.unknown().optional()
+  build: z.string().max(64).nullable(),
+  detail: z.string().max(1024),
+  languages: z.array(z.string().max(16)).max(8).optional(),
+  probeReport: z.unknown().optional(),
+  /** sha256 of the private-probe source the engine was built from; the core counts probe results only when it matches its own. */
+  probeCode: z.string().regex(/^[0-9a-f]{64}$/)
 }).strict();
-export type CheckResult = z.infer<typeof checkResultSchema>;
+
+/** A path inside the browser's shared files directory, relative to it. */
+const sharedPath = z.string().regex(/^[a-z]+\/[0-9a-f-]{36}$/);
+const rect = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).strict();
+const empty = z.object({}).strict();
 
 /** Commands from the core. Each gets exactly one response with the same `id`. */
 export const commandSchemas = {
   /** Open WhatsApp Web in the browser the runtime launched, at this display size. */
-  open: z.object({ viewport: displayViewportSchema }).strict(),
-  close: z.object({}).strict(),
-  reload: z.object({}).strict(),
-  viewport: z.object({ viewport: displayViewportSchema }).strict(),
-  /** A new control epoch. Held buttons and touches are released before this answers. */
-  control: z.object({ epoch: epochSchema, controlled: z.boolean() }).strict(),
+  open: z.object({ viewport: viewportPatchSchema }).strict(),
+  close: empty,
+  reload: empty,
+  viewport: z.object({ viewport: viewportPatchSchema }).strict(),
+  /** A new control epoch and its controller. Held buttons and touches are released before this answers. */
+  control: z.object({ epoch: epochSchema, controller: viewerKeySchema.nullable() }).strict(),
   input: z.object({ epoch: epochSchema, input: inputSchema }).strict(),
-  action: z.object({ epoch: epochSchema, action: actionSchema }).strict(),
+  /** `epoch` is null only for reading the semantic tree, which any viewer may do. */
+  action: z.object({ epoch: epochSchema.nullable(), key: viewerKeySchema, action: actionSchema }).strict(),
+  forget: z.object({ key: viewerKeySchema }).strict(),
+  /** The core stored the bytes in the shared directory; the engine moves them into the chooser. */
+  upload: z.object({ viewerId: viewerKeySchema, requestId: z.string().uuid(), filename: z.string().min(1).max(512), path: sharedPath }).strict(),
+  finish: z.object({ viewerId: viewerKeySchema, requestId: z.string().uuid(), cancel: z.boolean() }).strict(),
+  download: z.object({ viewerId: viewerKeySchema, id: z.string().uuid() }).strict(),
   permissions: z.object({ granted: z.array(permissionSchema).max(6) }).strict(),
-  files: z.object({ epoch: epochSchema, step: z.enum(['finish', 'cancel']), requestId: z.string().uuid() }).strict(),
   /** The window region a display share captures. */
-  region: z.object({}).strict(),
+  region: empty,
   /** The account the open page is logged in as, or null. */
-  account: z.object({}).strict(),
-  check: checkParamsSchema,
-  /** The core's answer to an `account` event during a check: does this account belong to the profile? */
-  accountDecision: z.object({ wid: z.string().max(256), matches: z.boolean() }).strict()
+  account: empty,
+  /**
+   * Only on a browser launched for a check: the live compatibility journeys. The engine asks
+   * which account it sees with `accountQuery` and waits for `accountAnswer`; failure evidence
+   * lands in the shared directory's `evidence` folder.
+   */
+  check: z.object({ phone: z.string().regex(/^\d{6,15}$/), checkIdleProbes: z.boolean(), groupName: z.string().min(1).max(100).nullable() }).strict(),
+  /** The core's decision on an `accountQuery`: whether the page's account belongs to this profile. */
+  accountAnswer: z.object({ query: z.number().int().positive(), matches: z.boolean() }).strict()
 } as const;
 export type CommandName = keyof typeof commandSchemas;
 export type CommandParams<N extends CommandName> = z.infer<(typeof commandSchemas)[N]>;
 
 export const resultSchemas = {
-  open: z.object({ url: z.string().max(4096) }).strict(),
-  close: z.object({}).strict(),
-  reload: z.object({}).strict(),
-  viewport: z.object({ deviceScaleFactor: z.number().positive(), width: z.number().int(), height: z.number().int() }).strict(),
+  open: empty,
+  close: empty,
+  reload: empty,
+  viewport: empty,
   control: z.object({ released: z.literal(true) }).strict(),
   input: z.object({ accepted: z.boolean(), text: z.string().max(65536).optional() }).strict(),
+  /** A screenshot comes back as `{ png: base64 }`; other actions as JSON. */
   action: z.unknown(),
-  permissions: z.object({}).strict(),
-  files: z.object({ accepted: z.literal(true) }).strict(),
-  region: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).strict(),
+  forget: empty,
+  upload: empty,
+  finish: empty,
+  /** The file, relative to the shared directory. */
+  download: z.object({ name: z.string().max(1024), path: z.string().regex(/^wabp-web-files-[A-Za-z0-9]{6}\/downloads\/[0-9a-f-]{36}$/) }).strict(),
+  permissions: empty,
+  region: rect,
   account: z.object({ wid: z.string().max(256).nullable() }).strict(),
   check: checkResultSchema,
-  accountDecision: z.object({}).strict()
+  accountAnswer: empty
 } as const satisfies Record<CommandName, z.ZodTypeAny>;
+export type CommandResult<N extends CommandName> = z.infer<(typeof resultSchemas)[N]>;
 
 /** Events from the engine, never answered. */
 export const eventSchemas = {
   /** One screencast frame, JPEG in base64; only the latest is queued. */
   frame: z.object({ data: z.string().max(WEB_VIEWER_MAX_MESSAGE_BYTES), width: z.number().int().positive(),
     height: z.number().int().positive() }).strict(),
-  state: z.object({ url: z.string().max(4096).nullable(), failed: z.string().max(512).optional() }).strict(),
-  layout: compactHealthSchema,
-  files: filesStatusSchema,
+  /** What the core shows in its status, sent whenever it changes. */
+  state: z.object({ url: z.string().max(4096).nullable(), layout: engineLayoutSchema, files: filesStatusSchema.nullable() }).strict(),
+  /** The browser is gone; the engine closed. */
+  failed: z.object({ message: z.string().max(512) }).strict(),
+  /** Something went wrong that the viewer should show, but the browser runs on. */
+  error: z.object({ message: z.string().max(512) }).strict(),
+  /** A popup replaced the page: earlier frames and location requests no longer apply. */
+  surface: empty,
   clipboard: z.object({ text: z.string().max(65536) }).strict(),
   link: z.object({ url: z.string().url().max(2048) }).strict(),
   location: z.object({ id: z.string().uuid() }).strict(),
-  notification: z.object({ action: z.enum(['show', 'close']), id: z.string().max(64) }).strict(),
-  displayReset: z.object({}).strict(),
-  account: z.object({ wid: z.string().max(256) }).strict(),
-  checkProgress: z.object({ stage: z.string().max(64), detail: z.string().max(512).optional() }).strict()
+  displayReset: empty,
+  /** During a check: the page is logged in as `wid`. Answered with the `accountAnswer` command. */
+  accountQuery: z.object({ query: z.number().int().positive(), wid: z.string().min(1).max(256) }).strict()
 } as const;
 export type EventName = keyof typeof eventSchemas;
 export type EventData<N extends EventName> = z.infer<(typeof eventSchemas)[N]>;

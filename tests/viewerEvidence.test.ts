@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from 'puppeteer';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { saveViewerEvidence, watchPageSignals } from '../src/platform/webCompatibility/viewerEvidence';
+import { evidenceDirectories, importViewerEvidence, saveViewerEvidence, watchPageSignals } from '../src/platform/webCompatibility/viewerEvidence';
 
 function fakePage(url: string): Page {
   return {
@@ -43,6 +43,19 @@ describe('saveViewerEvidence', () => {
       error: 'Waiting for selector failed',
       signals: ['console.error: x']
     });
+  });
+
+  it('saves a viewer engine browser\'s evidence where the console collects it, and keeps only evidence files', async () => {
+    const shared = await mkdtemp(path.join(tmpdir(), 'viewer-evidence-shared-'));
+    const browser = {} as ReturnType<Page['browser']>;
+    evidenceDirectories.set(browser, path.join(shared, 'evidence'));
+    await saveViewerEvidence({ ...fakePage('https://web.whatsapp.com/'), browser: () => browser } as unknown as Page, 'attachment', { signals: [] });
+    await writeFile(path.join(shared, 'evidence', 'notes.txt'), 'not evidence');
+    expect(await readdir(path.join(home, 'compat-evidence')).catch(() => [])).toEqual([]);
+    expect(await importViewerEvidence(path.join(shared, 'evidence'))).toBe(1);
+    const files = (await readdir(path.join(home, 'compat-evidence'))).sort();
+    expect(files.map(file => file.replace(/-\d{4}-.*\./, '.'))).toEqual(['attachment.json', 'attachment.png']);
+    expect(await importViewerEvidence(path.join(shared, 'missing'))).toBe(0);
   });
 
   it('watches nothing on a page without an event emitter, so the journey still runs', () => {

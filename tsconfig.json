@@ -35,6 +35,7 @@
     "tests",
     "packages/workspace-connector-contracts/src",
     "packages/web-viewer-protocol/src",
+    "packages/web-viewer/src",
     "vitest.config.ts",
     "packages/plugin-sdk/src"
   ],

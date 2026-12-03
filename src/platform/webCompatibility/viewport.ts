@@ -1,6 +1,5 @@
 import { setTimeout as pause } from 'node:timers/promises';
 import type { Browser, Dialog, Page } from 'puppeteer';
-import { Client } from 'whatsapp-web.js';
 import { executePrivateProbe, getPrivateProbeHealthReport, installedWhatsappWebJsVersion } from '../transport/privateProbes';
 import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from '../operatorConsole/whatsappWebCompact';
 import { browserViewportForDisplay } from '../operatorConsole/whatsappWebViewport';
@@ -20,6 +19,8 @@ export interface ViewportResult {
   detail: string;
   languages?: string[];
   probeReport?: TransportPrivateProbeHealthReport;
+  /** Why the viewer's probe results were not counted, when it ran different probe code than the console. */
+  probeNote?: string;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 300);
@@ -27,7 +28,11 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 // The console viewer is a separate signed-in Web client. Give its test tab the
 // same helpers the installed whatsapp-web.js Client loads after authentication.
 async function readViewerProbes(page: Page) {
-  if (await Client.prototype.getState.call({ pupPage: page }) !== 'CONNECTED') return;
+  // whatsapp-web.js Client.getState() (1.34.8), without the Client: the viewer engine bundles
+  // only the injected helpers.
+  const state = await page.evaluate(() => (globalThis as unknown as { require: (name: string) => { Socket?: { state?: unknown } } })
+    .require('WAWebSocketModel').Socket?.state ?? null);
+  if (state !== 'CONNECTED') return;
   if (!await page.evaluate(() => Boolean((globalThis as { WWebJS?: unknown }).WWebJS))) {
     const { LoadUtils }: { LoadUtils: () => void } = require('whatsapp-web.js/src/util/Injected/Utils');
     await page.evaluate(LoadUtils);

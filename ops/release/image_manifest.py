@@ -1310,7 +1310,9 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
             fail("The WhatsApp Web runtime must enable no-new-privileges.")
         devices = runtime.get("devices")
         expected_camera = {"source": "/dev/video71", "target": "/dev/video71", "permissions": "rw"}
-        if devices != [expected_camera] and devices != ["/dev/video71:/dev/video71:rw"]:
+        camera = devices in ([expected_camera], ["/dev/video71:/dev/video71:rw"])
+        # The camera is an overlay elsewhere (docker-compose.camera.yml); production always shares it.
+        if not camera and (mode == "production" or devices):
             fail("The WhatsApp Web runtime must own only the dedicated camera.")
         expected_mounts = {"whatsapp-web-ipc": "/run/wabp-web", "whatsapp-auth": "/app/data/wwebjs_auth",
                            "operator-console-whatsapp-web": "/app/data/operator-console-whatsapp-web"}
@@ -1328,6 +1330,8 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
         fail("Rendered release operator-console may use only the fixed WhatsApp Web runtime socket.")
     if rollout not in ("off", "fixtures", "public") or (rollout != "off" and not web_socket):
         fail("Rendered WhatsApp Web media rollout requires the private runtime socket.")
+    if operator_environment.get("WABP_WEB_ENGINE", "") not in ("", "cdp"):
+        fail("Rendered WhatsApp Web engine selection may only force the DevTools pipe (cdp).")
     if bool(operator_environment.get("WABP_WEB_TURN_KEY_ID")) != bool(operator_environment.get("WABP_WEB_TURN_TOKEN_FILE")):
         fail("Rendered WhatsApp Web TURN requires a key ID and a mounted secret file.")
     if operator_environment.get("WABP_MANAGED_RUNTIME_LAUNCH_MODE") != "release":

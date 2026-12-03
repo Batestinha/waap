@@ -5,7 +5,10 @@ import { z } from 'zod';
 import { runtimeRequest } from '../operatorConsole/whatsappWebRuntime';
 import type { ViewerIdentity } from './report';
 
-const helloSchema = z.object({ protocol: z.number().int().positive(), revision: z.string().min(1).max(128), chromium: z.string().min(1).max(128) });
+const helloSchema = z.object({ protocol: z.number().int().positive(), protocols: z.array(z.number().int().positive()).optional(),
+  revision: z.string().min(1).max(128), chromium: z.string().min(1).max(128) });
+/** The driver when the viewer's own engine runs the journeys (protocol 2): the runtime revision names that code. */
+export const ENGINE_DRIVER = 'viewer-engine-2';
 
 /**
  * The web-viewer and private-probes files of ops/upstream-components.json that ship in this process. The React page is
@@ -41,7 +44,8 @@ export async function readViewerIdentity(): Promise<ViewerIdentity | null> {
   if (!process.env.WABP_WEB_RUNTIME_SOCKET) return null;
   try {
     const hello = helloSchema.parse(await runtimeRequest('GET', '/hello'));
-    return { runtime: hello.revision, chromium: hello.chromium, driver: driverRevision() };
+    const engine = process.env.WABP_WEB_ENGINE !== 'cdp' && (hello.protocols ?? []).includes(2);
+    return { runtime: hello.revision, chromium: hello.chromium, driver: engine ? ENGINE_DRIVER : driverRevision() };
   } catch {
     return null;
   }

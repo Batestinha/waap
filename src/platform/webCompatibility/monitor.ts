@@ -43,6 +43,7 @@ async function checkAccount(account: AccountReport, checks: Checks, signal: Abor
   try {
     const layout = await checks.viewport(account.sessionId, signal, checkViewerProbes, account.groupName);
     if (checkViewerProbes && layout.probeReport) recordProbes(layout.probeReport, 'viewer');
+    else if (checkViewerProbes && layout.probeNote) account.issues.probeSession = layout.probeNote;
     if (layout.build) { account.viewportBuild = layout.build; observed.add(layout.build); }
     if (layout.status === 'passed' || layout.status === 'failed') {
       account.viewportLanguages = layout.languages ?? [];

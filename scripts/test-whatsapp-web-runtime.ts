@@ -25,6 +25,11 @@ const documentBody = `<!doctype html><style>html,body {margin:0} textarea {width
 <textarea aria-label="Compose" autofocus></textarea><input type="file" id="upload">
 <script>localStorage.visits=String(Number(localStorage.visits||0)+1)</script>`;
 const args = ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking'];
+// --protocol: the runtime has the engine bundle, so the console runs the engine there
+// (protocol 2). The runtime serves the fixture document itself, and the test watches its page
+// over a local DevTools port. Without the flag the native journey forces protocol 1.
+const protocol = process.argv.includes('--protocol');
+let engineInstance: (() => string | null) | undefined;
 async function journey(native: boolean) {
   // Production keeps browser profiles on a volume and runs the operator on a
   // separate device. Keep those fixtures out of the native runtime's tmpfs.
@@ -64,6 +69,20 @@ async function journey(native: boolean) {
       });
     }
   });
+  engineInstance = () => (service as unknown as { engine?: { instance: string | null } | null }).engine?.instance ?? null;
+  const observers: Browser[] = [];
+  async function observe(account: string): Promise<Page> {
+    const file = path.join(root, account, 'operator-console-browser', 'DevToolsActivePort');
+    for (let i = 0; i < 100; i++) {
+      const port = (await readFile(file, 'utf8').catch(() => '')).split('\n')[0];
+      const browser = port ? await puppeteer.connect({ browserURL: 'http://127.0.0.1:' + port, defaultViewport: null }).catch(() => null) : null;
+      const found = browser && (await browser.pages()).find(candidate => candidate.url().startsWith('https://web.whatsapp.com'));
+      if (found) { observers.push(browser!); return found; }
+      await browser?.disconnect();
+      await delay(100);
+    }
+    throw new Error('The viewer browser has no DevTools port to observe.');
+  }
   const server = createOperatorConsoleServer({ config, auth, registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
     accountRuntimes: {} as never, operations: { webCompatibilityTarget: async () => ({ targets: [] }) } as never, whatsappWeb: service });
   let supervisor: ReturnType<typeof spawn> | undefined;
@@ -82,8 +101,15 @@ async function journey(native: boolean) {
       process.env.WABP_WEB_RUNTIME_SOCKET = path.join(root, 'ipc', 'control.sock');
       process.env.WABP_WEB_MEDIA_ROLLOUT = 'fixtures';
       process.env.WABP_WEB_MEDIA_FIXTURES = 'fixture-a,fixture-b';
+      const qa: Record<string, string> = {};
+      if (protocol) {
+        qa.WABP_WEB_QA_DOCUMENT = path.join(root, 'fixture.html');
+        qa.WABP_WEB_QA_DEBUG_PORT = '1';
+        await writeFile(qa.WABP_WEB_QA_DOCUMENT, documentBody);
+      }
+      if (!protocol) process.env.WABP_WEB_ENGINE = 'cdp';
       supervisor = spawn(process.execPath, ['scripts/whatsapp-web-runtime/server.mjs'], {
-        env: { ...process.env, WABP_WEB_PROFILE_ROOTS: root, WABP_WEB_QA_TRACE: '1' }, stdio: ['ignore', 'ignore', 'inherit', 'ipc']
+        env: { ...process.env, ...qa, WABP_WEB_PROFILE_ROOTS: root, WABP_WEB_QA_TRACE: '1' }, stdio: ['ignore', 'ignore', 'inherit', 'ipc']
       });
       supervisorExited = once(supervisor, 'exit');
       for (let i = 0; i < 40; i++) {
@@ -92,6 +118,7 @@ async function journey(native: boolean) {
       }
       assert.deepEqual(await runtimeRequest('GET', '/health'), { ready: true });
       assert.deepEqual(await runtimeRequest('GET', '/browsers'), { open: 0 });
+      if (protocol) assert.deepEqual((await runtimeRequest('GET', '/hello') as { protocols?: number[] }).protocols, [1, 2]);
     }
     await mkdir(staticDir, { recursive: true });
     await build({ entryPoints: ['tests/fixtures/whatsapp-web-runtime.tsx'], bundle: true, platform: 'browser', format: 'iife',
@@ -125,6 +152,7 @@ async function journey(native: boolean) {
         await page.click('.whatsapp-web-overlay-button');
       }
       await page.waitForSelector('img.whatsapp-web-frame[src^="data:image/jpeg"]');
+      if (protocol) remote = await observe(account);
     }
     async function mode(page: Page, label: string) {
       const menu = await page.$('[aria-label^="WhatsApp interaction mode:"]');
@@ -149,8 +177,9 @@ async function journey(native: boolean) {
     await page.keyboard.type('native fixture');
     await remote.waitForFunction(() => document.querySelector('textarea')?.value === 'native fixture');
     assert.equal(await remote.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), true, 'the viewer browser runs in dark mode');
+    if (process.argv.includes('--frames')) await measureFrames(page, remote);
     if (native && benchmark) await compareViewerDisplay(page, remote);
-    else if (native) {
+    else if (native && (!protocol || process.argv.includes('--media'))) {
       const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7);
       if (relay || !only || only === 'audio') await audioJourney(page, remote, relay);
       else if (only === 'camera' || only === 'display') await page.locator('[aria-label="Viewer media"]').click();
@@ -174,9 +203,13 @@ async function journey(native: boolean) {
     assert.equal(await remote.evaluate(() => localStorage.visits), '1');
     await surface(page, 'fixture-a');
     assert.equal(await remote.evaluate(() => localStorage.visits), '2');
-    console.log('Passed authenticated page, overlay, input, handoff, lock, account switch and profile reuse.');
+    console.log('Passed authenticated page, overlay, input, handoff, lock, account switch and profile reuse' +
+      (protocol ? ' with the engine in the runtime (protocol 2).' : '.'));
   } finally {
-    try { await client?.close(); await service.shutdown(); await server.close(); }
+    try {
+      for (const observer of observers) await observer.disconnect().catch(() => undefined);
+      await client?.close(); await service.shutdown(); await server.close();
+    }
     finally {
       restoreTurn();
       if (supervisor && supervisor.exitCode === null && supervisor.signalCode === null) {
@@ -334,8 +367,8 @@ async function displayJourney(operator: Page, remote: Page) {
     const a = ctx.getImageData(1, 5, 1, 1).data; const b = ctx.getImageData(8, 5, 1, 1).data;
     return a[0]! > 180 && a[2]! < 60 && b[2]! > 180 && b[0]! < 60;
   });
-  const instance = runtimeBrowsers.get(remote.browser())!;
-  await runtimeRequest('DELETE', '/browsers/' + instance.id + '/peers/' + id);
+  const instance = runtimeBrowsers.get(remote.browser())?.id ?? engineInstance?.();
+  await runtimeRequest('DELETE', '/browsers/' + instance + '/peers/' + id);
   await operator.waitForFunction(() => !document.querySelector('video.whatsapp-web-media-video.decoded'), { timeout: 22000 });
   await operator.waitForSelector('img.whatsapp-web-frame[src^="data:image/jpeg"]', { visible: true });
   await remote.$eval('#qa-display', el => { (el as HTMLElement).style.background = '#0f0'; });
@@ -460,6 +493,46 @@ async function browserIntegrationsJourney(operator: Page, remote: Page) {
   console.log('Passed native file drop bytes and authenticated PNG screenshot transfer.');
 }
 
+/**
+ * --frames: the JPEG viewer's frame rate while the page animates, and the time from a key press
+ * in the operator's page to the next frame. For comparing protocol 1 with protocol 2.
+ */
+async function measureFrames(page: Page, remote: Page): Promise<void> {
+  const frame = () => page.$eval('img.whatsapp-web-frame', image => (image as HTMLImageElement).src.length + ':' + (image as HTMLImageElement).src.slice(-64));
+  const latencies: number[] = [];
+  for (let i = 0; i < 20; i++) {
+    const before = await frame();
+    const started = performance.now();
+    await page.keyboard.press('KeyX');
+    await page.waitForFunction(previous => {
+      const image = document.querySelector<HTMLImageElement>('img.whatsapp-web-frame');
+      return image && image.src.length + ':' + image.src.slice(-64) !== previous;
+    }, { polling: 'mutation', timeout: 10_000 }, before);
+    latencies.push(performance.now() - started);
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+  await page.$eval('img.whatsapp-web-frame', image => {
+    const seen = new Set<string>();
+    (globalThis as unknown as { wabpFrames: Set<string> }).wabpFrames = seen;
+    new MutationObserver(() => seen.add((image as HTMLImageElement).src.slice(-64))).observe(image, { attributes: true, attributeFilter: ['src'] });
+  });
+  // No named functions inside page scripts: tsx wraps them in a __name helper the page lacks.
+  await remote.evaluate(() => {
+    const box = document.body.appendChild(document.createElement('div'));
+    box.style.cssText = 'position:fixed;left:0;top:0;width:200px;height:200px;font-size:48px';
+    const timer = setInterval(() => {
+      box.textContent = String(Math.random()).slice(2, 8);
+      box.style.background = 'hsl(' + Math.round(Math.random() * 360) + ',60%,40%)';
+    }, 16);
+    setTimeout(() => { clearInterval(timer); box.remove(); }, 3000);
+  });
+  await new Promise(resolve => setTimeout(resolve, 3200));
+  const frames = await page.evaluate(() => (globalThis as unknown as { wabpFrames: Set<string> }).wabpFrames.size);
+  latencies.sort((a, b) => a - b);
+  console.log('Frames: ' + (frames / 3).toFixed(1) + ' per second while animating; key press to next frame: median ' +
+    Math.round(latencies[10]!) + ' ms, p90 ' + Math.round(latencies[18]!) + ' ms.');
+}
+
 async function main() {
   if (!process.argv.includes('--journey')) {
     for (const key of ['viewer contracts', 'keyboard', 'compact layout', 'touch', 'files and clipboard', 'workspace', 'Back navigation']) {
@@ -467,6 +540,6 @@ async function main() {
       assert.ok(run.ok, `${key}\n${run.output}`);
     }
   }
-  await journey(!process.argv.includes('--jpeg'));
+  await journey(protocol || !process.argv.includes('--jpeg'));
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

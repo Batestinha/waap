@@ -1,0 +1,6 @@
+# Lets the WhatsApp Web runtime share a camera into the viewer. Needs a v4l2loopback device
+# at /dev/video71 on the host (exclusive_caps=1), readable and writable by WABP_WEB_VIDEO_GID.
+# Without this file the runtime runs without the camera; everything else works.
+services:
+  whatsapp-web-runtime:
+    devices: ["/dev/video71:/dev/video71:rw"]

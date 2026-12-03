@@ -1,7 +1,27 @@
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { ConsoleMessage, HTTPRequest, Page } from 'puppeteer';
+import type { Browser, ConsoleMessage, HTTPRequest, Page } from 'puppeteer';
+
+/** Kept per kind: 20 failures, a .png and a .json each. */
+const KEPT_FILES = 40;
+const EVIDENCE_NAME = /^([a-z]+)-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.(?:json|png)$/;
+const EVIDENCE_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Where a browser's evidence goes instead of the console's HOME volume. The viewer engine points
+ * it at the browser's shared directory, and the console moves it home with importViewerEvidence.
+ */
+export const evidenceDirectories = new WeakMap<Browser, string>();
+
+function consoleEvidence(): string {
+  return path.join(process.env.HOME || tmpdir(), 'compat-evidence');
+}
+
+async function prune(dir: string, kind: string): Promise<void> {
+  const kept = (await readdir(dir)).filter(entry => entry.startsWith(kind + '-')).sort();
+  for (const old of kept.slice(0, -KEPT_FILES)) await rm(path.join(dir, old), { force: true });
+}
 
 /**
  * A screenshot plus JSON of a failed viewer journey step, kept in the console's HOME volume: the latest
@@ -11,13 +31,32 @@ import type { ConsoleMessage, HTTPRequest, Page } from 'puppeteer';
 export async function saveViewerEvidence(page: Page, kind: string, data: Record<string, unknown>): Promise<void> {
   // Test doubles without a screenshot leave no files behind.
   if (typeof (page as unknown as { screenshot?: unknown }).screenshot !== 'function') return;
-  const dir = path.join(process.env.HOME || tmpdir(), 'compat-evidence');
+  const browser = typeof (page as Partial<Page>).browser === 'function' ? page.browser() : undefined;
+  const dir = (browser && evidenceDirectories.get(browser)) ?? consoleEvidence();
   await mkdir(dir, { recursive: true });
   const name = kind + '-' + new Date().toISOString().replace(/[:.]/g, '-');
   await writeFile(path.join(dir, name + '.json'), JSON.stringify({ url: page.url().split('?')[0], ...data }, null, 2));
   await page.screenshot({ path: path.join(dir, name + '.png') });
-  const kept = (await readdir(dir)).filter(entry => entry.startsWith(kind + '-')).sort();
-  for (const old of kept.slice(0, -40)) await rm(path.join(dir, old), { force: true });
+  await prune(dir, kind);
+}
+
+/** Copies the evidence a viewer engine left in `from` into the console's own folder. Anything else there is ignored. */
+export async function importViewerEvidence(from: string): Promise<number> {
+  let entries: string[];
+  try { entries = await readdir(from); } catch { return 0; }
+  const dir = consoleEvidence();
+  const kinds = new Set<string>();
+  for (const entry of entries.sort()) {
+    const kind = EVIDENCE_NAME.exec(entry)?.[1];
+    if (!kind) continue;
+    const info = await lstat(path.join(from, entry)).catch(() => null);
+    if (!info?.isFile() || info.size > EVIDENCE_BYTES) continue;
+    await mkdir(dir, { recursive: true });
+    await copyFile(path.join(from, entry), path.join(dir, entry));
+    kinds.add(kind);
+  }
+  for (const kind of kinds) await prune(dir, kind);
+  return kinds.size;
 }
 
 /** Console errors, page errors and failed requests while a viewer journey runs (no query strings). */

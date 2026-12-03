@@ -5,6 +5,8 @@ import path from 'node:path';
 import puppeteer from 'puppeteer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OperatorConsoleWhatsAppWebSessionService } from '../src/platform/operatorConsole/whatsappWebSessionService';
+import { readWhatsAppWebWid, StaleControlError } from '../src/platform/operatorConsole/whatsappWebEngine';
+import { browserViewportForDisplay } from '../src/platform/operatorConsole/whatsappWebViewport';
 
 describe('OperatorConsoleWhatsAppWebSessionService', () => {
   const temporaryRoots: string[] = [];
@@ -40,7 +42,8 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
       pages: vi.fn(async () => [page]),
       userAgent: vi.fn(async () => 'Chrome/151.0.0.0'),
       version: vi.fn(async () => 'Chrome/151.0.0.0'),
-      close: vi.fn(async () => { browser.emit('disconnected'); })
+      close: vi.fn(async () => { browser.emit('disconnected'); }),
+      defaultBrowserContext: vi.fn(() => ({ overridePermissions: vi.fn(async () => undefined) }))
     });
     const launch = vi.spyOn(puppeteer, 'launch').mockResolvedValue(browser as never);
     return { service, db, page, browser, cdp, launch, root };
@@ -86,6 +89,64 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await service.shutdown();
   });
 
+  it('releases a drag held by the old controller and drops its late release', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { service, cdp } = browserFixture();
+      await service.start({ whatsAppSessionId: 'session-a' });
+      await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'phone', mode: 'interactive' });
+      await service.dispatchInput({ viewerId: 'phone', kind: 'mouse', type: 'down', x: 10, y: 10, button: 'left', buttons: 1, clickCount: 1 });
+      await service.dispatchInput({ viewerId: 'phone', kind: 'mouse', type: 'move', x: 40, y: 10, button: 'left', buttons: 1 });
+      // The release waits for a minimum hold; control moves during that wait.
+      const up = service.dispatchInput({ viewerId: 'phone', kind: 'mouse', type: 'up', x: 90, y: 10, button: 'left', buttons: 0, clickCount: 1 });
+      await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'desktop', mode: 'interactive' });
+      const mouse = () => cdp.send.mock.calls.filter(call => call[0] === 'Input.dispatchMouseEvent').map(call => (call as unknown[])[1] as { type: string; x: number });
+      expect(mouse().map(event => event.type)).toEqual(['mousePressed', 'mouseMoved', 'mouseReleased']);
+      expect(mouse()[2]).toMatchObject({ x: 40, buttons: 0 });
+      await up;
+      expect(mouse()).toHaveLength(3);
+      await expect(service.dispatchInput({ viewerId: 'phone', kind: 'mouse', type: 'move', x: 60, y: 10, button: 'left', buttons: 1 })).resolves.toEqual({ accepted: false });
+      expect(mouse()).toHaveLength(3);
+      await service.shutdown();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('stops a paste or an action from earlier control before it reaches the page', async () => {
+    const { service, cdp, page } = browserFixture();
+    await service.start({ whatsAppSessionId: 'session-a' });
+    // As if the viewer sidecar's browser had media devices.
+    Object.assign((service as any).engine, { media: true, instance: 'fixture' });
+    cdp.send.mockImplementation(async (method?: string) => method === 'Browser.getWindowForTarget' ? { windowId: 1 } as never : undefined);
+    for (const viewerId of ['desktop', 'phone']) {
+      (service as any).viewers.set(viewerId, { viewerId, whatsAppSessionId: 'session-a', surface: 'page',
+        viewport: { width: 1280, height: 900, layout: 'desktop' }, send: vi.fn() });
+    }
+    await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'desktop', mode: 'interactive' });
+    const earlier = (service as any).epoch as number;
+    let sanitized!: (html: string) => void;
+    const keyboard = { down: vi.fn(async () => undefined), press: vi.fn(async () => undefined), up: vi.fn(async () => undefined) };
+    // Sanitizing the pasted HTML waits until the test releases it; other page reads (the signed-in account) answer at once.
+    const evaluate = vi.fn((_script: unknown, argument?: unknown) => argument === '<b>x</b>'
+      ? new Promise<string>(resolve => { sanitized = resolve; }) : Promise.resolve(null));
+    const clipboardWrites = () => evaluate.mock.calls.filter(call => typeof call[1] === 'object' && call[1] !== null);
+    Object.assign(page, { keyboard, evaluate });
+    const paste = service.integration('desktop', { action: 'paste', text: 'x', html: '<b>x</b>' });
+    await vi.waitFor(() => expect(evaluate).toHaveBeenCalledWith(expect.anything(), '<b>x</b>'));
+    await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'phone', mode: 'interactive' });
+    sanitized('<b>x</b>');
+    await expect(paste).rejects.toMatchObject({ statusCode: 403 });
+    expect(clipboardWrites()).toEqual([]);
+    expect(keyboard.down).not.toHaveBeenCalled();
+    expect(keyboard.press).not.toHaveBeenCalled();
+    // An activate or screenshot issued under the earlier control is refused before any page call.
+    const engine = (service as any).engine;
+    await expect(engine.action(earlier, 'desktop', { action: 'activate', id: '00000000-0000-4000-8000-000000000000' })).rejects.toBeInstanceOf(StaleControlError);
+    await expect(engine.action(earlier, 'desktop', { action: 'screenshot' })).rejects.toBeInstanceOf(StaleControlError);
+    await expect(engine.input(earlier, { kind: 'key', type: 'down', key: 'a', code: 'KeyA' })).resolves.toEqual({ accepted: false });
+    expect(cdp.send.mock.calls.some(call => call[0] === 'DOM.focus' || call[0] === 'Input.dispatchKeyEvent')).toBe(false);
+    await service.shutdown();
+  });
+
   it('preserves the distinction between hover and a held mouse button', async () => {
     const { service, cdp } = browserFixture();
     await service.start({whatsAppSessionId:'session-a'});
@@ -106,7 +167,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await service.dispatchInput({ viewerId: 'desktop', kind: 'mouse', type: 'down', x: 180, y: 274, button: 'left', buttons: 1, clickCount: 1 });
     await service.dispatchInput({ viewerId: 'desktop', kind: 'mouse', type: 'move', x: 181, y: 274, button: 'none', buttons: 0, clickCount: 0 });
     await service.dispatchInput({ viewerId: 'desktop', kind: 'mouse', type: 'up', x: 180, y: 274, button: 'left', buttons: 0, clickCount: 1 });
-    const events = cdp.send.mock.calls.filter(call => call[0] === 'Input.dispatchMouseEvent').map(call => call[1]);
+    const events = cdp.send.mock.calls.filter(call => call[0] === 'Input.dispatchMouseEvent').map(call => (call as unknown[])[1]);
     expect(events).toEqual([]);
     expect(page.mouse.move).toHaveBeenCalledWith(180, 274);
     expect(page.mouse.click).toHaveBeenCalledWith(180, 274, { delay: 40, button: 'left', clickCount: 1 });
@@ -162,7 +223,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     const { service, cdp } = browserFixture();
     await service.start({whatsAppSessionId:'session-a'});
     await service.setControl({whatsAppSessionId:'session-a',viewerId:'phone',mode:'interactive'});
-    const closeNavigation = vi.spyOn((service as any).compactAdapter,'closeNavigation').mockResolvedValue(true);
+    const closeNavigation = vi.spyOn((service as any).engine.compactAdapter,'closeNavigation').mockResolvedValue(true);
     await expect(service.dispatchInput({viewerId:'outsider',kind:'compactBack'})).resolves.toEqual({accepted:false});
     expect(closeNavigation).not.toHaveBeenCalled();
     cdp.send.mockClear();
@@ -439,11 +500,12 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
   it('renders a narrow canvas at native CSS size with high-density frames', async () => {
     const db = whatsappWebDbFixture();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
-    const setViewport = vi.fn(async () => undefined);
+    const engine = fakeEngine('https://web.whatsapp.com/');
+    const setViewport = engine.setViewport;
     const internals = service as unknown as {
       activeWhatsAppSessionId: string | null;
-      currentViewport: { width: number; height: number } | null;
-      page: { setViewport: typeof setViewport; url: () => string } | null;
+      browserWhatsAppSessionId: string | null;
+      engine: unknown;
       viewers: Map<string, {
         viewerId: string;
         surface: 'page' | 'overlay';
@@ -453,8 +515,8 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
       }>;
     };
     internals.activeWhatsAppSessionId = 'session-a';
-    internals.currentViewport = null;
-    internals.page = { setViewport, url: () => 'https://web.whatsapp.com/' };
+    internals.browserWhatsAppSessionId = 'session-a';
+    internals.engine = engine;
     internals.viewers.set('overlay-viewer', {
       viewerId: 'overlay-viewer',
       surface: 'overlay',
@@ -464,17 +526,20 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     });
 
     await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 640, height: 360 })).resolves.toEqual({ accepted: true });
-    expect(setViewport).toHaveBeenCalledWith({ width: 640, height: 360, deviceScaleFactor: 2 });
+    expect(setViewport).toHaveBeenLastCalledWith(expect.objectContaining({ width: 640, height: 360 }));
+    // What the engine renders for that display: native CSS size, high-density frames.
+    expect(browserViewportForDisplay({ width: 640, height: 360, layout: 'auto' })).toEqual({ width: 640, height: 360, deviceScaleFactor: 2 });
   });
 
   it('keeps a large page display viewport at native size', async () => {
     const db = whatsappWebDbFixture();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
-    const setViewport = vi.fn(async () => undefined);
+    const engine = fakeEngine('https://web.whatsapp.com/');
+    const setViewport = engine.setViewport;
     const internals = service as unknown as {
       activeWhatsAppSessionId: string | null;
-      currentViewport: { width: number; height: number } | null;
-      page: { setViewport: typeof setViewport; url: () => string } | null;
+      browserWhatsAppSessionId: string | null;
+      engine: unknown;
       viewers: Map<string, {
         viewerId: string;
         surface: 'page' | 'overlay';
@@ -484,8 +549,8 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
       }>;
     };
     internals.activeWhatsAppSessionId = 'session-a';
-    internals.currentViewport = null;
-    internals.page = { setViewport, url: () => 'https://web.whatsapp.com/' };
+    internals.browserWhatsAppSessionId = 'session-a';
+    internals.engine = engine;
     internals.viewers.set('page-viewer', {
       viewerId: 'page-viewer',
       surface: 'page',
@@ -495,17 +560,19 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     });
 
     await expect(service.dispatchInput({ viewerId: 'page-viewer', kind: 'resize', width: 1600, height: 900 })).resolves.toEqual({ accepted: true });
-    expect(setViewport).toHaveBeenCalledWith({ width: 1600, height: 900, deviceScaleFactor: 1 });
+    expect(setViewport).toHaveBeenLastCalledWith(expect.objectContaining({ width: 1600, height: 900 }));
+    expect(browserViewportForDisplay({ width: 1600, height: 900, layout: 'auto' })).toEqual({ width: 1600, height: 900, deviceScaleFactor: 1 });
   });
 
   it('lets connected view-only canvases resize the browser viewport without shrinking larger surfaces', async () => {
     const db = whatsappWebDbFixture();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
-    const setViewport = vi.fn(async () => undefined);
+    const engine = fakeEngine('https://web.whatsapp.com/');
+    const setViewport = engine.setViewport;
     const internals = service as unknown as {
       activeWhatsAppSessionId: string | null;
-      currentViewport: { width: number; height: number } | null;
-      page: { setViewport: typeof setViewport; url: () => string } | null;
+      browserWhatsAppSessionId: string | null;
+      engine: unknown;
       viewers: Map<string, {
         viewerId: string;
         surface: 'page' | 'overlay';
@@ -515,8 +582,8 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
       }>;
     };
     internals.activeWhatsAppSessionId = 'session-a';
-    internals.currentViewport = null;
-    internals.page = { setViewport, url: () => 'https://web.whatsapp.com/' };
+    internals.browserWhatsAppSessionId = 'session-a';
+    internals.engine = engine;
     internals.viewers.set('page-viewer', {
       viewerId: 'page-viewer',
       surface: 'page',
@@ -533,37 +600,38 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     });
 
     await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 640, height: 480 })).resolves.toEqual({ accepted: true });
-    expect(setViewport).toHaveBeenCalledWith({ width: 1200, height: 700, deviceScaleFactor: 1 });
+    expect(setViewport).toHaveBeenLastCalledWith(expect.objectContaining({ width: 1200, height: 700 }));
 
-    setViewport.mockClear();
+    // A smaller view-only canvas never shrinks the browser below the larger page surface.
     await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 700, height: 500 })).resolves.toEqual({ accepted: true });
-    expect(setViewport).not.toHaveBeenCalled();
+    expect(setViewport).not.toHaveBeenCalledWith(expect.objectContaining({ width: 700 }));
+    expect(setViewport).toHaveBeenLastCalledWith(expect.objectContaining({ width: 1200, height: 700 }));
 
     await expect(service.dispatchInput({ viewerId: 'overlay-viewer', kind: 'resize', width: 1300, height: 800 })).resolves.toEqual({ accepted: true });
-    expect(setViewport).toHaveBeenCalledWith({ width: 1300, height: 800, deviceScaleFactor: 1 });
+    expect(setViewport).toHaveBeenLastCalledWith(expect.objectContaining({ width: 1300, height: 800 }));
   });
 
   it('returns selected remote text only to the active controller', async () => {
     const db = whatsappWebDbFixture();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
-    const evaluate = vi.fn(async () => 'selected text');
+    const engine = { ...fakeEngine('https://web.whatsapp.com/'), input: vi.fn(async () => ({ accepted: true, text: 'selected text' })) };
     const internals = service as unknown as {
       controllerViewerId: string | null;
-      page: { evaluate: typeof evaluate } | null;
+      engine: unknown;
     };
     internals.controllerViewerId = 'controller';
-    internals.page = { evaluate };
+    internals.engine = engine;
 
     await expect(service.dispatchInput({ viewerId: 'viewer', kind: 'copySelection' })).resolves.toEqual({ accepted: false });
     await expect(service.dispatchInput({ viewerId: 'controller', kind: 'copySelection' })).resolves.toEqual({
       accepted: true,
       text: 'selected text'
     });
+    expect(engine.input).toHaveBeenCalledTimes(1);
+    expect(engine.input).toHaveBeenCalledWith(expect.any(Number), { kind: 'copySelection' });
   });
 
   it.each(['injected Store', 'plain WhatsApp Web'])('extracts the browser identity from %s without server-module closures', async (source) => {
-    const db = whatsappWebDbFixture();
-    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
     const evaluate = vi.fn(async (callback: () => unknown) => {
       const browserWindow = source === 'plain WhatsApp Web' ? {
         require: (name: string) => {
@@ -579,13 +647,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
       };
       return Function('window', `return (${callback.toString()})();`)(browserWindow);
     });
-    const internals = service as unknown as {
-      page: { evaluate: typeof evaluate } | null;
-      readCurrentWhatsAppWebWid(): Promise<string | null>;
-    };
-    internals.page = { evaluate };
-
-    await expect(internals.readCurrentWhatsAppWebWid()).resolves.toBe('351912345678@c.us');
+    await expect(readWhatsAppWebWid({ evaluate } as never)).resolves.toBe('351912345678@c.us');
   });
 
   it('persists a matched browser identity once across concurrent status reads', async () => {
@@ -599,11 +661,12 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     } } as never);
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
     const internals = service as unknown as {
-      readCurrentWhatsAppWebWid: () => Promise<string>;
+      engine: unknown;
       identityAddresses: unknown;
       identityStatusForSession: (sessionId: string, running: boolean) => Promise<{ identityStatus: string }>;
     };
-    internals.readCurrentWhatsAppWebWid = async () => '351912345678@c.us';
+    const engine = () => ({ ...fakeEngine('https://web.whatsapp.com/'), account: async () => '351912345678@c.us' });
+    internals.engine = engine();
     internals.identityAddresses = {
       resolveStableIdentityById: async () => ({ id: 'identity-a', addressBookWid: '351912345678@c.us' }),
       findByWid: async () => ({ id: 'identity-a' })
@@ -613,6 +676,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     expect(db.whatsAppAccount.update).toHaveBeenCalledTimes(1);
     expect(db.whatsAppProviderLink.upsert).toHaveBeenCalledTimes(1);
     await service.shutdown();
+    internals.engine = engine();
     await internals.identityStatusForSession('session-a', true);
     expect(db.whatsAppAccount.update).toHaveBeenCalledTimes(2);
   });
@@ -620,21 +684,15 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
   it('repairs an existing browser when active session state was cleared', async () => {
     const db = whatsappWebDbFixture();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
-    const setViewport = vi.fn(async () => undefined);
-    const page = {
-      setViewport,
-      url: vi.fn(() => 'https://web.whatsapp.com/')
-    };
+    const engine = fakeEngine('https://web.whatsapp.com/');
     const internals = service as unknown as {
       activeWhatsAppSessionId: string | null;
       browserWhatsAppSessionId: string | null;
-      browser: unknown | null;
-      page: typeof page | null;
+      engine: unknown | null;
     };
     internals.activeWhatsAppSessionId = null;
     internals.browserWhatsAppSessionId = 'session-a';
-    internals.browser = { close: vi.fn(async () => undefined) };
-    internals.page = page;
+    internals.engine = engine;
 
     await expect(service.start({ whatsAppSessionId: 'session-a' }, 'manual', { width: 1024, height: 640 })).resolves.toMatchObject({
       state: 'running',
@@ -644,37 +702,26 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
       url: 'https://web.whatsapp.com/'
     });
     expect(internals.activeWhatsAppSessionId).toBe('session-a');
-    expect(setViewport).toHaveBeenCalledWith({ width: 1024, height: 640, deviceScaleFactor: 1 });
+    expect(engine.setViewport).toHaveBeenCalledWith(expect.objectContaining({ width: 1024, height: 640 }));
   });
 
   it('closes stale browser state before launching a different WhatsApp session', async () => {
     const db = whatsappWebDbFixture();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
     const closeStaleBrowser = vi.fn(async () => undefined);
-    const page = {
-      setViewport: vi.fn(async () => undefined),
-      url: vi.fn(() => 'https://web.whatsapp.com/')
-    };
-    const replacementPage = {
-      setViewport: vi.fn(async () => undefined),
-      url: vi.fn(() => 'https://web.whatsapp.com/new')
-    };
     const internals = service as unknown as {
       activeWhatsAppSessionId: string | null;
       browserWhatsAppSessionId: string | null;
-      browser: unknown | null;
-      page: typeof page | typeof replacementPage | null;
+      engine: unknown | null;
       launchBrowser: (whatsAppSessionId: string, source: 'manual' | 'page' | 'overlay', viewport: { width?: number; height?: number }) => Promise<void>;
     };
     internals.activeWhatsAppSessionId = 'session-old';
     internals.browserWhatsAppSessionId = 'session-old';
-    internals.browser = { close: closeStaleBrowser };
-    internals.page = page;
+    internals.engine = fakeEngine('https://web.whatsapp.com/', closeStaleBrowser);
     const launchBrowser = vi.fn(async (whatsAppSessionId: string) => {
       internals.activeWhatsAppSessionId = whatsAppSessionId;
       internals.browserWhatsAppSessionId = whatsAppSessionId;
-      internals.browser = { close: vi.fn(async () => undefined) };
-      internals.page = replacementPage;
+      internals.engine = fakeEngine('https://web.whatsapp.com/new');
     });
     internals.launchBrowser = launchBrowser;
 
@@ -693,22 +740,16 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     const db = whatsappWebDbFixture();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db as never);
     const closeBrowser = vi.fn(async () => undefined);
-    const page = {
-      setViewport: vi.fn(async () => undefined),
-      url: vi.fn(() => 'https://web.whatsapp.com/')
-    };
     const internals = service as unknown as {
       activeWhatsAppSessionId: string | null;
       browserWhatsAppSessionId: string | null;
-      browser: unknown | null;
-      page: typeof page | null;
+      engine: unknown | null;
       launchBrowser: (whatsAppSessionId: string, source: 'manual' | 'page' | 'overlay', viewport: { width?: number; height?: number }) => Promise<void>;
     };
     internals.launchBrowser = vi.fn(async (whatsAppSessionId: string) => {
       internals.activeWhatsAppSessionId = whatsAppSessionId;
       internals.browserWhatsAppSessionId = whatsAppSessionId;
-      internals.browser = { close: closeBrowser };
-      internals.page = page;
+      internals.engine = fakeEngine('https://web.whatsapp.com/', closeBrowser);
     });
 
     await expect(service.start({ whatsAppSessionId: 'session-a' }, 'page', { width: 900, height: 600 })).resolves.toMatchObject({
@@ -720,6 +761,18 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     expect(closeBrowser).toHaveBeenCalledTimes(1);
   });
 });
+
+/** What the session service needs from an engine, for tests that bypass Chromium. */
+function fakeEngine(url: string, close = vi.fn(async () => undefined)) {
+  return {
+    isOpen: true, media: false, instance: null,
+    url: () => url, onWhatsAppWeb: () => true,
+    setViewport: vi.fn(async () => undefined), close, reload: vi.fn(async () => undefined),
+    control: vi.fn(async () => undefined), filesControlChanged: vi.fn(), forgetViewer: vi.fn(),
+    filesStatus: () => undefined, account: async () => null,
+    layout: () => ({ compactLayout: 'desktop' as const, chatOpen: false, backAvailable: false, navAvailable: false })
+  };
+}
 
 type BotSettingRow = {
   key: string;

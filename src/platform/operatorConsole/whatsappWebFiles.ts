@@ -143,9 +143,15 @@ export class WhatsAppWebFiles {
   }
 
   download(viewerId: string, id: string): { name: string; body: Readable } {
+    const d = this.downloadPath(viewerId, id);
+    return { name: d.name, body: createReadStream(d.path) };
+  }
+
+  /** The finished download's file, for a reader in another process that shares the directory. */
+  downloadPath(viewerId: string, id: string): { name: string; path: string } {
     const d = this.downloads.get(id);
     if (this.closed || !d?.ready || viewerId !== this.controller() || d.viewerId !== viewerId) throw new Error('This download is no longer available.');
-    return { name: d.name, body: createReadStream(path.join(this.root, 'downloads', d.id)) };
+    return { name: d.name, path: path.join(this.root, 'downloads', d.id) };
   }
 
   async close(): Promise<void> {

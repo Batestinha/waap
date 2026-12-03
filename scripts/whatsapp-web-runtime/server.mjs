@@ -24,6 +24,10 @@ const maxBody = 128 * 1024;
 const closeGraceMs = 8000;
 const camera = '/dev/video71';
 const blackFrame = Buffer.alloc(640 * 480 * 2, Buffer.from([16, 128, 16, 128]));
+// Protocol 2 needs the engine bundle that the viewer image builds. A runtime shipped inside the
+// WABP image has none and speaks only protocol 1, the raw DevTools pipe.
+const engineBundle = new URL('engine.mjs', import.meta.url);
+const protocols = existsSync(engineBundle) ? [1, 2] : [1];
 let interactive = false;
 let identity;
 
@@ -42,7 +46,8 @@ function hello() {
       }
       revision = hash.digest('hex').slice(0, 16);
     }
-    return { protocol: 1, revision, chromium };
+    // `protocol` stays the default for a launch that names none, for consoles that predate `protocols`.
+    return { protocol: 1, protocols, revision, chromium };
   })().catch(error => { identity = undefined; throw error; });
   return identity;
 }
@@ -150,7 +155,12 @@ async function launch(input) {
   // A viewer reopened at once waits for the previous browser to finish saving.
   await Promise.allSettled([...browsers.values()].map(browser => browser.closing));
   if (profiles.has(profile) || (input.media && interactive) || profiles.size >= 2) throw new Error('Browser profile is in use');
-  const instance = { id: randomUUID(), profile, media: input.media === true, peers: new Map(), listeners: new Set() };
+  const protocol = input.protocol === undefined ? 1 : input.protocol;
+  if (!protocols.includes(protocol)) throw new Error('Unsupported protocol');
+  // A compatibility check (protocol 2): the engine runs the live journeys, without media.
+  const check = input.check === true;
+  if (check && (protocol !== 2 || input.media === true)) throw new Error('A check needs protocol 2 and no media');
+  const instance = { id: randomUUID(), profile, media: input.media === true, protocol, check, peers: new Map(), listeners: new Set() };
   profiles.add(profile);
   if (instance.media) interactive = true;
   try {
@@ -173,21 +183,30 @@ async function launch(input) {
         '--remote-debugging-pipe', ...(instance.media ? ['--app=about:blank', '--window-position=0,0', '--window-size=1280,900', '--force-device-scale-factor=1',
           '--auto-select-window-capture-source-by-title=' + instance.env.WABP_SHARE_WINDOW] : [])] })
       .filter(arg => !(instance.media && (arg === '--mute-audio' || arg === 'about:blank')));
+    // Tests only: a local DevTools port lets the journey test watch a protocol 2 page.
+    if (process.env.NODE_ENV === 'test' && process.env.WABP_WEB_QA_DEBUG_PORT === '1') chromeArgs.push('--remote-debugging-port=0');
     // flock survives exec and protects this exact profile across runtime processes.
     const chrome = start('flock', ['-n', '-F', path.join(profile, '.wabp-writer'),
       process.env.PUPPETEER_EXECUTABLE_PATH || '/usr/bin/chromium', ...chromeArgs],
       { env: instance.env, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
     instance.chromium = chrome;
     chrome.stdio[3].on('error', () => {});
-    const endpoint = path.join(instance.files, 'cdp.sock');
+    const endpoint = path.join(instance.files, protocol === 2 ? 'engine.sock' : 'cdp.sock');
     instance.channel = net.createServer(client => {
       if (instance.control || instance.closing) { client.destroy(); return; }
       clearTimeout(instance.connectDeadline);
       instance.control = client;
       client.on('error', () => client.destroy());
       client.once('close', () => { void closeBrowser(instance); });
-      client.pipe(chrome.stdio[3]);
-      chrome.stdio[4].pipe(client);
+      if (protocol === 1) {
+        client.pipe(chrome.stdio[3]);
+        chrome.stdio[4].pipe(client);
+        return;
+      }
+      // Protocol 2: this process drives the browser; the console sends decisions.
+      import(engineBundle.href).then(({ hostEngine }) => hostEngine({ fromBrowser: chrome.stdio[4], toBrowser: chrome.stdio[3], client,
+        media: instance.media, instance: instance.id, files: instance.files, check: instance.check }))
+        .catch(error => { console.error('Viewer engine failed to start', String(error?.message || error).slice(0, 200)); client.destroy(); });
     });
     instance.channel.listen(endpoint);
     await once(instance.channel, 'listening');
@@ -198,7 +217,7 @@ async function launch(input) {
     for (const device of instance.media ? [instance.display, instance.pulse] : []) {
       if (device) void device.done.then(() => closeBrowser(instance));
     }
-    return { id: instance.id, endpoint, files: instance.files, media: instance.media };
+    return { id: instance.id, endpoint, files: instance.files, media: instance.media, protocol };
   } catch (error) { await closeBrowser(instance); throw error; }
 }
 
@@ -295,6 +314,7 @@ async function answer(browser, id, input) {
   if (!browser.media || !['sound', 'microphone', 'camera', 'display', 'share'].includes(input.kind) ||
       typeof input.offer !== 'string' || input.offer.length > 65536 || browser.peers.has(id) || browser.peers.size >= 12) throw new Error('Invalid peer');
   if (input.kind !== 'display' && [...browser.peers.values()].some(p => p.kind === input.kind)) throw new Error('Device in use');
+  if (input.kind === 'camera' && !existsSync(camera)) throw new Error('No camera on this host');
   const peer = { id, kind: input.kind, lifetime: new AbortController() };
   browser.peers.set(id, peer);
   renew(browser, peer);
