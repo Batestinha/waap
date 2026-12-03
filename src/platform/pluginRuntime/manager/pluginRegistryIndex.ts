@@ -147,7 +147,7 @@ export const registryPluginSchema = z.object({
   for (const [index, version] of plugin.versions.entries()) {
     const relationshipProblem = pluginRelationshipProblem(plugin.pluginId, version);
     if (relationshipProblem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index], message: relationshipProblem });
-    try { validatePluginAiTasks(version.aiTasks, version.messageNamespace ?? plugin.pluginId); } catch (error) { ctx.addIssue({ code: 'custom', path: ['versions', index, 'aiTasks'], message: String(error) }); }
+    try { validatePluginAiTasks(version.aiTasks, plugin.pluginId); } catch (error) { ctx.addIssue({ code: 'custom', path: ['versions', index, 'aiTasks'], message: String(error) }); }
     try { validateMemberSubscriptions({ pluginId: plugin.pluginId, ...version }); } catch (error) { ctx.addIssue({ code: 'custom', path: ['versions', index, 'memberSubscriptions'], message: String(error) }); }
     try { validatePluginConsoleOperations({ pluginId: plugin.pluginId, ...version }); } catch (error) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index, 'consoleOperations'], message: error instanceof Error ? error.message : String(error) });

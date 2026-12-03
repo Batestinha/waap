@@ -158,7 +158,7 @@ async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scop
 
 function withTask(row: TaskRoutePreview, declaration: PluginAiTask, pluginId: string): TaskRoutePreview {
   const served = row.accounts[0]?.servedTier;
-  const fallback = served && served !== declaration.tier ? ' No ready eligible ' + declaration.tier + ' model takes priority, so this task uses ' + served + '.' : '';
+  const fallback = served && served !== declaration.tier ? ' No eligible ' + declaration.tier + ' model is ready. This task uses ' + served + '.' : '';
   return { ...row, declaration, pluginId, reason: row.reason + fallback };
 }
 
