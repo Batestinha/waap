@@ -48,7 +48,9 @@ async function main(): Promise<void> {
   const server = createOperatorConsoleServer({ config, auth, accountRuntimes, operations, registry, whatsappLinks, whatsappWeb, notifications });
 
   await server.listen({ host: config.host, port: config.port });
-  void operations.assistantAccounts.discoverExistingTierModels().catch(() => console.warn('AI model tier discovery deferred.'));
+  const refreshModels = () => operations.assistantAccounts.discoverExistingTierModels().catch(() => console.warn('AI model inventory refresh deferred.'));
+  void refreshModels();
+  const catalogTimer = setInterval(() => void refreshModels(), 3_600_000).unref();
   const memberSite = await startMemberArchiveSite({ repoRoot, accountRuntimes, log: (line) => accountRuntimes.appendLauncherLog(line) });
   compatibility.start();
   // Verify and load every installed plugin once in the background, so the first settings page after a release
@@ -86,6 +88,7 @@ async function main(): Promise<void> {
       return;
     }
     shuttingDown = true;
+    clearInterval(catalogTimer);
     await compatibility.stop();
     await whatsappLinks.shutdown();
     await whatsappWeb.shutdown();

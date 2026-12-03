@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { pluginAiTaskSchema, type AiModelTier, type PluginAiTask } from '../../../packages/plugin-sdk/src/ai';
 import { conversationTask, humourTask, translationTask, modelCandidates } from '../nlAssistant/modelTiers';
 import { isValidLocale, normalizeLocale } from '../i18n/locale';
-import { qualificationFingerprint, qualifiedTranslationFingerprints } from '../i18n/routedTranslation';
+import { translationApproved, qualifiedTranslationFingerprints } from '../i18n/routedTranslation';
 import { prepareTranslationBatch } from '../i18n/translationBatch';
 import { hasAvailableTaskAccount, PrismaAssistantAccountRouteStore, type AssistantAccountRecord } from '../nlAssistant/accounts';
 import { PrismaAssistantBudgetStore, usageTotals, type AssistantBudgetSnapshot } from '../nlAssistant/aiBudget';
@@ -47,7 +47,7 @@ async function readScope(db: PrismaClient, runtimeBindingId: string, scopeId: st
 type Scope = Awaited<ReturnType<typeof readScope>>;
 
 function publicAccount(account: AssistantAccountRecord & { servedTier?: AiModelTier },  now: Date): PreviewAccount {
-  return { id: account.id, label: account.label, model: account.model, locality: assistantAccountLocality(account),
+  return { id: account.id, label: account.label, model: account.model, ...(account.selectedEffort && { effort: account.selectedEffort }), locality: assistantAccountLocality(account),
     ...(account.servedTier && { servedTier: account.servedTier }), cooling: assistantAccountIsCooling(account, now) };
 }
 
@@ -57,26 +57,32 @@ function outcome(task: TaskRoutePreview['task'], status: string, reason: string,
 
 function routed(task: 'conversations' | 'translation' | 'plugin', available: AssistantAccountRecord[], scope: AssistantScopeLocality,
   locality: AssistantTaskLocality, promptTokens: number, outputTokens: number, budget: AssistantBudgetSnapshot, now: Date, declaration: PluginAiTask = conversationTask,
-  eligible?: (account: AssistantAccountRecord) => boolean): TaskRoutePreview {
+  eligible?: (account: AssistantAccountRecord) => boolean, replyEffort?: string, timeoutMs?: number): TaskRoutePreview {
   const fallback = task === 'translation' ? 'Stored wording' : 'Unavailable';
   if (monthlyLimitReached(budget.installation.limits, usageTotals(budget.installation.usage))) {
     return outcome(task, fallback, 'The installation has reached its monthly AI limit.');
   }
   const callable = available.filter(account => account.accessType === 'subscription' || Boolean(account.encryptedCredential));
-  const plan = planAssistantRoute({ accounts: callable, scope, task: locality, promptTokens, outputTokens, now, tier: declaration.tier, eligible,
+  const plan = planAssistantRoute({ accounts: callable, scope, task: locality, promptTokens, outputTokens, now, tier: declaration.tier, selection: { ...declaration.reasoning,
+      ...(task === 'conversations' && { conversation: true, hint: replyEffort === 'auto' ? undefined : replyEffort }) },
+    deadlineMs: timeoutMs ?? (task === 'translation' ? 45_000 : 30_000), eligible,
     usage: accountId => usageTotals(budget.accounts.get(accountId)) });
+  const reasons = { locality: 'excluded by the locality policy', budget: 'at the monthly limit', context: 'too little model context', deadline: 'benchmark latency exceeds the deadline' };
   const accounts = plan.attempts.map(account => publicAccount(account, now));
   if (accounts.length) {
     const first = accounts[0]!;
+    const preferred = declaration.reasoning?.preferred;
+    const preferredSkips = plan.skipped.filter(skip => skip.preferred).map(skip => reasons[skip.code]);
+    const effortReason = preferred && plan.attempts[0]!.preferenceDistance > 0 ? ' Preferred ' + preferred + ' effort: ' +
+      ([...new Set(preferredSkips)].join(', ') || 'no ready matching configuration at this tier') + '.' : '';
     return outcome(task, first.locality === 'cloud' ? 'Cloud' : 'Local',
-      first.cooling ? 'All eligible accounts are cooling down. The router can try them as a last resort.'
+      (first.cooling ? 'All eligible accounts are cooling down. The router can try them as a last resort.'
         : task === 'translation' ? 'These accounts are approved for this language direction, in attempt order.'
-          : 'Eligible models are shown in attempt order.', accounts);
+          : 'Eligible models are shown in attempt order.') + effortReason, accounts);
   }
-  const reasons = { locality: 'excluded by the locality policy', budget: 'at the monthly limit', context: 'too little model context' };
   const skipped = [...new Set(plan.skipped.map(item => reasons[item.code]))];
   return outcome(task, fallback, skipped.length ? 'No eligible account (' + skipped.join(', ') + ').'
-    : 'No enabled, signed-in account is eligible.');
+    : declaration.reasoning?.minimum ? 'No qualified configuration meets the minimum ' + declaration.reasoning.minimum + ' reasoning effort.' : 'No enabled, signed-in account is eligible.');
 }
 
 function conversations(accounts: AssistantAccountRecord[], scope: Scope | null, budget: AssistantBudgetSnapshot, now: Date) {
@@ -90,7 +96,8 @@ function conversations(accounts: AssistantAccountRecord[], scope: Scope | null, 
     return outcome('conversations', 'Deterministic replies', 'There is no available cloud account enabled for conversations.');
   }
   return routed('conversations', pool, scope?.locality ?? 'any', ASSISTANT_CONVERSATION_TASK.locality,
-    0, ASSISTANT_TURN_OUTPUT_TOKENS, budget, now);
+    0, ASSISTANT_TURN_OUTPUT_TOKENS, budget, now, conversationTask, undefined, config?.model.reasoningEffort,
+    config && config.model.turnTimeoutSeconds * 1000);
 }
 
 async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scope: Scope | null,
@@ -174,10 +181,10 @@ export async function aiRoutingPreview(db: PrismaClient, input: unknown, now = n
   const replies = conversations(accounts, scope, budget, now);
   const classifiers = await humour(db, accounts, scope, budget, now);
   const minimum = prepareTranslationBatch(sourceLocale, targetLocale, []);
-  const eligible = (account: AssistantAccountRecord) => qualified.has(qualificationFingerprint(account));
+  const eligible = (account: AssistantAccountRecord) => translationApproved(qualified, account);
   function translationRoute(declaration: PluginAiTask) {
     if (sourceLocale === targetLocale) return outcome('translation', 'Stored wording', 'The source and target languages match.');
-    if (!accounts.some(account => modelCandidates(account, declaration.tier).some(eligible))) {
+    if (!accounts.some(account => modelCandidates(account, declaration.tier, declaration.reasoning).some(eligible))) {
       return outcome('translation', 'Stored wording', 'No active model is qualified for this direction at the requested tier or above.');
     }
     return routed('translation', accounts, scope?.locality ?? 'any', 'local-first', minimum.tokens - minimum.request.outputTokens,

@@ -1,3 +1,8 @@
+import { AI_MODEL_TIERS } from '../../../packages/plugin-sdk/src/ai';
+import { gradeSchema, gradeListSchema, inventorySchema, readGrades, readInventory, referenceCatalogVersion, referenceGrades,
+  supportedWireEffort, wireEfforts, type CatalogModel, type ModelGrade } from '../nlAssistant/modelCatalog';
+import { BENCHMARK_CALL_LIMIT, evaluateModelConfiguration } from '../nlAssistant/modelBenchmark';
+import { PrismaAssistantBudgetStore } from '../nlAssistant/aiBudget';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { PrismaAuditLogger } from '../audit/auditLog';
@@ -21,7 +26,7 @@ import {
   type AssistantAccountModelFactory,
   type AssistantAccountRecord
 } from '../nlAssistant';
-import { knownTierModel, tierModels } from '../nlAssistant/modelTiers';
+import { modelCandidates, tierModels } from '../nlAssistant/modelTiers';
 import { logger } from '../logging/logger';
 import { SecretStore } from '../security/secretStore';
 import { assistantAccountContextTokens, assistantAccountLocality } from '../nlAssistant/aiRouting';
@@ -75,6 +80,7 @@ const createSchema = z.object({
 const updateSchema = z.object({
   label: z.string().trim().min(1).max(120).optional(),
   model: modelIdSchema.optional(),
+  automaticTier: z.enum(AI_MODEL_TIERS).optional(),
   tierModels: z.object({ fast: modelIdSchema.nullable().optional(), balanced: modelIdSchema.nullable().optional(), frontier: modelIdSchema.nullable().optional() }).strict().optional(),
   endpoint: z.string().url().or(z.literal('')).optional(),
   apiKey: z.string().min(1).max(8192).optional(),
@@ -110,13 +116,26 @@ type AccountRow = Awaited<ReturnType<PrismaClient['assistantModelAccount']['find
 
 /** The only shape that leaves the server; credentials never do. */
 export function publicAssistantAccount(account: AccountRow, usage: AssistantUsageCounters = EMPTY_USAGE) {
+  const inventory = readInventory(account.modelInventory);
+  const configured = tierModels(account);
+  const candidates = modelCandidates(account, 'fast');
+  const controls = [...referenceGrades(account.provider, account.accessType, account.endpoint), ...readGrades(account.modelGrades)];
   return {
     id: account.id,
     label: account.label,
     provider: account.provider,
     accessType: account.accessType,
     model: account.model,
-    tierModels: tierModels(account),
+    tierModels: configured,
+    disabledTiers: AI_MODEL_TIERS.filter(t => t === 'fast' ? account.fastModel === '' : t === 'frontier' ? account.frontierModel === '' : !account.balancedTierEnabled),
+    catalogVersion: referenceCatalogVersion,
+    inventoryCheckedAt: account.inventoryCheckedAt?.toISOString() ?? null,
+    inventorySource: inventory?.source ?? null,
+    inventory: inventory?.models.map(model => ({
+      id: model.id, label: model.label, efforts: [...new Set(['default', ...(model.efforts ?? []),
+        ...controls.filter(g => g.model === model.id && g.revision === model.revision).map(g => g.effort)])],
+      profiles: candidates.filter(c => c.model === model.id).map(c => ({ effort: c.selectedEffort, tier: c.servedTier, source: c.selectedBy }))
+    })) ?? [],
     endpoint: account.endpoint ?? '',
     reasoningEffort: account.reasoningEffort,
     reasoningEfforts: ASSISTANT_REASONING_EFFORTS_BY_PROVIDER[account.provider as keyof typeof ASSISTANT_REASONING_EFFORTS_BY_PROVIDER] ?? [],
@@ -169,8 +188,8 @@ export class AssistantAccountsService {
         resetsAt: nextUsagePeriodStart(now).toISOString(),
         installation: { ...parseInstallationLimits(setting?.valueJson), usage: usage('installation', ASSISTANT_INSTALLATION_SUBJECT) },
         tasks: rows.filter(row => row.subjectKind === 'task').map(row => {
-          const [pluginId, taskId, requested, served, model, accountId] = JSON.parse(row.subjectId) as string[];
-          return { pluginId, taskId, requested, served, model, accountId, usage: usageCounters(row) };
+          const [pluginId, taskId, requested, served, model, accountId, effort, minimum, preferred] = JSON.parse(row.subjectId) as string[];
+          return { pluginId, taskId, requested, served, model, accountId, effort, minimum, preferred, usage: usageCounters(row) };
         }),
         features: rows.filter((row) => row.subjectKind === 'plugin').map((row) => ({ pluginId: row.subjectId, usage: usageCounters(row) }))
       }
@@ -210,6 +229,7 @@ export class AssistantAccountsService {
           label,
           provider: input.provider,
           accessType: input.accessType,
+          preferBaseModel: Boolean(input.model),
           model: input.model || DEFAULT_ASSISTANT_MODEL_BY_PROVIDER[input.provider],
           endpoint: input.endpoint || null,
           enabled: input.enabled ?? true,
@@ -239,11 +259,13 @@ export class AssistantAccountsService {
       where: { id },
       data: {
         ...(input.label !== undefined ? { label: input.label } : {}),
-        ...(input.model !== undefined ? { model: input.model, balancedTierEnabled: true } : {}),
+        ...(input.automaticTier === 'fast' && { fastModel: null }), ...(input.automaticTier === 'frontier' && { frontierModel: null }),
+        ...(input.automaticTier === 'balanced' && { balancedTierEnabled: true, preferBaseModel: false }),
+        ...(input.model !== undefined ? { model: input.model, balancedTierEnabled: true, preferBaseModel: true } : {}),
         ...(input.tierModels?.fast !== undefined ? { fastModel: input.tierModels.fast ?? '' } : {}),
         ...(input.tierModels?.frontier !== undefined ? { frontierModel: input.tierModels.frontier ?? '' } : {}),
         ...(input.tierModels?.balanced !== undefined ? { balancedTierEnabled: input.tierModels.balanced !== null,
-          ...(input.tierModels.balanced && { model: input.tierModels.balanced }) } : {}),
+          ...(input.tierModels.balanced && { model: input.tierModels.balanced, preferBaseModel: true }) } : {}),
         ...(input.endpoint !== undefined ? { endpoint: input.endpoint || null } : {}),
         ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
         ...(input.conversationEnabled !== undefined ? { conversationEnabled: input.conversationEnabled } : {}),
@@ -256,6 +278,8 @@ export class AssistantAccountsService {
         ...(input.apiKey !== undefined || input.model !== undefined || input.endpoint !== undefined || input.reasoningEffort !== undefined ? {
           health: 'untested', lastErrorCode: null, consecutiveFailures: 0, cooldownUntil: null
         } : {}),
+        ...(input.apiKey !== undefined || input.endpoint !== undefined && (input.endpoint || null) !== existing.endpoint
+          ? { modelGrades: Prisma.DbNull, modelInventory: { source: 'provider', models: [] }, inventoryCheckedAt: null } : {}),
         ...(input.apiKey !== undefined ? { encryptedCredential: await new SecretStore(this.config).encryptSecretAsync(input.apiKey) } : {})
       }
     });
@@ -319,37 +343,135 @@ export class AssistantAccountsService {
     }
   }
 
-  /** Run outside model dispatch. A manual selection wins any race with discovery. */
-  async discoverTierModels(account: AccountRow) {
-    if (account.fastModel !== null && account.frontierModel !== null) return;
-    try {
-      const ids = new Set<string>();
-      await (this.options.catalog ?? listAssistantAccountModels)(account as AssistantAccountRecord, this.config, { runtime: this.runtime(),
-        onConfirmed: models => models.forEach(model => ids.add(model.id)) });
-      for (const tier of ['fast', 'frontier'] as const) {
-        const field = tier === 'fast' ? 'fastModel' : 'frontierModel';
-        const model = knownTierModel(account.provider, tier, ids);
-        if (!model || account[field] !== null) continue;
-        await this.db.assistantModelAccount.updateMany({ where: { id: account.id, enabled: true, [field]: null,
-          endpoint: account.endpoint, encryptedCredential: account.encryptedCredential }, data: { [field]: model } });
+  private async refreshInventory(account: AccountRow, inspectModel?: string) {
+    let confirmed: CatalogModel[] = [];
+    const catalog = await (this.options.catalog ?? listAssistantAccountModels)(account as AssistantAccountRecord, this.config, {
+      runtime: this.runtime(), inspectModel, onConfirmed: rows => { confirmed = rows; }
+    });
+    let models = catalog.source === 'suggested' ? catalog.models : confirmed;
+    const prior = readInventory(account.modelInventory);
+    if (account.provider === 'ollama' && prior) {
+      const old = new Map(prior.models.map(m => [m.id, m]));
+      models = models.map(m => {
+        const before = old.get(m.id);
+        return m.id !== (inspectModel ?? account.model) && m.revision && before?.revision === m.revision ? { ...before, ...m } : m;
+      });
+    }
+    if (catalog.partial) {
+      const merged = new Map(models.map(model => [model.id, model]));
+      if (prior && prior.source !== 'suggested') for (const model of prior.models) {
+        if (!merged.has(model.id) && merged.size < 1000) merged.set(model.id, model);
       }
-    } catch { logger.debug({ accountId: account.id }, 'Tier model catalog unavailable'); }
+      models = [...merged.values()];
+    }
+    const value = inventorySchema.parse({ source: catalog.source, partial: Boolean(catalog.partial), models });
+    await this.db.assistantModelAccount.updateMany({ where: { id: account.id, updatedAt: account.updatedAt,
+      encryptedCredential: account.encryptedCredential, endpoint: account.endpoint },
+      data: { modelInventory: value as Prisma.InputJsonValue, inventoryCheckedAt: new Date() } });
+    return catalog;
+  }
+
+  async discoverTierModels(account: AccountRow) {
+    try { await this.refreshInventory(account); }
+    catch { logger.debug({ accountId: account.id }, 'Model inventory refresh deferred'); }
   }
 
   async discoverExistingTierModels() {
     const accounts = await this.db.assistantModelAccount.findMany({ where: { enabled: true, health: { not: 'needs_sign_in' },
-      OR: [{ fastModel: null }, { frontierModel: null }] }, orderBy: { position: 'asc' } });
+      OR: [{ inventoryCheckedAt: null }, { inventoryCheckedAt: { lt: new Date(Date.now() - 86_400_000) } }] }, orderBy: { position: 'asc' } });
     for (const account of accounts) await this.discoverTierModels(account);
   }
 
-  async models(id: string) {
-    const account = await this.require(id);
-    try {
-      return await listAssistantAccountModels(account as AssistantAccountRecord, this.config, { runtime: this.runtime() });
-    } catch (error) {
+  async models(id: string, inspectModel?: unknown) {
+    const model = modelIdSchema.optional().parse(inspectModel);
+    try { return await this.refreshInventory(await this.require(id), model); }
+    catch (error) {
       const failure = classifyAssistantFailure(error);
-      // Not a 5xx: the public gateway replaces those bodies, which would hide the reason.
-      throw httpError(422, assistantFailureDetail(error) ?? (failure.code === 'subscription_not_signed_in' ? 'Sign in to list this account\'s models.' : `Could not list models (${failure.code}).`));
+      throw httpError(422, assistantFailureDetail(error) ?? `Could not refresh model inventory (${failure.code}).`);
+    }
+  }
+
+  private inventoryModel(account: AccountRow, modelId: string) {
+    const inventory = readInventory(account.modelInventory);
+    const model = inventory?.models.find(m => m.id === modelId);
+    if (!model || inventory?.source === 'suggested' && !Object.values(tierModels(account)).includes(modelId)) {
+      throw httpError(422, 'Select a confirmed model, or explicitly configure the suggested model on this account first.');
+    }
+    return model;
+  }
+
+  private async saveGrade(account: AccountRow, grade: ModelGrade) {
+    await this.db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "AssistantModelAccount" WHERE id = ${account.id} FOR UPDATE`;
+      const current = await tx.assistantModelAccount.findUniqueOrThrow({ where: { id: account.id } });
+      if (account.encryptedCredential !== current.encryptedCredential || account.endpoint !== current.endpoint ||
+        this.inventoryModel(current, grade.model).revision !== grade.revision) throw httpError(409, 'Model or account changed. Refresh its inventory.');
+      const matches = (g: ModelGrade) => g.model === grade.model && g.effort === grade.effort && g.revision === grade.revision;
+      const grades = readGrades(current.modelGrades);
+      if (JSON.stringify(grades.find(matches)) !== JSON.stringify(readGrades(account.modelGrades).find(matches))) {
+        throw httpError(409, 'Another operator changed this configuration during evaluation.');
+      }
+      await tx.assistantModelAccount.update({ where: { id: account.id },
+        data: { modelGrades: gradeListSchema.parse([...grades.filter(g => !matches(g)), grade]) as Prisma.InputJsonValue } });
+    });
+  }
+
+  async assignTier(id: string, body: unknown) {
+    const input = z.object({ model: modelIdSchema, effort: z.enum(wireEfforts), tier: z.enum(AI_MODEL_TIERS) }).strict().parse(body);
+    const account = await this.require(id);
+    const model = this.inventoryModel(account, input.model);
+    const controls = [...referenceGrades(account.provider, account.accessType, account.endpoint), ...readGrades(account.modelGrades)];
+    if (!supportedWireEffort(account.provider, account.accessType, input.effort) || input.effort !== 'default' &&
+      !model.efforts?.includes(input.effort) && !controls.some(g => g.model === model.id && g.revision === model.revision && g.effort === input.effort)) {
+      throw httpError(422, 'This effort has not been verified for this model.');
+    }
+    await this.saveGrade(account, gradeSchema.parse({ ...input, revision: model.revision, source: 'operator',
+      version: referenceCatalogVersion, measuredAt: new Date().toISOString() }));
+    await this.record('model_tier_assigned', account);
+    return publicAssistantAccount(await this.require(id));
+  }
+
+  async benchmark(id: string, body: unknown) {
+    const input = z.object({ model: modelIdSchema, effort: z.enum(wireEfforts), ceiling: z.enum(AI_MODEL_TIERS),
+      maxCalls: z.literal(BENCHMARK_CALL_LIMIT), runId: z.string().uuid() }).strict().parse(body);
+    const account = await this.require(id);
+    const model = this.inventoryModel(account, input.model);
+    if (!account.enabled || account.health === 'needs_sign_in' || !supportedWireEffort(account.provider, account.accessType, input.effort)) {
+      throw httpError(422, 'The account or effort is unavailable.');
+    }
+    if (input.effort !== 'default' && (account.provider === 'ollama' || account.accessType === 'subscription') &&
+      !model.efforts?.includes(input.effort)) throw httpError(422, 'This access path has not confirmed the effort.');
+    const key = 'ai.benchmark.' + input.runId;
+    const receipt = await this.db.botSetting.createMany({ data: [{ key, valueJson: { accountId: id, status: 'started', ...input } }], skipDuplicates: true });
+    if (!receipt.count) throw httpError(409, 'This benchmark was already requested.');
+    const budget = new PrismaAssistantBudgetStore(this.db);
+    const pluginId = 'core.routing-benchmark';
+    const candidate = { ...account, model: model.id } as AssistantAccountRecord;
+    if (candidate.provider === 'google' && candidate.endpoint) candidate.endpoint = candidate.endpoint.replace(/(\/models\/)[^/?#:]+(:generateContent)/, '$1' + encodeURIComponent(model.id) + '$2');
+    try {
+      const adapter = await assistantAccountModelFactory(this.config, { subscription: this.options.subscription })(candidate);
+      const report = await evaluateModelConfiguration(async request => {
+        const current = await this.require(id);
+        if (!current.enabled || current.health === 'needs_sign_in' || current.encryptedCredential !== account.encryptedCredential || current.endpoint !== account.endpoint ||
+          this.inventoryModel(current, model.id).revision !== model.revision) throw httpError(409, 'Account or model changed during benchmark.');
+        const now = new Date();
+        if ((await budget.reserveCall({ account: current, pluginId, now })).kind !== 'reserved') throw httpError(422, 'AI budget reached.');
+        let failed = true, inputTokens = 0, outputTokens = 0;
+        try {
+          if (!adapter.classify) throw httpError(422, 'Structured completions are unavailable.');
+          const result = await adapter.classify({ ...request, selectedEffort: input.effort, signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]) });
+          failed = false; inputTokens = result.inputTokens ?? 0; outputTokens = result.outputTokens ?? 0;
+          return result;
+        } finally { await budget.recordCall({ accountId: id, pluginId, now, failed, inputTokens, outputTokens }); }
+      }, AbortSignal.timeout(95_000), input.ceiling);
+      await this.saveGrade(account, gradeSchema.parse({ model: model.id, revision: model.revision, effort: input.effort, source: 'benchmark',
+        tier: report.tier, version: report.version, measuredAt: report.measuredAt, latencyMs: Math.max(...report.cases.map(c => c.durationMs)),
+        successRate: report.cases.filter(c => c.correct).length / report.cases.length }));
+      await this.db.botSetting.update({ where: { key }, data: { valueJson: { accountId: id, ...input, report } } });
+      return report;
+    } catch (error) {
+      await this.db.botSetting.update({ where: { key }, data: { valueJson: { accountId: id, ...input, status: 'stopped' } } });
+      throw error;
     }
   }
 
@@ -363,13 +485,17 @@ export class AssistantAccountsService {
   }
 
   async loginState(id: string) {
-    await this.requireSubscription(id);
+    const previous = await this.requireSubscription(id);
     const login = await assistantSubscriptionFetch(this.requireRuntime(), this.loginPath(id)) as { status?: string; identity?: unknown } | null;
     if (login?.status === 'succeeded') {
       // Polled repeatedly; only the first sight of a finished sign-in changes the row.
+      const identity = login.identity ?? {};
+      const changed = JSON.stringify(previous.identityJson) !== JSON.stringify(identity);
+      if (previous.health === 'ready' && !changed) return login;
       const updated = await this.db.assistantModelAccount.updateMany({
-        where: { id, health: { not: 'ready' } },
-        data: { health: 'ready', identityJson: (login.identity ?? {}) as Prisma.InputJsonValue, lastErrorCode: null,
+        where: { id, updatedAt: previous.updatedAt },
+        data: { health: 'ready', ...(changed && { modelInventory: { source: 'client', models: [] }, modelGrades: Prisma.DbNull, inventoryCheckedAt: null }),
+          identityJson: (login.identity ?? {}) as Prisma.InputJsonValue, lastErrorCode: null,
           consecutiveFailures: 0, cooldownUntil: null, lastCheckedAt: new Date() }
       });
       if (updated.count > 0) {

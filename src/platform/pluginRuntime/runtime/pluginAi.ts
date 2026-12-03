@@ -50,7 +50,7 @@ export function pluginAi(manifest: PluginManifest, i18n: I18nService, config: Ap
     } catch { return { kind: 'unavailable', reason: 'invalid-input' }; }
     const router = new FailoverAssistantModel({
       store: new PrismaAssistantAccountRouteStore(db), budget: new PrismaAssistantBudgetStore(db),
-      task: { pluginId, id: task.id, tier: task.tier, locality: 'local-first' },
+      task: { pluginId, id: task.id, tier: task.tier, reasoning: task.reasoning, locality: 'local-first' },
       scopeLocality: () => resolveAssistantScopeLocality(db, scopeId, config.WHATSAPP_ACCOUNT_ID),
       createModel: assistantAccountModelFactory(config), attemptTimeoutMs: 30_000, turnBudgetMs: 60_000
     });

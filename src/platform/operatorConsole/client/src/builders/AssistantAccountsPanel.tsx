@@ -5,7 +5,7 @@ import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Alert, App, Button, Card, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, theme, Typography } from 'antd';
-import { ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Plus, Trash2 } from 'lucide-react';
+import { RefreshCw, ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Plus, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../api/client';
 import { AI_ACCOUNTS_API as BASE } from '../../../aiRoutingContract';
 
@@ -31,7 +31,7 @@ export interface AssistantBudget {
   periodKey: string;
   resetsAt: string;
   installation: { monthlyCallLimit: number | null; monthlyTokenLimit: number | null; usage: AssistantUsage };
-  tasks?: Array<{ pluginId: string; taskId: string; requested: string; served: string; model: string; accountId: string; usage: AssistantUsage }>;
+  tasks?: Array<{ pluginId: string; taskId: string; requested: string; served: string; model: string; accountId: string; effort?: string; minimum?: string; preferred?: string; usage: AssistantUsage }>;
   features: Array<{ pluginId: string; usage: AssistantUsage }>;
 }
 
@@ -76,6 +76,10 @@ export interface AssistantAccount {
   accessType: 'api' | 'subscription';
   model: string;
   tierModels?: Record<ModelTier, string | null>;
+  disabledTiers?: ModelTier[];
+  inventorySource?: string | null;
+  inventoryCheckedAt?: string | null;
+  inventory?: Array<ModelOption & { profiles: Array<{ tier: ModelTier; effort: string; source: string }> }>;
   endpoint: string;
   reasoningEffort: string | null;
   reasoningEfforts: string[];
@@ -123,13 +127,13 @@ function ModelSelect(props: { account: AssistantAccount; tier: ModelTier; disabl
       style={{ minWidth: 180, maxWidth: '100%' }}
       popupMatchSelectWidth={false}
       aria-label={`${props.tier} model for ${account.label}`}
-      placeholder="Unassigned" allowClear
-      value={chosen || undefined}
+      placeholder="Automatic" allowClear
+      value={account.disabledTiers?.includes(props.tier) ? '__disabled__' : chosen || '__auto__'}
       disabled={props.disabled}
       loading={loading}
-      options={options}
+      options={[{ value: '__auto__', label: 'Automatic' }, { value: '__disabled__', label: 'Disabled' }, ...options]}
       onOpenChange={open => { setSearch(''); load(open); }}
-      onChange={value => props.onSelect(value ?? null)}
+      onChange={value => props.onSelect(value === '__disabled__' ? null : value ?? '__auto__')}
       dropdownRender={(menu) => (
         <>
           {error ? <Alert type="error" showIcon message={error} style={{ margin: 4, maxWidth: 360 }} /> : null}
@@ -184,6 +188,7 @@ function AccountRow(props: {
   onToggle: (enabled: boolean) => void;
   onTest: () => void;
   onEdit: () => void;
+  onInventory: () => void;
   onSignIn: () => void;
   onModel: (tier: ModelTier, model: string | null) => void;
   onEffort: (effort: string | null) => void;
@@ -209,6 +214,7 @@ function AccountRow(props: {
         {account.conversationEnabled === false && <Tag>Excluded from replies</Tag>}
         {modelTiers.map(tier => <Space key={tier} size={4}><Typography.Text>{tier[0]!.toUpperCase() + tier.slice(1)}</Typography.Text>
           <ModelSelect account={account} tier={tier} disabled={props.busy} onSelect={model => props.onModel(tier, model)} /></Space>)}
+        <Button size="small" onClick={props.onInventory}>Model inventory</Button>
         <EffortSelect account={account} disabled={props.busy} onSelect={props.onEffort} />
         {account.identity?.email ? <Typography.Text type="secondary">{account.identity.email}</Typography.Text> : null}
         <Tag color={account.enabled ? health.color : 'default'}>{account.enabled ? health.label : 'Inactive'}</Tag>
@@ -319,6 +325,53 @@ function SignInModal(props: { account: AssistantAccount; onClose: () => void }):
   );
 }
 
+function InventoryDialog({ account, onClose, reload }: { account: AssistantAccount; onClose: () => void; reload: () => Promise<void> }) {
+  const [model, setModel] = useState('');
+  const [effort, setEffort] = useState('default');
+  const [tier, setTier] = useState<ModelTier>('balanced');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const selected = account.inventory?.find(m => m.id === model);
+  const verified = selected?.efforts ?? [];
+  const levels = [...new Set([...verified, ...(account.accessType === 'api' && ['openai','anthropic','openrouter'].includes(account.provider)
+    ? ['low','medium','high'] : [])])];
+  const base = BASE + '/' + encodeURIComponent(account.id);
+  async function act(kind: 'refresh' | 'assign' | 'benchmark') {
+    setBusy(true);
+    setStatus('');
+    try {
+      if (kind === 'refresh') await api(base + '/models' + (model ? '?model=' + encodeURIComponent(model) : ''));
+      if (kind === 'assign') await api(base + '/model-tier', { method: 'PUT', bodyJson: { model, effort, tier } });
+      if (kind === 'benchmark') {
+        const report = await api<{ tier: ModelTier | null; cases: Array<{ correct: boolean }> }>(base + '/benchmark', { method: 'POST',
+          bodyJson: { model, effort, ceiling: tier, maxCalls: 3, runId: crypto.randomUUID() } });
+        setStatus(report.cases.filter(c => c.correct).length + '/3 correct · ' + (report.tier ?? 'Unqualified'));
+      }
+      await reload();
+    } catch (error) { setStatus(errorMessage(error)); } finally { setBusy(false); }
+  }
+  return <Modal title={'Model inventory · ' + account.label} open onCancel={onClose} footer={null}>
+    <Space direction="vertical" className="full-width">
+      <Space wrap><Button icon={<RefreshCw size={14} />} loading={busy} onClick={() => void act('refresh')}>{account.provider === 'ollama' && selected ? 'Refresh model controls' : 'Refresh catalog'}</Button>
+        <Typography.Text type="secondary">{account.inventorySource === 'suggested' ? 'Suggested by provider' :
+          account.inventoryCheckedAt ? 'Checked ' + new Date(account.inventoryCheckedAt).toLocaleString() : 'Awaiting discovery'}</Typography.Text></Space>
+      <Form layout="vertical">
+        <Form.Item label="Model"><Select showSearch optionFilterProp="label" placeholder="Choose a model" value={model || undefined}
+          options={account.inventory?.map(m => ({ value: m.id, label: m.label === m.id ? m.id : m.label + ' (' + m.id + ')' }))}
+          onChange={value => { setModel(value); setEffort('default'); setStatus(''); }} /></Form.Item>
+        {selected && <><Space wrap>{selected.profiles.length ? selected.profiles.map(p => <Tag key={p.effort}>{p.effort} · {p.tier} · {p.source}</Tag>) : <Tag>Unclassified</Tag>}</Space>
+          <Form.Item label="Reasoning effort"><Select value={effort} onChange={setEffort} options={levels.map(value => ({
+            value, label: verified.includes(value) ? value : value + ' (benchmark required)' }))} /></Form.Item>
+          <Form.Item label="Tier to assign or evaluate"><Select value={tier} onChange={setTier} options={modelTiers.map(value => ({ value, label: value }))} /></Form.Item>
+          <Space wrap><Button disabled={busy || !verified.includes(effort)} onClick={() => void act('assign')}>Assign tier</Button>
+            <Popconfirm title="Run three synthetic model calls?" description={account.accessType === 'subscription' ? 'Uses up to three requests from this subscription and its AI budget.' : 'Uses this account and its AI budget. Each response is capped at 1,024 output tokens.'}
+              onConfirm={() => act('benchmark')}><Button disabled={busy} icon={<Play size={14} />}>Benchmark</Button></Popconfirm></Space></>}
+      </Form>
+      {status && <Typography.Text role="status">{status}</Typography.Text>}
+    </Space>
+  </Modal>;
+}
+
 export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElement {
   const { message } = App.useApp();
   const [accounts, setAccounts] = useState<AssistantAccount[]>([]);
@@ -326,6 +379,8 @@ export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElem
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AssistantAccount | 'new' | null>(null);
+  const [inventoryId, setInventoryId] = useState<string>();
+  const inventoryAccount = accounts.find(account => account.id === inventoryId);
   const [signingIn, setSigningIn] = useState<AssistantAccount | null>(null);
   const [form] = Form.useForm();
   const accessType = Form.useWatch('accessType', form) as string | undefined;
@@ -450,8 +505,8 @@ export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElem
                 ))}
               </Space>
             ) : null}
-            {budget.tasks?.map(task => <Typography.Text type="secondary" key={JSON.stringify([task.pluginId, task.taskId, task.accountId, task.served, task.model, task.requested])}>
-              {task.pluginId} / {task.taskId} · {task.requested === task.served ? task.served : task.requested + ' → ' + task.served} · {task.model} · {usageText(task.usage)}
+            {budget.tasks?.map(task => <Typography.Text type="secondary" key={JSON.stringify([task.pluginId, task.taskId, task.accountId, task.served, task.model, task.requested, task.effort, task.minimum, task.preferred])}>
+              {task.pluginId} / {task.taskId} · {task.requested === task.served ? task.served : task.requested + ' → ' + task.served} · {task.model}{task.effort ? ' · effort ' + task.effort : ''}{task.minimum ? ' · minimum ' + task.minimum : ''}{task.preferred ? ' · preferred ' + task.preferred : ''} · {usageText(task.usage)}
             </Typography.Text>)}
             {installationReached ? <Alert type="warning" showIcon message="The monthly limit for all accounts is reached. New model calls are blocked until the counts restart or the limit is raised." /> : null}
           </Space>
@@ -473,13 +528,14 @@ export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElem
                 })}
                 onTest={() => void test(account)}
                 onEdit={() => openEditor(account)}
+                onInventory={() => setInventoryId(account.id)}
                 onSignIn={() => setSigningIn(account)}
                 onEffort={(reasoningEffort) => void run(async () => {
                   await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { reasoningEffort } });
                   message.success(`${account.label} effort saved. Press Test to check it.`);
                 })}
                 onModel={(tier, model) => void run(async () => {
-                  await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { tierModels: { [tier]: model } } });
+                  await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: model === '__auto__' ? { automaticTier: tier } : { tierModels: { [tier]: model } } });
                   message.success(`${tier} model saved.`);
                 })}
                 onRemove={() => void run(async () => {
@@ -490,6 +546,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElem
           </SortableContext>
         </DndContext>
       </Space>
+      {inventoryAccount && <InventoryDialog account={inventoryAccount} onClose={() => setInventoryId(undefined)} reload={load} />}
       <Modal
         title={newAccount ? 'Add account' : 'Edit account'}
         open={editing !== null}

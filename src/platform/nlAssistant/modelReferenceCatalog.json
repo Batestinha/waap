@@ -1,0 +1,252 @@
+{
+  "version": "wabp-routing-1",
+  "pricingSource": "https://developers.openai.com/api/docs/pricing",
+  "profiles": [
+    {
+      "provider": "openai",
+      "accessType": "api",
+      "model": "gpt-6-luna",
+      "effort": "default",
+      "tier": "fast",
+      "source": "benchmark",
+      "version": "wabp-routing-1",
+      "measuredAt": "2026-12-03T11:58:47.707Z",
+      "latencyMs": 3094,
+      "successRate": 0.6666666666666666,
+      "inputPrice": 0.1,
+      "outputPrice": 0.5,
+      "ceiling": "fast",
+      "cases": [
+        {
+          "tier": "fast",
+          "valid": true,
+          "correct": true,
+          "durationMs": 3094,
+          "inputTokens": 107,
+          "outputTokens": 66
+        },
+        {
+          "tier": "balanced",
+          "valid": true,
+          "correct": true,
+          "durationMs": 1006,
+          "inputTokens": 138,
+          "outputTokens": 59
+        },
+        {
+          "tier": "frontier",
+          "valid": true,
+          "correct": false,
+          "durationMs": 2496,
+          "inputTokens": 205,
+          "outputTokens": 214
+        }
+      ]
+    },
+    {
+      "provider": "openai",
+      "accessType": "api",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "tier": "fast",
+      "source": "benchmark",
+      "version": "wabp-routing-1",
+      "measuredAt": "2026-12-03T11:58:52.664Z",
+      "latencyMs": 2836,
+      "successRate": 0.6666666666666666,
+      "inputPrice": 0.1,
+      "outputPrice": 0.5,
+      "ceiling": "fast",
+      "cases": [
+        {
+          "tier": "fast",
+          "valid": true,
+          "correct": true,
+          "durationMs": 723,
+          "inputTokens": 107,
+          "outputTokens": 72
+        },
+        {
+          "tier": "balanced",
+          "valid": true,
+          "correct": true,
+          "durationMs": 2836,
+          "inputTokens": 138,
+          "outputTokens": 57
+        },
+        {
+          "tier": "frontier",
+          "valid": true,
+          "correct": false,
+          "durationMs": 1398,
+          "inputTokens": 205,
+          "outputTokens": 155
+        }
+      ]
+    },
+    {
+      "provider": "openai",
+      "accessType": "api",
+      "model": "gpt-6.1-sol",
+      "effort": "default",
+      "tier": "balanced",
+      "source": "benchmark",
+      "version": "wabp-routing-1",
+      "measuredAt": "2026-12-03T11:58:59.868Z",
+      "latencyMs": 3092,
+      "successRate": 0.6666666666666666,
+      "inputPrice": 2,
+      "outputPrice": 10,
+      "ceiling": "balanced",
+      "cases": [
+        {
+          "tier": "fast",
+          "valid": true,
+          "correct": true,
+          "durationMs": 1910,
+          "inputTokens": 107,
+          "outputTokens": 49
+        },
+        {
+          "tier": "balanced",
+          "valid": true,
+          "correct": true,
+          "durationMs": 2202,
+          "inputTokens": 138,
+          "outputTokens": 48
+        },
+        {
+          "tier": "frontier",
+          "valid": true,
+          "correct": false,
+          "durationMs": 3092,
+          "inputTokens": 205,
+          "outputTokens": 103
+        }
+      ]
+    },
+    {
+      "provider": "openai",
+      "accessType": "api",
+      "model": "gpt-6.1-sol",
+      "effort": "medium",
+      "tier": "balanced",
+      "source": "benchmark",
+      "version": "wabp-routing-1",
+      "measuredAt": "2026-12-03T11:59:07.091Z",
+      "latencyMs": 3242,
+      "successRate": 0.6666666666666666,
+      "inputPrice": 2,
+      "outputPrice": 10,
+      "ceiling": "balanced",
+      "cases": [
+        {
+          "tier": "fast",
+          "valid": true,
+          "correct": true,
+          "durationMs": 1906,
+          "inputTokens": 107,
+          "outputTokens": 49
+        },
+        {
+          "tier": "balanced",
+          "valid": true,
+          "correct": true,
+          "durationMs": 2075,
+          "inputTokens": 138,
+          "outputTokens": 46
+        },
+        {
+          "tier": "frontier",
+          "valid": true,
+          "correct": false,
+          "durationMs": 3242,
+          "inputTokens": 205,
+          "outputTokens": 122
+        }
+      ]
+    },
+    {
+      "provider": "openai",
+      "accessType": "api",
+      "model": "gpt-6.2-astra",
+      "effort": "default",
+      "tier": "balanced",
+      "source": "benchmark",
+      "version": "wabp-routing-1",
+      "measuredAt": "2026-12-03T11:59:14.390Z",
+      "latencyMs": 2924,
+      "successRate": 0.6666666666666666,
+      "inputPrice": 8,
+      "outputPrice": 40,
+      "ceiling": "frontier",
+      "cases": [
+        {
+          "tier": "fast",
+          "valid": true,
+          "correct": true,
+          "durationMs": 2246,
+          "inputTokens": 117,
+          "outputTokens": 29
+        },
+        {
+          "tier": "balanced",
+          "valid": true,
+          "correct": true,
+          "durationMs": 2129,
+          "inputTokens": 148,
+          "outputTokens": 27
+        },
+        {
+          "tier": "frontier",
+          "valid": true,
+          "correct": false,
+          "durationMs": 2924,
+          "inputTokens": 215,
+          "outputTokens": 61
+        }
+      ]
+    },
+    {
+      "provider": "openai",
+      "accessType": "api",
+      "model": "gpt-6.2-astra",
+      "effort": "high",
+      "tier": "balanced",
+      "source": "benchmark",
+      "version": "wabp-routing-1",
+      "measuredAt": "2026-12-03T11:59:24.088Z",
+      "latencyMs": 4391,
+      "successRate": 0.6666666666666666,
+      "inputPrice": 8,
+      "outputPrice": 40,
+      "ceiling": "frontier",
+      "cases": [
+        {
+          "tier": "fast",
+          "valid": true,
+          "correct": true,
+          "durationMs": 2759,
+          "inputTokens": 117,
+          "outputTokens": 29
+        },
+        {
+          "tier": "balanced",
+          "valid": true,
+          "correct": true,
+          "durationMs": 2548,
+          "inputTokens": 148,
+          "outputTokens": 27
+        },
+        {
+          "tier": "frontier",
+          "valid": true,
+          "correct": false,
+          "durationMs": 4391,
+          "inputTokens": 215,
+          "outputTokens": 88
+        }
+      ]
+    }
+  ]
+}

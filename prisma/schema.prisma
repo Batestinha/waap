@@ -500,7 +500,13 @@ model AssistantModelAccount {
   fastModel           String?
   frontierModel       String?
   balancedTierEnabled Boolean   @default(true)
+  preferBaseModel     Boolean   @default(true)
   modelCooldowns      Json?
+  /// Last confirmed account catalog and the last discovery time.
+  modelInventory      Json?
+  inventoryCheckedAt  DateTime?
+  /// Operator assignments and benchmark results, keyed by model revision and wire effort.
+  modelGrades         Json?
   position            Int
   encryptedCredential String?
   identityJson        Json?

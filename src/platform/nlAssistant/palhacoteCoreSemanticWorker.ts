@@ -1,3 +1,4 @@
+import type { AppliedProfile } from './modelTiers';
 import { Prisma, type AssistantHumourCandidate, type PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
@@ -236,7 +237,7 @@ export class AssistantSemanticHumourWorker {
     const plan = humourModelRoutes(config, scope.keepLocal, scope.accounts, now, { budget, cloudAllowance, promptTokens });
     let last: Awaited<ReturnType<AssistantSemanticHumourWorker['dispatch']>> = { kind: 'unavailable' };
     for (const account of plan.attempts) {
-      const key = account.id + '/' + account.model;
+      const key = JSON.stringify([account.id, account.model, account.selectedEffort]);
       if ((cloudOnly && account.provider !== 'openai') || attempted.has(key)) continue;
       attempted.add(key);
       last = await this.dispatch(target, scope, work, account, now);
@@ -249,10 +250,10 @@ export class AssistantSemanticHumourWorker {
   }
 
   private async dispatch(target: SemanticHumourTarget, scope: Scope, work: Work[],
-    account: Scope['accounts'][number] & { servedTier: AiModelTier }, now: Date) {
+    account: Scope['accounts'][number] & AppliedProfile, now: Date) {
     const { config } = scope.policy;
     const provider = account.provider === 'openai' ? 'openai' : 'ollama';
-    const taskUsage = { owner: 'official.nl-assistant', taskId: humourTask.id, requested: humourTask.tier, served: account.servedTier, model: account.model };
+    const taskUsage = { owner: 'official.nl-assistant', taskId: humourTask.id, requested: humourTask.tier, served: account.servedTier, model: account.model, effort: account.selectedEffort };
     if (!account || this.abort.signal.aborted || this.bot() !== target.botIdentityId) return { kind: 'unavailable' as const };
     const routeAccount = { ...account, provider, accessType: 'api' } as const;
     try {
@@ -272,7 +273,7 @@ export class AssistantSemanticHumourWorker {
         for (const item of work) {
           const fresh = await this.inspect(tx, item.row, latest, new Date());
           if (!fresh || fresh.key !== item.key ||
-              !humourModelRoutes(config, latest.keepLocal, latest.accounts, now).attempts.some(row => row.id === account.id && row.model === account.model)) return;
+              !humourModelRoutes(config, latest.keepLocal, latest.accounts, now).attempts.some(row => row.id === account.id && row.model === account.model && row.selectedEffort === account.selectedEffort)) return;
           current.push(fresh.exchange);
         }
         return current;
@@ -284,7 +285,7 @@ export class AssistantSemanticHumourWorker {
       let response: Awaited<ReturnType<Classifier>>;
       try {
         signal.throwIfAborted();
-        response = await classifier({ system: semanticHumourSystem, data: promptData(exchanges), schema: semanticHumourSchema,
+        response = await classifier({ selectedEffort: account.selectedEffort, system: semanticHumourSystem, data: promptData(exchanges), schema: semanticHumourSchema,
           inputBytes: config.inputBytes, outputTokens: config.outputTokens, signal });
       } catch (error) {
         await this.recordCall(account.id, taskUsage, now, true, 0, 0);

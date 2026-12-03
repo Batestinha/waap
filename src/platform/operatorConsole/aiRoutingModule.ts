@@ -27,8 +27,10 @@ function registerAccounts(server: FastifyInstance, accounts: AssistantAccountsSe
       accounts.remove(id.parse(request.params).accountId)
     );
     server.get(base + '/:accountId/models', async (request) =>
-      accounts.models(id.parse(request.params).accountId)
+      accounts.models(id.parse(request.params).accountId, z.object({ model: z.string().optional() }).parse(request.query).model)
     );
+    server.put(base + '/:accountId/model-tier', async request => accounts.assignTier(id.parse(request.params).accountId, request.body));
+    server.post(base + '/:accountId/benchmark', async request => accounts.benchmark(id.parse(request.params).accountId, request.body));
     server.post(base + '/:accountId/login', async (request) =>
       accounts.startLogin(id.parse(request.params).accountId)
     );

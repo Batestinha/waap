@@ -32,7 +32,7 @@ export function humourModelRoutes<T extends AssistantRoutingAccount & { encrypte
   const readyCloud = !keepLocal && config.mode === 'hybrid' && accounts.some(account => account.id === config.cloudAccountId &&
     account.encryptedCredential && modelCandidates(account, humourTask.tier).some(model => !assistantAccountIsCooling(model, now) && eligibleHumourAccount(model, 'openai')));
   return planAssistantRoute({ accounts, now, scope: keepLocal ? 'local-only' : 'any', task: 'local-first',
-    tier: humourTask.tier, promptTokens: options.promptTokens ?? 0, outputTokens: config.outputTokens,
+    tier: humourTask.tier, deadlineMs: config.timeoutSeconds * 1000, promptTokens: options.promptTokens ?? 0, outputTokens: config.outputTokens,
     usage: id => usageTotals(options.budget?.accounts.get(id)),
     eligible: account => Boolean(account.encryptedCredential) && (
       (account.id === config.localAccountId && !(readyCloud && assistantAccountIsCooling(account, now)) && eligibleHumourAccount(account, 'ollama')) ||

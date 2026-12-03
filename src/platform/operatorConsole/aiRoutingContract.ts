@@ -11,6 +11,7 @@ export interface PreviewAccount {
   locality: 'local' | 'cloud';
   cooling: boolean;
   servedTier?: AiModelTier;
+  effort?: string;
 }
 
 export interface TaskRoutePreview {

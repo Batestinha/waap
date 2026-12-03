@@ -22,7 +22,7 @@ function digest(report: Report): string {
 }
 async function main() {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
-    account: { type: 'string' }, model: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, report: { type: 'string' }, reviewer: { type: 'string' }
+    account: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, report: { type: 'string' }, reviewer: { type: 'string' }
   } });
   const action = positionals[0];
   if (!values.account || !values.from || !values.to || !values.report || !['evaluate','approve'].includes(action ?? '') || positionals.length !== 1) {
@@ -34,7 +34,7 @@ async function main() {
   const corpus = translationCorpus(sourceLocale, targetLocale);
   const account = (await new PrismaAssistantAccountRouteStore(prisma, 'translation').listActive()).find(item => item.id === values.account);
   if (!account) throw new Error('Choose an active AI account.');
-  const selected = modelCandidates(account, 'fast').find(row => row.model === (values.model ?? account.model));
+  const selected = modelCandidates(account, 'fast').find(row => row.model === (values.model ?? account.model) && (!values.effort || row.selectedEffort === values.effort));
   if (!selected) throw new Error('Choose a model assigned to this account.');
   const fingerprint = qualificationFingerprint(selected);
   const key = qualificationPrefix(sourceLocale, targetLocale) + fingerprint;

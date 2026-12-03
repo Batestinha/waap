@@ -182,7 +182,7 @@ export class I18nService {
     if (input.signal?.aborted) return { kind: 'unavailable', reason: 'cancelled' };
     if (sourceLocale === targetLocale) return { kind: 'translated', text: input.text };
     try {
-      const provider = new RoutedTranslationProvider(this.requireDb(), config, { scopeId, accountId: this.whatsAppAccountId, feature: pluginId, taskId: invocation.task?.id, tier: invocation.task?.tier, signal: input.signal });
+      const provider = new RoutedTranslationProvider(this.requireDb(), config, { scopeId, accountId: this.whatsAppAccountId, feature: pluginId, taskId: invocation.task?.id, tier: invocation.task?.tier, reasoning: invocation.task?.reasoning, signal: input.signal });
       const [result] = await provider.translateBatch({ sourceLocale, targetLocale,
         entries: [buildTranslationEntry({ namespace: pluginId, key: 'content', source: input.text })] });
       return result ? { kind: 'translated', text: result.translated } : { kind: 'unavailable', reason: 'no-route' };

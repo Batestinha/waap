@@ -45,7 +45,7 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     const cloudRow = await db.assistantModelAccount.create({ data: { id: cloud, label: 'Cloud account', provider: 'openai', accessType: 'api',
       model: cloud, position: 0, health: 'ready', encryptedCredential: 'test-secret-marker' } });
     const localRow = await db.assistantModelAccount.create({ data: { id: local, label: 'Local account', provider: 'ollama', accessType: 'api',
-      model: local, position: 1, health: 'ready', encryptedCredential: 'test-secret-marker', conversationEnabled: false, enabled: false } });
+      model: local, modelInventory: { source: 'provider', models: [{ id: local, label: local }] }, position: 1, health: 'ready', encryptedCredential: 'test-secret-marker', conversationEnabled: false, enabled: false } });
     for (const row of [localRow, cloudRow]) {
       const key = qualificationPrefix('en', 'pt-PT') + qualificationFingerprint(row);
       await db.botSetting.create({ data: { key, valueJson: { corpusSha256, reportSha256: '0'.repeat(64), structural: 40,

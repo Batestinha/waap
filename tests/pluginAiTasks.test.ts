@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { validatePluginAiTasks } from '../packages/plugin-sdk/src/ai';
-import { modelCandidates, knownTierModel } from '../src/platform/nlAssistant/modelTiers';
+import { modelCandidates } from '../src/platform/nlAssistant/modelTiers';
 import { planAssistantRoute } from '../src/platform/nlAssistant/aiRouting';
 
 const task = { id: 'summarize', descriptionKey: 'example.notes.summary', operation: 'text', requirement: 'required', tier: 'fast' };
@@ -33,10 +33,7 @@ describe('named plugin task routing', () => {
     expect(modelCandidates({ ...cloud, fastModel: cloud.model, frontierModel: cloud.model }, 'fast')).toHaveLength(1);
     expect(modelCandidates({ ...cloud, frontierModel: '', balancedTierEnabled: false }, 'balanced')).toEqual([]);
   });
-  it('filters effective models before choosing a tier and only auto-fills confirmed known IDs', () => {
-    const ids = new Set(['other', 'gpt-5.4-pro']);
-    expect(knownTierModel('openai', 'frontier', ids)).toBe('gpt-5.4-pro');
-    expect(knownTierModel('openai', 'fast', ids)).toBeUndefined();
+  it('filters effective models before choosing a tier', () => {
     const picked = planAssistantRoute({ accounts: [cloud], now, task: 'local-first', scope: 'any', tier: 'fast',
       promptTokens: 12, outputTokens: 32, eligible: a => a.model === 'general' });
     expect(picked.attempts.map(a => [a.model, a.servedTier])).toEqual([['general', 'balanced']]);

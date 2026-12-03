@@ -1,3 +1,5 @@
+import type { ModelSelection } from './modelTiers';
+import { readInventory, catalogModelSchema, type CatalogModel, type WireEffort } from './modelCatalog';
 import type { PrismaClient } from '@prisma/client';
 import { modelCandidates, tierModels, type TierModels } from './modelTiers';
 import type { AppConfig } from '../config/runtimeConfig';
@@ -62,6 +64,7 @@ export interface AssistantAccountRecord extends TierModels {
   model: string;
   endpoint: string | null;
   reasoningEffort?: string | null | undefined;
+  selectedEffort?: WireEffort | undefined;
   enabled: boolean;
   position: number;
   encryptedCredential: string | null;
@@ -193,11 +196,12 @@ export class PrismaAssistantAccountRouteStore implements AssistantAccountRouteSt
   async recordFailure(account: AssistantAccountRecord, failure: AssistantFailure, now: Date): Promise<void> {
     const state = assistantFailureUpdate(account, failure, now);
     if (account.baseModel && failure.kind !== 'auth' && (state.cooldownUntil || failure.code === 'http_404') &&
-      new Set(Object.values(tierModels({ ...account, model: account.baseModel })).filter(Boolean)).size > 1) {
+      (new Set(Object.values(tierModels({ ...account, model: account.baseModel })).filter(Boolean)).size > 1 ||
+        (readInventory(account.modelInventory)?.models.length ?? 0) > 1)) {
       const until = (state.cooldownUntil ?? new Date(+now + BACKOFF_BASE_MS)).toISOString();
       await this.db.$executeRaw`UPDATE "AssistantModelAccount" SET "modelCooldowns" = COALESCE("modelCooldowns", '{}'::jsonb)
         || jsonb_build_object(${account.model}::text, ${until}::text) WHERE id = ${account.id}
-        AND ${account.model} IN (model, "fastModel", "frontierModel")`;
+        AND (${account.model} IN (model, "fastModel", "frontierModel") OR "modelInventory"->'models' @> jsonb_build_array(jsonb_build_object('id', ${account.model}::text)))`;
       return;
     }
     await this.db.assistantModelAccount.update({
@@ -242,7 +246,7 @@ export function createSubscriptionAssistantModel(runtime: AssistantSubscriptionR
     classify: async (input) => {
       const result = await assistantSubscriptionFetch(runtime, `/v1/accounts/${encodeURIComponent(account.id)}/complete`, {
         method: 'POST', signal: input.signal,
-        body: JSON.stringify({ provider: account.provider, model: account.model, effort: 'low',
+        body: JSON.stringify({ provider: account.provider, model: account.model, effort: input.selectedEffort ?? 'low',
           timeoutMs: options.timeoutMs, system: input.system, prompt: input.data, schema: input.schema })
       });
       if (!result || typeof result !== 'object' || !('text' in result) || typeof result.text !== 'string') {
@@ -257,7 +261,7 @@ export function createSubscriptionAssistantModel(runtime: AssistantSubscriptionR
         body: JSON.stringify({
           provider: account.provider,
           model: account.model,
-          effort: reasoningEffortForTurn(options.reasoningEffort ?? 'medium', input),
+          effort: input.selectedEffort ?? reasoningEffortForTurn(options.reasoningEffort ?? 'medium', input),
           timeoutMs: options.timeoutMs,
           ...assistantSubscriptionRequest(input)
         })
@@ -267,16 +271,12 @@ export function createSubscriptionAssistantModel(runtime: AssistantSubscriptionR
   };
 }
 
-export interface AssistantModelOption {
-  id: string;
-  label: string;
-  /** Levels the provider reports for this model. Absent means it does not say. */
-  efforts?: string[] | undefined;
-}
+export type AssistantModelOption = CatalogModel;
 export interface AssistantModelCatalog {
   models: AssistantModelOption[];
   /** `suggested` means the provider offers no list for this access, so these are the current known models. */
   source: 'provider' | 'client' | 'suggested';
+  partial?: boolean;
 }
 
 /** Claude's client cannot list models for a subscription. */
@@ -287,12 +287,12 @@ const OPENAI_NON_CHAT_MODEL = /embedding|whisper|tts|dall-e|moderation|image|aud
 const CATALOG_TIMEOUT_MS = 20_000;
 const CATALOG_MAX_PAGES = 5;
 
-type CatalogFetch = (url: string, headers: Record<string, string>) => Promise<Record<string, unknown>>;
+type CatalogFetch = (url: string, headers: Record<string, string>, body?: Record<string, string>) => Promise<Record<string, unknown>>;
 
 function uniqueModels(models: AssistantModelOption[]): AssistantModelOption[] {
   const seen = new Set<string>();
   return models.filter((model) => {
-    if (!MODEL_ID.test(model.id) || seen.has(model.id)) return false;
+    if (!catalogModelSchema.safeParse(model).success || !MODEL_ID.test(model.id) || seen.has(model.id)) return false;
     seen.add(model.id);
     return true;
   }).slice(0, 500);
@@ -300,7 +300,8 @@ function uniqueModels(models: AssistantModelOption[]): AssistantModelOption[] {
 
 function catalogEntries(body: Record<string, unknown>, key: string): Array<Record<string, unknown>> {
   const entries = body[key];
-  return Array.isArray(entries) ? entries.filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object') : [];
+  if (!Array.isArray(entries)) throw new Error('Provider returned an invalid model catalog');
+  return entries.filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object');
 }
 
 function entryOption(id: unknown, label: unknown): AssistantModelOption {
@@ -316,7 +317,7 @@ function anthropicEfforts(entry: Record<string, unknown>): { efforts?: string[] 
   return { efforts: ASSISTANT_REASONING_EFFORTS.filter((level) => (effort[level] as { supported?: unknown } | undefined)?.supported === true) };
 }
 
-async function listApiAccountModels(account: AssistantAccountRecord, apiKey: string, get: CatalogFetch): Promise<AssistantModelOption[]> {
+async function listApiAccountModels(account: AssistantAccountRecord, apiKey: string, get: CatalogFetch, truncated: () => void, inspectModel?: string): Promise<AssistantModelOption[]> {
   const endpoint = account.endpoint?.trim() || DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER[account.provider];
   const origin = new URL(endpoint).origin;
   const bearer = { Authorization: `Bearer ${apiKey}` };
@@ -336,6 +337,7 @@ async function listApiAccountModels(account: AssistantAccountRecord, apiKey: str
         models.push(...catalogEntries(body, 'data').map((entry) => ({ ...entryOption(entry.id, entry.display_name), ...anthropicEfforts(entry) })));
         if (body.has_more !== true || typeof body.last_id !== 'string') break;
         after = body.last_id;
+        if (page + 1 === CATALOG_MAX_PAGES) truncated();
       }
       return models;
     }
@@ -346,16 +348,39 @@ async function listApiAccountModels(account: AssistantAccountRecord, apiKey: str
         const body = await get(`${origin}/v1beta/models?pageSize=1000${token ? `&pageToken=${encodeURIComponent(token)}` : ''}`, { 'x-goog-api-key': apiKey });
         models.push(...catalogEntries(body, 'models')
           .filter((entry) => Array.isArray(entry.supportedGenerationMethods) && entry.supportedGenerationMethods.includes('generateContent'))
-          .map((entry) => entryOption(String(entry.name ?? '').replace(/^models\//, ''), entry.displayName)));
+          .map((entry) => ({ ...entryOption(String(entry.name ?? '').replace(/^models\//, ''), entry.displayName),
+            ...(typeof entry.inputTokenLimit === 'number' && { contextTokens: entry.inputTokenLimit }) })));
         if (typeof body.nextPageToken !== 'string' || !body.nextPageToken) break;
         token = body.nextPageToken;
+        if (page + 1 === CATALOG_MAX_PAGES) truncated();
       }
       return models;
     }
     case 'openrouter':
-      return catalogEntries(await get(`${origin}/api/v1/models`, bearer), 'data').map((entry) => entryOption(entry.id, entry.name));
-    case 'ollama':
-      return catalogEntries(await get(`${origin}/api/tags`, bearer), 'models').map((entry) => entryOption(entry.name, entry.name));
+      return catalogEntries(await get(`${origin}/api/v1/models/user`, bearer), 'data').flatMap(entry => {
+        const architecture = entry.architecture as { output_modalities?: string[] } | undefined;
+        if (architecture?.output_modalities && !architecture.output_modalities.includes('text')) return [];
+        const price = entry.pricing as { prompt?: string; completion?: string } | undefined;
+        return [{ ...entryOption(entry.id, entry.name), ...(typeof entry.context_length === 'number' && { contextTokens: entry.context_length }),
+          ...(price?.prompt && Number(price.prompt) >= 0 && { inputPrice: Number(price.prompt) * 1_000_000 }),
+          ...(price?.completion && Number(price.completion) >= 0 && { outputPrice: Number(price.completion) * 1_000_000 }) }];
+      });
+    case 'ollama': {
+      const models: CatalogModel[] = catalogEntries(await get(`${origin}/api/tags`, bearer), 'models').map(entry => ({
+        ...entryOption(entry.name, entry.name), ...(typeof entry.digest === 'string' && { revision: entry.digest })
+      }));
+      const model = models.find(row => row.id === (inspectModel ?? account.model));
+      if (model) {
+        const detail = await get(`${origin}/api/show`, bearer, { model: model.id }).catch(() => undefined);
+        const controls = detail?.thinking as { values?: unknown; default?: unknown } | undefined;
+        if (Array.isArray(controls?.values)) {
+          model.efforts = controls.values.flatMap(v => v === true ? ['on'] : v === false ? ['off'] :
+            typeof v === 'string' && ['low', 'medium', 'high'].includes(v) ? [v] : []);
+          if (controls.default === 'low' || controls.default === 'medium' || controls.default === 'high') model.defaultEffort = controls.default;
+        }
+      }
+      return models;
+    }
   }
 }
 
@@ -364,11 +389,13 @@ export async function listAssistantAccountModels(account: AssistantAccountRecord
   fetchFn?: typeof fetch | undefined;
   runtime?: AssistantSubscriptionRuntime | undefined;
   onConfirmed?: (models: AssistantModelOption[]) => void;
+  inspectModel?: string | undefined;
 } = {}): Promise<AssistantModelCatalog> {
+  let partial = false;
   const withCurrent = (models: AssistantModelOption[], source: AssistantModelCatalog['source']): AssistantModelCatalog => {
     const unique = uniqueModels(models);
     if (source !== 'suggested') options.onConfirmed?.(unique);
-    return { source, models: unique.some((model) => model.id === account.model) ? unique : [{ id: account.model, label: account.model }, ...unique] };
+    return { source, ...(partial || models.length > 500 ? { partial: true } : {}), models: unique.some((model) => model.id === account.model) ? unique : [{ id: account.model, label: account.model }, ...unique] };
   };
   if (account.accessType === 'subscription') {
     if (account.provider === 'anthropic') {
@@ -379,18 +406,20 @@ export async function listAssistantAccountModels(account: AssistantAccountRecord
     const result = await assistantSubscriptionFetch(runtime, `/v1/accounts/${encodeURIComponent(account.id)}/models`, {
       method: 'POST', body: JSON.stringify({ provider: account.provider }), signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS + 5000)
     }) as { models?: AssistantModelOption[] };
-    return withCurrent(result.models ?? [], 'client');
+    if (!Array.isArray(result.models)) throw new Error('Client returned an invalid model catalog');
+    return withCurrent(result.models, 'client');
   }
   if (!account.encryptedCredential) throw new AssistantSubscriptionError('auth', 'credential_missing');
   const apiKey = await new SecretStore(appConfig).decryptSecretAsync(account.encryptedCredential);
   const fetchFn = options.fetchFn ?? fetch;
-  const get: CatalogFetch = async (url, headers) => {
+  const get: CatalogFetch = async (url, headers, body) => {
     // Never follow a redirect: it would carry the key to another host.
-    const response = await fetchFn(url, { headers, redirect: 'error', signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS) });
+    const response = await fetchFn(url, { headers: body ? { ...headers, 'Content-Type': 'application/json' } : headers,
+      ...(body && { method: 'POST', body: JSON.stringify(body) }), redirect: 'error', signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS) });
     if (!response.ok) throw await assistantProviderRequestError(PROVIDER_NAMES[account.provider], response);
     return await response.json() as Record<string, unknown>;
   };
-  return withCurrent(await listApiAccountModels(account, apiKey, get), 'provider');
+  return withCurrent(await listApiAccountModels(account, apiKey, get, () => { partial = true; }, options.inspectModel), 'provider');
 }
 
 const PROVIDER_NAMES: Record<ExternalAssistantModelProvider, string> = {
@@ -434,6 +463,7 @@ export function assistantAccountModelFactory(appConfig: AppConfig, options: {
 interface RoutedOperation<T> {
   signal?: AbortSignal | undefined;
   promptTokens: number | (() => number);
+  selection?: ModelSelection | undefined;
   outputTokens: number;
   eligible?(account: AssistantAccountRecord): boolean;
   onUsage?: ((usage: AssistantModelTokenUsage) => void) | undefined;
@@ -456,6 +486,7 @@ export class FailoverAssistantModel implements AssistantModel {
     turnBudgetMs?: number | undefined;
     now?: (() => Date) | undefined;
     task?: AssistantTask | undefined;
+    reasoningMode?: AssistantReasoningMode | undefined;
     /** Read once per turn; a read error stops the turn rather than risk the cloud. */
     scopeLocality?: (() => Promise<AssistantScopeLocality>) | undefined;
     budget?: AssistantBudgetStore | undefined;
@@ -469,10 +500,12 @@ export class FailoverAssistantModel implements AssistantModel {
   async decide(input: AssistantModelInput): Promise<unknown> {
     return this.route({
       signal: input.signal, onUsage: input.onUsage,
+      selection: { conversation: true, hint: this.options.reasoningMode === 'auto'
+        ? reasoningEffortForTurn('auto', { ...input, onReasoningEffort: undefined }) : this.options.reasoningMode },
       promptTokens: () => estimatePromptTokens(assistantPromptCharacters(input)), outputTokens: ASSISTANT_TURN_OUTPUT_TOKENS,
-      invoke: (model, _account, signal, onUsage) => {
+      invoke: (model, account, signal, onUsage) => {
         input.onReasoningEffort?.(undefined);
-        return model.decide({ ...input, signal, onUsage });
+        return model.decide({ ...input, selectedEffort: account.selectedEffort, signal, onUsage });
       }
     });
   }
@@ -486,7 +519,7 @@ export class FailoverAssistantModel implements AssistantModel {
       outputTokens: input.outputTokens,
       invoke: async (model, account, signal, report) => {
         if (!model.classify) throw new Error('Structured completion unavailable');
-        const result = await model.classify({ ...input, signal });
+        const result = await model.classify({ ...input, selectedEffort: account.selectedEffort, signal });
         report(result);
         return parse(result.text, account);
       }
@@ -512,14 +545,18 @@ export class FailoverAssistantModel implements AssistantModel {
       throw new AssistantAccountsExhaustedError(failures, this.usageSummary());
     }
     const plan = planAssistantRoute({
-      accounts, now: now(), task: task.locality, scope, tier: task.tier, eligible: input.eligible, promptTokens, outputTokens: input.outputTokens,
+      accounts, now: now(), task: task.locality, scope, tier: task.tier, selection: { ...task.reasoning, ...input.selection },
+      deadlineMs: Math.min(this.options.attemptTimeoutMs, deadline - now().getTime()), eligible: input.eligible, promptTokens, outputTokens: input.outputTokens,
       usage: (accountId) => usageTotals(snapshot?.accounts.get(accountId))
     });
     this.skipped.push(...plan.skipped);
     const blockedAccounts = new Set<string>();
+    const unavailableModels = new Set<string>();
     for (const account of plan.attempts) {
-      if (blockedAccounts.has(account.id)) continue;
-      const taskUsage = { taskId: task.id ?? 'reply', requested: task.tier ?? 'balanced' as const, served: account.servedTier, model: account.model };
+      const modelKey = JSON.stringify([account.id, account.model]);
+      if (blockedAccounts.has(account.id) || unavailableModels.has(modelKey)) continue;
+      const taskUsage = { taskId: task.id ?? 'reply', requested: task.tier ?? 'balanced' as const, served: account.servedTier, model: account.model, effort: account.selectedEffort,
+        minimum: task.reasoning?.minimum, preferred: task.reasoning?.preferred };
       input.signal?.throwIfAborted();
       if (this.options.scopeLocality && assistantAccountLocality(account) === 'cloud' &&
         await this.options.scopeLocality() === 'local-only') {
@@ -528,6 +565,7 @@ export class FailoverAssistantModel implements AssistantModel {
       }
       const remaining = deadline - now().getTime();
       if (remaining <= 0) break;
+      if ((account.grade?.latencyMs ?? 0) > remaining) continue;
       const reservationTime = now();
       if (this.options.budget) {
         const reservation = await this.options.budget.reserveCall({
@@ -545,7 +583,7 @@ export class FailoverAssistantModel implements AssistantModel {
       let usage: { inputTokens?: number | undefined; outputTokens?: number | undefined } = {};
       const record = (ok: boolean, code?: string) => {
         const call: AssistantModelCallRecord = { accountId: account.id, provider: account.provider, model: account.model,
-          locality: assistantAccountLocality(account), ok, ...(code ? { code } : {}), ...usage, durationMs: Math.max(0, now().getTime() - startedAt) };
+          locality: assistantAccountLocality(account), effort: account.selectedEffort, servedTier: account.servedTier, ok, ...(code ? { code } : {}), ...usage, durationMs: Math.max(0, now().getTime() - startedAt) };
         this.calls.push(call);
         return this.options.budget?.recordCall({ accountId: account.id, pluginId: task.pluginId, taskUsage, now: reservationTime, failed: !ok,
           inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 }).catch((error: unknown) => {
@@ -559,7 +597,7 @@ export class FailoverAssistantModel implements AssistantModel {
         }, Math.min(this.options.attemptTimeoutMs, remaining));
         await record(true);
         logger.info({ accountId: account.id, provider: account.provider, accessType: account.accessType, model: account.model,
-          reasoningEffort: account.reasoningEffort ?? null, failedAttempts: failures.length,
+          reasoningEffort: account.selectedEffort, failedAttempts: failures.length,
           inputTokens: usage.inputTokens ?? null, outputTokens: usage.outputTokens ?? null }, 'Assistant account answered');
         await this.options.store.recordSuccess(account, now()).catch((error: unknown) => {
           logger.warn({ accountId: account.id, error }, 'Assistant account state update failed');
@@ -576,6 +614,7 @@ export class FailoverAssistantModel implements AssistantModel {
         logger.warn({ accountId: account.id, provider: account.provider, accessType: account.accessType, code: failure.code, kind: failure.kind },
           'Assistant account attempt failed');
         if (failure.kind === 'auth') blockedAccounts.add(account.id);
+        if (failure.kind === 'unavailable' || failure.kind === 'rate_limited' || failure.code === 'http_404') unavailableModels.add(modelKey);
         if (input.eligible && failure.code === 'invalid_response') continue;
         await this.options.store.recordFailure(account, failure, now()).catch((stateError: unknown) => {
           logger.warn({ accountId: account.id, error: stateError }, 'Assistant account state update failed');
@@ -619,7 +658,7 @@ export class FailoverAssistantModel implements AssistantModel {
 
 
 export function hasAvailableTaskAccount(accounts: AssistantAccountRecord[], task: AssistantTask, now: Date): boolean {
-  return orderAssistantAttempts(accounts, now).flatMap(account => modelCandidates(account, task.tier ?? 'balanced')).some(account => {
+  return orderAssistantAttempts(accounts, now).flatMap(account => modelCandidates(account, task.tier ?? 'balanced', { ...task.reasoning, conversation: task.id === 'reply' })).some(account => {
     const locality = assistantAccountLocality(account);
     return task.locality === 'local-first' || (task.locality === 'local-only' ? locality === 'local' : locality === 'cloud');
   });
@@ -659,6 +698,7 @@ export async function createAssistantModelFromSettings(
     scopeLocality: () => resolveAssistantScopeLocality(db, options.scopeId),
     budget: options.budget ?? new PrismaAssistantBudgetStore(db),
     attemptTimeoutMs: config.model.turnTimeoutSeconds * 1000,
+    reasoningMode: config.model.reasoningEffort,
     createModel: assistantAccountModelFactory(appConfig, {
       reasoningEffort: config.model.reasoningEffort,
       subscription: options.subscription,

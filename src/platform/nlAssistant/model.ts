@@ -1,3 +1,4 @@
+import type { WireEffort } from './modelCatalog';
 import type { AssistantModelTurn, AssistantTurnHistoryEntry } from './assistant';
 import { parseAssistantModelTurn } from './assistant';
 import type { AssistantConfig } from './config';
@@ -23,6 +24,8 @@ import type { AssistantModelUsageSummary } from './aiRouting';
 import { ASSISTANT_UPCOMING_POSTS_TOOL } from './upcomingPosts';
 
 export interface AssistantModelInput {
+  /** Concrete provider control selected for this attempt. */
+  selectedEffort?: WireEffort | undefined;
   question: string;
   context: AssistantModelContext;
   tools: AssistantToolDescriptor[];
@@ -40,6 +43,8 @@ export interface AssistantModelTokenUsage {
 }
 
 export interface AssistantClassificationRequest {
+  /** Concrete provider control selected for this attempt. */
+  selectedEffort?: WireEffort | undefined;
   schemaName?: string | undefined;
   system: string;
   data: string;
@@ -193,10 +198,24 @@ export function createExternalAssistantModel(provider: ExternalAssistantModelPro
   }
 }
 
+function namedEffort(effort: WireEffort | undefined): AssistantReasoningEffort | undefined {
+  return effort && effort !== 'default' && effort !== 'on' && effort !== 'off' ? effort : undefined;
+}
+
+function ollamaEffort(effort: WireEffort | undefined) {
+  if (!effort || effort === 'default') return {};
+  return { think: effort === 'off' ? false : effort === 'on' ? true : effort };
+}
+
 /** A model can expose fewer effort levels than its provider. An explicit rejection of the Auto
  * level can use the model's default within the same turn and account timeout. */
 async function requestWithReasoning(mode: AssistantReasoningMode | undefined, input: AssistantModelInput,
   send: (effort: AssistantReasoningEffort | undefined) => Promise<Response>): Promise<Response> {
+  if (input.selectedEffort !== undefined) {
+    const effort = namedEffort(input.selectedEffort);
+    input.onReasoningEffort?.(effort);
+    return send(effort);
+  }
   const response = await send(mode && reasoningEffortForTurn(mode, input));
   if (mode !== 'auto' || (response.status !== 400 && response.status !== 422)) return response;
   const body = await response.clone().json().catch(() => undefined) as { error?: { param?: string; message?: string } } | undefined;
@@ -262,11 +281,13 @@ export class OpenAiAssistantModel implements AssistantModel {
   }
 
   async classify(input: AssistantClassificationRequest): Promise<AssistantClassificationResponse> {
+    const effort = input.selectedEffort !== undefined ? namedEffort(input.selectedEffort)
+      : /^(?:gpt-5|o[134])/u.test(this.model) ? (this.reasoningEffort === 'minimal' ? 'minimal' : 'low') : undefined;
     const body = await requestAssistantClassification(this.fetchFn, this.endpoint, this.apiKey, input, {
       model: this.model,
       store: false,
       max_output_tokens: input.outputTokens,
-      ...(/^(?:gpt-5|o[134])/u.test(this.model) ? { reasoning: { effort: this.reasoningEffort === 'minimal' ? 'minimal' : 'low' } } : {}),
+      ...(effort && { reasoning: { effort } }),
       input: [{ role: 'developer', content: input.system }, { role: 'user', content: input.data }],
       text: { format: { type: 'json_schema', name: input.schemaName ?? 'humour_classification', strict: true, schema: input.schema } }
     }, 'OpenAI');
@@ -345,7 +366,8 @@ export class AnthropicAssistantModel implements AssistantModel {
   async classify(input: AssistantClassificationRequest): Promise<AssistantClassificationResponse> {
     const body = await requestAssistantClassification(this.fetchFn, this.endpoint, this.apiKey, input, {
       model: this.model, max_tokens: input.outputTokens,
-      output_config: { format: { type: 'json_schema', schema: input.schema } },
+      output_config: { format: { type: 'json_schema', schema: input.schema },
+        ...(namedEffort(input.selectedEffort) && { effort: input.selectedEffort }) },
       system: input.system, messages: [{ role: 'user', content: input.data }]
     }, 'Anthropic', { 'x-api-key': this.apiKey, 'anthropic-version': '2023-06-01' });
     return { text: extractAnthropicText(body), ...providerTokenUsage(body, 'usage', ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'], ['output_tokens']) };
@@ -451,6 +473,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
   async classify(input: AssistantClassificationRequest): Promise<AssistantClassificationResponse> {
     const body = await requestAssistantClassification(this.fetchFn, this.endpoint, this.apiKey, input, {
       model: this.model, max_tokens: input.outputTokens, messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.data }],
+      ...(namedEffort(input.selectedEffort) && { reasoning: { effort: input.selectedEffort } }),
       response_format: { type: 'json_schema', json_schema: { name: input.schemaName ?? 'classification', strict: true, schema: input.schema } }
     }, 'OpenRouter');
     return { text: extractChatCompletionText(body), ...providerTokenUsage(body, 'usage', ['prompt_tokens'], ['completion_tokens']) };
@@ -508,7 +531,7 @@ export class OllamaAssistantModel implements AssistantModel {
 
   async classify(input: AssistantClassificationRequest): Promise<AssistantClassificationResponse> {
     const body = await requestAssistantClassification(this.fetchFn, this.endpoint, this.apiKey, input, {
-      model: this.model, stream: false, format: input.schema, think: false,
+      model: this.model, stream: false, format: input.schema, ...ollamaEffort(input.selectedEffort ?? 'off'),
       options: { num_predict: input.outputTokens, temperature: 0 },
       messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.data }]
     }, 'Ollama');
@@ -528,6 +551,7 @@ export class OllamaAssistantModel implements AssistantModel {
         model: this.model,
         stream: false,
         format: turnJsonSchema(input),
+        ...ollamaEffort(input.selectedEffort),
         messages: [
           { role: 'system', content: assistantDeveloperPrompt(input) },
           { role: 'user', content: providerUserPrompt(input) }

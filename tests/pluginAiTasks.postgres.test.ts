@@ -16,7 +16,8 @@ describe.skipIf(!url)('SDK dispatch and Settings preview against the same accoun
   const config = { WHATSAPP_ACCOUNT_ID: accountId, SECRET_ENCRYPTION_KEY: 'test-key-test-key-test-key-test-key-00' } as AppConfig;
   const manifest = { pluginId, aiTasks: [
     { id: 'summarize', descriptionKey: 'example.notes.summary', operation: 'text', requirement: 'optional', tier: 'fast' },
-    { id: 'extract', descriptionKey: 'example.notes.extract', operation: 'structured', requirement: 'required', tier: 'frontier' }
+    { id: 'extract', descriptionKey: 'example.notes.extract', operation: 'structured', requirement: 'required', tier: 'frontier' },
+    { id: 'strict-high', descriptionKey: pluginId + '.strict', operation: 'text', requirement: 'required', tier: 'balanced', reasoning: { minimum: 'high' } }
   ] } as PluginManifest;
   const manager = { isEnabled: async (id: string, scope: string) => id === pluginId && scope === scopeId };
   const ai = pluginAi(manifest, {} as I18nService, config, manager, db);
@@ -53,11 +54,12 @@ describe.skipIf(!url)('SDK dispatch and Settings preview against the same accoun
     const run = (id: string, input: Parameters<typeof ai.run>[1]) => withScopeClockContext({ scopeId }, () => ai.run(id, input));
     expect(await run('unknown', { prompt: 'x' })).toMatchObject({ reason: 'undeclared' });
     expect(await run('summarize', { prompt: 'x', signal: AbortSignal.abort() })).toMatchObject({ reason: 'cancelled' });
+    expect(await run('strict-high', { prompt: 'summary' })).toMatchObject({ kind: 'unavailable', reason: 'no-route' });
     expect(calls).toEqual([]);
     const pair = await Promise.all([run('summarize', { prompt: 'summary' }), run('summarize', { prompt: 'summary' })]);
     expect(pair.map(result => result.kind).sort(), JSON.stringify(pair)).toEqual(['text', 'unavailable']);
     expect(calls).toEqual(['general']);
-    expect((await accounts.list()).budget.tasks.find(row => row.accountId === account.id)).toMatchObject({ taskId: 'summarize', requested: 'fast', served: 'balanced', model: 'general', usage: { calls: 1 } });
+    expect((await accounts.list()).budget.tasks.find(row => row.accountId === account.id)).toMatchObject({ taskId: 'summarize', requested: 'fast', served: 'balanced', model: 'general', effort: 'default', usage: { calls: 1 } });
     await accounts.update(account.id, { monthlyCallLimit: null });
     expect(await run('extract', { prompt: 'count', schema: { type: 'object', properties: { count: { type: 'number' } }, required: ['count'] } }))
       .toEqual({ kind: 'structured', value: { count: 3 } });

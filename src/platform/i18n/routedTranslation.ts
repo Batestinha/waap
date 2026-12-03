@@ -1,3 +1,4 @@
+import { legacyStructuredEffort, type WireEffort } from '../nlAssistant/modelCatalog';
 import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
@@ -5,7 +6,7 @@ import { assistantAccountModelFactory, FailoverAssistantModel, PrismaAssistantAc
 import { PrismaAssistantBudgetStore } from '../nlAssistant/aiBudget';
 import { assistantAccountContextTokens, resolveAssistantScopeLocality, type AssistantLocalityInput } from '../nlAssistant/aiRouting';
 import { modelCandidates, translationTask } from '../nlAssistant/modelTiers';
-import type { AiModelTier } from '../../../packages/plugin-sdk/src/ai';
+import type { AiModelTier, PluginAiReasoning } from '../../../packages/plugin-sdk/src/ai';
 import { normalizeLocale } from './locale';
 import { qualificationEvidence, translationCorpus } from './translationQualification';
 import { prepareTranslationBatch } from './translationBatch';
@@ -17,6 +18,7 @@ export interface TranslationContext {
   feature: string;
   taskId?: string | undefined;
   tier?: AiModelTier | undefined;
+  reasoning?: PluginAiReasoning | undefined;
   scopeId?: string | null | undefined;
   accountId?: string | undefined;
   localOnly?: boolean | undefined;
@@ -29,8 +31,23 @@ export interface TranslationContext {
 export function qualificationPrefix(source: string, target: string): string {
   return `i18n.translationQualification.v1:${normalizeLocale(source)}:${normalizeLocale(target)}:`;
 }
-export function qualificationFingerprint(account: AssistantLocalityInput): string {
-  return createHash('sha256').update(JSON.stringify([account.provider, account.accessType, account.model, account.endpoint])).digest('hex');
+type TranslationModel = AssistantLocalityInput & { selectedEffort?: WireEffort | undefined; reasoningEffort?: string | null | undefined;
+  catalogModel?: { revision?: string | undefined } };
+
+function hash(parts: unknown[]): string {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+export function qualificationFingerprint(account: TranslationModel): string {
+  return hash(['v2', account.provider, account.accessType, account.model, account.endpoint, account.catalogModel?.revision ?? null,
+    account.selectedEffort ?? legacyStructuredEffort(account)]);
+}
+
+export function translationApproved(approved: Set<string>, account: TranslationModel): boolean {
+  if (approved.has(qualificationFingerprint(account))) return true;
+  // V1 recorded neither local digests nor which of two possible OpenAI controls was used.
+  if (account.catalogModel?.revision || (account.provider === 'openai' && account.accessType === 'api' && /^(?:gpt-5|o[134])/u.test(account.model))) return false;
+  return (account.selectedEffort ?? legacyStructuredEffort(account)) === legacyStructuredEffort(account)
+    && approved.has(hash([account.provider, account.accessType, account.model, account.endpoint]));
 }
 
 export async function qualifiedTranslationFingerprints(db: PrismaClient, source: string, target: string) {
@@ -71,14 +88,14 @@ export class RoutedTranslationProvider implements TranslationProvider {
     const eligible = (account: AssistantAccountRecord) =>
       (!this.context.provider || account.provider === this.context.provider) && (!this.context.model || account.model === this.context.model) &&
       (candidate ? account.id === candidate.id && qualificationFingerprint(account) === candidate.fingerprint
-        : approved.has(qualificationFingerprint(account)));
+        : translationApproved(approved, account));
     const tier = this.context.tier ?? translationTask.tier;
-    const eligibleAccounts = (await store.listActive()).flatMap(account => modelCandidates(account, tier)).filter(eligible);
+    const eligibleAccounts = (await store.listActive()).flatMap(account => modelCandidates(account, tier, this.context.reasoning)).filter(eligible);
     if (!eligibleAccounts.length) throw Object.assign(new NoQualifiedTranslationRoute(`No qualified translation account for ${source} → ${target}.`), { statusCode: 503 });
     const contextSize = Math.min(...eligibleAccounts.map(assistantAccountContextTokens));
     const router = new FailoverAssistantModel({
       store, budget: new PrismaAssistantBudgetStore(this.db), createModel: assistantAccountModelFactory(this.config, { subscriptionTimeoutMs: 45_000 }),
-      attemptTimeoutMs: 45_000, task: { pluginId: this.context.feature, id: this.context.taskId ?? translationTask.id, tier, locality: 'local-first' },
+      attemptTimeoutMs: 45_000, task: { pluginId: this.context.feature, id: this.context.taskId ?? translationTask.id, tier, reasoning: this.context.reasoning, locality: 'local-first' },
       scopeLocality: async () => {
         if (this.context.localOnly) return 'local-only';
         if (this.context.accountWidePrivate && !this.context.scopeId) {

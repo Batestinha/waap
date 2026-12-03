@@ -1,4 +1,5 @@
-import type { AiModelTier } from '../../../packages/plugin-sdk/src/ai';
+import type { WireEffort } from './modelCatalog';
+import type { AiModelTier, AiReasoningLevel } from '../../../packages/plugin-sdk/src/ai';
 import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
@@ -19,9 +20,11 @@ export type AssistantMonthlyLimits = z.infer<typeof assistantMonthlyLimitsSchema
 export const NO_MONTHLY_LIMITS: AssistantMonthlyLimits = { monthlyCallLimit: null, monthlyTokenLimit: null };
 
 export type AssistantUsageSubjectKind = 'installation' | 'account' | 'plugin' | 'task';
-export interface TaskUsage { owner?: string; taskId: string; requested: AiModelTier; served: AiModelTier; model: string }
+export interface TaskUsage { owner?: string; taskId: string; requested: AiModelTier; served: AiModelTier; model: string;
+  effort?: WireEffort | undefined; minimum?: AiReasoningLevel | undefined; preferred?: AiReasoningLevel | undefined }
 function taskUsageKey(pluginId: string, accountId: string, task: TaskUsage) {
-  return JSON.stringify([task.owner ?? pluginId, task.taskId, task.requested, task.served, task.model, accountId]);
+  return JSON.stringify([task.owner ?? pluginId, task.taskId, task.requested, task.served, task.model, accountId,
+    ...(task.effort ? [task.effort, task.minimum ?? null, task.preferred ?? null] : [])]);
 }
 
 export interface AssistantUsageCounters {

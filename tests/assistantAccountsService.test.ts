@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssistantAccountsService } from '../src/platform/operatorConsole/assistantAccountsService';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 
@@ -20,20 +20,55 @@ describe.skipIf(!url)('AssistantAccountsService', () => {
   });
   afterAll(async () => { await db.$disconnect(); });
 
-  it('fills only catalog-confirmed tiers and preserves manual values and explicitly cleared tiers', async () => {
+  it('inventories confirmed models and preserves operator preferences and disabled tiers', async () => {
     const created = await add('catalog', { model: 'existing' });
     const discovery = new AssistantAccountsService(db, config, { catalog: async (_account, _config, options) => {
-      const models = [{ id: 'gpt-5.4-mini', label: 'Fast' }, { id: 'gpt-5.4-pro', label: 'Frontier' }];
+      const models = [{ id: 'gpt-6-luna', label: 'Fast' }, { id: 'unknown-new', label: 'New' }];
       options?.onConfirmed?.(models);
       return { source: 'provider', models };
     } });
     const stale = await db.assistantModelAccount.findUniqueOrThrow({ where: { id: created.id } });
     await discovery.update(created.id, { tierModels: { frontier: null } });
     await discovery.discoverTierModels(stale);
-    expect((await discovery.list()).accounts[0]?.tierModels).toEqual({ fast: 'gpt-5.4-mini', balanced: 'existing', frontier: null });
+    await discovery.discoverTierModels(await db.assistantModelAccount.findUniqueOrThrow({ where: { id: created.id } }));
+    const saved = (await discovery.list()).accounts[0]!;
+    expect(saved.tierModels).toEqual({ fast: null, balanced: 'existing', frontier: null });
+    expect(saved.disabledTiers).toEqual(['frontier']);
+    expect(saved.inventory).toContainEqual(expect.objectContaining({ id: 'gpt-6-luna', profiles: expect.arrayContaining([expect.objectContaining({ tier: 'fast' })]) }));
+    expect(saved.inventory).toContainEqual(expect.objectContaining({ id: 'unknown-new', profiles: [] }));
     await discovery.update(created.id, { tierModels: { fast: 'my-model', balanced: null } });
     await discovery.discoverTierModels(stale);
     expect((await discovery.list()).accounts[0]?.tierModels).toEqual({ fast: 'my-model', balanced: null, frontier: null });
+  });
+
+  it('classifies a previously unknown configuration through the capped benchmark exactly once', async () => {
+    const created = await add('bench', { model: 'new-model' });
+    const runId = crypto.randomUUID();
+    await db.assistantModelAccount.update({ where: { id: created.id }, data: {
+      modelInventory: { source: 'provider', models: [{ id: 'new-model', label: 'New' }] }
+    } });
+    const asks: unknown[] = [];
+    const answers = [['Évora', 'Porto', 'Braga', 'Viseu'], ['Saturday', '19:15', 'North Hall', 'pending'], ['wrong']];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      asks.push(body);
+      expect(body.model).toBe('new-model');
+      expect(body.max_output_tokens).toBe(1024);
+      expect(body.reasoning).toEqual({ effort: 'medium' });
+      return Response.json({ output_text: JSON.stringify({ answers: answers[asks.length - 1] }), usage: { input_tokens: 10, output_tokens: 20 } });
+    }));
+    try {
+      const request = { model: 'new-model', effort: 'medium', ceiling: 'frontier', maxCalls: 3, runId };
+      await expect(service.benchmark(created.id, request)).resolves.toMatchObject({ tier: 'balanced', cases: [{ correct: true }, { correct: true }, { correct: false }] });
+      await expect(service.benchmark(created.id, request)).rejects.toMatchObject({ statusCode: 409 });
+      expect(asks).toHaveLength(3);
+      const saved = (await service.list()).accounts[0]!;
+      expect(saved.inventory[0]?.profiles).toEqual([{ tier: 'balanced', effort: 'medium', source: 'benchmark' }]);
+      expect(saved.usage).toMatchObject({ calls: 3, inputTokens: 30, outputTokens: 60 });
+      await expect(service.assignTier(created.id, { model: 'new-model', effort: 'high', tier: 'frontier' })).rejects.toMatchObject({ statusCode: 422 });
+      await service.update(created.id, { apiKey: 'replacement' });
+      expect((await service.list()).accounts[0]?.inventory).toEqual([]);
+    } finally { vi.unstubAllGlobals(); await db.botSetting.deleteMany({ where: { key: 'ai.benchmark.' + runId } }); }
   });
 
   it('saves limits and context per account and an installation budget, and lists this month\'s usage', async () => {

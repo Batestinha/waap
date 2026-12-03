@@ -1,5 +1,6 @@
-import { AI_MODEL_TIERS, type AiModelTier } from '../../../packages/plugin-sdk/src/ai';
-import { conversationTask, modelCandidates, type TierModels } from './modelTiers';
+import { AI_MODEL_TIERS, type AiModelTier, type PluginAiReasoning } from '../../../packages/plugin-sdk/src/ai';
+import { conversationTask, modelCandidates, type TierModels, type AppliedProfile, type ModelSelection } from './modelTiers';
+import type { WireEffort } from './modelCatalog';
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 /** Ollama's default endpoint. Kept here so scopes and the console can use the router without the model layer; a test pins it to the model's. */
@@ -19,6 +20,7 @@ export interface AssistantTask {
   locality: AssistantTaskLocality;
   id?: string | undefined;
   tier?: AiModelTier | undefined;
+  reasoning?: PluginAiReasoning | undefined;
 }
 
 /** Conversation prompts are too large for the local models this host can run. */
@@ -73,7 +75,7 @@ export interface AssistantUsageTotals {
   tokens: number;
 }
 
-export interface AssistantRoutingAccount extends AssistantLocalityInput, TierModels {
+export interface AssistantRoutingAccount extends AssistantLocalityInput, Omit<TierModels, keyof AssistantLocalityInput> {
   id: string;
   enabled: boolean;
   health: string;
@@ -88,8 +90,8 @@ export function assistantAccountIsCooling(account: Pick<AssistantRoutingAccount,
   return account.cooldownUntil !== null && account.cooldownUntil > now;
 }
 
-export type AssistantRouteSkipCode = 'locality' | 'context' | 'budget';
-export interface AssistantRouteSkip { accountId: string; code: AssistantRouteSkipCode }
+export type AssistantRouteSkipCode = 'locality' | 'context' | 'budget' | 'deadline';
+export interface AssistantRouteSkip { accountId: string; code: AssistantRouteSkipCode; preferred?: boolean }
 
 export function monthlyLimitReached(limits: { monthlyCallLimit?: number | null | undefined; monthlyTokenLimit?: number | null | undefined },
   usage: AssistantUsageTotals | undefined): boolean {
@@ -111,28 +113,35 @@ export function planAssistantRoute<T extends AssistantRoutingAccount>(input: {
   promptTokens: number;
   outputTokens: number;
   tier?: AiModelTier | undefined;
-  eligible?: ((account: T) => boolean) | undefined;
+  selection?: ModelSelection | undefined;
+  deadlineMs?: number | undefined;
+  eligible?: ((account: T & AppliedProfile) => boolean) | undefined;
   usage?: ((accountId: string) => AssistantUsageTotals | undefined) | undefined;
-}): { attempts: Array<T & { servedTier: AiModelTier }>; skipped: AssistantRouteSkip[]; locality: AssistantTaskLocality } {
+}): { attempts: Array<T & AppliedProfile>; skipped: AssistantRouteSkip[]; locality: AssistantTaskLocality } {
   const locality: AssistantTaskLocality = input.scope === 'local-only' ? 'local-only' : input.task;
   const skipped: AssistantRouteSkip[] = [];
   const usable = input.accounts
     .filter((account) => account.enabled && account.health !== 'needs_sign_in')
     .sort((left, right) => left.position - right.position)
-    .flatMap(account => modelCandidates(account, input.tier ?? 'balanced'))
+    .flatMap(account => modelCandidates(account, input.tier ?? 'balanced', input.selection))
     .filter(account => !input.eligible || input.eligible(account))
     .filter((account) => {
       const kind = assistantAccountLocality(account);
+      const preferredEffort = input.selection?.preferred && account.preferenceDistance === 0 ? { preferred: true } : {};
       if ((locality === 'local-only' && kind !== 'local') || (locality === 'cloud-required' && kind !== 'cloud')) {
-        skipped.push({ accountId: account.id, code: 'locality' });
+        skipped.push({ accountId: account.id, code: 'locality', ...preferredEffort });
         return false;
       }
       if (input.promptTokens + input.outputTokens > assistantAccountContextTokens(account)) {
-        skipped.push({ accountId: account.id, code: 'context' });
+        skipped.push({ accountId: account.id, code: 'context', ...preferredEffort });
+        return false;
+      }
+      if (input.deadlineMs !== undefined && (account.grade?.latencyMs ?? 0) > input.deadlineMs) {
+        skipped.push({ accountId: account.id, code: 'deadline', ...preferredEffort });
         return false;
       }
       if (monthlyLimitReached(account, input.usage?.(account.id))) {
-        skipped.push({ accountId: account.id, code: 'budget' });
+        skipped.push({ accountId: account.id, code: 'budget', ...preferredEffort });
         return false;
       }
       return true;
@@ -142,8 +151,26 @@ export function planAssistantRoute<T extends AssistantRoutingAccount>(input: {
       ...usable.filter((account) => assistantAccountLocality(account) === 'cloud')]
     : usable;
   const cooling = (account: T) => assistantAccountIsCooling(account, input.now);
+  // Compare prices only when the entire peer group is priced. Pairwise mixing price and operator
+  // order for unpriced subscriptions would make the comparator non-transitive.
+  const key = (a: T & AppliedProfile) => [cooling(a), a.servedTier, a.preferenceDistance, a.preferredModel,
+    locality === 'local-first' && assistantAccountLocality(a) === 'local'].join('/');
+  const costs = new Map<T & AppliedProfile, number>();
+  const unpriced = new Set<string>();
+  for (const a of preferred) {
+    const inputRate = a.catalogModel?.inputPrice ?? a.grade?.inputPrice;
+    const outputRate = a.catalogModel?.outputPrice ?? a.grade?.outputPrice;
+    if (inputRate === undefined || outputRate === undefined) unpriced.add(key(a));
+    else costs.set(a, (input.promptTokens * inputRate + input.outputTokens * outputRate) / (a.grade?.successRate || 1));
+  }
   const attempts = preferred.sort((a, b) => Number(cooling(a)) - Number(cooling(b))
-    || AI_MODEL_TIERS.indexOf(a.servedTier) - AI_MODEL_TIERS.indexOf(b.servedTier));
+    || AI_MODEL_TIERS.indexOf(a.servedTier) - AI_MODEL_TIERS.indexOf(b.servedTier)
+    || a.preferenceDistance - b.preferenceDistance
+    || Number(b.preferredModel) - Number(a.preferredModel)
+    || (locality === 'local-first' ? Number(assistantAccountLocality(b) === 'local') - Number(assistantAccountLocality(a) === 'local') : 0)
+    || (unpriced.has(key(a)) ? a.position - b.position : (costs.get(a)! - costs.get(b)!))
+    || (a.grade?.latencyMs ?? Infinity) - (b.grade?.latencyMs ?? Infinity)
+    || a.position - b.position);
   return { attempts, skipped, locality };
 }
 
@@ -178,6 +205,8 @@ export interface AssistantModelCallRecord {
   model: string;
   locality: AssistantAccountLocality;
   ok: boolean;
+  effort?: WireEffort | undefined;
+  servedTier?: AiModelTier | undefined;
   code?: string | undefined;
   inputTokens?: number | undefined;
   outputTokens?: number | undefined;
@@ -191,7 +220,7 @@ export interface AssistantModelUsageSummary {
   outputTokens: number;
   /** Tokens are unknown when a provider does not report them. */
   unreportedCalls: number;
-  accounts: Array<{ accountId: string; provider: string; model: string; locality: AssistantAccountLocality;
+  accounts: Array<{ accountId: string; provider: string; model: string; locality: AssistantAccountLocality; effort?: WireEffort; servedTier?: AiModelTier;
     calls: number; failedCalls: number; inputTokens: number; outputTokens: number }>;
   skipped?: AssistantRouteSkip[] | undefined;
 }
@@ -201,8 +230,9 @@ export function summarizeAssistantModelCalls(calls: AssistantModelCallRecord[], 
   const accounts = new Map<string, AssistantModelUsageSummary['accounts'][number]>();
   let unreportedCalls = 0;
   for (const call of calls) {
-    const key = `${call.accountId}\u0000${call.model}`;
+    const key = JSON.stringify([call.accountId, call.model, call.effort, call.servedTier]);
     const entry = accounts.get(key) ?? { accountId: call.accountId, provider: call.provider, model: call.model, locality: call.locality,
+      ...(call.effort && { effort: call.effort }), ...(call.servedTier && { servedTier: call.servedTier }),
       calls: 0, failedCalls: 0, inputTokens: 0, outputTokens: 0 };
     entry.calls += 1;
     if (!call.ok) entry.failedCalls += 1;

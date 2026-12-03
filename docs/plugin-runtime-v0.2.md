@@ -195,9 +195,9 @@ still validates but no longer works.
 | 0.3.56 | Scoped, transient content translation through `ctx.i18n.translateText`. WABP distributes target language catalogs for installed plugins. |
 | 0.3.55 | Dialog `fields` on console-view buttons; `collapsed` sections and `advanced` fields in `structured-list.v1`. The console puts every plugin's settings in one fixed order. |
 | 0.3.57 | `aiTasks`: named AI tasks with model tiers, declared in the runtime manifest and `wa-plugin.json`. |
-| 0.3.60 | Plugin AI tasks can declare a minimum and preferred reasoning effort. |
 | 0.3.58 | `group.setInviteLinkAdminsOnly` and transport `setGroupInviteLinkAdminsOnly`: only admins, or everyone, can share a group's invite link. |
 | 0.3.59 | `getOperatorBots()`: every bot of the operator, with its addresses, in hooks, jobs, commands and console actions. |
+| 0.3.60 | Plugin AI tasks can declare a minimum and preferred reasoning effort. |
 
 Earlier versions are noted where they appear above (for example archived
 stickers in 0.3.16 and sticker packs in 0.3.17). The SDK README lists the

@@ -17,12 +17,12 @@ const filter = (text: string, option?: { label: string; value: string }) =>
 function RouteResult({ row, availability }: { row: TaskRoutePreview; availability: boolean }) {
   return <Card size="small" title={row.title ?? titles[row.task]} extra={<Tag>{row.status}</Tag>}>
     <Space direction="vertical">
-      {row.declaration && <Space wrap><Tag>Requested {row.declaration.tier}</Tag><Tag>AI {row.declaration.requirement}</Tag></Space>}
+      {row.declaration && <Space wrap><Tag>Requested {row.declaration.tier}</Tag>{row.declaration.reasoning?.minimum && <Tag>Minimum effort {row.declaration.reasoning.minimum}</Tag>}{row.declaration.reasoning?.preferred && <Tag>Preferred effort {row.declaration.reasoning.preferred}</Tag>}<Tag>AI {row.declaration.requirement}</Tag></Space>}
       <Typography.Text>{row.reason}</Typography.Text>
-      {row.accounts.map((account, index) => <Space key={account.id + '/' + account.model} wrap>
+      {row.accounts.map((account, index) => <Space key={account.id + '/' + account.model + '/' + account.effort} wrap>
         <Typography.Text type="secondary">{availability && row.task === 'humour' ? 'Compatible' : index === 0 ? 'First choice' : 'Fallback ' + index}</Typography.Text>
         <Typography.Text strong>{account.label}</Typography.Text><Typography.Text>{account.model}</Typography.Text>
-        {account.servedTier && <Tag>{account.servedTier}</Tag>}<Tag>{account.locality === 'local' ? 'Local' : 'Cloud'}</Tag>{account.cooling && <Tag color="orange">Cooling down</Tag>}
+        {account.effort && <Tag>Effort {account.effort}</Tag>}{account.servedTier && <Tag>{account.servedTier}</Tag>}<Tag>{account.locality === 'local' ? 'Local' : 'Cloud'}</Tag>{account.cooling && <Tag color="orange">Cooling down</Tag>}
       </Space>)}
       {row.details?.length ? <Descriptions size="small" column={1}
         items={row.details.map(detail => ({ key: detail.label, label: detail.label, children: detail.value }))} /> : null}
