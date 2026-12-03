@@ -6,6 +6,28 @@ import { routeReplyOrCommand } from '../src/adminBot/router/replyRouter';
 import { MockTransportAdapter, type ChatContext, type NormalizedMessage } from './support/transportTypes';
 import { testMessageActor } from './identityAddressTestDouble';
 
+describe('routeReplyOrCommand with another bot in the group', () => {
+  const command = { body: '/event new', context: 'group' as const, chatId: 'group@g.us', senderWid: 'member@c.us' };
+
+  it('leaves a group command to the bot that manages the group', async () => {
+    const commandRouter = commandRouterStub();
+    const leaveCommandToAnotherBot = vi.fn().mockResolvedValue(true);
+    await routeReplyOrCommand({ message: message(command), commandRouter, transport: new MockTransportAdapter(), leaveCommandToAnotherBot });
+    expect(leaveCommandToAnotherBot).toHaveBeenCalledOnce();
+    expect(commandRouter.route).not.toHaveBeenCalled();
+  });
+
+  it('never asks about a private command', async () => {
+    const leaveCommandToAnotherBot = vi.fn().mockResolvedValue(true);
+    const commandRouter = commandRouterStub();
+    await routeReplyOrCommand({
+      message: message({ ...command, context: 'private', chatId: 'member@c.us' }), commandRouter, transport: new MockTransportAdapter(), leaveCommandToAnotherBot
+    }).catch(() => undefined);
+    expect(leaveCommandToAnotherBot).not.toHaveBeenCalled();
+    expect(commandRouter.route).toHaveBeenCalledOnce();
+  });
+});
+
 describe('routeReplyOrCommand flow prompt replies', () => {
   it('accepts unquoted flow prompt replies in private chats', async () => {
     const transport = new MockTransportAdapter();

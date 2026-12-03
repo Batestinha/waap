@@ -76,6 +76,8 @@ export async function routeReplyOrCommand(input: {
     text: string;
   }) => Promise<boolean>) | undefined;
   privateManagedTargetFlow?: Pick<PrivateManagedTargetFlow, 'start'> | undefined;
+  /** Whether another of the operator's bots manages this group and answers its commands. */
+  leaveCommandToAnotherBot?: ((message: NormalizedMessage) => Promise<boolean>) | undefined;
 }): Promise<void> {
   const actor = input.actor ?? await input.commandRouter.resolveActor(input.message, input.transport);
   const message = messageWithActor(input.message, actor);
@@ -145,6 +147,10 @@ export async function routeReplyOrCommand(input: {
   }
 
   if (parsed.type !== 'command') {
+    return;
+  }
+
+  if (message.context === 'group' && await input.leaveCommandToAnotherBot?.(message)) {
     return;
   }
 

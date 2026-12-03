@@ -78,6 +78,7 @@ import {
 } from '../../platform/outbox/outboxDeliveryQueue';
 import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivateDelivery';
 import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
+import { commandsLeftToAnotherBot } from '../../platform/governance/commandsLeftToAnotherBot';
 import { operatorBotsOf } from '../../platform/governance/operatorBots';
 import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
 import { archiveView } from '../../platform/chatArchive/chatArchiveLineage';
@@ -3520,6 +3521,16 @@ async function main(): Promise<void> {
               pluginActionExecutor,
               pluginManifests: loadedPluginManifests,
               privateManagedTargetFlow,
+              leaveCommandToAnotherBot: async (groupMessage) => {
+                try {
+                  const left = await commandsLeftToAnotherBot(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: groupMessage.chatId });
+                  if (left) logger.debug({ messageId: groupMessage.id, chatId: groupMessage.chatId }, 'Left a group command to the bot that manages the group');
+                  return left;
+                } catch (error) {
+                  logger.warn({ error, chatId: groupMessage.chatId }, 'Could not tell whether another bot manages the group; the command is handled here');
+                  return false;
+                }
+              },
               textFallback: ({ message, actor: fallbackActor, text }) =>
                 handlePrivateAssistantFallback({ message, actor: fallbackActor, text })
             });
