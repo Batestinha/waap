@@ -334,6 +334,8 @@ async function answer(browser, id, input) {
 async function route(req) {
   if (req.method === 'GET' && req.url === '/health') return { ready: true };
   if (req.method === 'GET' && req.url === '/hello') return hello();
+  // A component release refuses to restart a viewer that someone is using.
+  if (req.method === 'GET' && req.url === '/browsers') return { open: browsers.size };
   let bytes = 0;
   const chunks = [];
   for await (const chunk of req) {

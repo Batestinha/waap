@@ -91,6 +91,7 @@ async function journey(native: boolean) {
         catch { await delay(100); }
       }
       assert.deepEqual(await runtimeRequest('GET', '/health'), { ready: true });
+      assert.deepEqual(await runtimeRequest('GET', '/browsers'), { open: 0 });
     }
     await mkdir(staticDir, { recursive: true });
     await build({ entryPoints: ['tests/fixtures/whatsapp-web-runtime.tsx'], bundle: true, platform: 'browser', format: 'iife',
