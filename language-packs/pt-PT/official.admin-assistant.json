@@ -310,5 +310,13 @@
   "official.admin-assistant.warned": "{member} foi avisado ({count} aviso(s) ativo(s)).{dry}",
   "official.admin-assistant.warnings.header": "Avisos ativos de {member}:",
   "official.admin-assistant.warnings.item": "#{id} {date}: {reason}",
-  "official.admin-assistant.warnings.none": "{member} não tem avisos ativos."
+  "official.admin-assistant.warnings.none": "{member} não tem avisos ativos.",
+  "official.admin-assistant.alert.joinRequest": "{member} pede para entrar em {group}: {why} Aqui são os moderadores que decidem. Para deixar entrar: /admin approve {mention} --chat {group}. Para recusar: /admin reject {mention} --chat {group}.",
+  "official.admin-assistant.alert.joinRequest.newcomer": "ainda não faz parte da comunidade.",
+  "official.admin-assistant.alert.joinRequest.member": "já faz parte da comunidade e vem de outro grupo.",
+  "official.admin-assistant.policy.reportToAdmin": "Não foi feito: a política da comunidade mantém desligado o “enviar para revisão do administrador”, porque só os bots são administradores. Os membros denunciam com /report.",
+  "official.admin-assistant.policy.kept.welcome": "Não foi feito: o Onboarding mantém o nome, a imagem e a descrição do grupo de boas-vindas, e quem lá escreve. Muda-os nas definições do Onboarding.",
+  "official.admin-assistant.policy.kept.updates": "Não foi feito: o Bot News mantém o nome, a imagem e a descrição do grupo de atualizações, e quem lá escreve. Muda-os nas definições do Bot News.",
+  "official.admin-assistant.policy.kept.event": "Não foi feito: o Event Manager dá a este grupo o nome do seu evento. Muda antes o nome do evento.",
+  "official.admin-assistant.actions.historyByCourier": "Adição em fila para {count} grupo(s). O Archive Courier envia-lhes o histórico do grupo, por isso o do próprio WhatsApp não é partilhado também."
 }

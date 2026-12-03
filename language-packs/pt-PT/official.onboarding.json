@@ -54,5 +54,6 @@
   "official.onboarding.welcomeBack.default": "Bem-vindo de volta a {scope}, {name}!",
   "official.onboarding.welcomeGroup.description": "Os novos membros de {scope} começam aqui: lê as boas-vindas e entras nos grupos a que pediste para entrar.",
   "official.onboarding.welcomeGroup.title": "Boas-vindas",
-  "official.onboarding.welcomeGroup.titleOutside": "Boas-vindas a {scope}"
+  "official.onboarding.welcomeGroup.titleOutside": "Boas-vindas a {scope}",
+  "official.onboarding.gate.packFooterModerators": "Um moderador vai deixar-te entrar nos grupos a que pediste para entrar. Este grupo é só a entrada: sais dele daqui a pouco, e estas boas-vindas ficam no teu telemóvel."
 }

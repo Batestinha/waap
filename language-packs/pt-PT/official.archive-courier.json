@@ -10,5 +10,6 @@
   "official.archive-courier.subscription.off": "Desativado",
   "official.archive-courier.subscription.on": "Ativo",
   "official.archive-courier.subscription.title": "Histórico automático do grupo",
-  "official.archive-courier.subscriptionHint": "Para alterares o envio automático do histórico, usa /chatarchive delivery off ou /chatarchive delivery on."
+  "official.archive-courier.subscriptionHint": "Para alterares o envio automático do histórico, usa /chatarchive delivery off ou /chatarchive delivery on.",
+  "official.archive-courier.bundleHoldsAll": "Todo o histórico de {group} até agora está nas mensagens recentes que o WhatsApp partilhou contigo quando entraste."
 }
