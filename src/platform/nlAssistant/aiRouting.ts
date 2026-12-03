@@ -187,14 +187,11 @@ export async function resolveAssistantScopeLocality(db: PrismaClient | Prisma.Tr
       where: { id: current, ...(accountId && { whatsAppAccountId: accountId }) },
       select: { parentScopeId: true, assistantAiPolicy: { select: { locality: true } } }
     });
-    if (!scope) {
-      if (accountId) throw new Error('Translation scope is unavailable.');
-      break;
-    }
+    if (!scope) throw new Error('AI scope is unavailable.');
     if (scope.assistantAiPolicy?.locality === 'local-only') return 'local-only';
     current = scope.parentScopeId;
   }
-  if (accountId && current) throw new Error('Incomplete translation scope hierarchy.');
+  if (current) throw new Error('Incomplete AI scope hierarchy.');
   return 'any';
 }
 

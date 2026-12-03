@@ -357,8 +357,8 @@ function InventoryDialog({ account, onClose, reload }: { account: AssistantAccou
         <Typography.Text type="secondary">{account.inventorySource === 'suggested' ? 'Suggested by provider' :
           account.inventoryCheckedAt ? 'Checked ' + new Date(account.inventoryCheckedAt).toLocaleString() : 'Awaiting discovery'}</Typography.Text></Space>
       <Form layout="vertical">
-        <Form.Item label="Model"><Select showSearch optionFilterProp="label" placeholder="Choose a model" value={model || undefined}
-          options={account.inventory?.map(m => ({ value: m.id, label: m.label === m.id ? m.id : m.label + ' (' + m.id + ')' }))}
+        <Form.Item label="Model"><Select showSearch optionFilterProp="label" placeholder="Choose a model" {...(model && { value: model })}
+          options={(account.inventory ?? []).map(m => ({ value: m.id, label: m.label === m.id ? m.id : m.label + ' (' + m.id + ')' }))}
           onChange={value => { setModel(value); setEffort(account.inventory?.find(m => m.id === value)?.efforts?.[0] ?? (account.accessType === 'subscription' ? 'low' : 'default')); setStatus(''); }} /></Form.Item>
         {selected && <><Space wrap>{selected.profiles.length ? selected.profiles.map(p => <Tag key={p.effort}>{p.effort} · {p.tier ?? 'Unqualified'} · {p.source}</Tag>) : <Tag>Unclassified</Tag>}</Space>
           <Form.Item label="Reasoning effort"><Select value={effort} onChange={setEffort} options={levels.map(value => ({

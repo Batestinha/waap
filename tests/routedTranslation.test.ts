@@ -41,6 +41,9 @@ describe('routed translation', () => {
     expect(await resolveAssistantScopeLocality(db, 'child', 'account')).toBe('local-only');
     expect(findUnique.mock.calls.every(([arg]) => arg.where.whatsAppAccountId === 'account')).toBe(true);
     await expect(resolveAssistantScopeLocality(db, 'foreign', 'account')).rejects.toThrow('unavailable');
+    await expect(resolveAssistantScopeLocality(db, 'missing')).rejects.toThrow('unavailable');
+    findUnique.mockResolvedValue({ parentScopeId: 'cycle' });
+    await expect(resolveAssistantScopeLocality(db, 'cycle')).rejects.toThrow('hierarchy');
   });
   it('requires complete reviewed evidence, and restricts candidate traffic to the fixed public corpus', async () => {
     expect(translationCorpus('en','pt-PT')).toHaveLength(40);
