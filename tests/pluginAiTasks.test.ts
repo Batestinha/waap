@@ -17,6 +17,14 @@ describe('named plugin task routing', () => {
       expect(() => validatePluginAiTasks(declarations, 'example.notes')).toThrow();
     }
   });
+  it('validates portable effort bounds and the minimum host version', () => {
+    const validate = (reasoning: unknown, range: string) => validatePluginAiTasks([{ ...task, reasoning }], 'example.notes', range);
+    expect(() => validate({ minimum: 'medium', preferred: 'high' }, '^0.3.60')).not.toThrow();
+    for (const range of ['^0.3.59', '*', '>=0.2.0']) expect(() => validate({ minimum: 'high' }, range)).toThrow();
+    for (const reasoning of [{}, { minimum: 'max' }, { minimum: 'high', preferred: 'low' }]) {
+      expect(() => validate(reasoning, '^0.3.60')).toThrow();
+    }
+  });
   it('orders ready accounts by requested tier and tries each account and model once', () => {
     const input = { accounts: [local, cloud], now, task: 'local-first' as const, scope: 'any' as const, promptTokens: 10, outputTokens: 32 };
     expect(planAssistantRoute({ ...input, tier: 'fast' }).attempts.map(row => row.id + '/' + row.model)).toEqual([

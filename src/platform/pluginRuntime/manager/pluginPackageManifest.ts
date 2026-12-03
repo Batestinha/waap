@@ -406,7 +406,7 @@ export const pluginPackageManifestSchema = z.object({
       message: 'Declaring an author requires schemaVersion 2 or later' });
   }
   if (manifest.schemaVersion === 3 && !manifest.memberSubscriptions) ctx.addIssue({ code: 'custom', path: ['memberSubscriptions'], message: 'Declare member subscriptions, using [] for none.' });
-  try { validatePluginAiTasks(manifest.aiTasks, manifest.messageNamespace); } catch (error) { ctx.addIssue({ code: 'custom', path: ['aiTasks'], message: String(error) }); }
+  try { validatePluginAiTasks(manifest.aiTasks, manifest.messageNamespace, manifest.coreApiRange); } catch (error) { ctx.addIssue({ code: 'custom', path: ['aiTasks'], message: String(error) }); }
   try { validateMemberSubscriptions(manifest); } catch (error) { ctx.addIssue({ code: 'custom', path: ['memberSubscriptions'], message: String(error) }); }
   try { validatePluginConsoleOperations(manifest); } catch (error) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consoleOperations'], message: error instanceof Error ? error.message : String(error) });

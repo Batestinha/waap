@@ -55,6 +55,8 @@ return t('official.event-manager.translate.unavailable');
 
 Use `text` for a prompt and optional instructions, `structured` for a prompt with a JSON Schema, and `translation` for text and a language pair. Structured success returns a validated `value`. All three accept an abort signal. An unavailable result names the reason. A required feature reports unavailability, and an optional feature can continue using its fallback. WABP binds the invocation's scope and plugin identity, selects the model and records usage.
 
+Core API 0.3.60 adds optional task-level `reasoning.minimum` and `reasoning.preferred`. Both accept `low`, `medium` or `high`. For example, `tier: "balanced", reasoning: { minimum: "medium", preferred: "high" }` allows a qualified Balanced/Medium configuration. An unmet minimum yields an unavailable result. Omit reasoning for automatic selection. Publish the same declaration in all three manifests with a core range starting at 0.3.60 or later.
+
 ## Plugin relationships
 
 Declare `dependencies` and `integrations` in both the runtime manifest and `wa-plugin.json`. Use an empty array when there are no entries. Each dependency names a `pluginId` and `versionRange` that WABP must resolve before the plugin can run. Each integration also includes a `description` of up to 280 characters describing the feature it enables. WABP shows these peers under **Supports**. A plugin must handle an integration being unavailable, including when the peer is disabled in the active scope. The registry version copies both arrays from the package. Use core API `^0.3.31` or a later compatible range so the host retains those declarations on installation.

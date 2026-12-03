@@ -1,14 +1,26 @@
 import { z } from 'zod';
+import { compareSemver, isSemverRange } from './semver';
 import type { PluginTextTranslationInput } from './i18n';
 
 export const AI_MODEL_TIERS = ['fast', 'balanced', 'frontier'] as const;
 export type AiModelTier = typeof AI_MODEL_TIERS[number];
+export const AI_REASONING_LEVELS = ['low', 'medium', 'high'] as const;
+export type AiReasoningLevel = typeof AI_REASONING_LEVELS[number];
+export const AI_REASONING_CORE_VERSION = '0.3.60';
+const reasoningSchema = z.object({
+  minimum: z.enum(AI_REASONING_LEVELS).optional(),
+  preferred: z.enum(AI_REASONING_LEVELS).optional()
+}).strict().refine(value => Boolean(value.minimum || value.preferred), 'Declare a minimum or preferred effort.')
+  .refine(({ minimum, preferred }) => !minimum || !preferred || AI_REASONING_LEVELS.indexOf(preferred) >= AI_REASONING_LEVELS.indexOf(minimum),
+    'Preferred reasoning effort must meet the minimum.');
+export type PluginAiReasoning = z.infer<typeof reasoningSchema>;
 export const pluginAiTaskSchema = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
   descriptionKey: z.string().trim().min(1).max(200),
   operation: z.enum(['text', 'structured', 'translation']),
   requirement: z.enum(['required', 'optional']),
-  tier: z.enum(AI_MODEL_TIERS)
+  tier: z.enum(AI_MODEL_TIERS),
+  reasoning: reasoningSchema.optional()
 }).strict();
 export type PluginAiTask = z.infer<typeof pluginAiTaskSchema>;
 export const pluginAiTasksSchema = z.array(pluginAiTaskSchema).max(64).superRefine((tasks, ctx) => {
@@ -19,9 +31,13 @@ export const pluginAiTasksSchema = z.array(pluginAiTaskSchema).max(64).superRefi
   });
 });
 
-export function validatePluginAiTasks(tasks: unknown, namespace: string): void {
+export function validatePluginAiTasks(tasks: unknown, namespace: string, coreApiRange?: string): void {
   if (tasks === undefined) return;
   for (const task of pluginAiTasksSchema.parse(tasks)) {
+    if (task.reasoning && coreApiRange !== undefined && (!isSemverRange(coreApiRange) || coreApiRange === '*' ||
+      compareSemver(coreApiRange.replace(/^[~^]|^>=/u, ''), AI_REASONING_CORE_VERSION) < 0)) {
+      throw new Error('AI reasoning declarations require a minimum Core API of ' + AI_REASONING_CORE_VERSION + '.');
+    }
     if (!task.descriptionKey.startsWith(namespace + '.')) throw new Error('AI task descriptions belong to the plugin message namespace.');
   }
 }

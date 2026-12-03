@@ -383,7 +383,7 @@ export interface PluginManifest {
 export function validatePluginManifest(manifest: PluginManifest): PluginManifest {
   validateWorkspaceOwners([manifest]);
   validateMemberSubscriptions(manifest);
-  validatePluginAiTasks(manifest.aiTasks, manifest.messageNamespace);
+  validatePluginAiTasks(manifest.aiTasks, manifest.messageNamespace, manifest.coreApiRange);
   for (const task of manifest.aiTasks ?? []) {
     if (!manifest.defaultMessages[task.descriptionKey]) throw new Error('Missing AI task description: ' + task.descriptionKey);
   }
