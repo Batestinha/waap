@@ -5,6 +5,7 @@ import path from 'node:path';
 import { buildSync } from 'esbuild';
 import puppeteer, { type Browser } from 'puppeteer';
 import { OperatorConsoleWhatsAppWebSessionService } from '../src/platform/operatorConsole/whatsappWebSessionService';
+import { LocalWhatsAppWebEngine } from '../src/platform/operatorConsole/whatsappWebEngine';
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wabp-touch-browser-'));
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 let browser: Browser | undefined;
@@ -18,8 +19,10 @@ async function main() {
     await remote.setContent(`<style>html,body{margin:0;height:100%;overflow:hidden}#list{height:calc(100% - 100px);overflow:auto;overscroll-behavior:contain}p{height:90px;margin:0;border-bottom:1px solid #ddd}button,input{height:40px;font-size:18px}</style><div id="list">${Array.from({ length: 80 }, (_, i) => `<p>Example conversation ${i}</p>`).join('')}</div><button id="tap">Open conversation</button><input id="composer" aria-label="Message"><script>window.taps=0;window.menus=0;document.querySelector('#tap').onclick=()=>window.taps++;document.addEventListener('contextmenu',e=>{e.preventDefault();window.menus++})</script>`);
     const remoteCdp = await remote.createCDPSession();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, {} as never) as any;
-    service.cdp = remoteCdp;
-    service.page = remote;
+    // The session service hands input to its engine; this one drives the remote page directly (no WhatsApp Web, so no open()).
+    const engine = LocalWhatsAppWebEngine.attach({ browser: remoteBrowser, page: remote, host: service.engineHost(() => true), media: false }) as any;
+    engine.cdp = remoteCdp;
+    service.engine = engine;
     const client = await browser.newPage();
     await client.setViewport({ width: 412, height: 915, isMobile: true, hasTouch: true });
     const errors: string[] = [], inputs: any[] = [];
@@ -112,7 +115,7 @@ async function main() {
     assert.ok(Math.abs(await remote.$eval('#list', n => n.scrollTop) - stopped) < 4, 'touch stops momentum');
     await touch('touchCancel');
     await idle();
-    assert.equal(service.touch, null, 'cancel releases the remote finger');
+    assert.equal(engine.touch, null, 'cancel releases the remote finger');
     delay = 0;
     const composer = await remote.$eval('#composer', n => { const r = n.getBoundingClientRect(); return { x: r.x + 30, y: r.y + 20 }; });
     await touch('touchStart', composer.x, composer.y);
@@ -134,8 +137,8 @@ async function main() {
     await client.waitForSelector('.whatsapp-web-frame-shell:not(.interactive)');
     // React's passive cleanup can run after the frame has painted. Wait for
     // cancellation itself, rather than assuming an idle HTTP sender implies it.
-    for (let i = 0; i < 100 && service.touch !== null; i++) await sleep(20);
-    assert.equal(service.touch, null, 'losing control releases an active gesture');
+    for (let i = 0; i < 100 && engine.touch !== null; i++) await sleep(20);
+    assert.equal(engine.touch, null, 'losing control releases an active gesture');
     await touch('touchEnd');
     await idle();
     assert.deepEqual(errors, []);
