@@ -1,4 +1,4 @@
-import { Button, Card, Form, Input, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { Button, Card, Descriptions, Form, Input, Select, Space, Tabs, Tag, Typography } from 'antd';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AI_ROUTING_API, type AiRoutingPreview, type TaskRoutePreview } from '../../../../aiRoutingContract';
 import { isValidLocale } from '../../../../../i18n/locale';
@@ -23,6 +23,8 @@ function RouteResult({ row, availability }: { row: TaskRoutePreview; availabilit
         <Typography.Text strong>{account.label}</Typography.Text><Typography.Text>{account.model}</Typography.Text>
         <Tag>{account.locality === 'local' ? 'Local' : 'Cloud'}</Tag>{account.cooling && <Tag color="orange">Cooling down</Tag>}
       </Space>)}
+      {row.details?.length ? <Descriptions size="small" column={1}
+        items={row.details.map(detail => ({ key: detail.label, label: detail.label, children: detail.value }))} /> : null}
       {row.settings && <Link to={row.settings.href}>{row.settings.label}</Link>}
     </Space>
   </Card>;

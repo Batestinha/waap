@@ -15,6 +15,7 @@ export interface TaskRoutePreview {
   status: string;
   reason: string;
   accounts: PreviewAccount[];
+  details?: Array<{ label: string; value: string }>;
   settings?: { label: string; href: string };
 }
 

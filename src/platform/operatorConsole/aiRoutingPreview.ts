@@ -116,19 +116,38 @@ async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scop
     db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: conversationSetting(accountId, scopeId, identityId) }, select: { valueJson: true } }),
     semanticHumourQuotaRemaining(db, runtimeBindingId, scopeId, identityId, config, now)
   ]);
+  const selectedIds = [config.localAccountId, config.cloudAccountId].filter((id): id is string => Boolean(id));
+  const missing = selectedIds.filter(id => !accounts.some(account => account.id === id));
+  const inactive = missing.length ? await db.assistantModelAccount.findMany({ where: { id: { in: missing } },
+    select: { id: true, label: true, model: true } }) : [];
+  function selectedLabel(id: string | null) {
+    if (!id) return 'None selected';
+    const account = accounts.find(row => row.id === id) ?? inactive.find(row => row.id === id);
+    return account ? account.label + ' · ' + account.model : 'Selected account unavailable';
+  }
+  function finish(status: string, reason: string, attempts: PreviewAccount[] = []): TaskRoutePreview {
+    const details = [
+      { label: 'Classification mode', value: config.mode === 'hybrid' ? 'Automatic' : 'Local only' },
+      { label: 'Selected local account', value: selectedLabel(config.localAccountId) },
+      { label: 'Cloud processing', value: config.mode === 'hybrid' ? 'Approved for ' + selectedLabel(config.cloudAccountId) : 'Off' }
+    ];
+    if (config.mode === 'hybrid') details.push({ label: 'Scope cloud allowance',
+      value: remaining.cloudDailyRemaining + ' left today · ' + remaining.cloudMonthlyRemaining + ' left this month' });
+    return { ...outcome(task, status, reason, attempts), details };
+  }
   if (!profile || profile.mode === 'PAUSED' || readConversationSetting(learning?.valueJson)?.profileId !== profile.id) {
-    return outcome(task, 'Learning paused', 'Personality learning from conversations must be active for classification.');
+    return finish('Learning paused', 'Personality learning from conversations must be active for classification.');
   }
   const routes = selectedHumourAccounts(config, scope.locality === 'local-only',
     accounts.find(account => account.id === config.localAccountId) ?? null, accounts.find(account => account.id === config.cloudAccountId) ?? null);
   const provider = firstHumourProvider(routes, now);
   const first = provider === 'openai' ? routes.cloud : routes.local;
   const cloudQuota = remaining.cloudDailyRemaining > 0 && remaining.cloudMonthlyRemaining > 0;
-  if (!first) return outcome(task, 'Unavailable', scope.locality === 'local-only' ? 'This scope requires a local account and its selected local route is unavailable.'
+  if (!first) return finish('Unavailable', scope.locality === 'local-only' ? 'This scope requires a local account and its selected local route is unavailable.'
     : 'No selected classification account is available.');
-  if (installationCapped || capped(first)) return outcome(task, 'Budget reached', 'The installation or first classification account has reached its monthly limit.');
+  if (installationCapped || capped(first)) return finish('Budget reached', 'The installation or first classification account has reached its monthly limit.');
   if (!remaining.dailyRemaining || !remaining.monthlyRemaining || (provider === 'openai' && !cloudQuota)) {
-    return outcome(task, 'Budget reached', 'The scope has reached its classification or cloud-processing quota.');
+    return finish('Budget reached', 'The scope has reached its classification or cloud-processing quota.');
   }
   const attempts = [publicAccount(first, now)];
   let reason = 'This scope uses its selected local account.';
@@ -140,7 +159,7 @@ async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scop
     reason = scope.locality === 'local-only' ? 'The inherited locality policy limits classification to the local account.'
       : 'Cloud processing is approved, but its account or quota is unavailable.';
   }
-  return outcome(task, provider === 'openai' ? 'Cloud' : 'Local', reason, attempts);
+  return finish(provider === 'openai' ? 'Cloud' : 'Local', reason, attempts);
 }
 
 /** Configuration and counters only. A preview never creates a provider, claims work or reserves usage. */
@@ -162,6 +181,8 @@ export async function aiRoutingPreview(db: PrismaClient, input: unknown, now = n
       minimum.tokens - minimum.request.outputTokens, minimum.request.outputTokens, budget, now)
       : outcome('translation', 'Stored wording', 'No active account is qualified for this source and target language.');
   if (scope) {
+    if (scope.reply.success) replies.details = [{ label: 'Reply mode',
+      value: scope.reply.data.model.provider === 'deterministic' ? 'Deterministic replies' : 'Routed AI' }];
     replies.settings = { label: 'Assistant reply settings', href: scope.assistantHref + '&section=Model' };
     classifiers.settings = { label: 'Personality settings', href: scope.assistantHref + '&section=Personality' };
   }

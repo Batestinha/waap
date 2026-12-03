@@ -78,7 +78,10 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     expect(cooling.routes[2]?.accounts.map(a => a.id)).toEqual([cloud]);
     await db.runtimeSetting.update({ where: { whatsAppAccountId_key: key }, data: { valueJson: {
       ...policy, config: { ...policy.config, dailyEscalations: 0 } } } });
-    expect((await scoped()).routes[2]?.status).toBe('Budget reached');
+    const exhausted = (await scoped()).routes[2];
+    expect(exhausted?.status).toBe('Budget reached');
+    expect(exhausted?.details).toContainEqual({ label: 'Classification mode', value: 'Automatic' });
+    expect(exhausted?.details).toContainEqual({ label: 'Scope cloud allowance', value: '0 left today · 20 left this month' });
     await db.assistantModelAccount.update({ where: { id: cloud }, data: { monthlyCallLimit: 0 } });
     expect((await scoped()).routes[1]?.accounts.map(a => a.id)).toEqual([local]);
     await db.botSetting.create({ data: { key: ASSISTANT_INSTALLATION_BUDGET_SETTING, valueJson: { monthlyCallLimit: 0, monthlyTokenLimit: null } } });
