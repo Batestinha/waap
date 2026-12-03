@@ -318,5 +318,6 @@
   "official.admin-assistant.policy.kept.welcome": "Não foi feito: o Onboarding mantém o nome, a imagem e a descrição do grupo de boas-vindas, e quem lá escreve. Muda-os nas definições do Onboarding.",
   "official.admin-assistant.policy.kept.updates": "Não foi feito: o Bot News mantém o nome, a imagem e a descrição do grupo de atualizações, e quem lá escreve. Muda-os nas definições do Bot News.",
   "official.admin-assistant.policy.kept.event": "Não foi feito: o Event Manager dá a este grupo o nome do seu evento. Muda antes o nome do evento.",
-  "official.admin-assistant.actions.historyByCourier": "Adição em fila para {count} grupo(s). O Archive Courier envia-lhes o histórico do grupo, por isso o do próprio WhatsApp não é partilhado também."
+  "official.admin-assistant.actions.historyByCourier": "Adição em fila para {count} grupo(s). O Archive Courier envia-lhes o histórico do grupo, por isso o do próprio WhatsApp não é partilhado também.",
+  "official.admin-assistant.actions.inviteLinkMembersOnly": "Link de convite: {inviteLink}\nEste link é para membros. Os novos membros entram apenas pelo grupo de boas-vindas: {welcomeLink}"
 }
