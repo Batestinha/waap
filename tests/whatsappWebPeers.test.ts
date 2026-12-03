@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Browser } from 'puppeteer';
 import { WhatsAppWebPeers, type ViewerMediaContext } from '../src/platform/operatorConsole/whatsappWebPeers';
+import type { PermissionTarget } from '../src/platform/operatorConsole/whatsappWebPeers';
 import { issueTurnServers, runtimeRequest } from '../src/platform/operatorConsole/whatsappWebRuntime';
 
 vi.mock('../src/platform/operatorConsole/whatsappWebRuntime', async importOriginal => ({
@@ -10,8 +10,8 @@ vi.mock('../src/platform/operatorConsole/whatsappWebRuntime', async importOrigin
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
 
 function fixture() {
-  const permissions = vi.fn(async () => {});
-  const browser = { defaultBrowserContext: () => ({ overridePermissions: permissions }) } as unknown as Browser;
+  const permissions = vi.fn(async (_origin: string, _granted: string[]) => {});
+  const browser = { setPermissions: (granted: string[]) => permissions('https://web.whatsapp.com', granted) } as unknown as PermissionTarget;
   let context: ViewerMediaContext | undefined = { connection: {}, browser, controller: true, instance: 'fixture' };
   return { service: new WhatsAppWebPeers(id => id === 'viewer' ? context : undefined, async () => ({ x: 0, y: 0, width: 390, height: 740 })),
     permissions, context, change: (next?: ViewerMediaContext) => { context = next; } };

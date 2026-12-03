@@ -169,14 +169,17 @@ new incidents and rolls back a candidate that fails verification.
 ## Media runtime qualification
 
 In production the runtime is its own component, released apart from WABP: see
-[`ops/web-viewer`](../ops/web-viewer/README.md). Elsewhere the console image
+[`ops/web-viewer`](../ops/web-viewer/README.md). There it also runs this page code
+and the live journeys (protocol 2), so a layout fix or a Chromium update restarts
+only the viewer. Elsewhere the console image
 supplies it as the `whatsapp-web-runtime` service. When enabled, the console uses `/run/wabp-web/control.sock` in the shared
 private volume. The runtime runs as UID/GID 62003. Both services see the same
 existing LocalAuth volumes, so account-specific paths within those volumes
 continue to resolve to the existing profiles.
 
-Provision `/dev/video71` through the host's v4l2loopback configuration with
-`exclusive_caps=1`. Give the runtime's supplemental video group read and
+To share a camera, provision `/dev/video71` through the host's v4l2loopback
+configuration with `exclusive_caps=1` and add `docker-compose.camera.yml`; without
+it the runtime runs without a camera. Give the runtime's supplemental video group read and
 write access to that node and map it only into the runtime. The
 host must create the node before the signed console plane starts.
 

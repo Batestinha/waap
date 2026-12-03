@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { Browser, Permission } from 'puppeteer';
+import type { Permission } from 'puppeteer';
 import { z } from 'zod';
 import { issueTurnServers, mediaKind, runtimeRequest, type MediaKind } from './whatsappWebRuntime';
 
-export type ViewerMediaContext = { browser: Browser; instance: string; connection: object; controller: boolean };
+/** The engine that owns the browser applies WhatsApp Web's permissions. */
+export type PermissionTarget = { setPermissions(granted: Permission[]): Promise<void> };
+export type ViewerMediaContext = { browser: PermissionTarget; instance: string; connection: object; controller: boolean };
 const requestSchema = z.object({ viewerId: z.string().min(1).max(128), kind: mediaKind, relayOnly: z.boolean().default(false) });
 const answerSchema = z.object({ offer: z.string().min(1).max(65536) });
-const origin = 'https://web.whatsapp.com';
 const ttl = 45000;
 type Peer = { id: string; nativeId: string; viewerId: string; kind: MediaKind; context: ViewerMediaContext; relayOnly: boolean;
   iceServers: Awaited<ReturnType<typeof issueTurnServers>>; timer?: NodeJS.Timeout; decoded?: boolean;
@@ -16,7 +17,7 @@ function denied(): never { throw Object.assign(new Error('This viewer media sess
 export class WhatsAppWebPeers {
   private peers = new Map<string, Peer>();
   private temporary = new Set<{ viewerId: string; context: ViewerMediaContext; permission: Permission }>();
-  private permissions = new WeakMap<Browser, Promise<void>>();
+  private permissions = new WeakMap<PermissionTarget, Promise<void>>();
   constructor(private contextFor: (viewerId: string) => ViewerMediaContext | undefined,
     private region: () => Promise<{ x: number; y: number; width: number; height: number }>,
     private restoreJpeg: (viewerId: string) => void = () => {}) {}
@@ -128,7 +129,7 @@ export class WhatsAppWebPeers {
     }));
   }
   async revoke(viewerId?: string) {
-    const browsers = new Set<Browser>();
+    const browsers = new Set<PermissionTarget>();
     for (const grant of this.temporary) if (!viewerId || grant.viewerId === viewerId) {
       this.temporary.delete(grant);
       browsers.add(grant.context.browser);
@@ -170,14 +171,14 @@ export class WhatsAppWebPeers {
     await Promise.allSettled([this.syncPermissions(p.context.browser),
       ...(p.negotiated || p.state !== 'offered' ? [runtimeRequest('DELETE', this.route(p))] : [])]);
   }
-  private syncPermissions(browser: Browser) {
+  private syncPermissions(browser: PermissionTarget) {
     const run = (this.permissions.get(browser) ?? Promise.resolve()).catch(() => undefined).then(async () => {
       const permissions = new Set<Permission>();
       for (const p of this.peers.values()) {
         if (p.context.browser === browser && p.negotiated && (p.kind === 'microphone' || p.kind === 'camera')) permissions.add(p.kind);
       }
       for (const grant of this.temporary) if (grant.context.browser === browser) permissions.add(grant.permission);
-      await browser.defaultBrowserContext().overridePermissions(origin, [...permissions]);
+      await browser.setPermissions([...permissions]);
     });
     this.permissions.set(browser, run);
     return run;

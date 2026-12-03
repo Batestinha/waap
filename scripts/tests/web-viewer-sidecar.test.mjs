@@ -16,7 +16,8 @@ const viewer = sidecar.services['web-viewer'];
 const read = (file) => readFileSync(new URL('../../' + file, import.meta.url), 'utf8');
 
 test('the sidecar keeps the isolation of the runtime inside WABP', () => {
-  const core = render(['-f', 'docker-compose.yml', '--profile', 'whatsapp-web-runtime']).services['whatsapp-web-runtime'];
+  // The production viewer shares the camera, as the runtime does with the camera overlay.
+  const core = render(['-f', 'docker-compose.yml', '-f', 'docker-compose.camera.yml', '--profile', 'whatsapp-web-runtime']).services['whatsapp-web-runtime'];
   for (const key of ['hostname', 'user', 'read_only', 'cap_drop', 'group_add', 'devices', 'mem_limit', 'memswap_limit', 'cpus', 'shm_size', 'tmpfs']) {
     assert.deepEqual(viewer[key], core[key], key);
   }

@@ -22,7 +22,7 @@ test('the registry is valid and every path matches a tracked file', () => {
       const pattern = globToRegExp(path);
       assert.ok(tracked.some((file) => pattern.test(file)), `${component.id}: ${path} matches nothing`);
     }
-    for (const path of component.repairPaths ?? []) {
+    for (const path of [...component.repairPaths ?? [], ...component.repairTestPaths ?? []]) {
       const pattern = new RegExp(`^(?:${path})$`);
       assert.ok(tracked.some((file) => pattern.test(file)), `${component.id}: ${path} matches nothing`);
     }

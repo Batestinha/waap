@@ -43,19 +43,25 @@
         "src/platform/operatorConsole/client/src/pages/whatsappWeb/**",
         "src/platform/webCompatibility/{chatPanels,groupInfo,panelControls,viewerEvidence,viewerLanguage,viewport}.ts",
         "scripts/whatsapp-web-runtime/**",
-        "ops/web-viewer/**"
+        "ops/web-viewer/**",
+        "packages/web-viewer-protocol/**",
+      "packages/web-viewer/**"
       ],
-      "contract": "The whatsapp-web-runtime control socket and OperatorConsoleWhatsAppWebSessionService.",
+      "contract": "The runtime's control socket (GET /hello) and packages/web-viewer-protocol (protocol 2 over engine.sock); the WhatsAppWebEngine interface; OperatorConsoleWhatsAppWebSessionService.",
       "offlineSuites": [
         "viewer contracts", "compact layout", "touch", "files and clipboard", "workspace", "Back navigation",
         "keyboard", "authenticated Chromium viewer"
       ],
       "liveTests": ["viewport"],
-      "release": "core",
-      "rollback": "Previous WABP release.",
+      "release": "sidecar",
+      "rollback": "wabp-maintainers component.py --reactivate <previous viewer revision>; the console side with the previous WABP release.",
       "repairPaths": [
-        "src/platform/operatorConsole/whatsappWeb(?:Compact|Keyboard|Mouse|Files|Clipboard|Viewport|Stream|SessionService)\\.ts",
+        "src/platform/operatorConsole/whatsappWeb(?:Compact|Keyboard|Mouse|Files|Clipboard|Viewport|PageTools|BrowserEvents|Engine|Stream|SessionService)\\.ts",
         "src/platform/operatorConsole/client/src/pages/whatsappWeb/[\\w/-]+\\.(?:ts|tsx|css)"
+      ],
+      "repairTestPaths": [
+        "tests/(?:whatsappWeb\\w+|operatorConsoleWhatsAppWebSessionService)\\.test\\.ts",
+        "scripts/test-whatsapp-web-runtime\\.ts"
       ],
       "repairSuites": [
         "viewer contracts", "compact layout", "touch", "files and clipboard", "workspace", "Back navigation", "keyboard"

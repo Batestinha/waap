@@ -8,6 +8,8 @@
   "include": [
     "src",
     "packages/workspace-connector-contracts/src",
+    "packages/web-viewer-protocol/src",
+    "packages/web-viewer/src",
     "packages/plugin-sdk/src"
   ],
   "exclude": [

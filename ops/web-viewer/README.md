@@ -8,10 +8,19 @@ A WABP release that contains this component no longer starts
 `whatsapp-web-runtime` in production; other installs keep it. Never run both:
 they share the control socket, `/dev/video71` and the browser profiles.
 
+Since protocol 2 the image also carries the engine (`engine.mjs`): the WhatsApp Web
+page code (compact layout, input, files, clipboard) and the live compatibility
+journeys, bundled from the WABP sources listed in `context.txt`. A page fix then
+ships as a viewer release. The console keeps every decision about people and
+accounts and talks to the engine over [the viewer protocol](../../packages/web-viewer-protocol/README.md).
+A console uses protocol 2 whenever the running viewer offers it, so reactivating an
+older viewer switches it back to driving the page itself.
+
 | File | Purpose |
 | --- | --- |
 | `Dockerfile` | Chromium and its helpers from one Debian snapshot. Build from the repository root. |
-| `package.json`, `package-lock.json` | Puppeteer, the only npm dependency. |
+| `package.json`, `package-lock.json` | Puppeteer at run time. esbuild, zod and whatsapp-web.js (its injected helpers) only to bundle the engine, at the console's versions. |
+| `context.txt` | The WABP sources the engine is bundled from; the release tool copies exactly these. |
 | `compose.yaml` | The service: same isolation, volumes and network as the runtime inside WABP. |
 | `topomare-wabp-web-viewer.service` | Starts with WABP and stops with it. A coordinated backup stops it too. |
 

@@ -239,7 +239,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     group_add: ["${WABP_WEB_VIDEO_GID:-44}"]
-    devices: ["/dev/video71:/dev/video71:rw"]
+    # The shared camera needs a v4l2loopback /dev/video71 on the host: add docker-compose.camera.yml.
     mem_limit: 2g
     memswap_limit: 2560m
     cpus: 2.0
@@ -270,6 +270,7 @@ services:
       WABP_WEB_RUNTIME_SOCKET: ${WABP_WEB_RUNTIME_SOCKET:-}
       WABP_WEB_MEDIA_ROLLOUT: ${WABP_WEB_MEDIA_ROLLOUT:-off}
       WABP_WEB_MEDIA_FIXTURES: ${WABP_WEB_MEDIA_FIXTURES:-}
+      WABP_WEB_ENGINE: ${WABP_WEB_ENGINE:-}
       WABP_WEB_TURN_KEY_ID: ${WABP_WEB_TURN_KEY_ID:-}
       WABP_WEB_TURN_TOKEN_FILE: ${WABP_WEB_TURN_HOST_FILE:+/run/secrets/wabp-web-turn-token}
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}

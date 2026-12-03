@@ -1,0 +1,23 @@
+# Repository paths the viewer image is built from, besides ops/web-viewer and the runtime scripts.
+# wabp-maintainers' component.py copies exactly these into the build context.
+packages/web-viewer-protocol/src
+packages/web-viewer/src
+src/platform/operatorConsole/whatsappWebBrowserEvents.ts
+src/platform/operatorConsole/whatsappWebClipboard.ts
+src/platform/operatorConsole/whatsappWebCompact.ts
+src/platform/operatorConsole/whatsappWebEngine.ts
+src/platform/operatorConsole/whatsappWebFiles.ts
+src/platform/operatorConsole/whatsappWebKeyboard.ts
+src/platform/operatorConsole/whatsappWebMouse.ts
+src/platform/operatorConsole/whatsappWebPageTools.ts
+src/platform/operatorConsole/whatsappWebRuntime.ts
+src/platform/operatorConsole/whatsappWebViewport.ts
+src/platform/transport/privateProbes/index.ts
+src/platform/transport/privateProbes/codeHash.ts
+src/platform/webCompatibility/chatPanels.ts
+src/platform/webCompatibility/groupInfo.ts
+src/platform/webCompatibility/panelControls.ts
+src/platform/webCompatibility/report.ts
+src/platform/webCompatibility/viewerEvidence.ts
+src/platform/webCompatibility/viewerLanguage.ts
+src/platform/webCompatibility/viewport.ts

@@ -4,6 +4,22 @@
 # URL or bot secret. Build from the repository root:
 #   docker build -f ops/web-viewer/Dockerfile .
 # node:22-bookworm-slim, reviewed 2026-08-20.
+# The engine (protocol 2): the page code the console used to run, bundled from the same WABP
+# sources, so a compact-layout or page fix ships with the viewer. Puppeteer stays external.
+# whatsapp-web.js is installed here only for the helpers the probes inject into the page.
+FROM docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436 AS engine
+WORKDIR /build
+COPY ops/web-viewer/package.json ops/web-viewer/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund && rm -rf /root/.npm
+COPY packages/web-viewer-protocol/src ./packages/web-viewer-protocol/src
+COPY packages/web-viewer/src ./packages/web-viewer/src
+COPY src/platform/operatorConsole/whatsappWeb*.ts ./src/platform/operatorConsole/
+# The live compatibility journeys and the private probes they read (protocol 2 checks).
+COPY src/platform/webCompatibility/ ./src/platform/webCompatibility/
+COPY src/platform/transport/privateProbes/ ./src/platform/transport/privateProbes/
+RUN node_modules/.bin/esbuild packages/web-viewer/src/host.ts --bundle --platform=node --format=esm --target=node22 \
+    --external:puppeteer --legal-comments=none --outfile=engine.mjs
+
 FROM docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436 AS viewer
 
 ENV PUPPETEER_SKIP_DOWNLOAD=true PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
@@ -48,7 +64,10 @@ WORKDIR /app
 COPY ops/web-viewer/package.json ops/web-viewer/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && rm -rf /root/.npm
 COPY scripts/whatsapp-web-runtime ./scripts/whatsapp-web-runtime
-RUN node --check scripts/whatsapp-web-runtime/server.mjs && chromium --version
+COPY --from=engine /build/engine.mjs ./scripts/whatsapp-web-runtime/engine.mjs
+RUN node --check scripts/whatsapp-web-runtime/server.mjs \
+  && node -e "import('./scripts/whatsapp-web-runtime/engine.mjs').then(m => { if (typeof m.hostEngine !== 'function') process.exit(1); })" \
+  && chromium --version
 
 ENV NODE_ENV=production HOME=/tmp WABP_WEB_RUNTIME_SOCKET=/run/wabp-web/control.sock
 USER topomare-wabp

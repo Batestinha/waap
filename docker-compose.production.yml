@@ -172,6 +172,7 @@ services:
   # production never starts it: the canonical `up` names no profile.
   whatsapp-web-runtime:
     profiles: !override ["whatsapp-web-runtime"]
+    devices: ["/dev/video71:/dev/video71:rw"]
     build: !reset null
     pull_policy: never
     restart: "no"
