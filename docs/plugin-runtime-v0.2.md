@@ -114,6 +114,10 @@ limits and for who counts as a newcomer.
   plugin's own queued messages stand: queued, held (with `nextAttemptAt`),
   retrying, sent, failed, fell back, expired or unknown. It covers only the
   messages that plugin queued in that scope on this binding.
+- `privateDeliveryEstimate(scopeId, recipients)` on the hook context (Core API
+  0.3.61) says how long private messages to these people would take under the
+  bot's limits if queued now, and how many of them never contacted the bot.
+  Nothing is sent or reserved; the plugin decides whether it is soon enough.
 - A batch (`executeMany`, or the operator capability `executeActions`) reports
   each action's outcome in order (Core API 0.3.44): executed, deferred (a
   group fallback was queued), rejected or failed, each with its reason.
@@ -198,6 +202,7 @@ still validates but no longer works.
 | 0.3.58 | `group.setInviteLinkAdminsOnly` and transport `setGroupInviteLinkAdminsOnly`: only admins, or everyone, can share a group's invite link. |
 | 0.3.59 | `getOperatorBots()`: every bot of the operator, with its addresses, in hooks, jobs, commands and console actions. |
 | 0.3.60 | Plugin AI tasks can declare a minimum and preferred reasoning effort. |
+| 0.3.61 | `privateDeliveryEstimate`; human pace: hourly and daily budgets on every native WhatsApp call (private and group messages, group changes, lookups). |
 
 Earlier versions are noted where they appear above (for example archived
 stickers in 0.3.16 and sticker packs in 0.3.17). The SDK README lists the

@@ -60,15 +60,19 @@ describe('private message safety decisions', () => {
       .toEqual({ kind: 'hold', untilMs: T0 + DAY, reason: 'per-contact-daily-limit', audience: 'first-contact' });
   });
 
-  it('only spaces messages to people who wrote privately, and waits out the spacing inline', () => {
+  it('holds people who wrote privately only to spacing and the human-pace budgets, and waits out the spacing inline', () => {
     let state = emptyPrivateMessageSafetyState();
-    for (let index = 0; index < 50; index += 1) {
+    const last = policy.peopleMessagedPerHour - 1;
+    for (let index = 0; index <= last; index += 1) {
       const decided = step(state, `contact-${index}@lid`, T0 + index * 5_000, true);
       expect(decided.outcome).toEqual({ kind: 'send', audience: 'contact' });
       state = decided.state;
     }
-    expect(step(state, 'contact-0@lid', T0 + 49 * 5_000 + 500, true).outcome)
-      .toEqual({ kind: 'wait', untilMs: T0 + 49 * 5_000 + policy.privateSpacingMs, audience: 'contact' });
+    expect(step(state, 'contact-0@lid', T0 + last * 5_000 + 500, true).outcome)
+      .toEqual({ kind: 'wait', untilMs: T0 + last * 5_000 + policy.privateSpacingMs, audience: 'contact' });
+    // Human pace (user 12-03): a contact is no reason for superhuman speed.
+    expect(step(state, 'contact-new@lid', T0 + (last + 1) * 5_000, true).outcome)
+      .toEqual({ kind: 'hold', untilMs: T0 + HOUR, reason: 'people-hourly-limit', audience: 'contact' });
   });
 
   it('answers a recent requester privately, within the hourly limit for people who never wrote', () => {
@@ -141,7 +145,11 @@ describe('private message safety decisions', () => {
     expect(PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES.cautious.firstContactsPerDay).toBeLessThan(policy.firstContactsPerDay);
     expect(PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES['extra-cautious'].firstContactsPerDay).toBe(1);
     expect(privateMessageSafetyPolicyFromSetting(undefined)).toEqual(policy);
-    expect(privateMessageSafetyPolicyFromSetting({ firstContactsPerDay: 1 })).toEqual({ ...policy, firstContactsPerDay: 1 });
+    // A policy without the human-pace budgets (saved before 0.3.61) takes the ones of the preset its first-contact limit matches.
+    const extra = PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES['extra-cautious'];
+    expect(privateMessageSafetyPolicyFromSetting({ firstContactsPerDay: 1 })).toEqual({ ...policy, firstContactsPerDay: 1,
+      privateMessagesPerHour: extra.privateMessagesPerHour, peopleMessagedPerHour: extra.peopleMessagedPerHour, peopleMessagedPerDay: extra.peopleMessagedPerDay,
+      groupMessageSpacingMs: extra.groupMessageSpacingMs, groupMessagesPerHour: extra.groupMessagesPerHour, groupMessagesPerDay: extra.groupMessagesPerDay });
     expect(() => privateMessageSafetyPolicyFromSetting({ firstContactsPerDay: 500 })).toThrow();
     expect(() => privateMessageSafetyPolicyFromSetting({ privateSpacingMs: 0 })).toThrow();
   });

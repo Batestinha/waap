@@ -53,6 +53,7 @@ import {
 } from '../../platform/config/runtimeConfig';
 import { ensureRuntimeBinding } from '../../platform/tenancy/accountTenant';
 import { recordBindingConfigDrift } from '../../platform/config/bindingConfigDriftRecord';
+import { createPrivateDeliveryEstimate } from '../../platform/outbox/privateDeliveryEstimate';
 import { createPrivateDeliveryStatus } from '../../platform/outbox/privateDeliveryStatus';
 import { logger } from '../../platform/logging/logger';
 import { createServer, defaultRuntimeStatus, type RuntimeAdminActionRegistry, type RuntimeStatus } from './httpServer';
@@ -396,9 +397,11 @@ async function main(): Promise<void> {
   const outboxQueue = createOutboxDeliveryQueue(config);
   // Worker bots: background private texts may be sent by a crew worker whose limits allow it now.
   const crewWorkerQueues = new Map<string, OutboxDeliveryQueue>();
+  // One handle on the private-message limits' shared state, for the crew's routing and plugins' delivery estimates.
+  const privateMessageSafetyStore = createRedisPrivateMessageSafetyStore(config.REDIS_URL);
   const crewPrivateDelivery = new CrewPrivateDelivery({
     db: prisma,
-    store: createRedisPrivateMessageSafetyStore(config.REDIS_URL),
+    store: privateMessageSafetyStore,
     employer: { bindingId: config.RUNTIME_BINDING_ID, accountId: config.WHATSAPP_ACCOUNT_ID },
     wakeWorker: async (workerBindingId, outboxId) => {
       let queue = crewWorkerQueues.get(workerBindingId);
@@ -1261,6 +1264,9 @@ async function main(): Promise<void> {
   });
   pluginEventDispatcher = new PluginEventDispatcher({
     privateDeliveryStatusFor: (pluginId) => createPrivateDeliveryStatus({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID, pluginId,
+      enabledFor: (scopeId) => pluginManager.isEnabled(pluginId, scopeId) }),
+    privateDeliveryEstimateFor: (pluginId) => createPrivateDeliveryEstimate({ db: prisma, store: privateMessageSafetyStore,
+      runtimeBindingId: config.RUNTIME_BINDING_ID, members: () => crewPrivateDelivery.membersForEstimate(),
       enabledFor: (scopeId) => pluginManager.isEnabled(pluginId, scopeId) }),
     commandDiscovery,
     messageAttachmentStore: new MessageAttachmentStore(prisma, config.WHATSAPP_ACCOUNT_ID),

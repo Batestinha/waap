@@ -19,6 +19,7 @@ import {
   GroupControlGovernor,
   type GroupControlGovernorPolicy
 } from './groupControlGovernor';
+import { createRedisGroupControlBudgetStore } from './groupControlBudgetStore';
 import { createRedisGroupControlCooldownStore } from './redisGroupControlCooldownStore';
 import {
   createRedisPrivateMessageSafetyStore,
@@ -65,14 +66,19 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     policy: nativeGroupMutationPolicy
   });
   const cooldownPersistence = createRedisGroupControlCooldownStore(config.REDIS_URL);
+  // Human pace (Core API 0.3.61): hourly and daily budgets shared by every process of the account.
+  const budgetStore = createRedisGroupControlBudgetStore(config.REDIS_URL, logger);
   const groupControlGovernor = createGroupControlGovernorRuntime(
     new GroupControlGovernor({
       accountId: config.WHATSAPP_ACCOUNT_ID,
       cooldownStore: cooldownPersistence.store,
+      budgetStore,
       policy: options.groupControlPolicy,
       logger
     }),
-    cooldownPersistence.close
+    async () => {
+      await Promise.all([cooldownPersistence.close(), budgetStore.close()]);
+    }
   );
   const privateMessageSafety = options.privateMessagePolicy && options.isKnownPrivateContact
     ? new PrivateMessageSafety({

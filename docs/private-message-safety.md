@@ -16,13 +16,46 @@ the one path every transport method takes.
 
 | Audience | Who | Limits |
 | --- | --- | --- |
-| Contact | The person has written to the bot privately at least once (archived private message). | Spacing only. |
+| Contact | The person has written to the bot privately at least once (archived private message). | Spacing and the human-pace budgets. |
 | Requester | The person invoked a command or the assistant in the last 6 hours, but never wrote privately. | Spacing and the hourly limit. |
 | Newcomer | The person joined or was added to a group the bot manages or enrolled, within the newcomer window (default 24 hours). | Spacing, the hourly limit and the daily newcomer budget (Standard: 15). |
 | First contact | Everyone else. | Every limit, and a pause after rate limits. |
 
-Group chats, broadcast lists and newsletters aren't private messages and aren't limited here (group
-operations have their own traffic governor).
+Everyone, contacts included, also counts against the human-pace budgets below. Group messages have
+budgets of their own, and group operations have their own traffic governor.
+
+## Human pace: every native call (Core API 0.3.61)
+
+User rule, 2026-12-03: "wabp should never ever permit calling native whatsapp apis at super human
+speeds - this is a great way to get banned. for strangers, even more so". A contact who wrote to the bot
+doesn't make a burst safe, so WABP holds **every** call that reaches WhatsApp's servers to budgets per
+hour (and per day), on top of spacing. People who never wrote to the bot keep the stricter limits of the
+table above.
+
+| Budget | Standard | Cautious | Extra cautious |
+| --- | --- | --- | --- |
+| Private messages to anyone, per hour | 60 | 40 | 20 |
+| Different people messaged privately, per hour | 20 | 12 | 6 |
+| Different people messaged privately, per 24 hours | 100 | 60 | 30 |
+| Group messages and message operations (edits, deletions, pins, poll votes), per hour | 60 | 40 | 20 |
+| The same, per 24 hours | 400 | 250 | 120 |
+| Spacing between two group messages or message operations | 1.5 s | 3 s | 6 s |
+| Group, community and account changes (approvals, adds, settings, contact saves), per hour | 60 | 30 | 15 |
+| The same, per 24 hours | 400 | 200 | 100 |
+| Server lookups (group reads, members, profile names and pictures), per hour | 900 | 450 | 225 |
+
+- The counts are kept in Redis, shared by every process of the account, so a restart doesn't start a
+  fresh budget. While Redis can't be reached, group changes and lookups are counted in the process and
+  messages are held.
+- A held message waits like any held private message (below). A group change or lookup over budget
+  isn't attempted: it fails with a `TransportRateLimitError` (`local_cooldown`, `not_attempted`) and its
+  `retryAt`, so jobs come back then, as after a WhatsApp rate limit.
+- Not budgeted, on purpose: read receipts (the read-receipt policy decides them), media downloads (they
+  come from WhatsApp's file servers), and reads of the daemon's own store (known contacts, chats, the
+  bot's own address).
+- A policy saved before 0.3.61 has none of these budgets; it gets the ones of the preset it was saved
+  from (told by its first-contact limit and its change spacing), not Standard's.
+- Every budget is editable per account within hard bounds of at most double Standard's.
 
 ## Defaults: Standard
 
@@ -50,6 +83,9 @@ Nothing is sent. The router throws `PrivateMessageHeldError` (`code: 'private_me
 - `newcomer-daily-limit`
 - `first-contact-spacing`
 - `per-contact-daily-limit`
+- `private-hourly-limit`, `people-hourly-limit`, `people-daily-limit` (human pace, everyone)
+- `group-hourly-limit`, `group-daily-limit` (human pace, group messages; `audience: 'group'`, audited as
+  `outbox.group_message_held`)
 - `spacing`
 - `safety-unavailable`
 
@@ -74,6 +110,13 @@ the account's limits allow. A burst of 60 welcomes simply takes as long as the b
   after this time, it isn't worth sending late. WABP then posts it in `privateDeliveryFallback`'s
   group with the person mentioned, or drops it if there is no fallback. Either way the row fails
   with a clear reason and is audited as `outbox.private_message_expired`.
+- **`privateDeliveryEstimate(scopeId, recipients)`** (hook context, Core API 0.3.61) answers how long
+  private messages to these people would take if queued now. WABP replays these very rules on a copy of
+  the account's state (its crew included), after the private messages already waiting, and reserves
+  nothing. Each recipient comes back with `contactedBot` (whether they ever wrote to the bot, the
+  contact notion above) and `deliveredBy`, null when not within 7 days; `neverContactedBot`,
+  `allDeliveredBy`, `queuedAhead` and a running `pausedUntil` sum it up. The plugin decides whether
+  that is soon enough, for example a group post instead.
 - **`privateDeliveryStatus(scopeId, keys)`** (hook context, Core API 0.3.42) reads where the
   plugin's own messages stand: `queued`, `held` (with `nextAttemptAt`), `retrying`, `sent`, `failed`,
   `fell-back`, `expired` or `unknown`. A panel can show progress without the plugin keeping its own

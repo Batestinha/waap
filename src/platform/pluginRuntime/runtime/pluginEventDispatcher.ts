@@ -177,6 +177,7 @@ export interface PluginEventDispatcherDeps {
   dataStoreFactory?: ((pluginId: string) => PluginDataStore) | undefined;
   contactCapabilitiesFor?: ((plugin: BotPlugin) => NonNullable<PluginRuntimeContext['contacts']>) | undefined;
   privateDeliveryStatusFor?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/private-delivery').PluginPrivateDeliveryStatus) | undefined;
+  privateDeliveryEstimateFor?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/private-delivery').PluginPrivateDeliveryEstimate) | undefined;
   ephemeralStoreFactory?: ((pluginId: string) => PluginEphemeralStore) | undefined;
   mediaStoreFactory?: ((pluginId: string) => PluginMediaStore) | undefined;
   databaseRegistryFactory?: ((plugin: BotPlugin) => PluginDatabaseRegistry | undefined) | undefined;
@@ -1212,6 +1213,7 @@ export class PluginEventDispatcher {
       queue: this.deps.queue,
       enqueuePluginJob: (input: PluginJobInput) => enqueuePluginJob(this.deps.queue, { ...input, pluginId }),
       ...(this.deps.privateDeliveryStatusFor ? { privateDeliveryStatus: this.deps.privateDeliveryStatusFor(pluginId) } : {}),
+      ...(this.deps.privateDeliveryEstimateFor ? { privateDeliveryEstimate: this.deps.privateDeliveryEstimateFor(pluginId) } : {}),
       ...(this.deps.identityAccessFactory ? { identityAccess: this.deps.identityAccessFactory(pluginId) } : {}),
       ai: pluginAi(plugin.manifest, this.deps.i18n, this.deps.config, this.deps.pluginManager),
       i18n: pluginLanguageService(this.deps.i18n, pluginId, this.deps.config, this.deps.pluginManager),

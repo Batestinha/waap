@@ -21,7 +21,10 @@ import {
 } from '../transport/groupControlGovernor';
 import {
   DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
+  HUMAN_PACE_PRIVATE_KEYS,
   PRIVATE_MESSAGE_SAFETY_BOUNDS,
+  PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES,
+  presetForPrivatePolicy,
   validatePrivateMessageSafetyPolicy,
   type PrivateMessageSafetyPolicy
 } from '../transport/privateMessageSafety';
@@ -156,7 +159,11 @@ const groupControlGovernorPolicySchema = z.object({
   maxCooldownMs: z.number().int().min(1_000).max(86_400_000).optional(),
   cooldownJitterMs: z.number().int().min(0).max(60_000).optional(),
   strikeResetAfterMs: z.number().int().min(60_000).max(86_400_000).optional(),
-  maxEligibilityWaitMs: z.number().int().min(0).max(60_000).optional()
+  maxEligibilityWaitMs: z.number().int().min(0).max(60_000).optional(),
+  // Human pace (Core API 0.3.61): never above the Standard budgets' double.
+  mutationsPerHour: z.number().int().min(1).max(120).optional(),
+  mutationsPerDay: z.number().int().min(1).max(800).optional(),
+  readsPerHour: z.number().int().min(1).max(1_800).optional()
 }).strict();
 
 const privateMessageSafetyPolicySchema = z.object(Object.fromEntries(
@@ -164,10 +171,18 @@ const privateMessageSafetyPolicySchema = z.object(Object.fromEntries(
     .map(([key, bounds]) => [key, z.number().int().min(bounds.min).max(bounds.max).optional()])
 ) as Record<keyof PrivateMessageSafetyPolicy, z.ZodOptional<z.ZodNumber>>).strict();
 
-/** Missing values take the conservative defaults; values outside the hard bounds are refused. */
+/**
+ * Missing values take the conservative defaults; values outside the hard bounds are refused. The human-pace
+ * budgets (Core API 0.3.61) missing from a policy saved before them take the values of the preset it was saved
+ * from, so an account on Cautious stays on Cautious.
+ */
 export function privateMessageSafetyPolicyFromSetting(value: unknown): PrivateMessageSafetyPolicy {
   const configured = isRecord(value) ? privateMessageSafetyPolicySchema.parse(value) : {};
-  const policy = { ...DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY } as PrivateMessageSafetyPolicy;
+  const preset = PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES[presetForPrivatePolicy({
+    firstContactsPerDay: configured.firstContactsPerDay ?? DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY.firstContactsPerDay
+  })];
+  const policy = { ...DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
+    ...Object.fromEntries(HUMAN_PACE_PRIVATE_KEYS.map((key) => [key, preset[key]])) } as PrivateMessageSafetyPolicy;
   for (const [key, entry] of Object.entries(configured) as Array<[keyof PrivateMessageSafetyPolicy, number | undefined]>) {
     if (entry !== undefined) policy[key] = entry;
   }
@@ -193,8 +208,26 @@ export function groupControlGovernorPolicyFromSetting(value: unknown): GroupCont
     maxCooldownMs: configured.maxCooldownMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.maxCooldownMs,
     cooldownJitterMs: configured.cooldownJitterMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.cooldownJitterMs,
     strikeResetAfterMs: configured.strikeResetAfterMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.strikeResetAfterMs,
-    maxEligibilityWaitMs: configured.maxEligibilityWaitMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.maxEligibilityWaitMs
+    maxEligibilityWaitMs: configured.maxEligibilityWaitMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.maxEligibilityWaitMs,
+    ...groupControlBudgetsFor(configured)
   });
+}
+
+/**
+ * Human pace budgets (Core API 0.3.61). A policy saved before them keeps its preset's pace: Cautious doubles the
+ * spacing and halves the budgets, Extra cautious quadruples and quarters, so the saved change spacing tells which.
+ */
+function groupControlBudgetsFor(configured: { mutationSpacingMs?: number | undefined; mutationsPerHour?: number | undefined;
+  mutationsPerDay?: number | undefined; readsPerHour?: number | undefined }): Pick<GroupControlGovernorPolicy, 'mutationsPerHour' | 'mutationsPerDay' | 'readsPerHour'> {
+  const spacing = configured.mutationSpacingMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs;
+  const divisor = spacing >= 4 * DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs ? 4
+    : spacing >= 2 * DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs ? 2 : 1;
+  const scaled = (value: number) => Math.max(1, Math.round(value / divisor));
+  return {
+    mutationsPerHour: configured.mutationsPerHour ?? scaled(DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationsPerHour),
+    mutationsPerDay: configured.mutationsPerDay ?? scaled(DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationsPerDay),
+    readsPerHour: configured.readsPerHour ?? scaled(DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.readsPerHour)
+  };
 }
 
 export function readReceiptPolicyFromSetting(value: unknown): ReadReceiptPolicy {

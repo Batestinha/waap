@@ -50,7 +50,7 @@ import {
   OUTBOUND_DOCUMENT_MAX_BYTES
 } from './transportFileLoader';
 import type { GroupControlGovernorRuntime } from './groupControlGovernor';
-import { privateSendTargetChatId, type PrivateMessageSafety, HOST_AUTHENTICATION_CODE_SEND, CREW_RESERVED_PRIVATE_SEND } from './privateMessageSafety';
+import { isGroupMessageOperation, privateSendTargetChatId, type PrivateMessageSafety, HOST_AUTHENTICATION_CODE_SEND, CREW_RESERVED_PRIVATE_SEND } from './privateMessageSafety';
 
 export const TRANSPORT_PROVIDER_STATUS_TIMEOUT_MS = 2_000;
 
@@ -509,6 +509,10 @@ class TransportRouterCore {
       await this.privateMessageSafety!.admit(privateChatId, {
         hostAuthenticationCode: sendOptions?.[HOST_AUTHENTICATION_CODE_SEND] === true
       });
+    }
+    // Human pace (Core API 0.3.61): group messages and message operations have their own spacing and budgets.
+    if (this.privateMessageSafety && !privateChatId && isGroupMessageOperation(methodName, args)) {
+      await this.privateMessageSafety.admitGroupMessage();
     }
     try {
       return await this.groupControlGovernor.run(

@@ -396,9 +396,10 @@ export class OutboxService {
       },
       data: { status: OutboxStatus.RETRYING, nextAttemptAt: retryAt }
     });
-    if (!row.lastError?.startsWith('Private message held')) {
+    const group = held.audience === 'group';
+    if (!row.lastError?.startsWith(group ? 'Group message held' : 'Private message held')) {
       await this.audit.record({
-        action: 'outbox.private_message_held',
+        action: group ? 'outbox.group_message_held' : 'outbox.private_message_held',
         targetJson: { outboxId: row.id, chatId: row.chatId },
         metadataJson: { reason: held.reason, audience: held.audience, retryAt: retryAt.toISOString() }
       }).catch(() => undefined);

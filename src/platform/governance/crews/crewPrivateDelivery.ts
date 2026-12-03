@@ -99,6 +99,15 @@ export class CrewPrivateDelivery {
     return undefined;
   }
 
+  /**
+   * The employer and its ready "private messages" workers with their limits, for an estimate
+   * (privateDeliveryEstimate). The employer comes first.
+   */
+  async membersForEstimate(): Promise<Array<Member & { policy: PrivateMessageSafetyPolicy }>> {
+    const members = [this.options.employer, ...await this.shareWorkers()];
+    return Promise.all(members.map(async (member) => ({ ...member, policy: await this.policyFor(member.accountId) })));
+  }
+
   /** Handed-off messages a worker didn't pick up in time (stopped, unlinked) come back to the employer; returns their ids. */
   async reclaimStale(): Promise<string[]> {
     const cutoff = new Date(this.now() - CREW_HANDOFF_RECLAIM_MS);
@@ -166,6 +175,6 @@ export class CrewPrivateDelivery {
 }
 
 /** Highest-random-weight order: stable per recipient, and only that member's share moves when one leaves. */
-function rendezvous(chatId: string, bindingId: string): string {
+export function rendezvous(chatId: string, bindingId: string): string {
   return createHash('sha256').update(`${chatId}\u0000${bindingId}`).digest('hex');
 }

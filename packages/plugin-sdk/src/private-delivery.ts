@@ -34,3 +34,44 @@ export interface PrivateDeliveryStatus {
 
 /** Statuses for the plugin's own idempotency keys in a scope where it is enabled (at most 500). */
 export type PluginPrivateDeliveryStatus = (scopeId: string, idempotencyKeys: readonly string[]) => Promise<PrivateDeliveryStatus[]>;
+
+/**
+ * Core API 0.3.61: how long private messages to these people would take under the bot's private-message
+ * limits, if they were queued now. WABP replays its own rules on a copy of the account's state (its crew
+ * included), after the private messages already waiting; nothing is reserved or sent. The plugin decides
+ * whether that is soon enough.
+ */
+export interface PrivateDeliveryEstimateRecipient {
+  /** The private chat the plugin would send to (as in `message.sendText`). */
+  chatId: string;
+  /** Messages for this person, sent one after another (1–10, default 1). */
+  messages?: number | undefined;
+}
+
+export interface PrivateDeliveryEstimate {
+  /** When the estimate was made (ISO). */
+  estimatedAt: string;
+  recipients: Array<{
+    chatId: string;
+    /**
+     * Whether the person has ever written to the bot privately: WABP's limits treat those who have more
+     * lightly (spacing only) than those who never contacted the bot.
+     */
+    contactedBot: boolean;
+    /** When their last message would go out (ISO), or null when not before `horizonEnd`. */
+    deliveredBy: string | null;
+  }>;
+  /** How many of these people never contacted the bot. */
+  neverContactedBot: number;
+  /** When the last of them would be delivered (ISO), or null when someone isn't before `horizonEnd`. */
+  allDeliveredBy: string | null;
+  /** Private messages already waiting on the bot, which go first. */
+  queuedAhead: number;
+  /** How far the estimate looks (ISO); WABP looks 7 days ahead. */
+  horizonEnd: string;
+  /** WhatsApp throttled the bot: messages to people who never contacted it wait at least until then (ISO). */
+  pausedUntil?: string | undefined;
+}
+
+/** At most 500 recipients, in a scope where the plugin is enabled. */
+export type PluginPrivateDeliveryEstimate = (scopeId: string, recipients: readonly PrivateDeliveryEstimateRecipient[]) => Promise<PrivateDeliveryEstimate>;

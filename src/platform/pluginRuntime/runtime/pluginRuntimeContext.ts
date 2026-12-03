@@ -134,6 +134,8 @@ export interface PluginRuntimeContext {
   enqueuePluginJob?(input: import('../../../../packages/plugin-sdk/src/jobs').PluginJobInput): Promise<void>;
   /** Core API 0.3.42: where the plugin's own queued private messages stand. */
   privateDeliveryStatus?: import('../../../../packages/plugin-sdk/src/private-delivery').PluginPrivateDeliveryStatus | undefined;
+  /** Core API 0.3.61: how long private messages to these people would take under the bot's limits. */
+  privateDeliveryEstimate?: import('../../../../packages/plugin-sdk/src/private-delivery').PluginPrivateDeliveryEstimate | undefined;
   i18n: PluginScopedI18n;
   messageSlotsWithAttachments?: IntegrationRuntimeContext<unknown>['messageSlotsWithAttachments'];
   flowEngine?: FlowEngine | undefined;

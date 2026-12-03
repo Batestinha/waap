@@ -6,6 +6,7 @@ import {
   type GroupControlCooldownState,
   type GroupControlCooldownStore
 } from './groupControlCooldownStore';
+import { MemoryGroupControlBudgetStore, type GroupControlBudgetStore } from './groupControlBudgetStore';
 import { TransportRateLimitError, findTransportRateLimitError } from './transportErrors';
 import { consumeTransportRateLimitObservation } from './transportRateLimitObservation';
 
@@ -50,14 +51,14 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   sendStickerPack: BYPASS,
   sendDocument: BYPASS,
   downloadMedia: BYPASS,
-  downloadProfilePicture: BYPASS,
+  downloadProfilePicture: GROUP_READ,
   deleteMessage: BYPASS,
   markMessageRead: BYPASS,
   editMessage: BYPASS,
   pinMessage: BYPASS,
   unpinMessage: BYPASS,
   getCurrentBotWid: BYPASS,
-  setAccountDisplayName: BYPASS,
+  setAccountDisplayName: GROUP_MUTATION,
   getContactAliases: BYPASS,
   getKnownGroups: GROUP_READ,
   getCommunityLinkedGroups: GROUP_READ,
@@ -66,12 +67,14 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   getKnownContacts: BYPASS,
   getKnownChats: BYPASS,
   isKnownContact: BYPASS,
-  saveContactToAddressBook: BYPASS,
-  setFavoriteStickers: BYPASS,
+  // Account changes (app state) are changes like group ones: human pace.
+  saveContactToAddressBook: GROUP_MUTATION,
+  setFavoriteStickers: GROUP_MUTATION,
   listFavoriteStickers: BYPASS,
   getFavoriteSticker: BYPASS,
   getAppStateStatus: BYPASS,
-  getUserProfileNames: BYPASS,
+  // Asks WhatsApp's servers about people whose names it doesn't know yet (usync): a lookup, human pace.
+  getUserProfileNames: GROUP_READ,
   createGroup: GROUP_MUTATION,
   createCommunitySubgroupCandidate: GROUP_MUTATION,
   createCommunity: GROUP_MUTATION,
@@ -119,7 +122,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   linkCommunityGroup: GROUP_MUTATION,
   unlinkCommunityGroup: GROUP_MUTATION,
   leaveGroup: GROUP_MUTATION,
-  deleteChat: BYPASS,
+  deleteChat: GROUP_MUTATION,
   sendScheduledEvent: BYPASS
 } as const satisfies Record<RoutedTransportMethodName, TransportGroupControlPolicy>;
 
@@ -132,7 +135,14 @@ export interface GroupControlGovernorPolicy {
   cooldownJitterMs: number;
   strikeResetAfterMs: number;
   maxEligibilityWaitMs: number;
+  /** Human pace (Core API 0.3.61): group changes per rolling hour and 24 hours, and server lookups per hour. */
+  mutationsPerHour: number;
+  mutationsPerDay: number;
+  readsPerHour: number;
 }
+
+/** Budgets, not durations: a slower preset divides them instead of multiplying. */
+export const GROUP_CONTROL_BUDGET_KEYS = ['mutationsPerHour', 'mutationsPerDay', 'readsPerHour'] as const satisfies ReadonlyArray<keyof GroupControlGovernorPolicy>;
 
 export const DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY = {
   mutationSpacingMs: 2_000,
@@ -142,7 +152,10 @@ export const DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY = {
   maxCooldownMs: 15 * 60_000,
   cooldownJitterMs: 5_000,
   strikeResetAfterMs: 30 * 60_000,
-  maxEligibilityWaitMs: 10_000
+  maxEligibilityWaitMs: 10_000,
+  mutationsPerHour: 60,
+  mutationsPerDay: 400,
+  readsPerHour: 900
 } as const satisfies GroupControlGovernorPolicy;
 
 export interface GroupControlGovernorClock {
@@ -158,6 +171,8 @@ export interface GroupControlGovernorLogger {
 export interface GroupControlGovernorOptions {
   accountId: string;
   cooldownStore: GroupControlCooldownStore;
+  /** Hourly and daily budgets, shared by the account's processes. Default: counted in this process only. */
+  budgetStore?: GroupControlBudgetStore | undefined;
   policy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
   clock?: GroupControlGovernorClock | undefined;
   random?: (() => number) | undefined;
@@ -315,6 +330,7 @@ export class GroupControlGovernor {
   private readonly clock: GroupControlGovernorClock;
   private readonly random: () => number;
   private readonly cooldownStore: GroupControlCooldownStore;
+  private readonly budgetStore: GroupControlBudgetStore;
   private readonly policyProvider: GroupControlGovernorOptions['policy'];
   private readonly logger: GroupControlGovernorLogger | undefined;
   private readonly onEvent: GroupControlGovernorOptions['onEvent'];
@@ -352,6 +368,7 @@ export class GroupControlGovernor {
     }
     this.accountId = accountId;
     this.cooldownStore = options.cooldownStore;
+    this.budgetStore = options.budgetStore ?? new MemoryGroupControlBudgetStore();
     this.policyProvider = options.policy;
     this.clock = options.clock ?? SYSTEM_CLOCK;
     this.random = options.random ?? Math.random;
@@ -591,9 +608,28 @@ export class GroupControlGovernor {
         this.nextDispatchAtMs,
         this.cachedCooldown?.untilMs ?? 0
       );
-      const waitMs = Math.max(0, retryAtMs - nowMs);
+      let waitMs = Math.max(0, retryAtMs - nowMs);
+      let budgetRetryAtMs: number | undefined;
       if (waitMs === 0) {
-        return;
+        budgetRetryAtMs = await this.takeBudget(entry, policy, nowMs);
+        if (budgetRetryAtMs === undefined) {
+          return;
+        }
+        waitMs = Math.max(1, budgetRetryAtMs - nowMs);
+      }
+      if (budgetRetryAtMs !== undefined && waitMs > policy.maxEligibilityWaitMs) {
+        this.counters.localDeferrals += 1;
+        this.emit('locally_deferred', entry, { waitMs, retryAtMs: budgetRetryAtMs });
+        const what = entry.priority === 'mutation' ? 'group changes' : 'lookups';
+        throw new TransportRateLimitError({
+          providerId: 'transport-governor',
+          method: entry.method,
+          source: 'local_cooldown',
+          outcome: 'not_attempted',
+          retryAfterMs: waitMs,
+          retryAt: new Date(budgetRetryAtMs),
+          message: `WhatsApp method ${entry.method} was not attempted: account ${this.accountId} used its budget of ${what} until ${new Date(budgetRetryAtMs).toISOString()} (human pace).`
+        });
       }
       if (waitMs > policy.maxEligibilityWaitMs) {
         this.counters.localDeferrals += 1;
@@ -627,6 +663,15 @@ export class GroupControlGovernor {
         }
       }
     }
+  }
+
+  /** Takes one operation from the account's hourly (and daily) budget; returns when to retry if it is used up. */
+  private async takeBudget(entry: QueuedOperation, policy: GroupControlGovernorPolicy, nowMs: number): Promise<number | undefined> {
+    const limits = entry.priority === 'mutation'
+      ? { perHour: policy.mutationsPerHour, perDay: policy.mutationsPerDay }
+      : { perHour: policy.readsPerHour };
+    const taken = await this.budgetStore.take(this.accountId, entry.priority, nowMs, limits);
+    return taken.ok ? undefined : taken.retryAtMs;
   }
 
   private async recordProviderRateLimit(
@@ -867,6 +912,9 @@ export function validatePolicy(policy: GroupControlGovernorPolicy): GroupControl
   requireNonNegativeInteger(policy.cooldownJitterMs, 'cooldown jitter');
   requirePositiveInteger(policy.strikeResetAfterMs, 'strike reset interval');
   requireNonNegativeInteger(policy.maxEligibilityWaitMs, 'maximum eligibility wait');
+  requirePositiveInteger(policy.mutationsPerHour, 'group changes per hour');
+  requirePositiveInteger(policy.mutationsPerDay, 'group changes per day');
+  requirePositiveInteger(policy.readsPerHour, 'lookups per hour');
   if (policy.maxCooldownMs < policy.baseCooldownMs) {
     throw new Error('Group-control maximum cooldown must be at least the base cooldown.');
   }
