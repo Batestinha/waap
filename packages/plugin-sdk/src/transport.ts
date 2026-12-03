@@ -717,6 +717,7 @@ export type GroupSettingsField =
   | 'info_admins_only'
   | 'messages_admins_only'
   | 'add_members_admins_only'
+  | 'invite_link_admins_only'
   | 'membership_approval';
 
 export interface GroupSettingsPatch {
@@ -725,6 +726,7 @@ export interface GroupSettingsPatch {
   infoAdminsOnly?: boolean | undefined;
   messagesAdminsOnly?: boolean | undefined;
   addMembersAdminsOnly?: boolean | undefined;
+  inviteLinkAdminsOnly?: boolean | undefined;
   membershipApproval?: boolean | undefined;
 }
 
@@ -1415,6 +1417,7 @@ export interface TransportAdapter {
   setGroupMessagesAdminsOnly(chatId: string, enabled: boolean): Promise<void>;
   setGroupInfoAdminsOnly(chatId: string, enabled: boolean): Promise<void>;
   setGroupAddMembersAdminsOnly(chatId: string, enabled: boolean): Promise<void>;
+  setGroupInviteLinkAdminsOnly(chatId: string, enabled: boolean): Promise<void>;
   setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void>;
   setGroupDisappearingMessages(chatId: string, durationSeconds: number): Promise<void>;
   reconcileGroupSettings(

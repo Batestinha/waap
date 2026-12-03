@@ -99,6 +99,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   setGroupMessagesAdminsOnly: GROUP_MUTATION,
   setGroupInfoAdminsOnly: GROUP_MUTATION,
   setGroupAddMembersAdminsOnly: GROUP_MUTATION,
+  setGroupInviteLinkAdminsOnly: GROUP_MUTATION,
   setGroupMembershipApprovalMode: GROUP_MUTATION,
   setGroupDisappearingMessages: GROUP_MUTATION,
   reconcileGroupSettings: GROUP_MUTATION,

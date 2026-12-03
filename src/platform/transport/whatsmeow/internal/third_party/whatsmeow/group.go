@@ -9,6 +9,7 @@ package whatsmeow
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -832,6 +833,9 @@ func (cli *Client) parseGroupNode(groupNode *waBinary.Node) (*types.GroupInfo, e
 		case "member_add_mode":
 			modeBytes, _ := child.Content.([]byte)
 			group.MemberAddMode = types.GroupMemberAddMode(modeBytes)
+		case "member_link_mode":
+			modeBytes, _ := child.Content.([]byte)
+			group.MemberLinkMode = types.GroupMemberLinkMode(modeBytes)
 		case "linked_parent":
 			group.LinkedParentJID = childAG.JID("jid")
 		case "default_sub_group":
@@ -1164,6 +1168,46 @@ func (cli *Client) SetGroupMemberAddMode(ctx context.Context, jid types.JID, mod
 
 	_, err := cli.sendGroupIQ(ctx, iqSet, jid, content)
 	return err
+}
+
+// mutationUpdateGroupProperty is WhatsApp Web's WAWebMexUpdateGroupPropertyJobMutation (WABP).
+const mutationUpdateGroupProperty = "9418211574894172"
+
+// SetGroupMemberLinkMode sets who can see and share the group's invite link (WABP). WhatsApp takes this setting only
+// through its group property mutation, not as a w:g2 node.
+func (cli *Client) SetGroupMemberLinkMode(ctx context.Context, jid types.JID, mode types.GroupMemberLinkMode) error {
+	var value string
+	switch mode {
+	case types.GroupMemberLinkModeAdmin:
+		value = "ADMIN_LINK"
+	case types.GroupMemberLinkModeAllMember:
+		value = "ALL_MEMBER_LINK"
+	default:
+		return errors.New("invalid mode, must be 'admin_link' or 'all_member_link'")
+	}
+	data, err := cli.sendMexIQ(ctx, mutationUpdateGroupProperty, map[string]any{
+		"group_id": jid.String(),
+		"update":   map[string]any{"member_link_mode": value},
+	})
+	if err != nil {
+		return err
+	}
+	return groupPropertyUpdateResult(data)
+}
+
+// groupPropertyUpdateResult reads the answer of WhatsApp's group property mutation (WABP).
+func groupPropertyUpdateResult(data []byte) error {
+	var response struct {
+		Result *struct {
+			State string `json:"state"`
+		} `json:"xwa2_group_update_property"`
+	}
+	if err := json.Unmarshal(data, &response); err != nil {
+		return fmt.Errorf("failed to parse group property response: %w", err)
+	} else if response.Result == nil || response.Result.State != "ACTIVE" {
+		return fmt.Errorf("WhatsApp did not confirm the group property change: %s", data)
+	}
+	return nil
 }
 
 // Deprecated: duplicate of SetGroupTopic

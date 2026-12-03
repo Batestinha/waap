@@ -415,7 +415,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     runtimeActionId: 'native.group.sendMessagesPermission.set',
     currentValuePaths: ['raw.isAnnounce', 'raw.announce']
   }),
-  control('group.memberAddPermission', 'Permissions', 'Add other members / send invite links', 'Choose whether members can add people and create/share invite links.', 'Permissions', 410, ['group', 'community_child', 'general_chat'], 'group_admin', 'enum', enumSchema([
+  control('group.memberAddPermission', 'Permissions', 'Add other members', 'Choose whether members can add people to this group.', 'Permissions', 410, ['group', 'community_child', 'general_chat'], 'group_admin', 'enum', enumSchema([
     ['all_members', 'All members'],
     ['admins_only', 'Only admins']
   ]), selectUi([
@@ -424,7 +424,18 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   ]), {
     runtimeActionId: 'native.group.memberAddPermission.set',
     requiredCapabilities: ['canAddMembers'],
-    currentValuePaths: ['raw.memberAddMode', 'raw.memberLinkMode']
+    currentValuePaths: ['raw.memberAddMode']
+  }),
+  control('group.inviteLinkPermission', 'Permissions', 'Invite via link or QR code', 'Choose who can see and share the group’s invite link. WhatsApp may reset the link when this changes.', 'Permissions', 415, ['group', 'community_child', 'general_chat'], 'group_admin', 'enum', enumSchema([
+    ['all_members', 'All members'],
+    ['admins_only', 'Only admins']
+  ]), selectUi([
+    ['all_members', 'All members'],
+    ['admins_only', 'Only admins']
+  ]), {
+    runtimeActionId: 'native.group.inviteLinkPermission.set',
+    requiredCapabilities: ['canManageInvite'],
+    currentValuePaths: ['raw.memberLinkMode']
   }),
   control('group.admins.promote', 'Admin roles', 'Promote group admins', 'Promote members to group admin.', 'Group Admins', 420, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.group.admins.promote',
@@ -875,6 +886,7 @@ function normalizeCurrentValue(controlId: string, value: unknown): unknown {
         ? value ? 'admins_only' : 'all_members'
         : undefined;
     case 'group.memberAddPermission':
+    case 'group.inviteLinkPermission':
       return memberAddModeValue(value, 'admins_only', 'all_members');
     case 'group.disappearingMessages':
       return disappearingMessagesValue(value);

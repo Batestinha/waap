@@ -1158,6 +1158,7 @@ describe('WhatsmeowRpcAdapter', () => {
     await expect(adapter.setGroupInfoAdminsOnly('group@g.us', false)).resolves.toBeUndefined();
     await expect(adapter.setGroupMessagesAdminsOnly('group@g.us', false)).resolves.toBeUndefined();
     await expect(adapter.setGroupAddMembersAdminsOnly('group@g.us', false)).resolves.toBeUndefined();
+    await expect(adapter.setGroupInviteLinkAdminsOnly('group@g.us', true)).resolves.toBeUndefined();
     await expect(adapter.setGroupMembershipApprovalMode('group@g.us', false)).resolves.toBeUndefined();
 
     expect(fetchImpl.mock.calls.map(([url, init]) => [String(url), init?.body])).toEqual([
@@ -1177,6 +1178,10 @@ describe('WhatsmeowRpcAdapter', () => {
       [
         'http://127.0.0.1:32145/v1/groups/add-members-admins-only',
         JSON.stringify({ chatId: 'group@g.us', enabled: false })
+      ],
+      [
+        'http://127.0.0.1:32145/v1/groups/invite-link-admins-only',
+        JSON.stringify({ chatId: 'group@g.us', enabled: true })
       ],
       [
         'http://127.0.0.1:32145/v1/groups/membership-approval',

@@ -13,6 +13,7 @@ export interface KnownGroupSettings {
   isAnnounce?: boolean | undefined;
   isLocked?: boolean | undefined;
   memberAddMode?: string | undefined;
+  memberLinkMode?: string | undefined;
   disappearingTimer?: number | undefined;
   name?: string | undefined;
   description?: string | undefined;
@@ -29,6 +30,7 @@ export function settingPatch(action: PluginAction): Partial<Omit<KnownGroupSetti
     case 'group.lockInfo': return { isLocked: true };
     case 'group.unlockInfo': return { isLocked: false };
     case 'group.setAddMembersAdminsOnly': return { memberAddMode: action.enabled ? 'admin_add' : 'all_member_add' };
+    case 'group.setInviteLinkAdminsOnly': return { memberLinkMode: action.enabled ? 'admin_link' : 'all_member_link' };
     case 'group.setDisappearingMessages': return { disappearingTimer: action.durationSeconds };
     case 'group.setSubject': return { name: action.subject.trim() };
     case 'group.setDescription': return { description: action.description };
@@ -61,6 +63,7 @@ export function knownGroupSettingsStore(db: Db, runtimeBindingId: string) {
         isAnnounce: bool(raw.isAnnounce),
         isLocked: bool(raw.isLocked),
         memberAddMode: typeof raw.memberAddMode === 'string' ? raw.memberAddMode : undefined,
+        memberLinkMode: typeof raw.memberLinkMode === 'string' ? raw.memberLinkMode : undefined,
         disappearingTimer: typeof raw.disappearingTimer === 'number' ? raw.disappearingTimer : undefined,
         name: typeof raw.name === 'string' ? raw.name : undefined,
         description: typeof raw.description === 'string' ? raw.description : undefined

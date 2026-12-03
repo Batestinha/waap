@@ -29,6 +29,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
     await transport.approveMembershipRequest('group@g.us', 'user@c.us');
     await transport.rejectMembershipRequest('group@g.us', 'user@c.us');
     await transport.setGroupAddMembersAdminsOnly('group@g.us', true);
+    await transport.setGroupInviteLinkAdminsOnly('group@g.us', true);
     await transport.setGroupMembershipApprovalMode('group@g.us', true);
     await transport.setGroupDisappearingMessages('group@g.us', 604800);
     await transport.setGroupReportToAdminMode('group@g.us', true);
@@ -54,6 +55,7 @@ describe('MockTransportAdapter plugin runtime support', () => {
       'approveMembershipRequest',
       'rejectMembershipRequest',
       'setGroupAddMembersAdminsOnly',
+      'setGroupInviteLinkAdminsOnly',
       'setGroupMembershipApprovalMode',
       'setGroupDisappearingMessages',
       'setGroupReportToAdminMode',

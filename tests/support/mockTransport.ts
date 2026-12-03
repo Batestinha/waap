@@ -673,6 +673,10 @@ export class MockTransportAdapter implements TransportAdapter {
     this.sent.push({ chatId, kind: 'setGroupAddMembersAdminsOnly', payload: { enabled } });
   }
 
+  async setGroupInviteLinkAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    this.sent.push({ chatId, kind: 'setGroupInviteLinkAdminsOnly', payload: { enabled } });
+  }
+
   async setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void> {
     this.sent.push({ chatId, kind: 'setGroupMembershipApprovalMode', payload: { enabled } });
   }
@@ -937,6 +941,7 @@ function groupSettingsFields(settings: GroupSettingsPatch): GroupSettingsField[]
   if (settings.infoAdminsOnly !== undefined) fields.push('info_admins_only');
   if (settings.messagesAdminsOnly !== undefined) fields.push('messages_admins_only');
   if (settings.addMembersAdminsOnly !== undefined) fields.push('add_members_admins_only');
+  if (settings.inviteLinkAdminsOnly !== undefined) fields.push('invite_link_admins_only');
   if (settings.membershipApproval !== undefined) fields.push('membership_approval');
   return fields;
 }

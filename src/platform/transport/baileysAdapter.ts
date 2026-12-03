@@ -1274,6 +1274,10 @@ export class BaileysAdapter implements TransportAdapter {
     await socket.groupMemberAddMode(requireBaileysJid(chatId), enabled ? 'admin_add' : 'all_member_add');
   }
 
+  setGroupInviteLinkAdminsOnly(_chatId: string, _enabled: boolean): Promise<void> {
+    return this.unsupported('setGroupInviteLinkAdminsOnly');
+  }
+
   async setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void> {
     const socket = await this.requireReadySocket();
     await socket.groupJoinApprovalMode(requireBaileysJid(chatId), enabled ? 'on' : 'off');

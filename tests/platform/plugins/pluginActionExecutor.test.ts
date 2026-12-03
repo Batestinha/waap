@@ -1118,6 +1118,7 @@ describe('PluginActionExecutor', () => {
     const dangerousActions = [
       'group.addParticipantsWithHistory',
       'group.setAddMembersAdminsOnly',
+      'group.setInviteLinkAdminsOnly',
       'group.setMembershipApprovalMode',
       'group.setDisappearingMessages',
       'group.setReportToAdminMode',
@@ -1146,6 +1147,7 @@ describe('PluginActionExecutor', () => {
           reason: 'history'
         },
         { type: 'group.setAddMembersAdminsOnly', groupWid: 'group@g.us', enabled: true, reason: 'members' },
+        { type: 'group.setInviteLinkAdminsOnly', groupWid: 'group@g.us', enabled: true, reason: 'link' },
         { type: 'group.setMembershipApprovalMode', groupWid: 'group@g.us', enabled: true, reason: 'approval' },
         { type: 'group.setDisappearingMessages', groupWid: 'group@g.us', durationSeconds: 604800, reason: 'retention' },
         { type: 'group.setReportToAdminMode', groupWid: 'group@g.us', enabled: false, reason: 'review' },
@@ -1182,6 +1184,7 @@ describe('PluginActionExecutor', () => {
         }
       },
       { chatId: 'group@g.us', kind: 'setGroupAddMembersAdminsOnly', payload: { enabled: true } },
+      { chatId: 'group@g.us', kind: 'setGroupInviteLinkAdminsOnly', payload: { enabled: true } },
       { chatId: 'group@g.us', kind: 'setGroupMembershipApprovalMode', payload: { enabled: true } },
       { chatId: 'group@g.us', kind: 'setGroupDisappearingMessages', payload: { durationSeconds: 604800 } },
       { chatId: 'group@g.us', kind: 'setGroupReportToAdminMode', payload: { enabled: false } },

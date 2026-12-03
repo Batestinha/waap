@@ -113,6 +113,7 @@ var supportedMethods = []string{
 	"setGroupMessagesAdminsOnly",
 	"setGroupInfoAdminsOnly",
 	"setGroupAddMembersAdminsOnly",
+	"setGroupInviteLinkAdminsOnly",
 	"setGroupMembershipApprovalMode",
 	"setGroupDisappearingMessages",
 	"reconcileGroupSettings",
@@ -294,6 +295,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/groups/messages-admins-only", s.handleSetGroupMessagesAdminsOnly)
 	mux.HandleFunc("POST /v1/groups/info-admins-only", s.handleSetGroupInfoAdminsOnly)
 	mux.HandleFunc("POST /v1/groups/add-members-admins-only", s.handleSetGroupAddMembersAdminsOnly)
+	mux.HandleFunc("POST /v1/groups/invite-link-admins-only", s.handleSetGroupInviteLinkAdminsOnly)
 	mux.HandleFunc("POST /v1/groups/membership-approval", s.handleSetGroupMembershipApprovalMode)
 	mux.HandleFunc("POST /v1/groups/disappearing-messages", s.handleSetGroupDisappearingMessages)
 	mux.HandleFunc("POST /v1/groups/settings/reconcile", s.handleReconcileGroupSettings)
@@ -2433,6 +2435,12 @@ func (s *Server) handleSetGroupAddMembersAdminsOnly(w http.ResponseWriter, r *ht
 	})
 }
 
+func (s *Server) handleSetGroupInviteLinkAdminsOnly(w http.ResponseWriter, r *http.Request) {
+	s.handleGroupBooleanSetting(w, r, func(enabled *bool) rpc.GroupSettingsPatch {
+		return rpc.GroupSettingsPatch{InviteLinkAdminsOnly: enabled}
+	})
+}
+
 func (s *Server) handleSetGroupMembershipApprovalMode(w http.ResponseWriter, r *http.Request) {
 	s.handleGroupBooleanSetting(w, r, func(enabled *bool) rpc.GroupSettingsPatch {
 		return rpc.GroupSettingsPatch{MembershipApproval: enabled}
@@ -3253,7 +3261,12 @@ func writeRateOverLimitErrorWithOutcome(w http.ResponseWriter, err error, outcom
 
 func isRateOverLimitError(err error) bool {
 	var iqErr *whatsmeow.IQError
-	return errors.As(err, &iqErr) && iqErr.Code == http.StatusTooManyRequests
+	if errors.As(err, &iqErr) {
+		return iqErr.Code == http.StatusTooManyRequests
+	}
+	// Settings sent as a group property mutation report the same limit inside a GraphQL error.
+	var graphQLErr types.GraphQLError
+	return errors.As(err, &graphQLErr) && graphQLErr.Extensions.ErrorCode == http.StatusTooManyRequests
 }
 
 func providerRateLimitObservation(
@@ -6396,6 +6409,7 @@ const (
 	groupSettingsFieldInfoAdminsOnly       = "info_admins_only"
 	groupSettingsFieldMessagesAdminsOnly   = "messages_admins_only"
 	groupSettingsFieldAddMembersAdminsOnly = "add_members_admins_only"
+	groupSettingsFieldInviteLinkAdminsOnly = "invite_link_admins_only"
 	groupSettingsFieldMembershipApproval   = "membership_approval"
 )
 
@@ -6406,6 +6420,7 @@ type groupSettingsClient interface {
 	SetGroupLocked(context.Context, types.JID, bool) error
 	SetGroupAnnounce(context.Context, types.JID, bool) error
 	SetGroupMemberAddMode(context.Context, types.JID, types.GroupMemberAddMode) error
+	SetGroupMemberLinkMode(context.Context, types.JID, types.GroupMemberLinkMode) error
 	SetGroupJoinApprovalMode(context.Context, types.JID, bool) error
 }
 
@@ -6422,6 +6437,7 @@ func validateGroupSettingsPatch(settings rpc.GroupSettingsPatch) error {
 		settings.InfoAdminsOnly == nil &&
 		settings.MessagesAdminsOnly == nil &&
 		settings.AddMembersAdminsOnly == nil &&
+		settings.InviteLinkAdminsOnly == nil &&
 		settings.MembershipApproval == nil {
 		return errors.New("at least one group setting is required")
 	}
@@ -6569,6 +6585,21 @@ func reconcileGroupSettingsWithClient(
 			return result, fmt.Errorf("reconcile group member-add permission: %w", err)
 		} else {
 			markChanged(groupSettingsFieldAddMembersAdminsOnly)
+		}
+	}
+	if settings.InviteLinkAdminsOnly != nil {
+		desiredMode := types.GroupMemberLinkModeAllMember
+		if *settings.InviteLinkAdminsOnly {
+			desiredMode = types.GroupMemberLinkModeAdmin
+		}
+		if info.MemberLinkMode == desiredMode {
+			markUnchanged(groupSettingsFieldInviteLinkAdminsOnly)
+		} else if err := runMutation(func() error {
+			return client.SetGroupMemberLinkMode(ctx, chat, desiredMode)
+		}); err != nil {
+			return result, fmt.Errorf("reconcile group invite-link permission: %w", err)
+		} else {
+			markChanged(groupSettingsFieldInviteLinkAdminsOnly)
 		}
 	}
 	if settings.MembershipApproval != nil {
@@ -7354,6 +7385,10 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 	if !info.LinkedParentJID.IsEmpty() {
 		linkedParent = info.LinkedParentJID.String()
 		raw["linkedParent"] = linkedParent
+	}
+	// Absent when WhatsApp doesn't say: an unknown mode must never look like a set one.
+	if info.MemberLinkMode != "" {
+		raw["memberLinkMode"] = string(info.MemberLinkMode)
 	}
 	return rpc.GroupMetadataSnapshot{
 		ChatID:              info.JID.String(),

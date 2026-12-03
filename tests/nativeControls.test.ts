@@ -383,6 +383,7 @@ describe('native WhatsApp controls', () => {
         announce: true,
         restrict: false,
         memberAddMode: 'admin_add',
+        memberLinkMode: 'all_member_link',
         membershipApprovalMode: true,
         ephemeralDuration: 604800,
         reportToAdminMode: false
@@ -399,6 +400,7 @@ describe('native WhatsApp controls', () => {
     expect(values.get('group.sendMessagesPermission')).toBe('admins_only');
     expect(values.get('group.infoEditPermission')).toBe('all_members');
     expect(values.get('group.memberAddPermission')).toBe('admins_only');
+    expect(values.get('group.inviteLinkPermission')).toBe('all_members');
     expect(values.get('group.joinApproval')).toBe(true);
     expect(values.get('group.disappearingMessages')).toBe('7d');
     expect(values.get('group.sendForAdminReview')).toBe(false);

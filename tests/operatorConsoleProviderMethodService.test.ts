@@ -125,6 +125,9 @@ describe('OperatorConsoleProviderMethodService', () => {
         methodName: 'setGroupAddMembersAdminsOnly',
         ownerProviderId: 'whatsmeow'
       }, {
+        methodName: 'setGroupInviteLinkAdminsOnly',
+        ownerProviderId: 'whatsmeow'
+      }, {
         methodName: 'setGroupMembershipApprovalMode',
         ownerProviderId: 'whatsmeow'
       }, {

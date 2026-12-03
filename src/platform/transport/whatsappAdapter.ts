@@ -1939,6 +1939,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     await this.callGroupChatMethod(chatId, 'setAddMembersAdminsOnly', [enabled]);
   }
 
+  setGroupInviteLinkAdminsOnly(_chatId: string, _enabled: boolean): Promise<void> {
+    return Promise.reject(new Error('WhatsApp Web transport does not own setGroupInviteLinkAdminsOnly.'));
+  }
+
   async setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void> {
     await this.setVerifiedGroupProperty(
       'setGroupMembershipApprovalMode',

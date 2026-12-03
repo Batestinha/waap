@@ -4212,6 +4212,7 @@ function createRuntimeAdminActions(input: {
         case 'native.group.infoEditPermission.set':
         case 'native.group.sendMessagesPermission.set':
         case 'native.group.memberAddPermission.set':
+        case 'native.group.inviteLinkPermission.set':
         case 'native.group.disappearingMessages.set':
         case 'native.group.sendForAdminReview.set':
         case 'native.group.dismantle':
@@ -4687,6 +4688,9 @@ async function executeNativeControlMutation(
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     case 'native.group.memberAddPermission.set':
       await deps.transport.setGroupAddMembersAdminsOnly(parsed.chatId, stringValue(value) === 'admins_only');
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.group.inviteLinkPermission.set':
+      await deps.transport.setGroupInviteLinkAdminsOnly(parsed.chatId, stringValue(value) === 'admins_only');
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     case 'native.group.disappearingMessages.set':
       await deps.transport.setGroupDisappearingMessages(parsed.chatId, disappearingDurationSeconds(stringValue(value)));

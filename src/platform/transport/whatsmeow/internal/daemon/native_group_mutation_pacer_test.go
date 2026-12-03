@@ -152,6 +152,7 @@ func TestReconcileGroupSettingsPacesEveryChangedNativeField(t *testing.T) {
 		2100 * time.Millisecond,
 		2100 * time.Millisecond,
 		2100 * time.Millisecond,
+		2100 * time.Millisecond,
 	}
 	if !reflect.DeepEqual(waits, wantWaits) {
 		t.Fatalf("waits = %#v, want %#v", waits, wantWaits)

@@ -41,9 +41,14 @@
       "path": "patches/0006-community-creation-and-join-request-source.patch",
       "sha256": "00155d6949318fadef2ccf2a590b85b402bb3d595418775fc8fb6e247318cbfa",
       "reason": "Create communities through the group creation API again and report how a join request was made (Core API 0.3.43)."
+    },
+    {
+      "path": "patches/0007-group-member-link-mode.patch",
+      "sha256": "473b26ba8b508172d7f62bf81a55499d42bab462cecd2e9f08a52cc9d1e9e2fd",
+      "reason": "Read who can see and share a group's invite link, and set it through WhatsApp's group property mutation."
     }
   ],
-  "vendoredTreeSha256": "aef97d6237e0ef0734dfa162491abda7b4ec1f8f6f7f9465ff6e858b05b3a07b",
+  "vendoredTreeSha256": "3f07ed155f54e66408961b696d7f76c6106312855248a6ff236d9de36c55da61",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"

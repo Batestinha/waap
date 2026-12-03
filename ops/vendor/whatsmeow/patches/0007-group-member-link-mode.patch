@@ -1,0 +1,161 @@
+diff --git a/group.go b/group.go
+index 1a695deea73257890ba587553537077511886d17..b336e6ad36680b753c7d5b1c13d8a7b17511e4f5 100644
+--- a/group.go
++++ b/group.go
+@@ -9,6 +9,7 @@ package whatsmeow
+ import (
+ 	"cmp"
+ 	"context"
++	"encoding/json"
+ 	"errors"
+ 	"fmt"
+ 	"slices"
+@@ -832,6 +833,9 @@ func (cli *Client) parseGroupNode(groupNode *waBinary.Node) (*types.GroupInfo, e
+ 		case "member_add_mode":
+ 			modeBytes, _ := child.Content.([]byte)
+ 			group.MemberAddMode = types.GroupMemberAddMode(modeBytes)
++		case "member_link_mode":
++			modeBytes, _ := child.Content.([]byte)
++			group.MemberLinkMode = types.GroupMemberLinkMode(modeBytes)
+ 		case "linked_parent":
+ 			group.LinkedParentJID = childAG.JID("jid")
+ 		case "default_sub_group":
+@@ -1166,6 +1170,46 @@ func (cli *Client) SetGroupMemberAddMode(ctx context.Context, jid types.JID, mod
+ 	return err
+ }
+ 
++// mutationUpdateGroupProperty is WhatsApp Web's WAWebMexUpdateGroupPropertyJobMutation (WABP).
++const mutationUpdateGroupProperty = "9418211574894172"
++
++// SetGroupMemberLinkMode sets who can see and share the group's invite link (WABP). WhatsApp takes this setting only
++// through its group property mutation, not as a w:g2 node.
++func (cli *Client) SetGroupMemberLinkMode(ctx context.Context, jid types.JID, mode types.GroupMemberLinkMode) error {
++	var value string
++	switch mode {
++	case types.GroupMemberLinkModeAdmin:
++		value = "ADMIN_LINK"
++	case types.GroupMemberLinkModeAllMember:
++		value = "ALL_MEMBER_LINK"
++	default:
++		return errors.New("invalid mode, must be 'admin_link' or 'all_member_link'")
++	}
++	data, err := cli.sendMexIQ(ctx, mutationUpdateGroupProperty, map[string]any{
++		"group_id": jid.String(),
++		"update":   map[string]any{"member_link_mode": value},
++	})
++	if err != nil {
++		return err
++	}
++	return groupPropertyUpdateResult(data)
++}
++
++// groupPropertyUpdateResult reads the answer of WhatsApp's group property mutation (WABP).
++func groupPropertyUpdateResult(data []byte) error {
++	var response struct {
++		Result *struct {
++			State string `json:"state"`
++		} `json:"xwa2_group_update_property"`
++	}
++	if err := json.Unmarshal(data, &response); err != nil {
++		return fmt.Errorf("failed to parse group property response: %w", err)
++	} else if response.Result == nil || response.Result.State != "ACTIVE" {
++		return fmt.Errorf("WhatsApp did not confirm the group property change: %s", data)
++	}
++	return nil
++}
++
+ // Deprecated: duplicate of SetGroupTopic
+ func (cli *Client) SetGroupDescription(ctx context.Context, jid types.JID, description string) error {
+ 	return cli.SetGroupTopic(ctx, jid, "", "", description)
+diff --git a/member_link_mode_wabp_test.go b/member_link_mode_wabp_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..04717c0a53b6b7f36b1ade890ca4cf81eb807be4
+--- /dev/null
++++ b/member_link_mode_wabp_test.go
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: MPL-2.0
++
++package whatsmeow
++
++import (
++	"testing"
++
++	waBinary "go.mau.fi/whatsmeow/binary"
++	"go.mau.fi/whatsmeow/types"
++	waLog "go.mau.fi/whatsmeow/util/log"
++)
++
++func TestParseGroupNodeReadsMemberLinkMode(t *testing.T) {
++	cli := &Client{Log: waLog.Noop}
++	node := func(children ...waBinary.Node) *waBinary.Node {
++		return &waBinary.Node{
++			Tag: "group",
++			Attrs: waBinary.Attrs{
++				"id": "120363000000000015", "subject": "fixture", "creation": "1700000000", "s_t": "1700000000",
++				"creator": types.NewJID("1", types.HiddenUserServer), "s_o": types.NewJID("1", types.HiddenUserServer),
++			},
++			Content: children,
++		}
++	}
++	for _, test := range []struct {
++		mode string
++		want types.GroupMemberLinkMode
++	}{
++		{"admin_link", types.GroupMemberLinkModeAdmin},
++		{"all_member_link", types.GroupMemberLinkModeAllMember},
++	} {
++		info, err := cli.parseGroupNode(node(waBinary.Node{Tag: "member_link_mode", Content: []byte(test.mode)}))
++		if err != nil {
++			t.Fatal(err)
++		}
++		if info.MemberLinkMode != test.want {
++			t.Errorf("MemberLinkMode = %q; want %q", info.MemberLinkMode, test.want)
++		}
++	}
++	info, err := cli.parseGroupNode(node())
++	if err != nil {
++		t.Fatal(err)
++	}
++	if info.MemberLinkMode != "" {
++		t.Errorf("MemberLinkMode without the node = %q; want empty", info.MemberLinkMode)
++	}
++}
++
++func TestGroupPropertyUpdateResultNeedsConfirmation(t *testing.T) {
++	if err := groupPropertyUpdateResult([]byte(`{"xwa2_group_update_property":{"state":"ACTIVE"}}`)); err != nil {
++		t.Fatal(err)
++	}
++	for _, answer := range []string{`{}`, `null`, `{"xwa2_group_update_property":null}`, `{"xwa2_group_update_property":{"state":"SUSPENDED"}}`, `not json`} {
++		if err := groupPropertyUpdateResult([]byte(answer)); err == nil {
++			t.Errorf("answer %s was taken as a confirmation", answer)
++		}
++	}
++}
+diff --git a/types/group.go b/types/group.go
+index 445314d10d9a203b28d05f709116d6fd5118732a..4a7a3a62f557d55c8e8bd8d913d0ee3f6232ce79 100644
+--- a/types/group.go
++++ b/types/group.go
+@@ -17,6 +17,14 @@ const (
+ 	GroupMemberAddModeAllMember GroupMemberAddMode = "all_member_add"
+ )
+ 
++// GroupMemberLinkMode says who can see and share the group's invite link (WABP).
++type GroupMemberLinkMode string
++
++const (
++	GroupMemberLinkModeAdmin     GroupMemberLinkMode = "admin_link"
++	GroupMemberLinkModeAllMember GroupMemberLinkMode = "all_member_link"
++)
++
+ // GroupInfo contains basic information about a group chat on WhatsApp.
+ type GroupInfo struct {
+ 	JID      JID
+@@ -44,6 +52,8 @@ type GroupInfo struct {
+ 	ParticipantCount     int
+ 
+ 	MemberAddMode GroupMemberAddMode
++	// WABP: empty when WhatsApp doesn't say.
++	MemberLinkMode GroupMemberLinkMode
+ 
+ 	// Suspended indicates whether the group is currently paused/suspended.
+ 	Suspended bool

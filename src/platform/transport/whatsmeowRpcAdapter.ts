@@ -1604,6 +1604,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.postOk('/v1/groups/add-members-admins-only', { chatId, enabled }, 'setGroupAddMembersAdminsOnly');
   }
 
+  async setGroupInviteLinkAdminsOnly(chatId: string, enabled: boolean): Promise<void> {
+    await this.postOk('/v1/groups/invite-link-admins-only', { chatId, enabled }, 'setGroupInviteLinkAdminsOnly');
+  }
+
   async setGroupMembershipApprovalMode(chatId: string, enabled: boolean): Promise<void> {
     await this.postOk('/v1/groups/membership-approval', { chatId, enabled }, 'setGroupMembershipApprovalMode');
   }

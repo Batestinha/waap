@@ -237,6 +237,13 @@ export type PluginAction =
       reason: string;
     }
   | {
+      /** Who can see and share the group's invite link (WhatsApp's "Invite via link or QR code"). WhatsApp may reset the link when this changes. */
+      type: 'group.setInviteLinkAdminsOnly';
+      groupWid: string;
+      enabled: boolean;
+      reason: string;
+    }
+  | {
       type: 'group.setMembershipApprovalMode';
       groupWid: string;
       enabled: boolean;
@@ -433,6 +440,7 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'group.setSubject',
   'group.setDescription',
   'group.setAddMembersAdminsOnly',
+  'group.setInviteLinkAdminsOnly',
   'group.setMembershipApprovalMode',
   'group.setDisappearingMessages',
   'group.setReportToAdminMode',
@@ -485,6 +493,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'group.setSubject',
   'group.setDescription',
   'group.setAddMembersAdminsOnly',
+  'group.setInviteLinkAdminsOnly',
   'group.setMembershipApprovalMode',
   'group.setDisappearingMessages',
   'group.setReportToAdminMode',

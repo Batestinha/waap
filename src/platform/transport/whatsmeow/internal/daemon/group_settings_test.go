@@ -108,6 +108,14 @@ func (f *fakeGroupSettingsClient) SetGroupMemberAddMode(
 	return f.record(groupSettingsFieldAddMembersAdminsOnly, mode)
 }
 
+func (f *fakeGroupSettingsClient) SetGroupMemberLinkMode(
+	_ context.Context,
+	_ types.JID,
+	mode types.GroupMemberLinkMode,
+) error {
+	return f.record(groupSettingsFieldInviteLinkAdminsOnly, mode)
+}
+
 func (f *fakeGroupSettingsClient) SetGroupJoinApprovalMode(
 	_ context.Context,
 	_ types.JID,
@@ -151,6 +159,7 @@ func allGroupSettingsPatch() rpc.GroupSettingsPatch {
 		InfoAdminsOnly:              ptr(true),
 		MessagesAdminsOnly:          ptr(true),
 		AddMembersAdminsOnly:        ptr(true),
+		InviteLinkAdminsOnly:        ptr(true),
 		MembershipApproval:          ptr(true),
 	}
 }
@@ -162,6 +171,7 @@ func allGroupSettingsFields() []string {
 		groupSettingsFieldInfoAdminsOnly,
 		groupSettingsFieldMessagesAdminsOnly,
 		groupSettingsFieldAddMembersAdminsOnly,
+		groupSettingsFieldInviteLinkAdminsOnly,
 		groupSettingsFieldMembershipApproval,
 	}
 }
@@ -181,6 +191,7 @@ func TestReconcileGroupSettingsSkipsAuthoritativeMatches(t *testing.T) {
 		GroupLocked:                 types.GroupLocked{IsLocked: true},
 		GroupAnnounce:               types.GroupAnnounce{IsAnnounce: true},
 		MemberAddMode:               types.GroupMemberAddModeAdmin,
+		MemberLinkMode:              types.GroupMemberLinkModeAdmin,
 		GroupMembershipApprovalMode: types.GroupMembershipApprovalMode{IsJoinApprovalRequired: true},
 	}}
 
@@ -243,6 +254,7 @@ func TestReconcileGroupSettingsPreservesExplicitFalseAndZero(t *testing.T) {
 		GroupLocked:                 types.GroupLocked{IsLocked: true},
 		GroupAnnounce:               types.GroupAnnounce{IsAnnounce: true},
 		MemberAddMode:               types.GroupMemberAddModeAdmin,
+		MemberLinkMode:              types.GroupMemberLinkModeAdmin,
 		GroupMembershipApprovalMode: types.GroupMembershipApprovalMode{IsJoinApprovalRequired: true},
 	}}
 	settings := rpc.GroupSettingsPatch{
@@ -250,6 +262,7 @@ func TestReconcileGroupSettingsPreservesExplicitFalseAndZero(t *testing.T) {
 		InfoAdminsOnly:              ptr(false),
 		MessagesAdminsOnly:          ptr(false),
 		AddMembersAdminsOnly:        ptr(false),
+		InviteLinkAdminsOnly:        ptr(false),
 		MembershipApproval:          ptr(false),
 	}
 

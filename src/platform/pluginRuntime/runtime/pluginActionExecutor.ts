@@ -477,6 +477,8 @@ export class PluginActionExecutor {
         return capabilities.canChangeInfo && capabilities.canSetDescription ? undefined : 'canSetDescription';
       case 'group.setAddMembersAdminsOnly':
         return capabilities.canAddMembers ? undefined : 'canAddMembers';
+      case 'group.setInviteLinkAdminsOnly':
+        return capabilities.canManageInvite ? undefined : 'canManageInvite';
       case 'group.setMembershipApprovalMode':
         return capabilities.canApproveMembers ? undefined : 'canApproveMembers';
       case 'group.setPicture':
@@ -813,6 +815,9 @@ export class PluginActionExecutor {
         return {};
       case 'group.setAddMembersAdminsOnly':
         await this.deps.transport.setGroupAddMembersAdminsOnly(action.groupWid, action.enabled);
+        return {};
+      case 'group.setInviteLinkAdminsOnly':
+        await this.deps.transport.setGroupInviteLinkAdminsOnly(action.groupWid, action.enabled);
         return {};
       case 'group.setMembershipApprovalMode':
         await this.deps.transport.setGroupMembershipApprovalMode(action.groupWid, action.enabled);

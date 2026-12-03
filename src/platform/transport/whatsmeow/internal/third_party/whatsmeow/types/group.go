@@ -17,6 +17,14 @@ const (
 	GroupMemberAddModeAllMember GroupMemberAddMode = "all_member_add"
 )
 
+// GroupMemberLinkMode says who can see and share the group's invite link (WABP).
+type GroupMemberLinkMode string
+
+const (
+	GroupMemberLinkModeAdmin     GroupMemberLinkMode = "admin_link"
+	GroupMemberLinkModeAllMember GroupMemberLinkMode = "all_member_link"
+)
+
 // GroupInfo contains basic information about a group chat on WhatsApp.
 type GroupInfo struct {
 	JID      JID
@@ -44,6 +52,8 @@ type GroupInfo struct {
 	ParticipantCount     int
 
 	MemberAddMode GroupMemberAddMode
+	// WABP: empty when WhatsApp doesn't say.
+	MemberLinkMode GroupMemberLinkMode
 
 	// Suspended indicates whether the group is currently paused/suspended.
 	Suspended bool

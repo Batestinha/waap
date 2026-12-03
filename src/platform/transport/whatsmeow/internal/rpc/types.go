@@ -287,6 +287,7 @@ type GroupSettingsPatch struct {
 	InfoAdminsOnly              *bool   `json:"infoAdminsOnly,omitempty"`
 	MessagesAdminsOnly          *bool   `json:"messagesAdminsOnly,omitempty"`
 	AddMembersAdminsOnly        *bool   `json:"addMembersAdminsOnly,omitempty"`
+	InviteLinkAdminsOnly        *bool   `json:"inviteLinkAdminsOnly,omitempty"`
 	MembershipApproval          *bool   `json:"membershipApproval,omitempty"`
 }
 

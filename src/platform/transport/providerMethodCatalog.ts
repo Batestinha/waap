@@ -96,6 +96,7 @@ const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
   SetGroupAnnounce: ['setGroupMessagesAdminsOnly', 'reconcileGroupSettings'],
   SetGroupLocked: ['setGroupInfoAdminsOnly', 'reconcileGroupSettings'],
   SetGroupMemberAddMode: ['setGroupAddMembersAdminsOnly', 'reconcileGroupSettings'],
+  SetGroupMemberLinkMode: ['setGroupInviteLinkAdminsOnly', 'reconcileGroupSettings'],
   SetGroupJoinApprovalMode: ['setGroupMembershipApprovalMode', 'reconcileGroupSettings'],
   SetDisappearingTimer: ['setGroupDisappearingMessages', 'reconcileGroupSettings'],
   SetGroupName: ['setGroupSubject'],
