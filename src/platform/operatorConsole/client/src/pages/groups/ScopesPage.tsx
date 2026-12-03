@@ -617,8 +617,10 @@ export function ScopeDetail(props: {
   onAuthLost: () => void;
   onChanged: () => void;
 }): ReactElement {
-  const [activeDrawer, setActiveDrawer] = useState<ScopeConfigDrawer>('plugins');
+  const [params] = useSearchParams();
   const scopeId = stringValue(props.scope.id);
+  const linkedTab = params.get('scopeId') === scopeId && params.get('scopeTab') === 'ai' ? 'ai' : 'plugins';
+  const [activeDrawer, setActiveDrawer] = useState<ScopeConfigDrawer>(linkedTab);
   const pluginStore = useOptionalPageData<JsonRecord>(activeDrawer === 'plugins'
     ? withQueryParams('/api/v1/plugin-store/installed', { runtimeBindingId: props.runtimeBindingId })
     : null, props.refreshKey, props.onAuthLost);
@@ -632,8 +634,8 @@ export function ScopeDetail(props: {
     ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId })
     : null, props.refreshKey, props.onAuthLost);
   useEffect(() => {
-    setActiveDrawer('plugins');
-  }, [scopeId]);
+    setActiveDrawer(linkedTab);
+  }, [scopeId, linkedTab]);
 
   const memberCollection = props.scope.memberCollection === true;
   const isGlobal = stringValue(props.scope.kind) === 'GLOBAL';

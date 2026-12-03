@@ -17,6 +17,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },
   'plugin-catalog': { workspace: 'plugins', label: 'Library & WABS', order: 20 },
   'group-control-traffic': { workspace: 'settings', label: 'Delivery', order: 30 },
+  'ai-routing': { workspace: 'settings', label: 'AI Routing', order: 31.5 },
   'platform-language': { workspace: 'settings', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'settings', label: 'Bot replies', order: 32 },
   scopes: { workspace: 'settings', label: 'Shared settings', order: 35 },

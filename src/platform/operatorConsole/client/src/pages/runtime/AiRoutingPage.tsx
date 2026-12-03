@@ -1,0 +1,88 @@
+import { Button, Card, Form, Input, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { Link, useSearchParams } from 'react-router-dom';
+import { AI_ROUTING_API, type AiRoutingPreview, type TaskRoutePreview } from '../../../../aiRoutingContract';
+import { isValidLocale } from '../../../../../i18n/locale';
+import { withQueryParams } from '../../api/client';
+import { useOptionalPageData } from '../../app/hooks';
+import type { RoutedPageProps } from '../../app/routes';
+import { AssistantAccountsPanel } from '../../builders/AssistantAccountsPanel';
+import { AsyncBoundary } from '../../components/AsyncState';
+
+const titles = { conversations: 'Assistant conversations', translation: 'Translation', humour: 'Humour recognition' };
+const languageRules = [{ validator: (_: unknown, value: string) => value && isValidLocale(value)
+  ? Promise.resolve() : Promise.reject(new Error('Enter a language tag such as en or pt-PT.')) }];
+const filter = (text: string, option?: { label: string; value: string }) =>
+  Boolean(option && (option.label + ' ' + option.value).toLowerCase().includes(text.toLowerCase()));
+
+function RouteResult({ row, availability }: { row: TaskRoutePreview; availability: boolean }) {
+  return <Card size="small" title={titles[row.task]} extra={<Tag>{row.status}</Tag>}>
+    <Space direction="vertical">
+      <Typography.Text>{row.reason}</Typography.Text>
+      {row.accounts.map((account, index) => <Space key={account.id} wrap>
+        <Typography.Text type="secondary">{availability && row.task === 'humour' ? 'Compatible' : index === 0 ? 'First choice' : 'Fallback ' + index}</Typography.Text>
+        <Typography.Text strong>{account.label}</Typography.Text><Typography.Text>{account.model}</Typography.Text>
+        <Tag>{account.locality === 'local' ? 'Local' : 'Cloud'}</Tag>{account.cooling && <Tag color="orange">Cooling down</Tag>}
+      </Space>)}
+      {row.settings && <Link to={row.settings.href}>{row.settings.label}</Link>}
+    </Space>
+  </Card>;
+}
+
+function RoutePreview(props: RoutedPageProps) {
+  const [params, setParams] = useSearchParams();
+  const binding = params.get('previewBot') || '';
+  const scopeId = params.get('scopeId') || '';
+  const sourceLocale = params.get('sourceLocale') || 'en';
+  const targetLocale = params.get('targetLocale') || 'pt-PT';
+  const bots = props.runtimeContext.state?.bots ?? [];
+  const scopes = useOptionalPageData<Array<{ id: string; name: string }>>(binding
+    ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId: binding }) : null, props.refreshKey, props.onAuthLost);
+  const preview = useOptionalPageData<AiRoutingPreview>(withQueryParams(AI_ROUTING_API + '/preview',
+    { runtimeBindingId: scopeId ? binding : null, scopeId, sourceLocale, targetLocale }), props.refreshKey, props.onAuthLost);
+  function choose(changes: Record<string, string>) {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setParams(next, { replace: true });
+  }
+  return <Space direction="vertical" size="middle" className="full-width">
+    <Space wrap>
+      <Select showSearch allowClear aria-label="Preview bot" placeholder="Installation-wide" value={binding || undefined}
+        style={{ minWidth: 180 }} loading={props.runtimeContext.loading} filterOption={filter}
+        options={bots.map(bot => ({ label: bot.label, value: bot.runtimeBindingId }))}
+        onChange={value => choose({ previewBot: value || '', scopeId: '' })} />
+      {binding && <Select showSearch allowClear aria-label="Preview scope" placeholder="Choose a scope" value={scopeId || undefined}
+        loading={scopes.loading} style={{ minWidth: 210 }} filterOption={filter}
+        options={(scopes.data ?? []).map(scope => ({ label: scope.name || scope.id, value: scope.id }))}
+        onChange={value => choose({ scopeId: value || '' })} />}
+    </Space>
+    {scopes.error && <Typography.Text type="danger">{scopes.error}</Typography.Text>}
+    <Form key={sourceLocale + '/' + targetLocale} layout="inline" initialValues={{ sourceLocale, targetLocale }} onFinish={choose}>
+      <Form.Item label="Translate from" name="sourceLocale" rules={languageRules}><Input aria-label="Source language" style={{ width: 95 }} /></Form.Item>
+      <Form.Item label="To" name="targetLocale" rules={languageRules}><Input aria-label="Target language" style={{ width: 95 }} /></Form.Item>
+      <Button htmlType="submit">Preview direction</Button>
+    </Form>
+    <AsyncBoundary state={preview}>{data => <Space direction="vertical" size="small" className="full-width">
+      <Typography.Title level={4}>{data.scope?.name || 'Installation-wide availability'}</Typography.Title>
+      <Typography.Text type="secondary">Routes for the next eligible request. Request size, sender quotas and provider health can affect the final choice.</Typography.Text>
+      {data.scope && <Space wrap><Typography.Text>{data.scope.locality === 'local-only' ? 'Local AI only' : 'Local and cloud AI permitted'}</Typography.Text>
+        <Link to={data.scope.settingsHref}>Scope AI policy</Link></Space>}
+      {data.routes.map(row => <RouteResult key={row.task} row={row} availability={!data.scope} />)}
+    </Space>}</AsyncBoundary>
+  </Space>;
+}
+
+export function AiRoutingPage(props: RoutedPageProps) {
+  const [params, setParams] = useSearchParams();
+  return <div className="m-page">
+    <Typography.Title level={2}>{props.page.title}</Typography.Title>
+    <Tabs activeKey={params.get('tab') === 'accounts' ? 'accounts' : 'preview'} destroyOnHidden onChange={key => {
+      const next = new URLSearchParams(params); next.set('tab', key); setParams(next, { replace: true });
+    }} items={[
+      { key: 'preview', label: 'Route preview', children: <RoutePreview {...props} /> },
+      { key: 'accounts', label: 'Accounts and usage', children: <AssistantAccountsPanel refreshKey={props.refreshKey} /> }
+    ]} />
+  </div>;
+}

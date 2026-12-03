@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Checkbox, Collapse, Empty, Input, Radio, Space, Tooltip, Typography } from 'antd';
 import { RefreshCw, Search, ShieldAlert, Upload } from 'lucide-react';
 import { AssistantPersonalityPanel } from './AssistantPersonalityPanel';
-import { AssistantAccountsPanel } from './AssistantAccountsPanel';
+import { AssistantReplyMode } from './AssistantReplyMode';
 import { StickerGalleryPanel } from './StickerGalleryPanel';
 import { useOptionalPageData } from '../app/hooks';
 import { api, errorMessage, runOperatorAction, withQueryParams } from '../api/client';
@@ -45,14 +45,9 @@ registerOperatorControlBuilder('official.sticker-thief.gallery.v1', (props) => (
 
 registerOperatorControlBuilder('official.nl-assistant.personality.v1', props => <AssistantPersonalityPanel {...props} />);
 
-registerOperatorControlBuilder('official.nl-assistant.accounts.v1', (props) => (
-  <AssistantAccountsPanel
-    context={props.context}
-    control={props.control}
-    controls={props.controls}
-    onChanged={props.onChanged}
-  />
-));
+registerOperatorControlBuilder('official.nl-assistant.reply-mode.v1', props => <AssistantReplyMode {...props} />);
+// Older installed descriptors still use the original builder ID.
+registerOperatorControlBuilder('official.nl-assistant.accounts.v1', props => <AssistantReplyMode {...props} />);
 
 export function OperatorControlBuilderHost(props: {
   context: JsonRecord;

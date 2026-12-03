@@ -1346,14 +1346,12 @@ export class PluginManager {
     return lines.join('\n');
   }
 
-  async resolveConfig(pluginId: string, scopeId: string, actorIdentityId?: string | undefined): Promise<{ config: Record<string, unknown>; sources: ConfigEntry[] }> {
+  /** Stored scope settings in the same precedence order used for dispatch, before actor overrides and localized text. */
+  async resolveScopeInstanceConfig(pluginId: string, scopeId: string) {
     await this.assertScopeBelongsToInstance(scopeId);
-    const manifest = this.getManifest(pluginId);
-    if (!manifest) {
-      throw new Error(`Unknown plugin: ${pluginId}`);
-    }
     const scopeIds = await this.scopeLineage(scopeId);
     const instances = await this.db.pluginInstance.findMany({
+      select: { scopeId: true, configJson: true, enabled: true },
       where: {
         pluginId,
         scopeId: { in: scopeIds }
@@ -1371,6 +1369,14 @@ export class PluginManager {
       mergeConfigRecords(merged, config);
       sources.push({ scopeId: inheritedScopeId, config });
     }
+
+    return { enabled: instances.some(instance => instance.enabled), config: merged, sources };
+  }
+
+  async resolveConfig(pluginId: string, scopeId: string, actorIdentityId?: string | undefined): Promise<{ config: Record<string, unknown>; sources: ConfigEntry[] }> {
+    const { config: merged, sources } = await this.resolveScopeInstanceConfig(pluginId, scopeId);
+    const manifest = this.getManifest(pluginId);
+    if (!manifest) throw new Error(`Unknown plugin: ${pluginId}`);
 
     if (actorIdentityId) {
       const identity = await this.requireIdentity(actorIdentityId);

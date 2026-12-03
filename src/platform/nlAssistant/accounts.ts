@@ -8,6 +8,7 @@ import type { AssistantConfig } from './config';
 import { reasoningEffortForTurn, type AssistantReasoningEffort, type AssistantReasoningMode } from './reasoningEffort';
 import {
   ASSISTANT_CONVERSATION_TASK,
+  monthlyLimitReached,
   ASSISTANT_TURN_OUTPUT_TOKENS,
   DEFAULT_CLOUD_CONTEXT_TOKENS,
   assistantAccountContextTokens,
@@ -492,7 +493,7 @@ export class FailoverAssistantModel implements AssistantModel {
       : accounts.some(account => assistantAccountContextTokens(account) < DEFAULT_CLOUD_CONTEXT_TOKENS) ? input.promptTokens() : 0;
     const failures: Array<{ accountId: string; code: string }> = [];
     const installation = snapshot?.installation;
-    if (installation && monthlyInstallationLimitReached(installation)) {
+    if (installation && monthlyLimitReached(installation.limits, usageTotals(installation.usage))) {
       failures.push({ accountId: 'installation', code: 'installation_budget' });
       throw new AssistantAccountsExhaustedError(failures, this.usageSummary());
     }
@@ -595,11 +596,13 @@ export class FailoverAssistantModel implements AssistantModel {
   }
 }
 
-function monthlyInstallationLimitReached(installation: { limits: { monthlyCallLimit: number | null; monthlyTokenLimit: number | null };
-  usage: { calls: number; inputTokens: number; outputTokens: number } }): boolean {
-  const { monthlyCallLimit, monthlyTokenLimit } = installation.limits;
-  return (monthlyCallLimit !== null && installation.usage.calls >= monthlyCallLimit) ||
-    (monthlyTokenLimit !== null && installation.usage.inputTokens + installation.usage.outputTokens >= monthlyTokenLimit);
+
+
+export function hasAvailableTaskAccount(accounts: AssistantAccountRecord[], task: AssistantTask, now: Date): boolean {
+  return orderAssistantAttempts(accounts, now).some(account => {
+    const locality = assistantAccountLocality(account);
+    return task.locality === 'local-first' || (task.locality === 'local-only' ? locality === 'local' : locality === 'cloud');
+  });
 }
 
 export async function resolveAssistantModelProviderFromSettings(
@@ -608,12 +611,7 @@ export async function resolveAssistantModelProviderFromSettings(
   task: AssistantTask = ASSISTANT_CONVERSATION_TASK
 ): Promise<AssistantConfig['model']['provider']> {
   if (config.model.provider === 'deterministic') return 'deterministic';
-  // Only accounts the task may use count; a local-only setup keeps conversations on the deterministic path.
-  const usable = orderAssistantAttempts(await store.listActive(), new Date()).filter((account) => {
-    const locality = assistantAccountLocality(account);
-    return task.locality === 'local-first' || (task.locality === 'local-only' ? locality === 'local' : locality === 'cloud');
-  });
-  return usable.length > 0 ? 'accounts' : 'deterministic';
+  return hasAvailableTaskAccount(await store.listActive(), task, new Date()) ? 'accounts' : 'deterministic';
 }
 
 export async function createAssistantModelFromSettings(

@@ -4,13 +4,11 @@ import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, us
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Alert, App, Button, Card, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, theme, Typography } from 'antd';
-import { ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Plus, Settings, Trash2 } from 'lucide-react';
+import { Alert, App, Button, Card, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, theme, Typography } from 'antd';
+import { ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Plus, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../api/client';
-import { SchemaForm } from '../components/SchemaForm';
-import type { ControlValueResponse } from '../types';
+import { AI_ACCOUNTS_API as BASE } from '../../../aiRoutingContract';
 
-const BASE = '/api/v1/plugins/official.nl-assistant/accounts';
 const PROVIDER_LABELS: Record<string, string> = {
   openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google Gemini', openrouter: 'OpenRouter', ollama: 'Ollama'
 };
@@ -37,6 +35,7 @@ export interface AssistantBudget {
 /** Readable names for the features that call models; anything else shows its ID. */
 const FEATURE_LABELS: Record<string, string> = {
   'official.nl-assistant': 'Assistant conversations',
+  'core.language-pack': 'Language pack translation',
   'core.semantic-humour': 'Humour recognition'
 };
 
@@ -134,7 +133,7 @@ function ModelSelect(props: { account: AssistantAccount; disabled: boolean; onSe
 }
 
 /** Offers what the selected model reports, or the provider's levels when the model does not say. */
-function EffortSelect(props: { account: AssistantAccount; scopeEffort: string; disabled: boolean; onSelect: (effort: string | null) => void }): ReactElement | null {
+function EffortSelect(props: { account: AssistantAccount; disabled: boolean; onSelect: (effort: string | null) => void }): ReactElement | null {
   const { account } = props;
   const [modelEfforts, setModelEfforts] = useState<string[] | undefined>(undefined);
   useEffect(() => setModelEfforts(undefined), [account.model]);
@@ -159,7 +158,7 @@ function EffortSelect(props: { account: AssistantAccount; scopeEffort: string; d
       value={account.reasoningEffort ?? 'scope'}
       disabled={props.disabled}
       options={[
-        { value: 'scope', label: `Use scope setting (${props.scopeEffort === 'auto' ? 'Auto by prompt' : props.scopeEffort})` },
+        { value: 'scope', label: 'Use feature default' },
         ...levels.map((level) => ({ value: level, label: `Effort: ${level}` }))
       ]}
       onOpenChange={load}
@@ -172,7 +171,6 @@ function AccountRow(props: {
   account: AssistantAccount;
   index: number;
   total: number;
-  inUse: boolean;
   busy: boolean;
   onMove: (delta: number) => void;
   onToggle: (enabled: boolean) => void;
@@ -180,7 +178,6 @@ function AccountRow(props: {
   onEdit: () => void;
   onSignIn: () => void;
   onModel: (model: string) => void;
-  scopeEffort: string;
   onEffort: (effort: string | null) => void;
   onRemove: () => void;
 }): ReactElement {
@@ -201,15 +198,12 @@ function AccountRow(props: {
         <Tag>{PROVIDER_LABELS[account.provider] ?? account.provider}</Tag>
         <Tag color={account.accessType === 'subscription' ? 'purple' : 'blue'}>{account.accessType === 'subscription' ? 'Subscription' : 'API'}</Tag>
         <Tag color={account.locality === 'local' ? 'cyan' : 'geekblue'}>{account.locality === 'local' ? 'Local' : 'Cloud'}</Tag>
-        {account.locality === 'local'
-          ? <Tag>Not used for conversations</Tag>
-          : account.conversationEnabled === false && <Tag>Excluded from replies</Tag>}
+        {account.conversationEnabled === false && <Tag>Excluded from replies</Tag>}
         <ModelSelect account={account} disabled={props.busy} onSelect={props.onModel} />
-        <EffortSelect account={account} scopeEffort={props.scopeEffort} disabled={props.busy} onSelect={props.onEffort} />
+        <EffortSelect account={account} disabled={props.busy} onSelect={props.onEffort} />
         {account.identity?.email ? <Typography.Text type="secondary">{account.identity.email}</Typography.Text> : null}
         <Tag color={account.enabled ? health.color : 'default'}>{account.enabled ? health.label : 'Inactive'}</Tag>
         {account.enabled && account.lastErrorCode ? <Typography.Text type="secondary">{account.lastErrorCode}</Typography.Text> : null}
-        {props.inUse ? <Tag color="green">In use</Tag> : null}
       </Space>
       <Space wrap className="full-width" style={{ marginTop: 4 }}>
         <Typography.Text type="secondary">This month: {usageText(account.usage)}, {limitText(account)}</Typography.Text>
@@ -316,23 +310,13 @@ function SignInModal(props: { account: AssistantAccount; onClose: () => void }):
   );
 }
 
-export function AssistantAccountsPanel(props: {
-  context: Record<string, unknown>;
-  control: ControlValueResponse;
-  controls: ControlValueResponse[];
-  onChanged: () => void;
-}): ReactElement {
+export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElement {
   const { message } = App.useApp();
-  const modeControl = props.controls.find((control) => control.descriptor.id === 'plugin.official.nl-assistant.model.provider');
-  const effortControl = props.controls.find((control) => control.descriptor.id === 'plugin.official.nl-assistant.model.reasoningEffort');
-  const scopeEffort = String(effortControl?.effectiveValue ?? 'medium');
-  const otherCredentials = props.controls.filter((control) => control.descriptor.domain === 'model-providers');
   const [accounts, setAccounts] = useState<AssistantAccount[]>([]);
   const [budget, setBudget] = useState<AssistantBudget | null>(null);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AssistantAccount | 'new' | null>(null);
-  const [credentialsOpen, setCredentialsOpen] = useState(false);
   const [signingIn, setSigningIn] = useState<AssistantAccount | null>(null);
   const [form] = Form.useForm();
   const accessType = Form.useWatch('accessType', form) as string | undefined;
@@ -348,7 +332,7 @@ export function AssistantAccountsPanel(props: {
       setLoadError(errorMessage(error));
     }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); }, [load, props.refreshKey]);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -427,47 +411,15 @@ export function AssistantAccountsPanel(props: {
       onPressEnter={(event) => (event.target as HTMLInputElement).blur()}
     />
   );
-  const saveMode = (value: string) => void run(async () => {
-    if (!modeControl) return;
-    const scoped = (key: string) => (typeof props.context[key] === 'string' ? { [key]: props.context[key] } : {});
-    await api(`/api/v1/operator-console/controls/${encodeURIComponent(modeControl.descriptor.id)}`, {
-      method: 'PATCH',
-      bodyJson: { value, ...scoped('runtimeBindingId'), ...scoped('scopeId') }
-    });
-    props.onChanged();
-  });
-
-  const now = Date.now();
-  // Conversations use cloud accounts only; local accounts serve smaller tasks.
-  const conversational = (account: AssistantAccount) => account.enabled && account.conversationEnabled !== false && account.locality !== 'local';
-  const inUseId = accounts.find((account) => conversational(account) && account.health !== 'needs_sign_in'
-    && !(account.cooldownUntil && Date.parse(account.cooldownUntil) > now)
-    && !limitReached(account, account.usage))?.id;
-  const activeCount = accounts.filter(conversational).length;
   const installationReached = budget ? limitReached(budget.installation, budget.installation.usage) : false;
   const newAccount = editing === 'new';
   const editingSubscription = editing === 'new' ? accessType === 'subscription' : editing?.accessType === 'subscription';
 
   return (
-    <Card title="Assistant accounts" extra={<Button icon={<Plus size={15} />} onClick={() => openEditor('new')}>Add account</Button>}>
+    <Card title="AI accounts" extra={<Button icon={<Plus size={15} />} onClick={() => openEditor('new')}>Add account</Button>}>
       <Space direction="vertical" className="full-width">
-        {modeControl ? (
-          <Space wrap>
-            <Typography.Text>This scope uses</Typography.Text>
-            <Select
-              style={{ minWidth: 220 }}
-              disabled={!modeControl.descriptor.configurable || busy}
-              // Scopes saved before the account list still store a single provider's name.
-              value={String(modeControl.effectiveValue ?? 'deterministic') === 'deterministic' ? 'deterministic' : 'accounts'}
-              options={[{ value: 'accounts', label: 'The accounts below' }, { value: 'deterministic', label: 'Local answers only' }]}
-              onChange={saveMode}
-            />
-          </Space>
-        ) : null}
         <Typography.Text type="secondary">
-          The assistant tries active accounts from top to bottom and moves on when one fails or reaches its monthly limit. The list is shared by every scope.
-          Each active cloud account&apos;s provider can receive group messages. Conversations use cloud accounts only; local accounts serve smaller tasks
-          such as humour recognition. A scope set to keep AI local never uses a cloud account.
+          Order accounts by preference. Each feature uses the accounts its task and scope allow.
         </Typography.Text>
         {budget ? (
           <Space direction="vertical" size={4} className="full-width">
@@ -488,11 +440,11 @@ export function AssistantAccountsPanel(props: {
                 ))}
               </Space>
             ) : null}
-            {installationReached ? <Alert type="warning" showIcon message="The monthly limit for all accounts is reached. AI tasks wait until the counts restart or the limit is raised." /> : null}
+            {installationReached ? <Alert type="warning" showIcon message="The monthly limit for all accounts is reached. New model calls are blocked until the counts restart or the limit is raised." /> : null}
           </Space>
         ) : null}
         {loadError ? <Alert type="error" showIcon message={loadError} /> : null}
-        {!loadError && activeCount === 0 ? <Alert type="warning" showIcon message="No active cloud accounts for conversations. The assistant will give local answers only." /> : null}
+        {!loadError && budget && accounts.length === 0 ? <Alert type="warning" showIcon message="Add an account to make models available to AI features." /> : null}
         <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVerticalAxis]} onDragEnd={onDragEnd}>
           <SortableContext items={accounts.map((account) => account.id)} strategy={verticalListSortingStrategy}>
             {accounts.map((account, index) => (
@@ -501,7 +453,6 @@ export function AssistantAccountsPanel(props: {
                 account={account}
                 index={index}
                 total={accounts.length}
-                inUse={account.id === inUseId}
                 busy={busy}
                 onMove={(delta) => move(index, delta)}
                 onToggle={(enabled) => void run(async () => {
@@ -510,7 +461,6 @@ export function AssistantAccountsPanel(props: {
                 onTest={() => void test(account)}
                 onEdit={() => openEditor(account)}
                 onSignIn={() => setSigningIn(account)}
-                scopeEffort={scopeEffort}
                 onEffort={(reasoningEffort) => void run(async () => {
                   await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { reasoningEffort } });
                   message.success(`${account.label} effort saved. Press Test to check it.`);
@@ -526,9 +476,6 @@ export function AssistantAccountsPanel(props: {
             ))}
           </SortableContext>
         </DndContext>
-        {otherCredentials.length > 0 ? (
-          <Button type="link" icon={<Settings size={15} />} onClick={() => setCredentialsOpen(true)}>Translation fallback key</Button>
-        ) : null}
       </Space>
       <Modal
         title={newAccount ? 'Add account' : 'Edit account'}
@@ -581,7 +528,7 @@ export function AssistantAccountsPanel(props: {
               <Form.Item name="endpoint" label="Endpoint" extra="Optional. Leave empty for the provider default."><Input /></Form.Item>
             </>
           ) : null}
-          <Form.Item name="monthlyCallLimit" label="Monthly call limit" extra="Optional. When reached, the assistant skips this account until next month.">
+          <Form.Item name="monthlyCallLimit" label="Monthly call limit" extra="Optional. When reached, routed AI requests skip this account until next month.">
             <InputNumber {...LIMIT_INPUT} placeholder="No limit" />
           </Form.Item>
           <Form.Item name="monthlyTokenLimit" label="Monthly token limit" extra="Optional. Input and output tokens together, as the provider reports them.">
@@ -594,9 +541,6 @@ export function AssistantAccountsPanel(props: {
         </Form>
       </Modal>
       {signingIn ? <SignInModal account={signingIn} onClose={() => { setSigningIn(null); void load(); }} /> : null}
-      <Drawer title="Translation fallback key" width={560} open={credentialsOpen} onClose={() => setCredentialsOpen(false)} destroyOnHidden>
-        <SchemaForm controls={otherCredentials} onChanged={props.onChanged} onMessage={(type, content) => void message[type](content)} />
-      </Drawer>
     </Card>
   );
 }

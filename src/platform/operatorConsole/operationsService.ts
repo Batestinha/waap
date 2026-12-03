@@ -139,6 +139,7 @@ import {
 } from './runtimeBridgeClient';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { AssistantPersonalityService } from './assistantPersonalityService';
+import { aiRoutingPreview } from './aiRoutingPreview';
 import { AssistantAccountsService } from './assistantAccountsService';
 import { ASSISTANT_SCOPE_LOCALITIES } from '../nlAssistant/aiRouting';
 import { logger } from '../logging/logger';
@@ -769,6 +770,10 @@ export class OperatorConsoleOperationsService {
   private readonly operatorConsoleActorWid: string;
   private readonly nativeControlOperations: NativeControlOperationService;
   private readonly migratedOfficialPluginRuntimeIds = new Set<string>();
+
+  aiRoutingPreview(query: unknown) {
+    return aiRoutingPreview(this.db, query);
+  }
 
   async webCompatibilityIncidents() {
     const row = await this.db.botSetting.findUnique({ where: { key: REPORT_KEY } });

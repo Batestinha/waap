@@ -159,9 +159,9 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('General', 'access.allowScopeMemberMentions', 'Every member may use the assistant', 'Let every current member of this scope use the assistant.', 45, { type: 'boolean' }, { widget: 'toggle' }),
   control('Replies', 'acknowledgement.enabled', 'Send acknowledgement', 'Send a short quoted message when an assistant request is accepted.', 50, { type: 'boolean' }, { widget: 'toggle' }),
   control('Replies', 'acknowledgement.delaySeconds', 'Acknowledgement delay', 'Seconds to wait before telling the requester the assistant is still thinking.', 55, { type: 'number', min: 0, max: 120 }, { widget: 'number' }),
-  control('Model', 'model.provider', 'Assistant accounts', 'Use the shared assistant accounts in this scope, or stay on local deterministic answers.', 60, { type: 'enum', enum: optionValues(ASSISTANT_MODEL_PROVIDERS) }, {
+  control('Model', 'model.provider', 'Reply mode', 'Choose how the assistant answers in this scope.', 60, { type: 'enum', enum: optionValues(ASSISTANT_MODEL_PROVIDERS) }, {
     widget: 'builder',
-    builderId: 'official.nl-assistant.accounts.v1',
+    builderId: 'official.nl-assistant.reply-mode.v1',
   }),
   control('Replies', 'acknowledgement.text', 'First acknowledgement text', 'The first acknowledgement variant. The assistant shuffles this with any additional texts after the delay while a request is still unfinished. Leave all texts blank for the localized default.', 70, { type: 'string', max: 500 }, {
     widget: 'text',

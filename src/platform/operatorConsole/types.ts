@@ -903,6 +903,7 @@ export type OperatorConsolePageRenderer =
   | 'resource'
   | 'workbench'
   | 'pluginSettings'
+  | 'aiRouting'
   | 'whatsAppAccountsProviders'
   | 'containerRuntime'
   | 'groups'

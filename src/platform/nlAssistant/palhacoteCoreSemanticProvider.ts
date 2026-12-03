@@ -2,7 +2,8 @@ import type { AssistantModelAccount, Prisma } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
 import { assistantAccountModelFactory } from './accounts';
 import { DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER } from './model';
-import { isPrivateModelHost } from './aiRouting';
+import type { SemanticHumourConfig } from './palhacoteCoreSemanticConfig';
+import { assistantAccountIsCooling, isPrivateModelHost } from './aiRouting';
 
 type Provider = 'ollama' | 'openai';
 type ModelAccount = Pick<AssistantModelAccount, 'id' | 'enabled' | 'provider' | 'accessType' | 'model' | 'endpoint'>
@@ -18,6 +19,21 @@ export function eligibleHumourAccount(account: ModelAccount, provider: Provider)
       /(?:^|[:/-])cloud(?:$|[:/-])/iu.test(account.model) || account.model.includes('/')) return false;
   // Use the same private hosts as the shared AI router.
   return isPrivateModelHost(endpoint.hostname);
+}
+
+export function selectedHumourAccounts<T extends ModelAccount & { encryptedCredential: string | null }>(
+  config: SemanticHumourConfig, keepLocal: boolean, local: T | null, cloud: T | null
+) {
+  return {
+    local: local?.id === config.localAccountId && local.encryptedCredential && eligibleHumourAccount(local, 'ollama') ? local : null,
+    cloud: !keepLocal && config.mode === 'hybrid' && cloud?.id === config.cloudAccountId && cloud.encryptedCredential
+      && eligibleHumourAccount(cloud, 'openai') ? cloud : null
+  };
+}
+
+export function firstHumourProvider(routes: { local: { cooldownUntil: Date | null } | null; cloud: { cooldownUntil: Date | null } | null }, now: Date): Provider {
+  return routes.cloud && (!routes.local || (assistantAccountIsCooling(routes.local, now) && !assistantAccountIsCooling(routes.cloud, now)))
+    ? 'openai' : 'ollama';
 }
 
 export async function humourAccountOptions(tx: Prisma.TransactionClient) {

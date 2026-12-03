@@ -10,7 +10,7 @@ speaker votes.
 ## Activation
 
 1. Apply the WABP Prisma migrations as part of the normal release process.
-2. In **Assistant accounts**, configure an OpenAI API account, a private Ollama
+2. In **Settings → AI Routing → Accounts and usage**, configure an OpenAI API account, a private Ollama
    API account, or both. An Ollama endpoint must end in `/api/chat` and serve a
    provisioned multilingual model. Disable **Use for conversational replies**
    on a classification-only account.
@@ -19,6 +19,10 @@ speaker votes.
    **Local semantic classification** to require Ollama or **Automatic** to
    permit cloud fallback. Start in **Review** to collect observations and
    compare the evidence before switching to **Active**.
+
+To check the effective route, open **Settings → AI Routing → Route preview** and
+select the bot and scope. The **Humour recognition** row shows its classification
+mode, eligible accounts and any quota blocking the next request.
 
 The account runtime must reach the endpoint. Its `localhost` is the container
 itself. The local route accepts a private IP, a tailnet IP, or the private

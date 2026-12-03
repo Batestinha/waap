@@ -13,6 +13,7 @@ import { CrewsPage } from '../pages/runtime/CrewsPage';
 import { PluginsPage } from '../pages/plugins/PluginsPage';
 import { ContainerRuntimePage } from '../pages/runtime/ContainerRuntimePage';
 import { ControlsPage } from '../pages/runtime/ControlsPage';
+import { AiRoutingPage } from '../pages/runtime/AiRoutingPage';
 import { LanguagePage } from '../pages/runtime/LanguagePage';
 import { ResourcePage } from '../pages/runtime/ResourcePage';
 import { WorkbenchPage } from '../pages/runtime/WorkbenchPage';
@@ -25,6 +26,7 @@ export type OperatorPageRenderer = (props: RoutedPageProps) => ReactElement;
 
 const PAGE_RENDERERS = {
   contacts:props => <ConversationsPage {...props} />,
+  aiRouting: props => <AiRoutingPage {...props} />,
   conversations:props => <ConversationsPage {...props} />,
   overview: (props) => <OverviewPage {...props} />,
   notifications: (props) => <NotificationCenterPage {...props} />,

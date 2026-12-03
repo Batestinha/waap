@@ -54,3 +54,23 @@ export function semanticHumourSince(policy: SemanticHumourPolicy, archiveSince: 
 export function semanticHumourQuotaKey(scopeId: string, cloud = false) {
   return 'official.nl-assistant.humour.' + scopeId + (cloud ? '.cloud' : '');
 }
+
+/** Read the same UTC daily and monthly counters the classifier reserves before dispatch. */
+export async function semanticHumourQuotaRemaining(db: Prisma.TransactionClient, binding: string, scopeId: string, botIdentityId: string,
+  config: SemanticHumourConfig, now: Date) {
+  const date = now.toISOString();
+  const general = semanticHumourQuotaKey(scopeId);
+  const cloud = semanticHumourQuotaKey(scopeId, true);
+  const counts = await db.pluginQuotaUsage.findMany({ where: { runtimeBindingId: binding, identityId: botIdentityId, provider: 'semantic-humour',
+    pluginId: { in: [general, cloud] }, periodKey: { in: [date.slice(0, 10), date.slice(0, 7)] } },
+    select: { pluginId: true, periodKind: true, requestCount: true } });
+  const used = (key: string, period: string) => counts.find(row => row.pluginId === key && row.periodKind === period)?.requestCount ?? 0;
+  const cloudToday = used(cloud, 'day');
+  return {
+    localToday: used(general, 'day') - cloudToday, cloudToday,
+    cloudDailyRemaining: Math.max(0, config.dailyEscalations - cloudToday),
+    cloudMonthlyRemaining: Math.max(0, config.monthlyEscalations - used(cloud, 'month')),
+    dailyRemaining: Math.max(0, config.dailyRequests - used(general, 'day')),
+    monthlyRemaining: Math.max(0, config.monthlyRequests - used(general, 'month'))
+  };
+}

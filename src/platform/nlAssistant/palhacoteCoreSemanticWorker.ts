@@ -11,12 +11,12 @@ import {
   semanticHumourSchema, semanticHumourSystem, type SemanticExchange
 } from './palhacoteCoreSemantic';
 import { readSemanticHumourPolicy, semanticHumourQuotaKey, semanticHumourSince, type SemanticHumourPolicy } from './palhacoteCoreSemanticConfig';
-import { eligibleHumourAccount, humourClassifier } from './palhacoteCoreSemanticProvider';
+import { firstHumourProvider, selectedHumourAccounts, humourClassifier } from './palhacoteCoreSemanticProvider';
 import { purgeSemanticHumour, setSemanticHumourEvidence } from './palhacoteCoreSemanticStore';
 import { practiceSummary, refreshPersonalitySummary } from './personalityStore';
 import { personalitySources, selectedPersonalitySources } from './personalitySources';
 import { PrismaAssistantQuotaStore, type AssistantQuotaStore } from './quota';
-import { assistantAccountIsCooling, resolveAssistantScopeLocality } from './aiRouting';
+import { resolveAssistantScopeLocality } from './aiRouting';
 import { nextUsagePeriodStart, PrismaAssistantBudgetStore, type AssistantBudgetStore } from './aiBudget';
 
 /** Charged for humour recognition's model calls in the monthly counters. */
@@ -114,9 +114,7 @@ export class AssistantSemanticHumourWorker {
     }
 
     if (pending.length && !this.abort.signal.aborted) {
-      const preferCloud = scope.cloud && (!scope.local ||
-        (assistantAccountIsCooling(scope.local, now) && !assistantAccountIsCooling(scope.cloud, now)));
-      const provider = preferCloud ? 'openai' : 'ollama';
+      const provider = firstHumourProvider(scope, now);
       let call = await this.dispatch(target, scope, pending, provider, now);
       const localUnavailable = call.kind === 'unavailable' || (call.kind === 'error' && call.routeUnavailable);
       const fallback = provider === 'ollama' && Boolean(scope.cloud) && localUnavailable;
@@ -207,16 +205,15 @@ export class AssistantSemanticHumourWorker {
     const scopeGroups = await personalitySources(tx, target.scopeId, this.binding);
     const groups = new Set(await selectedPersonalitySources(tx, target, this.account, scopeGroups));
     const local = policy.config.localAccountId ? await tx.assistantModelAccount.findUnique({ where: { id: policy.config.localAccountId } }) : null;
-    const localAccount = local?.encryptedCredential && eligibleHumourAccount(local, 'ollama') ? local : null;
     // A scope that keeps AI local never escalates, whatever the humour mode says.
     const keepLocal = await resolveAssistantScopeLocality(tx, target.scopeId) === 'local-only';
     const cloud = !keepLocal && policy.config.mode === 'hybrid' && policy.config.cloudAccountId
       ? await tx.assistantModelAccount.findUnique({ where: { id: policy.config.cloudAccountId } }) : null;
-    const cloudAccount = cloud?.encryptedCredential && eligibleHumourAccount(cloud, 'openai') ? cloud : null;
+    const accounts = selectedHumourAccounts(policy.config, keepLocal, local, cloud);
     const route = JSON.stringify([this.binding, target.profileId, policy.config.mode,
       ...[local, cloud].map(row => row &&
         [row.id, row.provider, row.model, row.endpoint, row.reasoningEffort, row.enabled, Boolean(row.encryptedCredential)])]);
-    return { profile, policy, groups, route, local: localAccount, cloud: cloudAccount, since: semanticHumourSince(policy, new Date(0)) };
+    return { profile, policy, groups, route, ...accounts, since: semanticHumourSince(policy, new Date(0)) };
   }
 
   private async inspect(tx: Tx, row: AssistantHumourCandidate, scope: Scope, now: Date) {

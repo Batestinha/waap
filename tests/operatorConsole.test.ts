@@ -244,6 +244,7 @@ describe('operator console', () => {
       'operator-statistics',
       'operator-notifications',
       'operator-activity',
+      'ai-routing',
       'platform-messages',
       'platform-language',
       'chat-archive',
@@ -3718,7 +3719,7 @@ describe('operator console', () => {
     expect(eventsControls).toContain("retryCancellationCleanup: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/cancellation-cleanup/retry'");
     expect(eventsControls).toContain("calendarHintReplay: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-hint/replay'");
     expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:scopeId'");
-    expect(assistantControls).toContain("builderId: 'official.nl-assistant.accounts.v1'");
+    expect(assistantControls).toContain("builderId: 'official.nl-assistant.reply-mode.v1'");
     expect(builderHost).toContain('Every current member');
     expect(builderHost).toContain('key={operatorControlBuilderKey(builderId, props.context)}');
     expect(builderHost).toContain('Managed-scope access was not saved');

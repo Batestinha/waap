@@ -1,0 +1,26 @@
+export const AI_ROUTING_PATH = '/settings/ai-routing';
+export const AI_ROUTING_API = '/api/v1/operator-console/ai-routing';
+export const AI_ACCOUNTS_API = AI_ROUTING_API + '/accounts';
+
+export interface PreviewAccount {
+  id: string;
+  label: string;
+  model: string;
+  locality: 'local' | 'cloud';
+  cooling: boolean;
+}
+
+export interface TaskRoutePreview {
+  task: 'conversations' | 'translation' | 'humour';
+  status: string;
+  reason: string;
+  accounts: PreviewAccount[];
+  settings?: { label: string; href: string };
+}
+
+export interface AiRoutingPreview {
+  scope: { name: string; locality: 'any' | 'local-only'; settingsHref: string } | null;
+  sourceLocale: string;
+  targetLocale: string;
+  routes: TaskRoutePreview[];
+}

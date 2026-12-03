@@ -3,7 +3,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
 import { assistantAccountModelFactory, FailoverAssistantModel, PrismaAssistantAccountRouteStore, type AssistantAccountRecord } from '../nlAssistant/accounts';
 import { PrismaAssistantBudgetStore } from '../nlAssistant/aiBudget';
-import { assistantAccountContextTokens, resolveAssistantScopeLocality } from '../nlAssistant/aiRouting';
+import { assistantAccountContextTokens, resolveAssistantScopeLocality, type AssistantLocalityInput } from '../nlAssistant/aiRouting';
 import { normalizeLocale } from './locale';
 import { qualificationEvidence, translationCorpus } from './translationQualification';
 import { prepareTranslationBatch } from './translationBatch';
@@ -25,8 +25,14 @@ export interface TranslationContext {
 export function qualificationPrefix(source: string, target: string): string {
   return `i18n.translationQualification.v1:${normalizeLocale(source)}:${normalizeLocale(target)}:`;
 }
-export function qualificationFingerprint(account: Pick<AssistantAccountRecord, 'provider' | 'accessType' | 'model' | 'endpoint'>): string {
+export function qualificationFingerprint(account: AssistantLocalityInput): string {
   return createHash('sha256').update(JSON.stringify([account.provider, account.accessType, account.model, account.endpoint])).digest('hex');
+}
+
+export async function qualifiedTranslationFingerprints(db: PrismaClient, source: string, target: string) {
+  const prefix = qualificationPrefix(source, target);
+  const rows = await db.botSetting.findMany({ where: { key: { startsWith: prefix } }, select: { key: true, valueJson: true } });
+  return new Set(rows.filter(row => qualificationEvidence.safeParse(row.valueJson).success).map(row => row.key.slice(prefix.length)));
 }
 
 export class RoutedTranslationProvider implements TranslationProvider {
@@ -52,9 +58,7 @@ export class RoutedTranslationProvider implements TranslationProvider {
     if (!input.entries.length) return [];
     const source = normalizeLocale(input.sourceLocale);
     const target = normalizeLocale(input.targetLocale);
-    const prefix = qualificationPrefix(source, target);
-    const approvals = candidate ? [] : await this.db.botSetting.findMany({ where: { key: { startsWith: prefix } }, select: { key: true, valueJson: true } });
-    const approved = new Set(approvals.filter(row => qualificationEvidence.safeParse(row.valueJson).success).map(row => row.key.slice(prefix.length)));
+    const approved = candidate ? new Set<string>() : await qualifiedTranslationFingerprints(this.db, source, target);
     const store = new PrismaAssistantAccountRouteStore(this.db, 'translation');
     const eligible = (account: AssistantAccountRecord) =>
       (!this.context.provider || account.provider === this.context.provider) && (!this.context.model || account.model === this.context.model) &&
