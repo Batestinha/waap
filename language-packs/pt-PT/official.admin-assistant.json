@@ -275,7 +275,7 @@
   "official.admin-assistant.subgroups.help.unpin": "Desafixar uma mensagem respondida.",
   "official.admin-assistant.subgroups.help.unpin.example": "/admin unpin (em resposta à mensagem)",
   "official.admin-assistant.subgroups.infoDenied": "Só os administradores podem alterar as informações deste grupo.",
-  "official.admin-assistant.subgroups.notGoverned": "Não foi feito: aqui só se criam grupos numa comunidade governada pelo Community Governance, onde só os bots são administradores dos grupos.",
+  "official.admin-assistant.subgroups.notGoverned": "Não foi feito: aqui só se criam grupos numa comunidade governada pelo Community Governor, onde só os bots são administradores dos grupos.",
   "official.admin-assistant.subgroups.parentMissing": "Nao existe comunidade principal mapeada para este ambito.",
   "official.admin-assistant.subgroups.pin.apply": "A aplicar a fixacao.",
   "official.admin-assistant.subgroups.pin.done": "Mensagem fixada por {durationLabel}.",

@@ -23,7 +23,7 @@ WABS lists the versions and the core API range each release needs; see
 | [Bot News](https://github.com/Batestinha/wabp-plugin-bot-news) | `official.bot-news` | News about the bot (new features, commands, rule changes), posted once in a community's updates group, which members join with `/updates`. |
 | [Calendar](https://github.com/Batestinha/wabp-plugin-calendar) | `official.calendar` | Publishes a community's event schedule to the calendar feed of the workspace connected to the bot account. |
 | [Chat Archive](https://github.com/Batestinha/wabp-plugin-chat-archive) | `official.chat-archive` | Decides who may read which retained chats on the archive website, and what `/chatarchive` offers. |
-| [Community Governance](https://github.com/Batestinha/wabp-plugin-community-governance) | `official.community-governance` | Makes a WhatsApp community work like one server: one policy for who is an admin, how people get in and who creates groups, carried out by Admin Assistant. Owns community inheritance. |
+| [Community Governor](https://github.com/Batestinha/wabp-plugin-community-governor) | `official.community-governor` | Makes a WhatsApp community work like one server: one policy for who is an admin, how people get in and who creates groups, carried out by Admin Assistant. Owns community inheritance. |
 | [Event Manager](https://github.com/Batestinha/wabp-plugin-event-manager) | `official.event-manager` | Creates and edits events, tracks attendance with polls, and manages event groups and announcements (`/event`). |
 | [Geocoder](https://github.com/Batestinha/wabp-plugin-geocoder) | `official.geocoder` | Service-only: turns place names into coordinates, time zones and map links for other plugins. |
 | [Admin Assistant](https://github.com/Batestinha/wabp-plugin-admin-assistant) | `official.admin-assistant` | Membership, join requests, group settings, subgroups, rules and moderation: reports, warnings, suspensions, expulsions, and protection against spam and raids (`/admin`). |
@@ -66,12 +66,12 @@ plugin also declares the peers it can work with (`integrations`), and the
 console shows them under **Supports**. Every plugin must keep working when a
 peer is missing, disabled or older. A hard requirement is declared separately
 in `dependencies`: Weather needs Geocoder, Calendar needs Integration
-Manager 1.3 or later, and Community Governance needs Admin Assistant 1.10 or
+Manager 1.3 or later, and Community Governor needs Admin Assistant 1.10.1 or
 later.
 
 ### Governed communities
 
-A community is governed when Community Governance is set to *Keep* there and
+A community is governed when Community Governor is set to *Keep* there and
 its policy has been applied once. Some features work only then:
 
 - Onboarding's welcome gate and welcome group;
@@ -83,7 +83,7 @@ Elsewhere these plugins work in their other mode: welcomes without the gate,
 editions in the announcement group, events without their own group. Poll
 Assistant and Archive Courier are never restricted: they only recommend
 private ballots, or say whether a group's archive can be complete. When
-Community Governance can't be asked, what runs goes on and nothing new starts.
+Community Governor can't be asked, what runs goes on and nothing new starts.
 
 | Service | Offered by | Used by |
 | --- | --- | --- |
@@ -92,9 +92,9 @@ Community Governance can't be asked, what runs goes on and nothing new starts.
 | `official.community-admin.standings.v1` | Admin Assistant | Chat Archive, Integration Manager, Onboarding and Bot News, each deciding what an active suspension or expulsion means for it |
 | `official.community-admin.rules.v1` | Admin Assistant | Onboarding (the published group rules in welcomes), Bot News (what changed in the rules, for the next edition) |
 | `official.community-subgroups.v1` | Admin Assistant | Event Manager (each event's own subgroup), Onboarding (its welcome group), Bot News (its updates group) |
-| `official.admin-assistant.group-policy.v1` | Admin Assistant | Community Governance only (the policy to carry out, and how each group is) |
-| `official.community-governance.status.v1` | Community Governance | Onboarding, Bot News, Event Manager, Poll Assistant and Archive Courier (whether the community is governed) |
-| `official.onboarding.join-gate.v1` | Onboarding | Admin Assistant (whether the gate decides about a request), Community Governance (whether a gate is wanted, and its welcome group) |
+| `official.admin-assistant.group-policy.v1` | Admin Assistant | Community Governor only (the policy to carry out, and how each group is) |
+| `official.community-governor.status.v1` | Community Governor | Onboarding, Bot News, Event Manager, Poll Assistant and Archive Courier (whether the community is governed) |
+| `official.onboarding.join-gate.v1` | Onboarding | Admin Assistant (whether the gate decides about a request), Community Governor (whether a gate is wanted, and its welcome group) |
 | `official.onboarding.managed-groups.v1` | Onboarding | Archive Courier (no archive of the welcome group for newcomers, unless set), Bot News (the welcome group is never offered as the updates group) |
 | `official.onboarding.news-handover.v1` | Onboarding | Bot News (takes each scope's updates group, editions and draft over from Onboarding & Updates, once) |
 | `official.bot-news.updates-group.v1` | Bot News | Onboarding (the late welcome's link, the welcome gate's join approval, the welcome group's choices), Archive Courier (the updates group's history) |
