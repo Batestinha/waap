@@ -103,7 +103,7 @@ assert.equal(
 assert.match(productionCompose, /^\s{4}volumes: !override$/mu);
 assert.match(productionCompose, /^\s{4}cap_drop:\n\s{6}- ALL$/mu);
 assert.match(productionCompose, /no-new-privileges:true/u);
-assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 3);
+assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
 for (const service of ['migrate', 'bot', 'operator-console', 'whatsapp-web-runtime', 'worker', 'backup']) {
   assert.match(productionCompose, new RegExp(`^  ${service}:$`, 'mu'));
 }
@@ -135,7 +135,7 @@ assert.match(topomareOperatorUnit, /^Group=10001$/mu);
 assert.doesNotMatch(topomareOperatorUnit, /whatsapp-bot-platform-operator-console\.service/u);
 assert.equal(
   productionCompose.match(/\$\{WABP_OPERATOR_CONSOLE_IMAGE:\?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned\}/gu)?.length,
-  1
+  2
 );
 
 for (const requiredToken of [

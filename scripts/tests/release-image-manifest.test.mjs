@@ -116,6 +116,7 @@ if "config" in remaining:
         "--profile", "account-runtime",
         "--profile", "worker",
         "--profile", "backup",
+        "--profile", "whatsapp-web-runtime",
         "config", "--format", "json",
     ])
     if remaining != expected_config:
@@ -206,6 +207,14 @@ if "config" in remaining:
             "pull_policy": "never",
             "volumes": bot_volumes,
         },
+        "whatsapp-web-runtime": {
+            "image": console, "pull_policy": "never", "user": "62003:62003", "cap_drop": ["ALL"], "read_only": True,
+            "hostname": "wabp-whatsapp-web-runtime", "profiles": ["whatsapp-web-runtime"],
+            "security_opt": ["no-new-privileges:true"], "devices": ["/dev/video71:/dev/video71:rw"],
+            "volumes": [{"type":"volume", "source":key, "target":target} for key, target in
+                [("whatsapp-web-ipc","/run/wabp-web"), ("whatsapp-auth","/app/data/wwebjs_auth"),
+                 ("operator-console-whatsapp-web","/app/data/operator-console-whatsapp-web")]]
+        },
         "operator-console": {
             "image": console,
             "environment": operator_environment,
@@ -219,6 +228,8 @@ if "config" in remaining:
         "worker": {"image": application, "environment": release_environment, "pull_policy": "never"},
         "backup": {"image": application, "environment": release_environment, "pull_policy": "never"},
     }
+    if account_render:
+        services.pop("whatsapp-web-runtime")
     for value in services.values():
         value["restart"] = "no"
     if os.environ.get("FAKE_COMPOSE_RESTART"):
@@ -530,7 +541,7 @@ test('records exact application, console, external, source, and rendered-model e
   assert.equal(manifest.sourceCommit, sourceCommit);
   assert.deepEqual(Object.keys(manifest.images).sort(), ['application', 'operatorConsole']);
   assert.deepEqual(manifest.images.application.services, ['migrate', 'bot', 'worker', 'backup']);
-  assert.deepEqual(manifest.images.operatorConsole.services, ['operator-console']);
+  assert.deepEqual(manifest.images.operatorConsole.services, ['operator-console', 'whatsapp-web-runtime']);
   assert.equal(manifest.images.application.configuredRef, imageId);
   assert.equal(manifest.images.operatorConsole.imageId, imageId);
   assert.deepEqual(Object.keys(manifest.externalImages).sort(), [
@@ -1525,8 +1536,8 @@ test('canonical Compose and documentation expose only the reviewed release bound
   assert.doesNotMatch(compose, /^\s*image:\s+(?:postgres:16-alpine|redis:7-alpine)\s*$/mu);
   assert.match(productionCompose, /build: !reset null/u);
   assert.match(productionCompose, /extra_hosts: !reset \[\]/u);
-  assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 3);
-  assert.equal(productionCompose.match(/^\s{4}restart: "no"$/gmu)?.length, 7);
+  assert.equal(productionCompose.match(/pull_policy: never/gu)?.length, 4);
+  assert.equal(productionCompose.match(/^\s{4}restart: "no"$/gmu)?.length, 8);
   assert.doesNotMatch(productionCompose, /restart: (?:unless-stopped|always|on-failure)/u);
   for (const limit of ["256m", "384m", "512m", "768m", "1g", "1536m"]) {
     assert.match(productionCompose, new RegExp(`(?:mem_limit|memswap_limit): ${limit}`, "u"));

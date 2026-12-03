@@ -167,9 +167,19 @@ services:
   lifecycle-broker:
     profiles: ["standalone"]
 
-  # The viewer is its own component here (ops/web-viewer), released apart from WABP.
+  # The viewer runs as its own component (ops/web-viewer), released apart from WABP. This
+  # definition stays, hardened, for the security allowlist and for a manual rollback, but
+  # production never starts it: the canonical `up` names no profile.
   whatsapp-web-runtime:
-    profiles: !override ["standalone"]
+    profiles: !override ["whatsapp-web-runtime"]
+    build: !reset null
+    pull_policy: never
+    restart: "no"
+    image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
+    volumes: !override
+      - { type: volume, source: whatsapp-web-ipc, target: /run/wabp-web, volume: { nocopy: true } }
+      - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
+      - { type: volume, source: operator-console-whatsapp-web, target: /app/data/operator-console-whatsapp-web, volume: { nocopy: true } }
 
   operator-console:
     <<: *wabp-production-application

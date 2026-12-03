@@ -180,9 +180,11 @@ Provision `/dev/video71` through the host's v4l2loopback configuration with
 write access to that node and map it only into the runtime. The
 host must create the node before the signed console plane starts.
 
-WABP's `securityServices` in the signed host profile must not list
-`whatsapp-web-runtime` once the component runs. The signed profile transition
-removes it before that release is staged.
+In production the `whatsapp-web-runtime` service stays defined and hardened, behind its
+own Compose profile, which the canonical `up` never names. WABP's `securityServices` in
+the signed host profile keeps listing it: a WABP release requires that list to equal its
+own service set, and the security overlay is rendered from it. Nothing starts the service
+unless someone names the profile, as a manual rollback does.
 
 Keep `WABP_WEB_MEDIA_ROLLOUT=off` until the fixture release is staged. For
 fixture qualification set `WABP_WEB_RUNTIME_SOCKET=/run/wabp-web/control.sock`,
