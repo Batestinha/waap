@@ -1,7 +1,7 @@
 # Plugin runtime
 
-This describes the plugin runtime at **Core API 0.3.56** (`@wabs/plugin-sdk`
-0.3.67). The file keeps its old name (`plugin-runtime-v0.2.md`) because other
+This describes the plugin runtime at **Core API 0.3.58** (`@wabs/plugin-sdk`
+0.3.69). The file keeps its old name (`plugin-runtime-v0.2.md`) because other
 repositories link to it. [Core API versions](#core-api-versions) lists what
 each recent version added.
 
@@ -194,6 +194,8 @@ still validates but no longer works.
 | 0.3.54 | `configurable: false` on packaged controls that only show a value. |
 | 0.3.56 | Scoped, transient content translation through `ctx.i18n.translateText`. WABP distributes target language catalogs for installed plugins. |
 | 0.3.55 | Dialog `fields` on console-view buttons; `collapsed` sections and `advanced` fields in `structured-list.v1`. The console puts every plugin's settings in one fixed order. |
+| 0.3.57 | `aiTasks`: named AI tasks with model tiers, declared in the runtime manifest and `wa-plugin.json`. |
+| 0.3.58 | `group.setInviteLinkAdminsOnly` and transport `setGroupInviteLinkAdminsOnly`: only admins, or everyone, can share a group's invite link. |
 
 Earlier versions are noted where they appear above (for example archived
 stickers in 0.3.16 and sticker packs in 0.3.17). The SDK README lists the
