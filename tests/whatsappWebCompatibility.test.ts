@@ -170,7 +170,7 @@ describe('WABP WhatsApp Web compatibility checks', () => {
   });
 
   it('replays a journey following a native document replacement and preserves a layout failure', async () => {
-    const page = { goto: vi.fn(), evaluate: vi.fn() };
+    const page = { goto: vi.fn(), evaluate: vi.fn(), $: vi.fn(async (): Promise<unknown> => null) };
     const run = vi.fn().mockRejectedValueOnce(new Error('reloading')).mockResolvedValueOnce(undefined);
     page.evaluate.mockResolvedValueOnce(1).mockResolvedValue(2);
     const url = 'https://web.whatsapp.com/?locale=pt_PT&lang=pt';
@@ -180,6 +180,15 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     const broken = vi.fn().mockRejectedValue(new Error('covered control'));
     await expect(checkLocalizedDocument(page as unknown as Page, url, signal, broken)).rejects.toThrow('covered control');
     expect(broken).toHaveBeenCalledOnce();
+  });
+
+  it('reopens the chat list before replaying a journey that stopped inside a chat', async () => {
+    const page = { goto: vi.fn(), evaluate: vi.fn().mockResolvedValueOnce(1).mockResolvedValue(2), $: vi.fn(async () => ({})) };
+    const run = vi.fn().mockRejectedValueOnce(new Error('sticker picker')).mockResolvedValueOnce(undefined);
+    await checkLocalizedDocument(page as unknown as Page, 'https://web.whatsapp.com/?locale=pt_PT&lang=pt', signal, run);
+    expect(page.$).toHaveBeenCalledWith('#main');
+    expect(page.goto).toHaveBeenCalledTimes(2);
+    expect(page.goto.mock.invocationCallOrder[1]).toBeLessThan(run.mock.invocationCallOrder[1]!);
   });
 
   it('records completed UI languages and identifies the panel that failed on the next check', async () => {

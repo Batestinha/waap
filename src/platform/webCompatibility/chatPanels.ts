@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import type { ElementHandle, Page } from 'puppeteer';
 import { runtimeBrowsers } from '../operatorConsole/whatsappWebRuntime';
 import { atCompactSizes, checkControl, control, fits, waitForDismissal } from './panelControls';
@@ -116,18 +117,25 @@ async function poll(page: Page): Promise<void> {
   await waitForDismissal(page, modal);
 }
 
+/** WhatsApp Web closes its expressions panel about half a second after any window resize. */
+const RESIZE_SETTLE_MS = 1_000;
+
 async function stickers(page: Page): Promise<void> {
-  await checkControl(page, '#main footer button', true, 'wds-ic-sticker-smiley');
   const panel = '[data-testid="expressions-panel"]';
   const tab = panel + ' [data-testid="expressions-btn-sticker"]';
-  await checkControl(page, tab, true);
+  // Open the panel at each size. Resizing it while open races WhatsApp's own dismissal.
   await atCompactSizes(page, async () => {
+    await pause(RESIZE_SETTLE_MS);
+    await checkControl(page, '#main footer button', true, 'wds-ic-sticker-smiley');
+    await checkControl(page, tab, true);
     await fits(page, panel);
     await checkControl(page, tab + '[aria-selected="true"]');
     await checkControl(page, panel + ' [data-testid="sticker-store"]');
+    // Without an open panel, Escape can close the chat instead.
+    if (!await page.$(panel)) throw new Error('Sticker panel closed before it was dismissed');
+    await page.keyboard.press('Escape');
+    await waitForDismissal(page, panel);
   });
-  await page.keyboard.press('Escape');
-  await waitForDismissal(page, panel);
 }
 
 /** The preview decodes a 32×24 PNG; under host load the remote viewer can need longer than the page's 15 s default. */

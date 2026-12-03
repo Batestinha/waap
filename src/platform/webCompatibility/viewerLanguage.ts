@@ -38,8 +38,10 @@ export async function checkLocalizedDocument(page: Page, url: string, signal: Ab
       signal.throwIfAborted();
       if (attempt >= 2 || await origin().catch(() => started) === started) throw error;
       // The replacement home document already contains the localized chat list.
-      // A deep link must be reopened to guarantee the same self-chat.
-      if (new URL(url).pathname === '/send') {
+      // A deep link must be reopened to guarantee the same self-chat. So must a
+      // journey that stopped inside a chat: the compact layout hides the chat list
+      // there, and the search text would be typed into the message box.
+      if (new URL(url).pathname === '/send' || await page.$('#main').catch(() => null)) {
         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
       }
     }
