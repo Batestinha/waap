@@ -26,8 +26,11 @@ const accountSchema = targetSchema.extend({
   issues: z.record(z.string())
 });
 export type AccountReport = z.infer<typeof accountSchema>;
+/** What the live journeys exercise: the browser runtime, and the code in the console that drives it. */
+const viewerIdentitySchema = z.object({ runtime: z.string(), chromium: z.string(), driver: z.string() });
+export type ViewerIdentity = z.infer<typeof viewerIdentitySchema>;
 export const reportSchema = z.object({
-  checkedAt: z.number(), suitesCheckedAt: z.number().default(0), consoleImage: z.string().default(''), published: z.string().nullable(), testedBuilds: z.array(z.string()),
+  checkedAt: z.number(), suitesCheckedAt: z.number().default(0), consoleImage: z.string().default(''), viewer: viewerIdentitySchema.optional(), published: z.string().nullable(), testedBuilds: z.array(z.string()),
   accounts: z.array(accountSchema), issues: z.record(z.string())
 });
 export type Report = z.infer<typeof reportSchema>;

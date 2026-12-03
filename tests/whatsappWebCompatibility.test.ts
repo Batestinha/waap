@@ -23,7 +23,7 @@ function checks() {
     prepareRuntime: vi.fn(async (_sessionId: string, _signal: AbortSignal) => {}),
     restoreRuntime: vi.fn(async (_sessionId: string) => {}),
     probes: vi.fn(async (): Promise<unknown> => health()),
-    viewport: vi.fn(async (): Promise<ViewportResult> => ({ build: firstBuild, status: 'passed', detail: '' })) };
+    viewport: vi.fn(async (_sessionId: string, ..._rest: unknown[]): Promise<ViewportResult> => ({ build: firstBuild, status: 'passed', detail: '' })) };
 }
 
 function makeLiveChecksDue(state: ReturnType<typeof emptyReport>) {
@@ -106,6 +106,34 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     expect(deployed.consoleImage).toBe('second-image');
     expect(runners.viewport).toHaveBeenCalledTimes(3);
     expect(runners.suites).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the live journeys for a new viewer, not for every console release', async () => {
+    const runners = checks();
+    const viewer = { runtime: 'r1', chromium: '151.0.1.1', driver: 'd1' };
+    const run = (state: ReturnType<typeof emptyReport>, image: string, current: typeof viewer | null) =>
+      checkWebCompatibility(state, [target('test')], runners, signal, image, current);
+    let state = await run(emptyReport(), 'first-image', viewer);
+    expect(state.viewer).toEqual(viewer);
+    state = await run(state, 'second-image', viewer);
+    expect(runners.viewport).toHaveBeenCalledOnce();
+    expect(runners.suites).toHaveBeenCalledTimes(2);
+    // The carried-over live result still counts as tested on the new image.
+    expect(state.testedBuilds).toEqual([firstBuild]);
+    for (const change of [{ runtime: 'r2' }, { chromium: '156.0.1.1' }, { driver: 'd2' }]) {
+      runners.viewport.mockClear();
+      state = await run(state, 'second-image', { ...state.viewer!, ...change });
+      expect(runners.viewport).toHaveBeenCalledOnce();
+    }
+    runners.viewport.mockClear();
+    const known = state.viewer!;
+    state = await run(state, 'second-image', null);
+    state = await run(state, 'second-image', known);
+    expect(runners.viewport).not.toHaveBeenCalled();
+    // An unidentified viewer counts as new with every console image.
+    state = await run(state, 'third-image', null);
+    expect(runners.viewport).toHaveBeenCalledOnce();
+    expect(reportSchema.parse(state).viewer).toEqual(known);
   });
 
   it.each(['not-started', 'client-created'])('checks probes in the linked viewer when the runtime provider is %s', async provider => {

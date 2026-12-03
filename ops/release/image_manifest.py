@@ -33,6 +33,7 @@ PRODUCTION_SECURITY_OVERLAY = Path("/etc/topomare/wabp/compose.security.yaml")
 PRODUCTION_RUNTIME_CONFIG_ROOT = Path("/etc/topomare/wabp/runtime-bindings")
 PRODUCTION_BACKUP_ARTIFACT_ROOT = Path("/var/lib/topomare/wabp/backups")
 PRODUCTION_BACKUP_RECEIPT_ROOT = Path("/var/lib/topomare/recovery-receipts/wabp")
+WEB_VIEWER_UNIT = Path("/etc/systemd/system/topomare-wabp-web-viewer.service")
 PRODUCTION_LIFECYCLE_LOCK = Path("/run/topomare/wabp/lifecycle.lock")
 PRODUCTION_VALIDATED_DESCRIPTOR_ROOT = Path("/run/topomare/wabp/validated-descriptors")
 STAGED_SOURCE_IDENTITY = ".topomare-source.json"
@@ -2391,6 +2392,10 @@ def coordinated_backup_command(args: argparse.Namespace) -> None:
             security_overlay=security_overlay,
         )
         run_or_fail(core_stop, repo_root, release_env)
+        # The separately released viewer mounts WABP volumes too. Like every other
+        # writer it stays stopped until the operator starts WABP again.
+        if WEB_VIEWER_UNIT.exists():
+            run_or_fail(["systemctl", "stop", WEB_VIEWER_UNIT.name], repo_root, release_env)
         authorities = inspect_quiesced_wabp_authorities(repo_root, release_env)
 
         backup_command = canonical_compose_argv(

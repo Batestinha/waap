@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { PRIVATE_PROBES } from '../transport/privateProbes';
-import { applyProbeReport, buildSchema, emptyReport, HOUR, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type AccountReport, type Report, type Target } from './report';
+import { applyProbeReport, buildSchema, emptyReport, HOUR, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type AccountReport, type Report, type Target, type ViewerIdentity } from './report';
 import { runWebCompatibilitySuites, type WebCompatibilitySuiteFailure } from './suites';
 import type { ViewportResult } from './viewport';
+import { readViewerIdentity } from './viewerIdentity';
 import { LEASE_KEY, leaseSchema, monitorLock, TEMPORARY_RUNTIME_KEY, temporaryRuntimeSchema } from './runtime';
 
 const pendingProviderReport = z.object({ sessionReadyState: z.enum(['not-started', 'client-created']) });
@@ -54,12 +56,21 @@ async function checkAccount(account: AccountReport, checks: Checks, signal: Abor
   }
 }
 
+/**
+ * Live journeys follow the viewer, not the console release around it. Without a known viewer, a new console image counts
+ * as a new viewer, as it did before the runtime could identify itself.
+ */
+function viewerChanged(previous: Report, viewer: ViewerIdentity | null, changedImage: boolean): boolean {
+  return viewer ? !isDeepStrictEqual(previous.viewer, viewer) : changedImage;
+}
+
 export async function checkWebCompatibility(
   previous: Report,
   targets: Target[],
   checks: Checks,
   signal: AbortSignal,
-  consoleImage = previous.consoleImage
+  consoleImage = previous.consoleImage,
+  viewer: ViewerIdentity | null = null
 ): Promise<Report> {
   const report = structuredClone(previous);
   const observed = new Set<string>();
@@ -68,6 +79,8 @@ export async function checkWebCompatibility(
     report.consoleImage = consoleImage;
     report.testedBuilds = [];
   }
+  // An unreachable runtime keeps the last known viewer, so its return alone starts no journeys.
+  if (viewer) report.viewer = viewer;
   try {
     report.published = buildSchema.parse(await checks.published());
     observed.add(report.published);
@@ -79,7 +92,7 @@ export async function checkWebCompatibility(
   else report.issues.target = 'In Accounts → WhatsApp Web, open session information and choose an account for live checks.';
   const previousAccounts = new Map(report.accounts.map(account => [account.sessionId, account]));
   report.accounts = [];
-  const checkAllAccounts = changedImage || report.published !== previous.published;
+  const checkAllAccounts = viewerChanged(previous, viewer, changedImage) || report.published !== previous.published;
   const now = Date.now();
   for (const target of targets) {
     signal.throwIfAborted();
@@ -126,8 +139,8 @@ export async function checkWebCompatibility(
   signal.throwIfAborted();
   const previousFailures = Object.keys(report.issues).filter(key => key.startsWith('suite:'));
   const retrySuites = Boolean(report.issues.runner || previousFailures.length);
-  if (retrySuites) {
-    // Include the builds from the last live check when retrying offline suites between browser runs.
+  if (retrySuites || changedImage) {
+    // Include the builds from the last live check when offline suites run between browser runs.
     if (report.published) observed.add(report.published);
     for (const account of report.accounts) {
       if (account.probesBuild) observed.add(account.probesBuild);
@@ -174,7 +187,7 @@ export class WhatsAppWebCompatibilityMonitor {
   private running?: Promise<void>;
   private currentOwner: string | undefined;
   constructor(private readonly db: PrismaClient,
-    private readonly checks: Pick<Checks, 'probes' | 'viewport'> & Partial<Pick<Checks, 'published' | 'suites'>>,
+    private readonly checks: Pick<Checks, 'probes' | 'viewport'> & Partial<Pick<Checks, 'published' | 'suites'>> & { viewer?: () => Promise<ViewerIdentity | null> },
     private readonly runtimes: {
       prepareCompatibilityRuntime(sessionId: string, owner: string, signal: AbortSignal): Promise<void>;
       restoreCompatibilityRuntime(sessionId: string, owner: string): Promise<void>;
@@ -206,6 +219,7 @@ export class WhatsAppWebCompatibilityMonitor {
 
   private async tick(): Promise<number> {
     const owner = randomUUID();
+    const viewer = await (this.checks.viewer ?? readViewerIdentity)();
     const claim = await this.db.$transaction(async tx => {
       await monitorLock(tx);
       const [lease, saved, target, temporary] = await Promise.all([
@@ -220,7 +234,7 @@ export class WhatsAppWebCompatibilityMonitor {
       const consoleImage = process.env.WABP_OPERATOR_CONSOLE_IMAGE ?? 'local';
       const changedImage = previous.consoleImage !== consoleImage;
       const next = previous.checkedAt + HOUR - now;
-      if (!temporary && !changedImage && next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(account => targetSchema.parse(account)))) return { delay: Math.min(next, 5 * 60_000) };
+      if (!temporary && !changedImage && !viewerChanged(previous, viewer, changedImage) && next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(account => targetSchema.parse(account)))) return { delay: Math.min(next, 5 * 60_000) };
       const value = { owner, until: now + LEASE_TTL_MS };
       await tx.botSetting.upsert({ where: { key: LEASE_KEY }, create: { key: LEASE_KEY, valueJson: value }, update: { valueJson: value } });
       return { previous, targets, consoleImage, pendingStop: temporary && temporaryRuntimeSchema.parse(temporary.valueJson) };
@@ -240,7 +254,7 @@ export class WhatsAppWebCompatibilityMonitor {
         ...this.checks, published: this.checks.published ?? publishedWebBuild, suites: this.checks.suites ?? runWebCompatibilitySuites,
         prepareRuntime: (sessionId, signal) => this.runtimes.prepareCompatibilityRuntime(sessionId, owner, signal),
         restoreRuntime: sessionId => this.runtimes.restoreCompatibilityRuntime(sessionId, owner)
-      }, this.controller.signal, claim.consoleImage);
+      }, this.controller.signal, claim.consoleImage, viewer);
       await this.db.$transaction(async tx => {
         await monitorLock(tx);
         const lease = await tx.botSetting.findUnique({ where: { key: LEASE_KEY } });

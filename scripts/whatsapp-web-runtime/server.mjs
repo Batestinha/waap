@@ -3,8 +3,8 @@ import net from 'node:net';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn, execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
@@ -25,6 +25,27 @@ const closeGraceMs = 8000;
 const camera = '/dev/video71';
 const blackFrame = Buffer.alloc(640 * 480 * 2, Buffer.from([16, 128, 16, 128]));
 let interactive = false;
+let identity;
+
+// Lets the console tell one viewer from another without a console release. The revision
+// comes from the component release; a runtime shipped inside WABP hashes its own files.
+function hello() {
+  identity ??= (async () => {
+    const { stdout } = await execute(process.env.PUPPETEER_EXECUTABLE_PATH || '/usr/bin/chromium', ['--version'], { timeout: 15000 });
+    const chromium = /\d+(?:\.\d+){3}/.exec(stdout)?.[0];
+    if (!chromium) throw new Error('Chromium version unavailable');
+    let revision = process.env.WABP_WEB_VIEWER_REVISION;
+    if (!revision) {
+      const hash = createHash('sha256');
+      for (const name of (await readdir(import.meta.dirname)).filter(file => /\.(?:mjs|py)$/.test(file)).sort()) {
+        hash.update(name + '\0').update(await readFile(path.join(import.meta.dirname, name))).update('\0');
+      }
+      revision = hash.digest('hex').slice(0, 16);
+    }
+    return { protocol: 1, revision, chromium };
+  })().catch(error => { identity = undefined; throw error; });
+  return identity;
+}
 
 function start(command, args, options) {
   const child = spawn(command, args, { stdio: 'ignore', ...options });
@@ -312,6 +333,7 @@ async function answer(browser, id, input) {
 
 async function route(req) {
   if (req.method === 'GET' && req.url === '/health') return { ready: true };
+  if (req.method === 'GET' && req.url === '/hello') return hello();
   let bytes = 0;
   const chunks = [];
   for await (const chunk of req) {

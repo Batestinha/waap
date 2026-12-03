@@ -501,7 +501,7 @@ test('coordinated backup disables pruning without weakening writer quiescence', 
   assert.equal(result.error, undefined);
   assert.equal(result.signal, null);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /Ran 5 tests/u);
+  assert.match(result.stderr, /Ran 6 tests/u);
   assert.doesNotMatch(result.stderr, /skipped/iu);
 });
 

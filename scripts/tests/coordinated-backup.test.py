@@ -50,6 +50,7 @@ class CoordinatedBackupTests(unittest.TestCase):
         self.backup_failure = False
         self.authority_drift = False
         self.writer_failure = False
+        self.viewer_unit = self.root / "topomare-wabp-web-viewer.service"
 
     def invoke(self):
         real_lstat = Path.lstat
@@ -61,6 +62,10 @@ class CoordinatedBackupTests(unittest.TestCase):
             return real_lstat(path, *args, **kwargs)
 
         def stop(command, *_):
+            if command[0] == "systemctl":
+                self.assertEqual(command, ["systemctl", "stop", self.viewer_unit.name])
+                self.events.append("stop viewer")
+                return
             self.events.append("stop")
             self.assertEqual(command[-7:], ["stop", "--timeout", "90", "bot", "operator-console", "whatsapp-web-runtime", "worker"])
             if self.writer_failure:
@@ -78,7 +83,7 @@ class CoordinatedBackupTests(unittest.TestCase):
         def backup(command, **_):
             self.events.append("backup")
             self.command = command
-            self.assertEqual(self.events, ["stop", "inspect", "backup"])
+            self.assertEqual([e for e in self.events if e != "stop viewer"], ["stop", "inspect", "backup"])
             if self.backup_failure:
                 raise manifest.ManifestError("synthetic official backup failure")
             return json.dumps(self.archive_result)
@@ -86,6 +91,7 @@ class CoordinatedBackupTests(unittest.TestCase):
         with ExitStack() as stack:
             def replace(name, value, **kwargs):
                 return stack.enter_context(patch.object(manifest, name, value, **kwargs))
+            replace("WEB_VIEWER_UNIT", self.viewer_unit)
             replace("PRODUCTION_RUNTIME_CONFIG_ROOT", self.env_root)
             replace("PRODUCTION_BACKUP_RECEIPT_ROOT", self.receipt_root)
             replace("PRODUCTION_BACKUP_ARTIFACT_ROOT", self.root / "archives")
@@ -129,6 +135,11 @@ class CoordinatedBackupTests(unittest.TestCase):
         self.assertTrue(result["writersRemainStopped"])
         self.assertEqual(self.receipt_count, 1)
         self.assertEqual(self.artifact_count, 2)
+
+    def test_separate_viewer_is_stopped_before_the_proof_and_stays_stopped(self):
+        self.viewer_unit.touch()
+        self.assertTrue(self.invoke()["writersRemainStopped"])
+        self.assertEqual(self.events, ["stop", "stop viewer", "inspect", "backup", "inspect"])
 
     def test_writer_stop_failure_or_unquiesced_authority_prevents_capture(self):
         for failure in ("writer_failure", "preflight_failure"):

@@ -137,12 +137,19 @@ The language matrix covers English (UK), Portuguese (Portugal), Spanish
 navigation and checks WhatsApp’s translated chat filter. The monitor records
 each completed locale and identifies the locale and panel on failure.
 
-The console checks the published Web build hourly. It reruns live journeys and
-the offline suites daily, and on image or Web build changes. Offline
-checks cover installed Baileys and whatsapp-web.js patches, the compiled
+The console checks the published Web build hourly. It reruns live journeys
+daily and on viewer or Web build changes, and the offline suites daily and on
+image or Web build changes. Offline checks cover installed Baileys and whatsapp-web.js patches, the compiled
 whatsmeow daemon and vendored package tests, the platform adapters and private
 probe fixtures, and Chromium viewer interactions. Live probe checks report
 capability availability.
+
+Live journeys follow the viewer rather than the console release around it. The
+viewer is the runtime's revision and Chromium version, read from `GET /hello` on
+its control socket, plus a hash of the viewer, journey and probe files in the
+console. A console release that leaves all of these unchanged reruns the offline
+suites and keeps the last live results. When the runtime cannot identify itself,
+every new console image reruns the live journeys.
 
 `GET /api/v1/whatsapp-web/compatibility` returns the installed Core API version
 and source revision with the last check's status (`compatible`, `limited` or
