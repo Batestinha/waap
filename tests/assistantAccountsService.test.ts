@@ -41,6 +41,21 @@ describe.skipIf(!url)('AssistantAccountsService', () => {
     expect((await discovery.list()).accounts[0]?.tierModels).toEqual({ fast: 'my-model', balanced: null, frontier: null });
   });
 
+  it('keeps suggested client controls out of hard reasoning floors and skips unchanged inventory writes', async () => {
+    const created = await service.create({ provider: 'anthropic', accessType: 'subscription', model: 'claude-test' });
+    const discovery = new AssistantAccountsService(db, config, { catalog: async () => ({
+      source: 'suggested', models: [{ id: 'claude-test', label: 'Claude', efforts: ['medium', 'high'] }]
+    }) });
+    await discovery.models(created.id);
+    const before = await db.assistantModelAccount.findUniqueOrThrow({ where: { id: created.id } });
+    await discovery.models(created.id);
+    const after = await db.assistantModelAccount.findUniqueOrThrow({ where: { id: created.id } });
+    expect(after.updatedAt).toEqual(before.updatedAt);
+    expect((await discovery.list()).accounts[0]?.inventory[0]?.efforts).toEqual([]);
+    await expect(discovery.assignTier(created.id, { model: 'claude-test', effort: 'high', tier: 'frontier' }))
+      .rejects.toMatchObject({ statusCode: 422 });
+  });
+
   it('classifies a previously unknown configuration through the capped benchmark exactly once', async () => {
     const created = await add('bench', { model: 'new-model' });
     const runId = crypto.randomUUID();

@@ -159,7 +159,7 @@ async function complete(id, body, signal) {
         // No tools at all: group messages reach this client, and it must not act on them.
         const out = await runClient([
           'claude', '-p', '--model', body.model, '--output-format', 'json', '--tools', '', '--disallowedTools', 'mcp__*',
-          '--strict-mcp-config', '--no-session-persistence', ...(body.effort === 'default' ? [] : ['--effort', CLAUDE_EFFORT[body.effort] ?? 'medium']),
+          '--strict-mcp-config', '--no-session-persistence', '--effort', CLAUDE_EFFORT[body.effort] ?? 'medium',
           '--system-prompt', body.system, '--json-schema', JSON.stringify(body.schema)
         ], { env, cwd: work, stdin: body.prompt, signal });
         const result = JSON.parse(out);
@@ -178,7 +178,7 @@ async function complete(id, body, signal) {
           '-c', 'allow_login_shell=false', '-c', 'features.shell_snapshot=false',
           '-c', 'default_permissions="assistant-no-access"', '-c', profile,
           '--ephemeral', '--skip-git-repo-check', '-C', work, '--output-last-message', outputFile,
-          '-m', body.model, ...(body.effort === 'default' ? [] : ['-c', `model_reasoning_effort="${CODEX_EFFORT[body.effort] ?? 'medium'}"`]),
+          '-m', body.model, '-c', `model_reasoning_effort="${CODEX_EFFORT[body.effort] ?? 'medium'}"`,
           '--output-schema', schemaFile
         ], { env, cwd: work, stdin: `${body.system}\n\n${body.prompt}`, signal });
         text = await readFile(outputFile, 'utf8');
@@ -230,7 +230,7 @@ async function listCodexModels(id, signal) {
               const efforts = Array.isArray(entry.supportedReasoningEfforts)
                 ? entry.supportedReasoningEfforts.map((level) => level?.reasoningEffort).filter((level) => CODEX_EFFORT[level])
                 : undefined;
-              models.push({ id: String(entry.model ?? ''), label: String(entry.displayName ?? entry.model ?? ''), ...(efforts ? { efforts } : {}), ...(['low', 'medium', 'high'].includes(entry.defaultReasoningEffort) && { defaultEffort: entry.defaultReasoningEffort }) });
+              models.push({ id: String(entry.model ?? ''), label: String(entry.displayName ?? entry.model ?? ''), ...(efforts ? { efforts } : {}) });
             }
             if (message.result?.nextCursor && page < 5) requestPage(message.result.nextCursor); else resolve({ models });
           }

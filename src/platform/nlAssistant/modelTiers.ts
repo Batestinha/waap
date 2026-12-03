@@ -67,7 +67,8 @@ export function modelCandidates<T extends TierModels>(account: T, minimum: AiMod
     const legacyTier = assignments.at(-1);
     const byEffort = new Map(grades.filter(g => g.model === model && g.revision === option?.revision).map(g => [g.effort, g]));
     const legacy = legacyStructuredEffort({ ...account, model });
-    const supported = new Set<WireEffort>(['default']);
+    const supported = new Set<WireEffort>();
+    if (supportedWireEffort(provider, access, 'default')) supported.add('default');
     for (const e of [...(option?.efforts ?? []), ...byEffort.keys()]) {
       if (supportedWireEffort(provider, access, e)) supported.add(e);
     }
@@ -84,6 +85,7 @@ export function modelCandidates<T extends TierModels>(account: T, minimum: AiMod
       }
     }
     for (const effort of efforts) {
+      if (!supportedWireEffort(provider, access, effort)) continue;
       const grade = byEffort.get(effort);
       const tier = grade ? grade.tier : legacyTier;
       if (!tier || AI_MODEL_TIERS.indexOf(tier) < AI_MODEL_TIERS.indexOf(minimum)) continue;

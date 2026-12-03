@@ -43,7 +43,8 @@ export function referenceGrades(provider: string, access: string, endpoint?: str
 
 export function supportedWireEffort(provider: string, access: string, value: string): value is WireEffort {
   if (!effortSchema.safeParse(value).success) return false;
-  if (value === 'default') return true;
+  // Installed subscription bridges always pass a named control to the CLI.
+  if (value === 'default') return access !== 'subscription';
   if (provider === 'ollama') return ['off', 'on', 'low', 'medium', 'high'].includes(value);
   if (provider === 'google') return false;
   if (access === 'subscription' || ['openai', 'openrouter', 'anthropic'].includes(provider)) {

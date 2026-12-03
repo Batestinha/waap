@@ -79,7 +79,7 @@ export interface AssistantAccount {
   disabledTiers?: ModelTier[];
   inventorySource?: string | null;
   inventoryCheckedAt?: string | null;
-  inventory?: Array<ModelOption & { profiles: Array<{ tier: ModelTier; effort: string; source: string }> }>;
+  inventory?: Array<ModelOption & { profiles: Array<{ tier: ModelTier | null; effort: string; source: string }> }>;
   endpoint: string;
   reasoningEffort: string | null;
   reasoningEfforts: string[];
@@ -333,7 +333,8 @@ function InventoryDialog({ account, onClose, reload }: { account: AssistantAccou
   const [status, setStatus] = useState('');
   const selected = account.inventory?.find(m => m.id === model);
   const verified = selected?.efforts ?? [];
-  const levels = [...new Set([...verified, ...(account.accessType === 'api' && ['openai','anthropic','openrouter'].includes(account.provider)
+  const suggested = account.inventorySource === 'suggested' && account.accessType === 'subscription' ? account.reasoningEfforts : [];
+  const levels = [...new Set([...verified, ...suggested, ...(account.accessType === 'api' && ['openai','anthropic','openrouter'].includes(account.provider)
     ? ['low','medium','high'] : [])])];
   const base = BASE + '/' + encodeURIComponent(account.id);
   async function act(kind: 'refresh' | 'assign' | 'benchmark') {
@@ -358,14 +359,14 @@ function InventoryDialog({ account, onClose, reload }: { account: AssistantAccou
       <Form layout="vertical">
         <Form.Item label="Model"><Select showSearch optionFilterProp="label" placeholder="Choose a model" value={model || undefined}
           options={account.inventory?.map(m => ({ value: m.id, label: m.label === m.id ? m.id : m.label + ' (' + m.id + ')' }))}
-          onChange={value => { setModel(value); setEffort('default'); setStatus(''); }} /></Form.Item>
-        {selected && <><Space wrap>{selected.profiles.length ? selected.profiles.map(p => <Tag key={p.effort}>{p.effort} · {p.tier} · {p.source}</Tag>) : <Tag>Unclassified</Tag>}</Space>
+          onChange={value => { setModel(value); setEffort(account.inventory?.find(m => m.id === value)?.efforts?.[0] ?? (account.accessType === 'subscription' ? 'low' : 'default')); setStatus(''); }} /></Form.Item>
+        {selected && <><Space wrap>{selected.profiles.length ? selected.profiles.map(p => <Tag key={p.effort}>{p.effort} · {p.tier ?? 'Unqualified'} · {p.source}</Tag>) : <Tag>Unclassified</Tag>}</Space>
           <Form.Item label="Reasoning effort"><Select value={effort} onChange={setEffort} options={levels.map(value => ({
             value, label: verified.includes(value) ? value : value + ' (benchmark required)' }))} /></Form.Item>
           <Form.Item label="Tier to assign or evaluate"><Select value={tier} onChange={setTier} options={modelTiers.map(value => ({ value, label: value }))} /></Form.Item>
           <Space wrap><Button disabled={busy || !verified.includes(effort)} onClick={() => void act('assign')}>Assign tier</Button>
             <Popconfirm title="Run three synthetic model calls?" description={account.accessType === 'subscription' ? 'Uses up to three requests from this subscription and its AI budget.' : 'Uses this account and its AI budget. Each response is capped at 1,024 output tokens.'}
-              onConfirm={() => act('benchmark')}><Button disabled={busy} icon={<Play size={14} />}>Benchmark</Button></Popconfirm></Space></>}
+              onConfirm={() => act('benchmark')}><Button disabled={busy || !levels.includes(effort)} icon={<Play size={14} />}>Benchmark</Button></Popconfirm></Space></>}
       </Form>
       {status && <Typography.Text role="status">{status}</Typography.Text>}
     </Space>

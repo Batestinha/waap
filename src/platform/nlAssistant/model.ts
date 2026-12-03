@@ -472,7 +472,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
 
   async classify(input: AssistantClassificationRequest): Promise<AssistantClassificationResponse> {
     const body = await requestAssistantClassification(this.fetchFn, this.endpoint, this.apiKey, input, {
-      model: this.model, max_tokens: input.outputTokens, messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.data }],
+      model: this.model, max_tokens: input.outputTokens, provider: { require_parameters: true }, messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.data }],
       ...(namedEffort(input.selectedEffort) && { reasoning: { effort: input.selectedEffort } }),
       response_format: { type: 'json_schema', json_schema: { name: input.schemaName ?? 'classification', strict: true, schema: input.schema } }
     }, 'OpenRouter');
@@ -488,7 +488,7 @@ export class OpenRouterAssistantModel implements AssistantModel {
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        model: this.model,
+        model: this.model, provider: { require_parameters: true },
         ...(effort ? { reasoning: { effort } } : {}),
         messages: [
           { role: 'system', content: assistantDeveloperPrompt(input) },

@@ -438,7 +438,7 @@ Open **Settings → AI Routing** to see how WABP routes assistant conversations,
 
 ### Assistant reasoning effort
 
-In **Plugins → AI Assistant → Settings → Model**, choose **Auto (by prompt)** under **Reasoning effort**, or run `/assistant config model.reasoningEffort=auto` in the scope. Auto requests low effort for greetings and quick lookups, medium for ordinary questions, and high for reasoning tasks such as comparing options against constraints. Quoted follow-ups and multiple tool results can raise the effort on a later turn. Accounts set to **Use feature default** follow this choice. A fixed account override takes precedence.
+In **Plugins → AI Assistant → Settings → Model**, choose **Auto (by prompt)** under **Reasoning effort**, or run `/assistant config model.reasoningEffort=auto` in the scope. Auto requests low effort for greetings and quick lookups, medium for ordinary questions, and high for reasoning tasks such as comparing options against constraints. Quoted follow-ups and multiple tool results can raise the effort on a later turn. Accounts set to **Use feature default** follow this choice. The shared router applies this preference to eligible model and effort combinations. A fixed account setting further restricts the available configurations. Subscription clients receive an explicit named effort.
 
 ### Assistant personality development
 

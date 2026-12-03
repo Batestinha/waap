@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { AI_MODEL_TIERS } from '../../../packages/plugin-sdk/src/ai';
 import { gradeSchema, gradeListSchema, inventorySchema, readGrades, readInventory, referenceCatalogVersion, referenceGrades,
   supportedWireEffort, wireEfforts, type CatalogModel, type ModelGrade } from '../nlAssistant/modelCatalog';
@@ -114,6 +115,17 @@ function httpError(statusCode: number, message: string): Error {
 
 type AccountRow = Awaited<ReturnType<PrismaClient['assistantModelAccount']['findFirstOrThrow']>>;
 
+function verifiedControls(account: AccountRow, model: CatalogModel, source: string | undefined, grades: ModelGrade[]) {
+  const values = ['default', ...(source === 'suggested' ? [] : model.efforts ?? []),
+    ...grades.filter(g => g.model === model.id && g.revision === model.revision).map(g => g.effort)];
+  return [...new Set(values.filter(e => supportedWireEffort(account.provider, account.accessType, e)))];
+}
+
+function sameAccountAccess(left: AccountRow, right: AccountRow) {
+  return left.encryptedCredential === right.encryptedCredential && left.endpoint === right.endpoint &&
+    isDeepStrictEqual(left.identityJson, right.identityJson);
+}
+
 /** The only shape that leaves the server; credentials never do. */
 export function publicAssistantAccount(account: AccountRow, usage: AssistantUsageCounters = EMPTY_USAGE) {
   const inventory = readInventory(account.modelInventory);
@@ -131,11 +143,16 @@ export function publicAssistantAccount(account: AccountRow, usage: AssistantUsag
     catalogVersion: referenceCatalogVersion,
     inventoryCheckedAt: account.inventoryCheckedAt?.toISOString() ?? null,
     inventorySource: inventory?.source ?? null,
-    inventory: inventory?.models.map(model => ({
-      id: model.id, label: model.label, efforts: [...new Set(['default', ...(model.efforts ?? []),
-        ...controls.filter(g => g.model === model.id && g.revision === model.revision).map(g => g.effort)])],
-      profiles: candidates.filter(c => c.model === model.id).map(c => ({ effort: c.selectedEffort, tier: c.servedTier, source: c.selectedBy }))
-    })) ?? [],
+    inventory: inventory?.models.map(model => {
+      const profiles = new Map(controls.filter(g => g.model === model.id && g.revision === model.revision)
+        .map(g => [g.effort, { effort: g.effort, tier: g.tier, source: g.source as string }]));
+      for (const c of candidates) {
+        if (c.model === model.id && !profiles.has(c.selectedEffort)) {
+          profiles.set(c.selectedEffort, { effort: c.selectedEffort, tier: c.servedTier, source: c.selectedBy });
+        }
+      }
+      return { id: model.id, label: model.label, efforts: verifiedControls(account, model, inventory.source, controls), profiles: [...profiles.values()] };
+    }) ?? [],
     endpoint: account.endpoint ?? '',
     reasoningEffort: account.reasoningEffort,
     reasoningEfforts: ASSISTANT_REASONING_EFFORTS_BY_PROVIDER[account.provider as keyof typeof ASSISTANT_REASONING_EFFORTS_BY_PROVIDER] ?? [],
@@ -365,9 +382,11 @@ export class AssistantAccountsService {
       models = [...merged.values()];
     }
     const value = inventorySchema.parse({ source: catalog.source, partial: Boolean(catalog.partial), models });
+    const changed = !isDeepStrictEqual(value, prior);
+    if (!changed && account.inventoryCheckedAt && Date.now() - account.inventoryCheckedAt.getTime() < 86_400_000) return catalog;
     await this.db.assistantModelAccount.updateMany({ where: { id: account.id, updatedAt: account.updatedAt,
       encryptedCredential: account.encryptedCredential, endpoint: account.endpoint },
-      data: { modelInventory: value as Prisma.InputJsonValue, inventoryCheckedAt: new Date() } });
+      data: { ...(changed && { modelInventory: value as Prisma.InputJsonValue }), inventoryCheckedAt: new Date() } });
     return catalog;
   }
 
@@ -404,11 +423,11 @@ export class AssistantAccountsService {
     await this.db.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM "AssistantModelAccount" WHERE id = ${account.id} FOR UPDATE`;
       const current = await tx.assistantModelAccount.findUniqueOrThrow({ where: { id: account.id } });
-      if (account.encryptedCredential !== current.encryptedCredential || account.endpoint !== current.endpoint ||
+      if (!sameAccountAccess(account, current) ||
         this.inventoryModel(current, grade.model).revision !== grade.revision) throw httpError(409, 'Model or account changed. Refresh its inventory.');
       const matches = (g: ModelGrade) => g.model === grade.model && g.effort === grade.effort && g.revision === grade.revision;
       const grades = readGrades(current.modelGrades);
-      if (JSON.stringify(grades.find(matches)) !== JSON.stringify(readGrades(account.modelGrades).find(matches))) {
+      if (!isDeepStrictEqual(grades.find(matches), readGrades(account.modelGrades).find(matches))) {
         throw httpError(409, 'Another operator changed this configuration during evaluation.');
       }
       await tx.assistantModelAccount.update({ where: { id: account.id },
@@ -421,8 +440,7 @@ export class AssistantAccountsService {
     const account = await this.require(id);
     const model = this.inventoryModel(account, input.model);
     const controls = [...referenceGrades(account.provider, account.accessType, account.endpoint), ...readGrades(account.modelGrades)];
-    if (!supportedWireEffort(account.provider, account.accessType, input.effort) || input.effort !== 'default' &&
-      !model.efforts?.includes(input.effort) && !controls.some(g => g.model === model.id && g.revision === model.revision && g.effort === input.effort)) {
+    if (!verifiedControls(account, model, readInventory(account.modelInventory)?.source, controls).includes(input.effort)) {
       throw httpError(422, 'This effort has not been verified for this model.');
     }
     await this.saveGrade(account, gradeSchema.parse({ ...input, revision: model.revision, source: 'operator',
@@ -452,7 +470,7 @@ export class AssistantAccountsService {
       const adapter = await assistantAccountModelFactory(this.config, { subscription: this.options.subscription })(candidate);
       const report = await evaluateModelConfiguration(async request => {
         const current = await this.require(id);
-        if (!current.enabled || current.health === 'needs_sign_in' || current.encryptedCredential !== account.encryptedCredential || current.endpoint !== account.endpoint ||
+        if (!current.enabled || current.health === 'needs_sign_in' || !sameAccountAccess(account, current) ||
           this.inventoryModel(current, model.id).revision !== model.revision) throw httpError(409, 'Account or model changed during benchmark.');
         const now = new Date();
         if ((await budget.reserveCall({ account: current, pluginId, now })).kind !== 'reserved') throw httpError(422, 'AI budget reached.');
@@ -490,7 +508,7 @@ export class AssistantAccountsService {
     if (login?.status === 'succeeded') {
       // Polled repeatedly; only the first sight of a finished sign-in changes the row.
       const identity = login.identity ?? {};
-      const changed = JSON.stringify(previous.identityJson) !== JSON.stringify(identity);
+      const changed = !isDeepStrictEqual(previous.identityJson, identity);
       if (previous.health === 'ready' && !changed) return login;
       const updated = await this.db.assistantModelAccount.updateMany({
         where: { id, updatedAt: previous.updatedAt },

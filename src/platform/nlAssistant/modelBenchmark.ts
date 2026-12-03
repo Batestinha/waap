@@ -1,4 +1,4 @@
-import type { AiModelTier } from '../../../packages/plugin-sdk/src/ai';
+import { AI_MODEL_TIERS, type AiModelTier } from '../../../packages/plugin-sdk/src/ai';
 import type { AssistantClassificationRequest, AssistantClassificationResponse } from './model';
 
 export const MODEL_BENCHMARK_VERSION = 'wabp-routing-1';
@@ -35,7 +35,7 @@ export async function evaluateModelConfiguration(
     cases.push({ tier: group.tier, valid, correct, durationMs,
       ...(response.inputTokens !== undefined && { inputTokens: response.inputTokens }), ...(response.outputTokens !== undefined && { outputTokens: response.outputTokens }) });
     previousPassed = previousPassed && correct;
-    if (previousPassed && !cases.slice(0, -1).some(row => row.tier === ceiling)) tier = group.tier;
+    if (previousPassed && AI_MODEL_TIERS.indexOf(group.tier) <= AI_MODEL_TIERS.indexOf(ceiling)) tier = group.tier;
   }
   return { version: MODEL_BENCHMARK_VERSION, tier, cases, measuredAt: new Date().toISOString() };
 }
