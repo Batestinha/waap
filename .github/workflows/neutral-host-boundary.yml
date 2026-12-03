@@ -12,3 +12,5 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Community behaviour stays in plugins
         run: node scripts/check-neutral-host-boundary.mjs
+      - name: Upstream-dependent code stays in declared components
+        run: node scripts/check-upstream-boundary.mjs && node --test scripts/tests/upstream-boundary.test.mjs

@@ -1,0 +1,193 @@
+{
+  "schemaVersion": 1,
+  "upstreams": {
+    "whatsapp-web": {
+      "kind": "live",
+      "title": "WhatsApp Web pages, modules and page structure",
+      "hosts": ["web.whatsapp.com"],
+      "patterns": ["\\bWAWeb[A-Z][A-Za-z]+", "\\bwindow\\.(?:Store|require)\\b", "\\bsource\\.(?:Store|require)\\b"]
+    },
+    "whatsapp-protocol": { "kind": "live", "title": "WhatsApp's servers and multi-device protocol" },
+    "chromium": { "kind": "pinned", "title": "Chromium, driven through Puppeteer", "packages": ["puppeteer"] },
+    "whatsapp-web.js": { "kind": "pinned", "title": "whatsapp-web.js", "packages": ["whatsapp-web.js"] },
+    "baileys": { "kind": "pinned", "title": "Baileys", "packages": ["@whiskeysockets/baileys"] },
+    "whatsmeow": { "kind": "pinned", "title": "whatsmeow (vendored Go module)" },
+    "cloudflare-turn": { "kind": "live", "title": "Cloudflare Realtime TURN", "hosts": ["rtc.live.cloudflare.com"] },
+    "ai-apis": {
+      "kind": "live",
+      "title": "AI model provider APIs",
+      "hosts": ["api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com", "openrouter.ai"]
+    },
+    "ai-clients": { "kind": "pinned", "title": "The codex and claude command-line clients" },
+    "search-apis": {
+      "kind": "live",
+      "title": "Web search provider APIs",
+      "hosts": [
+        "api.exa.ai", "api.keenable.ai", "api.linkup.so", "api.parallel.ai", "api.search.brave.com",
+        "api.tavily.com", "google.serper.dev", "llm.diffbot.com", "sdk.nimbleway.com"
+      ]
+    },
+    "searxng": { "kind": "pinned", "title": "SearXNG" }
+  },
+  "ordinaryHosts": [
+    "*.example.org", "example.org", "*.invalid", "*.topomare.de", "host.docker.internal", "www.w3.org",
+    "batestinha.github.io", "chat.whatsapp.com", "fonts.gstatic.com", "www.google.com"
+  ],
+  "components": [
+    {
+      "id": "web-viewer",
+      "title": "WhatsApp Web viewer and its live journeys",
+      "upstreams": ["whatsapp-web", "chromium", "whatsapp-web.js", "cloudflare-turn"],
+      "paths": [
+        "src/platform/operatorConsole/whatsappWeb*.ts",
+        "src/platform/operatorConsole/client/src/pages/whatsappWeb/**",
+        "src/platform/webCompatibility/{chatPanels,groupInfo,panelControls,viewerEvidence,viewerLanguage,viewport}.ts",
+        "scripts/whatsapp-web-runtime/**"
+      ],
+      "contract": "The whatsapp-web-runtime control socket and OperatorConsoleWhatsAppWebSessionService.",
+      "offlineSuites": [
+        "viewer contracts", "compact layout", "touch", "files and clipboard", "workspace", "Back navigation",
+        "keyboard", "authenticated Chromium viewer"
+      ],
+      "liveTests": ["viewport"],
+      "release": "core",
+      "rollback": "Previous WABP release.",
+      "repairPaths": [
+        "src/platform/operatorConsole/whatsappWeb(?:Compact|Keyboard|Mouse|Files|Clipboard|Viewport|Stream|SessionService)\\.ts",
+        "src/platform/operatorConsole/client/src/pages/whatsappWeb/[\\w/-]+\\.(?:ts|tsx|css)"
+      ],
+      "repairSuites": [
+        "viewer contracts", "compact layout", "touch", "files and clipboard", "workspace", "Back navigation", "keyboard"
+      ]
+    },
+    {
+      "id": "private-probes",
+      "title": "Private probes into WhatsApp Web's modules",
+      "upstreams": ["whatsapp-web", "chromium", "whatsapp-web.js"],
+      "paths": ["src/platform/transport/privateProbes/**"],
+      "contract": "executePrivateProbe and getPrivateProbeHealthReport.",
+      "offlineSuites": ["private probes"],
+      "liveTests": ["probe"],
+      "release": "core",
+      "rollback": "Previous WABP release.",
+      "repairPaths": ["src/platform/transport/privateProbes/index\\.ts"],
+      "repairSuites": ["private probes"]
+    },
+    {
+      "id": "transport-adapters",
+      "title": "Adapters from each WhatsApp library to the transport contract",
+      "upstreams": ["whatsapp-web", "whatsapp-protocol", "chromium", "whatsapp-web.js", "baileys", "whatsmeow"],
+      "paths": [
+        "src/platform/transport/baileys*.ts",
+        "src/platform/transport/{whatsappAdapter,whatsappWebNormalizer,clientFactory,whatsmeowRpcAdapter}.ts"
+      ],
+      "contract": "src/platform/transport/transportTypes.ts, which stays in core.",
+      "offlineSuites": ["WhatsApp transport adapters"],
+      "liveTests": [],
+      "release": "core",
+      "rollback": "Previous WABP release.",
+      "repairPaths": ["src/platform/transport/[a-zA-Z0-9]+\\.ts"],
+      "repairSuites": ["WhatsApp transport adapters"]
+    },
+    {
+      "id": "baileys",
+      "title": "Patches to Baileys",
+      "upstreams": ["baileys", "whatsapp-protocol"],
+      "paths": ["patches/@whiskeysockets+baileys+*.patch", "ops/dependencies/baileys-regression.test.mjs"],
+      "contract": "The patched package, used only by transport-adapters.",
+      "offlineSuites": ["Baileys patches"],
+      "liveTests": [],
+      "release": "core",
+      "rollback": "Previous WABP release.",
+      "repairPaths": ["patches/@whiskeysockets\\+baileys\\+[\\w.+-]+\\.patch"],
+      "repairSuites": ["Baileys patches"]
+    },
+    {
+      "id": "whatsapp-web-js",
+      "title": "Patches to whatsapp-web.js",
+      "upstreams": ["whatsapp-web.js", "whatsapp-web"],
+      "paths": ["patches/whatsapp-web.js+*.patch", "ops/dependencies/whatsapp-web-regression.test.mjs"],
+      "contract": "The patched package, used by transport-adapters, private-probes and web-viewer.",
+      "offlineSuites": ["whatsapp-web.js patches"],
+      "liveTests": [],
+      "release": "core",
+      "rollback": "Previous WABP release.",
+      "repairPaths": ["patches/whatsapp-web\\.js\\+[\\w.+-]+\\.patch"],
+      "repairSuites": ["whatsapp-web.js patches"]
+    },
+    {
+      "id": "whatsmeow",
+      "title": "The whatsmeow daemon and its vendored module",
+      "upstreams": ["whatsmeow", "whatsapp-protocol"],
+      "paths": [
+        "src/platform/transport/whatsmeow/**", "ops/vendor/whatsmeow/**", "ops/dependencies/whatsmeow-regression.test.mjs"
+      ],
+      "contract": "The daemon's RPC protocol, used by whatsmeowRpcAdapter.ts.",
+      "offlineSuites": ["whatsmeow native contracts"],
+      "liveTests": [],
+      "release": "core",
+      "rollback": "Previous WABP release.",
+      "repairPaths": [
+        "ops/vendor/whatsmeow/provenance\\.json",
+        "ops/vendor/whatsmeow/patches/[\\w.-]+\\.patch",
+        "src/platform/transport/whatsmeow/(?:cmd/wabp-whatsmeow-daemon|internal/(?:daemon|rpc|third_party/whatsmeow))/[\\w./-]+\\.go"
+      ],
+      "repairSuites": ["whatsmeow native contracts"]
+    },
+    {
+      "id": "chromium-rendering",
+      "title": "PDF and image rendering for archive exports",
+      "upstreams": ["chromium"],
+      "paths": ["src/platform/chatArchive/chatArchiveExportService.ts"],
+      "contract": "The export service's own methods.",
+      "offlineSuites": [],
+      "liveTests": [],
+      "release": "core",
+      "rollback": "Previous WABP release."
+    },
+    {
+      "id": "ai-providers",
+      "title": "AI model provider clients",
+      "upstreams": ["ai-apis"],
+      "paths": ["src/platform/nlAssistant/{model,modelCatalog}.ts"],
+      "contract": "The model call interface in src/platform/nlAssistant/model.ts.",
+      "offlineSuites": [],
+      "liveTests": [],
+      "release": "core",
+      "rollback": "Previous WABP release."
+    },
+    {
+      "id": "assistant-subscription",
+      "title": "Subscription sidecar for the official AI clients",
+      "upstreams": ["ai-clients"],
+      "paths": ["ops/assistant-subscription/**"],
+      "contract": "The sidecar's HTTP API.",
+      "offlineSuites": [],
+      "liveTests": [],
+      "release": "sidecar",
+      "rollback": "Previous image digest in /etc/topomare/wabp/assistant-subscription.env."
+    },
+    {
+      "id": "web-search-providers",
+      "title": "Web search provider clients",
+      "upstreams": ["search-apis"],
+      "paths": ["src/platform/nlAssistant/webSearch.ts"],
+      "contract": "The search functions exported by webSearch.ts.",
+      "offlineSuites": [],
+      "liveTests": [],
+      "release": "core",
+      "rollback": "Previous WABP release."
+    },
+    {
+      "id": "searxng",
+      "title": "Private SearXNG sidecar",
+      "upstreams": ["searxng"],
+      "paths": ["ops/searxng/**"],
+      "contract": "SearXNG's JSON search API.",
+      "offlineSuites": [],
+      "liveTests": [],
+      "release": "sidecar",
+      "rollback": "Previous image digest in /etc/topomare/wabp/searxng.env."
+    }
+  ]
+}

@@ -16,6 +16,7 @@ the console, signing in, backups, updating and how the parts fit together.
 | [Private message safety](private-message-safety.md) | The account-wide private-message limits, pacing and newcomer audience. |
 | [Backups and restore rehearsal](wabp-backup-restore-rehearsal.md) | Ordinary backups, the coordinated backup, and the executable restore check. |
 | [Language pack refresh](language-pack-refresh.md) | Keeping customized wording when language packs update. |
+| [Upstream-dependent components](upstream-components.md) | Which core code depends on WhatsApp Web, Chromium, libraries or provider APIs, and how to declare new code. |
 
 ## Plugins
 

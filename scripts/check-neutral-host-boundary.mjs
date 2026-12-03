@@ -9,8 +9,9 @@
 //
 // Historical migration adapters are exempt by an explicit path list. Add a path
 // there only for code that converts old data and is not on a steady-state path.
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { enforceRatchet, sourceFiles } from './lib/ratchet.mjs';
 
 const root = process.cwd();
 const baselinePath = join(root, 'scripts/neutral-host-boundary.baseline.json');
@@ -66,17 +67,6 @@ const rules = [
   { id: 'deployment-topomare', pattern: /topomare|piwigo/gi, exempt: deploymentIntegrationPaths }
 ];
 
-function walk(dir) {
-  return readdirSync(dir).flatMap((entry) => {
-    const path = join(dir, entry);
-    const stat = statSync(path);
-    if (stat.isDirectory()) {
-      return entry === 'node_modules' || entry === 'dist' ? [] : walk(path);
-    }
-    return /\.(ts|tsx|mts|cts)$/.test(entry) && !/\.test\.(ts|tsx)$/.test(entry) ? [path] : [];
-  });
-}
-
 /**
  * Vendored cross-service contracts: byte-pinned copies of an agreement owned by another service. Their
  * identifiers are part of that agreement (its SHA-256 is checked against the other side), so they cannot change
@@ -94,61 +84,29 @@ function isAdapter(file) {
 }
 
 const counts = {};
-for (const scanRoot of scannedRoots) {
-  for (const path of walk(join(root, scanRoot))) {
-    const file = relative(root, path).split(sep).join('/');
-    if (isAdapter(file)) {
-      continue;
-    }
-    const text = readFileSync(path, 'utf8');
-    for (const rule of rules) {
-      if (rule.exempt?.some((path) => path.endsWith('/') ? file.startsWith(path) : file === path)) continue;
-      const matches = text.match(rule.pattern)?.length ?? 0;
-      if (matches > 0) {
-        counts[file] ??= {};
-        counts[file][rule.id] = matches;
-      }
+for (const file of sourceFiles(root, scannedRoots)) {
+  if (isAdapter(file)) {
+    continue;
+  }
+  const text = readFileSync(join(root, file), 'utf8');
+  for (const rule of rules) {
+    if (rule.exempt?.some((path) => path.endsWith('/') ? file.startsWith(path) : file === path)) continue;
+    const matches = text.match(rule.pattern)?.length ?? 0;
+    if (matches > 0) {
+      counts[file] ??= {};
+      counts[file][rule.id] = matches;
     }
   }
 }
 
-const sorted = Object.fromEntries(Object.keys(counts).sort().map((file) => [file, counts[file]]));
-if (process.argv.includes('--update')) {
-  writeFileSync(baselinePath, `${JSON.stringify(sorted, null, 2)}\n`);
-  console.log(`Wrote ${relative(root, baselinePath)} (${Object.keys(sorted).length} files).`);
-  process.exit(0);
-}
-
-const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
-const grown = [];
-const shrunk = [];
-for (const [file, fileCounts] of Object.entries(sorted)) {
-  for (const [rule, count] of Object.entries(fileCounts)) {
-    const allowed = baseline[file]?.[rule] ?? 0;
-    if (count > allowed) {
-      grown.push(`${file}: ${rule} ${allowed} → ${count}`);
-    } else if (count < allowed) {
-      shrunk.push(`${file}: ${rule} ${allowed} → ${count}`);
-    }
-  }
-}
-for (const [file, fileCounts] of Object.entries(baseline)) {
-  for (const [rule, allowed] of Object.entries(fileCounts)) {
-    if (!sorted[file]?.[rule]) {
-      shrunk.push(`${file}: ${rule} ${allowed} → 0`);
-    }
-  }
-}
-
-if (grown.length > 0) {
-  console.error('Community or deployment behaviour is growing inside the WABP host. Ship it through its plugin,');
-  console.error('a reusable WhatsApp capability, or the deployment\'s integration (src/platform/integrations/) instead:');
-  for (const line of grown) console.error(`  ${line}`);
-  process.exit(1);
-}
-if (shrunk.length > 0) {
-  console.error('Host coupling went down. Lock that in with `node scripts/check-neutral-host-boundary.mjs --update`:');
-  for (const line of shrunk) console.error(`  ${line}`);
-  process.exit(1);
-}
-console.log(`Neutral host boundary holds (${Object.keys(sorted).length} files still on the baseline).`);
+enforceRatchet({
+  root,
+  baselinePath,
+  counts,
+  grownHelp: [
+    'Community or deployment behaviour is growing inside the WABP host. Ship it through its plugin,',
+    'a reusable WhatsApp capability, or the deployment\'s integration (src/platform/integrations/) instead:'
+  ],
+  shrunkHelp: ['Host coupling went down. Lock that in with `node scripts/check-neutral-host-boundary.mjs --update`:'],
+  success: (files) => `Neutral host boundary holds (${files} files still on the baseline).`
+});
