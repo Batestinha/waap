@@ -238,9 +238,11 @@ export class AssistantSemanticHumourWorker {
     let last: Awaited<ReturnType<AssistantSemanticHumourWorker['dispatch']>> = { kind: 'unavailable' };
     for (const account of plan.attempts) {
       const key = JSON.stringify([account.id, account.model, account.selectedEffort]);
-      if ((cloudOnly && account.provider !== 'openai') || attempted.has(key)) continue;
+      const modelKey = JSON.stringify([account.id, account.model]);
+      if ((cloudOnly && account.provider !== 'openai') || attempted.has(key) || attempted.has(modelKey)) continue;
       attempted.add(key);
       last = await this.dispatch(target, scope, work, account, now);
+      if (last.kind === 'error' && last.routeUnavailable) attempted.add(modelKey);
       if (last.kind === 'classified' || last.kind === 'budget' || this.abort.signal.aborted) return last;
     }
     if (!plan.attempts.length && plan.skipped.some(skip => skip.code === 'budget')) return { kind: 'budget' as const, retryAt: nextUsagePeriodStart(now) };

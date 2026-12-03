@@ -433,7 +433,11 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const [local, cloud] = await Promise.all(['ollama', 'openai'].map(provider =>
       db.assistantModelAccount.create({ data: { label: 'test-' + provider, provider, accessType: 'api',
         model: provider === 'ollama' ? 'test-local' : 'gpt-test', position: 0, encryptedCredential: 'unused-mock',
-        conversationEnabled: false } })));
+        ...(provider === 'ollama' && {
+          modelInventory: { source: 'provider', models: [{ id: 'test-local', label: 'Local', efforts: ['off', 'low'] }] },
+          modelGrades: ['off', 'low'].map(effort => ({ model: 'test-local', effort, tier: 'fast', source: 'benchmark',
+            version: 'fixture', measuredAt: '2026-01-01T00:00:00.000Z' }))
+        }), conversationEnabled: false } })));
     const configure = (values: object, confirmCloud?: true) => service.update(ctx, {
       ...target, expected, mode: 'SEMANTIC_HUMOUR', config: values, ...(confirmCloud && { confirmCloud })
     }, actor);
