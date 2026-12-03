@@ -3139,13 +3139,10 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})
 	case *events.GroupInfo:
 		for _, change := range s.normalizeGroupInfoParticipantChanges(event) {
-			s.publish(rpc.Event{
-				Type:              "participant_change",
-				RawType:           "participant_change",
-				ChatID:            change.ChatID,
-				ParticipantChange: &change,
-			})
+			s.publishParticipantChange(change)
 		}
+		// Not in the event loop: the lookup waits for WhatsApp's answer.
+		go s.publishUnnamedMembershipRequests(event)
 	default:
 		s.publish(rpc.Event{Type: "raw", RawType: reflect.TypeOf(evt).String()})
 	}
@@ -4585,20 +4582,18 @@ func pollUpdateMessage(message *waE2E.Message) *waE2E.PollUpdateMessage {
 	return nil
 }
 
+func (s *Server) publishParticipantChange(change rpc.NormalizedParticipantChangeEvent) {
+	s.publish(rpc.Event{
+		Type:              "participant_change",
+		RawType:           "participant_change",
+		ChatID:            change.ChatID,
+		ParticipantChange: &change,
+	})
+}
+
 func (s *Server) normalizeGroupInfoParticipantChanges(event *events.GroupInfo) []rpc.NormalizedParticipantChangeEvent {
 	if event == nil {
 		return []rpc.NormalizedParticipantChangeEvent{}
-	}
-	actorWid := ""
-	if event.Sender != nil {
-		actorWid = event.Sender.String()
-	}
-	if actorWid == "" && event.SenderPN != nil {
-		actorWid = event.SenderPN.String()
-	}
-	timestamp := event.Timestamp
-	if timestamp.IsZero() {
-		timestamp = time.Now()
 	}
 	changes := make([]rpc.NormalizedParticipantChangeEvent, 0, 4)
 	requesters, requestInfo := membershipRequestDetails(event)
@@ -4612,25 +4607,40 @@ func (s *Server) normalizeGroupInfoParticipantChanges(event *events.GroupInfo) [
 		{action: "demote", wids: event.Demote},
 		{action: "membership_request", wids: requesters},
 	} {
-		affected := jidStrings(input.wids)
-		if len(affected) == 0 {
-			continue
-		}
-		changeID := fmt.Sprintf("%s:%s:%s:%d", event.JID.String(), input.action, strings.Join(affected, ","), timestamp.Unix())
-		changes = append(changes, rpc.NormalizedParticipantChangeEvent{
-			ID:           changeID,
-			ChatID:       event.JID.String(),
-			ActorWid:     actorWid,
-			AffectedWIDs: affected,
-			Action:       input.action,
-			Timestamp:    timestamp.UTC().Format(time.RFC3339Nano),
-		})
-		if input.action == "membership_request" {
-			changes[len(changes)-1].RequestMethod = requestInfo.method
-			changes[len(changes)-1].RequestAttributeKeys = requestInfo.keys
-		}
+		changes = append(changes, participantChanges(event, input.action, input.wids, requestInfo)...)
 	}
 	return changes
+}
+
+func participantChanges(event *events.GroupInfo, action string, wids []types.JID, requestInfo membershipRequestInfo) []rpc.NormalizedParticipantChangeEvent {
+	affected := jidStrings(wids)
+	if len(affected) == 0 {
+		return nil
+	}
+	actorWid := ""
+	if event.Sender != nil {
+		actorWid = event.Sender.String()
+	}
+	if actorWid == "" && event.SenderPN != nil {
+		actorWid = event.SenderPN.String()
+	}
+	timestamp := event.Timestamp
+	if timestamp.IsZero() {
+		timestamp = time.Now()
+	}
+	change := rpc.NormalizedParticipantChangeEvent{
+		ID:           fmt.Sprintf("%s:%s:%s:%d", event.JID.String(), action, strings.Join(affected, ","), timestamp.Unix()),
+		ChatID:       event.JID.String(),
+		ActorWid:     actorWid,
+		AffectedWIDs: affected,
+		Action:       action,
+		Timestamp:    timestamp.UTC().Format(time.RFC3339Nano),
+	}
+	if action == "membership_request" {
+		change.RequestMethod = requestInfo.method
+		change.RequestAttributeKeys = requestInfo.keys
+	}
+	return []rpc.NormalizedParticipantChangeEvent{change}
 }
 
 func (s *Server) journalMessageByID(messageID string) (journalMessage, bool, error) {

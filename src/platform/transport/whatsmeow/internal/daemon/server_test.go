@@ -120,6 +120,40 @@ func TestMembershipRequestCarriesRequestMethod(t *testing.T) {
 	}
 }
 
+// 12-03: a member added somebody, WhatsApp named nobody, and the bot tried to let in the member who added.
+func TestAddedByMemberWithoutAddressIsNeverTheSender(t *testing.T) {
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	adder := types.NewJID("111111111111111", types.HiddenUserServer)
+	added := types.NewJID("222222222222222", types.HiddenUserServer)
+	at := time.Unix(1000, 0)
+	for name, content := range map[string][]waBinary.Node{
+		"no participant":              nil,
+		"one participant, no address": {{Tag: "participant"}},
+	} {
+		event := &events.GroupInfo{JID: group, Sender: &adder, Timestamp: at, UnknownChanges: []*waBinary.Node{{
+			Tag: "created_membership_requests", Attrs: waBinary.Attrs{"request_method": "non_admin_add"}, Content: content}}}
+		if changes := new(Server).normalizeGroupInfoParticipantChanges(event); len(changes) != 0 {
+			t.Fatalf("%s: the adder became the requester: %+v", name, changes)
+		}
+		if _, info := membershipRequestDetails(event); !info.unnamed {
+			t.Fatalf("%s: the request must be looked up", name)
+		}
+		got := addedRequesters(event, []types.GroupParticipantRequest{
+			{JID: added, RequestedAt: at.Add(time.Second), RequestMethod: "non_admin_add"},
+			{JID: adder, RequestedAt: at, RequestMethod: "non_admin_add"},
+			{JID: types.NewJID("333", types.HiddenUserServer), RequestedAt: at, RequestMethod: "invite_link"},
+			{JID: types.NewJID("444", types.HiddenUserServer), RequestedAt: at.Add(-time.Hour), RequestMethod: "non_admin_add"},
+		})
+		if !reflect.DeepEqual(got, []types.JID{added}) {
+			t.Fatalf("%s: requesters = %v", name, got)
+		}
+		changes := participantChanges(event, "membership_request", got, membershipRequestInfo{method: "non_admin_add"})
+		if len(changes) != 1 || changes[0].ActorWid != adder.String() || !reflect.DeepEqual(changes[0].AffectedWIDs, []string{added.String()}) {
+			t.Fatalf("%s: unexpected change: %+v", name, changes)
+		}
+	}
+}
+
 func TestEventsStreamFlushesInitialComment(t *testing.T) {
 	server := NewServer(Config{})
 	httpServer := httptest.NewServer(server.Handler())
