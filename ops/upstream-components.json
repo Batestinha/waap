@@ -42,7 +42,8 @@
         "src/platform/operatorConsole/whatsappWeb*.ts",
         "src/platform/operatorConsole/client/src/pages/whatsappWeb/**",
         "src/platform/webCompatibility/{chatPanels,groupInfo,panelControls,viewerEvidence,viewerLanguage,viewport}.ts",
-        "scripts/whatsapp-web-runtime/**"
+        "scripts/whatsapp-web-runtime/**",
+        "ops/web-viewer/**"
       ],
       "contract": "The whatsapp-web-runtime control socket and OperatorConsoleWhatsAppWebSessionService.",
       "offlineSuites": [

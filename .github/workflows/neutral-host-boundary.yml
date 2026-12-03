@@ -14,3 +14,5 @@ jobs:
         run: node scripts/check-neutral-host-boundary.mjs
       - name: Upstream-dependent code stays in declared components
         run: node scripts/check-upstream-boundary.mjs && node --test scripts/tests/upstream-boundary.test.mjs
+      - name: The viewer sidecar keeps the runtime's isolation
+        run: node --test scripts/tests/web-viewer-sidecar.test.mjs

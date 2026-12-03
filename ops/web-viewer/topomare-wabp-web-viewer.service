@@ -1,0 +1,19 @@
+[Unit]
+Description=WABP WhatsApp Web viewer sidecar
+Requires=docker.service
+# An emergency stop or restart of WABP covers the viewer too.
+PartOf=topomare-wabp.service
+After=docker.service topomare-wabp.service
+RequiresMountsFor=/etc/topomare
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/topomare/wabp/web-viewer.env
+ExecStart=/usr/bin/docker compose -f /etc/topomare/wabp/web-viewer/compose.yaml up -d --wait --no-build --pull never
+ExecStop=/usr/bin/docker compose -f /etc/topomare/wabp/web-viewer/compose.yaml stop
+TimeoutStartSec=180
+TimeoutStopSec=90
+
+[Install]
+WantedBy=topomare-wabp.service

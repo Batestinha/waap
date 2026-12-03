@@ -1,0 +1,54 @@
+# The WhatsApp Web browser runtime: Chromium with its private display, sound, camera and
+# notification helpers. Deliberately separate from the WABP image, so Chromium can be
+# updated or rolled back without restarting the console or a bot. It holds no database
+# URL or bot secret. Build from the repository root:
+#   docker build -f ops/web-viewer/Dockerfile .
+# node:22-bookworm-slim, reviewed 2026-08-20.
+FROM docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436
+
+ENV PUPPETEER_SKIP_DOWNLOAD=true PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+
+# Debian packages come only from this immutable snapshot. Chromium updates change the
+# snapshot date and the chromium version together.
+RUN set -eux; \
+  printf '%s\n' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20260820T000000Z bookworm main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20260820T000000Z bookworm-updates main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20260820T000000Z bookworm-security main' \
+    > /etc/apt/sources.list; \
+  rm -f /etc/apt/sources.list.d/*; \
+  apt-get update; \
+  apt-get install -y --no-install-recommends \
+    ca-certificates=20250419~deb12u1 \
+    chromium=151.0.7922.137-1~deb12u1 \
+    dbus-daemon=1.14.10-1~deb12u1 \
+    dumb-init=1.2.5-2 \
+    gir1.2-gst-plugins-bad-1.0=1.22.0-4+deb12u7 \
+    gir1.2-gst-plugins-base-1.0=1.22.0-3+deb12u6 \
+    gstreamer1.0-nice=0.1.21-1 \
+    gstreamer1.0-plugins-bad=1.22.0-4+deb12u7 \
+    gstreamer1.0-plugins-good=1.22.0-5+deb12u3 \
+    gstreamer1.0-pulseaudio=1.22.0-5+deb12u3 \
+    gstreamer1.0-tools=1.22.0-2+deb12u1 \
+    gstreamer1.0-x=1.22.0-3+deb12u6 \
+    pulseaudio=16.1+dfsg1-2+b1 \
+    pulseaudio-utils=16.1+dfsg1-2+b1 \
+    python3-gi=3.42.2-3+b1 \
+    python3-xlib=0.33-2 \
+    xvfb=2:21.1.7-3+deb12u13 \
+    fonts-liberation=1:1.07.4-11 \
+    fonts-noto-color-emoji=2.042-0+deb12u1; \
+  rm -rf /var/lib/apt/lists/*; \
+  groupadd --gid 62003 topomare-wabp; \
+  useradd --uid 62003 --gid 62003 --home-dir /app --no-create-home --shell /usr/sbin/nologin topomare-wabp
+
+WORKDIR /app
+COPY ops/web-viewer/package.json ops/web-viewer/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && rm -rf /root/.npm
+COPY scripts/whatsapp-web-runtime ./scripts/whatsapp-web-runtime
+RUN node --check scripts/whatsapp-web-runtime/server.mjs && chromium --version
+
+ENV NODE_ENV=production HOME=/tmp WABP_WEB_RUNTIME_SOCKET=/run/wabp-web/control.sock
+USER topomare-wabp
+ENTRYPOINT ["dumb-init", "--"]
+CMD ["node", "scripts/whatsapp-web-runtime/server.mjs"]

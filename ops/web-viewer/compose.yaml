@@ -1,0 +1,54 @@
+# Standalone service, outside the signed WABP release. Updating or rolling back Chromium
+# here never restarts the console or a bot. The isolation matches the runtime that ships
+# inside WABP (docker-compose.yml, whatsapp-web-runtime); scripts/tests/web-viewer-sidecar.test.mjs
+# keeps the two aligned. Never run both: they share the socket, camera and profiles.
+name: wabp-web-viewer
+services:
+  web-viewer:
+    image: ${WEB_VIEWER_IMAGE:?set the exact image digest}
+    pull_policy: never
+    # A crash restarts it. A host boot does not: the unit starts it with WABP.
+    restart: on-failure:5
+    # Chromium records hostname and PID in each persistent profile's SingletonLock.
+    hostname: wabp-whatsapp-web-runtime
+    cgroup_parent: topomare-wabp.slice
+    user: "62003:62003"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - apparmor=topomare-wabp
+      - no-new-privileges:true
+    oom_score_adj: -900
+    group_add: ["${WABP_WEB_VIDEO_GID:-44}"]
+    devices: ["/dev/video71:/dev/video71:rw"]
+    mem_limit: 2g
+    memswap_limit: 2560m
+    cpus: 2.0
+    shm_size: 128m
+    tmpfs: ["/tmp:rw,nosuid,nodev,mode=1777,size=384m"]
+    # WhatsApp Web settings are saved only when Chromium closes normally.
+    stop_grace_period: 30s
+    environment:
+      WABP_WEB_VIEWER_REVISION: ${WEB_VIEWER_REVISION:?set the component revision}
+    healthcheck:
+      test: ["CMD", "node", "scripts/whatsapp-web-runtime/health.mjs"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: local
+      options: { max-size: 20m, max-file: "5" }
+    networks: [wabp]
+    volumes:
+      - { type: volume, source: whatsapp-web-ipc, target: /run/wabp-web, volume: { nocopy: true } }
+      - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
+      - { type: volume, source: operator-console-whatsapp-web, target: /app/data/operator-console-whatsapp-web, volume: { nocopy: true } }
+# Created by the WABP release. This service only attaches to them.
+volumes:
+  whatsapp-web-ipc: { external: true, name: whatsapp-bot-platform_whatsapp-web-ipc }
+  whatsapp-auth: { external: true, name: topomare-wabp-whatsapp-auth-v1 }
+  operator-console-whatsapp-web: { external: true, name: topomare-wabp-operator-console-whatsapp-web-v1 }
+networks:
+  # The network the runtime already uses. A new one is not available: this host's Docker
+  # address pools are exhausted.
+  wabp: { external: true, name: whatsapp-bot-platform_default }
