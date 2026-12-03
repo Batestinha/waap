@@ -473,9 +473,11 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const candidate = () => db.assistantHumourCandidate.findMany({ where: { profileId: expected.id } });
     expect(await candidate()).toHaveLength(2);
     const providerCalls: string[] = [];
+    let failLocal = false;
     const createClassifier = vi.fn(async (_app: AppConfig, _account: unknown, provider: 'ollama' | 'openai') => {
       return async (input: { data: string }) => {
         providerCalls.push(provider);
+        if (provider === 'ollama' && failLocal) throw new TypeError('Local inference endpoint unreachable');
         const rows = JSON.parse(input.data) as Array<{ id: string; remark: string }>;
         const results = rows.map(row => ({
           id: row.id, verdict: /subcommittee|ceiling tiles/u.test(row.remark) ? 'other' : provider === 'ollama' && row.remark.includes('agenda') ? 'ambiguous' : 'humour',
@@ -532,6 +534,33 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     before = providerCalls.length;
     await worker().advance(...call);
     expect(providerCalls.slice(before)).toEqual(['ollama', 'openai']);
+
+    await configure({ dailyRequests: 20, dailyEscalations: 10 });
+    const classifyNext = async (remark: string, expectedProviders: string[]) => {
+      await addExchange(remark);
+      call = await checkArchive();
+      const before = providerCalls.length;
+      await worker().advance(...call);
+      expect(providerCalls.slice(before)).toEqual(expectedProviders);
+    };
+    await db.assistantModelAccount.update({ where: { id: local!.id }, data: { enabled: false } });
+    expect((await service.state(ctx)).semanticHumour).toMatchObject({ status: 'enabled', cloudReady: true });
+    await classifyNext('O teto pediu uma ata para a reunião.', ['openai']);
+    await db.assistantScopeAiPolicy.create({ data: { scopeId: a.scopeId, locality: 'local-only' } });
+    expect((await service.state(ctx)).semanticHumour).toMatchObject({ status: 'unavailable', cloudReady: false });
+    await classifyNext('O quadro branco exigiu um advogado.', []);
+    await db.assistantScopeAiPolicy.delete({ where: { scopeId: a.scopeId } });
+
+    await db.assistantModelAccount.update({ where: { id: local!.id }, data: { enabled: true } });
+    failLocal = true;
+    await classifyNext('The whiteboard has submitted a motion to adjourn.', ['ollama', 'openai']);
+    expect(await db.assistantModelAccount.findUnique({ where: { id: local!.id } })).toMatchObject({ health: 'cooling_down' });
+    await classifyNext('The desk has applied for a coffee break.', ['openai']);
+
+    await expect(configure({ localAccountId: null })).rejects.toMatchObject({ statusCode: 400 });
+    await configure({ localAccountId: null }, true);
+    expect((await service.state(ctx)).semanticHumour).toMatchObject({ status: 'enabled', cloudReady: true });
+    await classifyNext('O tinteiro decidiu sair mais cedo.', ['openai']);
     const usage = await db.assistantModelUsage.findMany({ where: { subjectKind: 'plugin', subjectId: 'core.semantic-humour' } });
     expect(usage.reduce((sum, row) => sum + row.calls, 0)).toBeGreaterThanOrEqual(providerCalls.length);
     expect(usage.reduce((sum, row) => sum + row.inputTokens, 0)).toBeGreaterThan(0);

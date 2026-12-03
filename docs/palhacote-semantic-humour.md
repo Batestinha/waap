@@ -10,14 +10,15 @@ speaker votes.
 ## Activation
 
 1. Apply the WABP Prisma migrations as part of the normal release process.
-2. In **Assistant accounts**, add an Ollama API account with a provisioned
-   multilingual model and a private endpoint ending in `/api/chat`. Enter the
-   key directly in the encrypted account form. Disable **Use for conversational
-   replies** on a classification-only account.
+2. In **Assistant accounts**, configure an OpenAI API account, a private Ollama
+   API account, or both. An Ollama endpoint must end in `/api/chat` and serve a
+   provisioned multilingual model. Disable **Use for conversational replies**
+   on a classification-only account.
 3. In the scope's **Personality** panel, enable conversation learning, choose
-   source groups, and select the Ollama account under **Humour recognition**.
-   Select **Local semantic classification**. Start in **Review** to collect
-   observations and compare the evidence before switching to **Active**.
+   source groups, and select accounts under **Humour recognition**. Choose
+   **Local semantic classification** to require Ollama or **Automatic** to
+   permit cloud fallback. Start in **Review** to collect observations and
+   compare the evidence before switching to **Active**.
 
 The account runtime must reach the endpoint. Its `localhost` is the container
 itself. The local route accepts a private IP, a tailnet IP, or the private
@@ -26,11 +27,14 @@ with cloud features disabled. WABP rejects public or redirected local endpoints
 and cloud model tags. A key issued for Ollama's hosted API does not provision a
 local server. WABP does not install the server or download a model.
 
-**Local classification with cloud escalation** additionally requires a selected
-OpenAI API account on the official Responses endpoint and confirmation for that
-scope. A validated local ambiguous result can trigger one escalation for the
-exchange. Local unavailability, invalid output, objections and rejected
-candidates do not trigger escalation. Switching provider routes or selecting
+**Automatic** requires a selected OpenAI API account on the official Responses
+endpoint and confirmation for that scope. It goes directly to cloud when the
+local account is absent, unavailable or cooling down while cloud is ready. If
+the local provider becomes unavailable during a request, the worker can try
+cloud in the same pass. Validated ambiguous local results can also go to cloud.
+Inherited local-only policy, eligibility checks and both quota limits apply to
+every cloud dispatch. Invalid output, objections and rejected candidates do not
+trigger escalation. Switching provider routes or selecting
 **Deterministic only** clears that scope's semantic observations and cache.
 **Paused** stops processing and application. **Forget** clears the policy and
 associated observations.

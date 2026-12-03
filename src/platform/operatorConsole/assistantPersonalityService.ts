@@ -180,7 +180,8 @@ export class AssistantPersonalityService {
           }
           if (config.mode !== 'deterministic' && routeChanged) {
             const accounts = await humourAccountOptions(tx);
-            if (!accounts.some(account => account.id === config.localAccountId && account.provider === 'ollama') ||
+            const requiresLocal = config.mode === 'local' || Boolean(change.config.localAccountId);
+            if ((requiresLocal && !accounts.some(account => account.id === config.localAccountId && account.provider === 'ollama')) ||
                 (config.mode === 'hybrid' && !accounts.some(account => account.id === config.cloudAccountId && account.provider === 'openai'))) {
               throw Object.assign(new Error('Choose an available classification account for each enabled provider.'), { statusCode: 400 });
             }

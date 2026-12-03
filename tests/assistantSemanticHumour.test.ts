@@ -45,6 +45,8 @@ describe('semantic humour contract', () => {
     expect(eligibleHumourAccount({ ...local, provider: 'openai', endpoint: 'https://other.example/v1/responses' }, 'openai')).toBe(false);
     expect(semanticHumourConfig.parse({}).mode).toBe('deterministic');
     expect(() => semanticHumourConfig.parse({ mode: 'hybrid', localAccountId: 'a' })).toThrow();
+    expect(semanticHumourConfig.parse({ mode: 'hybrid', cloudAccountId: 'b' }).localAccountId).toBeNull();
+    expect(() => semanticHumourConfig.parse({ mode: 'local', cloudAccountId: 'b' })).toThrow();
     const policy = { enabledAt: '2026-11-27T00:00:00.000Z', config: semanticHumourConfig.parse({ historyDays: 7 }) };
     expect(semanticHumourSince(policy, new Date('2026-01-01'))).toEqual(new Date('2026-11-20'));
   });

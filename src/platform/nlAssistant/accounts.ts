@@ -11,11 +11,13 @@ import {
   ASSISTANT_TURN_OUTPUT_TOKENS,
   DEFAULT_CLOUD_CONTEXT_TOKENS,
   assistantAccountContextTokens,
+  assistantAccountIsCooling,
   assistantAccountLocality,
   estimatePromptTokens,
   planAssistantRoute,
   resolveAssistantScopeLocality,
   summarizeAssistantModelCalls,
+  type AssistantLocalityInput,
   type AssistantModelCallRecord,
   type AssistantModelUsageSummary,
   type AssistantRouteSkip,
@@ -80,17 +82,20 @@ export interface AssistantFailure {
   retryAfterSeconds?: number | undefined;
 }
 
-export function classifyAssistantFailure(error: unknown): AssistantFailure {
+export function classifyAssistantFailure(error: unknown, account?: AssistantLocalityInput): AssistantFailure {
   if (error instanceof AssistantProviderRequestError) {
     if (error.status === 401 || error.status === 403) return { kind: 'auth', code: `http_${error.status}` };
     if (error.status === 429) return { kind: 'rate_limited', code: 'http_429', retryAfterSeconds: error.retryAfterSeconds };
+    if (error.status === 404 && account && assistantAccountLocality(account) === 'local') {
+      return { kind: 'unavailable', code: 'local_model_unavailable' };
+    }
     if (error.status >= 500) return { kind: 'unavailable', code: `http_${error.status}`, retryAfterSeconds: error.retryAfterSeconds };
     return { kind: 'rejected', code: `http_${error.status}` };
   }
   if (error instanceof AssistantSubscriptionError) return { kind: error.kind, code: error.code, retryAfterSeconds: error.retryAfterSeconds };
   if (error instanceof AssistantAttemptTimeoutError) return { kind: 'unavailable', code: 'timeout' };
   if (error instanceof TypeError) return { kind: 'unavailable', code: 'network' };
-  if (error instanceof Error && error.name === 'AbortError') return { kind: 'unavailable', code: 'timeout' };
+  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) return { kind: 'unavailable', code: 'timeout' };
   // A reply that fails parsing says nothing about the account's own state.
   return { kind: 'rejected', code: 'invalid_response' };
 }
@@ -152,7 +157,7 @@ export function orderAssistantAttempts(accounts: AssistantAccountRecord[], now: 
   const usable = accounts
     .filter((account) => account.enabled && account.health !== 'needs_sign_in')
     .sort((left, right) => left.position - right.position);
-  const cooling = (account: AssistantAccountRecord) => Boolean(account.cooldownUntil && account.cooldownUntil > now);
+  const cooling = (account: AssistantAccountRecord) => assistantAccountIsCooling(account, now);
   return [...usable.filter((account) => !cooling(account)), ...usable.filter(cooling)];
 }
 
@@ -545,7 +550,7 @@ export class FailoverAssistantModel implements AssistantModel {
           await record(false, 'cancelled');
           throw error;
         }
-        const failure = classifyAssistantFailure(error);
+        const failure = classifyAssistantFailure(error, account);
         await record(false, failure.code);
         failures.push({ accountId: account.id, code: failure.code });
         logger.warn({ accountId: account.id, provider: account.provider, accessType: account.accessType, code: failure.code, kind: failure.kind },
@@ -575,10 +580,14 @@ export class FailoverAssistantModel implements AssistantModel {
         controller.abort(reason);
       }, timeoutMs);
     });
-    try {
+    const invoke = async () => {
       const model = await this.options.createModel(account);
+      controller.signal.throwIfAborted();
+      return input.invoke(model, account, controller.signal, report);
+    };
+    try {
       // Raced so a provider call that ignores its signal cannot hold the turn.
-      return await Promise.race([input.invoke(model, account, controller.signal, report), timedOut]);
+      return await Promise.race([invoke(), timedOut]);
     } finally {
       clearTimeout(timer);
       input.signal?.removeEventListener('abort', onAbort);

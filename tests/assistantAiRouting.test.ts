@@ -129,13 +129,19 @@ describe('route planning', () => {
       { accountId: 'tokens', code: 'budget' }]);
   });
 
-  it('keeps cooling-down accounts last within each locality', () => {
+  it('tries ready cloud accounts before retrying cooling local accounts', () => {
     const cooling = { cooldownUntil: new Date(NOW.getTime() + 60_000) };
     const result = planAssistantRoute({
       accounts: [local('l1', 0, cooling), local('l2', 1), account('c1', 2, cooling), account('c2', 3)],
       now: NOW, task: 'local-first', scope: 'any', promptTokens: 0, outputTokens: 0
     });
-    expect(result.attempts.map((entry) => entry.id)).toEqual(['l2', 'l1', 'c2', 'c1']);
+    expect(result.attempts.map((entry) => entry.id)).toEqual(['l2', 'c2', 'l1', 'c1']);
+  });
+
+  it('starts on cloud when no local accounts are usable and keeps local-only scopes off it', () => {
+    const accounts = [local('disabled', 0, { enabled: false }), local('auth', 1, { health: 'needs_sign_in' }), account('cloud', 2)];
+    expect(plan({ accounts, task: 'local-first' }).attempts.map(entry => entry.id)).toEqual(['cloud']);
+    expect(plan({ accounts, task: 'local-first', scope: 'local-only' }).attempts).toEqual([]);
   });
 
   it('overestimates prompt tokens', () => {
@@ -160,6 +166,31 @@ describe('provider token usage', () => {
 });
 
 describe('failover with routing and budgets', () => {
+  it('cools down a missing local model and immediately tries cloud', async () => {
+    const accounts = [local('local', 0), account('cloud', 1)];
+    const failureCodes: string[] = [];
+    const model = failover(accounts, {
+      local: async () => { throw new AssistantProviderRequestError('Ollama', 404, undefined, 'model missing'); },
+      cloud: async () => final
+    }, {
+      store: { ...store(accounts), recordFailure: async (_, failure) => { failureCodes.push(failure.code); } },
+      task: { pluginId: 'official.example', locality: 'local-first' }
+    });
+    await expect(model.decide(input)).resolves.toEqual(final);
+    expect(failureCodes).toEqual(['local_model_unavailable']);
+  });
+
+  it('moves to cloud when creating a local client hits its deadline', async () => {
+    const accounts = [local('local', 0), account('cloud', 1)];
+    const model = failover(accounts, {}, {
+      task: { pluginId: 'official.example', locality: 'local-first' },
+      attemptTimeoutMs: 20,
+      createModel: entry => entry.id === 'local' ? new Promise<AssistantModel>(() => {}) : { decide: async () => final }
+    });
+    await expect(model.decide(input)).resolves.toEqual(final);
+    expect(model.usageSummary()?.accounts.map(entry => [entry.accountId, entry.failedCalls])).toEqual([['local', 1], ['cloud', 0]]);
+  });
+
   it('records each call with its account, model and reported tokens', async () => {
     const counters = budget();
     const model = failover([account('a', 0), account('b', 1, { model: 'other' })], {

@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { resolveAssistantScopeLocality } from '../nlAssistant/aiRouting';
 import {
   defaultSemanticHumour, readSemanticHumourPolicy, semanticHumourQuotaKey
 } from '../nlAssistant/palhacoteCoreSemanticConfig';
@@ -10,8 +11,10 @@ export async function semanticHumourState(db: Prisma.TransactionClient, binding:
   const config = stored?.config ?? defaultSemanticHumour;
   const accounts = await humourAccountOptions(db);
   const localReady = accounts.some(account => account.id === config.localAccountId && account.provider === 'ollama');
-  const cloudReady = accounts.some(account => account.id === config.cloudAccountId && account.provider === 'openai');
   if (!profileId || config.mode === 'deterministic') return { config, accounts, status: 'deterministic' as const };
+  const cloudReady = config.mode === 'hybrid' &&
+    accounts.some(account => account.id === config.cloudAccountId && account.provider === 'openai') &&
+    await resolveAssistantScopeLocality(db, scopeId) !== 'local-only';
   const now = new Date().toISOString();
   const general = semanticHumourQuotaKey(scopeId);
   const cloud = semanticHumourQuotaKey(scopeId, true);
@@ -31,8 +34,12 @@ export async function semanticHumourState(db: Prisma.TransactionClient, binding:
   const statuses = Object.fromEntries(candidates.map(row => [row.status, row._count._all]));
   const today = used(general, 'day');
   const month = used(general, 'month');
-  const status = !canLearn ? 'paused' as const : !localReady ? 'unavailable' as const
-    : today >= config.dailyRequests || month >= config.monthlyRequests ? 'budget' as const : 'enabled' as const;
+  const cloudToday = used(cloud, 'day');
+  const cloudMonth = used(cloud, 'month');
+  const limited = today >= config.dailyRequests || month >= config.monthlyRequests ||
+    (!localReady && (cloudToday >= config.dailyEscalations || cloudMonth >= config.monthlyEscalations));
+  const status = !canLearn ? 'paused' as const : !localReady && !cloudReady ? 'unavailable' as const
+    : limited ? 'budget' as const : 'enabled' as const;
   return { config, accounts, status, cloudReady, metrics: {
     candidates: candidates.reduce((total, row) => total + row._count._all, 0),
     queueDepth: ['pending', 'budget', 'unavailable', 'error'].reduce((sum, key) => sum + (statuses[key] ?? 0), 0),
@@ -45,10 +52,10 @@ export async function semanticHumourState(db: Prisma.TransactionClient, binding:
     cacheHits: candidates.reduce((total, row) => total + (row._sum.cacheHits ?? 0), 0),
     inputTokens: candidates.reduce((total, row) => total + (row._sum.inputTokens ?? 0), 0),
     outputTokens: candidates.reduce((total, row) => total + (row._sum.outputTokens ?? 0), 0),
-    localToday: today - used(cloud, 'day'),
-    cloudToday: used(cloud, 'day'),
-    cloudDailyRemaining: Math.max(0, config.dailyEscalations - used(cloud, 'day')),
-    cloudMonthlyRemaining: Math.max(0, config.monthlyEscalations - used(cloud, 'month')),
+    localToday: today - cloudToday,
+    cloudToday,
+    cloudDailyRemaining: Math.max(0, config.dailyEscalations - cloudToday),
+    cloudMonthlyRemaining: Math.max(0, config.monthlyEscalations - cloudMonth),
     dailyRemaining: Math.max(0, config.dailyRequests - today),
     monthlyRemaining: Math.max(0, config.monthlyRequests - month)
   } };

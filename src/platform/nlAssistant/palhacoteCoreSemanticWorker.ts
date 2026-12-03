@@ -1,6 +1,7 @@
 import { Prisma, type AssistantHumourCandidate, type PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
+import { classifyAssistantFailure, PrismaAssistantAccountRouteStore } from './accounts';
 import type { AssistantQuotaConfig } from './config';
 import { scopedHumour } from './palhacoteCore';
 import { conversationSetting, readConversationSetting } from './personalityArchiveLearning';
@@ -10,12 +11,12 @@ import {
   semanticHumourSchema, semanticHumourSystem, type SemanticExchange
 } from './palhacoteCoreSemantic';
 import { readSemanticHumourPolicy, semanticHumourQuotaKey, semanticHumourSince, type SemanticHumourPolicy } from './palhacoteCoreSemanticConfig';
-import { humourClassifier } from './palhacoteCoreSemanticProvider';
+import { eligibleHumourAccount, humourClassifier } from './palhacoteCoreSemanticProvider';
 import { purgeSemanticHumour, setSemanticHumourEvidence } from './palhacoteCoreSemanticStore';
 import { practiceSummary, refreshPersonalitySummary } from './personalityStore';
 import { personalitySources, selectedPersonalitySources } from './personalitySources';
 import { PrismaAssistantQuotaStore, type AssistantQuotaStore } from './quota';
-import { assistantAccountLocality, resolveAssistantScopeLocality } from './aiRouting';
+import { assistantAccountIsCooling, resolveAssistantScopeLocality } from './aiRouting';
 import { nextUsagePeriodStart, PrismaAssistantBudgetStore, type AssistantBudgetStore } from './aiBudget';
 
 /** Charged for humour recognition's model calls in the monthly counters. */
@@ -54,12 +55,14 @@ export class AssistantSemanticHumourWorker {
   private readonly nextRun = new Map<string, number>();
   private readonly quotas: AssistantQuotaStore;
   private readonly budget: AssistantBudgetStore;
+  private readonly accounts: PrismaAssistantAccountRouteStore;
 
   constructor(private readonly db: PrismaClient, private readonly config: AppConfig,
     private readonly binding: string, private readonly account: string, private readonly bot: () => string | undefined,
     private readonly createClassifier = humourClassifier, quotaStore?: AssistantQuotaStore, budgetStore?: AssistantBudgetStore) {
     this.quotas = quotaStore ?? new PrismaAssistantQuotaStore(db, account, binding);
     this.budget = budgetStore ?? new PrismaAssistantBudgetStore(db);
+    this.accounts = new PrismaAssistantAccountRouteStore(db);
   }
 
   kick(target: SemanticHumourTarget, policy: SemanticHumourPolicy) {
@@ -111,14 +114,20 @@ export class AssistantSemanticHumourWorker {
     }
 
     if (pending.length && !this.abort.signal.aborted) {
-      const call = await this.dispatch(target, scope, pending, 'ollama', now);
+      const preferCloud = scope.cloud && (!scope.local ||
+        (assistantAccountIsCooling(scope.local, now) && !assistantAccountIsCooling(scope.cloud, now)));
+      const provider = preferCloud ? 'openai' : 'ollama';
+      let call = await this.dispatch(target, scope, pending, provider, now);
+      const localUnavailable = call.kind === 'unavailable' || (call.kind === 'error' && call.routeUnavailable);
+      const fallback = provider === 'ollama' && Boolean(scope.cloud) && localUnavailable;
+      if (fallback) call = await this.dispatch(target, scope, pending, 'openai', now);
       if (call.kind === 'classified') {
         for (const [index, item] of pending.entries()) {
           const result = call.results[index];
           outcomes.set(item.row.id, { status: result?.verdict ?? 'invalid', ...(result ? { result } : { attempts: config.retries + 1 }),
             ...(index === 0 && { inputTokens: call.inputTokens ?? 0, outputTokens: call.outputTokens ?? 0 }) });
         }
-        if (config.mode === 'hybrid') {
+        if (provider === 'ollama' && !fallback && scope.cloud) {
           const ambiguous = pending.filter(item => outcomes.get(item.row.id)?.result?.verdict === 'ambiguous');
           if (ambiguous.length) {
             const current = await this.db.$transaction(async tx => {
@@ -198,14 +207,16 @@ export class AssistantSemanticHumourWorker {
     const scopeGroups = await personalitySources(tx, target.scopeId, this.binding);
     const groups = new Set(await selectedPersonalitySources(tx, target, this.account, scopeGroups));
     const local = policy.config.localAccountId ? await tx.assistantModelAccount.findUnique({ where: { id: policy.config.localAccountId } }) : null;
-    const localAccount = local && assistantAccountLocality(local) === 'local' ? local : null;
+    const localAccount = local?.encryptedCredential && eligibleHumourAccount(local, 'ollama') ? local : null;
     // A scope that keeps AI local never escalates, whatever the humour mode says.
     const keepLocal = await resolveAssistantScopeLocality(tx, target.scopeId) === 'local-only';
     const cloud = !keepLocal && policy.config.mode === 'hybrid' && policy.config.cloudAccountId
       ? await tx.assistantModelAccount.findUnique({ where: { id: policy.config.cloudAccountId } }) : null;
+    const cloudAccount = cloud?.encryptedCredential && eligibleHumourAccount(cloud, 'openai') ? cloud : null;
     const route = JSON.stringify([this.binding, target.profileId, policy.config.mode,
-      ...[localAccount, cloud].map(row => row && [row.id, row.provider, row.model, row.endpoint, row.reasoningEffort])]);
-    return { profile, policy, groups, route, local: localAccount, cloud, since: semanticHumourSince(policy, new Date(0)) };
+      ...[local, cloud].map(row => row &&
+        [row.id, row.provider, row.model, row.endpoint, row.reasoningEffort, row.enabled, Boolean(row.encryptedCredential)])]);
+    return { profile, policy, groups, route, local: localAccount, cloud: cloudAccount, since: semanticHumourSince(policy, new Date(0)) };
   }
 
   private async inspect(tx: Tx, row: AssistantHumourCandidate, scope: Scope, now: Date) {
@@ -217,9 +228,11 @@ export class AssistantSemanticHumourWorker {
 
   private async dispatch(target: SemanticHumourTarget, scope: Scope, work: Work[], provider: 'ollama' | 'openai', now: Date) {
     const { config } = scope.policy;
-    if (this.abort.signal.aborted || this.bot() !== target.botIdentityId) return { kind: 'unavailable' as const };
+    const account = provider === 'openai' ? scope.cloud : scope.local;
+    if (!account || this.abort.signal.aborted || this.bot() !== target.botIdentityId) return { kind: 'unavailable' as const };
+    const routeAccount = { ...account, provider, accessType: 'api' as const };
     try {
-      const classifier: Classifier | undefined = await this.createClassifier(this.config, provider === 'openai' ? scope.cloud : scope.local, provider);
+      const classifier: Classifier | undefined = await this.createClassifier(this.config, account, provider);
       if (!classifier) return { kind: 'unavailable' as const };
       const budget = await this.quotas.reserve({ quotaKey: semanticHumourQuotaKey(target.scopeId), scopeId: target.scopeId,
         actorIdentityId: target.botIdentityId, provider: 'semantic-humour', now,
@@ -241,8 +254,6 @@ export class AssistantSemanticHumourWorker {
         return current;
       }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 10_000 });
       if (!exchanges) return { kind: 'unavailable' as const };
-      const account = provider === 'openai' ? scope.cloud : scope.local;
-      if (!account) return { kind: 'unavailable' as const };
       const reservation = await this.budget.reserveCall({ account, pluginId: SEMANTIC_HUMOUR_TASK_ID, now });
       if (reservation.kind === 'blocked') return { kind: 'budget' as const, retryAt: nextUsagePeriodStart(now) };
       const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(config.timeoutSeconds * 1000)]);
@@ -253,12 +264,23 @@ export class AssistantSemanticHumourWorker {
           inputBytes: config.inputBytes, outputTokens: config.outputTokens, signal });
       } catch (error) {
         await this.recordCall(account.id, now, true, 0, 0);
-        throw error;
+        if (this.abort.signal.aborted) return { kind: 'unavailable' as const };
+        const failure = classifyAssistantFailure(signal.aborted ? signal.reason : error, routeAccount);
+        const routeUnavailable = failure.kind !== 'rejected';
+        if (routeUnavailable) {
+          await this.accounts.recordFailure(routeAccount, failure, new Date()).catch(() => {
+            logger.warn('Semantic humour account state update deferred');
+          });
+        }
+        return { kind: 'error' as const, routeUnavailable };
       }
       await this.recordCall(account.id, now, false, response.inputTokens ?? 0, response.outputTokens ?? 0);
+      await this.accounts.recordSuccess(routeAccount, new Date()).catch(() => {
+        logger.warn('Semantic humour account state update deferred');
+      });
       return { kind: 'classified' as const, ...response, results: parseSemanticHumourBatch(response.text, exchanges, provider) };
     } catch {
-      return { kind: 'error' as const };
+      return { kind: 'error' as const, routeUnavailable: false };
     }
   }
 

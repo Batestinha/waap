@@ -24,7 +24,7 @@ const fields = z.object({
 }).strict();
 export const semanticHumourPatch = fields.partial();
 export const semanticHumourConfig = fields.superRefine((value, ctx) => {
-  if (value.mode !== 'deterministic' && !value.localAccountId) {
+  if (value.mode === 'local' && !value.localAccountId) {
     ctx.addIssue({ code: 'custom', path: ['localAccountId'], message: 'Select a local Ollama account.' });
   }
   if (value.mode === 'hybrid' && !value.cloudAccountId) {

@@ -5,7 +5,7 @@ export const DEFAULT_OLLAMA_CHAT_ENDPOINT = 'http://localhost:11434/api/chat';
 
 /** Where an account runs: on this host or its private network, or with a cloud provider. */
 export type AssistantAccountLocality = 'local' | 'cloud';
-/** Where a task may run. `local-first` escalates to the cloud only after local accounts. */
+/** Where a task may run. `local-first` prefers ready local accounts. */
 export type AssistantTaskLocality = 'local-only' | 'cloud-required' | 'local-first';
 export const ASSISTANT_SCOPE_LOCALITIES = ['any', 'local-only'] as const;
 /** A scope's rule. `local-only` overrides every task's own locality, in the scope and its children. */
@@ -80,6 +80,10 @@ export interface AssistantRoutingAccount extends AssistantLocalityInput {
   monthlyTokenLimit?: number | null | undefined;
 }
 
+export function assistantAccountIsCooling(account: Pick<AssistantRoutingAccount, 'cooldownUntil'>, now: Date): boolean {
+  return account.cooldownUntil !== null && account.cooldownUntil > now;
+}
+
 export type AssistantRouteSkipCode = 'locality' | 'context' | 'budget';
 export interface AssistantRouteSkip { accountId: string; code: AssistantRouteSkipCode }
 
@@ -93,7 +97,7 @@ export function monthlyLimitReached(limits: { monthlyCallLimit?: number | null |
 
 /**
  * Chooses and orders the accounts one model call may use. The scope's rule wins over the task's;
- * within each locality, accounts keep their preference order and cooling-down accounts go last.
+ * ready accounts go before cooling-down accounts, and each tier retains task preference.
  */
 export function planAssistantRoute<T extends AssistantRoutingAccount>(input: {
   accounts: T[];
@@ -125,12 +129,12 @@ export function planAssistantRoute<T extends AssistantRoutingAccount>(input: {
       }
       return true;
     });
-  const cooling = (account: T) => Boolean(account.cooldownUntil && account.cooldownUntil > input.now);
-  const ordered = (accounts: T[]) => [...accounts.filter((account) => !cooling(account)), ...accounts.filter(cooling)];
-  const attempts = locality === 'local-first'
-    ? [...ordered(usable.filter((account) => assistantAccountLocality(account) === 'local')),
-      ...ordered(usable.filter((account) => assistantAccountLocality(account) === 'cloud'))]
-    : ordered(usable);
+  const preferred = locality === 'local-first'
+    ? [...usable.filter((account) => assistantAccountLocality(account) === 'local'),
+      ...usable.filter((account) => assistantAccountLocality(account) === 'cloud')]
+    : usable;
+  const cooling = (account: T) => assistantAccountIsCooling(account, input.now);
+  const attempts = [...preferred.filter((account) => !cooling(account)), ...preferred.filter(cooling)];
   return { attempts, skipped, locality };
 }
 

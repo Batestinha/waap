@@ -16,7 +16,7 @@ const limits = [
   ['batchSize', 'Exchanges per batch', 1, 8],
   ['intervalSeconds', 'Minimum interval in seconds', 15, 3600],
   ['timeoutSeconds', 'Request timeout in seconds', 3, 90],
-  ['retries', 'Local retries per exchange', 0, 3],
+  ['retries', 'Retries per exchange', 0, 3],
   ['maxCandidates', 'Maximum retained exchanges', 8, 2000],
   ['retentionDays', 'Retention in days', 1, 90],
   ['historyDays', 'Archive lookback in days', 0, 7]
@@ -47,11 +47,11 @@ export function PersonalitySemanticHumour({ state, disabled, change }: {
 
   function save(patch: Partial<Config>) {
     const external = (patch.mode ?? config.mode) === 'hybrid' &&
-      Boolean(patch.mode || patch.cloudAccountId || patch.localAccountId);
+      (patch.mode !== undefined || patch.cloudAccountId !== undefined || patch.localAccountId !== undefined);
     if (!external) return void change('SEMANTIC_HUMOUR', { config: patch });
     modal.confirm({
       title: 'Allow cloud processing for this scope?',
-      content: 'When local classification is inconclusive, the selected OpenAI account can receive the eligible remark and its linked setup. Cloud requests count against both limits.',
+      content: 'If local classification is unavailable or inconclusive, the selected OpenAI account can receive the eligible remark and its linked setup. Cloud requests count against both limits.',
       okText: 'Allow cloud processing',
       onOk: () => change('SEMANTIC_HUMOUR', { config: patch, confirmCloud: true })
     });
@@ -59,16 +59,17 @@ export function PersonalitySemanticHumour({ state, disabled, change }: {
 
   const statuses = {
     deterministic: 'Deterministic only', paused: 'Waiting for active conversation learning',
-    unavailable: 'Local account unavailable. Deterministic learning is available.',
-    budget: 'Request limit reached. Deterministic learning is available.', enabled: 'Semantic processing enabled'
+    unavailable: 'No eligible classification account. Deterministic learning is available.',
+    budget: 'Request limit reached. Deterministic learning is available.',
+    enabled: state.cloudReady && !localReady ? 'Using the cloud classification account' : 'Semantic processing enabled'
   };
   return <div className="m-setting-rows">
     <SettingRow label="Local classification account" htmlFor={id + '-local'}>
-      <Select id={id + '-local'} className="full-width" value={config.localAccountId ?? undefined} showSearch
-        optionFilterProp="label" placeholder="Choose an Ollama account" options={local} disabled={disabled}
+      <Select id={id + '-local'} className="full-width" value={config.localAccountId ?? undefined} showSearch allowClear={config.mode !== 'local'}
+        optionFilterProp="label" placeholder="Optional Ollama account" options={local} disabled={disabled}
         onChange={localAccountId => save({ localAccountId: localAccountId ?? null })} />
     </SettingRow>
-    <SettingRow label="Cloud escalation account" htmlFor={id + '-cloud'}>
+    <SettingRow label="Cloud classification account" htmlFor={id + '-cloud'}>
       <Select id={id + '-cloud'} className="full-width" value={config.cloudAccountId ?? undefined} showSearch
         optionFilterProp="label" placeholder="Optional OpenAI account" options={cloud} disabled={disabled}
         onChange={cloudAccountId => save({ cloudAccountId: cloudAccountId ?? null })} />
@@ -77,7 +78,7 @@ export function PersonalitySemanticHumour({ state, disabled, change }: {
       <Select id={id + '-mode'} className="full-width" value={config.mode} disabled={disabled} options={[
         { value: 'deterministic', label: 'Deterministic only' },
         { value: 'local', label: 'Local semantic classification', disabled: !localReady },
-        { value: 'hybrid', label: 'Local classification with cloud escalation', disabled: !localReady || !cloudReady }
+        { value: 'hybrid', label: 'Automatic (local when available, cloud fallback)', disabled: !cloudReady }
       ]} onChange={mode => save({ mode })} />
     </SettingRow>
     <Typography.Paragraph role="status">{statuses[state.status]}</Typography.Paragraph>
