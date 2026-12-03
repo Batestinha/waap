@@ -1,4 +1,5 @@
 import { workspaceCapabilitySchema } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
+import { pluginAiTasksSchema, validatePluginAiTasks } from '../../../../packages/plugin-sdk/src/ai';
 import { memberSubscriptionSchema, validateMemberSubscriptions } from '../../../../packages/plugin-sdk/src/member-subscriptions';
 import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperations } from '../../../../packages/plugin-sdk/src/console-operations';
 import { pluginOwnsRolePermission } from '../../../../packages/plugin-sdk/src/manifest';
@@ -354,6 +355,7 @@ export const pluginPackageManifestSchema = z.object({
   databases: z.array(pluginDatabaseManifestSchema).default([]),
   ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),
   dataVersion: z.string().min(1).optional(),
+  aiTasks: pluginAiTasksSchema.optional(),
   scopeClock: scopeClockMetadataSchema.optional(),
   configuration: pluginConfigurationMetadataSchema.optional(),
   assistant: pluginAssistantMetadataSchema.optional(),
@@ -404,6 +406,7 @@ export const pluginPackageManifestSchema = z.object({
       message: 'Declaring an author requires schemaVersion 2 or later' });
   }
   if (manifest.schemaVersion === 3 && !manifest.memberSubscriptions) ctx.addIssue({ code: 'custom', path: ['memberSubscriptions'], message: 'Declare member subscriptions, using [] for none.' });
+  try { validatePluginAiTasks(manifest.aiTasks, manifest.messageNamespace); } catch (error) { ctx.addIssue({ code: 'custom', path: ['aiTasks'], message: String(error) }); }
   try { validateMemberSubscriptions(manifest); } catch (error) { ctx.addIssue({ code: 'custom', path: ['memberSubscriptions'], message: String(error) }); }
   try { validatePluginConsoleOperations(manifest); } catch (error) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['consoleOperations'], message: error instanceof Error ? error.message : String(error) });
@@ -610,6 +613,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     databases: packageManifest.databases,
     ownedData: packageManifest.ownedData,
     dataVersion: packageManifest.dataVersion,
+    ...(packageManifest.aiTasks && { aiTasks: packageManifest.aiTasks }),
     scopeClock: packageManifest.scopeClock,
     configuration: packageManifest.configuration,
     assistant: packageManifest.assistant,
@@ -640,10 +644,11 @@ export function assertPluginPackageDeclaresRelationships(packageManifest: Plugin
 }
 
 export function assertRegistryRelationshipsMatchPackage(
-  release: Pick<PluginPackageManifest, 'dependencies' | 'integrations' | 'memberSubscriptions'
+  release: Pick<PluginPackageManifest, 'dependencies' | 'integrations' | 'memberSubscriptions' | 'aiTasks'
     | 'operationCatalogVersion' | 'operationPermissions'>,
   packageManifest: PluginPackageManifest
 ): void {
+  compareJson('aiTasks', release.aiTasks ?? [], packageManifest.aiTasks ?? [], 'Registry');
   compareJson('memberSubscriptions', release.memberSubscriptions, packageManifest.memberSubscriptions, 'Registry');
   if (release.operationCatalogVersion === 1 || packageManifest.operationCatalogVersion === 1) {
     compareJson('operationCatalogVersion', release.operationCatalogVersion, packageManifest.operationCatalogVersion, 'Registry');
@@ -731,6 +736,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareJson('databases', runtimeManifest.databases ?? [], packageManifest.databases);
   compareJson('ownedData', runtimeManifest.ownedData ?? [], packageManifest.ownedData);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
+  compareJson('aiTasks', runtimeManifest.aiTasks ?? [], packageManifest.aiTasks ?? []);
   compareJson('scopeClock', runtimeManifest.scopeClock ?? null, packageManifest.scopeClock ?? null);
   compareJson('consoleOperations', runtimeManifest.consoleOperations ?? [], packageManifest.consoleOperations);
   compareJson('configuration', runtimeManifest.configuration ? pluginConfigurationMetadataSchema.parse(runtimeManifest.configuration) : null, packageManifest.configuration ?? null);

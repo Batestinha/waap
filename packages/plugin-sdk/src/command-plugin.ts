@@ -12,6 +12,7 @@ export interface PluginDiagnosticLogger {
 }
 
 export interface PluginCommandContext {
+  ai?: import('./ai').PluginAi | undefined;
   router: PluginCommandRouter;
   i18n: Partial<PluginTranslationService> & { translator(locale: string): TranslateFn };
   logger?: PluginDiagnosticLogger | undefined;

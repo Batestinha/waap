@@ -35,6 +35,26 @@ standings service instead (Admin Assistant:
 
 The sections below describe the contracts in the order they were added.
 
+## AI tasks (core API 0.3.57)
+
+Declare each model-backed feature in `aiTasks` in the runtime manifest and `wa-plugin.json`. Copy the same declarations into the WABS release entry. The description key belongs in the plugin's message catalog. Each declaration specifies the lowest usable tier and whether the feature can run without AI.
+
+```ts
+const aiTasks = [{
+  id: 'translate-event',
+  descriptionKey: 'official.event-manager.help.translate',
+  operation: 'translation',
+  requirement: 'required',
+  tier: 'fast'
+}] as const;
+
+const result = await context.ai?.run('translate-event', { text, sourceLocale, targetLocale });
+if (result?.kind === 'text') return result.text;
+return t('official.event-manager.translate.unavailable');
+```
+
+Use `text` for a prompt and optional instructions, `structured` for a prompt with a JSON Schema, and `translation` for text and a language pair. Structured success returns a validated `value`. All three accept an abort signal. An unavailable result names the reason. A required feature reports unavailability, and an optional feature can continue using its fallback. WABP binds the invocation's scope and plugin identity, selects the model and records usage.
+
 ## Plugin relationships
 
 Declare `dependencies` and `integrations` in both the runtime manifest and `wa-plugin.json`. Use an empty array when there are no entries. Each dependency names a `pluginId` and `versionRange` that WABP must resolve before the plugin can run. Each integration also includes a `description` of up to 280 characters describing the feature it enables. WABP shows these peers under **Supports**. A plugin must handle an integration being unavailable, including when the peer is disabled in the active scope. The registry version copies both arrays from the package. Use core API `^0.3.31` or a later compatible range so the host retains those declarations on installation.

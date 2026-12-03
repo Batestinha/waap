@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.67",
+  "version": "0.3.68",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -15,6 +15,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./ai": {
+      "types": "./dist/ai.d.ts",
+      "default": "./dist/ai.js"
     },
     "./templates": {
       "types": "./dist/templates.d.ts",
@@ -403,6 +407,7 @@
       "clock": [
         "dist/clock.d.ts"
       ],
+      "ai": ["dist/ai.d.ts"],
       "i18n": [
         "dist/i18n.d.ts"
       ],

@@ -4,6 +4,7 @@ import type { PluginEphemeralStore } from './ephemeral-store';
 import type { PluginServiceCaller, PluginServiceRegistration } from './services';
 
 export interface ServicePluginContext {
+  ai?: import('./ai').PluginAi | undefined;
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   pluginId: string;
   manifest: PluginManifest;

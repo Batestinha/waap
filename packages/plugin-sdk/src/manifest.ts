@@ -2,6 +2,7 @@ import { validateWorkspaceOwners, type WorkspaceCapability } from './workspace-c
 import type { z } from 'zod';
 import { validatePluginConsoleOperations, type PluginConsoleOperationDeclaration } from './console-operations';
 import { validatePluginConfigurationMetadata, type PluginConfigurationMetadata } from './configuration';
+import { validatePluginAiTasks, type PluginAiTask } from './ai';
 import { validateMemberSubscriptions } from './member-subscriptions';
 import { scopeClockMetadataSchema, type ScopeClockMetadata } from './clock';
 import { workflowActionDeclarationSchema, type WorkflowActionDeclaration } from './workflows';
@@ -333,6 +334,7 @@ export interface PluginManifest {
   workspaceCapabilities?: WorkspaceCapability[] | undefined;
   consoleOperations?: PluginConsoleOperationDeclaration[] | undefined;
   configuration?: PluginConfigurationMetadata | undefined;
+  aiTasks?: PluginAiTask[] | undefined;
   scopeClock?: ScopeClockMetadata | undefined;
   pluginId: string;
   /**
@@ -381,6 +383,10 @@ export interface PluginManifest {
 export function validatePluginManifest(manifest: PluginManifest): PluginManifest {
   validateWorkspaceOwners([manifest]);
   validateMemberSubscriptions(manifest);
+  validatePluginAiTasks(manifest.aiTasks, manifest.messageNamespace);
+  for (const task of manifest.aiTasks ?? []) {
+    if (!manifest.defaultMessages[task.descriptionKey]) throw new Error('Missing AI task description: ' + task.descriptionKey);
+  }
   validatePluginConsoleOperations(manifest);
   validatePluginConfigurationMetadata(manifest);
   if (manifest.scopeClock) scopeClockMetadataSchema.parse(manifest.scopeClock);

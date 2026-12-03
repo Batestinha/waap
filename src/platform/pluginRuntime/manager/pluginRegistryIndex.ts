@@ -1,5 +1,6 @@
 import { workspaceCapabilitySchema } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
 import { PLUGIN_HOST_CONTRACT_PATTERN } from '../manifest';
+import { pluginAiTasksSchema, validatePluginAiTasks } from '../../../../packages/plugin-sdk/src/ai';
 import { memberSubscriptionSchema, validateMemberSubscriptions } from '../../../../packages/plugin-sdk/src/member-subscriptions';
 import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperations } from '../../../../packages/plugin-sdk/src/console-operations';
 import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
@@ -46,6 +47,7 @@ export const registryPluginVersionSchema = z.object({
   version: semverSchema,
   coreApiRange: semverRangeSchema,
   dataVersion: z.string().min(1).optional(),
+  aiTasks: pluginAiTasksSchema.optional(),
   scopeClock: scopeClockMetadataSchema.optional(),
   configuration: pluginConfigurationMetadataSchema.optional(),
   consoleOperations: z.array(pluginConsoleOperationDeclarationSchema).optional(),
@@ -145,6 +147,7 @@ export const registryPluginSchema = z.object({
   for (const [index, version] of plugin.versions.entries()) {
     const relationshipProblem = pluginRelationshipProblem(plugin.pluginId, version);
     if (relationshipProblem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index], message: relationshipProblem });
+    try { validatePluginAiTasks(version.aiTasks, version.messageNamespace ?? plugin.pluginId); } catch (error) { ctx.addIssue({ code: 'custom', path: ['versions', index, 'aiTasks'], message: String(error) }); }
     try { validateMemberSubscriptions({ pluginId: plugin.pluginId, ...version }); } catch (error) { ctx.addIssue({ code: 'custom', path: ['versions', index, 'memberSubscriptions'], message: String(error) }); }
     try { validatePluginConsoleOperations({ pluginId: plugin.pluginId, ...version }); } catch (error) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index, 'consoleOperations'], message: error instanceof Error ? error.message : String(error) });
