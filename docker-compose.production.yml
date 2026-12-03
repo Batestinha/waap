@@ -167,16 +167,9 @@ services:
   lifecycle-broker:
     profiles: ["standalone"]
 
+  # The viewer is its own component here (ops/web-viewer), released apart from WABP.
   whatsapp-web-runtime:
-    profiles: !reset []
-    build: !reset null
-    pull_policy: never
-    restart: "no"
-    image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
-    volumes: !override
-      - { type: volume, source: whatsapp-web-ipc, target: /run/wabp-web, volume: { nocopy: true } }
-      - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
-      - { type: volume, source: operator-console-whatsapp-web, target: /app/data/operator-console-whatsapp-web, volume: { nocopy: true } }
+    profiles: !override ["standalone"]
 
   operator-console:
     <<: *wabp-production-application

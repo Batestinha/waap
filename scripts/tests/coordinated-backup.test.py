@@ -67,7 +67,7 @@ class CoordinatedBackupTests(unittest.TestCase):
                 self.events.append("stop viewer")
                 return
             self.events.append("stop")
-            self.assertEqual(command[-7:], ["stop", "--timeout", "90", "bot", "operator-console", "whatsapp-web-runtime", "worker"])
+            self.assertEqual(command[-6:], ["stop", "--timeout", "90", "bot", "operator-console", "worker"])
             if self.writer_failure:
                 raise manifest.ManifestError("synthetic writer stop failure")
 

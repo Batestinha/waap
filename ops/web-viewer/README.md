@@ -4,9 +4,9 @@ The browser runtime behind the console's WhatsApp Web window, as its own image
 and service. Updating or rolling back Chromium here restarts neither the console
 nor a bot. See [upstream-dependent components](../../docs/upstream-components.md).
 
-**Status: not in production yet.** The runtime inside the WABP release
-(`whatsapp-web-runtime` in `docker-compose.yml`) is still the live one. Never run
-both: they share the control socket, `/dev/video71` and the browser profiles.
+A WABP release that contains this component no longer starts
+`whatsapp-web-runtime` in production; other installs keep it. Never run both:
+they share the control socket, `/dev/video71` and the browser profiles.
 
 | File | Purpose |
 | --- | --- |
@@ -14,6 +14,17 @@ both: they share the control socket, `/dev/video71` and the browser profiles.
 | `package.json`, `package-lock.json` | Puppeteer, the only npm dependency. |
 | `compose.yaml` | The service: same isolation, volumes and network as the runtime inside WABP. |
 | `topomare-wabp-web-viewer.service` | Starts with WABP and stops with it. A coordinated backup stops it too. |
+
+## Cutover order
+
+Each step needs the one before it, and a rehearsed rollback.
+
+1. Build, sign and publish the viewer image, and install the host files below. Do not start the unit.
+2. Remove `whatsapp-web-runtime` from WABP's `securityServices` with the signed profile transition.
+3. Activate the WABP release that no longer manages the runtime. `up` leaves the old container running.
+4. Remove that container by its exact ID, then start `topomare-wabp-web-viewer.service`.
+
+To roll back: stop the unit, restore the profile entry, reactivate the previous WABP release.
 
 ## Host files
 

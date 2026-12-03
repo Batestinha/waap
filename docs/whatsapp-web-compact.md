@@ -168,22 +168,21 @@ new incidents and rolls back a candidate that fails verification.
 
 ## Media runtime qualification
 
-The signed console image also supplies the `whatsapp-web-runtime` service.
-When enabled, the console uses `/run/wabp-web/control.sock` in the shared
+In production the runtime is its own component, released apart from WABP: see
+[`ops/web-viewer`](../ops/web-viewer/README.md). Elsewhere the console image
+supplies it as the `whatsapp-web-runtime` service. When enabled, the console uses `/run/wabp-web/control.sock` in the shared
 private volume. The runtime runs as UID/GID 62003. Both services see the same
 existing LocalAuth volumes, so account-specific paths within those volumes
 continue to resolve to the existing profiles.
 
 Provision `/dev/video71` through the host's v4l2loopback configuration with
 `exclusive_caps=1`. Give the runtime's supplemental video group read and
-write access to that node and map it only into `whatsapp-web-runtime`. The
+write access to that node and map it only into the runtime. The
 host must create the node before the signed console plane starts.
 
-Before staging the first release with the companion, use the signed host
-profile transition to add `whatsapp-web-runtime` to WABP's
-`securityServices`. Leave the current service overlay installed until WABP's
-coordinated activation selects the new source. That activation installs the
-matching overlay and restores the previous overlay and source on rollback.
+WABP's `securityServices` in the signed host profile must not list
+`whatsapp-web-runtime` once the component runs. The signed profile transition
+removes it before that release is staged.
 
 Keep `WABP_WEB_MEDIA_ROLLOUT=off` until the fixture release is staged. For
 fixture qualification set `WABP_WEB_RUNTIME_SOCKET=/run/wabp-web/control.sock`,
