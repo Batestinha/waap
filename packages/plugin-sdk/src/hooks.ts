@@ -98,6 +98,7 @@ export interface PluginParticipantChangeEvent extends PluginBaseEvent {
   groupDisplayName?: string | undefined;
   actorIdentity?: PluginParticipantIdentity | undefined;
   affectedIdentities: PluginParticipantIdentity[];
+  /** Only the bot this runtime runs on. `getOperatorBots` (Core API 0.3.59) lists the operator's other bots too. */
   botIdentityIds: string[];
   action:
     | 'join'

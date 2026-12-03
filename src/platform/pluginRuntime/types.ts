@@ -103,6 +103,7 @@ export interface PluginCommandContext {
   getUserProfileNames?(wids: string[]): Promise<WhatsAppUserProfileNames[]>;
   isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
+  getOperatorBots?: import('../../../packages/plugin-sdk/src/operator-bots').PluginGetOperatorBots | undefined;
   resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
   resolveIdentityReference?(reference: string): Promise<StableIdentityAddressResolution>;
   resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
@@ -239,6 +240,7 @@ export interface PluginServiceRegistrationContext {
   getUserProfileNames?(wids: string[]): Promise<WhatsAppUserProfileNames[]>;
   isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
+  getOperatorBots?: import('../../../packages/plugin-sdk/src/operator-bots').PluginGetOperatorBots | undefined;
   resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
   resolveIdentityReference?(reference: string): Promise<StableIdentityAddressResolution>;
   resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;

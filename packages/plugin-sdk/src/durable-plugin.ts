@@ -53,6 +53,8 @@ export interface DurablePluginCapabilities {
   mediaStore?: PluginMediaStore | undefined;
   getAuthoritativeGroupParticipantSnapshot?(groupWid: string): Promise<GroupParticipantSnapshot>;
   getCurrentBotWid?(): Promise<string | undefined>;
+  /** Core API 0.3.59: every bot of this operator, also stopped ones; throws rather than return part of the list. */
+  getOperatorBots?: import('./operator-bots').PluginGetOperatorBots | undefined;
   resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
   resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
   pollVoteReadbackFor?(pollWaMsgId: string, options?: PollVoteReadbackOptions): Promise<PollVoteReadback>;

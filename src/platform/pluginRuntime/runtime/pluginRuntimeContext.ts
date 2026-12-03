@@ -149,6 +149,7 @@ export interface PluginRuntimeContext {
   getAuthoritativeGroupParticipantSnapshot?(groupWid: string): Promise<GroupParticipantSnapshot>;
   isKnownContact?(wid: string): Promise<boolean>;
   getCurrentBotWid?(): Promise<string | undefined>;
+  getOperatorBots?: import('../../../../packages/plugin-sdk/src/operator-bots').PluginGetOperatorBots | undefined;
   transportProviderReady?(providerId: string): Promise<boolean>;
   resolveIdentityAddress?(wid: string): Promise<StableIdentityAddressResolution>;
   resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;

@@ -189,6 +189,7 @@ export interface PluginEventDispatcherDeps {
     PluginRuntimeContext['getAuthoritativeGroupParticipantSnapshot']
   > | undefined;
   getCurrentBotWid?: NonNullable<PluginRuntimeContext['getCurrentBotWid']> | undefined;
+  getOperatorBots?: PluginRuntimeContext['getOperatorBots'];
   transportProviderReady?: NonNullable<PluginRuntimeContext['transportProviderReady']> | undefined;
   isKnownContact?: NonNullable<PluginRuntimeContext['isKnownContact']> | undefined;
   pollVoteReadbackFor?: ((
@@ -1269,6 +1270,7 @@ export class PluginEventDispatcher {
         ? { getAuthoritativeGroupParticipantSnapshot: this.deps.getAuthoritativeGroupParticipantSnapshot }
         : {}),
       ...(this.deps.getCurrentBotWid ? { getCurrentBotWid: this.deps.getCurrentBotWid } : {}),
+      ...(this.deps.getOperatorBots ? { getOperatorBots: this.deps.getOperatorBots } : {}),
       ...(this.deps.transportProviderReady
         ? { transportProviderReady: this.deps.transportProviderReady }
         : {}),

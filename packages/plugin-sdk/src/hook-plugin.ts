@@ -25,6 +25,8 @@ export interface PluginHookContext extends ServicePluginContext {
   /** Pending requests to join a group the plugin's scope covers (approve or reject with group actions). */
   getGroupMembershipRequests?: ((wid: string) => Promise<import('./transport').GroupMembershipRequest[]>) | undefined;
   getCurrentBotWid?: (() => Promise<string | undefined>) | undefined;
+  /** Core API 0.3.59: every bot of this operator, also stopped ones; throws rather than return part of the list. */
+  getOperatorBots?: import('./operator-bots').PluginGetOperatorBots | undefined;
   /** Community or standalone scope that owns member preferences and editions. */
   memberScopeFor?: import('./hook-plugin').PluginMemberScopeFor | undefined;
   listEnabledScopes?: (() => Promise<Array<{ scopeId: string }>>) | undefined;

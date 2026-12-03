@@ -19,6 +19,7 @@ export * from './participant-identity';
 
 export type { PluginContactCapabilities, PluginContactSaveInput, PluginContactSaveReceipt, PluginContactSnapshot } from './contacts';
 export type { PluginPrivateDeliveryStatus, PrivateDeliveryState, PrivateDeliveryStatus } from './private-delivery';
+export type { PluginGetOperatorBots, PluginOperatorBot } from './operator-bots';
 
 export type { ContactOperation, ChatOperation } from './operator-whatsapp';
 export * from './member-standing';

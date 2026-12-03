@@ -12,6 +12,7 @@ import type { BotPlugin } from '../../../src/platform/pluginRuntime/types';
 import type { NormalizedMessage } from '../../../src/platform/transport/transportTypes';
 import { identityAddressResolution } from '../../identityAddressTestDouble';
 import { enqueuePluginJob } from '../../../packages/plugin-sdk/src/jobs';
+import type { PluginGetOperatorBots } from '../../../packages/plugin-sdk/src/operator-bots';
 import { MessageAttachmentStore, deliveryAttachmentSettingKey } from '../../../src/platform/delivery/messageAttachmentStore';
 
 describe('PluginEventDispatcher', () => {
@@ -56,6 +57,14 @@ describe('PluginEventDispatcher', () => {
     expect(findUnique).not.toHaveBeenCalled();
     await expect(context.messageSlotsWithAttachments?.('scope-1')).resolves.toEqual(new Set([inherited, scoped]));
     expect(findUnique).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives hook and job contexts the operator’s bots, and leaves the method out where the host has none', async () => {
+    const bots = [{ identityId: 'identity-a', wids: ['111@s.whatsapp.net', '9001@lid'], current: true, running: true }];
+    const base = { plugins: [plugin('fixture.bots', [], {})], manager: managerMock({ enabled: { 'fixture.bots': true } }), actionExecutor: actionExecutorMock() };
+    const context = dispatcherFor({ ...base, getOperatorBots: async () => bots }).runtimeContextForPlugin('fixture.bots');
+    await expect(context.getOperatorBots?.()).resolves.toEqual(bots);
+    expect(dispatcherFor(base).runtimeContextForPlugin('fixture.bots').getOperatorBots).toBeUndefined();
   });
 
   it('binds host poll capabilities to runtime hook and job contexts', async () => {
@@ -1252,6 +1261,7 @@ function dispatcherFor(input: {
   releasePollSendReceipt?: ReturnType<typeof vi.fn> | undefined;
   deleteMessage?: ReturnType<typeof vi.fn> | undefined;
   messageAttachmentStore?: MessageAttachmentStore | undefined;
+  getOperatorBots?: PluginGetOperatorBots | undefined;
 }) {
   return new PluginEventDispatcher({
     plugins: input.plugins,
@@ -1277,6 +1287,7 @@ function dispatcherFor(input: {
       return identityAddressResolution(wid);
     },
     getCurrentBotWid: vi.fn().mockResolvedValue('bot@c.us'),
+    getOperatorBots: input.getOperatorBots,
     getAuthoritativeGroupParticipantSnapshot: vi.fn().mockResolvedValue({
       participants: [],
       providerId: 'whatsmeow',

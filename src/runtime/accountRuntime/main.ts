@@ -78,6 +78,7 @@ import {
 } from '../../platform/outbox/outboxDeliveryQueue';
 import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivateDelivery';
 import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
+import { operatorBotsOf } from '../../platform/governance/operatorBots';
 import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
 import { archiveView } from '../../platform/chatArchive/chatArchiveLineage';
 import { reconcileTransferredArchivePolicies } from '../../platform/chatArchive/archivePolicyTransfer';
@@ -1336,6 +1337,7 @@ async function main(): Promise<void> {
       return transport.getGroupParticipantSnapshot(groupWid, { requiredProviderId: 'whatsmeow' });
     },
     getCurrentBotWid: async () => transport.getCurrentBotWid().catch(() => undefined),
+    getOperatorBots: () => operatorBotsOf(prisma, config.RUNTIME_BINDING_ID),
     transportProviderReady: async (providerId) => {
       const status = await transport.getTransportStatus?.();
       return status?.components.some((component) =>
@@ -2753,6 +2755,7 @@ async function main(): Promise<void> {
       getUserProfileNames: (wids: string[]) => transport.getUserProfileNames(wids),
       isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
+      getOperatorBots: () => operatorBotsOf(prisma, config.RUNTIME_BINDING_ID),
       resolveIdentityAddress: (wid: string) => identityAddresses.resolveStableIdentity(wid),
       resolveIdentityReference: (reference: string) => identityAddresses.resolveStableIdentityReference(reference),
       resolveStableIdentityById: (identityId: string) => identityAddresses.resolveStableIdentityById(identityId),
@@ -2879,6 +2882,7 @@ async function main(): Promise<void> {
       getUserProfileNames: (wids: string[]) => transport.getUserProfileNames(wids),
       isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => currentBotWid ?? await transport.getCurrentBotWid().catch(() => undefined),
+      getOperatorBots: () => operatorBotsOf(prisma, config.RUNTIME_BINDING_ID),
       resolveIdentityAddress: (wid: string) => identityAddresses.resolveStableIdentity(wid),
       resolveIdentityReference: (reference: string) => identityAddresses.resolveStableIdentityReference(reference),
       resolveStableIdentityById: (identityId: string) => identityAddresses.resolveStableIdentityById(identityId),
