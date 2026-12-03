@@ -326,7 +326,7 @@ async function main(): Promise<void> {
       getUserProfileNames: (wids: string[]) => transport.getUserProfileNames(wids),
       isKnownContact: (wid: string) => transport.isKnownContact(wid),
       getCurrentBotWid: async () => transport.getCurrentBotWid().catch(() => undefined),
-      getOperatorBots: () => operatorBotsOf(prisma, config.RUNTIME_BINDING_ID),
+      getOperatorBots: () => operatorBotsOf(prisma, identityAddresses, config.RUNTIME_BINDING_ID),
       resolveIdentityAddress: (wid: string) => identityAddresses.resolveStableIdentity(wid),
       resolveIdentityReference: (reference: string) => identityAddresses.resolveStableIdentityReference(reference),
       resolveStableIdentityById: (identityId: string) => identityAddresses.resolveStableIdentityById(identityId),
@@ -416,7 +416,7 @@ async function main(): Promise<void> {
       return transport.getGroupParticipantSnapshot(groupWid, { requiredProviderId: 'whatsmeow' });
     },
     getCurrentBotWid: async () => transport.getCurrentBotWid().catch(() => undefined),
-    getOperatorBots: () => operatorBotsOf(prisma, config.RUNTIME_BINDING_ID),
+    getOperatorBots: () => operatorBotsOf(prisma, identityAddresses, config.RUNTIME_BINDING_ID),
     isKnownContact: (wid) => transport.isKnownContact(wid),
     sendText: (chatId, text, options) => transport.sendText(chatId, text, options),
     deleteMessage: (messageId) => transport.deleteMessage(messageId),
