@@ -167,7 +167,7 @@ describe('provider token usage', () => {
 
 describe('failover with routing and budgets', () => {
   it('cools down a missing local model and immediately tries cloud', async () => {
-    const accounts = [local('local', 0), account('cloud', 1)];
+    const accounts = [local('local', 0, { contextTokens: 32_000 }), account('cloud', 1)];
     const failureCodes: string[] = [];
     const model = failover(accounts, {
       local: async () => { throw new AssistantProviderRequestError('Ollama', 404, undefined, 'model missing'); },
@@ -181,7 +181,7 @@ describe('failover with routing and budgets', () => {
   });
 
   it('moves to cloud when creating a local client hits its deadline', async () => {
-    const accounts = [local('local', 0), account('cloud', 1)];
+    const accounts = [local('local', 0, { contextTokens: 32_000 }), account('cloud', 1)];
     const model = failover(accounts, {}, {
       task: { pluginId: 'official.example', locality: 'local-first' },
       attemptTimeoutMs: 20,
