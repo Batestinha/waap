@@ -57,7 +57,7 @@ describe('assistant web search', () => {
     const endpoint = nlAssistantControls.find((control) => control.id === 'plugin.official.nl-assistant.web.endpoint');
     expect(key?.storage).toEqual({ kind: 'bot-setting', key: 'assistant.webSearch.braveApiKey' });
     expect(provider?.storage).toEqual({ kind: 'bot-setting', key: 'assistant.webSearch.provider' });
-    expect(provider?.defaultValue).toBe('brave');
+    expect(provider?.defaultValue).toBeUndefined();
     expect(provider?.schema).toEqual({
       type: 'enum',
       enum: [
@@ -375,6 +375,30 @@ describe('assistant web search', () => {
     expect(String(searxFetch.mock.calls[0]?.[0])).toBe('http://searxng:8080/search?q=stl&format=json&categories=general');
     expect(JSON.stringify(searxFetch.mock.calls[0]?.[1])).not.toContain('brave-token');
     expect(JSON.stringify(searxFetch.mock.calls[0]?.[1])).not.toContain('X-Subscription-Token');
+  });
+
+  it('uses the bundled search address and honors stored providers and endpoints', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      new Response(JSON.stringify({ results: [], web: { results: [] } }), { status: 200 }));
+    const search = (entries: Record<string, string>, braveKey?: string) => searchConfiguredWeb({
+      query: 'Lisbon walking routes',
+      count: 1,
+      appConfig: { WABP_DEFAULT_SEARXNG_URL: 'http://wabp-bundled-searxng:8080' } as never,
+      settings: {
+        get: async key => Object.hasOwn(entries, key) ? { value: entries[key] } : null,
+        getSecret: async () => braveKey
+      },
+      fetchFn
+    });
+
+    await search({});
+    expect(fetchFn.mock.lastCall?.[0]).toMatchObject({ origin: 'http://wabp-bundled-searxng:8080', pathname: '/search' });
+    await search({ 'assistant.webSearch.provider': 'searxng', 'assistant.webSearch.endpoint': 'https://search.example.org' });
+    expect(fetchFn.mock.lastCall?.[0]).toMatchObject({ origin: 'https://search.example.org', pathname: '/search' });
+    await search({}, 'saved-brave-key');
+    expect(fetchFn.mock.lastCall?.[0]).toMatchObject({ origin: 'https://api.search.brave.com' });
+    await search({ 'assistant.webSearch.provider': 'brave' }, 'saved-brave-key');
+    expect(fetchFn.mock.lastCall?.[0]).toMatchObject({ origin: 'https://api.search.brave.com' });
   });
 
   it('calls only the fixed URL for each keyed service and drops unsafe result URLs', async () => {

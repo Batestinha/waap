@@ -92,6 +92,7 @@ export const appConfigSchema = z.object({
   ...topomareDeploymentEnvShape,
   /** WABP's own member archive site (standalone): its public origin; members sign in with links from the bot. */
   WABP_ARCHIVE_PUBLIC_URL: optionalUrlString,
+  WABP_DEFAULT_SEARXNG_URL: optionalUrlString,
   EVENT_CALENDAR_PUBLICATION_MODE: z.enum(['legacy', 'dual', 'workspace']).default('legacy'),
   WORKSPACE_CONNECTOR_BASE_URL: optionalUrlString,
   WORKSPACE_CONNECTOR_OIDC_ISSUER: optionalUrlString,
@@ -180,6 +181,7 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'APP_BASE_URL',
   ...TOPOMARE_DEPLOYMENT_ENV_KEYS,
   'WABP_ARCHIVE_PUBLIC_URL',
+  'WABP_DEFAULT_SEARXNG_URL',
   'EVENT_CALENDAR_PUBLICATION_MODE',
   'WORKSPACE_CONNECTOR_BASE_URL',
   'WORKSPACE_CONNECTOR_OIDC_ISSUER',

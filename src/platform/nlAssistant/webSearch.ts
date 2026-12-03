@@ -381,9 +381,15 @@ export async function searchConfiguredWeb(input: AssistantWebSearchRequest & {
   fetchFn?: typeof fetch | undefined;
 }): Promise<WebSearchHit[]> {
   const settings = input.settings ?? new BotSettingsService();
-  const provider = await configuredProvider(settings);
+  const configured = await configuredProvider(settings);
+  const defaultOrigin = input.appConfig.WABP_DEFAULT_SEARXNG_URL;
+  // An existing Brave key also represents an implicit selection on older installs.
+  const legacyBraveKey = !configured && defaultOrigin
+    ? (await settings.getSecret(ASSISTANT_WEB_SEARCH_API_KEY_SETTING, input.appConfig))?.trim()
+    : undefined;
+  const provider = configured ?? (defaultOrigin && !legacyBraveKey ? 'searxng' : 'brave');
   if (provider === 'searxng') {
-    const origin = await settingString(settings, ASSISTANT_WEB_SEARCH_ENDPOINT_SETTING);
+    const origin = (await settingString(settings, ASSISTANT_WEB_SEARCH_ENDPOINT_SETTING)) ?? defaultOrigin;
     if (!origin) throw new AssistantWebSearchError('not_configured');
     return searxngWebSearch({
       query: input.query,
@@ -395,7 +401,7 @@ export async function searchConfiguredWeb(input: AssistantWebSearchRequest & {
   }
   const keyed = keyedWebSearch[provider];
   if (!keyed) throw new AssistantWebSearchError('not_configured');
-  const apiKey = (await settings.getSecret(keyed.setting, input.appConfig))?.trim();
+  const apiKey = legacyBraveKey || (await settings.getSecret(keyed.setting, input.appConfig))?.trim();
   if (!apiKey) throw new AssistantWebSearchError('not_configured');
   return keyed.search({
     query: input.query,
@@ -499,9 +505,9 @@ function outcome(
   };
 }
 
-async function configuredProvider(settings: WebSearchSettings): Promise<AssistantWebSearchProvider> {
+async function configuredProvider(settings: WebSearchSettings): Promise<AssistantWebSearchProvider | undefined> {
   const value = await settingString(settings, ASSISTANT_WEB_SEARCH_PROVIDER_SETTING);
-  if (!value) return 'brave';
+  if (!value) return undefined;
   if ((ASSISTANT_WEB_SEARCH_PROVIDERS as readonly string[]).includes(value)) return value as AssistantWebSearchProvider;
   throw new AssistantWebSearchError('not_configured');
 }

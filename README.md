@@ -49,9 +49,16 @@ private image pull may prompt for a GitHub token with `read:packages`.
 4. Add the bot's groups or community, then install plugins from the
    **Plugins** page.
 
-That is the whole installation: PostgreSQL, Redis, the console and a small
-lifecycle service all run in Compose, and each linked account gets its own bot
-container. Database migrations run when the console starts.
+PostgreSQL, Redis, SearXNG, the console and a small lifecycle service run in
+Compose, and each linked account gets its own bot container. Database migrations
+run when the console starts.
+
+SearXNG provides the default backend for the assistant's web search on a fresh
+install. Its HTTP service is reachable only over the installation's Docker
+network. Enable **Web search** in the assistant settings for each scope that
+should be able to search. SearXNG sends search terms to its configured public
+search engines. An existing search-provider selection or Brave key still takes
+precedence.
 
 ### Reaching the console from other machines
 

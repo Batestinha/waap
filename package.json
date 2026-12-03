@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-bot-platform",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "A TypeScript WhatsApp bot hosting platform with an admin bot, scoped governance, runtime jobs, and optional plugins.",
   "private": true,
   "license": "MIT",

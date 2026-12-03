@@ -201,8 +201,7 @@ export const nlAssistantControls: ControlDescriptor[] = [
     description: 'Which search service the bot calls for every scope that allows web search. Each keyed service uses its own key. SearXNG uses the search address and no key.',
     order: 148,
     schema: { type: 'enum', enum: ASSISTANT_WEB_SEARCH_PROVIDERS.map((value) => ({ value, label: webSearchServiceLabels[value] })) },
-    ui: { widget: 'select', helpText: 'Applies to the whole bot. Brave is the default when this is unset.' },
-    defaultValue: ASSISTANT_WEB_SEARCH_PROVIDERS[0]
+    ui: { widget: 'select', helpText: 'Applies to the whole bot. Leave blank to use the installation default.' }
   }),
   assistantBotSetting({
     id: 'plugin.official.nl-assistant.web.endpoint',
@@ -214,7 +213,7 @@ export const nlAssistantControls: ControlDescriptor[] = [
     ui: {
       widget: 'text',
       placeholder: 'http://searxng:8080',
-      helpText: 'Example: https://search.example.com or http://searxng:8080. Stored for the whole bot. Clear the field to remove it.'
+      helpText: 'Example: https://search.example.com or http://searxng:8080. Leave blank to use the installation address.'
     }
   }),
   assistantBotSetting({

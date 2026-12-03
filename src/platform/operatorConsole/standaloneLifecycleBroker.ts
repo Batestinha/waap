@@ -57,6 +57,7 @@ const INSTALLATION_ENV = [
   // Former name, read by docker-compose.yml when the new one is unset.
   'PLUGIN_OFFICIAL_REGISTRY_URL',
   'WABP_ARCHIVE_PUBLIC_URL',
+  'WABP_DEFAULT_SEARXNG_URL',
   'NODE_ENV'
 ] as const;
 

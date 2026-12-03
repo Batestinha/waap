@@ -63,7 +63,8 @@ esac`);
     expect(run().status).toBe(0);
     expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('WABP_TEST_SETTING=existing\n');
     const calls = readFileSync(join(folder, 'calls'), 'utf8');
-    expect(calls).toContain('up -d --no-build --pull never postgres redis operator-console lifecycle-broker');
+    expect(calls).toContain('pull postgres redis searxng');
+    expect(calls).toContain('up -d --wait --wait-timeout 240 --no-build --pull never postgres redis searxng operator-console lifecycle-broker');
     expect(calls).toContain('--env-file .env --env-file .wabp-image.env');
   });
   it('rejects a changed release before invoking Docker', () => {

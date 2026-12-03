@@ -62,6 +62,7 @@ x-wa-bot-app: &wa-bot-app
     WABS_DISABLED: ${WABS_DISABLED:-${PLUGIN_DISABLE_OFFICIAL_REGISTRY:-false}}
     PLUGIN_SOURCE_INDEX_PATHS: ${PLUGIN_SOURCE_INDEX_PATHS:-${PLUGIN_REGISTRY_INDEX_PATHS:-}}
     PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}
+    WABP_DEFAULT_SEARXNG_URL: ${WABP_DEFAULT_SEARXNG_URL-http://wabp-bundled-searxng:8080}
     LOG_LEVEL: ${LOG_LEVEL:-info}
     # WABP's own member archive site (optional): its public origin. Bots then send members one-time sign-in links.
     WABP_ARCHIVE_PUBLIC_URL: ${WABP_ARCHIVE_PUBLIC_URL:-}
@@ -128,6 +129,57 @@ services:
       retries: 4
       start_period: 120s
       start_interval: 2s
+    restart: unless-stopped
+
+  searxng:
+    # SearXNG 2026.11.23. The release installer pulls this public image by digest.
+    image: ghcr.io/searxng/searxng@sha256:a7fc607aa6723f5a8982105bcc5ffba4d1b9fc7c6922a31a88d6e4cba49ef12a
+    user: "977:977"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    memswap_limit: 768m
+    cpus: 1.0
+    pids_limit: 256
+    tmpfs:
+      - /tmp:size=32m,mode=1777,nosuid,nodev
+      - /etc/searxng:size=1m,mode=1777,nosuid,nodev
+      - /var/cache/searxng:size=64m,mode=1777,nosuid,nodev
+    environment:
+      FORCE_OWNERSHIP: "false"
+      SEARXNG_BASE_URL: http://wabp-bundled-searxng:8080/
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        umask 077
+        secret=$$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]')
+        test "$${#secret}" -eq 64
+        cat > /etc/searxng/settings.yml <<EOF
+        use_default_settings: true
+        general:
+          instance_name: WABP search
+          enable_metrics: false
+        server:
+          secret_key: "$$secret"
+          limiter: false
+          public_instance: false
+          image_proxy: false
+        search:
+          formats: [html, json]
+        EOF
+        exec /usr/local/searxng/entrypoint.sh
+    healthcheck:
+      test: ["CMD", "/usr/local/searxng/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+      start_interval: 2s
+    networks:
+      wabp-integration:
+        aliases: [wabp-bundled-searxng]
     restart: unless-stopped
 
   migrate:
@@ -275,6 +327,7 @@ services:
       PLUGIN_ALLOW_LOCAL_DEV: ${PLUGIN_ALLOW_LOCAL_DEV:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       WABP_ARCHIVE_PUBLIC_URL: ${WABP_ARCHIVE_PUBLIC_URL:-}
+      WABP_DEFAULT_SEARXNG_URL: ${WABP_DEFAULT_SEARXNG_URL-http://wabp-bundled-searxng:8080}
       WABP_ARCHIVE_PORT: ${WABP_ARCHIVE_PORT:-3101}
       OPERATOR_CONSOLE_HOST: ${OPERATOR_CONSOLE_HOST:-0.0.0.0}
       OPERATOR_CONSOLE_PORT: ${OPERATOR_CONSOLE_PORT:-3100}

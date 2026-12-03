@@ -19,6 +19,10 @@ services:
     profiles:
       - local-infra
 
+  searxng:
+    profiles:
+      - local-infra
+
 networks:
   # Created by the main project; account projects only join it.
   wabp-integration:

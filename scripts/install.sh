@@ -139,8 +139,8 @@ wabp_install() (
   # Pin the WABP images even if the caller has image overrides in the shell.
   unset WABP_APPLICATION_IMAGE WABP_OPERATOR_CONSOLE_IMAGE
   "${compose[@]}" config -q
-  "${compose[@]}" pull postgres redis
-  "${compose[@]}" up -d --no-build --pull never postgres redis operator-console lifecycle-broker
+  "${compose[@]}" pull postgres redis searxng
+  "${compose[@]}" up -d --wait --wait-timeout 240 --no-build --pull never postgres redis searxng operator-console lifecycle-broker
   local deadline=$((SECONDS+240)) url
   while (( SECONDS < deadline )); do
     if provider=$("${compose[@]}" exec -T operator-console node -e '
