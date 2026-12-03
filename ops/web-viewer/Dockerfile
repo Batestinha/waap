@@ -4,7 +4,7 @@
 # URL or bot secret. Build from the repository root:
 #   docker build -f ops/web-viewer/Dockerfile .
 # node:22-bookworm-slim, reviewed 2026-08-20.
-FROM docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436
+FROM docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436 AS viewer
 
 ENV PUPPETEER_SKIP_DOWNLOAD=true PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
