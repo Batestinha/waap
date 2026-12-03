@@ -1,6 +1,7 @@
 import type { MessageCatalog } from '../../../platform/i18n';
 
 export const assistantMessages: MessageCatalog = {
+  'official.nl-assistant.ai.humour': 'Recognise humour in eligible exchanges.',
   'official.nl-assistant.help.command.personality.title': 'Personality development',
   'official.nl-assistant.help.command.personality.description': 'Inspect or manage this bot’s learning for the current scope.',
   'official.nl-assistant.help.command.personality.example': 'Use /assistant personality review to collect feedback across the groups in this scope.',

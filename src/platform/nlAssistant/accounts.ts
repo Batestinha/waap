@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
+import { modelCandidates, tierModels, type TierModels } from './modelTiers';
 import type { AppConfig } from '../config/runtimeConfig';
 import { readFileSync } from 'node:fs';
 import { logger } from '../logging/logger';
@@ -10,8 +11,6 @@ import {
   ASSISTANT_CONVERSATION_TASK,
   monthlyLimitReached,
   ASSISTANT_TURN_OUTPUT_TOKENS,
-  DEFAULT_CLOUD_CONTEXT_TOKENS,
-  assistantAccountContextTokens,
   assistantAccountIsCooling,
   assistantAccountLocality,
   estimatePromptTokens,
@@ -55,7 +54,7 @@ const BACKOFF_BASE_MS = 30_000;
 const BACKOFF_MAX_MS = 3_600_000;
 const REPORTED_RESET_MAX_MS = 7 * 24 * 3_600_000;
 
-export interface AssistantAccountRecord {
+export interface AssistantAccountRecord extends TierModels {
   id: string;
   label: string;
   provider: ExternalAssistantModelProvider;
@@ -179,6 +178,10 @@ export class PrismaAssistantAccountRouteStore implements AssistantAccountRouteSt
   }
 
   async recordSuccess(account: AssistantAccountRecord, now: Date): Promise<void> {
+    if (account.modelCooldowns && typeof account.modelCooldowns === 'object' && Object.hasOwn(account.modelCooldowns, account.model)) {
+      await this.db.$executeRaw`UPDATE "AssistantModelAccount" SET "modelCooldowns" = "modelCooldowns" - ${account.model}::text
+        WHERE id = ${account.id} AND "modelCooldowns"->>${account.model} = ${String((account.modelCooldowns as Record<string, unknown>)[account.model])}`;
+    }
     // Healthy turns write nothing; only a change of state touches the row.
     if (account.health === 'ready' && account.consecutiveFailures === 0 && !account.cooldownUntil) return;
     await this.db.assistantModelAccount.update({
@@ -188,9 +191,18 @@ export class PrismaAssistantAccountRouteStore implements AssistantAccountRouteSt
   }
 
   async recordFailure(account: AssistantAccountRecord, failure: AssistantFailure, now: Date): Promise<void> {
+    const state = assistantFailureUpdate(account, failure, now);
+    if (account.baseModel && failure.kind !== 'auth' && (state.cooldownUntil || failure.code === 'http_404') &&
+      new Set(Object.values(tierModels({ ...account, model: account.baseModel })).filter(Boolean)).size > 1) {
+      const until = (state.cooldownUntil ?? new Date(+now + BACKOFF_BASE_MS)).toISOString();
+      await this.db.$executeRaw`UPDATE "AssistantModelAccount" SET "modelCooldowns" = COALESCE("modelCooldowns", '{}'::jsonb)
+        || jsonb_build_object(${account.model}::text, ${until}::text) WHERE id = ${account.id}
+        AND ${account.model} IN (model, "fastModel", "frontierModel")`;
+      return;
+    }
     await this.db.assistantModelAccount.update({
       where: { id: account.id },
-      data: assistantFailureUpdate(account, failure, now)
+      data: state
     });
   }
 }
@@ -351,9 +363,11 @@ async function listApiAccountModels(account: AssistantAccountRecord, apiKey: str
 export async function listAssistantAccountModels(account: AssistantAccountRecord, appConfig: AppConfig, options: {
   fetchFn?: typeof fetch | undefined;
   runtime?: AssistantSubscriptionRuntime | undefined;
+  onConfirmed?: (models: AssistantModelOption[]) => void;
 } = {}): Promise<AssistantModelCatalog> {
   const withCurrent = (models: AssistantModelOption[], source: AssistantModelCatalog['source']): AssistantModelCatalog => {
     const unique = uniqueModels(models);
+    if (source !== 'suggested') options.onConfirmed?.(unique);
     return { source, models: unique.some((model) => model.id === account.model) ? unique : [{ id: account.model, label: account.model }, ...unique] };
   };
   if (account.accessType === 'subscription') {
@@ -431,7 +445,7 @@ interface RoutedOperation<T> {
  * The router narrows the list to the task's locality (a scope that keeps AI
  * local overrides it), the prompt's size and each monthly limit. */
 export class FailoverAssistantModel implements AssistantModel {
-  readonly turnBudgetMs = ASSISTANT_FAILOVER_BUDGET_MS;
+  get turnBudgetMs(): number { return this.options.turnBudgetMs ?? ASSISTANT_FAILOVER_BUDGET_MS; }
   private readonly calls: AssistantModelCallRecord[] = [];
   private readonly skipped: AssistantRouteSkip[] = [];
 
@@ -439,6 +453,7 @@ export class FailoverAssistantModel implements AssistantModel {
     store: AssistantAccountRouteStore;
     createModel: AssistantAccountModelFactory;
     attemptTimeoutMs: number;
+    turnBudgetMs?: number | undefined;
     now?: (() => Date) | undefined;
     task?: AssistantTask | undefined;
     /** Read once per turn; a read error stops the turn rather than risk the cloud. */
@@ -488,9 +503,8 @@ export class FailoverAssistantModel implements AssistantModel {
       this.options.scopeLocality?.() ?? Promise.resolve<AssistantScopeLocality>('any'),
       this.options.budget?.snapshot(now())
     ]);
-    const accounts = input.eligible ? available.filter(input.eligible) : available;
-    const promptTokens = typeof input.promptTokens === 'number' ? input.promptTokens
-      : accounts.some(account => assistantAccountContextTokens(account) < DEFAULT_CLOUD_CONTEXT_TOKENS) ? input.promptTokens() : 0;
+    const accounts = available;
+    const promptTokens = typeof input.promptTokens === 'number' ? input.promptTokens : input.promptTokens();
     const failures: Array<{ accountId: string; code: string }> = [];
     const installation = snapshot?.installation;
     if (installation && monthlyLimitReached(installation.limits, usageTotals(installation.usage))) {
@@ -498,27 +512,32 @@ export class FailoverAssistantModel implements AssistantModel {
       throw new AssistantAccountsExhaustedError(failures, this.usageSummary());
     }
     const plan = planAssistantRoute({
-      accounts, now: now(), task: task.locality, scope, promptTokens, outputTokens: input.outputTokens,
+      accounts, now: now(), task: task.locality, scope, tier: task.tier, eligible: input.eligible, promptTokens, outputTokens: input.outputTokens,
       usage: (accountId) => usageTotals(snapshot?.accounts.get(accountId))
     });
     this.skipped.push(...plan.skipped);
+    const blockedAccounts = new Set<string>();
     for (const account of plan.attempts) {
+      if (blockedAccounts.has(account.id)) continue;
+      const taskUsage = { taskId: task.id ?? 'reply', requested: task.tier ?? 'balanced' as const, served: account.servedTier, model: account.model };
       input.signal?.throwIfAborted();
-      if (input.eligible && this.options.scopeLocality && assistantAccountLocality(account) === 'cloud' &&
+      if (this.options.scopeLocality && assistantAccountLocality(account) === 'cloud' &&
         await this.options.scopeLocality() === 'local-only') {
         failures.push({ accountId: account.id, code: 'locality_local_only' });
         continue;
       }
       const remaining = deadline - now().getTime();
       if (remaining <= 0) break;
+      const reservationTime = now();
       if (this.options.budget) {
         const reservation = await this.options.budget.reserveCall({
           account: { id: account.id, monthlyCallLimit: account.monthlyCallLimit ?? null, monthlyTokenLimit: account.monthlyTokenLimit ?? null },
-          pluginId: task.pluginId, now: now()
+          pluginId: task.pluginId, taskUsage, now: reservationTime
         });
         if (reservation.kind === 'blocked') {
           failures.push({ accountId: account.id, code: `${reservation.subject}_budget` });
           if (reservation.subject === 'installation') break;
+          blockedAccounts.add(account.id);
           continue;
         }
       }
@@ -528,7 +547,7 @@ export class FailoverAssistantModel implements AssistantModel {
         const call: AssistantModelCallRecord = { accountId: account.id, provider: account.provider, model: account.model,
           locality: assistantAccountLocality(account), ok, ...(code ? { code } : {}), ...usage, durationMs: Math.max(0, now().getTime() - startedAt) };
         this.calls.push(call);
-        return this.options.budget?.recordCall({ accountId: account.id, pluginId: task.pluginId, now: now(), failed: !ok,
+        return this.options.budget?.recordCall({ accountId: account.id, pluginId: task.pluginId, taskUsage, now: reservationTime, failed: !ok,
           inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 }).catch((error: unknown) => {
           logger.warn({ accountId: account.id, error }, 'Assistant usage update failed');
         });
@@ -556,6 +575,7 @@ export class FailoverAssistantModel implements AssistantModel {
         failures.push({ accountId: account.id, code: failure.code });
         logger.warn({ accountId: account.id, provider: account.provider, accessType: account.accessType, code: failure.code, kind: failure.kind },
           'Assistant account attempt failed');
+        if (failure.kind === 'auth') blockedAccounts.add(account.id);
         if (input.eligible && failure.code === 'invalid_response') continue;
         await this.options.store.recordFailure(account, failure, now()).catch((stateError: unknown) => {
           logger.warn({ accountId: account.id, error: stateError }, 'Assistant account state update failed');
@@ -599,7 +619,7 @@ export class FailoverAssistantModel implements AssistantModel {
 
 
 export function hasAvailableTaskAccount(accounts: AssistantAccountRecord[], task: AssistantTask, now: Date): boolean {
-  return orderAssistantAttempts(accounts, now).some(account => {
+  return orderAssistantAttempts(accounts, now).flatMap(account => modelCandidates(account, task.tier ?? 'balanced')).some(account => {
     const locality = assistantAccountLocality(account);
     return task.locality === 'local-first' || (task.locality === 'local-only' ? locality === 'local' : locality === 'cloud');
   });

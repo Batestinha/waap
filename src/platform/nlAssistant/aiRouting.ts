@@ -1,3 +1,5 @@
+import { AI_MODEL_TIERS, type AiModelTier } from '../../../packages/plugin-sdk/src/ai';
+import { conversationTask, modelCandidates, type TierModels } from './modelTiers';
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 /** Ollama's default endpoint. Kept here so scopes and the console can use the router without the model layer; a test pins it to the model's. */
@@ -15,10 +17,12 @@ export interface AssistantTask {
   /** The feature charged for the call: a plugin ID or a core feature ID. */
   pluginId: string;
   locality: AssistantTaskLocality;
+  id?: string | undefined;
+  tier?: AiModelTier | undefined;
 }
 
 /** Conversation prompts are too large for the local models this host can run. */
-export const ASSISTANT_CONVERSATION_TASK: AssistantTask = { pluginId: 'official.nl-assistant', locality: 'cloud-required' };
+export const ASSISTANT_CONVERSATION_TASK: AssistantTask = { ...conversationTask, pluginId: 'official.nl-assistant', locality: 'cloud-required' };
 
 export const DEFAULT_LOCAL_CONTEXT_TOKENS = 2048;
 export const DEFAULT_CLOUD_CONTEXT_TOKENS = 128_000;
@@ -69,7 +73,7 @@ export interface AssistantUsageTotals {
   tokens: number;
 }
 
-export interface AssistantRoutingAccount extends AssistantLocalityInput {
+export interface AssistantRoutingAccount extends AssistantLocalityInput, TierModels {
   id: string;
   enabled: boolean;
   health: string;
@@ -106,13 +110,17 @@ export function planAssistantRoute<T extends AssistantRoutingAccount>(input: {
   scope: AssistantScopeLocality;
   promptTokens: number;
   outputTokens: number;
+  tier?: AiModelTier | undefined;
+  eligible?: ((account: T) => boolean) | undefined;
   usage?: ((accountId: string) => AssistantUsageTotals | undefined) | undefined;
-}): { attempts: T[]; skipped: AssistantRouteSkip[]; locality: AssistantTaskLocality } {
+}): { attempts: Array<T & { servedTier: AiModelTier }>; skipped: AssistantRouteSkip[]; locality: AssistantTaskLocality } {
   const locality: AssistantTaskLocality = input.scope === 'local-only' ? 'local-only' : input.task;
   const skipped: AssistantRouteSkip[] = [];
   const usable = input.accounts
     .filter((account) => account.enabled && account.health !== 'needs_sign_in')
     .sort((left, right) => left.position - right.position)
+    .flatMap(account => modelCandidates(account, input.tier ?? 'balanced'))
+    .filter(account => !input.eligible || input.eligible(account))
     .filter((account) => {
       const kind = assistantAccountLocality(account);
       if ((locality === 'local-only' && kind !== 'local') || (locality === 'cloud-required' && kind !== 'cloud')) {
@@ -134,7 +142,8 @@ export function planAssistantRoute<T extends AssistantRoutingAccount>(input: {
       ...usable.filter((account) => assistantAccountLocality(account) === 'cloud')]
     : usable;
   const cooling = (account: T) => assistantAccountIsCooling(account, input.now);
-  const attempts = [...preferred.filter((account) => !cooling(account)), ...preferred.filter(cooling)];
+  const attempts = preferred.sort((a, b) => Number(cooling(a)) - Number(cooling(b))
+    || AI_MODEL_TIERS.indexOf(a.servedTier) - AI_MODEL_TIERS.indexOf(b.servedTier));
   return { attempts, skipped, locality };
 }
 

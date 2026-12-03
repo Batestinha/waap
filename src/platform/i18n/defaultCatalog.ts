@@ -3,6 +3,7 @@ import type { MessageCatalog } from './types';
 export const CORE_MESSAGE_NAMESPACE = 'core';
 
 export const CORE_EN_MESSAGES: MessageCatalog = {
+  'ai.translate': 'Translate wording between the selected languages.',
   'subscriptions.title': "Subscriptions",
   'subscriptions.help': "See and manage subscriptions in this community or group.",
   'subscriptions.internal': "Internal subscriptions",

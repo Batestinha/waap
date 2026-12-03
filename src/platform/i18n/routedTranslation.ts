@@ -4,6 +4,8 @@ import type { AppConfig } from '../config/runtimeConfig';
 import { assistantAccountModelFactory, FailoverAssistantModel, PrismaAssistantAccountRouteStore, type AssistantAccountRecord } from '../nlAssistant/accounts';
 import { PrismaAssistantBudgetStore } from '../nlAssistant/aiBudget';
 import { assistantAccountContextTokens, resolveAssistantScopeLocality, type AssistantLocalityInput } from '../nlAssistant/aiRouting';
+import { modelCandidates, translationTask } from '../nlAssistant/modelTiers';
+import type { AiModelTier } from '../../../packages/plugin-sdk/src/ai';
 import { normalizeLocale } from './locale';
 import { qualificationEvidence, translationCorpus } from './translationQualification';
 import { prepareTranslationBatch } from './translationBatch';
@@ -13,6 +15,8 @@ export const PACK_TRANSLATION_TASK = 'core.language-pack';
 export class NoQualifiedTranslationRoute extends Error {}
 export interface TranslationContext {
   feature: string;
+  taskId?: string | undefined;
+  tier?: AiModelTier | undefined;
   scopeId?: string | null | undefined;
   accountId?: string | undefined;
   localOnly?: boolean | undefined;
@@ -44,17 +48,21 @@ export class RoutedTranslationProvider implements TranslationProvider {
   }
 
   /** The qualification CLI alone supplies an account here, with its fixed public corpus. */
-  async evaluate(input: TranslationProviderInput, candidateAccountId: string): Promise<TranslationProviderResult[]> {
+  async evaluate(input: TranslationProviderInput, candidateAccountId: string, fingerprint?: string): Promise<TranslationProviderResult[]> {
     const corpus = translationCorpus(input.sourceLocale, input.targetLocale);
     for (const entry of input.entries) {
       if (entry.namespace !== 'benchmark' || !corpus.some(row => String(row.id) === entry.key && row.source === entry.source)) {
         throw new Error('Qualification accepts only the public benchmark.');
       }
     }
-    return this.run(input, candidateAccountId);
+    if (!fingerprint) {
+      const account = await this.db.assistantModelAccount.findUniqueOrThrow({ where: { id: candidateAccountId } });
+      fingerprint = qualificationFingerprint(account);
+    }
+    return this.run(input, { id: candidateAccountId, fingerprint });
   }
 
-  private async run(input: TranslationProviderInput, candidate?: string): Promise<TranslationProviderResult[]> {
+  private async run(input: TranslationProviderInput, candidate?: { id: string; fingerprint: string }): Promise<TranslationProviderResult[]> {
     if (!input.entries.length) return [];
     const source = normalizeLocale(input.sourceLocale);
     const target = normalizeLocale(input.targetLocale);
@@ -62,13 +70,15 @@ export class RoutedTranslationProvider implements TranslationProvider {
     const store = new PrismaAssistantAccountRouteStore(this.db, 'translation');
     const eligible = (account: AssistantAccountRecord) =>
       (!this.context.provider || account.provider === this.context.provider) && (!this.context.model || account.model === this.context.model) &&
-      (candidate ? account.id === candidate : approved.has(qualificationFingerprint(account)));
-    const eligibleAccounts = (await store.listActive()).filter(eligible);
+      (candidate ? account.id === candidate.id && qualificationFingerprint(account) === candidate.fingerprint
+        : approved.has(qualificationFingerprint(account)));
+    const tier = this.context.tier ?? translationTask.tier;
+    const eligibleAccounts = (await store.listActive()).flatMap(account => modelCandidates(account, tier)).filter(eligible);
     if (!eligibleAccounts.length) throw Object.assign(new NoQualifiedTranslationRoute(`No qualified translation account for ${source} → ${target}.`), { statusCode: 503 });
     const contextSize = Math.min(...eligibleAccounts.map(assistantAccountContextTokens));
     const router = new FailoverAssistantModel({
       store, budget: new PrismaAssistantBudgetStore(this.db), createModel: assistantAccountModelFactory(this.config, { subscriptionTimeoutMs: 45_000 }),
-      attemptTimeoutMs: 45_000, task: { pluginId: this.context.feature, locality: 'local-first' },
+      attemptTimeoutMs: 45_000, task: { pluginId: this.context.feature, id: this.context.taskId ?? translationTask.id, tier, locality: 'local-first' },
       scopeLocality: async () => {
         if (this.context.localOnly) return 'local-only';
         if (this.context.accountWidePrivate && !this.context.scopeId) {

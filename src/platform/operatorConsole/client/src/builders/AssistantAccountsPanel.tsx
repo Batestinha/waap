@@ -21,6 +21,8 @@ const HEALTH: Record<string, { label: string; color: string }> = {
   error: { label: 'Last reply failed', color: 'red' }
 };
 
+const modelTiers = ['fast', 'balanced', 'frontier'] as const;
+type ModelTier = typeof modelTiers[number];
 interface ModelOption { id: string; label: string; efforts?: string[] }
 
 export interface AssistantUsage { calls: number; failedCalls: number; inputTokens: number; outputTokens: number }
@@ -29,6 +31,7 @@ export interface AssistantBudget {
   periodKey: string;
   resetsAt: string;
   installation: { monthlyCallLimit: number | null; monthlyTokenLimit: number | null; usage: AssistantUsage };
+  tasks?: Array<{ pluginId: string; taskId: string; requested: string; served: string; model: string; accountId: string; usage: AssistantUsage }>;
   features: Array<{ pluginId: string; usage: AssistantUsage }>;
 }
 
@@ -72,6 +75,7 @@ export interface AssistantAccount {
   provider: string;
   accessType: 'api' | 'subscription';
   model: string;
+  tierModels?: Record<ModelTier, string | null>;
   endpoint: string;
   reasoningEffort: string | null;
   reasoningEfforts: string[];
@@ -91,8 +95,10 @@ export interface AssistantAccount {
 }
 
 /** Lists the account's models when opened, so the list is always current. */
-function ModelSelect(props: { account: AssistantAccount; disabled: boolean; onSelect: (model: string) => void }): ReactElement {
+function ModelSelect(props: { account: AssistantAccount; tier: ModelTier; disabled: boolean; onSelect: (model: string | null) => void }): ReactElement {
   const { account } = props;
+  const chosen = account.tierModels ? account.tierModels[props.tier] : props.tier === 'balanced' ? account.model : null;
+  const [search, setSearch] = useState('');
   const [models, setModels] = useState<ModelOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -105,23 +111,25 @@ function ModelSelect(props: { account: AssistantAccount; disabled: boolean; onSe
       .catch((failure: unknown) => setError(errorMessage(failure)))
       .finally(() => setLoading(false));
   };
-  const options = (models.some((model) => model.id === account.model) ? models : [{ id: account.model, label: account.model }, ...models])
+  const options = (chosen && !models.some(model => model.id === chosen) ? [{ id: chosen, label: chosen }, ...models] : models)
     .map((model) => ({ value: model.id, label: model.label === model.id ? model.id : `${model.label} (${model.id})` }));
+  if (/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(search) && !options.some(o => o.value === search)) options.push({ value: search, label: search });
   return (
     <Select
       size="small"
+      onSearch={setSearch}
       showSearch
       optionFilterProp="label"
       style={{ minWidth: 180, maxWidth: '100%' }}
       popupMatchSelectWidth={false}
-      aria-label={`Model for ${account.label}`}
-      value={account.model}
+      aria-label={`${props.tier} model for ${account.label}`}
+      placeholder="Unassigned" allowClear
+      value={chosen || undefined}
       disabled={props.disabled}
       loading={loading}
       options={options}
-      labelRender={() => account.model}
-      onOpenChange={load}
-      onChange={props.onSelect}
+      onOpenChange={open => { setSearch(''); load(open); }}
+      onChange={value => props.onSelect(value ?? null)}
       dropdownRender={(menu) => (
         <>
           {error ? <Alert type="error" showIcon message={error} style={{ margin: 4, maxWidth: 360 }} /> : null}
@@ -177,7 +185,7 @@ function AccountRow(props: {
   onTest: () => void;
   onEdit: () => void;
   onSignIn: () => void;
-  onModel: (model: string) => void;
+  onModel: (tier: ModelTier, model: string | null) => void;
   onEffort: (effort: string | null) => void;
   onRemove: () => void;
 }): ReactElement {
@@ -199,7 +207,8 @@ function AccountRow(props: {
         <Tag color={account.accessType === 'subscription' ? 'purple' : 'blue'}>{account.accessType === 'subscription' ? 'Subscription' : 'API'}</Tag>
         <Tag color={account.locality === 'local' ? 'cyan' : 'geekblue'}>{account.locality === 'local' ? 'Local' : 'Cloud'}</Tag>
         {account.conversationEnabled === false && <Tag>Excluded from replies</Tag>}
-        <ModelSelect account={account} disabled={props.busy} onSelect={props.onModel} />
+        {modelTiers.map(tier => <Space key={tier} size={4}><Typography.Text>{tier[0]!.toUpperCase() + tier.slice(1)}</Typography.Text>
+          <ModelSelect account={account} tier={tier} disabled={props.busy} onSelect={model => props.onModel(tier, model)} /></Space>)}
         <EffortSelect account={account} disabled={props.busy} onSelect={props.onEffort} />
         {account.identity?.email ? <Typography.Text type="secondary">{account.identity.email}</Typography.Text> : null}
         <Tag color={account.enabled ? health.color : 'default'}>{account.enabled ? health.label : 'Inactive'}</Tag>
@@ -366,7 +375,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElem
     form.resetFields();
     form.setFieldsValue(target === 'new'
       ? { accessType: 'api', provider: 'openai', conversationEnabled: true }
-      : { label: target.label, model: target.model, endpoint: target.endpoint, conversationEnabled: target.conversationEnabled ?? true,
+      : { label: target.label, model: target.tierModels ? target.tierModels.balanced : target.model, endpoint: target.endpoint, conversationEnabled: target.conversationEnabled ?? true,
         monthlyCallLimit: target.monthlyCallLimit ?? null, monthlyTokenLimit: target.monthlyTokenLimit ?? null,
         contextTokens: target.contextTokens ?? null });
     setEditing(target);
@@ -378,6 +387,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElem
       if (editing === 'new') {
         await api(BASE, { method: 'POST', bodyJson: body });
       } else if (editing) {
+        if (!body.model || body.model === editing.model) delete body.model;
         await api(`${BASE}/${encodeURIComponent(editing.id)}`, { method: 'PATCH', bodyJson: body });
       }
       setEditing(null);
@@ -440,6 +450,9 @@ export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElem
                 ))}
               </Space>
             ) : null}
+            {budget.tasks?.map(task => <Typography.Text type="secondary" key={JSON.stringify([task.pluginId, task.taskId, task.accountId, task.served, task.model, task.requested])}>
+              {task.pluginId} / {task.taskId} · {task.requested === task.served ? task.served : task.requested + ' → ' + task.served} · {task.model} · {usageText(task.usage)}
+            </Typography.Text>)}
             {installationReached ? <Alert type="warning" showIcon message="The monthly limit for all accounts is reached. New model calls are blocked until the counts restart or the limit is raised." /> : null}
           </Space>
         ) : null}
@@ -465,9 +478,9 @@ export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElem
                   await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { reasoningEffort } });
                   message.success(`${account.label} effort saved. Press Test to check it.`);
                 })}
-                onModel={(model) => void run(async () => {
-                  await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { model } });
-                  message.success(`${account.label} now uses ${model}. Press Test to check it.`);
+                onModel={(tier, model) => void run(async () => {
+                  await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { tierModels: { [tier]: model } } });
+                  message.success(`${tier} model saved.`);
                 })}
                 onRemove={() => void run(async () => {
                   await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'DELETE' });
@@ -514,7 +527,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElem
           <Form.Item name="conversationEnabled" label="Use for conversational replies" valuePropName="checked">
             <Switch />
           </Form.Item>
-          <Form.Item name="model" label="Model" extra={newAccount ? 'Leave empty for the provider default. You can pick from the account\'s models after adding it.' : 'Use this for a model the list does not show.'}
+          <Form.Item name="model" label="Balanced model" extra={newAccount ? 'Leave empty for the provider default. You can pick from the account\'s models after adding it.' : 'Use this for a model the list does not show.'}
             rules={[{ pattern: /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/, message: 'That is not a model name.' }]}
           ><Input autoComplete="off" /></Form.Item>
           {!editingSubscription ? (

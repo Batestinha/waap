@@ -5,6 +5,7 @@ import { loadRuntimeEnv } from '../platform/config/env';
 import { loadConfig } from '../platform/config/runtimeConfig';
 import { prisma } from '../platform/db/prisma';
 import { PrismaAssistantAccountRouteStore } from '../platform/nlAssistant/accounts';
+import { modelCandidates } from '../platform/nlAssistant/modelTiers';
 import { normalizeLocale } from '../platform/i18n/locale';
 import { buildTranslationEntry, sourceTextHash } from '../platform/i18n/languagePackTranslation';
 import { qualificationFingerprint, qualificationPrefix, RoutedTranslationProvider } from '../platform/i18n/routedTranslation';
@@ -21,7 +22,7 @@ function digest(report: Report): string {
 }
 async function main() {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
-    account: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, report: { type: 'string' }, reviewer: { type: 'string' }
+    account: { type: 'string' }, model: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, report: { type: 'string' }, reviewer: { type: 'string' }
   } });
   const action = positionals[0];
   if (!values.account || !values.from || !values.to || !values.report || !['evaluate','approve'].includes(action ?? '') || positionals.length !== 1) {
@@ -33,7 +34,9 @@ async function main() {
   const corpus = translationCorpus(sourceLocale, targetLocale);
   const account = (await new PrismaAssistantAccountRouteStore(prisma, 'translation').listActive()).find(item => item.id === values.account);
   if (!account) throw new Error('Choose an active AI account.');
-  const fingerprint = qualificationFingerprint(account);
+  const selected = modelCandidates(account, 'fast').find(row => row.model === (values.model ?? account.model));
+  if (!selected) throw new Error('Choose a model assigned to this account.');
+  const fingerprint = qualificationFingerprint(selected);
   const key = qualificationPrefix(sourceLocale, targetLocale) + fingerprint;
   const trialKey = key.replace('translationQualification.', 'translationTrial.');
   if (action === 'approve') {
@@ -51,7 +54,7 @@ async function main() {
     console.log(`Qualified ${account.provider} ${account.model} for ${sourceLocale} → ${targetLocale} (${evidence.accepted}/40).`);
     return;
   }
-  const provider = new RoutedTranslationProvider(prisma, config, { feature: 'core.translation-qualification' });
+  const provider = new RoutedTranslationProvider(prisma, config, { feature: 'core.translation-qualification', model: selected.model });
   let report: Report = { fingerprint, sourceLocale, targetLocale, corpusSha256, rows: [] };
   try {
     const saved = reportSchema.parse(JSON.parse(await readFile(values.report, 'utf8')));
@@ -68,7 +71,7 @@ async function main() {
   for (let offset = report.rows.length; offset < corpus.length; offset += 4) {
     const batch = corpus.slice(offset, offset + 4);
     const entries = batch.map(row => buildTranslationEntry({ namespace: 'benchmark', key: String(row.id), source: row.source }));
-    const outputs = await provider.evaluate({ sourceLocale, targetLocale, entries }, account.id).catch((error: unknown) => {
+    const outputs = await provider.evaluate({ sourceLocale, targetLocale, entries }, account.id, fingerprint).catch((error: unknown) => {
       throw new Error(`Evaluation stopped on rows ${offset + 1}–${offset + batch.length}. ${error instanceof Error ? error.message : 'Account unavailable'}`);
     });
     for (const row of batch) {

@@ -429,6 +429,10 @@ describe('plugin package manifest', () => {
       requiredPermissions: ['vendor.plugin.read'], operationPermissions
     }));
     const release = { ...manifest };
+    const aiTasks = [{ id: 'summarize', descriptionKey: manifest.messageNamespace + '.summary', operation: 'text', requirement: 'required', tier: 'fast' }] as const;
+    const withTasks = pluginPackageManifestSchema.parse({ ...manifest, aiTasks });
+    expect(() => assertRegistryRelationshipsMatchPackage(release, withTasks)).toThrow('aiTasks');
+    expect(() => assertRegistryRelationshipsMatchPackage(withTasks, withTasks)).not.toThrow();
     expect(() => assertRegistryRelationshipsMatchPackage(release, manifest)).not.toThrow();
     expect(() => assertRegistryRelationshipsMatchPackage({ ...release, operationPermissions: [] }, manifest))
       .toThrow('operationPermissions');

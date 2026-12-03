@@ -1,4 +1,5 @@
 {
+  "official.nl-assistant.ai.humour": "Reconhecer o humor em conversas elegíveis.",
   "official.nl-assistant.help.command.personality.title": "Desenvolvimento da personalidade",
   "official.nl-assistant.help.command.personality.description": "Consulta ou gere a aprendizagem deste bot no âmbito selecionado.",
   "official.nl-assistant.help.command.personality.example": "Usa /assistant personality review para recolher opiniões nos grupos deste âmbito.",

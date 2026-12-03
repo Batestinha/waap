@@ -48,6 +48,7 @@ async function main(): Promise<void> {
   const server = createOperatorConsoleServer({ config, auth, accountRuntimes, operations, registry, whatsappLinks, whatsappWeb, notifications });
 
   await server.listen({ host: config.host, port: config.port });
+  void operations.assistantAccounts.discoverExistingTierModels().catch(() => console.warn('AI model tier discovery deferred.'));
   const memberSite = await startMemberArchiveSite({ repoRoot, accountRuntimes, log: (line) => accountRuntimes.appendLauncherLog(line) });
   compatibility.start();
   // Verify and load every installed plugin once in the background, so the first settings page after a release

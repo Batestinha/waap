@@ -496,6 +496,11 @@ model AssistantModelAccount {
   reasoningEffort     String?
   enabled             Boolean   @default(true)
   conversationEnabled Boolean   @default(true)
+  /// Null permits catalog discovery. An empty string explicitly disables the tier.
+  fastModel           String?
+  frontierModel       String?
+  balancedTierEnabled Boolean   @default(true)
+  modelCooldowns      Json?
   position            Int
   encryptedCredential String?
   identityJson        Json?
@@ -518,7 +523,7 @@ model AssistantModelAccount {
 /// Monthly model-call counters per installation, account and requesting feature.
 model AssistantModelUsage {
   id           String   @id @default(cuid())
-  /// installation | account | plugin
+  /// installation | account | plugin | task
   subjectKind  String
   subjectId    String
   /// UTC month, YYYY-MM.

@@ -10,6 +10,7 @@ import { botSendOriginForPlugin, withBotSendOrigin } from '../../delivery/sendOr
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { ChatArchiveExportDocument, ChatArchiveExportDocumentSet, ChatArchivePolicy } from '../../chatArchive';
+import { pluginAi } from './pluginAi';
 import { pluginLanguageService, type I18nService } from '../../i18n/i18nService';
 import type { MessageActor } from '../../identity/messageActor';
 import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
@@ -1211,6 +1212,7 @@ export class PluginEventDispatcher {
       enqueuePluginJob: (input: PluginJobInput) => enqueuePluginJob(this.deps.queue, { ...input, pluginId }),
       ...(this.deps.privateDeliveryStatusFor ? { privateDeliveryStatus: this.deps.privateDeliveryStatusFor(pluginId) } : {}),
       ...(this.deps.identityAccessFactory ? { identityAccess: this.deps.identityAccessFactory(pluginId) } : {}),
+      ai: pluginAi(plugin.manifest, this.deps.i18n, this.deps.config, this.deps.pluginManager),
       i18n: pluginLanguageService(this.deps.i18n, pluginId, this.deps.config, this.deps.pluginManager),
       ...(messageAttachmentStore ? {
         messageSlotsWithAttachments: async (scopeId: string) => {

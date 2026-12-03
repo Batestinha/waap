@@ -1,3 +1,4 @@
+import type { AiModelTier } from '../../../packages/plugin-sdk/src/ai';
 import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
@@ -17,7 +18,11 @@ export const assistantMonthlyLimitsSchema = z.object({
 export type AssistantMonthlyLimits = z.infer<typeof assistantMonthlyLimitsSchema>;
 export const NO_MONTHLY_LIMITS: AssistantMonthlyLimits = { monthlyCallLimit: null, monthlyTokenLimit: null };
 
-export type AssistantUsageSubjectKind = 'installation' | 'account' | 'plugin';
+export type AssistantUsageSubjectKind = 'installation' | 'account' | 'plugin' | 'task';
+export interface TaskUsage { owner?: string; taskId: string; requested: AiModelTier; served: AiModelTier; model: string }
+function taskUsageKey(pluginId: string, accountId: string, task: TaskUsage) {
+  return JSON.stringify([task.owner ?? pluginId, task.taskId, task.requested, task.served, task.model, accountId]);
+}
 
 export interface AssistantUsageCounters {
   calls: number;
@@ -40,9 +45,9 @@ export type AssistantBudgetReservation =
 export interface AssistantBudgetStore {
   snapshot(now: Date): Promise<AssistantBudgetSnapshot>;
   /** Counts one call against the installation and the account, unless either has reached a limit. */
-  reserveCall(input: { account: { id: string } & AssistantMonthlyLimits; pluginId: string; now: Date }): Promise<AssistantBudgetReservation>;
+  reserveCall(input: { account: { id: string } & AssistantMonthlyLimits; pluginId: string; taskUsage?: TaskUsage | undefined; now: Date }): Promise<AssistantBudgetReservation>;
   /** Adds what the call used once it has ended. */
-  recordCall(input: { accountId: string; pluginId: string; now: Date; failed: boolean; inputTokens: number; outputTokens: number }): Promise<void>;
+  recordCall(input: { accountId: string; pluginId: string; taskUsage?: TaskUsage | undefined; now: Date; failed: boolean; inputTokens: number; outputTokens: number }): Promise<void>;
 }
 
 export function usagePeriodKey(now: Date): string {
@@ -100,7 +105,7 @@ export class PrismaAssistantBudgetStore implements AssistantBudgetStore {
     };
   }
 
-  async reserveCall(input: { account: { id: string } & AssistantMonthlyLimits; pluginId: string; now: Date }): Promise<AssistantBudgetReservation> {
+  async reserveCall(input: { account: { id: string } & AssistantMonthlyLimits; pluginId: string; taskUsage?: TaskUsage | undefined; now: Date }): Promise<AssistantBudgetReservation> {
     const periodKey = usagePeriodKey(input.now);
     const installation = await this.installationLimits();
     try {
@@ -108,6 +113,7 @@ export class PrismaAssistantBudgetStore implements AssistantBudgetStore {
         await reserve(tx, 'installation', ASSISTANT_INSTALLATION_SUBJECT, periodKey, installation, 'installation');
         await reserve(tx, 'account', input.account.id, periodKey, input.account, 'account');
         await reserve(tx, 'plugin', input.pluginId, periodKey, NO_MONTHLY_LIMITS, 'installation');
+        if (input.taskUsage) await reserve(tx, 'task', taskUsageKey(input.pluginId, input.account.id, input.taskUsage), periodKey, NO_MONTHLY_LIMITS, 'installation');
       });
       return { kind: 'reserved' };
     } catch (error) {
@@ -116,7 +122,7 @@ export class PrismaAssistantBudgetStore implements AssistantBudgetStore {
     }
   }
 
-  async recordCall(input: { accountId: string; pluginId: string; now: Date; failed: boolean; inputTokens: number; outputTokens: number }): Promise<void> {
+  async recordCall(input: { accountId: string; pluginId: string; taskUsage?: TaskUsage | undefined; now: Date; failed: boolean; inputTokens: number; outputTokens: number }): Promise<void> {
     const failed = input.failed ? 1 : 0;
     const inputTokens = clampTokens(input.inputTokens);
     const outputTokens = clampTokens(input.outputTokens);
@@ -124,7 +130,9 @@ export class PrismaAssistantBudgetStore implements AssistantBudgetStore {
     if (!failed && !inputTokens && !outputTokens) return;
     const periodKey = usagePeriodKey(input.now);
     await this.db.$transaction(async (tx) => {
-      for (const [kind, id] of [['installation', ASSISTANT_INSTALLATION_SUBJECT], ['account', input.accountId], ['plugin', input.pluginId]] as const) {
+      const subjects = [['installation', ASSISTANT_INSTALLATION_SUBJECT], ['account', input.accountId], ['plugin', input.pluginId]];
+      if (input.taskUsage) subjects.push(['task', taskUsageKey(input.pluginId, input.accountId, input.taskUsage)]);
+      for (const [kind, id] of subjects) {
         await tx.$executeRaw`
           UPDATE "AssistantModelUsage" SET
             "failedCalls" = LEAST("failedCalls"::bigint + ${failed}, ${COUNTER_MAX})::int,

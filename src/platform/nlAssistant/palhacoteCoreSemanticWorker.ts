@@ -10,14 +10,16 @@ import {
   cachedHumourResult, type CachedHumourResult, parseSemanticHumourBatch, semanticHumourFingerprint,
   semanticHumourSchema, semanticHumourSystem, type SemanticExchange
 } from './palhacoteCoreSemantic';
-import { readSemanticHumourPolicy, semanticHumourQuotaKey, semanticHumourSince, type SemanticHumourPolicy } from './palhacoteCoreSemanticConfig';
-import { firstHumourProvider, selectedHumourAccounts, humourClassifier } from './palhacoteCoreSemanticProvider';
+import { readSemanticHumourPolicy, semanticHumourQuotaRemaining, semanticHumourQuotaKey, semanticHumourSince, type SemanticHumourPolicy } from './palhacoteCoreSemanticConfig';
+import { humourModelRoutes, humourClassifier } from './palhacoteCoreSemanticProvider';
 import { purgeSemanticHumour, setSemanticHumourEvidence } from './palhacoteCoreSemanticStore';
 import { practiceSummary, refreshPersonalitySummary } from './personalityStore';
 import { personalitySources, selectedPersonalitySources } from './personalitySources';
 import { PrismaAssistantQuotaStore, type AssistantQuotaStore } from './quota';
-import { resolveAssistantScopeLocality } from './aiRouting';
-import { nextUsagePeriodStart, PrismaAssistantBudgetStore, type AssistantBudgetStore } from './aiBudget';
+import { estimatePromptTokens, monthlyLimitReached, resolveAssistantScopeLocality } from './aiRouting';
+import { humourTask } from './modelTiers';
+import type { AiModelTier } from '../../../packages/plugin-sdk/src/ai';
+import { usageTotals, type TaskUsage, nextUsagePeriodStart, PrismaAssistantBudgetStore, type AssistantBudgetStore } from './aiBudget';
 
 /** Charged for humour recognition's model calls in the monthly counters. */
 export const SEMANTIC_HUMOUR_TASK_ID = 'core.semantic-humour';
@@ -114,18 +116,15 @@ export class AssistantSemanticHumourWorker {
     }
 
     if (pending.length && !this.abort.signal.aborted) {
-      const provider = firstHumourProvider(scope, now);
-      let call = await this.dispatch(target, scope, pending, provider, now);
-      const localUnavailable = call.kind === 'unavailable' || (call.kind === 'error' && call.routeUnavailable);
-      const fallback = provider === 'ollama' && Boolean(scope.cloud) && localUnavailable;
-      if (fallback) call = await this.dispatch(target, scope, pending, 'openai', now);
+      const attempted = new Set<string>();
+      const call = await this.dispatchModels(target, scope, pending, now, attempted);
       if (call.kind === 'classified') {
         for (const [index, item] of pending.entries()) {
           const result = call.results[index];
           outcomes.set(item.row.id, { status: result?.verdict ?? 'invalid', ...(result ? { result } : { attempts: config.retries + 1 }),
             ...(index === 0 && { inputTokens: call.inputTokens ?? 0, outputTokens: call.outputTokens ?? 0 }) });
         }
-        if (provider === 'ollama' && !fallback && scope.cloud) {
+        if (call.provider === 'ollama' && config.mode === 'hybrid' && config.cloudAccountId) {
           const ambiguous = pending.filter(item => outcomes.get(item.row.id)?.result?.verdict === 'ambiguous');
           if (ambiguous.length) {
             const current = await this.db.$transaction(async tx => {
@@ -140,7 +139,7 @@ export class AssistantSemanticHumourWorker {
               return eligible;
             }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 10_000 });
             if (current.length && !this.abort.signal.aborted) {
-              const advanced = await this.dispatch(target, scope, current, 'openai', now);
+              const advanced = await this.dispatchModels(target, scope, current, now, attempted, true);
               if (advanced.kind === 'classified') {
                 for (const [index, item] of current.entries()) {
                   const prior = outcomes.get(item.row.id)!;
@@ -209,11 +208,11 @@ export class AssistantSemanticHumourWorker {
     const keepLocal = await resolveAssistantScopeLocality(tx, target.scopeId) === 'local-only';
     const cloud = !keepLocal && policy.config.mode === 'hybrid' && policy.config.cloudAccountId
       ? await tx.assistantModelAccount.findUnique({ where: { id: policy.config.cloudAccountId } }) : null;
-    const accounts = selectedHumourAccounts(policy.config, keepLocal, local, cloud);
     const route = JSON.stringify([this.binding, target.profileId, policy.config.mode,
       ...[local, cloud].map(row => row &&
-        [row.id, row.provider, row.model, row.endpoint, row.reasoningEffort, row.enabled, Boolean(row.encryptedCredential)])]);
-    return { profile, policy, groups, route, ...accounts, since: semanticHumourSince(policy, new Date(0)) };
+        [row.id, row.provider, row.model, row.endpoint, row.reasoningEffort, row.enabled, Boolean(row.encryptedCredential),
+          ...(row.fastModel || row.frontierModel || row.balancedTierEnabled === false ? [row.fastModel, row.frontierModel, row.balancedTierEnabled] : [])])]);
+    return { profile, policy, groups, route, keepLocal, accounts: [local, cloud].filter(row => row !== null), since: semanticHumourSince(policy, new Date(0)) };
   }
 
   private async inspect(tx: Tx, row: AssistantHumourCandidate, scope: Scope, now: Date) {
@@ -223,9 +222,37 @@ export class AssistantSemanticHumourWorker {
     return { exchange, key: semanticHumourFingerprint(exchange, scope.route) };
   }
 
-  private async dispatch(target: SemanticHumourTarget, scope: Scope, work: Work[], provider: 'ollama' | 'openai', now: Date) {
+  private async dispatchModels(target: SemanticHumourTarget, scope: Scope, work: Work[], now: Date,
+    attempted: Set<string>, cloudOnly = false) {
     const { config } = scope.policy;
-    const account = provider === 'openai' ? scope.cloud : scope.local;
+    const [budget, remaining] = await Promise.all([this.budget.snapshot(now),
+      semanticHumourQuotaRemaining(this.db, this.binding, target.scopeId, target.botIdentityId, config, now)]);
+    const cloudAllowance = remaining.cloudDailyRemaining > 0 && remaining.cloudMonthlyRemaining > 0;
+    const tomorrow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+    if (monthlyLimitReached(budget.installation.limits, usageTotals(budget.installation.usage)) || !remaining.monthlyRemaining)
+      return { kind: 'budget' as const, retryAt: nextUsagePeriodStart(now) };
+    if (!remaining.dailyRemaining) return { kind: 'budget' as const, retryAt: tomorrow };
+    const promptTokens = estimatePromptTokens(semanticHumourSystem.length + JSON.stringify(semanticHumourSchema).length + promptData(work.map(item => item.exchange)).length);
+    const plan = humourModelRoutes(config, scope.keepLocal, scope.accounts, now, { budget, cloudAllowance, promptTokens });
+    let last: Awaited<ReturnType<AssistantSemanticHumourWorker['dispatch']>> = { kind: 'unavailable' };
+    for (const account of plan.attempts) {
+      const key = account.id + '/' + account.model;
+      if ((cloudOnly && account.provider !== 'openai') || attempted.has(key)) continue;
+      attempted.add(key);
+      last = await this.dispatch(target, scope, work, account, now);
+      if (last.kind === 'classified' || last.kind === 'budget' || this.abort.signal.aborted) return last;
+    }
+    if (!plan.attempts.length && plan.skipped.some(skip => skip.code === 'budget')) return { kind: 'budget' as const, retryAt: nextUsagePeriodStart(now) };
+    if (!plan.attempts.length && !cloudAllowance && config.mode === 'hybrid') return { kind: 'budget' as const,
+      retryAt: remaining.cloudMonthlyRemaining ? tomorrow : nextUsagePeriodStart(now) };
+    return last;
+  }
+
+  private async dispatch(target: SemanticHumourTarget, scope: Scope, work: Work[],
+    account: Scope['accounts'][number] & { servedTier: AiModelTier }, now: Date) {
+    const { config } = scope.policy;
+    const provider = account.provider === 'openai' ? 'openai' : 'ollama';
+    const taskUsage = { owner: 'official.nl-assistant', taskId: humourTask.id, requested: humourTask.tier, served: account.servedTier, model: account.model };
     if (!account || this.abort.signal.aborted || this.bot() !== target.botIdentityId) return { kind: 'unavailable' as const };
     const routeAccount = { ...account, provider, accessType: 'api' as const };
     try {
@@ -245,13 +272,13 @@ export class AssistantSemanticHumourWorker {
         for (const item of work) {
           const fresh = await this.inspect(tx, item.row, latest, new Date());
           if (!fresh || fresh.key !== item.key ||
-              !(provider === 'ollama' ? latest.local?.enabled : latest.cloud?.enabled)) return;
+              !humourModelRoutes(config, latest.keepLocal, latest.accounts, now).attempts.some(row => row.id === account.id && row.model === account.model)) return;
           current.push(fresh.exchange);
         }
         return current;
       }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 10_000 });
       if (!exchanges) return { kind: 'unavailable' as const };
-      const reservation = await this.budget.reserveCall({ account, pluginId: SEMANTIC_HUMOUR_TASK_ID, now });
+      const reservation = await this.budget.reserveCall({ account, pluginId: SEMANTIC_HUMOUR_TASK_ID, taskUsage, now });
       if (reservation.kind === 'blocked') return { kind: 'budget' as const, retryAt: nextUsagePeriodStart(now) };
       const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(config.timeoutSeconds * 1000)]);
       let response: Awaited<ReturnType<Classifier>>;
@@ -260,7 +287,7 @@ export class AssistantSemanticHumourWorker {
         response = await classifier({ system: semanticHumourSystem, data: promptData(exchanges), schema: semanticHumourSchema,
           inputBytes: config.inputBytes, outputTokens: config.outputTokens, signal });
       } catch (error) {
-        await this.recordCall(account.id, now, true, 0, 0);
+        await this.recordCall(account.id, taskUsage, now, true, 0, 0);
         if (this.abort.signal.aborted) return { kind: 'unavailable' as const };
         const failure = classifyAssistantFailure(signal.aborted ? signal.reason : error, routeAccount);
         const routeUnavailable = failure.kind !== 'rejected';
@@ -271,18 +298,18 @@ export class AssistantSemanticHumourWorker {
         }
         return { kind: 'error' as const, routeUnavailable };
       }
-      await this.recordCall(account.id, now, false, response.inputTokens ?? 0, response.outputTokens ?? 0);
+      await this.recordCall(account.id, taskUsage, now, false, response.inputTokens ?? 0, response.outputTokens ?? 0);
       await this.accounts.recordSuccess(routeAccount, new Date()).catch(() => {
         logger.warn('Semantic humour account state update deferred');
       });
-      return { kind: 'classified' as const, ...response, results: parseSemanticHumourBatch(response.text, exchanges, provider) };
+      return { kind: 'classified' as const, provider, ...response, results: parseSemanticHumourBatch(response.text, exchanges, provider) };
     } catch {
       return { kind: 'error' as const, routeUnavailable: false };
     }
   }
 
-  private async recordCall(accountId: string, now: Date, failed: boolean, inputTokens: number, outputTokens: number) {
-    await this.budget.recordCall({ accountId, pluginId: SEMANTIC_HUMOUR_TASK_ID, now, failed, inputTokens, outputTokens })
+  private async recordCall(accountId: string, taskUsage: TaskUsage, now: Date, failed: boolean, inputTokens: number, outputTokens: number) {
+    await this.budget.recordCall({ accountId, pluginId: SEMANTIC_HUMOUR_TASK_ID, taskUsage, now, failed, inputTokens, outputTokens })
       .catch((error: unknown) => logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'Semantic humour usage update deferred'));
   }
 

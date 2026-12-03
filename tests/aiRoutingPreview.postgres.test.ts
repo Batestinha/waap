@@ -52,7 +52,10 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
         criticalErrors: 0, accepted: 40, reviewedBy: 'test', reviewedAt: now.toISOString() } } });
       approvals.push(key);
     }
+    await db.assistantModelAccount.update({ where: { id: cloud }, data: { fastModel: 'unqualified-for-this-direction' } });
     const first = await scoped();
+    expect(first.routes[1]?.accounts[0]).toMatchObject({ model: cloud, servedTier: 'balanced' });
+    await db.assistantModelAccount.update({ where: { id: cloud }, data: { fastModel: null } });
     expect(first.routes.map(row => row.status)).toEqual(['Cloud', 'Cloud', 'Deterministic only']);
     expect(JSON.stringify(first)).not.toContain('test-secret-marker');
     expect((await scoped({ sourceLocale: 'pt-PT', targetLocale: 'en' })).routes[1]?.status).toBe('Stored wording');

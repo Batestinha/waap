@@ -8,20 +8,21 @@ import type { RoutedPageProps } from '../../app/routes';
 import { AssistantAccountsPanel } from '../../builders/AssistantAccountsPanel';
 import { AsyncBoundary } from '../../components/AsyncState';
 
-const titles = { conversations: 'Assistant conversations', translation: 'Translation', humour: 'Humour recognition' };
+const titles = { conversations: 'Assistant conversations', translation: 'Translation', humour: 'Humour recognition', plugin: 'Plugin task' };
 const languageRules = [{ validator: (_: unknown, value: string) => value && isValidLocale(value)
   ? Promise.resolve() : Promise.reject(new Error('Enter a language tag such as en or pt-PT.')) }];
 const filter = (text: string, option?: { label: string; value: string }) =>
   Boolean(option && (option.label + ' ' + option.value).toLowerCase().includes(text.toLowerCase()));
 
 function RouteResult({ row, availability }: { row: TaskRoutePreview; availability: boolean }) {
-  return <Card size="small" title={titles[row.task]} extra={<Tag>{row.status}</Tag>}>
+  return <Card size="small" title={row.title ?? titles[row.task]} extra={<Tag>{row.status}</Tag>}>
     <Space direction="vertical">
+      {row.declaration && <Space wrap><Tag>Requested {row.declaration.tier}</Tag><Tag>AI {row.declaration.requirement}</Tag></Space>}
       <Typography.Text>{row.reason}</Typography.Text>
-      {row.accounts.map((account, index) => <Space key={account.id} wrap>
+      {row.accounts.map((account, index) => <Space key={account.id + '/' + account.model} wrap>
         <Typography.Text type="secondary">{availability && row.task === 'humour' ? 'Compatible' : index === 0 ? 'First choice' : 'Fallback ' + index}</Typography.Text>
         <Typography.Text strong>{account.label}</Typography.Text><Typography.Text>{account.model}</Typography.Text>
-        <Tag>{account.locality === 'local' ? 'Local' : 'Cloud'}</Tag>{account.cooling && <Tag color="orange">Cooling down</Tag>}
+        {account.servedTier && <Tag>{account.servedTier}</Tag>}<Tag>{account.locality === 'local' ? 'Local' : 'Cloud'}</Tag>{account.cooling && <Tag color="orange">Cooling down</Tag>}
       </Space>)}
       {row.details?.length ? <Descriptions size="small" column={1}
         items={row.details.map(detail => ({ key: detail.label, label: detail.label, children: detail.value }))} /> : null}
@@ -71,7 +72,7 @@ function RoutePreview(props: RoutedPageProps) {
       <Typography.Text type="secondary">Routes for the next eligible request. Request size, sender quotas and provider health can affect the final choice.</Typography.Text>
       {data.scope && <Space wrap><Typography.Text>{data.scope.locality === 'local-only' ? 'Local AI only' : 'Local and cloud AI permitted'}</Typography.Text>
         <Link to={data.scope.settingsHref}>Scope AI policy</Link></Space>}
-      {data.routes.map(row => <RouteResult key={row.task} row={row} availability={!data.scope} />)}
+      {data.routes.map(row => <RouteResult key={row.pluginId + '/' + (row.declaration?.id ?? row.task)} row={row} availability={!data.scope} />)}
     </Space>}</AsyncBoundary>
   </Space>;
 }

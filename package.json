@@ -94,6 +94,7 @@
     "@topomare/contracts": "file:vendor/topomare/topomare-contracts-0.1.0-wabp.e6616d6.tgz",
     "@wabp/plugin-module-loader": "file:packages/plugin-module-loader",
     "@whiskeysockets/baileys": "7.0.0-rc14",
+    "ajv": "8.20.0",
     "antd": "^5.29.3",
     "bullmq": "^5.56.0",
     "chrono-node": "^2.9.1",

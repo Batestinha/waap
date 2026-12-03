@@ -113,6 +113,7 @@ export type { PluginEnabledScope } from '../../../../packages/plugin-sdk/src/int
 import type { IntegrationRuntimeContext, PluginEnabledScope } from '../../../../packages/plugin-sdk/src/integration-plugin';
 
 export interface PluginRuntimeContext {
+  ai?: import('../../../../packages/plugin-sdk/src/ai').PluginAi | undefined;
   assistantPersonality?: import('../../nlAssistant/personalityStore').AssistantPersonalityStore | undefined;
   polls?: import('../../../../packages/plugin-sdk/src/host-polls').HostPolls | undefined;
   privatePolls?: import('../../../../packages/plugin-sdk/src/host-polls').HostPrivatePolls | undefined;

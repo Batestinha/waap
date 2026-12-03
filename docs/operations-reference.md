@@ -426,6 +426,10 @@ The AI Assistant speaks as the bot account itself. Every message the account sen
 
 ### AI routing
 
+Each AI account can serve Fast, Balanced and Frontier with one credential and one monthly budget. Its existing model starts as Balanced. WABP fills Fast and Frontier from known models returned by the account's catalog. Pick a model or clear a tier in **Accounts and usage** to set your own mapping. Scope preview lists each installed plugin task, the minimum tier it requests and the models eligible for that scope. Usage records the requested and served tiers for each provider attempt.
+
+Replies request Balanced. Translation and semantic humour request Fast. A task may automatically move from Fast to Balanced to Frontier. Frontier requests require a Frontier model. Translation qualification covers the exact model and language direction. Use `--model` with the translation qualification tool to evaluate or approve a specific tier model. Humour can use only the accounts selected in Personality and the remaining scope allowance.
+
 Open **Settings → AI Routing** to see how WABP routes assistant conversations, translation and humour recognition. **Accounts and usage** manages provider sign-in and keys, models, failover order, connection tests and monthly call and token limits across the installation.
 
 **Route preview** shows installation-wide availability. Choose a bot and a scope to see the first eligible account, fallbacks and the effective locality policy. Enter a source and target language to inspect that translation direction. The preview reads stored settings and counters and consumes zero model calls. Request size, caller-specific quotas and provider health at dispatch can affect a particular request.

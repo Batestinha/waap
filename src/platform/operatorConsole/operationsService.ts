@@ -863,7 +863,7 @@ export class OperatorConsoleOperationsService {
     private readonly deps: OperatorConsoleOperationsServiceDeps = {}
   ) {
     this.statistics = new StatisticsService(db);
-    this.assistantAccounts = new AssistantAccountsService(db, config);
+    this.assistantAccounts = new AssistantAccountsService(db, config, { discoverOnChange: true });
     this.assistantPersonality = new AssistantPersonalityService(db);
     this.groups = new GroupManager(db, new PrismaAuditLogger(db), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.scopes = new ScopeManager(db, config.WHATSAPP_ACCOUNT_ID);

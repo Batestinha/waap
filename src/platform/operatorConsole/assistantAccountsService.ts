@@ -21,6 +21,8 @@ import {
   type AssistantAccountModelFactory,
   type AssistantAccountRecord
 } from '../nlAssistant';
+import { knownTierModel, tierModels } from '../nlAssistant/modelTiers';
+import { logger } from '../logging/logger';
 import { SecretStore } from '../security/secretStore';
 import { assistantAccountContextTokens, assistantAccountLocality } from '../nlAssistant/aiRouting';
 import {
@@ -73,6 +75,7 @@ const createSchema = z.object({
 const updateSchema = z.object({
   label: z.string().trim().min(1).max(120).optional(),
   model: modelIdSchema.optional(),
+  tierModels: z.object({ fast: modelIdSchema.nullable().optional(), balanced: modelIdSchema.nullable().optional(), frontier: modelIdSchema.nullable().optional() }).strict().optional(),
   endpoint: z.string().url().or(z.literal('')).optional(),
   apiKey: z.string().min(1).max(8192).optional(),
   // null returns the account to its scope's setting.
@@ -113,6 +116,7 @@ export function publicAssistantAccount(account: AccountRow, usage: AssistantUsag
     provider: account.provider,
     accessType: account.accessType,
     model: account.model,
+    tierModels: tierModels(account),
     endpoint: account.endpoint ?? '',
     reasoningEffort: account.reasoningEffort,
     reasoningEfforts: ASSISTANT_REASONING_EFFORTS_BY_PROVIDER[account.provider as keyof typeof ASSISTANT_REASONING_EFFORTS_BY_PROVIDER] ?? [],
@@ -144,7 +148,7 @@ export class AssistantAccountsService {
   constructor(
     private readonly db: PrismaClient,
     private readonly config: AppConfig,
-    private readonly options: { subscription?: AssistantAccountModelFactory | undefined; runtime?: AssistantSubscriptionRuntime | undefined } = {}
+    private readonly options: { discoverOnChange?: boolean; catalog?: typeof listAssistantAccountModels; subscription?: AssistantAccountModelFactory | undefined; runtime?: AssistantSubscriptionRuntime | undefined } = {}
   ) {
     this.audit = new PrismaAuditLogger(db);
   }
@@ -164,6 +168,10 @@ export class AssistantAccountsService {
         periodKey,
         resetsAt: nextUsagePeriodStart(now).toISOString(),
         installation: { ...parseInstallationLimits(setting?.valueJson), usage: usage('installation', ASSISTANT_INSTALLATION_SUBJECT) },
+        tasks: rows.filter(row => row.subjectKind === 'task').map(row => {
+          const [pluginId, taskId, requested, served, model, accountId] = JSON.parse(row.subjectId) as string[];
+          return { pluginId, taskId, requested, served, model, accountId, usage: usageCounters(row) };
+        }),
         features: rows.filter((row) => row.subjectKind === 'plugin').map((row) => ({ pluginId: row.subjectId, usage: usageCounters(row) }))
       }
     };
@@ -214,6 +222,7 @@ export class AssistantAccountsService {
         }
       });
     });
+    if (this.options.discoverOnChange && account.enabled && account.accessType === 'api') void this.discoverTierModels(account);
     await this.record('created', account);
     return publicAssistantAccount(account);
   }
@@ -230,7 +239,11 @@ export class AssistantAccountsService {
       where: { id },
       data: {
         ...(input.label !== undefined ? { label: input.label } : {}),
-        ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(input.model !== undefined ? { model: input.model, balancedTierEnabled: true } : {}),
+        ...(input.tierModels?.fast !== undefined ? { fastModel: input.tierModels.fast ?? '' } : {}),
+        ...(input.tierModels?.frontier !== undefined ? { frontierModel: input.tierModels.frontier ?? '' } : {}),
+        ...(input.tierModels?.balanced !== undefined ? { balancedTierEnabled: input.tierModels.balanced !== null,
+          ...(input.tierModels.balanced && { model: input.tierModels.balanced }) } : {}),
         ...(input.endpoint !== undefined ? { endpoint: input.endpoint || null } : {}),
         ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
         ...(input.conversationEnabled !== undefined ? { conversationEnabled: input.conversationEnabled } : {}),
@@ -238,6 +251,7 @@ export class AssistantAccountsService {
         ...(input.monthlyCallLimit !== undefined ? { monthlyCallLimit: input.monthlyCallLimit } : {}),
         ...(input.monthlyTokenLimit !== undefined ? { monthlyTokenLimit: input.monthlyTokenLimit } : {}),
         ...(input.contextTokens !== undefined ? { contextTokens: input.contextTokens } : {}),
+        ...(input.tierModels || input.model || input.apiKey || input.endpoint !== undefined ? { modelCooldowns: Prisma.DbNull } : {}),
         // A new key or model deserves a fresh start instead of an old penalty.
         ...(input.apiKey !== undefined || input.model !== undefined || input.endpoint !== undefined || input.reasoningEffort !== undefined ? {
           health: 'untested', lastErrorCode: null, consecutiveFailures: 0, cooldownUntil: null
@@ -245,6 +259,7 @@ export class AssistantAccountsService {
         ...(input.apiKey !== undefined ? { encryptedCredential: await new SecretStore(this.config).encryptSecretAsync(input.apiKey) } : {})
       }
     });
+    if (this.options.discoverOnChange && account.enabled && (input.enabled || input.apiKey !== undefined || input.endpoint !== undefined)) void this.discoverTierModels(account);
     await this.record(input.enabled === undefined ? 'updated' : input.enabled ? 'activated' : 'deactivated', account);
     return publicAssistantAccount(account);
   }
@@ -304,6 +319,29 @@ export class AssistantAccountsService {
     }
   }
 
+  /** Run outside model dispatch. A manual selection wins any race with discovery. */
+  async discoverTierModels(account: AccountRow) {
+    if (account.fastModel !== null && account.frontierModel !== null) return;
+    try {
+      const ids = new Set<string>();
+      await (this.options.catalog ?? listAssistantAccountModels)(account as AssistantAccountRecord, this.config, { runtime: this.runtime(),
+        onConfirmed: models => models.forEach(model => ids.add(model.id)) });
+      for (const tier of ['fast', 'frontier'] as const) {
+        const field = tier === 'fast' ? 'fastModel' : 'frontierModel';
+        const model = knownTierModel(account.provider, tier, ids);
+        if (!model || account[field] !== null) continue;
+        await this.db.assistantModelAccount.updateMany({ where: { id: account.id, enabled: true, [field]: null,
+          endpoint: account.endpoint, encryptedCredential: account.encryptedCredential }, data: { [field]: model } });
+      }
+    } catch { logger.debug({ accountId: account.id }, 'Tier model catalog unavailable'); }
+  }
+
+  async discoverExistingTierModels() {
+    const accounts = await this.db.assistantModelAccount.findMany({ where: { enabled: true, health: { not: 'needs_sign_in' },
+      OR: [{ fastModel: null }, { frontierModel: null }] }, orderBy: { position: 'asc' } });
+    for (const account of accounts) await this.discoverTierModels(account);
+  }
+
   async models(id: string) {
     const account = await this.require(id);
     try {
@@ -341,6 +379,7 @@ export class AssistantAccountsService {
         if (typeof email === 'string' && email.trim() && isGeneratedSubscriptionLabel(account.label, account.provider)) {
           await this.db.assistantModelAccount.update({ where: { id }, data: { label: email.trim().slice(0, 120) } });
         }
+        if (this.options.discoverOnChange && account.enabled) void this.discoverTierModels(account);
         await this.record('signed_in', await this.require(id));
       }
     }

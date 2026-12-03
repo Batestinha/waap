@@ -20,6 +20,22 @@ describe.skipIf(!url)('AssistantAccountsService', () => {
   });
   afterAll(async () => { await db.$disconnect(); });
 
+  it('fills only catalog-confirmed tiers and preserves manual values and explicitly cleared tiers', async () => {
+    const created = await add('catalog', { model: 'existing' });
+    const discovery = new AssistantAccountsService(db, config, { catalog: async (_account, _config, options) => {
+      const models = [{ id: 'gpt-5.4-mini', label: 'Fast' }, { id: 'gpt-5.4-pro', label: 'Frontier' }];
+      options?.onConfirmed?.(models);
+      return { source: 'provider', models };
+    } });
+    const stale = await db.assistantModelAccount.findUniqueOrThrow({ where: { id: created.id } });
+    await discovery.update(created.id, { tierModels: { frontier: null } });
+    await discovery.discoverTierModels(stale);
+    expect((await discovery.list()).accounts[0]?.tierModels).toEqual({ fast: 'gpt-5.4-mini', balanced: 'existing', frontier: null });
+    await discovery.update(created.id, { tierModels: { fast: 'my-model', balanced: null } });
+    await discovery.discoverTierModels(stale);
+    expect((await discovery.list()).accounts[0]?.tierModels).toEqual({ fast: 'my-model', balanced: null, frontier: null });
+  });
+
   it('saves limits and context per account and an installation budget, and lists this month\'s usage', async () => {
     const created = await add('limited', { monthlyCallLimit: 100, contextTokens: 4096 });
     expect(created).toMatchObject({ monthlyCallLimit: 100, monthlyTokenLimit: null, contextTokens: 4096, effectiveContextTokens: 4096, locality: 'cloud' });
