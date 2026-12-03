@@ -254,7 +254,7 @@ export class AssistantSemanticHumourWorker {
     const provider = account.provider === 'openai' ? 'openai' : 'ollama';
     const taskUsage = { owner: 'official.nl-assistant', taskId: humourTask.id, requested: humourTask.tier, served: account.servedTier, model: account.model };
     if (!account || this.abort.signal.aborted || this.bot() !== target.botIdentityId) return { kind: 'unavailable' as const };
-    const routeAccount = { ...account, provider, accessType: 'api' as const };
+    const routeAccount = { ...account, provider, accessType: 'api' } as const;
     try {
       const classifier: Classifier | undefined = await this.createClassifier(this.config, account, provider);
       if (!classifier) return { kind: 'unavailable' as const };

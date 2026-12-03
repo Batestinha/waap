@@ -211,6 +211,7 @@ export interface PluginCommandContext {
 export type PluginOperationContext = Omit<PluginCommandContext, 'router' | 'permissions'>;
 
 export interface PluginServiceRegistrationContext {
+  ai?: import('../../../packages/plugin-sdk/src/ai').PluginAi | undefined;
   polls?: import('../../../packages/plugin-sdk/src/host-polls').HostPolls | undefined;
   privatePolls?: import('../../../packages/plugin-sdk/src/host-polls').HostPrivatePolls | undefined;
   identityAccess?: import('../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess | undefined;
