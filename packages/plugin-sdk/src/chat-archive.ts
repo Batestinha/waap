@@ -2,6 +2,34 @@ export type ChatArchiveExportFormat = 'html' | 'txt' | 'json' | 'pdf';
 export type ChatArchiveExportOverflowStrategy = 'reject' | 'truncate_oldest' | 'truncate_newest';
 export type ChatArchiveExportCompleteness = 'complete' | 'partial';
 
+const SYSTEM_MESSAGE_TYPES = new Set([
+  'call_log',
+  'ciphertext',
+  'debug',
+  'gp2',
+  'keep_in_chat',
+  'keep_in_chat_message',
+  'message_history_bundle',
+  'multi_device_sync',
+  'notification',
+  'pin_in_chat',
+  'pin_in_chat_message',
+  'protocol',
+  'protocol_message',
+  'revoked',
+  'sender_key_distribution',
+  'sender_key_distribution_message',
+  'system'
+]);
+
+export function isGroupHistorySystemMessageType(messageType: string): boolean {
+  const normalizedType = messageType.trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[\s-]+/g, '_')
+    .toLowerCase();
+  return normalizedType.endsWith('_notification') || SYSTEM_MESSAGE_TYPES.has(normalizedType);
+}
+
 export interface ChatArchiveExportMessageRange {
   firstMessageAt: Date;
   lastMessageAt: Date;
@@ -28,6 +56,8 @@ export interface ChatArchiveExportDocument {
   placeholderMessageTypeCounts?: Record<string, number> | undefined;
   chatTitle: string;
   format: ChatArchiveExportFormat;
+  /** Oldest included message other than system messages and diagnostic placeholders. */
+  oldestSendableMessageAt?: Date | null | undefined;
   /** Present on documents produced by ChatArchiveExportService. Optional for legacy adapters. */
   coverage?: ChatArchiveExportCoverage | undefined;
   /** @deprecated Retained for document sets returned by legacy exporters. */

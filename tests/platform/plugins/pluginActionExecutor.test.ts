@@ -1052,6 +1052,46 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
+  it('suppresses only the matching member’s archive files after WhatsApp confirms a native bundle in the same batch', async () => {
+    const transport = new MockTransportAdapter();
+    const executor = executorFor({ transport, audit: auditMock(), authorizeArrivalArchive: async () => true });
+    const recipient = '351900000001@c.us';
+    const deliveryChatId = '10000000000029@lid';
+    const bundle = { type: 'group.sendHistoryBundle', groupWid: 'one@g.us',
+      selectedMessageCount: 100, reason: 'new-member' } as const;
+    const file = { type: 'message.sendTextAndDocument', chatId: deliveryChatId, archiveSourceChatId: 'one@g.us',
+      unlessHistoryBundleShared: 100, file: { filename: 'history.txt', mimeType: 'text/plain', buffer: Buffer.from('archive') } } as const;
+    const request = baseInput(['group.sendHistoryBundle']);
+    const outcomes = await executor.executeMany({ ...request, actions: [
+      { ...bundle, userWids: [recipient] }, file, file, { ...file, chatId: 'other@c.us' },
+      { ...file, archiveSourceChatId: 'two@g.us' }, { ...file, unlessHistoryBundleShared: 50 }
+    ] });
+    expect(outcomes.slice(1, 3).map(item => item.reason)).toEqual(Array(2).fill('history bundle shared with recipient'));
+    expect(transport.sentMessages.map(item => item.kind)).toEqual(['sendGroupHistoryBundle', 'document', 'document', 'document']);
+    await executor.executeMany({ ...request, actions: [file] });
+    expect(transport.sentMessages.filter(item => item.kind === 'document')).toHaveLength(4);
+  });
+
+  it.each(['history-disabled', 'web-unavailable', 'no-history-receivers', 'rejected', 'lookup-error', 'send-error'] as const)(
+    'delivers the authorized archive when native history returns %s', async (failure) => {
+      const transport = new MockTransportAdapter();
+      const executor = executorFor({ transport, audit: auditMock(), authorizeArrivalArchive: async () => true });
+      if (failure === 'lookup-error') vi.spyOn(transport, 'getGroupCapabilities').mockRejectedValueOnce(new Error('offline'));
+      else if (failure === 'send-error') vi.spyOn(transport, 'sendGroupHistoryBundle').mockRejectedValueOnce(new Error('offline'));
+      else if (failure !== 'rejected') vi.spyOn(transport, 'sendGroupHistoryBundle').mockResolvedValueOnce({
+        chatId: 'one@g.us', requestedParticipantWids: ['user@c.us'], selectedMessageCount: 100,
+        historyReceiverCount: 0, nonHistoryReceiverCount: 1, skippedReason: failure
+      });
+      await executor.executeMany({ ...baseInput(['group.sendHistoryBundle']), managementMode: failure === 'rejected' ? 'ASSIST' : 'MANAGE',
+        actions: [
+          { type: 'group.sendHistoryBundle', groupWid: 'one@g.us', userWids: ['user@c.us'], selectedMessageCount: 100, reason: 'new-member' },
+          { type: 'message.sendTextAndDocument', chatId: 'user@c.us', archiveSourceChatId: 'one@g.us', unlessHistoryBundleShared: 100,
+            file: { filename: 'history.txt', mimeType: 'text/plain', buffer: Buffer.from('archive') } }
+        ] });
+      expect(transport.sentMessages.map(item => item.kind)).toEqual(['document']);
+    }
+  );
+
   it('sets the bot member tag without requiring admin capabilities', async () => {
     const transport = new MockTransportAdapter('bot@mock', [], [], {}, {}, {
       ...capabilities(),
@@ -2115,6 +2155,7 @@ function executorFor(input: {
   dismantleCommunity?: ConstructorParameters<typeof PluginActionExecutor>[0]['dismantleCommunity'] | undefined;
   groups?: ReturnType<typeof groupsMock> | undefined;
   knownGroupSettings?: ConstructorParameters<typeof PluginActionExecutor>[0]['knownGroupSettings'] | undefined;
+  authorizeArrivalArchive?: ConstructorParameters<typeof PluginActionExecutor>[0]['authorizeArrivalArchive'];
 }): PluginActionExecutor {
   const identityAddresses = Object.assign(new IdentityAddressTestDouble([{
     wid: '351900000001@c.us',
@@ -2133,7 +2174,8 @@ function executorFor(input: {
     ...(input.dismantleCommunity ? { dismantleCommunity: input.dismantleCommunity } : {}),
     ...(input.afterGroupDismantle ? { afterGroupDismantle: input.afterGroupDismantle } : {}),
     ...(input.afterMessageSend ? { afterMessageSend: input.afterMessageSend } : {}),
-    ...(input.knownGroupSettings ? { knownGroupSettings: input.knownGroupSettings } : {})
+    ...(input.knownGroupSettings ? { knownGroupSettings: input.knownGroupSettings } : {}),
+    authorizeArrivalArchive: input.authorizeArrivalArchive
   });
 }
 
