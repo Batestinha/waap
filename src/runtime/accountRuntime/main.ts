@@ -300,6 +300,7 @@ const OBJECT_STATE_ARCHIVE_RECOVERY_BATCH_SIZE = 250;
 const NEWCOMER_ACTIONS = new Set<NormalizedParticipantChangeEvent['action']>(['join', 'add', 'membership_approved']);
 const GROUP_PARTICIPANT_SYNC_ACTIONS = new Set<NormalizedParticipantChangeEvent['action']>([
   'join',
+  'membership_approved',
   'leave',
   'add',
   'remove',
@@ -2028,7 +2029,7 @@ async function main(): Promise<void> {
       return;
     }
     try {
-      await groupManager.syncCurrentGroupMembers(event.chatId, transport);
+      await groupManager.syncCurrentGroupMembers(event.chatId, transport, NEWCOMER_ACTIONS.has(event.action) ? event.affectedWids : []);
     } catch (error) {
       logger.warn({ eventId: event.id, action: event.action, chatId: event.chatId, error }, 'Participant lifecycle membership sync failed');
     }
