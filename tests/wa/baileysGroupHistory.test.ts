@@ -112,7 +112,9 @@ describe('Baileys group history', () => {
     expect(only({ chatId: '999@g.us' })).toEqual([]);
     expect(only({ raw: { ...raw, ack: 0 } })).toEqual([]);
     expect(only({ raw: { ...raw, id: { ...raw.id, remote: '999@g.us' } } })).toEqual([]);
-    for (const field of ['isEphemeral', 'ephemeralDuration', 'isViewOnce', 'isRevoked', 'lastEditTimestamp']) {
+    expect(only({ historyBundleMessageId: 'earlier-share' })).toEqual([]);
+    for (const field of ['isEphemeral', 'ephemeralDuration', 'isViewOnce', 'isRevoked', 'lastEditTimestamp',
+      'groupHistoryIndividualMessageInfo', 'groupHistoryBundleMessageKey']) {
       expect(only({ raw: { ...raw, _data: { ...raw._data, [field]: 1 } } })).toEqual([]);
     }
     f.state.rollout = false;
@@ -202,6 +204,21 @@ describe('Baileys group history', () => {
     const [only, ...rest] = selectGroupHistoryMessages(rows, group, audience, 100, own);
     expect(rest).toHaveLength(0);
     expect(only?.message).toEqual({ imageMessage: photo });
+  });
+
+  it('shares only visible content from a group message carrying a sender-key distribution', async () => {
+    const f = fixture();
+    const audience = (await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 3))!;
+    const distribution = { groupId: group, axolotlSenderKeyDistributionMessage: Buffer.from('not for history') };
+    const rows = [
+      message('ordinary', at - 2, { senderKeyDistributionMessage: distribution, conversation: 'First group message' }),
+      message('keys-only', at - 3, { senderKeyDistributionMessage: distribution }),
+      message('disappearing', at - 4, {
+        senderKeyDistributionMessage: distribution, ephemeralMessage: { message: { conversation: 'temporary' } }
+      })
+    ];
+    expect(selectGroupHistoryMessages(rows, group, audience, 100, own).map(row => row.message))
+      .toEqual([{ conversation: 'First group message' }]);
   });
 
   it.each(['foreignDevice', 'dropEncryption', 'losePermissionOnRecheck'] as const)('sends nothing on %s', async fault => {

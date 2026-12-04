@@ -23,7 +23,8 @@ export function linkedGroupTextMessages(
   if (!source.account || !own.includes(normalized(source.account))) return [];
   const rows: WAMessage[] = [];
   for (const msg of source.messages) {
-    if (msg.transportProviderId !== 'web' || msg.chatId !== group || msg.type !== 'chat' || msg.isHistoryMessage) continue;
+    if (msg.transportProviderId !== 'web' || msg.chatId !== group || msg.type !== 'chat' ||
+        msg.isHistoryMessage || msg.historyBundleMessageId || msg.historyBundleSenderWid) continue;
     const raw = record(msg.raw);
     const data = record(raw?._data);
     const key = record(raw?.id);
@@ -34,6 +35,7 @@ export function linkedGroupTextMessages(
         !Number.isSafeInteger(raw.timestamp) || raw.timestamp !== data.t || (msg.fromMe && !(typeof raw.ack === 'number' && raw.ack >= 1)) ||
         raw.isEphemeral || raw.hasMedia || raw.isStatus || data.isEphemeral || data.ephemeralDuration || data.ephemeralStartTimestamp ||
         data.isViewOnce || data.viewOnce || data.isUnsentMedia || data.isRevoked || data.isHistoryMessage ||
+        data.groupHistoryIndividualMessageInfo || data.groupHistoryBundleMessageKey ||
         data.latestEditMsgKey || data.lastEditTimestamp || data.isNewsletterMsg || data.messageAddOnDurationInSecs) continue;
     const participant = msg.fromMe ? ownGroupJid : wid(key.participant) ?? wid(raw.author);
     if (!participant) continue;

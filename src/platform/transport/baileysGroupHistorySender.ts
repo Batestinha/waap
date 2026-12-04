@@ -38,9 +38,12 @@ export async function sendBaileysGroupHistory(
   if (history.length < limit) {
     const initial = history.length;
     let linked: WAMessage[] = [];
+    let linkedReadCount: number | undefined;
     if (readLinked) {
       try {
-        linked = linkedGroupTextMessages(baileys, socket, chatId, await readLinked(chatId, limit), author);
+        const source = await readLinked(chatId, limit);
+        linkedReadCount = source.messages.length;
+        linked = linkedGroupTextMessages(baileys, socket, chatId, source, author);
       } catch (error) {
         if (findTransportRateLimitError(error)) throw error;
         // The paired phone can still serve history if the other linked session is offline.
@@ -52,7 +55,7 @@ export async function sendBaileysGroupHistory(
       ? await fetchPreJoinGroupMessages(baileys, socket, chatId, audience.joinTime, limit, messages) : [];
     sources.push(...phone);
     history = select();
-    logger.info({ chatId, cached: messages.length, eligibleCached: initial, linked: linked.length,
+    logger.info({ chatId, cached: messages.length, eligibleCached: initial, linkedReadCount, linked: linked.length,
       phone: phone.length, selected: history.length }, 'Read original group messages for the native history share');
     if (!history.length) return skip('no-history-messages');
   }

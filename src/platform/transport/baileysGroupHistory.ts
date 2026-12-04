@@ -184,7 +184,10 @@ const mediaKeys = ['directPath', 'mediaKey', 'mediaKeyTimestamp', 'fileSha256', 
   'isAnimated', 'jpegThumbnail', 'waveform'] as const;
 
 function groupHistoryContent(payload: NonNullable<WAMessage['message']>): WAMessage['message'] {
-  const fields = Object.keys(payload).filter(key => key !== 'messageContextInfo' && payload[key as keyof typeof payload] != null);
+  // Baileys merges the separately decrypted sender-key distribution and group content
+  // into one Message. Only the ordinary group content belongs in shared history.
+  const fields = Object.keys(payload).filter(key => key !== 'messageContextInfo' && key !== 'senderKeyDistributionMessage' &&
+    payload[key as keyof typeof payload] != null);
   if (fields.length !== 1 || payload.messageContextInfo?.messageAddOnDurationInSecs) return undefined;
   const key = fields[0]!;
   if (key === 'conversation') return payload.conversation ? { conversation: payload.conversation } : undefined;

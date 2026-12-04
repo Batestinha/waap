@@ -1648,6 +1648,25 @@ describe('WhatsappWebJsAdapter', () => {
     });
   });
 
+  it('retains the WhatsApp timestamp and delivery acknowledgement for serialized group history readback', async () => {
+    fake.client = new FakeWhatsappClient();
+    fake.client.getChatByIdError = new Error('Public fetch unavailable');
+    const group = '12345@g.us';
+    const id = { id: 'group-marker', remote: group, fromMe: true, _serialized: 'true_12345@g.us_group-marker' };
+    const model = { id, from: '123@c.us', to: group, type: 'chat', body: 'original', t: 1784116800, ack: 1, isEphemeral: false };
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await withPageGlobals({
+      WWebJS: { getMessageModel: () => model },
+      require: webChatStoreRequire([{ id: { _serialized: group }, msgs: { getModelsArray: () => [model] } }])
+    }, async () => {
+      await adapter.start({});
+      await expect(adapter.getChatMessages(group, { limit: 5 })).resolves.toMatchObject([{
+        chatId: group, fromMe: true, timestamp: new Date(model.t * 1000), body: 'original',
+        raw: { id, ack: 1, isEphemeral: false, _data: model }
+      }]);
+    });
+  });
+
   it('reads linked parent metadata from chat groupMetadata', async () => {
     fake.client = new FakeWhatsappClient();
     fake.client.getChatByIdResult = {

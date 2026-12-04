@@ -3060,7 +3060,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       chatId,
       ...chatMessageFetchOptions(options)
     });
-    return this.normalizeFetchedMessages(fetched);
+    // getMessageModel returns the serialized model. Chat.fetchMessages wraps the same
+    // data in Message to expose the original timestamp, sender, acknowledgement and flags.
+    const { Message } = require('whatsapp-web.js') as { Message: new (client: unknown, model: unknown) => unknown };
+    const client = this.requireClient();
+    return this.normalizeFetchedMessages(fetched.map(model =>
+      Number.isSafeInteger(model?.t) && typeof model.id?.id === 'string' && typeof model.id.fromMe === 'boolean'
+        ? new Message(client, model) : model));
   }
 
   private async normalizeFetchedMessages(fetched: unknown): Promise<NormalizedMessage[]> {
