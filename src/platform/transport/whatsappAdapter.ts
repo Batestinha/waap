@@ -2133,6 +2133,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null> {
     const scheduled = new WebScheduledEvent(event.title, event.startsAt, {
+      // The public options type requires this key. WhatsApp generates a fresh 32-byte secret.
+      messageSecret: undefined,
       ...(event.description ? { description: event.description } : {}),
       ...(event.location ? { location: event.location } : {}),
       ...(event.endsAt ? { endTime: event.endsAt } : {})
