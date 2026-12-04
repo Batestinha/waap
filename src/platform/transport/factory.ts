@@ -90,7 +90,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
       })
     : undefined;
   setActivePrivateMessageSafety(privateMessageSafety);
-  const baileys = new BaileysAdapter(config, {
+  const baileys: BaileysAdapter = new BaileysAdapter(config, {
     identityAddresses: options.identityAddresses,
     readLinkedGroupHistory: async (chatId, limit) => {
       const messages = await transport.getChatMessages(chatId, { limit, requiredProviderId: 'web' });
@@ -98,7 +98,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     },
     nativeGroupMutationPacer: featureNativeGroupMutations
   });
-  const web = new WhatsappWebJsAdapter(config, {
+  const web: WhatsappWebJsAdapter = new WhatsappWebJsAdapter(config, {
     nativeGroupMutationPacer: featureNativeGroupMutations,
     prepareAddedGroupHistory: async (accountWid) => {
       const share = await baileys.prepareAddedGroupHistory(accountWid);
