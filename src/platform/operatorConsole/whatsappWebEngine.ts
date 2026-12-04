@@ -7,9 +7,8 @@ import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from './whatsappW
 import { WhatsAppWebFiles, type WhatsAppWebFilesStatus } from './whatsappWebFiles';
 import { whatsAppWebKeyPayload } from './whatsappWebKeyboard';
 import { planRemoteMouse, type RemoteMouseState } from './whatsappWebMouse';
-import { copyClipboardImage, copyFormatted, pasteFormatted, WhatsAppWebSemantics } from './whatsappWebPageTools';
+import { copyClipboardImage, copyFormatted, openWhatsAppWebChat, pasteFormatted, WhatsAppWebSemantics } from './whatsappWebPageTools';
 import { browserViewportForDisplay, type WhatsAppWebViewport } from './whatsappWebViewport';
-import { openWhatsAppWebChat } from '../transport/whatsappWebNavigation';
 import type { ViewerAction } from '../../../packages/web-viewer-protocol/src';
 
 /**

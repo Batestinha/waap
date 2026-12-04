@@ -87,7 +87,7 @@
       "upstreams": ["whatsapp-web", "whatsapp-protocol", "chromium", "whatsapp-web.js", "wa-js", "baileys", "whatsmeow"],
       "paths": [
         "src/platform/transport/baileys*.ts",
-        "src/platform/transport/{whatsappAdapter,whatsappWebVersion,whatsappWebLibrary,whatsappWebNavigation,whatsappWebNormalizer,clientFactory,whatsmeowRpcAdapter}.ts"
+        "src/platform/transport/{whatsappAdapter,whatsappWebVersion,whatsappWebLibrary,whatsappWebNormalizer,clientFactory,whatsmeowRpcAdapter}.ts"
       ],
       "contract": "src/platform/transport/transportTypes.ts, which stays in core.",
       "offlineSuites": ["WhatsApp transport adapters"],
