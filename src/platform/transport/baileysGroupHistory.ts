@@ -8,6 +8,13 @@ const POST_JOIN_GROUP = '30905';
 const MESSAGE_LIMIT = '18405';
 const HISTORY_WINDOW = '18406';
 const NEW_MEMBER_WINDOW = '30333';
+const historyPropertyCodes = new Map<string, string>([
+  ['group_history_send_after_join', POST_JOIN_ACCOUNT],
+  ['group_history_send_after_join_group_level', POST_JOIN_GROUP],
+  ['group_history_message_count_limit', MESSAGE_LIMIT],
+  ['group_history_messages_time_limit_secs', HISTORY_WINDOW],
+  ['group_history_new_user_threshold_secs', NEW_MEMBER_WINDOW]
+]);
 
 export interface GroupHistoryAudience {
   receivers: string[];
@@ -25,7 +32,8 @@ function properties(baileys: Baileys, result: BinaryNode): Map<string, string> {
   }
   const values = new Map<string, string>();
   for (const { attrs } of baileys.getBinaryNodeChildren(props, 'prop')) {
-    const key = attrs.config_code ?? attrs.name;
+    const name = attrs.name;
+    const key = attrs.config_code ?? (name && (historyPropertyCodes.get(name) ?? name));
     const value = attrs.config_value ?? attrs.value;
     if (!key || value === undefined) continue;
     if (values.has(key) && values.get(key) !== value) throw new Error('Conflicting WhatsApp group-history policy.');

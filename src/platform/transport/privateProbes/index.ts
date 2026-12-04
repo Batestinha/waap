@@ -87,6 +87,7 @@ export interface PrivateProbeHistoryBundleResult {
   requestedParticipantWids: string[];
   historyReceiverCount: number;
   nonHistoryReceiverCount: number;
+  sharedMessageCount?: number | undefined;
 }
 
 export interface PrivateProbeParticipantAddResult {
@@ -299,7 +300,7 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'read-only',
     modules: [
       'WAWebWidFactory',
-      'WAWebGroupHistoryGating'
+      'WAWebGroupHistoryGating', 'WAWebCollections', 'WAWebGroupHistoryPostJoinEligibility'
     ],
     fallback: 'Unsupported when WhatsApp Web group-history sender gating modules are unavailable.'
   },
@@ -311,7 +312,8 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
       'WAWebWidToJid',
       'WAWebGroupHistoryGating',
       'WAWebGroupHistoryRestrictionHelper',
-      'WAWebSendHistoryBundleAction'
+      'WAWebSendHistoryBundleAction', 'WAWebCollections', 'WAWebUserUtils',
+      'WAWebGroupHistoryPostJoinEligibility', 'WAWebGroupHistoryPostJoinEligibilityFull'
     ],
     fallback: 'Unsupported when WhatsApp Web group-history sender modules are unavailable.'
   },
@@ -1650,6 +1652,41 @@ export async function runPrivateProbeInPage(
     }
 
     const groupWid = widFactory.asGroupWidOrThrow(widFactory.createWid(groupId));
+    if (record.postJoin === true) {
+      const group = await postJoinHistoryGroup(requireModule, groupWid);
+      const none = { selectedMessageCount, requestedParticipantWids: participantWids, historyReceiverCount: 0,
+        nonHistoryReceiverCount: participantWids.length };
+      if (!group || !postJoinHistoryEnabled(requireModule, groupWid, group)) return none;
+      const full = requireModule('WAWebGroupHistoryPostJoinEligibilityFull');
+      const members = group.participants?.getModelsArray?.();
+      if (!Array.isArray(members)) return none;
+      const receivers: any[] = [];
+      let messageCount = Number(selectedMessageCount);
+      let joined = Number.POSITIVE_INFINITY;
+      for (const id of participantWids) {
+        const matches = members.filter((member: any) => [member.id, member.phoneNumber, member.contact?.phoneNumber]
+          .some(wid => widSerialized(wid) === id));
+        if (matches.length !== 1) return none;
+        const member = matches[0];
+        const time = member.joinTime;
+        if (!Number.isSafeInteger(time) || time <= 0 || time > Date.now() / 1000 ||
+            requireModule('WAWebUserUtils').isMeAccount(member.id) || restriction.isPostJoinHistoryRestrictedWid(member.id)) return none;
+        const available = await full.isEligibleForPostJoinHistoryFull({ groupMetadata: group, groupWid, participant: member });
+        if (available?.eligible !== true || !Number.isSafeInteger(available.messageCount) || available.messageCount < 1) return none;
+        receivers.push(member.id);
+        joined = Math.min(joined, time);
+        messageCount = Math.min(messageCount, available.messageCount);
+      }
+      const filtered = await restriction.filterParticipants(receivers, restriction.isPostJoinHistoryRestrictedWid);
+      if (!Array.isArray(filtered?.historyReceivers) || !Array.isArray(filtered?.nonHistoryReceivers) ||
+          filtered.nonHistoryReceivers.length || filtered.historyReceivers.length !== receivers.length ||
+          !receivers.every(wid => filtered.historyReceivers.some((r: any) => widSerialized(r) === widSerialized(wid)))) return none;
+      // The Web client's post-join send boundary is the participant's WhatsApp join time in seconds.
+      const receipt = await sender.sendHistoryBundleAction(widToJid.widToGroupJid(groupWid), filtered.historyReceivers, [], messageCount, joined);
+      if (receipt?.bundleAcked !== true || receipt?.noticeAcked !== true) throw new Error('WhatsApp did not acknowledge the group-history bundle and notice.');
+      return { selectedMessageCount, requestedParticipantWids: participantWids, historyReceiverCount: receivers.length,
+        nonHistoryReceiverCount: 0, sharedMessageCount: messageCount };
+    }
     if (gating.isGroupHistorySenderEnabled(groupWid) !== true) {
       throw new Error('WhatsApp group-history sender is not enabled for this group.');
     }
@@ -1685,7 +1722,22 @@ export async function runPrivateProbeInPage(
     };
   }
 
-  function checkGroupHistoryBundle(input: unknown): PrivateProbeHistoryBundleCheckResult {
+  async function postJoinHistoryGroup(requireModule: (id: string) => any, groupWid: any) {
+    const collections = requireModule('WAWebCollections');
+    const groups = collections?.GroupMetadata ?? collections?.WAWebGroupMetadataCollection;
+    // A cold linked session may not have opened the new group yet.
+    const group = await groups?.find?.(groupWid) ?? groups?.get?.(groupWid);
+    return group && widSerialized(group.id) === widSerialized(groupWid) ? group : undefined;
+  }
+
+  function postJoinHistoryEnabled(requireModule: (id: string) => any, groupWid: any, group: any): boolean {
+    const gating = requireModule('WAWebGroupHistoryGating');
+    const eligibility = requireModule('WAWebGroupHistoryPostJoinEligibility');
+    return gating.isGroupHistoryPostJoinSenderEnabled(groupWid) === true &&
+      eligibility.getPostJoinHistoryGroupEligibility(eligibility.groupContextFromMetadata(group))?.eligible === true;
+  }
+
+  async function checkGroupHistoryBundle(input: unknown): Promise<PrivateProbeHistoryBundleCheckResult> {
     const record = isRecord(input) ? input : {};
     const groupId = String(record.groupId ?? '');
     if (!groupId) {
@@ -1705,6 +1757,10 @@ export async function runPrivateProbeInPage(
       throw new Error('WhatsApp group-history sender gating modules are unavailable.');
     }
     const groupWid = widFactory.asGroupWidOrThrow(widFactory.createWid(groupId));
+    if (record.postJoin === true) {
+      const group = await postJoinHistoryGroup(requireModule, groupWid);
+      return { enabled: group ? postJoinHistoryEnabled(requireModule, groupWid, group) : null };
+    }
     const enabled: unknown = gating.isGroupHistorySenderEnabled(groupWid);
     return { enabled: typeof enabled === 'boolean' ? enabled : null };
   }

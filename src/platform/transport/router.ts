@@ -102,7 +102,8 @@ export interface TransportProviderBinding {
   adapter: TransportAdapter & {
     groupHistoryWithoutWeb?(
       chatId: string,
-      participantWids?: string[]
+      participantWids?: string[],
+      postJoin?: boolean
     ): false | AddParticipantsWithHistoryResult | undefined;
   };
   capabilities: ReadonlySet<TransportMethodName>;
@@ -1105,7 +1106,7 @@ class TransportRouterCore {
         if (participantWids.length === 0) {
           return skippedGroupHistoryBundle(args[0], [], selectedMessageCount, 'no-participants') as T;
         }
-        if (provider.adapter.groupHistoryWithoutWeb?.(args[0]) === false) {
+        if (provider.adapter.groupHistoryWithoutWeb?.(args[0], undefined, true) === false) {
           return skippedGroupHistoryBundle(args[0], participantWids, selectedMessageCount, 'history-disabled') as T;
         }
       }

@@ -1551,7 +1551,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   groupHistoryWithoutWeb(
     chatId: string,
-    participantWids?: string[]
+    participantWids?: string[],
+    postJoin = false
   ): false | AddParticipantsWithHistoryResult | undefined {
     if (participantWids && uniqueStrings(participantWids).length === 0) {
       return { chatId, participants: [] };
@@ -1560,9 +1561,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     if (this.client && account !== this.historyGateAccount) {
       this.clearGroupHistoryGate();
     }
-    const expiresAt = this.disabledHistoryGroups.get(chatId);
+    const key = postJoin ? `post-join:${chatId}` : chatId;
+    const expiresAt = this.disabledHistoryGroups.get(key);
     if (expiresAt === undefined || expiresAt <= Date.now()) {
-      this.disabledHistoryGroups.delete(chatId);
+      this.disabledHistoryGroups.delete(key);
       return undefined;
     }
     if (participantWids) {
@@ -1577,19 +1579,24 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     throw new Error(message);
   }
 
-  async canSendGroupHistoryBundle(chatId: string): Promise<boolean> {
+  canSendGroupHistoryBundle(chatId: string): Promise<boolean> {
+    return this.checkGroupHistoryGate(chatId, false);
+  }
+
+  private async checkGroupHistoryGate(chatId: string, postJoin: boolean): Promise<boolean> {
+    const key = postJoin ? `post-join:${chatId}` : chatId;
     const account = this.currentHistoryGateAccount();
     if (account !== this.historyGateAccount) {
       this.clearGroupHistoryGate();
       this.historyGateAccount = account;
     }
     const cache = this.disabledHistoryGroups;
-    cache.delete(chatId);
+    cache.delete(key);
     const result = await this.executePrivateProbe<PrivateProbeHistoryBundleCheckResult>('group.historyBundle.check', {
-      groupId: chatId
+      groupId: chatId, ...(postJoin ? { postJoin: true } : {})
     });
     if (account && account === this.currentHistoryGateAccount() && cache === this.disabledHistoryGroups) {
-      cache.delete(chatId);
+      cache.delete(key);
       if (result.enabled === false) {
         if (cache.size >= GROUP_HISTORY_GATE_MAX_ENTRIES) {
           const oldest = cache.keys().next().value;
@@ -1597,7 +1604,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
             cache.delete(oldest);
           }
         }
-        cache.set(chatId, Date.now() + GROUP_HISTORY_GATE_TTL_MS);
+        cache.set(key, Date.now() + GROUP_HISTORY_GATE_TTL_MS);
       }
     }
     return result.enabled === true;
@@ -1613,12 +1620,12 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     if (requestedParticipantWids.length === 0) {
       return skippedGroupHistoryBundle(chatId, [], selectedMessageCount, 'no-participants');
     }
-    if (this.groupHistoryWithoutWeb(chatId) === false) {
+    if (this.groupHistoryWithoutWeb(chatId, undefined, true) === false) {
       return skippedGroupHistoryBundle(chatId, requestedParticipantWids, selectedMessageCount, 'history-disabled');
     }
     let enabled = false;
     try {
-      enabled = await this.canSendGroupHistoryBundle(chatId);
+      enabled = await this.checkGroupHistoryGate(chatId, true);
     } catch (error) {
       const normalized = normalizeStructuredTransportRateLimitError(error, {
         providerId: 'web',
@@ -1636,7 +1643,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     try {
       const history = await this.nativeGroupMutations.run(() =>
         this.executePrivateProbe<PrivateProbeHistoryBundleResult>('group.historyBundle.send', {
-          groupId: chatId,
+          groupId: chatId, postJoin: true,
           participantWids: requestedParticipantWids,
           selectedMessageCount
         })
@@ -1645,6 +1652,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         chatId,
         selectedMessageCount,
         requestedParticipantWids,
+        providerId: 'web',
+        ...(history.sharedMessageCount !== undefined ? { sharedMessageCount: history.sharedMessageCount } : {}),
         historyReceiverCount: history.historyReceiverCount,
         nonHistoryReceiverCount: history.nonHistoryReceiverCount,
         ...(history.historyReceiverCount === 0 ? { skippedReason: 'no-history-receivers' as const } : {})

@@ -260,6 +260,8 @@ describe('WhatsappWebJsAdapter', () => {
     fake.client = new FakeWhatsappClient();
     const evaluate = vi.spyOn(fake.client.pupPage!, 'evaluate').mockImplementation(async (_pageFunction, ...args) => {
       const request = privateProbeRequestFromEvaluateArgs(args);
+      expect(request?.input).toMatchObject({ postJoin: true });
+      if (request?.probeId === 'group.historyBundle.check') return { ok: true, value: { enabled: true } };
       if (request?.probeId === 'group.historyBundle.send') {
         return {
           ok: true,
@@ -279,10 +281,11 @@ describe('WhatsappWebJsAdapter', () => {
       })
     });
     await adapter.start({});
-    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockResolvedValue(true);
+
 
     await expect(adapter.sendGroupHistoryBundle('group@g.us', ['member@c.us'], { selectedMessageCount: 100 })).resolves.toEqual({
       chatId: 'group@g.us',
+      providerId: 'web',
       selectedMessageCount: 100,
       requestedParticipantWids: ['member@c.us'],
       historyReceiverCount: 1,
@@ -302,30 +305,31 @@ describe('WhatsappWebJsAdapter', () => {
       })
     });
     await adapter.start({});
-    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockResolvedValue(false);
+    evaluate.mockResolvedValueOnce({ ok: true, value: { enabled: false } });
 
     await expect(adapter.sendGroupHistoryBundle('group@g.us', ['member@c.us'], { selectedMessageCount: 100 })).resolves.toMatchObject({
       historyReceiverCount: 0,
       skippedReason: 'history-disabled'
     });
-    expect(evaluate).not.toHaveBeenCalled();
+    expect(adapter.groupHistoryWithoutWeb('group@g.us')).toBeUndefined();
+    expect(adapter.groupHistoryWithoutWeb('group@g.us', undefined, true)).toBe(false);
 
-    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockRejectedValue(new Error('WhatsApp page runtime is unavailable.'));
-    await expect(adapter.sendGroupHistoryBundle('group@g.us', ['member@c.us'], { selectedMessageCount: 100 })).resolves.toMatchObject({
+    evaluate.mockRejectedValueOnce(new Error('WhatsApp page runtime is unavailable.'));
+    await expect(adapter.sendGroupHistoryBundle('fresh@g.us', ['member@c.us'], { selectedMessageCount: 100 })).resolves.toMatchObject({
       skippedReason: 'web-unavailable'
     });
-    await expect(adapter.sendGroupHistoryBundle('group@g.us', [], { selectedMessageCount: 100 })).resolves.toMatchObject({
+    await expect(adapter.sendGroupHistoryBundle('fresh@g.us', [], { selectedMessageCount: 100 })).resolves.toMatchObject({
       skippedReason: 'no-participants'
     });
 
-    vi.spyOn(adapter, 'canSendGroupHistoryBundle').mockResolvedValue(true);
+    evaluate.mockResolvedValueOnce({ ok: true, value: { enabled: true } });
     evaluate.mockRejectedValue(new TransportRateLimitError({
       providerId: 'web',
       method: 'sendGroupHistoryBundle',
       source: 'provider',
       outcome: 'rejected'
     }));
-    await expect(adapter.sendGroupHistoryBundle('group@g.us', ['member@c.us'], { selectedMessageCount: 100 }))
+    await expect(adapter.sendGroupHistoryBundle('fresh@g.us', ['member@c.us'], { selectedMessageCount: 100 }))
       .rejects.toBeInstanceOf(TransportRateLimitError);
   });
 

@@ -57,6 +57,15 @@ function fixture() {
 }
 
 describe('Baileys group history', () => {
+  it('accepts a positively named post-join property on a linked device', async () => {
+    const f = fixture();
+    f.socketMock.query.mockResolvedValueOnce(node('iq', { type: 'result' }, [node('props', {}, [
+      node('prop', { name: 'group_history_send_after_join', value: 'true' }),
+      node('prop', { name: 'group_history_message_count_limit', value: '25' })
+    ])]));
+    expect(await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2)).toMatchObject({ maxMessages: 25, receivers: [peerLid] });
+  });
+
   it('encrypts a decodable newest-first pre-join bundle to the requested devices and sends the group a notice', async () => {
     const f = fixture();
     const rows = [

@@ -1243,6 +1243,7 @@ export class BaileysAdapter implements TransportAdapter {
     if (result.skippedReason === 'no-history-messages' || result.skippedReason === 'history-disabled') {
       // Only a pre-send miss can try Web. Once a stanza has been sent an ambiguous ACK must
       // fall back to the archive, or the second provider could share the same history twice.
+      logger.info({ chatId, selectedMessageCount: count, reason: result.skippedReason }, 'Baileys group history deferred to the next provider');
       throw new TransportProviderUnavailableError('baileys', `The linked Baileys device could not prepare group history (${result.skippedReason}).`);
     }
     return result;
