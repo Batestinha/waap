@@ -9,6 +9,7 @@ import { checkLinkedProfile } from '../src/platform/operatorConsole/whatsappWebE
 import { RemoteWhatsAppWebEngine } from '../src/platform/operatorConsole/whatsappWebRemoteEngine';
 import { runtimeRequest } from '../src/platform/operatorConsole/whatsappWebRuntime';
 import { PRIVATE_PROBE_CODE_HASH } from '../src/platform/transport/privateProbes/codeHash';
+import { builtInPrivateProbeRunner } from '../src/platform/transport/privateProbes';
 
 vi.mock('../src/platform/operatorConsole/whatsappWebRuntime', async importOriginal => ({
   ...await importOriginal<typeof import('../src/platform/operatorConsole/whatsappWebRuntime')>(), runtimeRequest: vi.fn()
@@ -151,6 +152,28 @@ it('counts the viewer\'s probe results only when it runs the console\'s probe co
     expect(other.probeNote).toMatch(/other private-probe code/);
     check.mockRejectedValueOnce(new Error('Browser profile is in use'));
     expect(await checkLinkedProfile(options)).toMatchObject({ status: 'unavailable', build: null });
+  } finally {
+    delete process.env.WABP_WEB_RUNTIME_SOCKET;
+    check.mockRestore();
+  }
+});
+
+it('sends its private-probe code to a viewer that takes it, and counts results only for that code', async () => {
+  process.env.WABP_WEB_RUNTIME_SOCKET = '/run/wabp-web/control.sock';
+  vi.mocked(runtimeRequest).mockImplementation(async () => ({
+    protocol: 1, protocols: [1, 2], features: ['probe-runner'], revision: 'viewer-2', chromium: '156.0.8078.114' }));
+  const check = vi.spyOn(RemoteWhatsAppWebEngine, 'check');
+  const runner = builtInPrivateProbeRunner();
+  const found = { status: 'passed', build: '2.3000.1', detail: '', probeReport: { probes: [] } } as const;
+  const options = { profile: '/profiles/a/operator-console-browser', phone: '351000000001', signal: new AbortController().signal,
+    checkIdleProbes: true, matchesAccount: async () => true };
+  try {
+    check.mockResolvedValueOnce({ ...found, probeCode: runner.sha256 });
+    expect((await checkLinkedProfile(options)).probeReport).toEqual({ probes: [] });
+    expect(check.mock.calls[0]![0].probes).toEqual(runner);
+    // This viewer took the code, so a report about the code it was built with does not count.
+    check.mockResolvedValueOnce({ ...found, probeCode: PRIVATE_PROBE_CODE_HASH });
+    expect((await checkLinkedProfile(options)).probeNote).toMatch(/other private-probe code/);
   } finally {
     delete process.env.WABP_WEB_RUNTIME_SOCKET;
     check.mockRestore();

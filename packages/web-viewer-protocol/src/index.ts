@@ -95,8 +95,18 @@ export const checkResultSchema = z.object({
   detail: z.string().max(1024),
   languages: z.array(z.string().max(16)).max(8).optional(),
   probeReport: z.unknown().optional(),
-  /** sha256 of the private-probe source the engine was built from; the core counts probe results only when it matches its own. */
+  /**
+   * sha256 of the private-probe code the engine ran: the runner the core sent, or, from an engine that takes none, of
+   * the probe source it was built from. The core counts probe results only when it matches its own.
+   */
   probeCode: z.string().regex(/^[0-9a-f]{64}$/)
+}).strict();
+
+/** Private-probe page code: the source of one function, its sha256, and where it comes from (`built-in` or a commit). */
+export const privateProbeRunnerSchema = z.object({
+  source: z.string().min(1).max(2 * 1024 * 1024),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  revision: z.string().min(1).max(64)
 }).strict();
 
 /** A path inside the browser's shared files directory, relative to it. */
@@ -131,7 +141,12 @@ export const commandSchemas = {
    * which account it sees with `accountQuery` and waits for `accountAnswer`; failure evidence
    * lands in the shared directory's `evidence` folder.
    */
-  check: z.object({ phone: z.string().regex(/^\d{6,15}$/), checkIdleProbes: z.boolean(), groupName: z.string().min(1).max(100).nullable() }).strict(),
+  check: z.object({ phone: z.string().regex(/^\d{6,15}$/), checkIdleProbes: z.boolean(), groupName: z.string().min(1).max(100).nullable(),
+    /**
+     * The private-probe page code the core runs, which the engine runs too, so both count the same code. Sent only
+     * to a viewer whose `/hello` lists `PROBE_RUNNER_FEATURE`: older engines refuse unknown fields.
+     */
+    probes: privateProbeRunnerSchema.optional() }).strict(),
   /** The core's decision on an `accountQuery`: whether the page's account belongs to this profile. */
   accountAnswer: z.object({ query: z.number().int().positive(), matches: z.boolean() }).strict()
 } as const;
@@ -195,9 +210,13 @@ export const responseMessageSchema = z.union([
 export const eventMessageSchema = z.object({ event: z.enum(eventNames), data: z.unknown() }).strict();
 
 /** The runtime's `GET /hello`. `protocols` is absent on runtimes that speak only protocol 1. */
+/** A `/hello` feature: the engine runs the private-probe code the core sends with `check`. */
+export const PROBE_RUNNER_FEATURE = 'probe-runner';
+
 export const helloSchema = z.object({
   protocol: z.number().int().positive(),
   protocols: z.array(z.number().int().positive()).optional(),
+  features: z.array(z.string().max(64)).max(32).optional(),
   revision: z.string().min(1).max(64),
   chromium: z.string().regex(/^\d+(\.\d+){3}$/)
 }).passthrough();

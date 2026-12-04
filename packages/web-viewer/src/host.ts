@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createReadStream } from 'node:fs';
 import { lstat, readFile, realpath, rm } from 'node:fs/promises';
 import type { Socket } from 'node:net';
@@ -10,8 +11,13 @@ import {
 } from '../../web-viewer-protocol/src';
 import { LocalWhatsAppWebEngine, readWhatsAppWebWid, StaleControlError, type EngineHost, type ViewportPatch } from '../../../src/platform/operatorConsole/whatsappWebEngine';
 import { PRIVATE_PROBE_CODE_HASH } from '../../../src/platform/transport/privateProbes/codeHash';
+import { builtInPrivateProbeRunner, usePrivateProbeRunner } from '../../../src/platform/transport/privateProbes';
+import { receivedPrivateProbeRunner, type PrivateProbeRunner } from '../../../src/platform/transport/privateProbes/runner';
 import { evidenceDirectories } from '../../../src/platform/webCompatibility/viewerEvidence';
 import { checkLinkedViewport, viewportProtocolTimeoutMs } from '../../../src/platform/webCompatibility/viewport';
+
+/** The private-probe code the console sent with the check in progress; each check keeps its own. */
+const checkProbeRunner = new AsyncLocalStorage<PrivateProbeRunner>();
 
 /** Above this much unsent output a newer frame replaces the queued one instead of adding to it. */
 const FRAME_BACKLOG_BYTES = 1024 * 1024;
@@ -38,6 +44,7 @@ const ACCOUNT_ANSWER_MS = 30_000;
  * console's commands. The console's decisions arrive as commands; page effects stay here.
  */
 export async function hostEngine(hosted: HostedBrowser): Promise<void> {
+  usePrivateProbeRunner(async () => checkProbeRunner.getStore() ?? builtInPrivateProbeRunner());
   if (hosted.check) return hostCheck(hosted);
   const { client } = hosted;
   let controller: string | null = null;
@@ -206,10 +213,13 @@ async function hostCheck(hosted: HostedBrowser): Promise<void> {
     if (command !== 'check') throw new Error('This browser runs a compatibility check only.');
     if (running) throw new Error('A check is already running in this browser.');
     running = true;
-    const { phone, checkIdleProbes, groupName } = commandSchemas.check.parse(raw);
-    const result = await checkLinkedViewport({ browser, phone, signal: stop.signal, checkIdleProbes, groupName: groupName ?? undefined, matchesAccount });
+    const { phone, checkIdleProbes, groupName, probes } = commandSchemas.check.parse(raw);
+    // The core's private-probe code, so both sides count the same code; without it the code built in here.
+    const runner = probes ? receivedPrivateProbeRunner(probes) : undefined;
+    const check = () => checkLinkedViewport({ browser, phone, signal: stop.signal, checkIdleProbes, groupName: groupName ?? undefined, matchesAccount });
+    const result = runner ? await checkProbeRunner.run(runner, check) : await check();
     const { probeReport, ...rest } = result;
-    return { ...rest, ...(probeReport ? { probeReport } : {}), detail: rest.detail.slice(0, 1024), probeCode: PRIVATE_PROBE_CODE_HASH };
+    return { ...rest, ...(probeReport ? { probeReport } : {}), detail: rest.detail.slice(0, 1024), probeCode: runner?.sha256 ?? PRIVATE_PROBE_CODE_HASH };
   };
 
   const reader = new MessageReader(raw => {

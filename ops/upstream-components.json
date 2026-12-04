@@ -54,7 +54,7 @@
       ],
       "liveTests": ["viewport"],
       "release": "sidecar",
-      "rollback": "wabp-maintainers component.py --reactivate <previous viewer revision>; the console side with the previous WABP release.",
+      "rollback": "Reactivate the previous verified viewer release; the console side with the previous WABP release.",
       "repairPaths": [
         "src/platform/operatorConsole/whatsappWeb(?:Compact|Keyboard|Mouse|Files|Clipboard|Viewport|PageTools|BrowserEvents|Engine|Stream|SessionService)\\.ts",
         "src/platform/operatorConsole/client/src/pages/whatsappWeb/[\\w/-]+\\.(?:ts|tsx|css)"
@@ -75,8 +75,8 @@
       "contract": "executePrivateProbe and getPrivateProbeHealthReport.",
       "offlineSuites": ["private probes"],
       "liveTests": ["probe"],
-      "release": "core",
-      "rollback": "Previous WABP release.",
+      "release": "bundle",
+      "rollback": "Remove or restore the bundle row; the built-in code runs within a minute. Changes outside the page runner: previous WABP release.",
       "repairPaths": ["src/platform/transport/privateProbes/index\\.ts"],
       "repairSuites": ["private probes"]
     },

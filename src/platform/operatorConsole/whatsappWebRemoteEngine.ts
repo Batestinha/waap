@@ -82,6 +82,8 @@ export class RemoteWhatsAppWebEngine implements WhatsAppWebEngine {
   static async check(options: {
     profile: string; phone: string; signal: AbortSignal; checkIdleProbes: boolean; groupName?: string | undefined;
     matchesAccount: (wid: string) => Promise<boolean>;
+    /** Only for an engine whose `/hello` lists PROBE_RUNNER_FEATURE. */
+    probes?: CommandParams<'check'>['probes'];
   }): Promise<CommandResult<'check'>> {
     const engine = await RemoteWhatsAppWebEngine.launch({ profile: options.profile, media: false, host: NO_HOST, check: true });
     engine.accountQueries = ({ query, wid }) => {
@@ -92,8 +94,9 @@ export class RemoteWhatsAppWebEngine implements WhatsAppWebEngine {
     options.signal.addEventListener('abort', abort, { once: true });
     try {
       options.signal.throwIfAborted();
-      return await engine.command('check', { phone: options.phone, checkIdleProbes: options.checkIdleProbes, groupName: options.groupName ?? null },
-        CHECK_TIMEOUT_MS);
+      return await engine.command('check', { phone: options.phone, checkIdleProbes: options.checkIdleProbes, groupName: options.groupName ?? null,
+        ...(options.probes ? { probes: { source: options.probes.source, sha256: options.probes.sha256, revision: options.probes.revision } } : {}) },
+      CHECK_TIMEOUT_MS);
     } finally {
       options.signal.removeEventListener('abort', abort);
       await realpath(engine.files).then(files => importViewerEvidence(path.join(files, 'evidence'))).catch(() => undefined);

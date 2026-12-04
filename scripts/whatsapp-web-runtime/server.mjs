@@ -28,6 +28,8 @@ const blackFrame = Buffer.alloc(640 * 480 * 2, Buffer.from([16, 128, 16, 128]));
 // WABP image has none and speaks only protocol 1, the raw DevTools pipe.
 const engineBundle = new URL('engine.mjs', import.meta.url);
 const protocols = existsSync(engineBundle) ? [1, 2] : [1];
+// The engine runs the private-probe code the console sends with a check (web-viewer-protocol PROBE_RUNNER_FEATURE).
+const features = protocols.includes(2) ? ['probe-runner'] : [];
 let interactive = false;
 let identity;
 
@@ -47,7 +49,7 @@ function hello() {
       revision = hash.digest('hex').slice(0, 16);
     }
     // `protocol` stays the default for a launch that names none, for consoles that predate `protocols`.
-    return { protocol: 1, protocols, revision, chromium };
+    return { protocol: 1, protocols, features, revision, chromium };
   })().catch(error => { identity = undefined; throw error; });
   return identity;
 }
