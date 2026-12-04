@@ -3,7 +3,7 @@ import { archiveCopy } from '@topomare/archive-ui/copy';
 import { whatsAppFormattingCss, whatsAppTextHtml } from '@topomare/archive-ui/whatsapp-format';
 import type { ChatArchiveExportFormat, ChatArchiveExportOverflowStrategy, ChatArchiveExportCompleteness, ChatArchiveExportMessageRange, ChatArchiveExportCoverage, ChatArchiveExportDocument, ChatArchiveExportDocumentPart, ChatArchiveExportDocumentSet, ChatArchiveExportSummary, ChatArchiveExportTooLargeDetails } from '../../../packages/plugin-sdk/src/chat-archive';
 export type { ChatArchiveExportFormat, ChatArchiveExportOverflowStrategy, ChatArchiveExportCompleteness, ChatArchiveExportMessageRange, ChatArchiveExportCoverage, ChatArchiveExportDocument, ChatArchiveExportDocumentPart, ChatArchiveExportDocumentSet, ChatArchiveExportSummary, ChatArchiveExportTooLargeDetails } from '../../../packages/plugin-sdk/src/chat-archive';
-import { ChatArchiveExportTooLargeError, isChatArchiveExportTooLargeError } from '../../../packages/plugin-sdk/src/chat-archive';
+import { ChatArchiveExportTooLargeError, isChatArchiveExportTooLargeError, isGroupHistorySystemMessageType } from '../../../packages/plugin-sdk/src/chat-archive';
 export { ChatArchiveExportTooLargeError, isChatArchiveExportTooLargeError } from '../../../packages/plugin-sdk/src/chat-archive';
 import {
   type ChatArchiveMediaSummary,
@@ -763,8 +763,7 @@ export class ChatArchiveExportService {
       mimeType: mimeTypeForFormat(format),
       buffer,
       messageCount: input.primaryMessages.length,
-      messageTypeCounts: countMessageTypes(input.primaryMessages),
-      placeholderMessageTypeCounts: countPlaceholderMessageTypes(input.primaryMessages),
+      ...archiveMessageStatistics(input.primaryMessages),
       chatTitle,
       format,
       coverage,
@@ -1118,20 +1117,20 @@ function summaryForDocument(document: ChatArchiveExportDocument): ChatArchiveExp
   };
 }
 
-function countMessageTypes(messages: ChatArchiveSearchResult[]): Record<string, number> {
-  const counts: Record<string, number> = {};
+function archiveMessageStatistics(messages: ChatArchiveSearchResult[]) {
+  const messageTypeCounts: Record<string, number> = Object.create(null);
+  const placeholderMessageTypeCounts: Record<string, number> = Object.create(null);
+  let oldestSendableMessageAt: Date | null = null;
   for (const message of messages) {
-    const messageType = message.messageType.trim() || 'unknown';
-    counts[messageType] = (counts[messageType] ?? 0) + 1;
+    const type = message.messageType.trim() || 'unknown';
+    messageTypeCounts[type] = (messageTypeCounts[type] ?? 0) + 1;
+    if (message.archiveDisposition === 'technical_hidden' || message.archiveDisposition === 'unsupported_diagnostic') {
+      placeholderMessageTypeCounts[type] = (placeholderMessageTypeCounts[type] ?? 0) + 1;
+    } else if ((!oldestSendableMessageAt || message.timestamp < oldestSendableMessageAt) && !isGroupHistorySystemMessageType(type)) {
+      oldestSendableMessageAt = message.timestamp;
+    }
   }
-  return counts;
-}
-
-function countPlaceholderMessageTypes(messages: ChatArchiveSearchResult[]): Record<string, number> {
-  return countMessageTypes(messages.filter((message) =>
-    message.archiveDisposition === 'technical_hidden'
-    || message.archiveDisposition === 'unsupported_diagnostic'
-  ));
+  return { messageTypeCounts, placeholderMessageTypeCounts, oldestSendableMessageAt };
 }
 
 interface PreparedChatArchiveExport {

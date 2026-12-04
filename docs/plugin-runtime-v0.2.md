@@ -203,6 +203,7 @@ still validates but no longer works.
 | 0.3.59 | `getOperatorBots()`: every bot of the operator, with its addresses, in hooks, jobs, commands and console actions. |
 | 0.3.60 | Plugin AI tasks can declare a minimum and preferred reasoning effort. |
 | 0.3.61 | `privateDeliveryEstimate`; human pace: hourly and daily budgets on every native WhatsApp call (private and group messages, group changes, lookups). |
+| 0.3.62 | Archive documents expose `oldestSendableMessageAt`. An automatic archive document with `unlessHistoryBundleShared` is delivered unless WhatsApp confirmed a bundle of that size for the same recipient and group earlier in the batch. |
 
 Earlier versions are noted where they appear above (for example archived
 stickers in 0.3.16 and sticker packs in 0.3.17). The SDK README lists the

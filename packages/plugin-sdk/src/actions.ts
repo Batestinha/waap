@@ -114,6 +114,8 @@ export type PluginAction =
   | {
       type: 'message.sendTextAndDocument';
       archiveSourceChatId?: string | undefined;
+      /** Skip this archive file if WhatsApp already shared this size bundle in this batch with the same group member. */
+      unlessHistoryBundleShared?: GroupHistoryMessageCount | undefined;
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
       inlineMentions?: TemplateMessageMentions['inlineMentions'];
       mentionAll?: TemplateMessageMentions['mentionAll'];

@@ -562,6 +562,22 @@ describe('ChatArchiveExportService', () => {
     }
   );
 
+  it('reports the oldest sendable primary message regardless of older system and placeholder rows', async () => {
+    const archive = {
+      listChats: vi.fn(async () => [{ chatId: 'group@g.us', chatDisplayName: 'Launch Group' }]),
+      listMessages: vi.fn(async () => [
+        message('pin', { messageType: 'pin_in_chat_message', timestamp: messageAt(0) }),
+        message('[unknown]', { messageType: 'unknown', archiveDisposition: 'unsupported_diagnostic', timestamp: messageAt(1) }),
+        message('older chat', { timestamp: messageAt(2) }),
+        message('newer chat', { timestamp: messageAt(3) })
+      ])
+    };
+    const service = new ChatArchiveExportService(archive as never, { canReadChat: vi.fn(async () => true) } as never);
+    const set = await service.exportChatSet({ actorWid: 'member@c.us', chatId: 'group@g.us', format: 'txt' });
+    expect(set.coverage?.includedRange?.firstMessageAt).toEqual(messageAt(0));
+    expect(set.documents[0]?.oldestSendableMessageAt).toEqual(messageAt(2));
+  });
+
   it('exports a rich HTML archive as one self-contained internally paginated document', async () => {
     const archived = Array.from({ length: 5 }, (_, index) => message(`page-message-${index}`, {
       searchDocumentId: `search-page-${index}`,

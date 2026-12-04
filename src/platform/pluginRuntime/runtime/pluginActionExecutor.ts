@@ -151,7 +151,12 @@ interface TextAndDocumentGroupFallbackBucket extends TemplateMessageMentions {
   items: PendingTextAndDocumentGroupFallback[];
 }
 
+function historyBundleKey(groupWid: string, recipientWid: string, selectedMessageCount: number): string {
+  return JSON.stringify([groupWid, recipientWid, selectedMessageCount]);
+}
+
 interface ExecuteKnownActionResult {
+  skipReason?: string | undefined;
   deferredGroupFallback?: boolean | undefined;
 }
 
@@ -189,9 +194,10 @@ export class PluginActionExecutor {
     return withBotSendOrigin(actionSendOrigin(input), async () => {
       const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
       const outcomes: PluginActionOutcome[] = [];
+      const sharedHistoryBundles = new Set<string>();
       for (const action of input.actions) {
         throwIfAborted(input.signal);
-        outcomes.push(await this.executeOne({ ...input, action }, fallbackBatch));
+        outcomes.push(await this.executeOne({ ...input, action }, fallbackBatch, sharedHistoryBundles));
       }
       await this.flushTextAndDocumentGroupFallbacks(fallbackBatch, input.signal);
       return outcomes;
@@ -200,7 +206,8 @@ export class PluginActionExecutor {
 
   private async executeOne(
     input: ExecutePluginActionInput,
-    fallbackBatch: PendingTextAndDocumentGroupFallback[]
+    fallbackBatch: PendingTextAndDocumentGroupFallback[],
+    sharedHistoryBundles?: Set<string>
   ): Promise<PluginActionOutcome> {
     throwIfAborted(input.signal);
     const type = String((input.action as { type?: unknown }).type ?? '');
@@ -220,24 +227,24 @@ export class PluginActionExecutor {
 
     const quotedInput = this.withSourceMessageQuote(input);
 
-    if (isDangerousPluginActionType(quotedInput.action.type)) {
-      if (!quotedInput.manifest.dangerousActions.includes(quotedInput.action.type)) {
-        const reason = `Dangerous action ${quotedInput.action.type} is not declared in plugin manifest`;
-        await this.audit(quotedInput, 'rejected', reason);
-        abortActionBatch(quotedInput.action, reason);
-        return rejected(reason);
-      }
-
-      const capabilityCheck = await this.checkCapabilities(quotedInput);
-      throwIfAborted(input.signal);
-      if (!capabilityCheck.ok) {
-        await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
-        abortActionBatch(quotedInput.action, capabilityCheck.reason);
-        return rejected(capabilityCheck.reason);
-      }
-    }
-
     try {
+      if (isDangerousPluginActionType(quotedInput.action.type)) {
+        if (!quotedInput.manifest.dangerousActions.includes(quotedInput.action.type)) {
+          const reason = `Dangerous action ${quotedInput.action.type} is not declared in plugin manifest`;
+          await this.audit(quotedInput, 'rejected', reason);
+          abortActionBatch(quotedInput.action, reason);
+          return rejected(reason);
+        }
+
+        const capabilityCheck = await this.checkCapabilities(quotedInput);
+        throwIfAborted(input.signal);
+        if (!capabilityCheck.ok) {
+          await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
+          abortActionBatch(quotedInput.action, capabilityCheck.reason);
+          return rejected(capabilityCheck.reason);
+        }
+      }
+
       if (this.isGroupMessageSend(quotedInput.action) && !this.isOutboxBackedMessageSend(quotedInput)) {
         const capabilityCheck = await this.checkMessageSendCapabilities(quotedInput.action.chatId);
         throwIfAborted(input.signal);
@@ -272,14 +279,14 @@ export class PluginActionExecutor {
           return { type, status: 'executed', reason: 'already in effect' };
         }
       }
-      const result = await this.executeKnownAction(resolvedInput, fallbackBatch);
+      const result = await this.executeKnownAction(resolvedInput, fallbackBatch, sharedHistoryBundles);
       if (result.deferredGroupFallback) {
         return { type, status: 'deferred' };
       }
       if (patch && settingGroup) await this.deps.knownGroupSettings?.record(settingGroup, patch).catch(() => undefined);
-      await this.audit(resolvedInput, 'executed');
+      await this.audit(resolvedInput, 'executed', result.skipReason);
       throwIfAborted(input.signal);
-      return { type, status: 'executed' };
+      return { type, status: 'executed', ...(result.skipReason ? { reason: result.skipReason } : {}) };
     } catch (error) {
       if (isAssistantCancellation(error)) {
         throw error;
@@ -563,7 +570,8 @@ export class PluginActionExecutor {
 
   private async executeKnownAction(
     input: IdentityAddressedExecutePluginActionInput,
-    fallbackBatch: PendingTextAndDocumentGroupFallback[]
+    fallbackBatch: PendingTextAndDocumentGroupFallback[],
+    sharedHistoryBundles?: Set<string>
   ): Promise<ExecuteKnownActionResult> {
     const action = input.action;
     switch (action.type) {
@@ -706,6 +714,10 @@ export class PluginActionExecutor {
         return {};
       }
       case 'message.sendTextAndDocument':
+        if (action.archiveSourceChatId && action.unlessHistoryBundleShared && input.recipientResolution &&
+            sharedHistoryBundles?.has(historyBundleKey(action.archiveSourceChatId, input.recipientResolution.canonicalWid, action.unlessHistoryBundleShared))) {
+          return { skipReason: 'history bundle shared with recipient' };
+        }
         try {
           if (action.archiveSourceChatId && !await this.deps.authorizeArrivalArchive?.(input.pluginId, input.scopeId, action.archiveSourceChatId, action.chatId)) {
             throw new Error('Automatic archive delivery is no longer authorized.');
@@ -766,6 +778,12 @@ export class PluginActionExecutor {
           action.userWids,
           { selectedMessageCount: action.selectedMessageCount }
         );
+        // WhatsApp returns a receiver count, so only a single-recipient result proves who received it.
+        const [recipientWid] = result.requestedParticipantWids;
+        if (!result.skippedReason && recipientWid && result.requestedParticipantWids.length === 1 &&
+            result.historyReceiverCount === 1 && result.nonHistoryReceiverCount === 0) {
+          sharedHistoryBundles?.add(historyBundleKey(result.chatId, recipientWid, result.selectedMessageCount));
+        }
         await this.deps.audit.record({
           ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
           scopeId: input.scopeId,
