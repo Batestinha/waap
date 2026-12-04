@@ -24,8 +24,10 @@ const CREDENTIAL = {
 };
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,100}$/;
-const token = (await readFile(process.env.ASSISTANT_SUBSCRIPTION_TOKEN_FILE, 'utf8')).trim();
-if (token.length < 32) throw new Error('The assistant subscription token is too short.');
+// `node server.mjs --selftest` checks the installed clients and exits; it needs no token or account.
+const SELFTEST = process.argv[2] === '--selftest';
+const token = SELFTEST ? '' : (await readFile(process.env.ASSISTANT_SUBSCRIPTION_TOKEN_FILE, 'utf8')).trim();
+if (!SELFTEST && token.length < 32) throw new Error('The assistant subscription token is too short.');
 
 const accountTails = new Map();
 const logins = new Map();
@@ -156,32 +158,15 @@ async function complete(id, body, signal) {
     try {
       if (body.provider === 'anthropic') {
         await writeFile(path.join(home, '.claude.json'), '{"hasCompletedOnboarding":true}', { mode: 0o600 });
-        // No tools at all: group messages reach this client, and it must not act on them.
-        const out = await runClient([
-          'claude', '-p', '--model', body.model, '--output-format', 'json', '--tools', '', '--disallowedTools', 'mcp__*',
-          '--strict-mcp-config', '--no-session-persistence', '--effort', CLAUDE_EFFORT[body.effort] ?? 'medium',
-          '--system-prompt', body.system, '--json-schema', JSON.stringify(body.schema)
-        ], { env, cwd: work, stdin: body.prompt, signal });
+        const out = await runClient(claudeCompleteArgs(body), { env, cwd: work, stdin: body.prompt, signal });
         const result = JSON.parse(out);
         if (result.is_error) throw classifyFailure(String(result.result ?? result.api_error_status ?? ''));
         text = result.structured_output === undefined ? String(result.result ?? '') : JSON.stringify(result.structured_output);
       } else {
-        const schemaFile = path.join(root, 'schema.json');
-        const outputFile = path.join(root, 'output.txt');
-        await writeFile(schemaFile, JSON.stringify(body.schema), { mode: 0o400 });
-        // Codex always has a shell tool, so its sandbox has no network and cannot read this run or the stored credentials.
-        const profile = 'permissions.assistant-no-access={ extends=":read-only", filesystem={ '
-          + `${JSON.stringify(root)}="deny", ${JSON.stringify(DATA)}="deny" }, network={ enabled=false } }`;
-        await runClient([
-          'codex', '--ask-for-approval', 'never', 'exec', '--ignore-user-config', '--strict-config', '--json',
-          '-c', 'forced_login_method="chatgpt"', '-c', 'shell_environment_policy={ inherit="none" }',
-          '-c', 'allow_login_shell=false', '-c', 'features.shell_snapshot=false',
-          '-c', 'default_permissions="assistant-no-access"', '-c', profile,
-          '--ephemeral', '--skip-git-repo-check', '-C', work, '--output-last-message', outputFile,
-          '-m', body.model, '-c', `model_reasoning_effort="${CODEX_EFFORT[body.effort] ?? 'medium'}"`,
-          '--output-schema', schemaFile
-        ], { env, cwd: work, stdin: `${body.system}\n\n${body.prompt}`, signal });
-        text = await readFile(outputFile, 'utf8');
+        const run = codexRun(root);
+        await writeFile(run.schemaFile, JSON.stringify(body.schema), { mode: 0o400 });
+        await runClient(codexCompleteArgs(body, run), { env, cwd: work, stdin: `${body.system}\n\n${body.prompt}`, signal });
+        text = await readFile(run.outputFile, 'utf8');
       }
     } finally {
       // A refresh can happen on a failed call too; losing it would sign the account out.
@@ -197,6 +182,100 @@ async function complete(id, body, signal) {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+}
+
+function claudeCompleteArgs(body) {
+  // No tools at all: group messages reach this client, and it must not act on them.
+  return [
+    'claude', '-p', '--model', body.model, '--output-format', 'json', '--tools', '', '--disallowedTools', 'mcp__*',
+    '--strict-mcp-config', '--no-session-persistence', '--effort', CLAUDE_EFFORT[body.effort] ?? 'medium',
+    '--system-prompt', body.system, '--json-schema', JSON.stringify(body.schema)
+  ];
+}
+
+function codexRun(root) {
+  return { root, work: path.join(root, 'work'), schemaFile: path.join(root, 'schema.json'), outputFile: path.join(root, 'output.txt') };
+}
+
+function codexCompleteArgs(body, { root, work, schemaFile, outputFile }) {
+  // No shell tool and no AGENTS.md: both start Codex's sandbox helper, which lives in this run's denied directory,
+  // so every run failed before reaching the account. The sandbox still has no network and cannot read this run
+  // or the stored credentials, in case another tool reaches it.
+  const profile = 'permissions.assistant-no-access={ extends=":read-only", filesystem={ '
+    + `${JSON.stringify(root)}="deny", ${JSON.stringify(DATA)}="deny" }, network={ enabled=false } }`;
+  return [
+    'codex', '--ask-for-approval', 'never', 'exec', '--ignore-user-config', '--strict-config', '--json',
+    '-c', 'forced_login_method="chatgpt"', '-c', 'shell_environment_policy={ inherit="none" }',
+    '-c', 'allow_login_shell=false', '-c', 'features.shell_snapshot=false', '-c', 'features.shell_tool=false',
+    '-c', 'project_doc_max_bytes=0', '-c', 'default_permissions="assistant-no-access"', '-c', profile,
+    '--ephemeral', '--skip-git-repo-check', '-C', work, '--output-last-message', outputFile,
+    '-m', body.model, '-c', `model_reasoning_effort="${CODEX_EFFORT[body.effort] ?? 'medium'}"`,
+    '--output-schema', schemaFile
+  ];
+}
+
+/** Runs a client to the end and returns its exit code and output, for the self-test only. */
+function collect(args, { env, cwd, stdin = '', timeoutMs = 90_000 }) {
+  return new Promise((resolve) => {
+    const child = spawn(args[0], args.slice(1), { env, cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    let text = '';
+    const kill = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ } };
+    const timer = setTimeout(kill, timeoutMs);
+    const add = (chunk) => { if (text.length < OUTPUT_LIMIT) text += chunk; };
+    child.stdout.setEncoding('utf8').on('data', add);
+    child.stderr.setEncoding('utf8').on('data', add);
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(stdin);
+    child.on('error', () => { clearTimeout(timer); resolve({ code: -1, text: 'client missing' }); });
+    child.on('close', (code, signal) => { clearTimeout(timer); kill(); resolve({ code: signal ? -1 : code, text: text.replace(ANSI, '') }); });
+  });
+}
+
+/**
+ * Checks the installed clients against the exact command lines `complete` runs, with no account:
+ * every long option is one the client documents, and signed out the command fails as signed out,
+ * not as a usage or configuration error. Run after every client update.
+ */
+async function selftest() {
+  const body = {
+    model: 'default', effort: 'low', system: 'Reply with OK.', prompt: 'OK?',
+    schema: { type: 'object', properties: { ok: { type: 'string' } }, required: ['ok'], additionalProperties: false }
+  };
+  const results = [];
+  for (const provider of ['anthropic', 'openai']) {
+    const root = await mkdtemp(path.join(RUN_DIR, 'assistant-selftest-'));
+    try {
+      const home = path.join(root, 'home');
+      const run = codexRun(root);
+      await mkdir(home, { mode: 0o700 });
+      await mkdir(run.work, { mode: 0o700 });
+      await writeFile(run.schemaFile, JSON.stringify(body.schema), { mode: 0o400 });
+      // The same directories `complete` makes when it writes a credential, without the credential.
+      await mkdir(path.dirname(path.join(home, CREDENTIAL[provider].file)), { recursive: true, mode: 0o700 });
+      if (provider === 'anthropic') await writeFile(path.join(home, '.claude.json'), '{"hasCompletedOnboarding":true}', { mode: 0o600 });
+      const env = baseEnv(home);
+      const client = provider === 'anthropic' ? 'claude' : 'codex';
+      const args = provider === 'anthropic' ? claudeCompleteArgs(body) : codexCompleteArgs(body, run);
+      const helps = provider === 'anthropic' ? [['claude', '--help']] : [['codex', '--help'], ['codex', 'exec', '--help']];
+      let help = '';
+      for (const command of helps) help += (await collect(command, { env, cwd: run.work, timeoutMs: 30_000 })).text;
+      const version = (await collect([client, '--version'], { env, cwd: run.work, timeoutMs: 30_000 })).text.trim();
+      const missingOptions = args.filter((arg) => /^--[A-Za-z]/.test(arg) && !help.includes(arg));
+      const signedOut = await collect(args, { env, cwd: run.work, stdin: body.prompt });
+      // Claude reports a failed print-mode run as JSON with is_error, sometimes with exit code 0.
+      const failed = signedOut.code !== 0 || /"is_error"\s*:\s*true/.test(signedOut.text);
+      const outcome = failed ? classifyFailure(signedOut.text).code : 'succeeded';
+      results.push({
+        provider, version, missingOptions, signedOut: outcome,
+        ...(outcome === 'subscription_signed_out' ? {} : { output: signedOut.text.trim().slice(-600) })
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+  const ok = results.every((result) => !result.missingOptions.length && result.signedOut === 'subscription_signed_out');
+  console.log(JSON.stringify({ selftest: ok ? 'passed' : 'failed', clients: results }));
+  return ok ? 0 : 1;
 }
 
 /** Asks the signed-in Codex client which models this subscription offers. */
@@ -432,6 +511,10 @@ const server = createServer(async (request, response) => {
     return send(500, { error: { kind: 'unavailable', code: 'subscription_runtime_error' } });
   }
 });
-await mkdir(path.join(DATA, 'accounts'), { recursive: true, mode: 0o700 });
-await chmod(path.join(DATA, 'accounts'), 0o700);
-server.listen(PORT, '0.0.0.0');
+if (SELFTEST) {
+  process.exitCode = await selftest();
+} else {
+  await mkdir(path.join(DATA, 'accounts'), { recursive: true, mode: 0o700 });
+  await chmod(path.join(DATA, 'accounts'), 0o700);
+  server.listen(PORT, '0.0.0.0');
+}

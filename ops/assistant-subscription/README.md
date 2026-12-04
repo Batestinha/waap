@@ -27,3 +27,23 @@ to the next account.
 Sign-ins are in the `data` volume, which WABP's coordinated backup does not
 cover. Losing it means signing in again from the console. Sign in separately
 from Rockingest and never copy its credentials, because refresh tokens rotate.
+
+## Updating the clients
+
+The Dockerfile pins the Node base by digest and both clients by version. After
+changing them, check the image before it serves anyone:
+
+    docker run --rm --entrypoint node -e ASSISTANT_SUBSCRIPTION_RUN_DIR=/home/node <image> /app/server.mjs --selftest
+
+The self-test needs no token or account. For each client it runs the exact
+command line the service uses and checks two things:
+
+- the client documents every long option the service passes;
+- signed out, the run fails as signed out (`subscription_signed_out`), not
+  with a usage or configuration error.
+
+Run it again in the running container after switching
+(`docker exec <container> node /app/server.mjs --selftest`). To roll back,
+put the previous digest back in `assistant-subscription.env` and restart the
+unit. Keep the `data` volume as it is: refresh tokens rotate, so an older copy
+of a sign-in no longer works.
