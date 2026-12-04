@@ -17,7 +17,7 @@ export function PluginRoles(props: OperatorControlBuilderProps): ReactElement {
   const state = useOptionalPageData<JsonRecord>(scopeId && runtimeBindingId
     ? withQueryParams('/api/v1/permissions', { runtimeBindingId, scopeId, filter: scopeId, locale: stringValue(props.context.communityLocale) || undefined })
     : null, props.refreshKey, props.onAuthLost);
-  if (!scopeId || !runtimeBindingId) return <Alert type="info" message="Choose a group or community scope." />;
+  if (!scopeId || !runtimeBindingId) return <Alert type="info" message="Choose Shared Settings for a group or community." />;
   return <AsyncBoundary state={state}>{data => {
     const roles = asArray(data.roles).map(asRecord).filter(role => role.ownerPluginId === pluginId);
     const query = search.trim().toLowerCase();
@@ -28,7 +28,7 @@ export function PluginRoles(props: OperatorControlBuilderProps): ReactElement {
       {error && <Alert type="error" message={error} />}
       <Input.Search allowClear aria-label="Search people" placeholder="Search people" value={search} onChange={event => setSearch(event.target.value)} />
       <Table rowKey="identityId" size="small" dataSource={rows} pagination={{ pageSize: 12, showSizeChanger: false }}
-        locale={{ emptyText: 'No matching people in this scope.' }}
+        locale={{ emptyText: 'No matching people in these Shared Settings.' }}
         columns={[
           { title: 'Person', render: (_, person) => stringValue(person.displayName) || stringValue(person.wid) },
           { title: 'WhatsApp groups', render: (_, person) => <Space direction="vertical" size={0}>
@@ -42,7 +42,7 @@ export function PluginRoles(props: OperatorControlBuilderProps): ReactElement {
               const verb = assigned ? 'Remove' : 'Give';
               const personName = stringValue(person.displayName) || stringValue(person.wid);
               return <Button size="small" disabled={saving || (!assigned && !person.currentManagedGroupMember)} onClick={() => modal.confirm({
-                title: `${verb} ${role.label} ${assigned ? 'from' : 'to'} ${personName} in this scope?`, okText: verb,
+                title: `${verb} ${role.label} ${assigned ? 'from' : 'to'} ${personName} in these Shared Settings?`, okText: verb,
                 onOk: async () => {
                   setSaving(true);
                   setError('');

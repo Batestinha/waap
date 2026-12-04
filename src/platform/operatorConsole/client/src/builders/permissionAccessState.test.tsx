@@ -40,7 +40,7 @@ describe('effective permission member checkboxes', () => {
     expect(permissionAccessRows({ ...input, accounts: [member('former', { currentManagedGroupMember: false })],
       explicitIdentityIds: ['former'] })[0]).toMatchObject({ allowed: false, explicit: true, editable: false });
     expect(permissionAccessRows({ ...input, pluginEnabled: false, accounts: [member('a')],
-      explicitIdentityIds: ['a'] })[0]).toMatchObject({ allowed: false, source: 'Plugin disabled in this scope' });
+      explicitIdentityIds: ['a'] })[0]).toMatchObject({ allowed: false, source: 'Plugin disabled in these Shared Settings' });
   });
 
   it('ignores retired bot administrator records and honors declared role permissions', () => {

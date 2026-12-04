@@ -894,7 +894,7 @@ export function GroupDetailWorkspace(props: {
               },
               {
                 key: 'scopes',
-                label: 'Shared settings',
+                label: 'Shared Settings',
                 children: <ScopesTab group={group} scopes={props.scopes} runtimeBindingId={props.runtimeBindingId} run={run} />
               },
               {
@@ -1111,7 +1111,7 @@ function ManagementTab(props: {
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <div className="m-setting-rows">
-        <SettingRow label="Status" help="Scope links determine which plugins receive events here.">
+        <SettingRow label="Status" help="Linked Shared Settings determine which plugins run here.">
           <StatusLabel tone={props.group.enrollmentStatus === 'ENROLLED' ? 'ok' : props.group.enrollmentStatus === 'LEFT' ? 'critical' : 'neutral'}>{ENROLLMENT_LABELS[props.group.enrollmentStatus] ?? props.group.enrollmentStatus}</StatusLabel>
         </SettingRow>
         {isCommunity ? (
