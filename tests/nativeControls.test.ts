@@ -58,7 +58,8 @@ describe('native WhatsApp controls', () => {
 
   it('keeps native invite, join-approval and disappearing controls available without Web', () => {
     for (const id of ['community.inviteLink.reset', 'group.inviteLink.reset', 'group.joinApproval',
-      'community.generalChat.joinApproval', 'group.disappearingMessages']) {
+      'community.generalChat.joinApproval', 'group.disappearingMessages', 'group.sendForAdminReview',
+      'community.groupCreatePermission', 'community.memberAddPermission']) {
       expect(nativeControlById(id)?.privateProbeId, id).toBeUndefined();
     }
   });
@@ -92,8 +93,6 @@ describe('native WhatsApp controls', () => {
       { path: 'creatorParticipantIdentityId', eligibility: 'participants', value: 'identity_id' },
       { path: 'participantWids', eligibility: 'participants' }
     ]);
-    expect(nativeControlById('community.groupCreatePermission')?.privateProbeId).toBe('community.groupCreatePermission.set');
-    expect(nativeControlById('community.memberAddPermission')?.privateProbeId).toBe('community.memberAddPermission.set');
     expect(nativeControlById('group.members.remove')?.memberOptionRules).toEqual([
       { path: '', eligibility: 'participants' }
     ]);
@@ -286,16 +285,17 @@ describe('native WhatsApp controls', () => {
       identity: identitySnapshot([participant('bot@c.us', true, false)]),
       capabilities: capabilities()
     });
-    const descriptor = nativeControlById('group.sendForAdminReview');
+    const descriptor = nativeControlById('group.messageHistoryOnAdd');
 
     expect(nativeControlAvailability(descriptor!, {
       targetKind: 'group',
       role,
       capabilities: capabilities(),
+      targetFeatures: { groupHistoryBundleSend: true },
       privateProbeStatuses: [{
-        id: 'group.property.set',
+        id: 'group.historyBundle.send',
         risk: 'mutation',
-        modules: ['WAWebSetPropertyGroupAction'],
+        modules: ['WAWebGroupHistoryGating'],
         fallback: 'unsupported',
         status: 'degraded',
         detail: 'WWebJS.getChat is unavailable.',
@@ -304,17 +304,18 @@ describe('native WhatsApp controls', () => {
     })).toMatchObject({
       visible: true,
       enabled: false,
-      reason: 'Private WhatsApp Web probe group.property.set is degraded: WWebJS.getChat is unavailable.'
+      reason: 'Private WhatsApp Web probe group.historyBundle.send is degraded: WWebJS.getChat is unavailable.'
     });
 
     expect(nativeControlAvailability(descriptor!, {
       targetKind: 'group',
       role,
       capabilities: capabilities(),
+      targetFeatures: { groupHistoryBundleSend: true },
       privateProbeStatuses: [{
-        id: 'group.property.set',
+        id: 'group.historyBundle.send',
         risk: 'mutation',
-        modules: ['WAWebSetPropertyGroupAction'],
+        modules: ['WAWebGroupHistoryGating'],
         fallback: 'unsupported',
         status: 'available',
         lastCheckedAt: '2026-07-03T00:00:00.000Z'

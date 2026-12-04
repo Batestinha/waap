@@ -53,7 +53,10 @@ type GroupInfo struct {
 
 	MemberAddMode GroupMemberAddMode
 	// WABP: empty when WhatsApp doesn't say.
-	MemberLinkMode GroupMemberLinkMode
+	MemberLinkMode                GroupMemberLinkMode
+	MemberShareHistoryMode        string
+	AllowNonAdminSubGroupCreation bool
+	AllowAdminReports             bool
 
 	// Suspended indicates whether the group is currently paused/suspended.
 	Suspended bool
@@ -163,7 +166,9 @@ const (
 )
 
 type GroupLinkTarget struct {
-	JID JID
+	JID              JID
+	IsGeneralChat    bool
+	ParticipantCount *int
 	GroupName
 	GroupIsDefaultSub
 }

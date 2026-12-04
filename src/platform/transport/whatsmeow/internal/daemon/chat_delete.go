@@ -7,6 +7,7 @@ import (
 
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
 )
 
@@ -50,6 +51,15 @@ func (s *Server) handleDeleteChat(w http.ResponseWriter, r *http.Request) {
 	if err := client.SendAppState(r.Context(), patch); err != nil {
 		writeProviderError(w, err)
 		return
+	}
+	s.mu.Lock()
+	catalog := s.knownChats
+	sameClient := s.client == client
+	s.mu.Unlock()
+	if sameClient && catalog != nil {
+		if jid, err := parseJID(request.ChatID); err == nil {
+			catalog.observe(&events.DeleteChat{JID: jid, Timestamp: time.Now()})
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

@@ -87,6 +87,7 @@ var supportedMethods = []string{
 	"acknowledgeObjectStateUpdates",
 	"getContactAliases",
 	"getKnownGroups",
+	"getKnownChats",
 	"getCommunityLinkedGroups",
 	"getKnownContacts",
 	"getUserProfileNames",
@@ -117,6 +118,12 @@ var supportedMethods = []string{
 	"setGroupMembershipApprovalMode",
 	"setGroupDisappearingMessages",
 	"reconcileGroupSettings",
+	"setGroupMemberTag",
+	"setGroupHistoryShareMode",
+	"setGroupReportToAdminMode",
+	"setCommunityMemberAddEveryoneAllowed",
+	"setCommunityGroupCreateEveryoneAllowed",
+	"deactivateCommunity",
 	"setGroupSubject",
 	"setGroupDescription",
 	"setGroupPicture",
@@ -159,6 +166,7 @@ type Server struct {
 	client                 *whatsmeow.Client
 	qrCancel               context.CancelFunc
 	started                bool
+	knownChats             *nativeChatList
 	messages               map[string][]journalMessage
 	messageObservations    map[string]*messageObservationState
 	groupSettingsMu        sync.Mutex
@@ -263,6 +271,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/chats/{jid}/archive-history", s.handleChatHistoryForArchive)
 	mux.HandleFunc("GET /v1/object-state/pending", s.handlePendingObjectStateUpdates)
 	mux.HandleFunc("POST /v1/object-state/ack", s.handleAcknowledgeObjectStateUpdates)
+	mux.HandleFunc("GET /v1/chats", s.handleKnownChats)
 	mux.HandleFunc("GET /v1/groups", s.handleKnownGroups)
 	mux.HandleFunc("GET /v1/communities/{jid}/linked-groups", s.handleCommunityLinkedGroups)
 	mux.HandleFunc("GET /v1/contacts", s.handleKnownContacts)
@@ -299,6 +308,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/groups/membership-approval", s.handleSetGroupMembershipApprovalMode)
 	mux.HandleFunc("POST /v1/groups/disappearing-messages", s.handleSetGroupDisappearingMessages)
 	mux.HandleFunc("POST /v1/groups/settings/reconcile", s.handleReconcileGroupSettings)
+	mux.HandleFunc("POST /v1/communities/deactivate", s.handleDeactivateCommunity)
+	mux.HandleFunc("POST /v1/groups/member-tag", s.handleGroupMemberTag)
+	mux.HandleFunc("POST /v1/groups/settings/native/{setting}", s.handleGroupProperty)
 	mux.HandleFunc("POST /v1/groups/subject", s.handleSetGroupSubject)
 	mux.HandleFunc("POST /v1/groups/description", s.handleSetGroupDescription)
 	mux.HandleFunc("POST /v1/groups/picture", s.handleSetGroupPicture)
@@ -1558,47 +1570,14 @@ func (s *Server) handleProfilePicture(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	info, err := client.GetProfilePictureInfo(r.Context(), jid, &whatsmeow.GetProfilePictureParams{Preview: true})
-	if errors.Is(err, whatsmeow.ErrProfilePictureNotSet) || errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized) {
+	data, mimeType, status, err := readProfilePreview(r.Context(), client, jid)
+	if err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	if len(data) == 0 {
 		writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false})
 		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if info == nil || strings.TrimSpace(info.URL) == "" {
-		writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false})
-		return
-	}
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, info.URL, nil)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	defer response.Body.Close()
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false})
-		return
-	}
-	const maxProfilePictureBytes = 2 * 1024 * 1024
-	data, err := io.ReadAll(io.LimitReader(response.Body, maxProfilePictureBytes+1))
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	if len(data) == 0 || len(data) > maxProfilePictureBytes {
-		writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{Found: false})
-		return
-	}
-	mimeType := strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0])
-	if mimeType == "" {
-		mimeType = "image/jpeg"
 	}
 	writeJSON(w, http.StatusOK, rpc.DownloadedMediaResponse{
 		Found:      true,
@@ -1780,7 +1759,8 @@ func (s *Server) handleCommunityLinkedGroups(w http.ResponseWriter, r *http.Requ
 			ChatID:              group.JID.String(),
 			DisplayName:         group.Name,
 			IsDefaultSubgroup:   group.IsDefaultSubGroup,
-			IsGeneralSubgroup:   group.IsDefaultSubGroup,
+			IsGeneralSubgroup:   group.IsGeneralChat,
+			ParticipantCount:    group.ParticipantCount,
 			IsCommunityAnnounce: group.IsDefaultSubGroup,
 		})
 	}
@@ -2185,7 +2165,7 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 				s.nativeGroupMutations,
 				request.NativeMutationPacing,
 				func() error {
-					return sendGroupParticipantInviteV4(r.Context(), client, info.JID, info.Name, participant)
+					return sendGroupParticipantInviteV4(r.Context(), client, info.JID, info.Name, participant, request.Comment)
 				},
 			)
 			if err == nil {
@@ -2590,13 +2570,22 @@ func (s *Server) handleSetGroupPicture(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	data, err := base64.StdEncoding.DecodeString(request.DataBase64)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid picture data: %v", err))
+	if len(request.DataBase64) > base64.StdEncoding.EncodedLen(maxGroupPictureBytes) {
+		writeError(w, http.StatusBadRequest, "group picture exceeds the supported size")
 		return
 	}
-	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	client, chat, ok := s.groupForPicture(w, r, request.ChatID)
 	if !ok {
+		return
+	}
+	original, err := base64.StdEncoding.DecodeString(request.DataBase64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid picture data")
+		return
+	}
+	data, err := squareGroupJPEG(original, 640)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if _, err := client.SetGroupPhoto(r.Context(), chat, data); err != nil {
@@ -2612,7 +2601,7 @@ func (s *Server) handleDeleteGroupPicture(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	client, chat, ok := s.groupForPicture(w, r, request.ChatID)
 	if !ok {
 		return
 	}
@@ -2758,7 +2747,11 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	s.favoriteStickersLoaded = false
 	s.favoriteStickerMu.Unlock()
 	s.favoriteStickerLoadMu.Unlock()
-	client.AddEventHandler(s.handleWhatsmeowEvent)
+	catalog := &nativeChatList{}
+	client.AddEventHandler(func(evt any) {
+		catalog.observe(evt)
+		s.handleWhatsmeowEvent(evt)
+	})
 	s.mu.Lock()
 	s.container = container
 	s.polls = polls
@@ -2766,6 +2759,7 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		s.pollAccountID = platformUserWid(*device.ID)
 	}
 	s.client = client
+	s.knownChats = catalog
 	s.started = true
 	s.mu.Unlock()
 	connectErr := s.prepareQRChannel(client)
@@ -6189,6 +6183,7 @@ func (s *Server) handleParticipantChange(w http.ResponseWriter, r *http.Request,
 							chat,
 							chat.String(),
 							participantResult,
+							"",
 						)
 					},
 				)
@@ -6359,7 +6354,7 @@ func addRequiredGroupCreator(
 	}
 	result.ActionReason = rpc.RequiredGroupCreatorActionPrivacyRestriction
 	if err := runNativeGroupMutationVoid(ctx, pacer, pacing, func() error {
-		return sendGroupParticipantInviteV4(ctx, client, chat, chat.String(), *participantResult)
+		return sendGroupParticipantInviteV4(ctx, client, chat, chat.String(), *participantResult, "")
 	}); err != nil {
 		if isRateOverLimitError(err) {
 			result.Status = "outcome_ambiguous"
@@ -6960,6 +6955,7 @@ func sendGroupParticipantInviteV4(
 	groupJID types.JID,
 	groupName string,
 	participant types.GroupParticipant,
+	caption string,
 ) error {
 	return sendGroupParticipantInviteV4WithSender(
 		ctx,
@@ -6967,6 +6963,8 @@ func sendGroupParticipantInviteV4(
 		groupName,
 		participant,
 		func(ctx context.Context, target types.JID, message *waE2E.Message) error {
+			message.GroupInviteMessage.Caption = optionalString(caption)
+			message.GroupInviteMessage.JPEGThumbnail = groupInviteThumbnail(ctx, client, groupJID)
 			_, err := client.SendMessage(ctx, target, message)
 			return err
 		},
@@ -7454,7 +7452,18 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 	// Absent when WhatsApp doesn't say: an unknown mode must never look like a set one.
 	if info.MemberLinkMode != "" {
 		raw["memberLinkMode"] = string(info.MemberLinkMode)
+		metadataKeys = append(metadataKeys, "memberLinkMode")
 	}
+	if info.MemberShareHistoryMode != "" {
+		raw["memberShareGroupHistoryMode"] = info.MemberShareHistoryMode
+		metadataKeys = append(metadataKeys, "memberShareGroupHistoryMode")
+	}
+	if info.IsParent {
+		raw["allowNonAdminSubGroupCreation"] = info.AllowNonAdminSubGroupCreation
+		metadataKeys = append(metadataKeys, "allowNonAdminSubGroupCreation")
+	}
+	raw["reportToAdminMode"] = info.AllowAdminReports
+	metadataKeys = append(metadataKeys, "reportToAdminMode")
 	return rpc.GroupMetadataSnapshot{
 		ChatID:              info.JID.String(),
 		DisplayName:         info.Name,

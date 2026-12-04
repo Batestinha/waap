@@ -369,6 +369,18 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
   }
 ];
 
+// Keep the full interface-1 dispatch table for signed bundles and direct adapter
+// compatibility. Only probe the Web page for methods used by the live router.
+const nativeProviderProbes = new Set<PrivateProbeId>([
+  'chat.historySync.request', 'community.create', 'community.linkedGroups.list',
+  'group.create', 'group.invite.reset', 'message.private.send', 'message.quote.inspect',
+  'community.deactivate', 'community.memberAddPermission.set', 'community.groupCreatePermission.set',
+  'group.memberTag.set', 'group.picture.set', 'group.property.set',
+  'metadata.chatModel.read', 'metadata.groupCollection.read'
+]);
+
+export const ACTIVE_WEB_PRIVATE_PROBES = PRIVATE_PROBES.filter(({ id }) => !nativeProviderProbes.has(id));
+
 export async function detectPrivateProbe(
   page: PrivateProbePage,
   probeId: PrivateProbeId
@@ -420,7 +432,7 @@ export async function getPrivateProbeHealthReport(input: {
     }
   }
 
-  for (const descriptor of PRIVATE_PROBES) {
+  for (const descriptor of ACTIVE_WEB_PRIVATE_PROBES) {
     const persisted = input.probeState?.get(descriptor.id);
     if (!input.page?.evaluate) {
       probes.push(statusForDescriptor(descriptor, 'unsupported', generatedAt, 'WhatsApp page runtime is unavailable.', persisted));

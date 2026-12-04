@@ -3023,7 +3023,7 @@ describe('WhatsappWebJsAdapter', () => {
       .rejects.toThrow('unpinMessage is owned by whatsmeow');
   });
 
-  it('falls back to a text message for scheduled events when native support is unavailable', async () => {
+  it('sends a native scheduled event through the public Web client', async () => {
     fake.client = new FakeWhatsappClient();
     const adapter = new WhatsappWebJsAdapter({} as AppConfig);
 
@@ -3031,12 +3031,23 @@ describe('WhatsappWebJsAdapter', () => {
     await adapter.sendScheduledEvent('group@g.us', {
       title: 'Planning',
       startsAt: new Date('2026-06-10T12:00:00.000Z'),
+      endsAt: new Date('2026-06-10T13:00:00.000Z'),
+      description: 'Planning session',
+      location: 'Lisbon',
       timezone: 'Europe/Lisbon'
     });
 
     expect(fake.client.sentMessages[0]).toEqual(expect.objectContaining({
       chatId: 'group@g.us',
-      content: expect.stringContaining('Event: Planning')
+      content: expect.objectContaining({
+        name: 'Planning',
+        startTimeTs: Date.parse('2026-06-10T12:00:00Z') / 1000,
+        eventSendOptions: expect.objectContaining({
+          endTimeTs: Date.parse('2026-06-10T13:00:00Z') / 1000,
+          description: 'Planning session',
+          location: 'Lisbon'
+        })
+      })
     }));
   });
 });

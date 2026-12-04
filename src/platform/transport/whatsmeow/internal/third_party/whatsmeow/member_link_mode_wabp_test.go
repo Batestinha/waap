@@ -56,3 +56,30 @@ func TestGroupPropertyUpdateResultNeedsConfirmation(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupPropertyAndSubgroupReadback(t *testing.T) {
+	cli := &Client{Log: waLog.Noop}
+	attrs := waBinary.Attrs{"id": "12345", "size": "0"}
+	node := waBinary.Node{Tag: "group", Attrs: attrs, Content: []waBinary.Node{
+		{Tag: "parent"}, {Tag: "allow_non_admin_sub_group_creation"}, {Tag: "allow_admin_reports"},
+		{Tag: "member_share_group_history_mode", Content: []byte("all_member_share")}, {Tag: "general_chat"},
+	}}
+	group, err := cli.parseGroupNode(&node)
+	if err != nil || !group.IsParent || !group.AllowNonAdminSubGroupCreation || !group.AllowAdminReports || group.MemberShareHistoryMode != "all_member_share" {
+		t.Fatalf("group properties: %#v %v", group, err)
+	}
+	general, err := parseGroupLinkTargetNode(&node)
+	if err != nil || !general.IsGeneralChat || general.IsDefaultSubGroup || general.ParticipantCount == nil || *general.ParticipantCount != 0 {
+		t.Fatalf("general group: %#v %v", general, err)
+	}
+	node.Content = []waBinary.Node{{Tag: "default_sub_group"}, {Tag: "member_share_group_history_mode", Content: []byte("future_value")}}
+	delete(attrs, "size")
+	announcement, err := parseGroupLinkTargetNode(&node)
+	if err != nil || announcement.IsGeneralChat || !announcement.IsDefaultSubGroup || announcement.ParticipantCount != nil {
+		t.Fatalf("announcement group: %#v %v", announcement, err)
+	}
+	group, err = cli.parseGroupNode(&node)
+	if err != nil || group.MemberShareHistoryMode != "" || group.AllowAdminReports || group.AllowNonAdminSubGroupCreation {
+		t.Fatalf("missing/unknown attributes: %#v %v", group, err)
+	}
+}

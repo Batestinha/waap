@@ -836,6 +836,15 @@ func (cli *Client) parseGroupNode(groupNode *waBinary.Node) (*types.GroupInfo, e
 		case "member_link_mode":
 			modeBytes, _ := child.Content.([]byte)
 			group.MemberLinkMode = types.GroupMemberLinkMode(modeBytes)
+		case "member_share_group_history_mode":
+			mode, _ := child.Content.([]byte)
+			if value := string(mode); value == "admin_share" || value == "all_member_share" {
+				group.MemberShareHistoryMode = value
+			}
+		case "allow_non_admin_sub_group_creation":
+			group.AllowNonAdminSubGroupCreation = true
+		case "allow_admin_reports":
+			group.AllowAdminReports = true
 		case "linked_parent":
 			group.LinkedParentJID = childAG.JID("jid")
 		case "default_sub_group":
@@ -867,8 +876,17 @@ func parseGroupLinkTargetNode(groupNode *waBinary.Node) (types.GroupLinkTarget, 
 	if jidKey.IsEmpty() {
 		jidKey = types.NewJID(ag.String("id"), types.GroupServer)
 	}
+	var count *int
+	if _, ok := groupNode.Attrs["size"]; ok {
+		if size := ag.Int("size"); size >= 0 {
+			count = &size
+		}
+	}
+	_, general := groupNode.GetOptionalChildByTag("general_chat")
 	return types.GroupLinkTarget{
-		JID: jidKey,
+		JID:              jidKey,
+		IsGeneralChat:    general,
+		ParticipantCount: count,
 		GroupName: types.GroupName{
 			Name:      ag.OptionalString("subject"),
 			NameSetAt: ag.OptionalUnixTime("s_t"),
@@ -1185,14 +1203,52 @@ func (cli *Client) SetGroupMemberLinkMode(ctx context.Context, jid types.JID, mo
 	default:
 		return errors.New("invalid mode, must be 'admin_link' or 'all_member_link'")
 	}
+	return cli.setGroupProperty(ctx, jid, "member_link_mode", value)
+}
+
+// SetGroupHistoryShareMode sets which group members can share history with a newcomer.
+func (cli *Client) SetGroupHistoryShareMode(ctx context.Context, jid types.JID, mode string) error {
+	if mode != "admin_share" && mode != "all_member_share" {
+		return errors.New("invalid history share mode")
+	}
+	return cli.setGroupProperty(ctx, jid, "member_share_group_history_mode", strings.ToUpper(mode))
+}
+
+func (cli *Client) setGroupProperty(ctx context.Context, jid types.JID, key, value string) error {
 	data, err := cli.sendMexIQ(ctx, mutationUpdateGroupProperty, map[string]any{
 		"group_id": jid.String(),
-		"update":   map[string]any{"member_link_mode": value},
+		"update":   map[string]any{key: value},
 	})
 	if err != nil {
 		return err
 	}
 	return groupPropertyUpdateResult(data)
+}
+
+// DeactivateCommunity removes the parent community through the owner-only group IQ.
+func (cli *Client) DeactivateCommunity(ctx context.Context, parent types.JID) error {
+	_, err := cli.sendGroupIQ(ctx, iqSet, parent, waBinary.Node{Tag: "delete_parent"})
+	return err
+}
+
+// SetCommunityGroupCreatePermission sets whether non-admins can create a subgroup.
+func (cli *Client) SetCommunityGroupCreatePermission(ctx context.Context, jid types.JID, enabled bool) error {
+	tag := "not_allow_non_admin_sub_group_creation"
+	if enabled {
+		tag = "allow_non_admin_sub_group_creation"
+	}
+	_, err := cli.sendGroupIQ(ctx, iqSet, jid, waBinary.Node{Tag: tag})
+	return err
+}
+
+// SetGroupAdminReports controls whether members can report a group message to its own admins.
+func (cli *Client) SetGroupAdminReports(ctx context.Context, jid types.JID, enabled bool) error {
+	tag := "not_allow_admin_reports"
+	if enabled {
+		tag = "allow_admin_reports"
+	}
+	_, err := cli.sendGroupIQ(ctx, iqSet, jid, waBinary.Node{Tag: tag})
+	return err
 }
 
 // groupPropertyUpdateResult reads the answer of WhatsApp's group property mutation (WABP).

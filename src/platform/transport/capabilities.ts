@@ -183,19 +183,10 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   'getChatMessages',
   'getKnownChats',
   'downloadProfilePicture',
-  // Sole-owner dismantle requires WhatsApp's current Web deactivation job;
-  // the legacy w:g2 community-leave IQ is not an equivalent operation.
-  'deactivateCommunity',
   'canSendGroupHistoryBundle',
   'sendGroupHistoryBundle',
   'addParticipantsWithHistory',
-  'setGroupMemberTag',
-  'setGroupReportToAdminMode',
-  'setGroupHistoryShareMode',
-  'setCommunityMemberAddEveryoneAllowed',
-  'setCommunityGroupCreateEveryoneAllowed',
   'setAccountDisplayName',
-  'setGroupPicture',
   'sendScheduledEvent'
 ] as const satisfies readonly TransportMethodName[];
 
@@ -294,6 +285,7 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'getQuotedMessageChain',
   'getContactAliases',
   'getKnownGroups',
+  'getKnownChats',
   'getCommunityLinkedGroups',
   'getKnownContacts',
   'getUserProfileNames',
@@ -328,7 +320,13 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
   'deleteGroupPicture',
   'getGroupInviteCode',
   'revokeGroupInvite',
-  'leaveGroup'
+  'leaveGroup',
+  'deactivateCommunity',
+  'setGroupMemberTag',
+  'setGroupHistoryShareMode',
+  'setGroupReportToAdminMode',
+  'setCommunityMemberAddEveryoneAllowed',
+  'setCommunityGroupCreateEveryoneAllowed',
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
@@ -369,6 +367,7 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'getQuotedMessageChain',
   'getContactAliases',
   'getKnownGroups',
+  'getKnownChats',
   'getCommunityLinkedGroups',
   'getKnownContacts',
   'getUserProfileNames',
@@ -403,7 +402,13 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
   'deleteGroupPicture',
   'getGroupInviteCode',
   'revokeGroupInvite',
-  'leaveGroup'
+  'leaveGroup',
+  'deactivateCommunity',
+  'setGroupMemberTag',
+  'setGroupHistoryShareMode',
+  'setGroupReportToAdminMode',
+  'setCommunityMemberAddEveryoneAllowed',
+  'setCommunityGroupCreateEveryoneAllowed',
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
@@ -444,6 +449,7 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
   'setAccountDisplayName',
   'getContactAliases',
   'getKnownGroups',
+  'getKnownChats',
   'getCommunityLinkedGroups',
   'getKnownContacts',
   'getUserProfileNames',
@@ -478,7 +484,13 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
   'deleteGroupPicture',
   'getGroupInviteCode',
   'revokeGroupInvite',
-  'leaveGroup'
+  'leaveGroup',
+  'deactivateCommunity',
+  'setGroupMemberTag',
+  'setGroupHistoryShareMode',
+  'setGroupReportToAdminMode',
+  'setCommunityMemberAddEveryoneAllowed',
+  'setCommunityGroupCreateEveryoneAllowed',
 ] as const satisfies readonly TransportMethodName[];
 
 export const TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(TRANSPORT_METHOD_NAMES);

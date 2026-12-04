@@ -315,6 +315,7 @@ type ChatPictureRequest struct {
 }
 
 type CreateGroupRequest struct {
+	Comment              string                     `json:"comment,omitempty"`
 	Title                string                     `json:"title"`
 	ParticipantWIDs      []string                   `json:"participantWids"`
 	MessageTimer         int                        `json:"messageTimer,omitempty"`
@@ -453,7 +454,7 @@ type KnownGroup struct {
 type CommunityLinkedGroup struct {
 	ChatID              string `json:"chatId"`
 	DisplayName         string `json:"displayName"`
-	ParticipantCount    int    `json:"participantCount,omitempty"`
+	ParticipantCount    *int   `json:"participantCount,omitempty"`
 	IsCommunityAnnounce bool   `json:"isCommunityAnnounce,omitempty"`
 	IsDefaultSubgroup   bool   `json:"isDefaultSubgroup,omitempty"`
 	IsGeneralSubgroup   bool   `json:"isGeneralSubgroup,omitempty"`
