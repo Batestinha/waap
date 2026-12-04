@@ -559,7 +559,7 @@ export class CommandGuard {
         select: { id: true, name: true, groups: {
           where: { group: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: 'ENROLLED' } },
           orderBy: { groupId: 'asc' },
-          select: { group: { select: { id: true, chatId: true, managementMode: true } } }
+          select: { group: { select: { id: true, chatId: true } } }
         } }
       });
       if (!scope || !await this.isPluginEnabled(pluginId, scope.id)) continue;
@@ -568,7 +568,7 @@ export class CommandGuard {
       if (!group) continue;
       targets.push({ id: scope.id, scopeId: scope.id, displayName: scope.name, matchNames: [scope.name],
         internalMatchIds: [scope.id], groupId: group.id, groupWid: group.chatId,
-        managementMode: group.managementMode, grantedReach: true });
+        managementMode: 'MANAGE', grantedReach: true });
     }
     return targets;
   }

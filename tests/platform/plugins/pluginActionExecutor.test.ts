@@ -179,69 +179,24 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
-  it('rejects destructive actions in OBSERVE mode', async () => {
+  it('refuses writes after the source group loses coverage, including assistant sends', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
-    const executor = executorFor({ transport, audit });
-
-    await executor.execute({
-      ...baseInput(['message.delete']),
-      managementMode: 'OBSERVE',
-      action: { type: 'message.delete', messageId: 'msg-1', reason: 'spam' }
-    });
-
+    const executor = executorFor({ transport, audit, covered: false });
+    for (const pluginId of ['test.plugin', 'official.nl-assistant']) {
+      const [outcome] = await executor.executeMany({ ...baseInput([]), pluginId, managementMode: 'MANAGE',
+        actions: [{ type: 'message.sendText', chatId: 'group@g.us', text: 'reply' }] });
+      expect(outcome).toMatchObject({ status: 'rejected' });
+    }
     expect(transport.sentMessages).toHaveLength(0);
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
-      action: 'plugin.action.rejected'
-    }));
   });
 
-  it('allows official assistant advisory text in OBSERVE mode', async () => {
+  it('runs a declared action in a covered group despite the old advisory mode', async () => {
     const transport = new MockTransportAdapter();
-    const audit = auditMock();
-    const executor = executorFor({ transport, audit });
-
-    await executor.execute({
-      ...baseInput([]),
-      pluginId: 'official.nl-assistant',
-      managementMode: 'OBSERVE',
-      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'assistant answer' }
-    });
-    await executor.execute({
-      ...baseInput([]),
-      managementMode: 'OBSERVE',
-      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'other answer' }
-    });
-
-    expect(transport.sentMessages).toMatchObject([
-      { kind: 'text', chatId: 'group@g.us', payload: { text: 'assistant answer' } }
-    ]);
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
-      action: 'plugin.action.rejected',
-      metadataJson: { reason: 'Action message.sendText is not allowed in OBSERVE mode' }
-    }));
-  });
-
-  it('allows text but rejects mutation in ASSIST mode', async () => {
-    const transport = new MockTransportAdapter();
-    const audit = auditMock();
-    const executor = executorFor({ transport, audit });
-
-    await executor.execute({
-      ...baseInput(['group.removeParticipant']),
-      managementMode: 'ASSIST',
-      action: { type: 'message.sendText', chatId: 'group@g.us', text: 'Review needed' }
-    });
-    await executor.execute({
-      ...baseInput(['group.removeParticipant']),
-      managementMode: 'ASSIST',
-      action: { type: 'group.removeParticipant', groupWid: 'group@g.us', userWid: 'user@c.us', reason: 'spam' }
-    });
-
-    expect(transport.sentMessages).toMatchObject([
-      { kind: 'text', chatId: 'group@g.us' }
-    ]);
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.rejected' }));
+    const executor = executorFor({ transport, audit: auditMock() });
+    const [outcome] = await executor.executeMany({ ...baseInput([]), managementMode: 'OBSERVE',
+      actions: [{ type: 'message.sendText', chatId: 'group@g.us', text: 'reply' }] });
+    expect(outcome).toMatchObject({ status: 'executed' });
   });
 
   it('executes declared contact address-book saves in MANAGE mode', async () => {
@@ -736,10 +691,10 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
-  it('rejects sticker sends in OBSERVE mode without invoking transport', async () => {
+  it('rejects sticker sends outside coverage without invoking transport', async () => {
     const transport = new MockTransportAdapter();
     const audit = auditMock();
-    const executor = executorFor({ transport, audit });
+    const executor = executorFor({ transport, audit, covered: false });
 
     await executor.execute({
       ...baseInput([]),
@@ -1122,7 +1077,7 @@ describe('PluginActionExecutor', () => {
         chatId: 'one@g.us', requestedParticipantWids: ['user@c.us'], selectedMessageCount: 100,
         historyReceiverCount: 0, nonHistoryReceiverCount: 1, skippedReason: failure
       });
-      await executor.executeMany({ ...baseInput(['group.sendHistoryBundle']), managementMode: failure === 'rejected' ? 'ASSIST' : 'MANAGE',
+      await executor.executeMany({ ...baseInput(failure === 'rejected' ? [] : ['group.sendHistoryBundle']),
         actions: [
           { type: 'group.sendHistoryBundle', groupWid: 'one@g.us', userWids: ['user@c.us'], selectedMessageCount: 100, reason: 'new-member' },
           { type: 'message.sendTextAndDocument', chatId: 'user@c.us', archiveSourceChatId: 'one@g.us', unlessHistoryBundleShared: 100,
@@ -2184,6 +2139,7 @@ describe('PluginActionExecutor', () => {
 });
 
 function executorFor(input: {
+  covered?: boolean;
   transport?: MockTransportAdapter | undefined;
   audit: ReturnType<typeof auditMock>;
   queue?: { add: ReturnType<typeof vi.fn> } | undefined;
@@ -2204,6 +2160,7 @@ function executorFor(input: {
     identityId: 'identity-actor'
   }]), input.identityAddresses ?? {});
   return new PluginActionExecutor({
+    coversGroup: async () => input.covered !== false,
     transport: input.transport ?? new MockTransportAdapter(),
     audit: input.audit,
     queue: (input.queue ?? { add: vi.fn().mockResolvedValue(undefined) }) as never,

@@ -1,13 +1,13 @@
-import { KnownAccessPlane, PermissionEffect, SubownerStatus, type PrismaClient } from '@prisma/client';
+import { PermissionEffect, SubownerStatus, type PrismaClient } from '@prisma/client';
 import type {
   PluginPermissionHolder,
   PluginPermissionHolderSource,
   PluginPermissionHoldersForScope
 } from '../../../../packages/plugin-sdk/src/permission-holders';
 
-type HolderDb = Pick<PrismaClient, 'permission' | 'permissionOverride' | 'roleAssignment' | 'subowner' | 'identityAccessRecord'>;
+type HolderDb = Pick<PrismaClient, 'permission' | 'permissionOverride' | 'roleAssignment' | 'subowner'>;
 
-const SOURCE_ORDER: PluginPermissionHolderSource[] = ['owner', 'subowner', 'bot-admin', 'exception', 'role'];
+const SOURCE_ORDER: PluginPermissionHolderSource[] = ['owner', 'subowner', 'exception', 'role'];
 
 export interface PluginPermissionHoldersDeps {
   db: HolderDb;
@@ -21,8 +21,7 @@ export interface PluginPermissionHoldersDeps {
 /**
  * Plugin-facing reader for `context.permissionHoldersForScope`. It lists who passes the host's command
  * check for one of the plugin's own permissions in one scope, by the same rules as evaluatePolicySnapshot
- * and IdentityAccessService.getAccessPlanesForIdentity: the bound owner, active subowners, active bot-admin
- * access records of this binding (in the scope or unscoped), ALLOW exceptions and roles in exactly that
+ * and IdentityAccessService.getAccessPlanesForIdentity: the bound owner, active subowners, ALLOW exceptions and roles in exactly that
  * scope. A DENY exception in the scope denies even the owner there, so it removes the identity. Only for
  * the plugin's declared permissions and scopes where it is enabled.
  */
@@ -41,19 +40,10 @@ export function createPluginPermissionHolders(deps: PluginPermissionHoldersDeps)
       if (!row) return [];
       const now = deps.now?.() ?? new Date();
       const inScope = { scopeId, scope: { whatsAppAccountId: deps.whatsAppAccountId } };
-      const [ownerIdentityId, subowners, botAdmins, exceptions, roles] = await Promise.all([
+      const [ownerIdentityId, subowners, exceptions, roles] = await Promise.all([
         deps.ownerIdentityId(),
         deps.db.subowner.findMany({
           where: { whatsAppAccountId: deps.whatsAppAccountId, status: SubownerStatus.ACTIVE },
-          select: { identityId: true }
-        }),
-        deps.db.identityAccessRecord.findMany({
-          where: {
-            runtimeBindingId: deps.runtimeBindingId,
-            plane: KnownAccessPlane.BOT_ADMIN,
-            active: true,
-            OR: [{ scopeId }, { scopeId: null }]
-          },
           select: { identityId: true }
         }),
         deps.db.permissionOverride.findMany({
@@ -80,7 +70,6 @@ export function createPluginPermissionHolders(deps: PluginPermissionHoldersDeps)
       };
       add(ownerIdentityId, 'owner');
       for (const subowner of subowners) add(subowner.identityId, 'subowner');
-      for (const record of botAdmins) add(record.identityId, 'bot-admin');
       for (const exception of exceptions) {
         if (exception.effect === PermissionEffect.ALLOW) add(exception.identityId, 'exception');
       }

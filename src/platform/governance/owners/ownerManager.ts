@@ -1,9 +1,8 @@
-import { KnownAccessSourceKind, OtpPurpose, OwnerOtpSessionStatus, WhatsAppSessionState, type PrismaClient } from '@prisma/client';
+import { OtpPurpose, OwnerOtpSessionStatus, WhatsAppSessionState, type PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../../config/runtimeConfig';
 import { prisma } from '../../db/prisma';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
-import { IdentityAccessService } from '../authz/accessPlanes';
 import type { TransportAdapter } from '../../transport/transportTypes';
 import { formatUserLabel } from '../../identity/userLabel';
 import { IdentityAddressService } from '../../identity/identityAddressService';
@@ -55,7 +54,6 @@ interface OwnerOnboardingPromptLock {
 export const OWNER_ONBOARDING_DECISION_PURPOSE = 'owner.onboarding';
 
 export class OwnerManager {
-  private readonly access: IdentityAccessService;
 
   constructor(
     private readonly config: AppConfig,
@@ -63,9 +61,7 @@ export class OwnerManager {
     private readonly audit: AuditLogger = new PrismaAuditLogger(db),
     private readonly i18n: I18nService = new I18nService(),
     private readonly identityAddresses: IdentityAddressService = new IdentityAddressService(db)
-  ) {
-    this.access = new IdentityAccessService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
-  }
+  ) {}
 
   async handleBotReady(botWid: string): Promise<void> {
     if (!botWid) {
@@ -79,10 +75,6 @@ export class OwnerManager {
 
     await ensureRuntimeBinding(this.db, this.config.RUNTIME_BINDING_ID, this.config.WHATSAPP_SESSION_ID, this.config.WHATSAPP_ACCOUNT_ID);
     const botIdentityAddress = await this.identityAddresses.resolveStableIdentity(botWid);
-    await this.access.rememberBotAdminForIdentity({
-      identityId: botIdentityAddress.identityId,
-      sourceKind: KnownAccessSourceKind.OWNER
-    });
     const now = new Date();
     const existing = await this.db.whatsAppSession.findUnique({ where: { id: this.config.WHATSAPP_SESSION_ID } });
 
@@ -365,11 +357,6 @@ export class OwnerManager {
       return null;
     }
     const requesterAddress = await this.identityAddresses.resolveStableIdentityById(session.requesterIdentityId);
-    await this.access.rememberBotAdminForIdentity({
-      identityId: session.requesterIdentityId,
-      sourceKind: KnownAccessSourceKind.SUBOWNER,
-      sourceId: session.id
-    });
     await this.audit.record({
       actorIdentityId: ownerIdentityId,
       action: 'owner.new_owner_session.accepted',
@@ -604,10 +591,6 @@ export class OwnerManager {
       },
       data: { status: 'REVOKED', revokedAt: new Date() }
     });
-    await this.access.deactivateBotAdminForIdentity({
-      identityId: targetBase.id,
-      sourceKind: KnownAccessSourceKind.SUBOWNER
-    });
     await this.audit.record({
       action: 'owner.subowner.revoked',
       targetJson: { targetWid },
@@ -644,11 +627,6 @@ export class OwnerManager {
         status: 'ACTIVE',
         revokedAt: null
       }
-    });
-    await this.access.rememberBotAdminForIdentity({
-      identityId: target.id,
-      sourceKind: KnownAccessSourceKind.SUBOWNER,
-      sourceId: subowner.id
     });
     await this.audit.record({
       actorIdentityId: owner.id,

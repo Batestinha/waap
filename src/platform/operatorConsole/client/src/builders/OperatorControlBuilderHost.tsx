@@ -1,6 +1,6 @@
 import { controlConfigPath, listPermissions, registerStructuredPermissionRenderer, useStructuredListLayout } from './StructuredListEditor';
 import { structuredGet, structuredSet } from '../../../../../../packages/plugin-sdk/src/structured-list';
-import { Link } from 'react-router-dom';
+import { PluginRoles } from './PluginRoles';
 import { ConfiguredTextOwnerContext, resolveSourceTextTree } from '../components/ConfiguredTextContext';
 import { MessageCatalogBuilder } from './MessageCatalogBuilder';
 import { TemplateMentionScopeContext, TemplateBuilderCapabilitiesContext } from '../components/TemplateMentionEditor';
@@ -24,6 +24,7 @@ import {
   type OperatorControlBuilderSaveOptions
 } from './operatorControlBuilderRegistry';
 
+registerOperatorControlBuilder('generic.plugin-roles.v1', props => <PluginRoles {...props} />);
 registerOperatorControlBuilder('generic.operation-permissions.v1', props => <PluginOperationPermissions {...props} />);
 // generic.structured-list.v1 permission fields use the same permission editor, for the plugin's own action.
 registerStructuredPermissionRenderer((permission) => <PluginActionPermissionAssignment pluginId={permission.pluginId}
@@ -135,7 +136,6 @@ function PluginOperationPermissions(props: OperatorControlBuilderProps): ReactEl
   const operations = asArray(props.control.descriptor.defaultValue).map(asRecord);
   const lists = props.controls.filter(control => control.descriptor.ui.builderId === 'generic.structured-list.v1');
   return <AsyncBoundary state={permissions}>{data => <Space direction="vertical" className="full-width">
-    <Typography.Text type="secondary">Roles such as Group Admin are given in <Link to={`/bot/access?${new URLSearchParams({ runtimeBindingId, scopeId })}`}>Access</Link>.</Typography.Text>
     {operations.map(operation => {
       const path = stringValue(operation.allowScopeMembersConfigPath);
       return <PermissionRow key={stringValue(operation.id)} {...props} data={data} loading={permissions.loading} reload={permissions.reload}

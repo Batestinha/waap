@@ -257,7 +257,6 @@ async function authorizeMember(host: ArchivedStickerHost, facts: {
     host.currentMembers(facts.scopeId)
   ]);
   if (!group || group.groupWid !== facts.archiveChatId) return { result: 'refused', reason: 'not-covered' };
-  if (group.managementMode !== 'ASSIST' && group.managementMode !== 'MANAGE') return { result: 'refused', reason: 'observe-only' };
   const memberSet = new Set(members);
   const identityId = [...facts.identityIds].filter((id) => memberSet.has(id)).sort()[0];
   if (!identityId) return { result: 'refused', reason: 'not-a-member' };

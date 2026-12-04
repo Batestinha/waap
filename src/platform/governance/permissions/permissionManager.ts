@@ -1,6 +1,6 @@
-import { KnownAccessPlane, PermissionEffect, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
+import { PermissionEffect, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
-import { DEFAULT_PERMISSION_ACTIONS, DEFAULT_ROLES, ROLE_DESCRIPTIONS, ROLE_PERMISSION_GRANTS } from '../authz/permissions';
+import { DEFAULT_PERMISSION_ACTIONS } from '../authz/permissions';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { PolicyEngine } from '../authz/policyEngine';
@@ -59,7 +59,6 @@ export type EffectivePermissionSummary =
       conflicts: string[];
       actorIsOwner: boolean;
       actorIsSubowner: boolean;
-      actorHasBotAdminAccessPlane: boolean;
     };
 
 export interface PermissionOverrideMutationInput {
@@ -607,7 +606,7 @@ export class PermissionManager {
     }
 
     const now = new Date();
-    const [assignments, overrides, ownerBinding, botAdminAccessRecord] = await Promise.all([
+    const [assignments, overrides, ownerBinding] = await Promise.all([
       this.db.roleAssignment.findMany({
         where: {
           identityId: identity.id,
@@ -635,16 +634,7 @@ export class PermissionManager {
         },
         include: { permission: true }
       }),
-      this.isBoundOwner(identity.id),
-      this.db.identityAccessRecord.findFirst({
-        where: {
-          runtimeBindingId: this.runtimeBindingId,
-          identityId: identity.id,
-          active: true,
-          plane: KnownAccessPlane.BOT_ADMIN,
-          OR: [{ scopeId: scope.id }, { scopeId: null }]
-        }
-      })
+      this.isBoundOwner(identity.id)
     ]);
 
     const roleAllows = new Map<string, Set<string>>();
@@ -677,8 +667,7 @@ export class PermissionManager {
     ]).sort();
     const actorIsOwner = ownerBinding;
     const actorIsSubowner = activeSubownerStatus(identity) === 'ACTIVE';
-    const actorHasBotAdminAccessPlane = Boolean(botAdminAccessRecord);
-    const broadAllow = actorIsOwner || actorIsSubowner || actorHasBotAdminAccessPlane;
+    const broadAllow = actorIsOwner || actorIsSubowner;
     const effectiveAllows: string[] = [];
     const effectiveDenies: string[] = [];
     const notGranted: string[] = [];
@@ -716,8 +705,7 @@ export class PermissionManager {
       notGranted,
       conflicts,
       actorIsOwner,
-      actorIsSubowner,
-      actorHasBotAdminAccessPlane
+      actorIsSubowner
     };
   }
 
@@ -730,33 +718,6 @@ export class PermissionManager {
       });
     }
 
-    for (const roleName of DEFAULT_ROLES) {
-      const role = await this.db.role.upsert({
-        where: { name: roleName },
-        create: {
-          name: roleName,
-          description: ROLE_DESCRIPTIONS[roleName],
-          builtIn: true
-        },
-        update: {
-          description: ROLE_DESCRIPTIONS[roleName],
-          builtIn: true
-        }
-      });
-
-      for (const action of ROLE_PERMISSION_GRANTS[roleName]) {
-        const permission = await this.db.permission.findUniqueOrThrow({ where: { action } });
-        await this.db.rolePermission.upsert({
-          where: { roleId_permissionId: { roleId: role.id, permissionId: permission.id } },
-          create: {
-            roleId: role.id,
-            permissionId: permission.id,
-            effect: PermissionEffect.ALLOW
-          },
-          update: { effect: PermissionEffect.ALLOW }
-        });
-      }
-    }
   }
 
   async ensureGlobalScope(createdByWid?: string): Promise<string> {
@@ -809,7 +770,7 @@ export class PermissionManager {
         for (const [key, value] of Object.entries(catalog)) if (typeof value === 'string') translated.set(key, value);
       }
     }
-    return roles.map((role) => {
+    return roles.flatMap((role) => {
       const separator = role.name.lastIndexOf(':');
       const pluginId = separator < 0 ? '' : role.name.slice(0, separator);
       const installation = installed.get(pluginId);
@@ -824,13 +785,14 @@ export class PermissionManager {
       const declaration = declarations.find((candidate): candidate is Record<string, unknown> =>
         typeof candidate === 'object' && candidate !== null && !Array.isArray(candidate) &&
         (candidate as Record<string, unknown>).key === key);
+      if (!declaration) return [];
       const humanize = (value: string) => value.replace(/[-_]/g, ' ').replace(/\b\w/g, (part) => part.toUpperCase());
       return {
         name: role.name, description: declaration ? translated.get(String(declaration.descriptionKey)) ?? role.description : role.description,
         builtIn: role.builtIn,
         label: declaration ? translated.get(String(declaration.labelKey)) ?? String(defaults[String(declaration.labelKey)] ?? humanize(key)) : humanize(role.name),
         // A plugin role declares itself administrative (Core API 0.3.47; Group Administration 1.5.3 onwards).
-        administrator: role.name === 'scope_admin' || declaration?.administrator === true,
+        administrator: declaration.administrator === true,
         ...(declaration ? { ownerPluginId: pluginId,
           ownerPluginName: typeof record?.name === 'string' ? record.name : pluginId,
           labelKey: String(declaration.labelKey), descriptionKey: String(declaration.descriptionKey) } : {}),
@@ -864,28 +826,29 @@ export class PermissionManager {
   }
 
   async grantRole(input: { actorWid: string; targetWid: string; roleName: string; scopeId?: string | undefined }): Promise<void> {
-    await this.seedDefaults();
-    const scopeId = input.scopeId ?? (await this.ensureGlobalScope(input.actorWid));
-    const [actor, target, role] = await Promise.all([
+    const scopeId = await this.delegationScope(input.scopeId);
+    const [actor, target, declarations] = await Promise.all([
       this.identityAddresses.ensureIdentity(input.actorWid),
-      this.identityAddresses.ensureIdentity(input.targetWid),
-      this.db.role.findUniqueOrThrow({ where: { name: input.roleName } })
+      this.identityAddresses.findByWid(input.targetWid),
+      this.listRoles()
     ]);
-
-    const assignment = await this.db.roleAssignment.create({
-      data: {
-        identityId: target.id,
-        roleId: role.id,
-        scopeId,
-        grantedByIdentityId: actor.id
-      }
+    if (!declarations.some(role => role.name === input.roleName && role.ownerPluginId)) {
+      throw new Error('Only roles declared by an installed plugin can be delegated.');
+    }
+    if (!target || !await this.access.hasCurrentManagedGroupMembershipForIdentity({ identityId: target.id, scopeId, mode: 'effective_scope' })) {
+      throw new Error('Choose a current member of this scope.');
+    }
+    const created = await runSerializablePermissionTransaction(this.db, async tx => {
+      const role = await tx.role.findUniqueOrThrow({ where: { name: input.roleName } });
+      const grant = { identityId: target.id, roleId: role.id, scopeId };
+      const existing = await tx.roleAssignment.findFirst({ where: {
+        ...grant, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
+      } });
+      if (existing) return false;
+      await tx.roleAssignment.create({ data: { ...grant, grantedByIdentityId: actor.id } });
+      return true;
     });
-    await this.access.rememberRoleAccessForIdentity({
-      identityId: target.id,
-      roleName: input.roleName,
-      scopeId,
-      sourceId: assignment.id
-    });
+    if (!created) return;
     await this.audit.record({
       actorIdentityId: actor.id,
       scopeId,
@@ -895,7 +858,7 @@ export class PermissionManager {
   }
 
   async revokeRole(input: { actorWid: string; targetWid: string; roleName: string; scopeId?: string | undefined }): Promise<number> {
-    const scopeId = input.scopeId ?? (await this.ensureGlobalScope(input.actorWid));
+    const scopeId = await this.delegationScope(input.scopeId);
     const [actor, target, role] = await Promise.all([
       this.identityAddresses.ensureIdentity(input.actorWid),
       this.identityAddresses.findByWid(input.targetWid),
@@ -904,22 +867,11 @@ export class PermissionManager {
     if (!target || !role) {
       return 0;
     }
-    const assignments = await this.db.roleAssignment.findMany({
-      where: {
-        identityId: target.id,
-        roleId: role.id,
-        scopeId,
-        revokedAt: null
-      },
-      select: { id: true }
-    });
     const updated = await this.db.roleAssignment.updateMany({
-      where: {
-        id: { in: assignments.map((assignment) => assignment.id) }
-      },
+      where: { identityId: target.id, roleId: role.id, scopeId, revokedAt: null },
       data: { revokedAt: new Date() }
     });
-    await this.access.deactivateRoleAccess(assignments.map((assignment) => assignment.id));
+    if (!updated.count) return 0;
     await this.audit.record({
       actorIdentityId: actor.id,
       scopeId,
@@ -1024,6 +976,15 @@ export class PermissionManager {
     }
     const ownerIdentity = await this.identityAddresses.findByWid(session.wid);
     return ownerIdentity?.id === identityId;
+  }
+
+  private async delegationScope(scopeId?: string): Promise<string> {
+    const scope = scopeId && await this.db.scope.findFirst({
+      where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId, kind: { not: ScopeKind.GLOBAL } },
+      select: { id: true }
+    });
+    if (!scope) throw new Error('Choose a group or community scope belonging to this bot.');
+    return scope.id;
   }
 
   private async findOwnedScopeById(scopeId: string): Promise<{ id: string; name: string } | null> {

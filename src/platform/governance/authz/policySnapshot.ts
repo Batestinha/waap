@@ -13,7 +13,6 @@ export interface PolicySnapshot {
   actorRoles: string[];
   actorIsOwner?: boolean | undefined;
   actorIsSubowner?: boolean | undefined;
-  actorHasBotAdminAccessPlane?: boolean | undefined;
   actorPermissionEffects: Array<'ALLOW' | 'DENY'>;
   rolePermissionEffects: Array<'ALLOW' | 'DENY'>;
   allowCurrentManagedGroupMember?: boolean | undefined;
@@ -88,7 +87,6 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
   const hasAllow =
     snapshot.actorIsOwner ||
     snapshot.actorIsSubowner ||
-    snapshot.actorHasBotAdminAccessPlane ||
     snapshot.actorPermissionEffects.includes('ALLOW') ||
     snapshot.rolePermissionEffects.includes('ALLOW') ||
     snapshot.resourceVisibilityGrantsAccess === true ||

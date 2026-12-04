@@ -15,7 +15,28 @@ import { enqueuePluginJob } from '../../../packages/plugin-sdk/src/jobs';
 import type { PluginGetOperatorBots } from '../../../packages/plugin-sdk/src/operator-bots';
 import { MessageAttachmentStore, deliveryAttachmentSettingKey } from '../../../src/platform/delivery/messageAttachmentStore';
 
+import { withPromotionPolicy } from '../../../src/platform/pluginRuntime/runtime/promotionPolicy';
+import type { TransportAdapter } from '../../../src/platform/transport/transportTypes';
+
 describe('PluginEventDispatcher', () => {
+  it('consults enabled group policies before sending native promotions', async () => {
+    const policy = vi.fn(async ({ participantWid }: { participantWid: string }) => participantWid === 'bot@c.us');
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('policy.plugin', ['participant.promotion.authorize'], { authorizeParticipantPromotion: policy })],
+      manager: managerMock({ enabled: { 'policy.plugin': true } }),
+      actionExecutor: actionExecutorMock()
+    });
+    const native = { promoteParticipant: vi.fn(async () => undefined) };
+    const transport = withPromotionPolicy(() => dispatcher, native as unknown as TransportAdapter);
+    await expect(transport.promoteParticipant('group@g.us', 'human@c.us')).rejects.toThrow('refused by the group policy');
+    expect(native.promoteParticipant).not.toHaveBeenCalled();
+    await transport.promoteParticipant('group@g.us', 'bot@c.us');
+    expect(policy).toHaveBeenLastCalledWith({ scopeId: 'scope-1', groupWid: 'group@g.us', participantWid: 'bot@c.us' });
+    expect(native.promoteParticipant).toHaveBeenCalledOnce();
+    await transport.promoteParticipant('ungoverned@g.us', 'human@c.us');
+    expect(native.promoteParticipant).toHaveBeenLastCalledWith('ungoverned@g.us', 'human@c.us');
+  });
+
   it('binds dynamic translation to the invoking scope and an enabled plugin', async () => {
     const owner = 'wording.plugin';
     const manager = managerMock({ enabled: { [owner]: true } });
@@ -1365,6 +1386,7 @@ function actionExecutorMock() {
 
 function scopeResolverMock() {
   return {
+    resolveEffectiveScopeIds: vi.fn(async (scopeId: string) => [scopeId]),
     resolveGroupScopes: vi.fn(async (groupWid: string) => groupWid === 'group@g.us'
       ? [{
           scopeId: 'scope-1',

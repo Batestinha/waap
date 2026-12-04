@@ -53,6 +53,7 @@ type MessageSendAction = Extract<
 >;
 
 export interface PluginActionExecutorDeps {
+  coversGroup: (scopeId: string, groupId?: string, groupWid?: string) => Promise<boolean>;
   /** The group's settings as last synced from WhatsApp (groupSettingsInEffect.ts); identical writes are skipped. */
   knownGroupSettings?: {
     read(groupWid: string): Promise<import('./groupSettingsInEffect').KnownGroupSettings | undefined>;
@@ -183,7 +184,7 @@ export class PluginActionExecutor {
   async execute(input: ExecutePluginActionInput): Promise<void> {
     await withBotSendOrigin(actionSendOrigin(input), async () => {
       const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
-      await this.executeOne(input, fallbackBatch);
+      await this.executeOne(input, fallbackBatch, await this.sourceGroupCovered(input));
       await this.flushTextAndDocumentGroupFallbacks(fallbackBatch, input.signal);
     });
   }
@@ -195,9 +196,10 @@ export class PluginActionExecutor {
       const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
       const outcomes: PluginActionOutcome[] = [];
       const sharedHistoryBundles = new Map<string, number | 'native'>();
+      const covered = input.actions.length > 0 && await this.sourceGroupCovered(input);
       for (const action of input.actions) {
         throwIfAborted(input.signal);
-        outcomes.push(await this.executeOne({ ...input, action }, fallbackBatch, sharedHistoryBundles));
+        outcomes.push(await this.executeOne({ ...input, action }, fallbackBatch, covered, sharedHistoryBundles));
       }
       await this.flushTextAndDocumentGroupFallbacks(fallbackBatch, input.signal);
       return outcomes;
@@ -207,6 +209,7 @@ export class PluginActionExecutor {
   private async executeOne(
     input: ExecutePluginActionInput,
     fallbackBatch: PendingTextAndDocumentGroupFallback[],
+    covered: boolean,
     sharedHistoryBundles?: Map<string, number | 'native'>
   ): Promise<PluginActionOutcome> {
     throwIfAborted(input.signal);
@@ -217,9 +220,8 @@ export class PluginActionExecutor {
       return rejected('Unknown plugin action type');
     }
 
-    const mode = input.managementMode ?? 'MANAGE';
-    if (!this.allowedByMode(input, mode)) {
-      const reason = `Action ${input.action.type} is not allowed in ${mode} mode`;
+    if (!covered && input.action.type !== 'audit.record' && input.action.type !== 'plugin.enqueueJob') {
+      const reason = 'The source group is no longer covered by this scope';
       await this.audit(input, 'rejected', reason);
       abortActionBatch(input.action, reason);
       return rejected(reason);
@@ -352,27 +354,8 @@ export class PluginActionExecutor {
     return this.deps.accessRestrictions;
   }
 
-  private allowedByMode(input: ExecutePluginActionInput, mode: ManagementMode): boolean {
-    const actionType = input.action.type;
-    if (mode === 'OBSERVE') {
-      if (input.pluginId === 'official.nl-assistant' && actionType === 'message.sendText') {
-        return true;
-      }
-      return actionType === 'audit.record' || actionType === 'plugin.enqueueJob';
-    }
-    if (mode === 'ASSIST') {
-      return actionType === 'audit.record' ||
-        actionType === 'plugin.enqueueJob' ||
-        actionType === 'message.sendText' ||
-        actionType === 'message.sendPoll' ||
-        actionType === 'message.sendScheduledEvent' ||
-        actionType === 'message.sendDocument' ||
-        actionType === 'message.sendMedia' ||
-        actionType === 'message.sendSticker' ||
-        actionType === 'message.sendStickerPack' ||
-        actionType === 'message.sendTextAndDocument';
-    }
-    return true;
+  private async sourceGroupCovered(input: Pick<ExecutePluginActionInput, 'scopeId' | 'groupId' | 'groupWid'>): Promise<boolean> {
+    return (!input.groupId && !input.groupWid) || this.deps.coversGroup(input.scopeId, input.groupId, input.groupWid);
   }
 
   private async checkMessageSendCapabilities(chatId: string): Promise<{ ok: true } | { ok: false; reason: string }> {

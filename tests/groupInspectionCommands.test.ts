@@ -144,7 +144,7 @@ describe('group inspection commands', () => {
     await expect(route(router, '/gm list', privateMessage())).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: 'Ops Group (120363427548927966@g.us) status=ENROLLED managed=yes ignored=no mode=MANAGE community=unknown scopes=Ops(scope-1, kind=GROUP_BUNDLE) updated=2026-06-10T01:00:00.000Z'
+        text: 'Ops Group (120363427548927966@g.us) status=ENROLLED managed=yes ignored=no community=unknown scopes=Ops(scope-1, kind=GROUP_BUNDLE) updated=2026-06-10T01:00:00.000Z'
       }
     });
     expect(listGroups).toHaveBeenLastCalledWith(undefined);
@@ -226,7 +226,6 @@ describe('group inspection commands', () => {
           'status=ENROLLED',
           'managed=yes',
           'ignored=no',
-          'mode=ASSIST',
           'community=parent=120363111111111111@g.us,isCommunity=false,announce=true,source=chat.groupMetadata,observed=2026-06-10T03:00:00.000Z',
           'scopes=Team(scope-child, kind=SINGLE_GROUP parent=Ops(scope-parent))',
           'createdAt=2026-06-10T00:00:00.000Z',
@@ -259,7 +258,7 @@ describe('group inspection commands', () => {
     await expect(route(router, '/gm ignored', privateMessage())).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: 'Ignored Group (120363427548927966@g.us) status=IGNORED managed=no ignored=yes mode=OBSERVE community=unknown scopes=none updated=2026-06-10T01:00:00.000Z ignoredReason=not stored'
+        text: 'Ignored Group (120363427548927966@g.us) status=IGNORED managed=no ignored=yes community=unknown scopes=none updated=2026-06-10T01:00:00.000Z ignoredReason=not stored'
       }
     });
 
@@ -1296,8 +1295,7 @@ describe('group inspection commands', () => {
     expect(db.groupRegistry.update).toHaveBeenCalledWith({
       where: { id: 'child-group' },
       data: {
-        enrollmentStatus: EnrollmentStatus.ENROLLED,
-        managementMode: ManagementMode.MANAGE
+        enrollmentStatus: EnrollmentStatus.ENROLLED
       }
     });
     expect(db.scopeGroup.upsert).toHaveBeenCalledWith({
@@ -1341,7 +1339,7 @@ describe('group inspection commands', () => {
     }));
   });
 
-  it('updates already-enrolled child modes when community inheritance is enabled', async () => {
+  it('keeps an enrolled child’s settings when coverage is enabled', async () => {
     const communityChatId = '120363111111111111@g.us';
     const observedAt = new Date('2026-06-10T04:00:00.000Z');
     const actorIdentity = persistedIdentity('actor-1', 'admin@c.us', observedAt);
@@ -1425,112 +1423,8 @@ describe('group inspection commands', () => {
 
     await manager.setCommunityInheritanceEnabled(communityChatId, true, 'admin@c.us');
 
-    expect(db.groupRegistry.update).toHaveBeenCalledWith({
-      where: { id: 'child-group' },
-      data: {
-        enrollmentStatus: EnrollmentStatus.ENROLLED,
-        managementMode: ManagementMode.MANAGE
-      }
-    });
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-community',
-      groupId: 'child-group',
-      action: 'group.community.mode_inherited',
-      targetJson: expect.objectContaining({
-        chatId: GROUP_CHAT_ID,
-        communityChatId,
-        previousManagementMode: ManagementMode.ASSIST,
-        newManagementMode: ManagementMode.MANAGE,
-        mode: ManagementMode.MANAGE
-      })
-    }));
-  });
-
-  it('resyncs enrolled child modes when an inherited community mode changes', async () => {
-    const communityChatId = '120363111111111111@g.us';
-    const observedAt = new Date('2026-06-10T04:00:00.000Z');
-    const audit = { record: vi.fn(async () => undefined) };
-    const db = {
-      groupRegistry: {
-        upsert: vi.fn(async () => ({
-          id: 'community-group',
-          chatId: communityChatId,
-          topologyCoverageGrants: [{ id: 'grant-1' }]
-        })),
-        findMany: vi.fn(async () => [{
-          id: 'child-group',
-          chatId: GROUP_CHAT_ID,
-          communityMetadata: {
-            linkedParentChatId: communityChatId,
-            isCommunity: false,
-            isCommunityAnnounce: false,
-            metadataSource: 'chat.groupMetadata',
-            observedAt
-          }
-        }]),
-        findUnique: vi.fn(async ({ where }: {
-          where: {
-            id?: string;
-            runtimeBindingId_chatId?: { chatId: string };
-          };
-        }) => {
-          if (where.id === 'child-group') {
-            return {
-              id: 'child-group',
-              chatId: GROUP_CHAT_ID,
-              enrollmentStatus: EnrollmentStatus.ENROLLED,
-              managementMode: ManagementMode.ASSIST
-            };
-          }
-          if (where.runtimeBindingId_chatId?.chatId === communityChatId) {
-            return {
-              id: 'community-group',
-              chatId: communityChatId,
-              displayName: 'Ops Community',
-              enrollmentStatus: EnrollmentStatus.ENROLLED,
-              managementMode: ManagementMode.MANAGE,
-              scopes: [{
-                scope: { id: 'scope-community', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE, memberCollection: true }
-              }]
-            };
-          }
-          return null;
-        }),
-        update: vi.fn(async () => ({}))
-      },
-      scopeGroup: {
-        findMany: vi.fn(async () => [{
-          id: 'link-1',
-          scopeId: 'scope-community',
-          directlyAttached: false,
-          inheritedFromCommunityGroupId: 'community-group'
-        }]),
-        upsert: vi.fn(async () => ({}))
-      }
-    };
-    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', { topologyCoverage: inheritingCoverage() });
-
-    await manager.setMode(communityChatId, ManagementMode.MANAGE);
-
-    expect(db.groupRegistry.update).toHaveBeenCalledWith({
-      where: { id: 'child-group' },
-      data: {
-        enrollmentStatus: EnrollmentStatus.ENROLLED,
-        managementMode: ManagementMode.MANAGE
-      }
-    });
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-community',
-      groupId: 'child-group',
-      action: 'group.community.mode_inherited',
-      targetJson: expect.objectContaining({
-        chatId: GROUP_CHAT_ID,
-        communityChatId,
-        previousManagementMode: ManagementMode.ASSIST,
-        newManagementMode: ManagementMode.MANAGE,
-        mode: ManagementMode.MANAGE
-      })
-    }));
+    expect(db.groupRegistry.update).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'child-group' } }));
+    expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'group.community.mode_inherited' }));
   });
 
   it('discovers community children from known communities without requiring inheritance', async () => {
@@ -1772,8 +1666,7 @@ describe('group inspection commands', () => {
     expect(db.groupRegistry.update).toHaveBeenCalledWith({
       where: { id: 'child-from-parent' },
       data: {
-        enrollmentStatus: EnrollmentStatus.ENROLLED,
-        managementMode: ManagementMode.MANAGE
+        enrollmentStatus: EnrollmentStatus.ENROLLED
       }
     });
   });

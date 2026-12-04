@@ -92,6 +92,7 @@ type HookName = Exclude<
   | 'readTopologyCoveragePolicy'
   | 'onTopologyCoveragePolicyChange'
   | 'authorizeDelivery'
+  | 'authorizeParticipantPromotion'
 >;
 
 /** Outcome of one bounded call into a plugin decision hook (topology coverage, delivery authorization). */
@@ -413,9 +414,26 @@ export class PluginEventDispatcher {
     return result.kind === 'answered' ? { kind: 'answered', value: result.value === true } : result;
   }
 
-  private async callBoundedHook<Name extends 'resolveTopologyCoverage' | 'readTopologyCoveragePolicy' | 'onTopologyCoveragePolicyChange' | 'authorizeDelivery'>(
+  async assertParticipantPromotion(groupWid: string, participantWid: string): Promise<void> {
+    const providers = this.deps.plugins.filter(plugin => plugin.manifest.eventSubscriptions?.includes('participant.promotion.authorize'));
+    if (!providers.length) return;
+    const groups = await this.deps.scopeResolver.resolveGroupScopes(groupWid);
+    const scopes = new Set((await Promise.all(groups.map(group => this.deps.scopeResolver.resolveEffectiveScopeIds(group.scopeId)))).flat());
+    for (const { manifest } of providers) {
+      for (const scopeId of scopes) {
+        if (!await this.deps.pluginManager.isEnabled(manifest.pluginId, scopeId)) continue;
+        const decision = await this.callBoundedHook(manifest.pluginId, 'participant.promotion.authorize', 'authorizeParticipantPromotion',
+          5000, hook => hook({ scopeId, groupWid, participantWid }));
+        if (decision.kind !== 'answered' || decision.value !== true) {
+          throw new Error(`The promotion was refused by the group policy (${manifest.pluginId}).`);
+        }
+      }
+    }
+  }
+
+  private async callBoundedHook<Name extends 'resolveTopologyCoverage' | 'readTopologyCoveragePolicy' | 'onTopologyCoveragePolicyChange' | 'authorizeDelivery' | 'authorizeParticipantPromotion'>(
     pluginId: string,
-    subscription: 'group.topology' | 'delivery.authorize',
+    subscription: 'group.topology' | 'delivery.authorize' | 'participant.promotion.authorize',
     hookName: Name,
     timeoutMs: number,
     invoke: (hook: NonNullable<PluginRuntimeHooks[Name]>) => unknown

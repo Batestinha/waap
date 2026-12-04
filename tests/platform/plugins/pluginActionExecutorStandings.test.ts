@@ -43,6 +43,7 @@ function harness() {
   const transport = new MockTransportAdapter();
   const audit = { record: vi.fn().mockResolvedValue(undefined) };
   const executor = new PluginActionExecutor({
+    coversGroup: async () => true,
     transport,
     queue: { add: vi.fn() } as never,
     audit,

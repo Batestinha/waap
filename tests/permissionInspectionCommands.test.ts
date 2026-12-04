@@ -317,8 +317,8 @@ describe('permission inspection commands', () => {
 
     await expect(manager.effectivePermissions('admin@c.us', 'scope-1')).resolves.toMatchObject({
       kind: 'ok',
-      actorHasBotAdminAccessPlane: true,
-      effectiveAllows: expect.arrayContaining(['permission.inspect', 'plugin.enable'])
+      effectiveAllows: [],
+      notGranted: expect.arrayContaining(['permission.inspect', 'plugin.enable'])
     });
   });
 });
@@ -403,8 +403,7 @@ function effectiveSummary(): EffectivePermissionSummary {
     notGranted: ['group.scope.manage'],
     conflicts: ['permission.inspect: explicit deny overrides grant'],
     actorIsOwner: false,
-    actorIsSubowner: false,
-    actorHasBotAdminAccessPlane: false
+    actorIsSubowner: false
   };
 }
 

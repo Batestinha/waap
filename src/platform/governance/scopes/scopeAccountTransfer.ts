@@ -186,7 +186,7 @@ export async function planScopeAccountTransfer(db: Db, input: {
       sharedOnSource: sharedIds.has(link.group.id)
     };
   });
-  const notAdmin = groups.filter((group) => group.enrollmentStatus === 'ENROLLED' && group.managementMode === 'MANAGE' && group.targetAdmin !== true);
+  const notAdmin = groups.filter((group) => group.enrollmentStatus === 'ENROLLED' && group.targetAdmin !== true);
   if (notAdmin.length) notes.push(`The target bot is not a known admin of ${notAdmin.length} managed group(s): ${notAdmin.map((group) => group.displayName).join(', ')}. Their links move; the bot acts there once it is admin.`);
   const targetScopeLinks = await db.scopeGroup.count({ where: { scopeId: scope.id, group: { runtimeBindingId: to.bindingId } } });
   if (targetScopeLinks) blockers.push(`The scope already has ${targetScopeLinks} group link(s) on the target binding.`);

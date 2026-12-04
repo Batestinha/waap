@@ -1,8 +1,7 @@
-import { KnownAccessSourceKind, type PrismaClient } from '@prisma/client';
+import { type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import type { AuditLogger } from '../../audit/auditLog';
 import { PrismaAuditLogger } from '../../audit/auditLog';
-import { IdentityAccessService } from '../authz/accessPlanes';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
@@ -13,7 +12,6 @@ export interface RevokeSubownerResult {
 
 export class SubownerManager {
   private readonly identityAddresses: IdentityAddressService;
-  private readonly access: IdentityAccessService;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -22,7 +20,6 @@ export class SubownerManager {
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
   ) {
     this.identityAddresses = new IdentityAddressService(db);
-    this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
   }
 
   async isActiveSubowner(wid: string): Promise<boolean> {
@@ -112,10 +109,6 @@ export class SubownerManager {
         status: 'REVOKED',
         revokedAt: new Date()
       }
-    });
-    await this.access.deactivateBotAdminForIdentity({
-      identityId: targetBase.id,
-      sourceKind: KnownAccessSourceKind.SUBOWNER
     });
     await this.audit.record({
       actorIdentityId: revoker.id,

@@ -34,7 +34,6 @@ export interface GroupSummary {
   chatId: string;
   displayName: string;
   enrollmentStatus: string;
-  managementMode: string;
   scopes?: Array<{
     id: string;
     name: string;
@@ -870,7 +869,7 @@ export function GroupDetailWorkspace(props: {
               },
               {
                 key: 'management',
-                label: 'Bot enrollment',
+                label: 'Registry status',
                 children: <ManagementTab group={group} kind={props.selected?.kind ?? 'standalone'} runtimeBindingId={props.runtimeBindingId} run={run} />
               },
               {
@@ -914,7 +913,6 @@ export function GroupDetailWorkspace(props: {
 const GROUP_SECTIONS = [
   { id: 'members', label: 'Members' },
   { id: 'settings', label: 'Group settings' },
-  { id: 'bot', label: 'Bot' },
   { id: 'community', label: 'Community' },
   { id: 'actions', label: 'More actions' },
   { id: 'danger', label: 'Danger zone' }
@@ -923,7 +921,6 @@ const GROUP_SECTIONS = [
 const ENROLLMENT_LABELS: Record<string, string> = {
   ENROLLED: 'Managed by the bot', DISCOVERED: 'Seen, not managed', IGNORED: 'Ignored', LEFT: 'The bot left this group'
 };
-const MODE_LABELS: Record<string, string> = { OBSERVE: 'Only watch', ASSIST: 'Help when asked', MANAGE: 'Fully manage' };
 
 /** The group's WhatsApp settings inside Chats: one scrolling page, like WhatsApp's own group info. */
 function EmbeddedGroupSettings(props: {
@@ -961,8 +958,6 @@ function EmbeddedGroupSettings(props: {
           label: 'Visibility', value: props.live?.metadata?.isHidden === true ? 'Hidden' : props.live?.metadata?.isHidden === false ? 'Visible' : 'Unknown'
         }] : []),
         { label: 'Members', value: props.live && !props.live.liveError ? `${participants.length}${admins ? ` · ${admins} ${admins === 1 ? 'admin' : 'admins'}` : ''}` : props.loading ? 'Loading…' : 'Unknown' },
-        { label: 'Bot', value: ENROLLMENT_LABELS[props.group.enrollmentStatus] ?? props.group.enrollmentStatus },
-        { label: 'What the bot does', value: MODE_LABELS[props.group.managementMode] ?? props.group.managementMode },
         { label: 'WhatsApp ID', value: null, copy: props.group.chatId, technical: true },
         { label: 'Parent community', value: null, copy: props.group.communityMetadata?.linkedParentChatId ?? undefined, technical: true }
       ]} />
@@ -977,9 +972,6 @@ function EmbeddedGroupSettings(props: {
     </Section>
     <Section id="group-section-settings" title="Group settings" description="WhatsApp's own settings for this group, changed through the bot's account.">
       <SettingsTab group={props.group} runtimeBindingId={props.runtimeBindingId} live={props.live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={props.run} />
-    </Section>
-    <Section id="group-section-bot" title="Bot" description="Whether the bot looks after this group, and how much it does.">
-      <ManagementTab group={props.group} kind={props.kind} runtimeBindingId={props.runtimeBindingId} run={props.run} />
     </Section>
     <Section id="group-section-community" title="Community" description="How this group fits into its WhatsApp community.">
       <CommunityLinksTab group={props.group} runtimeBindingId={props.runtimeBindingId} live={props.live} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} run={props.run} />
@@ -1048,7 +1040,6 @@ function OverviewTab(props: {
         <Descriptions.Item label="Type">{kindLabel(props.kind)}</Descriptions.Item>
         <Descriptions.Item label="Chat ID">{props.group.chatId}</Descriptions.Item>
         <Descriptions.Item label="Enrollment">{props.group.enrollmentStatus}</Descriptions.Item>
-        <Descriptions.Item label="Mode">{props.group.managementMode}</Descriptions.Item>
         <Descriptions.Item label="Parent community">{props.group.communityMetadata?.linkedParentChatId ?? 'None'}</Descriptions.Item>
         <Descriptions.Item label="Participant count">{props.live?.participants?.length ?? 'Unknown'}</Descriptions.Item>
       </Descriptions>
@@ -1098,14 +1089,14 @@ function ManagementTab(props: {
     modal.confirm({
       title: enabled ? 'Enable community inheritance' : 'Disable community inheritance',
       content: enabled
-        ? 'Child groups linked to this community will inherit its directly attached community-like scopes and management mode.'
-        : 'Inherited scope links will be removed from child groups. Direct child attachments and current management modes will be preserved.',
+        ? 'Child groups linked to this community will inherit its attached shared settings.'
+        : 'Inherited scope links will be removed from child groups. Direct attachments stay in place.',
       okText: enabled ? 'Enable' : 'Disable',
       okButtonProps: { danger: true },
       onOk: () => runCommunityPolicyAction({ enabled }, enabled ? 'Community inheritance enabled.' : 'Community inheritance disabled.')
     });
   };
-  const patchEnrollment = (action: 'enroll' | 'unenroll' | 'ignore' | 'unignore' | 'restore' | 'markLeft', success: string) =>
+  const patchEnrollment = (action: 'ignore' | 'unignore' | 'restore' | 'markLeft', success: string) =>
     props.run(
       () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/enrollment`, {
         method: 'PATCH',
@@ -1120,23 +1111,8 @@ function ManagementTab(props: {
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <div className="m-setting-rows">
-        <SettingRow label="Status" help="Managed groups get the bot's plugins and settings.">
+        <SettingRow label="Status" help="Scope links determine which plugins receive events here.">
           <StatusLabel tone={props.group.enrollmentStatus === 'ENROLLED' ? 'ok' : props.group.enrollmentStatus === 'LEFT' ? 'critical' : 'neutral'}>{ENROLLMENT_LABELS[props.group.enrollmentStatus] ?? props.group.enrollmentStatus}</StatusLabel>
-        </SettingRow>
-        <SettingRow label="What the bot does here" help="Only watch keeps the archive; help when asked answers commands; fully manage also runs plugins on its own.">
-          <Select
-            value={props.group.managementMode}
-            style={{ minWidth: 180 }}
-            aria-label="What the bot does here"
-            options={['OBSERVE', 'ASSIST', 'MANAGE'].map((mode) => ({ value: mode, label: MODE_LABELS[mode] ?? mode }))}
-            onChange={(mode) => void props.run(
-              () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/management-mode`, {
-                method: 'PATCH',
-                bodyJson: { ...target, mode }
-              }),
-              'Saved.'
-            )}
-          />
         </SettingRow>
         {isCommunity ? (
           <SettingRow label="Share settings with its groups" help={inheritedScopes.length
@@ -1153,19 +1129,6 @@ function ManagementTab(props: {
         ) : null}
       </div>
       <Space wrap>
-        {props.group.enrollmentStatus === 'ENROLLED' ? (
-          <Popconfirm
-            title="Stop managing this group?"
-            description="The bot stops running plugins here and the group leaves its shared settings. The bot stays in the WhatsApp group."
-            okText="Remove"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => void patchEnrollment('unenroll', 'Group removed from bot management.')}
-          >
-            <Button danger>Stop managing</Button>
-          </Popconfirm>
-        ) : (
-          <Button type="primary" onClick={() => void patchEnrollment('enroll', 'Group enrolled in bot management.')}>Start managing</Button>
-        )}
         {props.group.enrollmentStatus === 'IGNORED' ? (
           <Button onClick={() => void patchEnrollment('unignore', 'Group restored from ignored state.')}>Stop ignoring</Button>
         ) : (

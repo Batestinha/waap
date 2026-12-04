@@ -73,13 +73,13 @@ describe('PluginScopeResolver', () => {
         scopeId: 'community-scope',
         groupId: 'child-group',
         groupWid: 'child@g.us',
-        managementMode: ManagementMode.ASSIST
+        managementMode: ManagementMode.MANAGE
       },
       {
         scopeId: 'child-scope',
         groupId: 'child-group',
         groupWid: 'child@g.us',
-        managementMode: ManagementMode.ASSIST
+        managementMode: ManagementMode.MANAGE
       }
     ]);
     await expect(resolver.resolveEffectiveScopeIds('child-scope')).resolves.toEqual([

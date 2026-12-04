@@ -27,6 +27,18 @@ export function installedPluginPanelDescriptors(manifest: PluginPackageManifest)
     .filter((panel) => manifest.consoleOperations.some((operation) =>
       operation.operationId === `${manifest.pluginId}.${panel.stateOperation}` && operation.access === 'read'))
     .map((panel) => declaredPanelDescriptor(manifest, panel));
+  if (manifest.roles.length) panels.push(defineControl({
+    id: `plugin.${manifest.pluginId}.peopleAndRoles`, label: 'People and roles',
+    description: 'View WhatsApp membership and delegate roles in this scope.',
+    plane: 'plugin-scope-config', domain: 'plugin-management', section: 'People and roles',
+    order: 70, visibility: 'bot_admin', configurable: false,
+    storage: { kind: 'internal', reason: 'Reads roster facts and uses audited scoped role assignments.' },
+    schema: { type: 'array', items: { type: 'object', properties: {} } },
+    ui: { widget: 'builder', builderId: 'generic.plugin-roles.v1' },
+    restartRequirement: 'NO_RESTART', dangerous: false, sensitivity: { sensitive: false, redact: 'none' },
+    auditExemptReason: 'Delegation is audited by the permission actions.',
+    relatedCommandIds: [], relatedActionIds: ['permission.grant', 'permission.revoke']
+  }));
   return [...operationPermissionDescriptors(manifest), ...panels];
 }
 
