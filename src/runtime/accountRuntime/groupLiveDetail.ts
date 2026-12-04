@@ -8,7 +8,6 @@ import type {
   TransportPrivateProbeHealthReport
 } from '../../platform/transport/transportTypes';
 import {
-  nativeControlRoleSnapshot,
   nativeControlStates,
   nativeControlTargetKind,
   resolveNativeControlIdentitySnapshot,
@@ -23,6 +22,7 @@ export const OPTIONAL_LIVE_DETAIL_TIMEOUT_MS = 2_000;
 type GroupLiveDetailTransport = Pick<TransportAdapter,
   | 'getGroupMetadataSnapshot'
   | 'getGroupParticipants'
+  | 'getGroupCapabilities'
   | 'getKnownContacts'
   | 'getCurrentBotWid'
   | 'getPrivateProbeStatuses'
@@ -60,9 +60,9 @@ export async function groupLiveDetail(input: {
   const optionalDeadline = Date.now() + OPTIONAL_LIVE_DETAIL_TIMEOUT_MS;
   const [optional, relation] = await Promise.all([
     resolveOptionalEvidence(input, optionalDeadline),
-    resolveCommunityRelation(input, required.metadata, required.identity?.botIdentityId, optionalDeadline)
+    resolveCommunityDirectory(input, required.metadata, optionalDeadline)
   ]);
-  const warnings = [...optional.warnings, ...relation.warnings];
+  const warnings = [...required.parent.warnings, ...optional.warnings, ...relation.warnings];
   const identity = required.errors.length === 0 ? required.identity : undefined;
   const capabilities = required.metadata && identity
     ? groupCapabilitiesFromRequiredEvidence(required.metadata, identity)
@@ -73,7 +73,7 @@ export async function groupLiveDetail(input: {
         metadata: required.metadata,
         identity,
         capabilities,
-        parentRole: relation.parentRole,
+        parentRole: required.parent.role,
         privateProbeStatuses: optional.privateProbes?.probes,
         targetFeatures: {
           groupHistoryBundleSend: optional.groupHistoryBundleSend,
@@ -98,50 +98,41 @@ export async function groupLiveDetail(input: {
   };
 }
 
-async function resolveCommunityRelation(
-  input: {
-    transport: GroupLiveDetailTransport;
-    identities: NativeControlIdentityResolver;
-    includeDirectory?: boolean | undefined;
-  },
+async function resolveCommunityDirectory(
+  input: { transport: GroupLiveDetailTransport; includeDirectory?: boolean | undefined },
   metadata: GroupMetadataSnapshot | undefined,
-  botIdentityId: string | undefined,
   deadline: number
-): Promise<{
-  warnings: string[];
-  parentRole?: NativeControlRoleSnapshot['botCommunityRole'] | undefined;
-  linkedGroups?: CommunityLinkedGroup[] | undefined;
-}> {
+): Promise<{ warnings: string[]; linkedGroups?: CommunityLinkedGroup[] | undefined }> {
   const warnings: string[] = [];
-  if (metadata?.isCommunity && input.includeDirectory && input.transport.getCommunityLinkedGroups) {
-    const directory = await captureLiveDetailEvidence(
-      'linked community groups', input.transport.getCommunityLinkedGroups(metadata.chatId),
-      deadline, OPTIONAL_LIVE_DETAIL_TIMEOUT_MS, warnings
-    );
-    return directory.ok ? { warnings, linkedGroups: directory.value } : { warnings };
-  }
-  if (!metadata?.linkedParent || !botIdentityId) return { warnings };
+  if (!metadata?.isCommunity || !input.includeDirectory || !input.transport.getCommunityLinkedGroups) return { warnings };
 
-  const readDeadline = groupControlReadDeadline(deadline, OPTIONAL_LIVE_DETAIL_TIMEOUT_MS);
-  try {
-    const parentRole = await captureLiveDetailEvidence('parent community role', (async () => {
-      const participants = await input.transport.getGroupParticipants(
-        metadata.linkedParent!, interactiveWhatsmeowReadOptions(readDeadline.signal)
-      );
-      const admins = participants.filter((participant) => !participant.snapshotAt && (participant.isAdmin || participant.isSuperAdmin));
-      const resolved = await resolveNativeControlIdentitySnapshot({ participants: admins, identities: input.identities });
-      if (resolved.resolutionErrors.length) throw new Error(resolved.resolutionErrors.join(', '));
-      const identity = {
-        ...resolved,
-        botIdentityId,
-        participants: resolved.participants.map((participant) => ({ ...participant, isBot: participant.identityId === botIdentityId }))
-      };
-      return nativeControlRoleSnapshot({ targetKind: 'community', identity }).botCommunityRole;
-    })(), deadline, OPTIONAL_LIVE_DETAIL_TIMEOUT_MS, warnings);
-    return parentRole.ok ? { warnings, parentRole: parentRole.value } : { warnings };
-  } finally {
-    readDeadline.clear();
-  }
+  const directory = await captureLiveDetailEvidence(
+    'linked community groups', input.transport.getCommunityLinkedGroups(metadata.chatId),
+    deadline, OPTIONAL_LIVE_DETAIL_TIMEOUT_MS, warnings
+  );
+  return directory.ok ? { warnings, linkedGroups: directory.value } : { warnings };
+}
+
+async function resolveCommunityRelation(
+  transport: GroupLiveDetailTransport,
+  metadata: GroupMetadataSnapshot | undefined,
+  options: GroupControlReadOptions,
+  deadline: number
+): Promise<{ warnings: string[]; role?: NativeControlRoleSnapshot['botCommunityRole'] | undefined }> {
+  const warnings: string[] = [];
+  if (!metadata?.linkedParent || metadata.source === 'not-found') return { warnings };
+
+  // Whatsmeow checks its own authenticated PN and LID against the parent roster.
+  // The full roster read also loads the announcement group and enriches every participant.
+  const evidence = await captureLiveDetailEvidence(
+    'parent community role', transport.getGroupCapabilities(metadata.linkedParent, options),
+    deadline, REQUIRED_LIVE_DETAIL_TIMEOUT_MS, warnings
+  );
+  if (!evidence.ok) return { warnings };
+
+  const parent = evidence.value;
+  const role = parent.botIsSuperAdmin ? 'owner' : parent.botIsAdmin ? 'admin' : parent.botIsMember ? 'member' : 'none';
+  return { warnings, role };
 }
 
 async function resolveRequiredEvidence(
@@ -155,18 +146,23 @@ async function resolveRequiredEvidence(
   metadata: GroupMetadataSnapshot | undefined;
   identity: NativeControlIdentitySnapshot | undefined;
   errors: string[];
+  parent: Awaited<ReturnType<typeof resolveCommunityRelation>>;
 }> {
   const errors: string[] = [];
   const readDeadline = groupControlReadDeadline(deadline, REQUIRED_LIVE_DETAIL_TIMEOUT_MS);
   const readOptions = interactiveWhatsmeowReadOptions(readDeadline.signal);
+  const metadataEvidence = captureLiveDetailEvidence(
+    'metadata',
+    input.transport.getGroupMetadataSnapshot(input.chatId, readOptions),
+    deadline,
+    REQUIRED_LIVE_DETAIL_TIMEOUT_MS,
+    errors
+  );
+  const parentEvidence = metadataEvidence.then((result) =>
+    resolveCommunityRelation(input.transport, result.ok ? result.value : undefined, readOptions, deadline)
+  );
   const [metadataResult, participantsResult, botWidResult] = await Promise.all([
-    captureLiveDetailEvidence(
-      'metadata',
-      input.transport.getGroupMetadataSnapshot(input.chatId, readOptions),
-      deadline,
-      REQUIRED_LIVE_DETAIL_TIMEOUT_MS,
-      errors
-    ),
+    metadataEvidence,
     captureLiveDetailEvidence(
       'participants',
       input.transport.getGroupParticipants(input.chatId, readOptions),
@@ -181,7 +177,7 @@ async function resolveRequiredEvidence(
       REQUIRED_LIVE_DETAIL_TIMEOUT_MS,
       errors
     )
-  ]).finally(readDeadline.clear);
+  ]);
   const metadata = metadataResult.ok ? metadataResult.value : undefined;
   if (metadata?.source === 'not-found') {
     errors.push(`metadata: WhatsApp did not return authoritative metadata for ${input.chatId}.`);
@@ -216,7 +212,8 @@ async function resolveRequiredEvidence(
     }
   }
 
-  return { metadata, identity, errors };
+  const parent = await parentEvidence.finally(readDeadline.clear);
+  return { metadata, identity, errors, parent };
 }
 
 async function resolveOptionalEvidence(
