@@ -1308,9 +1308,10 @@ describe('WhatsappWebJsAdapter', () => {
     await expect(adapter.getKnownChats()).resolves.toMatchObject([{ chatId: 'alice@c.us', displayName: 'Alice', context: 'private' }]);
   });
 
-  it('preserves the original timestamp, sender and acknowledgement of WA-JS history', async () => {
+  it.each(['unavailable', 'empty'])('reads the original WA-JS history when the public group cache is %s', async state => {
     fake.client = new FakeWhatsappClient();
-    fake.client.getChatByIdError = new Error('Public fetch unavailable');
+    if (state === 'unavailable') fake.client.getChatByIdError = new Error('Public fetch unavailable');
+    else fake.client.getChatByIdResult = { fetchMessages: async () => [] };
     const group = '12345@g.us';
     const id = { id: 'group-marker', remote: group, fromMe: true, _serialized: 'true_12345@g.us_group-marker' };
     const model = { id, from: '123@c.us', to: group, type: 'chat', body: 'original', t: 1784116800, ack: 1, isEphemeral: false };

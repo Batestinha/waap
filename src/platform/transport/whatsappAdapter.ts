@@ -1407,17 +1407,26 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async getChatMessages(chatId: string, options: ChatMessageFetchOptions = {}): Promise<NormalizedMessage[]> {
     await this.waitForReady('getChatMessages');
+    let fetched: unknown;
     try {
       const chat = await this.requireClient().getChatById(chatId);
       if (typeof chat?.fetchMessages !== 'function') {
         throw new Error('Transport method not supported by current whatsapp-web.js Chat: fetchMessages');
       }
-      const fetched = await chat.fetchMessages(chatMessageFetchOptions(options));
-      return this.normalizeFetchedMessages(fetched);
+      fetched = await chat.fetchMessages(chatMessageFetchOptions(options));
     } catch (error) {
       this.recordRawError('fetchMessages', error, { chatId }, 'debug');
       return this.getChatMessagesFromLibrary(chatId, options);
     }
+    if (Array.isArray(fetched) && fetched.length === 0 && chatId.endsWith('@g.us')) {
+      // A freshly opened group can have an empty chat cache while WA-JS can already read its history.
+      try {
+        return await this.getChatMessagesFromLibrary(chatId, options);
+      } catch (error) {
+        this.recordRawError('fetchMessages.emptyGroup', error, { chatId }, 'debug');
+      }
+    }
+    return this.normalizeFetchedMessages(fetched);
   }
 
   async getQuotedMessageChain(

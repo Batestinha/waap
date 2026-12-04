@@ -119,10 +119,11 @@ describe('Baileys group history', () => {
       ack: 1, timestamp: at - 3, body: text, _data: { type: 'chat', t: at - 3, body: text } };
     const msg = { chatId: group, transportProviderId: 'web', fromMe: true, type: 'chat', body: text, raw } as unknown as NormalizedMessage;
     const source = { account: '11111@c.us', messages: [msg] };
-    const read = vi.fn(async () => source);
+    const read = vi.fn(async () => source).mockResolvedValueOnce({ ...source, messages: [] });
     await expect(sendBaileysGroupHistory(baileys, f.socket, group, [peer], 100, [], read))
       .resolves.toMatchObject({ providerId: 'baileys', sharedMessageCount: 1 });
     expect(read).toHaveBeenCalledWith(group, 100);
+    expect(read).toHaveBeenCalledTimes(2);
     const only = (partial: Partial<NormalizedMessage>) => linkedGroupTextMessages(baileys, f.socket, group,
       { ...source, messages: [{ ...msg, ...partial }] }, own);
     expect(linkedGroupTextMessages(baileys, f.socket, group, { ...source, account: '99999@c.us' }, own)).toEqual([]);
