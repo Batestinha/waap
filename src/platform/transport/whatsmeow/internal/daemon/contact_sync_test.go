@@ -109,16 +109,38 @@ func TestContactPatchDoesNotRepeatSurnameInStructuredFirstName(t *testing.T) {
 func TestContactReadbackRequiresBothNameFields(t *testing.T) {
 	label := "Fixture Person (Escalada)"
 	contact := types.ContactInfo{Found: true, FirstName: label, FullName: label}
-	if contactMatchesSavedName(contact, label) {
+	if contactMatchesSavedFields(contact, label, "Fixture", nil, nil) {
 		t.Fatal("a full-label first-name field must not confirm a repaired contact")
 	}
 	contact.FirstName = "Fixture"
-	if !contactMatchesSavedName(contact, label) {
+	if !contactMatchesSavedFields(contact, label, "Fixture", nil, nil) {
 		t.Fatal("correct structured contact fields were not confirmed")
 	}
 	contact.FullName += " Person (Escalada)"
-	if contactMatchesSavedName(contact, label) {
+	if contactMatchesSavedFields(contact, label, "Fixture", nil, nil) {
 		t.Fatal("a duplicated full name must not confirm a repaired contact")
+	}
+}
+
+func TestStructuredContactReadbackRequiresTheRequestedSyncFlag(t *testing.T) {
+	contact := types.ContactInfo{Found: true, FirstName: "Ana Maria", FullName: "Ana Maria Rocha"}
+	for _, test := range []struct {
+		name        string
+		firstName   string
+		observed    *bool
+		wantMatched bool
+	}{
+		{"WhatsApp-only contact", "Ana Maria", proto.Bool(false), true},
+		{"phone address book", "Ana Maria", proto.Bool(true), false},
+		{"sync choice unknown", "Ana Maria", nil, false},
+		{"first name truncated", "Ana", proto.Bool(false), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := contactMatchesSavedFields(contact, "Ana Maria Rocha", test.firstName, proto.Bool(false), test.observed)
+			if got != test.wantMatched {
+				t.Fatalf("readback matched = %v, want %v", got, test.wantMatched)
+			}
+		})
 	}
 }
 

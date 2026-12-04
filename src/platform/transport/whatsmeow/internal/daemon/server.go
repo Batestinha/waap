@@ -1952,25 +1952,38 @@ func (s *Server) handleSaveContact(w http.ResponseWriter, r *http.Request) {
 	}
 	s.contactSaveMu.Lock()
 	defer s.contactSaveMu.Unlock()
+	patch := buildSaveContactPatch(targetJID, contactName, pnJID, lidJID)
+	action := patch.Mutations[0].Value.GetContactAction()
+	if request.FirstName != nil {
+		action.FirstName = proto.String(strings.TrimSpace(*request.FirstName))
+	}
+	if request.SyncToAddressBook != nil {
+		action.SaveOnPrimaryAddressbook = request.SyncToAddressBook
+	}
+	aliases := appendUniqueJID(appendUniqueJID([]types.JID{targetJID}, pnJID), lidJID)
 	err = saveContactWithRecovery(
 		func() error {
-			patch := buildSaveContactPatch(targetJID, contactName, pnJID, lidJID)
-			action := patch.Mutations[0].Value.GetContactAction()
-			if request.FirstName != nil {
-				action.FirstName = proto.String(strings.TrimSpace(*request.FirstName))
-			}
-			if request.SyncToAddressBook != nil {
-				action.SaveOnPrimaryAddressbook = request.SyncToAddressBook
-			}
 			return client.SendAppState(r.Context(), patch)
 		},
 		func() error {
 			return client.FetchAppState(r.Context(), appstate.WAPatchCriticalUnblockLow, true, false)
 		},
 		func() bool {
-			contact, readErr := client.Store.Contacts.GetContact(r.Context(), targetJID)
-			return request.SyncToAddressBook == nil && request.FirstName == nil &&
-				readErr == nil && contactMatchesSavedName(contact, contactName)
+			for attempt := 0; attempt < 3; attempt++ {
+				contact, readErr := client.Store.Contacts.GetContact(r.Context(), targetJID)
+				if readErr != nil {
+					return false
+				}
+				syncFlag := s.getContactSyncFlag(client, aliases)
+				if contactMatchesSavedFields(contact, contactName, action.GetFirstName(), request.SyncToAddressBook, syncFlag) {
+					return true
+				}
+				// SendAppState records names synchronously and dispatches the signed contact event asynchronously.
+				if request.SyncToAddressBook == nil || attempt == 2 || sleepWithContext(r.Context(), 250*time.Millisecond) != nil {
+					return false
+				}
+			}
+			return false
 		},
 	)
 	if err != nil {
