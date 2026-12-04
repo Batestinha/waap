@@ -227,24 +227,28 @@ export class PluginActionExecutor {
 
     const quotedInput = this.withSourceMessageQuote(input);
 
-    try {
-      if (isDangerousPluginActionType(quotedInput.action.type)) {
-        if (!quotedInput.manifest.dangerousActions.includes(quotedInput.action.type)) {
-          const reason = `Dangerous action ${quotedInput.action.type} is not declared in plugin manifest`;
-          await this.audit(quotedInput, 'rejected', reason);
-          abortActionBatch(quotedInput.action, reason);
-          return rejected(reason);
-        }
-
-        const capabilityCheck = await this.checkCapabilities(quotedInput);
-        throwIfAborted(input.signal);
-        if (!capabilityCheck.ok) {
-          await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
-          abortActionBatch(quotedInput.action, capabilityCheck.reason);
-          return rejected(capabilityCheck.reason);
-        }
+    if (isDangerousPluginActionType(quotedInput.action.type)) {
+      if (!quotedInput.manifest.dangerousActions.includes(quotedInput.action.type)) {
+        const reason = `Dangerous action ${quotedInput.action.type} is not declared in plugin manifest`;
+        await this.audit(quotedInput, 'rejected', reason);
+        abortActionBatch(quotedInput.action, reason);
+        return rejected(reason);
       }
 
+      const capabilityCheck = await this.checkCapabilities(quotedInput).catch((error: unknown) => {
+        if (quotedInput.action.type !== 'group.sendHistoryBundle' || isAssistantCancellation(error)) throw error;
+        // A failed native lookup leaves the batch's authorized archive files available.
+        return { ok: false as const, reason: errorMessage(error) };
+      });
+      throwIfAborted(input.signal);
+      if (!capabilityCheck.ok) {
+        await this.audit(quotedInput, 'rejected', capabilityCheck.reason);
+        abortActionBatch(quotedInput.action, capabilityCheck.reason);
+        return rejected(capabilityCheck.reason);
+      }
+    }
+
+    try {
       if (this.isGroupMessageSend(quotedInput.action) && !this.isOutboxBackedMessageSend(quotedInput)) {
         const capabilityCheck = await this.checkMessageSendCapabilities(quotedInput.action.chatId);
         throwIfAborted(input.signal);
