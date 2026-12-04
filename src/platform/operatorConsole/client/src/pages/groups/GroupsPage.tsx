@@ -826,6 +826,8 @@ export function GroupDetailWorkspace(props: {
         message.info(`${success} The operation is running in the background.`);
       } else if (operation?.status === 'failed') {
         message.error(operation.error ?? `${success} The operation failed.`);
+      } else if (recordValue(result)?.status === 'partial') {
+        message.warning('WhatsApp only confirmed part of this operation.');
       } else if (failedSteps.length > 0) {
         message.warning(`${success} ${failedSteps.length} step(s) need attention.`);
       } else {

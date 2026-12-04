@@ -64,7 +64,8 @@ export const contactOperationSchema = z.discriminatedUnion('kind', [
 ]);
 export const operatorGroupJoinSchema = z.object({runtimeBindingId:z.string().min(1),inviteLink:z.string().trim().regex(/^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9_-]+$/),confirm:z.literal(true)}).strict();
 export const chatOperationSchema = z.discriminatedUnion('kind', [
-  z.object({kind:z.enum(['inspect','inspect-settings','archive','unarchive','pin','unpin','read','unread','unmute','clear','delete','typing','recording','clear-presence','pinned-messages'])}).strict(),
+  z.object({kind:z.enum(['inspect','inspect-settings','archive','unarchive','pin','unpin','read','unread','clear','delete','typing','recording','clear-presence','pinned-messages'])}).strict(),
+  z.object({kind:z.literal('unmute')}).strict(),
   z.object({kind:z.literal('group-requests')}).strict(),
   z.object({kind:z.literal('past-members')}).strict(),
   z.object({kind:z.enum(['chat-favorites','chat-lists'])}).strict(),

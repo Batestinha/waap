@@ -4004,7 +4004,7 @@ function createRuntimeAdminActions(input: {
           }
           if (operation.kind === 'direct-privacy' || operation.kind === 'disappearing' || operation.kind === 'mute' || operation.kind === 'unmute') {
             if (input.transport.operateNativeChatSettings) {
-              return input.transport.operateNativeChatSettings(chatId, operation.kind === 'unmute' ? { kind: 'unmute' } : operation);
+              return input.transport.operateNativeChatSettings(chatId, operation);
             }
             if (operation.kind === 'disappearing' || operation.kind === 'direct-privacy') {
               throw httpError(501, 'This account has no socket route for that direct-chat setting.');
@@ -4051,7 +4051,11 @@ function createRuntimeAdminActions(input: {
             const groupId = runtimeGroupChatIdSchema.parse(operation.groupId);
             const result = await input.transport.operateNativeGroupSettings(chatId, { kind: 'join-subgroup', target: groupId });
             if (objectValue(result).status === 'joined') {
-              await input.groups.syncGroupCommunityMetadata(groupId, input.transport);
+              const metadata = await input.transport.getGroupMetadataSnapshot(groupId, { requiredProviderId: 'whatsmeow' });
+              await input.groups.registerLinkedCommunityChild({
+                childChatId: groupId, parentCommunityChatId: chatId, displayName: metadata.displayName,
+                enroll: false, metadataSource: 'operator.chat.join-subgroup', transport: input.transport
+              });
               await input.groups.syncCurrentGroupMembers(groupId, input.transport);
             }
             return result;
@@ -4896,7 +4900,7 @@ async function executeNativeControlMutation(
       const result = await deps.transport.sendGroupHistoryBundle(parsed.chatId, recipients, {
         selectedMessageCount: groupHistoryMessageCount(args.selectedMessageCount)
       });
-      return { chatId: parsed.chatId, controlId: descriptor.id, result };
+      return { chatId: parsed.chatId, controlId: descriptor.id, status: result.skippedReason ? 'partial' : 'succeeded', result };
     }
     case 'native.group.sendForAdminReview.set':
       await deps.transport.setGroupReportToAdminMode(parsed.chatId, value === true);
