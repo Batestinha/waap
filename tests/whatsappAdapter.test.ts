@@ -1122,6 +1122,8 @@ describe('WhatsappWebJsAdapter', () => {
     const id = 'true_group@g.us_3EB0POLL_sender@lid';
     await expect(adapter.getPollVotes(id)).resolves.toMatchObject({ coverage: 'complete', source: 'wa-js', votes: [] });
     expect(read).toHaveBeenCalled();
+    read.mockResolvedValue([{ parentMessage: { id: { _serialized: id, remote: 'group@g.us' } }, voter: '', timestamp: 17, selectedOptions: [] }]);
+    await expect(adapter.getPollVotes(id)).resolves.toMatchObject({ coverage: 'incomplete', source: 'wa-js', reason: 'poll_readback_incomplete' });
     read.mockRejectedValue(new Error('unknown message'));
     await expect(adapter.getPollVotes(id)).resolves.toMatchObject({ coverage: 'incomplete', votes: [] });
   });

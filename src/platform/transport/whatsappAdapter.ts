@@ -811,29 +811,36 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const votesByVoter = new Map<string, PollVoteUpdate>();
     let readError = false;
     const collect = (votes: any[]) => {
+      let complete = true;
       for (const vote of votes) {
         const normalized = normalizePollVote(vote);
-        if (normalized) votesByVoter.set(normalized.voterWid, mergePollVoteRevision(votesByVoter.get(normalized.voterWid), normalized));
+        if (!normalized) { complete = false; continue; }
+        votesByVoter.set(normalized.voterWid, mergePollVoteRevision(votesByVoter.get(normalized.voterWid), normalized));
       }
+      return complete;
     };
+    let publicComplete = false;
     for (const id of candidatePollWaMsgIds) {
       try {
         const votes = client.getPollVotes ? await client.getPollVotes(id) : await this.messageCache.get(id)?.getPollVotes?.();
-        if (Array.isArray(votes)) collect(votes);
+        if (Array.isArray(votes) && votes.length && collect(votes)) publicComplete = true;
       } catch { readError = true; }
     }
-    if (votesByVoter.size) return { pollWaMsgId, coverage: 'complete', source: 'whatsapp-web.js', votes: [...votesByVoter.values()] };
+    if (publicComplete) return { pollWaMsgId, coverage: 'complete', source: 'whatsapp-web.js', votes: [...votesByVoter.values()] };
     let found = false;
+    let unreadableVote = false;
     if (client.pupPage) {
       for (const id of candidatePollWaMsgIds) {
         try {
-          collect(await whatsappWebLibrary.pollVotes(client.pupPage, id));
-          found = true; // WA-JS verifies that the message exists and is a poll before it returns an empty list.
+          // WA-JS verifies that the parent exists and is a poll before returning an empty list.
+          if (collect(await whatsappWebLibrary.pollVotes(client.pupPage, id))) found = true;
+          else unreadableVote = true;
         } catch { readError = true; }
       }
     }
-    return found ? { pollWaMsgId, coverage: 'complete', source: 'wa-js', votes: [...votesByVoter.values()] }
-      : { pollWaMsgId, coverage: 'incomplete', source: 'whatsapp-web.js', votes: [], reason: readError ? 'poll_readback_unavailable' : 'poll_not_found' };
+    if (found) return { pollWaMsgId, coverage: 'complete', source: 'wa-js', votes: [...votesByVoter.values()] };
+    return { pollWaMsgId, coverage: 'incomplete', source: unreadableVote ? 'wa-js' : 'whatsapp-web.js', votes: [...votesByVoter.values()],
+      reason: unreadableVote ? 'poll_readback_incomplete' : readError ? 'poll_readback_unavailable' : 'poll_not_found' };
   }
 
   async syncChatHistory(chatId: string): Promise<boolean> {

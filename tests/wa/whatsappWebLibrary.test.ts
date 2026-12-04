@@ -53,6 +53,18 @@ describe('public linked Web library', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it('reads model accessors and preserves the first numeric poll option', async () => {
+    const key = Object.create({ id: 'key', _serialized: 'true_100@g.us_key', remote: group, fromMe: true });
+    const cached = Object.create({ id: key, t: 17, type: 'chat', body: 'from model', ack: 2, from: user,
+      serialize: () => ({ customField: 'retained' }) });
+    install({ chat: { getMessages: async () => [cached], getVotes: async () => ({
+      msgId: 'poll', chatId: group, votes: [{ sender: user, timestamp: 19, selectedOptions: [0] }]
+    }) } });
+    expect(await lib.messages(page, group, { limit: 1 })).toMatchObject([{ body: 'from model', t: 17, ack: 2,
+      id: { id: 'key', fromMe: true, remote: group }, customField: 'retained' }]);
+    expect(await lib.pollVotes(page, 'poll')).toMatchObject([{ selectedOptions: [{ localId: 0 }] }]);
+  });
+
   it('continues past filtered messages and overlapping pages, tracking original WhatsApp IDs', async () => {
     const msg = (n: number, fromMe: boolean) => ({ id: { id: String(n), _serialized: String(n), remote: group, fromMe }, t: n, from: group });
     const first = Array.from({ length: 20 }, (_, i) => msg(20 + i, true));

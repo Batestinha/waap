@@ -110,7 +110,9 @@ export const whatsappWebLibrary = {
     return page.evaluate(async (pollId: string) => {
       const result = await WPP.chat.getVotes(pollId);
       return result.votes.map(vote => ({ parentMessage: { id: { _serialized: result.msgId.toString(), remote: result.chatId.toString() } },
-        voter: vote.sender.toString(), timestamp: vote.timestamp, selectedOptions: vote.selectedOptions.filter(Boolean) }));
+        voter: vote.sender.toString(), timestamp: vote.timestamp,
+        selectedOptions: vote.selectedOptions.filter(option => option != null).map(option =>
+          typeof option === 'number' ? { localId: option } : option) }));
     }, id);
   },
   async chats(page: PrivateProbePage) {
@@ -137,8 +139,12 @@ export const whatsappWebLibrary = {
           seen.add(id);
           oldest ??= id;
           if (msg.isNotification || (fromMe !== undefined && msg.id?.fromMe !== fromMe)) continue;
-          messages.set(id, { ...msg, id: { ...msg.id, _serialized: id, remote: msg.id?.remote?.toString(),
-            ...(msg.id?.participant ? { participant: msg.id.participant.toString() } : {}) },
+          // WA-JS can return a cached MsgModel. Its body and timestamp live behind accessors.
+          const model = msg as typeof msg & { serialize?: () => Record<string, unknown>; attributes?: Record<string, unknown> };
+          const data = typeof model.serialize === 'function' ? model.serialize() : model.attributes ?? msg;
+          messages.set(id, { ...data, t: msg.t, body: msg.body, type: msg.type, ack: msg.ack,
+            id: { id: msg.id?.id, fromMe: msg.id?.fromMe, _serialized: id, remote: msg.id?.remote?.toString(),
+              ...(msg.id?.participant ? { participant: msg.id.participant.toString() } : {}) },
             from: msg.from?.toString(), to: msg.to?.toString(), author: msg.author?.toString() });
         }
         if (!oldest || page.length < count) break;
