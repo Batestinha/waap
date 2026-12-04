@@ -1302,6 +1302,33 @@ func TestWriteGroupInfoErrorMapsWrappedGroupNotFound(t *testing.T) {
 	}
 }
 
+// 12-04: whatsmeow's send path wraps the group lookup's error ("failed to get group members: %w"); nothing was sent.
+func TestWriteSendErrorReportsGoneGroupsAsNotSent(t *testing.T) {
+	cases := []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{fmt.Errorf("failed to get group members: %w", whatsmeow.ErrGroupNotFound), http.StatusNotFound, "group_not_found"},
+		{fmt.Errorf("failed to get group members: %w", whatsmeow.ErrNotInGroup), http.StatusForbidden, "group_not_member"},
+		{errors.New("failed to send message node: websocket closed"), http.StatusInternalServerError, ""},
+	}
+	for _, c := range cases {
+		recorder := httptest.NewRecorder()
+		writeSendError(recorder, c.err)
+		if recorder.Code != c.status {
+			t.Fatalf("%v: status = %d, want %d", c.err, recorder.Code, c.status)
+		}
+		var response rpc.ErrorResponse
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("json.Unmarshal() error = %v", err)
+		}
+		if response.Code != c.code || response.Message != c.err.Error() {
+			t.Fatalf("%v: response = %+v, want code %q", c.err, response, c.code)
+		}
+	}
+}
+
 func TestWriteGroupInfoErrorKeepsUnknownErrorsInternal(t *testing.T) {
 	recorder := httptest.NewRecorder()
 
