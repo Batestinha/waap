@@ -3,18 +3,15 @@ import { NativeOperationStatus } from './NativeOperationStatus';
 import { GroupMembershipActivity } from './GroupMembershipActivity';
 import { GroupPhotoInput, NativeTargetPicker } from './nativeControlInputs';
 import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';
-import { useSearchParams } from 'react-router-dom';
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Avatar, Badge, Button, Card, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, QRCode, Tabs, Tag, Tooltip, Typography } from 'antd';
-import { DangerRow, EntityRow, FactList, SettingRow, StatusLabel, sentenceCase } from '../../components/modern';
+import { Alert, App, Avatar, Badge, Button, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, QRCode, Tag, Tooltip, Typography } from 'antd';
+import { DangerRow, EntityRow, StatusLabel, sentenceCase } from '../../components/modern';
 import { Bell, GitBranch, Link2, MessageSquare, Pencil, Play, Plus, RefreshCw, Settings, Shield, ShieldAlert, Trash2, Users } from 'lucide-react';
-import type { RoutedPageProps } from '../../app/routes';
-import { useOptionalPageData } from '../../app/hooks';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceView } from '../../components/ResourceView';
-import { stringValue, type JsonRecord } from '../../components/value';
+import type { JsonRecord } from '../../components/value';
 import { SchemaValueInput, StringListInput } from '../../components/SchemaForm';
 import type { ControlSchemaMetadata, ControlUiHint } from '../../types';
 import { LatestRequestController } from './latestRequest';
@@ -458,58 +455,6 @@ function widOptionsForNativeControl(control: NativeControlDescriptor, live: Live
   return memberOptionsForNativeControl(control, live, draft, path);
 }
 
-export function GroupRegistryPage(props: RoutedPageProps): ReactElement {
-  const { message } = App.useApp();
-  const [params, setParams] = useSearchParams();
-  const [search, setSearch] = useState('');
-  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
-  const tree = useOptionalPageData<GroupTreeState>(runtimeBindingId ? withQueryParams('/api/v1/groups/tree', {
-    runtimeBindingId, includeInactive: true
-  }) : null, props.refreshKey, props.onAuthLost);
-  const links = useOptionalPageData<JsonRecord[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', {
-    runtimeBindingId
-  }) : null, props.refreshKey, props.onAuthLost);
-  const groups = tree.data?.groups ?? [];
-  const selected = tree.data ? groupSelectionForChatId(tree.data, params.get('chatId') ?? '') : null;
-  const options = (links.data ?? []).map(row => ({ value: stringValue(row.id), label: stringValue(row.name), kind: stringValue(row.kind) }));
-  const run = async (work: () => Promise<unknown>, success: string) => {
-    try {
-      const result = await work();
-      message.success(success);
-      tree.reload();
-      links.reload();
-      return result;
-    } catch (error) {
-      message.error(errorMessage(error));
-      return undefined;
-    }
-  };
-  return <div className="m-page">
-    <Card title="Groups and communities">
-      {!runtimeBindingId ? <Alert type="info" message="Choose a WhatsApp account." /> : <>
-        <Select className="full-width" aria-label="Group or community" placeholder="Choose a group or community"
-          showSearch searchValue={search} onSearch={setSearch} loading={tree.loading} value={selected?.group.chatId}
-          optionFilterProp="searchText" options={groups.map(group => ({
-            value: group.chatId, label: group.displayName || 'Unnamed group',
-            searchText: `${group.displayName} ${group.chatId}`
-          }))} onChange={chatId => {
-            if (!chatId) return;
-            const next = new URLSearchParams(params);
-            if (runtimeBindingId) next.set('runtimeBindingId', runtimeBindingId);
-            next.set('chatId', chatId);
-            setParams(next);
-            setSearch('');
-          }} />
-        {tree.error ? <Alert type="error" message={tree.error} action={<Button onClick={tree.reload}>Retry</Button>} /> : null}
-        {selected ? <Tabs key={`${runtimeBindingId}:${selected.group.chatId}`} items={[
-          { key: 'links', label: 'Shared Settings', children: <ScopesTab group={selected.group} scopes={options} runtimeBindingId={runtimeBindingId} run={run} /> },
-          { key: 'registry', label: 'Registry status', children: <ManagementTab {...selected} runtimeBindingId={runtimeBindingId} run={run} /> }
-        ]} /> : null}
-      </>}
-    </Card>
-  </div>;
-}
-
 export function GroupDetailWorkspace(props: {
   avatarUrl?: string | undefined;
   parentName?: string | undefined;
@@ -626,10 +571,6 @@ function unavailableGroupDetail(previous: LiveDetail | null, failure: LiveDetail
   };
 }
 
-const ENROLLMENT_LABELS: Record<string, string> = {
-  ENROLLED: 'Registered', DISCOVERED: 'Discovered', IGNORED: 'Ignored', LEFT: 'Marked as left'
-};
-
 const IDENTITY_SECTIONS = ['Group Identity', 'Community Identity'];
 const MEMBER_SECTIONS = ['Group Members', 'Group Admins', 'Community Members', 'Community Admins'];
 const PERMISSION_SECTIONS = ['Permissions', 'Group Permissions', 'Community Admission', 'General Chat', 'Join Control', 'Moderation'];
@@ -732,104 +673,6 @@ function EmbeddedGroupSettings(props: {
     </Space>} />;
 }
 
-function ManagementTab(props: {
-  group: GroupSummary;
-  kind: GroupKind;
-  runtimeBindingId?: string | undefined;
-  run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
-}): ReactElement {
-  const { modal } = App.useApp();
-  const [savingInheritance, setSavingInheritance] = useState(false);
-  const isCommunity = props.kind === 'community' || props.group.communityMetadata?.isCommunity === true;
-  const inheritedScopes = (props.group.scopes ?? [])
-    .filter((scope) => scope.memberCollection === true && scope.directlyAttached);
-  const inheritanceEnabled = props.group.coveragePolicy?.enabled === true;
-  const target = groupManagementBody(props.runtimeBindingId);
-  const runCommunityPolicyAction = async (body: Record<string, unknown>, success: string) => {
-    setSavingInheritance(true);
-    try {
-      await props.run(
-        () => api('/api/v1/operator-console/actions/group.communityInherit', {
-          method: 'POST',
-          bodyJson: {
-            ...target,
-            ...body,
-            chatId: props.group.chatId,
-            confirm: true
-          }
-        }),
-        success
-      );
-    } finally {
-      setSavingInheritance(false);
-    }
-  };
-  const confirmCommunityInheritance = (enabled: boolean) => {
-    modal.confirm({
-      title: enabled ? 'Enable community inheritance' : 'Disable community inheritance',
-      content: enabled
-        ? 'Child groups linked to this community will inherit its attached shared settings.'
-        : 'Inherited Shared Settings links will be removed from child groups. Direct attachments stay in place.',
-      okText: enabled ? 'Enable' : 'Disable',
-      okButtonProps: { danger: true },
-      onOk: () => runCommunityPolicyAction({ enabled }, enabled ? 'Community inheritance enabled.' : 'Community inheritance disabled.')
-    });
-  };
-  const patchEnrollment = (action: 'ignore' | 'unignore' | 'restore' | 'markLeft', success: string) =>
-    props.run(
-      () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/enrollment`, {
-        method: 'PATCH',
-        bodyJson: {
-          ...target,
-          action,
-          displayName: props.group.displayName || props.group.chatId
-        }
-      }),
-      success
-    );
-  return (
-    <Space direction="vertical" size="middle" className="full-width">
-      <div className="m-setting-rows">
-        <SettingRow label="Status" help="Effective Shared Settings links determine which plugins receive events here.">
-          <StatusLabel tone={props.group.enrollmentStatus === 'ENROLLED' ? 'ok' : props.group.enrollmentStatus === 'LEFT' ? 'critical' : 'neutral'}>{ENROLLMENT_LABELS[props.group.enrollmentStatus] ?? props.group.enrollmentStatus}</StatusLabel>
-        </SettingRow>
-        {isCommunity ? (
-          <SettingRow label="Share settings with its groups" help={inheritedScopes.length
-            ? `The community's groups use: ${inheritedScopes.map((scope) => scope.name).join(', ')}.`
-            : 'Attach a community shared setting to this community first.'}>
-              <Switch
-                checked={inheritanceEnabled}
-                loading={savingInheritance}
-                disabled={savingInheritance || (!inheritanceEnabled && inheritedScopes.length === 0)}
-                onChange={confirmCommunityInheritance}
-                aria-label="Share settings with its groups"
-              />
-          </SettingRow>
-        ) : null}
-      </div>
-      <Space wrap>
-        {props.group.enrollmentStatus === 'IGNORED' ? (
-          <Button onClick={() => void patchEnrollment('unignore', 'Group restored from ignored state.')}>Stop ignoring</Button>
-        ) : (
-          <Button onClick={() => void patchEnrollment('ignore', 'Group ignored.')}>Ignore</Button>
-        )}
-        {props.group.enrollmentStatus === 'LEFT' ? (
-          <Button onClick={() => void patchEnrollment('restore', 'Group restored to discovered state.')}>Restore</Button>
-        ) : null}
-        <Popconfirm
-          title="Mark this group as left?"
-          description="Only WABP's records change. The bot does not leave the WhatsApp group."
-          okText="Mark left"
-          okButtonProps={{ danger: true }}
-          onConfirm={() => void patchEnrollment('markLeft', 'Group marked left.')}
-        >
-          <Button danger>Mark as left</Button>
-        </Popconfirm>
-      </Space>
-    </Space>
-  );
-}
-
 function MembersTab(props: {
   group: GroupSummary;
   runtimeBindingId?: string | undefined;
@@ -889,9 +732,23 @@ export function ScopesTab(props: {
   group: GroupSummary;
   scopes: ScopeOption[];
   runtimeBindingId?: string | undefined;
-  run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
+  onChanged: () => void;
 }): ReactElement {
+  const { message } = App.useApp();
   const [form] = Form.useForm<{ scopeId: string }>();
+  const [saving, setSaving] = useState(false);
+  async function run(work: () => Promise<unknown>, success: string) {
+    setSaving(true);
+    try {
+      await work();
+      void message.success(success);
+      props.onChanged();
+    } catch (error) {
+      void message.error(errorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  }
   const attached = props.group.scopes ?? [];
   const directlyAttachedIds = new Set(attached.filter((scope) => scope.directlyAttached).map((scope) => scope.id));
   const available = props.scopes.filter((scope) => !directlyAttachedIds.has(scope.value));
@@ -901,7 +758,7 @@ export function ScopesTab(props: {
       <Form
         form={form}
         layout="vertical"
-        onFinish={(values) => void props.run(async () => {
+        onFinish={(values) => void run(async () => {
           await api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/scopes/${encodeURIComponent(values.scopeId)}`, {
             method: 'POST',
             bodyJson: {
@@ -920,7 +777,7 @@ export function ScopesTab(props: {
             placeholder={available.length ? 'Choose Shared Settings' : 'No other Shared Settings entries'}
           />
         </Form.Item>
-        <Button type="primary" htmlType="submit" disabled={!available.length}>Add to Shared Settings</Button>
+        <Button type="primary" htmlType="submit" disabled={!available.length} loading={saving}>Add to Shared Settings</Button>
       </Form>
       {attached.length ? (
         <div className="scope-chip-list">
@@ -943,12 +800,12 @@ export function ScopesTab(props: {
                       : 'This Shared Settings entry will stop covering the group.'}
                   okText="Detach"
                   okButtonProps={{ danger: true }}
-                  onConfirm={() => void props.run(
+                  onConfirm={() => run(
                     () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/scopes/${encodeURIComponent(scope.id)}?${runtimeBindingQuery(props.runtimeBindingId)}`, { method: 'DELETE' }),
                     scope.inheritedFromCommunityChatId ? 'Direct attachment removed; inherited coverage remains.' : 'Shared Settings link removed.'
                   )}
                 >
-                  <Button size="small" danger icon={<Trash2 size={14} />}>Detach</Button>
+                  <Button size="small" danger disabled={saving} icon={<Trash2 size={14} />}>Detach</Button>
                 </Popconfirm>
               ) : null}
             </Space>
@@ -979,9 +836,15 @@ function DangerTab(props: {
       onOk: () => props.run(work, success)
     });
   };
+  const canLeave = props.kind !== 'community' && props.live?.capabilities?.botIsMember === true;
+  const hasLifecycleAction = props.live?.nativeControls?.controls.some(control =>
+    control.availability.visible && LIFECYCLE_CONTROLS.includes(control.descriptor.id)
+  );
+  if (!canLeave && !hasLifecycleAction) return <></>;
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      {props.kind !== 'community' && props.live?.capabilities?.botIsMember === true ? <DangerRow title="Exit group" description="The bot's WhatsApp account leaves the group." action={<Button danger disabled={Boolean(props.operationPending)} icon={<Trash2 size={15} />} onClick={() => confirm(
+      <Typography.Title level={5}>Danger Zone</Typography.Title>
+      {canLeave ? <DangerRow title="Exit group" description="The bot's WhatsApp account leaves the group." action={<Button danger disabled={Boolean(props.operationPending)} icon={<Trash2 size={15} />} onClick={() => confirm(
         'Exit group',
         'The bot\'s WhatsApp account leaves this group. You can add it back from WhatsApp.',
         () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/leave`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }),

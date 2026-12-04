@@ -266,7 +266,13 @@ describe('operator console', () => {
     expect(settingsPages.find(page => page.id === 'scopes')).toMatchObject({
       navLabel: 'Shared Settings', path: '/settings/shared-settings', routeAliases: [{ path: '/bot/scopes' }]
     });
-    expect(settingsPages.find(page => page.id === 'groups')).toMatchObject({ renderer: 'groups' });
+    expect(settingsPages.find(page => page.id === 'groups')).toMatchObject({ renderer: 'groups', navHidden: true });
+    expect(settingsPages.find(page => page.id === 'chat-archive')).toMatchObject({
+      routeAliases: expect.arrayContaining([{ path: '/bot/people/groups' }]),
+      rendererOptions: { conversationPanels: expect.arrayContaining([
+        { id: 'scope', label: 'Shared Settings', targets: ['group', 'community'] }
+      ]) }
+    });
     expect(settingsPages.find(page => page.id === 'archive-settings')).toMatchObject({ rendererOptions: { archiveView: 'policy' } });
     expect(settingsPages.find(page => page.id === 'archive-management')).toMatchObject({
       path: '/operations/archive', rendererOptions: { archiveView: 'management' }
