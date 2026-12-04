@@ -21,14 +21,14 @@ function message(body: string): NormalizedMessage {
 
 describe('command parser', () => {
   it('parses namespace, subcommand, args, mentions, and raw body', () => {
-    const parsed = parseCommand('/pm grant @target scope_admin', ['target@c.us']);
+    const parsed = parseCommand('/pm effective @target scope-1', ['target@c.us']);
     expect(parsed).toEqual({
       namespace: 'pm',
-      subcommand: 'grant',
-      args: ['@target', 'scope_admin'],
-      rawArgs: 'grant @target scope_admin',
+      subcommand: 'effective',
+      args: ['@target', 'scope-1'],
+      rawArgs: 'effective @target scope-1',
       mentions: ['target@c.us'],
-      rawBody: '/pm grant @target scope_admin'
+      rawBody: '/pm effective @target scope-1'
     });
   });
 

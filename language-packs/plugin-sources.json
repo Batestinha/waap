@@ -339,22 +339,22 @@
     }
   },
   "official.archive-courier": {
-    "version": "0.14.0",
-    "packageSha256": "068f1711cb3c2d8021ef9638db0dfb12d71488215d75bca6b160fc201523bc35",
-    "sourceCommit": "2f3e1646cc825bf54082d538d5d2a00673c5a75f",
+    "version": "0.14.2",
+    "packageSha256": null,
+    "sourceCommit": "56916e9514f33f9962ef402bc055c29e2f65966a",
     "messages": {
       "official.archive-courier.description": "Privately delivers readable group archives. Newcomers can receive files automatically, and an authorized requester can send an archive to an eligible recipient.",
       "official.archive-courier.help.delivery.instruction": "This feature attempts configured formats independently in order. If one file would exceed the fixed 100 MiB delivery limit, the oldest messages are omitted until the newest history fits. A format is omitted only if even its newest content cannot fit or preparation fails.",
       "official.archive-courier.help.delivery.summary": "Automatically export retained messages after a member joins, is added, or is approved.",
       "official.archive-courier.help.delivery.title": "Deliver group history",
-      "official.archive-courier.help.feature.summary": "Use /chatarchive delivery to turn automatic history files on or off for a community. Administrators can also send a group archive to an eligible recipient.",
+      "official.archive-courier.help.feature.summary": "Open /subscriptions and select Automatic group history to turn newcomer files on or off for a community. Administrators can send a group archive to an eligible recipient.",
       "official.archive-courier.help.feature.title": "Archive Courier",
       "official.archive-courier.introText": "Here is the archived history for this group.",
       "official.archive-courier.omittedFormatsNotice": "Some requested archive formats were omitted because they could not be prepared or exceeded the delivery limit: {formats}.",
       "official.archive-courier.subscription.off": "Off",
       "official.archive-courier.subscription.on": "On",
       "official.archive-courier.subscription.title": "Automatic group history",
-      "official.archive-courier.subscriptionHint": "Change automatic group history with /chatarchive delivery off or /chatarchive delivery on.",
+      "official.archive-courier.subscriptionHint": "To change automatic group history, open /subscriptions and select Automatic group history.",
       "official.archive-courier.bundleHoldsAll": "The whole history of {group} so far is in the recent messages WhatsApp shared with you when you joined."
     }
   },

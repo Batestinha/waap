@@ -8,7 +8,6 @@ import { registerPluginCommands } from '../src/adminBot/commands/pluginCommands'
 import { registerGroupCommands } from '../src/adminBot/commands/groupCommands';
 import { registerOwnerCommands } from '../src/adminBot/commands/ownerCommands';
 import { registerPermissionCommands } from '../src/adminBot/commands/permissionCommands';
-import { registerScopeCommands } from '../src/adminBot/commands/scopeCommands';
 import { registerSubownerCommands } from '../src/adminBot/commands/subownerCommands';
 import { I18nService, registerLanguageCommands } from '../src/platform/i18n';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
@@ -109,7 +108,6 @@ describe('plugin manifests', () => {
     registerAccountCommands(router, {} as never);
     registerPermissionCommands(router, {} as never);
     registerGroupCommands(router, {} as never);
-    registerScopeCommands(router, {} as never);
     registerPluginCommands(router, {} as never, {} as never);
     registerLanguageCommands(router, i18n);
     for (const plugin of BUNDLED_PLUGINS) {
