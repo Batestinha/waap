@@ -26,7 +26,7 @@ function fixture() {
   const metadata = node('group', { id: group, addressing_mode: 'lid' }, [
     node('participant', { jid: own, type: 'admin' }), member, node('participant', { jid: '33333@lid' })
   ]);
-  const state = { rollout: true, failAck: false, foreignDevice: false, dropEncryption: false, losePermissionOnRecheck: false };
+  const state = { rollout: true, failAck: false, rejectNotice: false, mismatchedDeviceHash: false, foreignDevice: false, dropEncryption: false, losePermissionOnRecheck: false };
   let metadataReads = 0;
   const sent: BinaryNode[] = [];
   let ciphertext: Buffer | undefined;
@@ -36,7 +36,7 @@ function fixture() {
     query: vi.fn(async (request: BinaryNode) => {
       if (request.tag === 'message') {
         sent.push(request);
-        return node('ack', { from: group, id: request.attrs.id!, class: 'message', ...(state.failAck ? { error: '403' } : {}) });
+        return node('ack', { from: group, id: request.attrs.id!, class: 'message', ...(state.failAck ? { code: '403' } : {}), ...(state.mismatchedDeviceHash ? { phash: 'changed' } : {}) });
       }
       if (request.attrs.xmlns === 'w:g2') {
         if (++metadataReads === 2 && state.losePermissionOnRecheck) member.attrs.group_history_sent = 'true';
@@ -46,13 +46,14 @@ function fixture() {
       return node('iq', { type: 'result' }, [props(requestProps.attrs.group ? '30905' : '26451', state.rollout ? '1' : '0')]);
     }),
     async waUploadToServer(path: string) { ciphertext = await readFile(path); return { directPath: '/fixture' }; },
-    async getUSyncDevices() { return [{ jid: state.foreignDevice ? '33333:2@lid' : '55555:2@lid' }]; },
+    getUSyncDevices: vi.fn(async () => [{ jid: state.foreignDevice ? '33333:2@lid' : '55555:2@lid' }, { jid: '11111:1@s.whatsapp.net' }]),
     assertSessions: vi.fn(async () => true),
-    async createParticipantNodes(targets: string[], payload: proto.IMessage, attrs: Record<string, string>) {
+    async createParticipantNodes(targets: string[], payload: proto.IMessage, attrs: Record<string, string>, selfCopy: proto.IMessage) {
+      expect(selfCopy.deviceSentMessage).toEqual({ destinationJid: group, message: payload });
       bundle = payload;
       return { nodes: state.dropEncryption ? [] : targets.map(jid => node('to', { jid }, [node('enc', attrs)])), shouldIncludeDeviceIdentity: false };
     },
-    waitForMessage: vi.fn(async (id: string) => node('ack', { from: group, class: 'message', id })),
+    waitForMessage: vi.fn(async (id: string) => node('ack', { from: group, class: 'message', id, ...(state.rejectNotice ? { error: '406' } : {}) })),
     relayMessage: vi.fn(async () => 'notice')
   };
   return { socket: socket as unknown as WASocket, state, member, sent, socketMock: socket,
@@ -135,6 +136,8 @@ describe('Baileys group history', () => {
     expect(bundle.messageHistoryMetadata?.historyReceivers).toEqual([peerLid]);
     expect(f.sent[0]?.attrs.to).toBe(group);
     expect(f.sent[0]?.attrs.type).toBe('media');
+    expect(f.socketMock.getUSyncDevices).toHaveBeenCalledWith([peerLid, own], false, false);
+    expect(baileys.getBinaryNodeChild(f.sent[0]!, 'enc')).toEqual({ tag: 'enc', attrs: { v: '2', type: 'skmsg', mediatype: 'group_history' } });
     const fanout = baileys.getBinaryNodeChild(f.sent[0]!, 'participants')!;
     expect(baileys.getBinaryNodeChild(baileys.getBinaryNodeChild(fanout, 'to')!, 'enc')?.attrs.mediatype).toBe('group_history');
     expect(f.socketMock.relayMessage).toHaveBeenCalledWith(group, { messageHistoryNotice: { messageHistoryMetadata: bundle.messageHistoryMetadata } },
@@ -209,9 +212,20 @@ describe('Baileys group history', () => {
     expect(f.socketMock.relayMessage).not.toHaveBeenCalled();
   });
 
+  it('requires matching server device coverage and an accepted group notice', async () => {
+    const rows = [message('A', at - 1, { conversation: 'A' })];
+    const changed = fixture();
+    changed.state.mismatchedDeviceHash = true;
+    await expect(sendBaileysGroupHistory(baileys, changed.socket, group, [peer], 25, rows)).rejects.toThrow('selected device list');
+    expect(changed.socketMock.relayMessage).not.toHaveBeenCalled();
+    const rejected = fixture();
+    rejected.state.rejectNotice = true;
+    await expect(sendBaileysGroupHistory(baileys, rejected.socket, group, [peer], 25, rows)).rejects.toThrow('notice: server rejected it (406)');
+  });
+
   it('requires an acknowledged bundle before publishing a notice', async () => {
     const f = fixture(); f.state.failAck = true;
-    await expect(sendBaileysGroupHistory(baileys, f.socket, group, [peer], 25, [message('A', at - 1, { conversation: 'A' })])).rejects.toThrow('acknowledge');
+    await expect(sendBaileysGroupHistory(baileys, f.socket, group, [peer], 25, [message('A', at - 1, { conversation: 'A' })])).rejects.toThrow('bundle: server rejected it (403)');
     expect(f.socketMock.relayMessage).not.toHaveBeenCalled();
   });
 });
