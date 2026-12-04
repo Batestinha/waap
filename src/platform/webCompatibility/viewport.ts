@@ -1,9 +1,10 @@
 import { setTimeout as pause } from 'node:timers/promises';
 import type { Browser, Dialog, Page } from 'puppeteer';
-import { executePrivateProbe, getPrivateProbeHealthReport, installedWhatsappWebJsVersion } from '../transport/privateProbes';
+import { getPrivateProbeHealthReport, installedWhatsappWebJsVersion } from '../transport/privateProbes';
 import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from '../operatorConsole/whatsappWebCompact';
 import { browserViewportForDisplay } from '../operatorConsole/whatsappWebViewport';
 import type { TransportPrivateProbeHealthReport } from '../transport/transportTypes';
+import { readWhatsAppWebVersion } from '../transport/whatsappWebVersion';
 import { buildSchema } from './report';
 import { checkGroupInfo } from './groupInfo';
 import { checkChatPanels, checkContactInfo, checkLanguage, fixtureLocales, viewerUrl } from './chatPanels';
@@ -88,7 +89,7 @@ export async function checkLinkedViewport(input: {
       return document.documentElement.dataset.wabpCompact === 'ready' && side && Math.abs(side.width - innerWidth) <= 2;
     }, { timeout: 60_000 }).then(() => true, () => false);
     // Identity can be restored before the Web bundle or the user's chat list has loaded.
-    const version = buildSchema.safeParse(await executePrivateProbe(page, 'session.webVersion.read').catch(() => null));
+    const version = buildSchema.safeParse(await readWhatsAppWebVersion(page).catch(() => null));
     build = version.success ? version.data : null;
     if (input.checkIdleProbes) probes = await readViewerProbes(page).catch(() => undefined);
     if (!ready || health?.state !== 'ready' || !health.navAvailable) {

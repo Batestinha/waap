@@ -6,7 +6,7 @@
 # node:22-bookworm-slim, reviewed 2026-08-20.
 # The engine (protocol 2): the page code the console used to run, bundled from the same WABP
 # sources, so a compact-layout or page fix ships with the viewer. Puppeteer stays external.
-# whatsapp-web.js is installed here only for the helpers the probes inject into the page.
+# The viewer uses the installed whatsapp-web.js public API on its existing page.
 FROM docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436 AS engine
 WORKDIR /build
 COPY ops/web-viewer/package.json ops/web-viewer/package-lock.json ./
@@ -16,9 +16,11 @@ COPY packages/web-viewer/src ./packages/web-viewer/src
 COPY src/platform/operatorConsole/whatsappWeb*.ts ./src/platform/operatorConsole/
 # The live compatibility journeys and the private probes they read (protocol 2 checks).
 COPY src/platform/webCompatibility/ ./src/platform/webCompatibility/
+COPY src/platform/transport/whatsappWebVersion.ts ./src/platform/transport/
 COPY src/platform/transport/privateProbes/ ./src/platform/transport/privateProbes/
 RUN node_modules/.bin/esbuild packages/web-viewer/src/host.ts --bundle --platform=node --format=esm --target=node22 \
-    --external:puppeteer --legal-comments=none --outfile=engine.mjs
+    --external:puppeteer --external:whatsapp-web.js \
+    --banner:js='import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' --legal-comments=none --outfile=engine.mjs
 
 FROM docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436 AS viewer
 

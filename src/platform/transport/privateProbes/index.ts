@@ -4,6 +4,7 @@ import type {
   TransportPrivateProbeStatus,
   TransportPrivateProbeStatusKind
 } from '../transportTypes';
+import { readWhatsAppWebVersion } from '../whatsappWebVersion';
 import { BUILT_IN_REVISION, privateProbeRunner, type PrivateProbeRunner } from './runner';
 
 export type PrivateProbeId =
@@ -423,12 +424,9 @@ export async function getPrivateProbeHealthReport(input: {
 
   if (input.page?.evaluate) {
     try {
-      const detectedBuild = await executePrivateProbe<string | null>(input.page, 'session.webVersion.read');
-      if (detectedBuild) {
-        whatsappWebBuild = detectedBuild;
-      }
+      whatsappWebBuild = await readWhatsAppWebVersion(input.page);
     } catch {
-      // The per-probe status below carries the failure detail.
+      // A viewer that is still starting may have no build to report yet.
     }
   }
 
