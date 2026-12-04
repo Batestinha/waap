@@ -2,6 +2,7 @@ import { JobRecordStatus, type JobRecord } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import {
   NativeControlOperationRunner,
+  nativeControlOperationId,
   type NativeControlOperationInput
 } from '../src/platform/operatorConsole/nativeControlOperationRunner';
 
@@ -34,6 +35,11 @@ describe('NativeControlOperationRunner', () => {
         attempts: 1,
         result: { left: true }
       });
+    });
+    const targetKey = nativeControlOperationId(operation('first@g.us'));
+    await expect(runner.status(targetKey, 'another-runtime')).resolves.toBeNull();
+    await expect(runner.status(targetKey, 'runtime-1')).resolves.toMatchObject({
+      operationId: firstReceipt.operationId, status: 'succeeded'
     });
     await expect(runner.start(operation('first@g.us'))).resolves.toMatchObject({
       operationId: firstReceipt.operationId,

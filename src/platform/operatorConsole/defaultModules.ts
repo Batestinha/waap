@@ -859,6 +859,9 @@ function groupsModule(): OperatorConsoleModule {
       server.post('/api/v1/whatsapp/native-controls/mutate', async (request) =>
         deps.operations.mutateNativeControl(request.body ?? {})
       );
+      server.get('/api/v1/whatsapp/native-controls/operations', async (request) =>
+        deps.operations.nativeDismantleOperationForChat(request.query ?? {})
+      );
       server.get('/api/v1/whatsapp/native-controls/operations/:operationId', async (request) =>
         deps.operations.nativeControlOperation({
           ...(request.params as { operationId: string }),

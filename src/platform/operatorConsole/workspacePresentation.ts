@@ -20,7 +20,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'ai-routing': { workspace: 'settings', label: 'AI Routing', order: 31.5 },
   'platform-language': { workspace: 'settings', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'settings', label: 'Bot replies', order: 32 },
-  scopes: { workspace: 'settings', label: 'Shared settings', order: 35 },
+  scopes: { workspace: 'settings', label: 'Shared Settings', order: 35 },
   crews: { workspace: 'settings', label: 'Bot crews', order: 36 },
   'operator-statistics': { workspace: 'operations', label: 'Statistics', order: 43 },
   'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40 },
@@ -46,8 +46,8 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'operator-overview' ? { title: 'Diagnostics', description: 'Health of the bots, their WhatsApp connections, the database and plugins.' } : {}),
       ...(page.id === 'group-control-traffic' ? { title: 'Delivery', description: 'How quickly the bot works on WhatsApp, and which messages it marks as read.' } : {}),
       ...(page.id === 'platform-messages' ? { title: 'Bot replies', description: 'The words the bot uses in its own replies and notices.' } : {}),
-      ...(['access-permissions','groups','container-runtime','whatsapp-web'].includes(page.id) ? { navHidden: true } : {}),
-      ...(page.id === 'scopes' ? { title: 'Shared settings', description: 'Share plugin settings, access, language and archive policy across named scopes.' } : {}),
+      ...(['access-permissions','container-runtime','whatsapp-web'].includes(page.id) ? { navHidden: true } : {}),
+      ...(page.id === 'scopes' ? { title: 'Shared Settings', path: '/settings/shared-settings', routeAliases: [...(page.routeAliases ?? []), { path: page.path }], description: 'Share plugin settings, language and archive policy across a named group of conversations.' } : {}),
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Account connections', navLabel: 'Account connections', description: 'Transport providers, bot controls and WhatsApp Web for this account.',
         navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', settingsLabel: 'Account connections', icon: 'qr-code', tabs: [
           { id: 'connection', label: 'Transport Providers', icon: 'sync-alt' },
@@ -55,15 +55,16 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
         ] },
         routeAliases: [...(page.routeAliases ?? []), ...ACCOUNT_TAB_ALIASES] } : {}),
       ...(page.id === 'platform-language' ? { title: 'Language', description: 'The language the bot speaks by default and in each conversation.', rendererOptions: { ...page.rendererOptions, mode: 'settings' } } : {}),
-      ...(page.id === 'chat-archive' ? {renderer:'conversations',title:'WhatsApp',description:'Conversations, WhatsApp settings and shared scope settings.',rendererOptions:{...page.rendererOptions,conversationFilters:[{id:'all',label:'All'},{id:'personal',label:'Private'},{id:'community',label:'Communities'},{id:'standalone',label:'Standalone groups'},{id:'hidden',label:'Hidden'}],conversationPanels:[{id:'chat',label:'Chat',targets:['personal','group','community']},{id:'whatsapp',label:'WhatsApp settings',targets:['personal','group','community']},{id:'scope',label:'Scope settings',targets:['group','community']}]}} : {}),
+      ...(page.id === 'chat-archive' ? {renderer:'conversations',title:'WhatsApp',description:'Conversations, WhatsApp settings and Shared Settings.',rendererOptions:{...page.rendererOptions,sharedSettingsPath:'/settings/shared-settings',groupRegistryPath:'/bot/people/groups',conversationFilters:[{id:'all',label:'All'},{id:'personal',label:'Private'},{id:'community',label:'Communities'},{id:'standalone',label:'Standalone groups'},{id:'ignored',label:'Ignored'},{id:'left',label:'Left'},{id:'removed',label:'Kicked out'},{id:'unknown',label:'Unknown'}],conversationPanels:[{id:'chat',label:'Chat',targets:['personal','group','community']},{id:'whatsapp',label:'WhatsApp settings',targets:['personal','group','community']},{id:'scope',label:'Shared Settings',targets:['group','community']}]}} : {}),
       ...(page.id === 'plugin-catalog' ? { title: 'Plugins' } : {})
     } satisfies OperatorConsolePageDescriptor;
   });
   const archive=presented.find(page => page.id === 'chat-archive');
-  if(archive) for (const page of presented) if(['access-permissions','groups'].includes(page.id)) {
+  if(archive) for (const page of presented) if(page.id === 'access-permissions') {
     page.renderer='conversations'; page.title='WhatsApp'; page.rendererOptions=archive.rendererOptions; page.refreshIntervalMs=archive.refreshIntervalMs;
   }
-  if(archive)presented.push({...archive,id:'archive-settings',title:'Archive settings',navLabel:'Archive policy',path:'/settings/archive',routeAliases:[],workspace:workspaces.settings,order:33,defaultPage:false,renderer:'chatArchive',rendererOptions:{...archive.rendererOptions,management:true}});
+  if(archive)presented.push({...archive,id:'archive-settings',title:'Archive settings',navLabel:'Archive policy',path:'/settings/archive',routeAliases:[],workspace:workspaces.settings,order:33,defaultPage:false,renderer:'chatArchive',rendererOptions:{...archive.rendererOptions,management:true,archiveView:'policy'}});
+  if(archive)presented.push({...archive,id:'archive-management',title:'Archive management',navLabel:'Archive management',path:'/operations/archive',routeAliases:[],workspace:workspaces.operations,order:42.5,defaultPage:false,renderer:'chatArchive',rendererOptions:{...archive.rendererOptions,management:true,archiveView:'management'}});
   const access=presented.find(page => page.id === 'access-permissions');
   if(access)presented.push({...access,id:'access-administration',title:'Bot access administration',navLabel:'Bot access',path:'/settings/access',routeAliases:[],workspace:workspaces.settings,navHidden:false,defaultPage:false,renderer:'permissions',order:34});
   const overview=presented.find(page => page.id === 'operator-overview');

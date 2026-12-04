@@ -1,21 +1,24 @@
 import { useEffect, useState } from 'react';
-import { Alert, App, Avatar, Button, Input, Select, Space, Typography } from 'antd';
+import { Alert, App, Button, Input, Select, Space, Typography } from 'antd';
 import { api, errorMessage } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
-import { FactList, Section } from '../../components/modern';
-import { ProviderOperationsPanel } from './ProviderOperationsPanel';
+import { Bell, Building2, Contact, Shield, Users } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { FactList } from '../../components/modern';
+import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';
 
 /** Contact management stays with the selected conversation: one page of sections, like the group panel. */
-export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: string; label: string; contact?: Record<string, unknown> | undefined; refreshKey: number; onAuthLost: () => void; groups: ReadonlyMap<string, string>; onOpenChat: (chatId: string, label?: string) => void; onShareContact: (label: string, phone: string) => void }) {
+export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: string; label: string; contact?: Record<string, unknown> | undefined; refreshKey: number; onAuthLost: () => void; groups: ReadonlyMap<string, string>; onOpenChat: (chatId: string, label?: string) => void; onShareContact: (label: string, phone: string) => void; chatSettings: ReactNode }) {
   const { modal, message } = App.useApp();
-  const [showActions, setShowActions] = useState(false);
   const [profile, setProfile] = useState<Record<string, unknown>>();
   const [profileError, setProfileError] = useState('');
+  const [loading, setLoading] = useState(false);
   const [profileRevision, setProfileRevision] = useState(0);
   const { runtimeBindingId, chatId } = props;
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true);
     void api<Record<string, unknown>>('/api/v1/whatsapp/contact-actions', {
       method: 'POST', signal: controller.signal,
       bodyJson: { runtimeBindingId, chatId, operation: { kind: 'inspect' } }
@@ -26,6 +29,8 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
       }
     }).catch(error => {
       if (!controller.signal.aborted) setProfileError(errorMessage(error));
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
   }, [runtimeBindingId, chatId, profileRevision]);
@@ -72,44 +77,31 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
     return stringValue(asRecord(value)._serialized);
   }).filter(id => id.endsWith('@g.us'));
   const blockAction = profile?.blocked === true ? 'Unblock' : 'Block';
-  return <div className="contact-settings">
-    <Section>
-      <Space size="middle">
-        <Avatar size={64} src={photo.startsWith('https://') ? photo : undefined}>{profileName.slice(0, 1)}</Avatar>
-        <Typography.Title level={4}>{profileName}</Typography.Title>
-      </Space>
-      {profileError ? <Alert type="warning" showIcon message={profileError} /> : null}
-      <FactList facts={[
-        { label: 'About', value: stringValue(profile?.about, profile ? 'Unavailable' : 'Loading…') },
-        { label: 'Saved contact', value: profile?.saved === true ? 'Yes' : profile?.saved === false ? 'No' : 'Unknown' },
-        { label: 'Blocked', value: profile?.blocked === true ? 'Yes' : profile?.blocked === false ? 'No' : 'Unknown' },
-        { label: 'Phone', value: phone ? (phone.startsWith('+') ? phone : `+${phone}`) : 'Unknown' },
-        { label: 'In the bot’s contacts', value: props.contact?.botContact ? 'Yes' : 'No' },
-        { label: 'WhatsApp ID', value: null, copy: props.chatId, technical: true }
-      ]} />
-      <Space wrap>
-        <Button onClick={editContact}>{profile?.saved === true ? 'Edit contact' : 'Save contact'}</Button>
+  const refresh = () => setProfileRevision(value => value + 1);
+  const pages: WhatsAppInfoPage[] = [
+    { id: 'contact', title: 'Contact details', icon: Contact,
+      detail: profile?.saved === true ? 'Saved' : undefined,
+      content: <Space wrap>
+        <Button disabled={Boolean(profileError) || typeof profile?.saved !== 'boolean'} onClick={editContact}>{profile?.saved ? 'Edit contact' : 'Save contact'}</Button>
         {phone ? <Button onClick={() => props.onShareContact(profileName, phone)}>Share contact</Button> : null}
-        {profile?.blocked !== undefined ? <Button danger={blockAction === 'Block'} onClick={() => modal.confirm({
-          title: blockAction + ' ' + profileName + '?',
-          onOk: () => changeContact({ kind: blockAction.toLowerCase() })
-        })}>{blockAction}</Button> : null}
-        {profile?.saved === true ? <Button danger onClick={() => modal.confirm({
+        {profile?.saved === true && !profileError ? <Button danger onClick={() => modal.confirm({
           title: 'Remove saved contact?',
           onOk: () => changeContact({ kind: 'remove' })
         })}>Remove saved contact</Button> : null}
-      </Space>
-    </Section>
-    <Section title="Groups in common">
-      {commonGroups.length ? <Space wrap>
-        {commonGroups.map(id => <Button key={id} onClick={() => props.onOpenChat(id, props.groups.get(id))}>
-          {props.groups.get(id) ?? id}
+      </Space> },
+    { id: 'groups', title: 'Groups in common', icon: Users,
+      detail: Array.isArray(profile?.commonGroups) ? String(commonGroups.length) : undefined,
+      content: commonGroups.length ? <Space direction="vertical" className="full-width">
+        {commonGroups.map(id => <Button key={id} type="text" onClick={() => props.onOpenChat(id, props.groups.get(id))}>
+          {props.groups.get(id) ?? 'Unnamed group'}
         </Button>)}
       </Space> : <Typography.Text type="secondary">
         {Array.isArray(profile?.commonGroups) ? 'No groups in common' : 'Common groups unavailable'}
-      </Typography.Text>}
-    </Section>
-    {Object.keys(business).length ? <Section title="Business profile">
+      </Typography.Text> },
+    { id: 'chat-settings', title: 'Notifications, privacy and media', icon: Bell, content: props.chatSettings }
+  ];
+  if (Object.keys(business).length) pages.push({ id: 'business', title: 'Business profile', icon: Building2,
+    content: <>
       <FactList facts={[
         { label: 'Category', value: asArray(business.Categories).map(value => stringValue(asRecord(value).Name)).filter(Boolean).join(', ') || null },
         { label: 'Address', value: stringValue(business.Address) || null },
@@ -120,12 +112,17 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
         }).filter(Boolean).join(' · ') || null }
       ]} />
       <ContactCatalog runtimeBindingId={runtimeBindingId} chatId={chatId} />
-    </Section> : null}
-    <Section title="WhatsApp actions" description="Additional WhatsApp contact operations."
-      actions={showActions ? undefined : <Button size="small" onClick={() => setShowActions(true)}>Show</Button>}>
-      {showActions ? <ProviderOperationsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} target="contact" /> : <Typography.Text type="secondary">Actions load when you open them.</Typography.Text>}
-    </Section>
-  </div>;
+    </> });
+  return <WhatsAppInfoPane title={profileName} avatarUrl={photo.startsWith('https://') ? photo : undefined}
+    subtitle={phone ? (phone.startsWith('+') ? phone : `+${phone}`) : undefined}
+    description={stringValue(profile?.about)} pages={pages} refresh={refresh} loading={loading}
+    feedback={profileError ? <Alert type={profile ? 'warning' : 'error'} showIcon message="Could not read the contact from WhatsApp"
+      action={<Button loading={loading} onClick={refresh}>Retry</Button>} /> : null}
+    technical={<Space direction="vertical"><Typography.Text copyable>{chatId}</Typography.Text>
+      {profileError ? <Typography.Text>{profileError}</Typography.Text> : null}</Space>}
+    footer={typeof profile?.blocked === 'boolean' && !profileError ? <Button type="text" danger={blockAction === 'Block'} icon={<Shield size={16} />}
+      onClick={() => modal.confirm({ title: `${blockAction} ${profileName}?`,
+        onOk: () => changeContact({ kind: blockAction.toLowerCase() }) })}>{blockAction} contact</Button> : null} />;
 }
 
 function ContactCatalog(props: { runtimeBindingId: string; chatId: string }) {

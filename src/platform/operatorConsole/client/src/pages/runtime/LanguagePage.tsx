@@ -46,7 +46,7 @@ export function LanguagePage(props: RoutedPageProps): ReactElement {
           : <div className="m-page m-page-narrow language-page">
               <DefaultLanguageSection data={data} runAction={actions.runAction} />
               <InstalledPacksSection data={data} runAction={actions.runAction} compact />
-              <ConversationLanguagesSection data={data} runAction={actions.runAction} scopes={asArray(scopes.data).map(asRecord)} groups={asArray(asRecord(groups.data).groups).map(asRecord)} />
+              <ConversationLanguagesSection runtimeBindingId={runtimeBindingId} data={data} runAction={actions.runAction} scopes={asArray(scopes.data).map(asRecord)} groups={asArray(asRecord(groups.data).groups).map(asRecord)} />
             </div>}
       </AsyncBoundary>
       <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />
@@ -95,12 +95,12 @@ function DefaultLanguageSection(props: { data: JsonRecord; runAction: RunAction 
   );
 }
 
-function ConversationLanguagesSection(props: { data: JsonRecord; runAction: RunAction; scopes: JsonRecord[]; groups: JsonRecord[] }): ReactElement {
+function ConversationLanguagesSection(props: { runtimeBindingId: string; data: JsonRecord; runAction: RunAction; scopes: JsonRecord[]; groups: JsonRecord[] }): ReactElement {
   const rows = asArray(props.data.preferences).map(asRecord).filter((preference) => !(preference.subjectKind === 'GLOBAL' && preference.subjectId === 'global'));
   const subject = (row: JsonRecord): { title: string; kind: string } => {
     const id = stringValue(row.subjectId);
     const kind = stringValue(row.subjectKind);
-    if (kind === 'SCOPE') return { title: stringValue(props.scopes.find(scope => scope.id === id)?.name, 'A shared setting'), kind: 'Shared setting' };
+    if (kind === 'SCOPE') return { title: stringValue(props.scopes.find(scope => scope.id === id)?.name, 'A shared setting'), kind: 'Shared Settings' };
     if (kind === 'GROUP') {
       const group = props.groups.find(candidate => candidate.id === id || candidate.chatId === id);
       return { title: stringValue(group?.displayName, 'A group'), kind: 'Group' };
@@ -119,7 +119,9 @@ function ConversationLanguagesSection(props: { data: JsonRecord; runAction: RunA
             leading={<RowIcon><Languages size={18} /></RowIcon>}
             title={who.title}
             subtitle={who.kind}
-            trailing={<Select size="small" aria-label={`Language for ${who.title}`} value={locale} style={{ minWidth: 170 }}
+            trailing={row.subjectKind === 'SCOPE' ? <Button type="link" href={withQueryParams('/settings/shared-settings', {
+              runtimeBindingId: props.runtimeBindingId, scopeId: stringValue(row.subjectId), scopeTab: 'language'
+            })}>{localeLabel(props.data, locale)}</Button> : <Select size="small" aria-label={`Language for ${who.title}`} value={locale} style={{ minWidth: 170 }}
               options={localeChoices(props.data, locale).map(value => ({ value, label: localeLabel(props.data, value) }))}
               onChange={(next) => void props.runAction({
                 actionId: 'language.set',
@@ -130,7 +132,7 @@ function ConversationLanguagesSection(props: { data: JsonRecord; runAction: RunA
               })} />}
           />;
         })}
-      </div> : <EmptyState compact icon={<Languages size={22} />} title="Everyone uses the default language" description="Set a language for one shared setting from its Language tab in Chats → Scope settings." />}
+      </div> : <EmptyState compact icon={<Languages size={22} />} title="Everyone uses the default language" description="Use the Language tab of a Shared Settings entry to set its language." />}
     </Section>
   );
 }

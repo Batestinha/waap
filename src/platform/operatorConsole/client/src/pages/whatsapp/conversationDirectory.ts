@@ -10,8 +10,8 @@ export interface ConversationEntry {
   messageCount: number;
   lastMessageAt: string | null;
   retired?: boolean | undefined;
-  /** The operator chose to ignore this group; it only shows under the Hidden filter. */
-  hidden?: boolean | undefined;
+  ignored?: boolean | undefined;
+  departure?: 'left' | 'removed' | 'unknown' | undefined;
   searchText: string;
   /** Correlations supplied by the persisted identity authority, never inferred from labels. */
   aliases?: string[] | undefined;
@@ -28,10 +28,12 @@ export function readableChatTitle(title: string, id: string): string {
   return text || id;
 }
 
-/** Hidden shows ignored and left groups; every other filter leaves ignored groups out. */
 export function conversationMatchesFilter(entry: ConversationEntry, filter: string): boolean {
-  if (filter === 'hidden') return Boolean(entry.hidden || entry.retired);
-  if (entry.hidden) return false;
+  if (filter === 'ignored') return Boolean(entry.ignored);
+  if (filter === 'left' || filter === 'removed' || filter === 'unknown') {
+    return (entry.departure ?? (entry.retired ? 'unknown' : undefined)) === filter;
+  }
+  if (entry.ignored) return false;
   if (filter === 'all') return true;
   if (filter === 'community') return entry.kind === 'community' || Boolean(entry.parentId);
   if (filter === 'standalone') return entry.kind === 'group' && !entry.parentId;

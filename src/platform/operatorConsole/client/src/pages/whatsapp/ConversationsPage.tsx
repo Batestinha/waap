@@ -1,23 +1,20 @@
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
 import { ConversationAvatar, ConversationPreview, ConversationSplitPane, ConversationBranch, type LastMessagePreview } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Alert, App, Avatar, Button, Collapse, Dropdown, Empty, Input, List, Select, Space, Spin, Tag, Typography } from 'antd';
-import { ArrowLeft, ChevronRight, GitBranch, MessageCircle, Plus, RefreshCw, Settings, Smartphone, User, Users } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Alert, App, Button, Collapse, Dropdown, Empty, Input, List, Select, Space, Spin, Typography } from 'antd';
+import { ArrowLeft, ChevronRight, MessageCircle, Plus, Settings, Smartphone, Users } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
-import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
-import { api, errorMessage, runOperatorAction, withQueryParams } from '../../api/client';
+import { api, withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
-import { AsyncBoundary } from '../../components/AsyncState';
 import { ArchivePage } from '../archive/ArchivePage';
-import { CreateCommunityChildGroupDrawer, CreateCommunityDrawer, CreateGroupDrawer, GroupDetailWorkspace, ScopesTab, groupSelectionForChatId, type GroupTreeState } from '../groups/GroupsPage';
-import { ScopeDetail } from '../groups/ScopesPage';
+import { CreateCommunityChildGroupDrawer, CreateCommunityDrawer, CreateGroupDrawer, GroupDetailWorkspace, groupSelectionForChatId, type GroupTreeState } from '../groups/GroupsPage';
 import { ContactSettingsPanel } from './ContactsPage';
 import { CommunitySuggestions } from './CommunitySuggestions';
 import { ConversationSettings } from './ConversationSettings';
 import { MessageComposer } from './MessageComposer';
-import { ProviderOperationsPanel } from './ProviderOperationsPanel';
+import { SyncChatsAndContacts } from './SyncChatsAndContacts';
 import { conversationMatchesFilter, conversationSections, conversationDirectory, readableChatTitle, type ConversationEntry } from './conversationDirectory';
 
 interface ArchiveChats { items: Array<{ id: string; title: string; kind: 'group' | 'personal'; messageCount: number; lastMessage?: LastMessagePreview; avatarDataUrl?: string; community?: { id:string; avatarDataUrl?:string }; lastMessageAt: string | null; retired: boolean }>; pageInfo: { hasNextPage: boolean; nextCursor: string | null } }
@@ -26,6 +23,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const { message, modal } = App.useApp();
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const chatId = params.get('chatId') ?? '';
   const panel = params.get('panel') ?? 'chat';
   const [query, setQuery] = useState('');
@@ -36,7 +34,6 @@ export function ConversationsPage(props: RoutedPageProps) {
   const [messageRevision,setMessageRevision]=useState(0);
   const [sharedContact, setSharedContact] = useState<{ chatId: string; name: string; phone: string }>();
   const [dialog, setDialog] = useState<string | null>(null);
-  const [syncing, setSyncing] = useState(false);
   const [earlierChats, setEarlierChats] = useState<ArchiveChats['items']>([]);
   const [cursor, setCursor] = useState('');
   
@@ -44,7 +41,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const contacts = useOptionalPageData<{ rows: JsonRecord[] }>(runtimeBindingId ? withQueryParams('/api/v1/whatsapp/contacts', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const groups = useOptionalPageData<GroupTreeState>(runtimeBindingId ? withQueryParams('/api/v1/groups/tree', { runtimeBindingId, includeInactive: true }) : null, props.refreshKey, props.onAuthLost);
   const history = useOptionalPageData<ArchiveChats>(runtimeBindingId ? withQueryParams('/api/v1/chat/archive/chats', { runtimeBindingId, query: search || undefined, pageSize: 100, cursor: cursor || undefined }) : null, props.refreshKey, props.onAuthLost);
-  const scopeList = useOptionalPageData<JsonRecord[]>(runtimeBindingId && (panel === 'scope' || dialog) ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const scopeList = useOptionalPageData<JsonRecord[]>(runtimeBindingId && dialog ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const scopeOptions = asArray(scopeList.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, stringValue(scope.id)), kind: stringValue(scope.kind) }));
   const nativeCatalog = useOptionalPageData<{ controls: Parameters<typeof GroupDetailWorkspace>[0]['nativeCatalogControls'] }>(runtimeBindingId && panel === 'whatsapp' && chatId.endsWith('@g.us') ? withQueryParams('/api/v1/whatsapp/native-controls', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const selectedGroup = groups.data && chatId.endsWith('@g.us') ? groupSelectionForChatId(groups.data, chatId) : null;
@@ -55,12 +52,11 @@ export function ConversationsPage(props: RoutedPageProps) {
   );
   const contact = contacts.data?.rows.find(row => row.wid === chatId || row.chatId === chatId || asArray(row.aliases).includes(chatId));
   const linkedScopes = selectedGroup?.group.scopes ?? [];
-  const requestedScope = params.get('scopeId');
-  const selectedScopeId = linkedScopes.find(scope => scope.id === requestedScope)?.id ?? linkedScopes[0]?.id ?? '';
-  const scopeDetail = useOptionalPageData<JsonRecord>(runtimeBindingId && panel === 'scope' && selectedScopeId ? withQueryParams('/api/v1/scopes/detail', { runtimeBindingId, scopeId: selectedScopeId }) : null, props.refreshKey, props.onAuthLost);
-  const reload = () => { groups.reload(); communityDirectory.reload(); scopeDetail.reload(); scopeList.reload(); };
-  const actions = useOperatorActionRunner(reload, runtimeBindingId);
-  const allActions = props.manifest.modules.flatMap(module => module.actions ?? []);
+  const reload = () => { groups.reload(); communityDirectory.reload(); scopeList.reload(); };
+  const sharedSettingsPath = stringValue(options.sharedSettingsPath, '/settings/shared-settings');
+  const groupRegistryPath = stringValue(options.groupRegistryPath, '/bot/people/groups');
+  const openSharedSettings = (scopeId: string) => navigate(withQueryParams(sharedSettingsPath, { runtimeBindingId, scopeId }));
+  const openRegistry = () => navigate(withQueryParams(groupRegistryPath, { runtimeBindingId, chatId }));
   const previousRuntime = useRef(runtimeBindingId);
   useEffect(() => {
     if (previousRuntime.current === runtimeBindingId) return;
@@ -81,7 +77,11 @@ export function ConversationsPage(props: RoutedPageProps) {
       const parentName = groups.data?.groups.find(parent => parent.chatId === parentId)?.displayName;
       const archived = [...earlierChats, ...(history.data?.items ?? [])];
       const avatarDataUrl = archived.find(chat => chat.id === group.chatId)?.avatarDataUrl ?? archived.find(chat => chat.community?.id === group.chatId)?.community?.avatarDataUrl;
-      return { avatarDataUrl, id: group.chatId, title: group.displayName || group.chatId, kind: group.communityMetadata?.isCommunity ? 'community' : 'group', parentId, parentName, retired: group.enrollmentStatus === 'LEFT', hidden: group.enrollmentStatus === 'IGNORED', messageCount: 0, lastMessageAt: null, searchText: `${group.displayName} ${group.chatId} ${parentName ?? ''}` };
+      const departure = group.whatsAppDeparture === 'LEFT' ? 'left'
+        : group.whatsAppDeparture === 'REMOVED' ? 'removed'
+        : group.whatsAppDeparture === 'UNKNOWN' ||
+          (!group.membershipObservedAt && group.enrollmentStatus === 'LEFT' && group.latestCapability?.botIsMember !== true) ? 'unknown' : undefined;
+      return { departure, avatarDataUrl, id: group.chatId, title: group.displayName || group.chatId, kind: group.communityMetadata?.isCommunity ? 'community' : 'group', parentId, parentName, retired: departure !== undefined, ignored: group.enrollmentStatus === 'IGNORED', messageCount: 0, lastMessageAt: null, searchText: `${group.displayName} ${group.chatId} ${parentName ?? ''}` };
     });
     const opened:ConversationEntry[]=Object.entries(openedContacts).map(([id,title])=>({id,title,kind:id.endsWith('@g.us') ? 'group' : 'personal',messageCount:0,lastMessageAt:null,searchText:`${title} ${id}`}));
     return conversationDirectory([archived, people, physical, opened]);
@@ -95,16 +95,33 @@ export function ConversationsPage(props: RoutedPageProps) {
     setParams(next);
   };
   const selectPanel = (value: string) => {
-    const next = new URLSearchParams(params); next.set('panel', value); next.delete('pluginSection'); setParams(next);
+    const next = new URLSearchParams(params); next.set('panel', value); next.delete('pluginSection'); next.delete('info'); setParams(next);
   };
-  const run = async (work: () => Promise<unknown>, success: string) => {
-    try { const result = await work(); message.success(success); reload(); return result; } catch (error) { message.error(errorMessage(error)); return undefined; }
+  const chooseSharedSettings = () => {
+    const requested = params.get('scopeId');
+    if (requested && linkedScopes.some(entry => entry.id === requested)) return openSharedSettings(requested);
+    if (linkedScopes.length === 1) return openSharedSettings(linkedScopes[0]!.id);
+    if (!linkedScopes.length) return openRegistry();
+    let chosen = '';
+    modal.confirm({
+      title: 'Choose Shared Settings',
+      content: <Select aria-label="Choose Shared Settings" className="full-width" showSearch optionFilterProp="label"
+        options={linkedScopes.map(entry => ({ value: entry.id, label: entry.name }))} onChange={value => { chosen = value; }} />,
+      okText: 'Open Shared Settings',
+      onOk: () => {
+        if (!chosen) throw new Error('Choose a Shared Settings entry.');
+        openSharedSettings(chosen);
+      }
+    });
   };
-  const sync = async () => {
-    setSyncing(true);
-    try { await Promise.all([api('/api/v1/groups/discover', { method: 'POST', bodyJson: { runtimeBindingId } }), runOperatorAction('account.refreshKnownAccounts', { runtimeBindingId })]); groups.reload(); contacts.reload(); history.reload(); }
-    catch (error) { message.error(errorMessage(error)); } finally { setSyncing(false); }
-  };
+  useEffect(() => {
+    if (panel === 'scope' && (groups.data || groups.error)) {
+      if (!groups.error && linkedScopes.length === 1) openSharedSettings(linkedScopes[0]!.id);
+      else if (!groups.error && params.get('scopeId') && linkedScopes.some(entry => entry.id === params.get('scopeId'))) {
+        openSharedSettings(params.get('scopeId')!);
+      }
+    }
+  }, [panel, groups.data, groups.error, params]);
   const newConversation = () => {
     let value = '';
     modal.confirm({ title: 'Start a conversation', content: <Input autoFocus aria-label="Phone or WhatsApp ID" placeholder="Phone number with country code" onChange={event => { value = event.target.value; }}/>, okText: 'Open chat', onOk: () => {
@@ -141,12 +158,9 @@ export function ConversationsPage(props: RoutedPageProps) {
   const registeredChildren = communityChildren ? [...communityChildren.announcementGroups, ...communityChildren.childGroups] : [];
   const liveChildren = communityDirectory.data?.linkedGroups;
   const children = liveChildren ?? registeredChildren.filter(group => group.enrollmentStatus !== 'LEFT');
-  const currentIds = new Set(children.map(child => child.chatId));
-  const retiredChildren = registeredChildren.filter(child => !currentIds.has(child.chatId) && child.enrollmentStatus === 'LEFT');
-  const renderChild = (group: { chatId: string; displayName: string; isCommunityAnnounce?: boolean }) => {
+  const renderChild = (group: { chatId: string; displayName: string; isCommunityAnnounce?: boolean; isGeneralSubgroup?: boolean }, linked = false) => {
     const registered = registeredChildren.find(child => child.chatId === group.chatId);
-    const isCurrent = liveChildren?.some(child => child.chatId === group.chatId);
-    const showJoin = isCurrent && !group.isCommunityAnnounce &&
+    const showJoin = linked && !group.isCommunityAnnounce &&
       (!registered || registered.enrollmentStatus === 'LEFT' || registered.latestCapability?.botIsMember === false);
     return <List.Item actions={showJoin ? [
       <Button key="join" size="small" onClick={() => modal.confirm({
@@ -161,12 +175,35 @@ export function ConversationsPage(props: RoutedPageProps) {
           reload();
         }
       })}>Join</Button>
-    ] : undefined}>
+    ] : []}>
       <Button type="text" block className="community-chat-link" onClick={() => select(group.chatId, group.displayName)}>
-        <Users size={18}/>{group.displayName}<ChevronRight size={16}/>
+        <Users size={18}/>{group.displayName}{group.isCommunityAnnounce ? ' · Announcements' : group.isGeneralSubgroup ? ' · General' : ''}<ChevronRight size={16}/>
       </Button>
     </List.Item>;
   };
+  const renderGroupDirectory = (linked: typeof liveChildren, includeSuggestions: boolean) => {
+    const current = linked ?? children;
+    const ids = new Set(current.map(child => child.chatId));
+    const retired = registeredChildren.filter(child => !ids.has(child.chatId) && child.enrollmentStatus === 'LEFT');
+    return <>
+      <List<(typeof current)[number]> loading={panel === 'chat' && communityDirectory.loading} dataSource={current}
+        renderItem={child => renderChild(child, linked !== undefined)} />
+      {retired.length ? <Collapse items={[{ key: 'retired', label: `Retired groups (${retired.length})`, children: <List dataSource={retired} renderItem={child => renderChild(child)} /> }]} /> : null}
+      {includeSuggestions ? <Collapse items={[{ key: 'suggestions', label: 'Subgroup suggestions', children:
+        <CommunitySuggestions key={chatId} runtimeBindingId={runtimeBindingId} communityId={chatId}
+          canReview={communityChildren?.community.latestCapability?.botIsAdmin === true}
+          hintChoices={current.filter(child => registeredChildren.some(group =>
+            group.chatId === child.chatId && group.latestCapability?.botIsMember === true
+          )).map(group => ({ value: group.chatId, label: group.displayName }))} onChanged={reload} />
+      }]} /> : null}
+    </>;
+  };
+  const openGroupInfo = (id: string, label?: string) => {
+    if (label) setOpenedContacts(current => ({ ...current, [id]: label }));
+    setParams({ runtimeBindingId, chatId: id, panel: 'whatsapp' });
+  };
+  const chatSettings = selected && <ConversationSettings runtimeBindingId={runtimeBindingId} chatId={chatId}
+    isDirect={selected.kind === 'personal'} isCommunity={selected.kind === 'community'} />;
   const tabs = asArray(options.conversationPanels).map(asRecord).filter(item => asArray(item.targets).includes(selected?.kind));
   const filters = asArray(options.conversationFilters).map(asRecord);
   const renderConversation = (entry: ConversationEntry) => <button type="button" className={`conversation-row${entry.id === chatId ? ' selected' : ''}`} key={entry.id} aria-current={entry.id === chatId ? 'true' : undefined} onClick={() => select(entry.id)}>
@@ -177,7 +214,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   return <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={310} storageKey="wabp-conversation-list-width">
     <aside className="conversation-rail" aria-label="Conversations">
       <header className="conversation-rail-header"><Typography.Title level={4}>Chats</Typography.Title><Space size={4}>
-        <Button type="text" aria-label="Sync WhatsApp" title="Sync WhatsApp" icon={<RefreshCw size={18}/>} loading={syncing} onClick={() => void sync()}/>
+        <SyncChatsAndContacts compact runtimeBindingId={runtimeBindingId} onSynced={() => { groups.reload(); contacts.reload(); history.reload(); }} />
         <Dropdown trigger={['click']} menu={{ items: [{ key: 'private', label: 'New conversation' }, { key: 'group', label: 'Create group' }, { key: 'community', label: 'Create community' }, { key: 'join', label: 'Join by invite' }], onClick: ({ key }) => key === 'private' ? newConversation() : key === 'join' ? join() : setDialog(key) }}><Button type="text" aria-label="New conversation or group" icon={<Plus size={20}/>}/></Dropdown>
       </Space></header>
       <Input.Search aria-label="Search conversations" allowClear placeholder="Search chats, contacts or groups" value={query} onChange={event => setQuery(event.target.value)}/>
@@ -186,10 +223,10 @@ export function ConversationsPage(props: RoutedPageProps) {
       <div className="conversation-list" role="list">
         {conversationSections(visible, entries).map(section => {
           const header=section.entry?renderConversation(section.entry):<div className="conversation-section-title">Retired standalone groups</div>;
-          const content=<>{section.children.length>0&&<div className="conversation-community-children" role="group" aria-label={section.title}>{section.children.map(renderConversation)}</div>}{section.retiredChildren.length>0&&<ConversationBranch className="conversation-community-children conversation-retired" key={`${runtimeBindingId}:${section.id}:retired`} storageKey={`wabp-branch:${runtimeBindingId}:${section.id}:retired`} label={`Retired · ${section.title}`} forceOpen={Boolean(search)} header={<div className="conversation-section-title">Retired</div>}>{section.retiredChildren.map(renderConversation)}</ConversationBranch>}</>;
-          return section.children.length||section.retiredChildren.length ? <ConversationBranch className="conversation-section" key={`${runtimeBindingId}:${section.id}`} storageKey={`wabp-branch:${runtimeBindingId}:${section.id}`} label={section.title} forceOpen={Boolean(search)} header={header}>{content}</ConversationBranch>:<div className="conversation-section" key={section.id}>{header}</div>;
+          const content=<>{section.children.length>0&&<div className="conversation-community-children" role="group" aria-label={section.title}>{section.children.map(renderConversation)}</div>}{section.retiredChildren.length>0&&<ConversationBranch className="conversation-community-children conversation-retired" key={`${runtimeBindingId}:${section.id}:retired`} storageKey={`wabp-branch:${runtimeBindingId}:${section.id}:retired`} label={`Retired · ${section.title}`} forceOpen={Boolean(search) || ['left', 'removed', 'unknown', 'ignored'].includes(filter)} header={<div className="conversation-section-title">Retired</div>}>{section.retiredChildren.map(renderConversation)}</ConversationBranch>}</>;
+          return section.children.length||section.retiredChildren.length ? <ConversationBranch className="conversation-section" key={`${runtimeBindingId}:${section.id}`} storageKey={`wabp-branch:${runtimeBindingId}:${section.id}`} label={section.title} forceOpen={Boolean(search) || ['left', 'removed', 'unknown', 'ignored'].includes(filter)} header={header}>{content}</ConversationBranch>:<div className="conversation-section" key={section.id}>{header}</div>;
         })}
-        {!visible.length && !history.loading && !contacts.loading && !groups.loading ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={filter === 'hidden' ? 'No ignored or left groups' : 'No matching conversations'}/> : null}
+        {!visible.length && !history.loading && !contacts.loading && !groups.loading ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching conversations"/> : null}
         {history.loading || contacts.loading || groups.loading ? <Spin className="conversation-list-loading"/> : null}
         {history.data?.pageInfo.hasNextPage ? <Button block loading={history.loading} onClick={() => { setEarlierChats(current => [...current, ...(history.data?.items ?? [])]); setCursor(history.data?.pageInfo.nextCursor ?? ''); }}>Load more conversations</Button> : null}
       </div>
@@ -201,38 +238,41 @@ export function ConversationsPage(props: RoutedPageProps) {
           <ConversationAvatar size={40} src={selected.avatarDataUrl} kind={selected.kind} label={readableChatTitle(selected.title, selected.id)}/>
           <div className="conversation-title"><Typography.Text strong ellipsis title={readableChatTitle(selected.title, selected.id)}>{readableChatTitle(selected.title, selected.id)}</Typography.Text><Space className="conversation-title-context" size={4} wrap>
             {selected.parentId ? <Button type="link" size="small" onClick={() => select(selected.parentId!)}>{selected.parentName ?? 'Community'} <ChevronRight size={12}/></Button> : <Typography.Text type="secondary">{selected.kind === 'personal' ? 'Private conversation' : selected.kind === 'community' ? 'Community' : 'Group'}</Typography.Text>}
-            {linkedScopes.map(scope => <Tag key={scope.id} onClick={() => selectPanel('scope')} className="conversation-scope-tag">{scope.name}</Tag>)}
           </Space></div>
-          <div className="conversation-header-actions">{tabs.map(item => <Button key={stringValue(item.id)} type={panel === item.id ? 'primary' : 'text'} aria-label={stringValue(item.label)} title={stringValue(item.label)} icon={item.id === 'chat' ? <MessageCircle size={16}/> : item.id === 'whatsapp' ? <Smartphone size={16}/> : <Settings size={16}/>} onClick={() => selectPanel(stringValue(item.id))}><span className="conversation-panel-label">{stringValue(item.label)}</span></Button>)}</div>
+          <div className="conversation-header-actions">{tabs.map(item => <Button key={stringValue(item.id)} type={panel === item.id ? 'primary' : 'text'} aria-label={stringValue(item.label)} title={stringValue(item.label)} icon={item.id === 'chat' ? <MessageCircle size={16}/> : item.id === 'whatsapp' ? <Smartphone size={16}/> : <Settings size={16}/>} onClick={() => item.id === 'scope' ? chooseSharedSettings() : selectPanel(stringValue(item.id))}><span className="conversation-panel-label">{stringValue(item.label)}</span></Button>)}</div>
         </header>
         <div className="conversation-body">
           <section className="conversation-chat" hidden={panel !== 'chat'}>
-            {selected.kind === 'community' ? <div className="conversation-settings"><Typography.Title level={4}>Community conversations</Typography.Title><Typography.Paragraph type="secondary">Open a subgroup to read and send messages. WhatsApp and scope settings are available above.</Typography.Paragraph><Button icon={<Plus size={16}/>} onClick={() => setDialog('child')}>Create subgroup</Button>{!liveChildren && !communityDirectory.loading ? <Typography.Text type="secondary">Showing groups from the last sync</Typography.Text> : null}<List loading={communityDirectory.loading} dataSource={children} renderItem={renderChild}/>
-              <Collapse items={[{ key: 'suggestions', label: 'Subgroup suggestions', children:
-                <CommunitySuggestions key={chatId} runtimeBindingId={runtimeBindingId} communityId={chatId}
-                  canReview={communityChildren?.community.latestCapability?.botIsAdmin === true}
-                  hintChoices={children.filter(child => registeredChildren.some(group =>
-                    group.chatId === child.chatId && (group.latestCapability?.botIsMember ?? group.enrollmentStatus === 'ENROLLED')
-                  )).map(group => ({ value: group.chatId, label: group.displayName }))} onChanged={reload} />
-              }]} />
-              {retiredChildren.length ? <Collapse items={[{ key: 'retired', label: `Retired groups (${retiredChildren.length})`, children: <List dataSource={retiredChildren} renderItem={renderChild} /> }]} /> : null}</div> : <>
+            {selected.kind === 'community' ? (panel === 'chat' ? <div className="conversation-settings">
+              <Typography.Title level={4}>Community conversations</Typography.Title>
+              <Button icon={<Plus size={16}/>} onClick={() => {
+                const next = new URLSearchParams(params); next.set('panel', 'whatsapp'); next.set('info', 'groups'); setParams(next);
+              }}>Manage groups</Button>
+              {!liveChildren && !communityDirectory.loading ? <Typography.Text type="secondary">Showing groups from the last sync</Typography.Text> : null}
+              {renderGroupDirectory(liveChildren, false)}
+            </div> : null) : <>
               <div className="conversation-history"><ArchivePage {...props} key={`${runtimeBindingId}:${chatId}:${messageRevision}`} loadMessageMenu={loadMessageMenu} conversation={selected}/></div>
               <MessageComposer key={`${runtimeBindingId}:${chatId}`} runtimeBindingId={runtimeBindingId} chatId={chatId} label={readableChatTitle(selected.title, selected.id)} compact reply={reply} onReplyConsumed={()=>setReply(null)} sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)} onQueued={() => { history.reload(); }}/>
             </>}
           </section>
           {panel === 'whatsapp' ? <section className="conversation-settings" key={`${runtimeBindingId}:${chatId}:whatsapp`}>
-            {selected.kind === 'personal' ? <ContactSettingsPanel runtimeBindingId={runtimeBindingId} chatId={chatId} label={readableChatTitle(selected.title, selected.id)} contact={contact} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} groups={new Map(entries.filter(entry => entry.kind === 'group').map(entry => [entry.id, entry.title]))} onOpenChat={select} onShareContact={shareContact}/> : selectedGroup ? <GroupDetailWorkspace embedded avatarUrl={selected.avatarDataUrl} selected={selectedGroup} runtimeBindingId={runtimeBindingId} scopes={scopeOptions} nativeCatalogControls={nativeCatalog.data?.controls} modal={modal} onChanged={reload}/> : <Alert type="info" message="Refresh from WhatsApp to load this group’s settings."/>}
-            <ConversationSettings runtimeBindingId={runtimeBindingId} chatId={chatId} isDirect={selected.kind === 'personal'} isCommunity={selected.kind === 'community'}/>
-            <Collapse items={[{ key: 'actions', label: 'Conversation actions', children: <ProviderOperationsPanel runtimeBindingId={runtimeBindingId} chatId={chatId} target="chat"/> }]}/>
+            {selected.kind === 'personal'
+              ? <ContactSettingsPanel runtimeBindingId={runtimeBindingId} chatId={chatId} label={readableChatTitle(selected.title, selected.id)}
+                contact={contact} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
+                groups={new Map(entries.filter(entry => entry.kind === 'group').map(entry => [entry.id, entry.title]))}
+                onOpenChat={select} onShareContact={shareContact} chatSettings={chatSettings} />
+              : <GroupDetailWorkspace avatarUrl={selected.avatarDataUrl} parentName={selected.parentName}
+                selected={selectedGroup ?? { group: { id: chatId, chatId, displayName: readableChatTitle(selected.title, selected.id), enrollmentStatus: '' }, kind: selected.kind === 'community' ? 'community' : 'standalone' }}
+                runtimeBindingId={runtimeBindingId} nativeCatalogControls={nativeCatalog.data?.controls}
+                modal={modal} onChanged={reload} openGroupInfo={openGroupInfo} createChild={() => setDialog('child')}
+                groupDirectory={linked => renderGroupDirectory(linked, true)} chatSettings={chatSettings} />}
           </section> : null}
-          {panel === 'scope' ? <section className="conversation-settings" key={`${runtimeBindingId}:${chatId}:scope`}>
-            <Typography.Title level={4}>Scope settings</Typography.Title>
-            {linkedScopes.length ? <>
-              <Typography.Paragraph type="secondary">{linkedScopes.some(scope => scope.inheritedFromCommunityChatId) ? 'This conversation shares its community’s scope. Changes apply to every conversation covered by that scope.' : 'Changes apply to all conversations sharing this scope.'}</Typography.Paragraph>
-              <Select aria-label="Scope for this conversation" value={selectedScopeId} options={linkedScopes.map(scope => ({ value: scope.id, label: `${scope.name}${scope.inheritedFromCommunityChatId ? ' · inherited from community' : ''}` }))} onChange={id => { const next = new URLSearchParams(params); next.set('scopeId', id); setParams(next); }} style={{ width: '100%', marginBottom: 16 }}/>
-              <AsyncBoundary state={scopeDetail}>{data => <ScopeDetail inlinePlugins scope={data} actions={allActions} runAction={actions.runAction} refreshKey={props.refreshKey} runtimeBindingId={runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={reload}/>}</AsyncBoundary>
-            </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="This conversation has no shared scope."/>}
-            {selectedGroup ? <Collapse items={[{ key: 'links', label: 'Manage which scopes cover this conversation', children: <ScopesTab group={selectedGroup.group} scopes={scopeOptions} runtimeBindingId={runtimeBindingId} run={run}/> }]}/> : null}
+          {panel === 'scope' ? <section className="conversation-settings">
+            <Typography.Title level={4}>Shared Settings</Typography.Title>
+            {groups.loading ? <Spin /> : linkedScopes.length ? <List dataSource={linkedScopes}
+              renderItem={entry => <List.Item><Button type="link" onClick={() => openSharedSettings(entry.id)}>{entry.name}</Button></List.Item>} />
+              : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="This conversation has no Shared Settings."
+                ><Button onClick={openRegistry}>Open group registry</Button></Empty>}
           </section> : null}
           {!['chat', 'whatsapp', 'scope'].includes(panel) ? <Button onClick={() => selectPanel('chat')}>Return to chat</Button> : null}
         </div>

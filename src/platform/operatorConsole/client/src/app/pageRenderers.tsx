@@ -3,7 +3,7 @@ import { StatisticsPage } from '../pages/operations/StatisticsPage';
 import { ActivityPage } from '../pages/operations/ActivityPage';
 import { PluginSettingsWorkspace } from '../pages/runtime/PluginSettingsWorkspace';
 import type { ReactElement } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { GroupRegistryPage } from '../pages/groups/GroupsPage';
 import { ArchivePage } from '../pages/archive/ArchivePage';
 import { AccessPage } from '../pages/access/AccessPage';
 import { NotificationCenterPage } from '../pages/notifications/NotificationCenterPage';
@@ -36,7 +36,7 @@ const PAGE_RENDERERS = {
   workbench: (props) => <WorkbenchPage {...props} />,
   whatsAppAccountsProviders: (props) => <WhatsAppAccountsProvidersPage {...props} />,
   containerRuntime: (props) => <ContainerRuntimePage {...props} />,
-  groups: (props) => <GroupsMovedToChats {...props} />,
+  groups: (props) => <GroupRegistryPage {...props} />,
   scopes: (props) => <ScopesPage {...props} />,
   crews: (props) => <CrewsPage {...props} />,
   pluginCatalog: (props) => <PluginsPage {...props} mode="catalog" />,
@@ -47,16 +47,6 @@ const PAGE_RENDERERS = {
   statistics: props => <StatisticsPage {...props} />,
   activity: (props) => <ActivityPage {...props} />
 } satisfies Record<OperatorConsolePageRenderer, OperatorPageRenderer>;
-
-/** The old Groups & communities page (with bulk controls) is gone; its address opens Chats. */
-function GroupsMovedToChats(props: RoutedPageProps): ReactElement {
-  const location = useLocation();
-  const chats = props.manifest.modules.flatMap(module => module.pages).find(page => page.id === 'chat-archive');
-  const params = new URLSearchParams(location.search);
-  const keep = new URLSearchParams();
-  for (const key of ['runtimeBindingId', 'chatId']) { const value = params.get(key); if (value) keep.set(key, value); }
-  return <Navigate replace to={`${chats?.path ?? '/whatsapp/archive'}${keep.size ? `?${keep}` : ''}`} />;
-}
 
 export function renderOperatorConsolePage(props: RoutedPageProps): ReactElement {
   const Renderer = PAGE_RENDERERS[props.page.renderer] ?? PAGE_RENDERERS.resource;

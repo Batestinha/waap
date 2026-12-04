@@ -124,6 +124,8 @@ export interface GroupInspectionSummary {
   displayName: string;
   enrollmentStatus: EnrollmentStatus;
   managementMode: ManagementMode;
+  whatsAppDeparture?: 'LEFT' | 'REMOVED' | 'UNKNOWN' | undefined;
+  membershipObservedAt?: Date | undefined;
   participantsSyncedAt?: Date | undefined;
   participantSyncStatus?: string | undefined;
   participantSyncError?: string | undefined;
@@ -1047,6 +1049,27 @@ export class GroupManager {
     }
     await this.db.groupCapabilitySnapshot.create({
       data: { groupId, ...next }
+    });
+  }
+
+  async recordWhatsAppMembership(
+    chatId: string,
+    observedAt: Date,
+    departure: 'LEFT' | 'REMOVED' | 'UNKNOWN' | null
+  ): Promise<void> {
+    if (!chatId.endsWith('@g.us') || !Number.isFinite(observedAt.getTime())) return;
+    await this.db.groupRegistry.updateMany({
+      where: {
+        runtimeBindingId: this.runtimeBindingId,
+        chatId,
+        AND: [
+          { OR: [{ membershipObservedAt: null }, { membershipObservedAt: { lt: observedAt } },
+            ...(departure === 'LEFT' || departure === 'REMOVED'
+              ? [{ membershipObservedAt: observedAt, whatsAppDeparture: 'UNKNOWN' as const }] : [])] },
+          ...(departure === 'UNKNOWN' ? [{ OR: [{ whatsAppDeparture: null }, { whatsAppDeparture: 'UNKNOWN' as const }] }] : [])
+        ]
+      },
+      data: { membershipObservedAt: observedAt, whatsAppDeparture: departure }
     });
   }
 
@@ -2090,6 +2113,8 @@ function toGroupInspectionSummary(group: GroupInspectionRecord, latestCapability
     chatId: group.chatId,
     displayName: group.displayName,
     enrollmentStatus: group.enrollmentStatus,
+    whatsAppDeparture: group.whatsAppDeparture ?? undefined,
+    membershipObservedAt: group.membershipObservedAt ?? undefined,
     managementMode: group.enrollmentStatus === EnrollmentStatus.ENROLLED && group.scopes.length ? ManagementMode.MANAGE : ManagementMode.OBSERVE,
     participantsSyncedAt: group.participantsSyncedAt ?? undefined,
     participantSyncStatus: group.participantSyncStatus ?? undefined,

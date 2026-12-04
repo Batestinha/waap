@@ -164,6 +164,7 @@ import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPlugi
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../transport/transportFileLoader';
 import {
   NativeControlOperationRunner,
+  nativeControlOperationId,
   type NativeControlOperationInput,
   type NativeControlOperationService,
   type NativeControlOperationSnapshot
@@ -1415,6 +1416,14 @@ export class OperatorConsoleOperationsService {
       throw httpError(404, `Unknown native control operation: ${parsed.operationId}`);
     }
     return operation;
+  }
+
+  async nativeDismantleOperationForChat(input: unknown = {}) {
+    const target = groupRuntimeInputSchema.extend({
+      chatId: z.string().trim().endsWith('@g.us'),
+      controlId: z.enum(['group.dismantle', 'community.dismantle'])
+    }).strict().parse(input);
+    return this.nativeControlOperations.status(nativeControlOperationId(target), target.runtimeBindingId);
   }
 
   async recoverNativeControlOperations(): Promise<number> {

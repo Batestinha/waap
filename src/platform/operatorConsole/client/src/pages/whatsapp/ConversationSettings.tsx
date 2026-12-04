@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Alert, App, Button, Select, Space, Typography } from 'antd';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { ChatOrganizationSection } from './ChatOrganization';
+import { StringListInput } from '../../components/SchemaForm';
+import { conversationCapabilities } from './conversationCapabilities';
 import { Section, SettingRow } from '../../components/modern';
 
 interface ConversationDetails {
@@ -31,13 +33,14 @@ export function ConversationSettings(props: {
   isDirect: boolean;
   isCommunity?: boolean | undefined;
 }) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [pinnedMessages, setPinnedMessages] = useState<{ id: string; body: string }[]>();
   const [detail, setDetail] = useState<ConversationDetails>();
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [duration, setDuration] = useState<number>();
+  const [canLabel, setCanLabel] = useState(false);
   const { runtimeBindingId, chatId } = props;
 
   useEffect(() => {
@@ -47,20 +50,25 @@ export function ConversationSettings(props: {
       method: 'POST', signal: controller.signal,
       bodyJson: { runtimeBindingId, chatId, operation: { kind: 'inspect-settings' } }
     }).then(value => {
-      if (!controller.signal.aborted) setDetail(value);
+      if (!controller.signal.aborted) { setDetail(value); setError(''); }
     }).catch(error => {
       if (!controller.signal.aborted) setError(errorMessage(error));
     });
+    void conversationCapabilities(runtimeBindingId, chatId).then(caps => {
+      if (!controller.signal.aborted) setCanLabel(caps.chatControls?.some(
+        control => control.id === 'labels' && control.availability?.enabled === true
+      ) ?? false);
+    }).catch(() => undefined);
     return () => controller.abort();
   }, [runtimeBindingId, chatId, revision, props.isCommunity]);
 
-  async function apply(operation: Record<string, unknown>, after?: () => void) {
+  async function apply(operation: Record<string, unknown>, after?: () => void, confirm = false) {
     setBusy(true);
     setError('');
     try {
       const result = await api<{ completed?: boolean; status?: string }>('/api/v1/whatsapp/chat-actions', {
         method: 'POST',
-        bodyJson: { runtimeBindingId, chatId, operation }
+        bodyJson: { runtimeBindingId, chatId, operation, confirm }
       });
       if (result.completed === false) throw new Error('WhatsApp declined the change.');
       after?.();
@@ -88,19 +96,19 @@ export function ConversationSettings(props: {
 
   return <Section title={props.isCommunity ? 'WhatsApp Web' : 'Notifications and chat settings'}>
     <Space wrap>{panels.map(([panel, label]) => <Button key={panel} href={nativeLink(panel!)}>{label}</Button>)}</Space>
-    {error ? <Alert type="error" showIcon message={error} /> : null}
+    {error ? <Alert type="error" showIcon message={error} action={<Button onClick={() => setRevision(value => value + 1)}>Retry</Button>} /> : null}
     {!props.isCommunity ? <div className="m-setting-rows">
       <SettingRow label="Mute notifications" help={muteLabel}>
         <Select aria-label="Mute notifications for" placeholder="Mute for…" loading={busy} disabled={busy}
           options={MUTE_OPTIONS} onChange={(choice: string) => {
             const hours = choice === 'eight-hours' ? 8 : choice === 'one-week' ? 168 : 0;
             void apply({ kind: 'mute', ...(hours ? { until: Date.now() + hours * 3600000 } : {}) });
-          }} value={undefined} />
+          }} value={null} />
         {detail?.muted !== false ? <Button disabled={busy} onClick={() => void apply({ kind: 'unmute' })}>Unmute</Button> : null}
       </SettingRow>
       {props.isDirect ? <SettingRow label="Disappearing messages"
         help={detail?.disappearingSeconds !== undefined ? 'Read from WhatsApp' : duration === undefined ? 'Current timer unknown' : 'Last change requested from WABP'}>
-        <Select aria-label="Disappearing messages" placeholder="Choose a timer" value={detail?.disappearingSeconds ?? duration} options={TIMER_OPTIONS}
+        <Select aria-label="Disappearing messages" placeholder="Choose a timer" value={detail?.disappearingSeconds ?? duration ?? null} options={TIMER_OPTIONS}
           disabled={busy} onChange={(value: number) => void apply({ kind: 'disappearing', durationSeconds: value }, () => setDuration(value))} />
       </SettingRow> : null}
       {props.isDirect ? <SettingRow label="Advanced Chat Privacy"
@@ -118,6 +126,8 @@ export function ConversationSettings(props: {
           <Button disabled={busy} onClick={() => void apply({ kind: detail?.pinned ? 'unpin' : 'pin' })}>
             {detail?.pinned ? 'Unpin chat' : 'Pin chat'}
           </Button>
+          <Button disabled={busy} onClick={() => void apply({ kind: 'read' })}>Mark read</Button>
+          <Button disabled={busy} onClick={() => void apply({ kind: 'unread' })}>Mark unread</Button>
           {detail?.archived === undefined || detail?.pinned === undefined
             ? <Typography.Text type="secondary">Some chat settings are unknown</Typography.Text> : null}
         </Space>
@@ -135,5 +145,18 @@ export function ConversationSettings(props: {
       {pinnedMessages?.map(item => <div key={item.id} className="m-row">{item.body || 'Pinned media'}</div>)}
     </Space> : null}
     {!props.isCommunity ? <ChatOrganizationSection runtimeBindingId={runtimeBindingId} chatId={chatId} /> : null}
+    {canLabel ? <Button disabled={busy} onClick={() => {
+      let labelIds: string[] = [];
+      modal.confirm({ title: 'WhatsApp Business labels', content: <StringListInput placeholder="Label IDs" onChange={values => { labelIds = values; }} />,
+        okText: 'Save labels', onOk: () => apply({ kind: 'labels', labelIds }) });
+    }}>Business labels</Button> : null}
+    {!props.isCommunity ? <Space wrap>
+      {(['clear', 'delete'] as const).map(kind => <Button danger key={kind} disabled={busy} onClick={() => modal.confirm({
+        title: kind === 'clear' ? 'Clear WhatsApp messages?' : 'Delete WhatsApp chat?',
+        content: 'This changes the chat on this WhatsApp account. Retained archive data is managed in Archive management.',
+        okButtonProps: { danger: true },
+        onOk: () => apply({ kind }, undefined, true)
+      })}>{kind === 'clear' ? 'Clear chat' : 'Delete chat'}</Button>)}
+    </Space> : null}
   </Section>;
 }
