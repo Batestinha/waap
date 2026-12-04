@@ -14,6 +14,7 @@ src/platform/operatorConsole/whatsappWebRuntime.ts
 src/platform/operatorConsole/whatsappWebViewport.ts
 src/platform/transport/privateProbes/index.ts
 src/platform/transport/privateProbes/codeHash.ts
+src/platform/transport/privateProbes/runner.ts
 src/platform/webCompatibility/chatPanels.ts
 src/platform/webCompatibility/groupInfo.ts
 src/platform/webCompatibility/panelControls.ts
