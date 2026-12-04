@@ -1654,9 +1654,11 @@ export async function runPrivateProbeInPage(
       throw new Error('WhatsApp group-history sender is not enabled for this group.');
     }
     const participantWidObjects = participantWids.map((participantWid) => widFactory.createWid(participantWid));
-    const filtered = restriction.filterParticipants(participantWidObjects);
-    const historyReceivers = Array.isArray(filtered?.historyReceivers) ? filtered.historyReceivers : participantWidObjects;
-    const nonHistoryReceivers = Array.isArray(filtered?.nonHistoryReceivers) ? filtered.nonHistoryReceivers : [];
+    const filtered = await restriction.filterParticipants(participantWidObjects);
+    if (!Array.isArray(filtered?.historyReceivers) || !Array.isArray(filtered?.nonHistoryReceivers)) {
+      throw new Error('WhatsApp could not verify the group-history recipients.');
+    }
+    const { historyReceivers, nonHistoryReceivers } = filtered;
     if (historyReceivers.length === 0) {
       return {
         selectedMessageCount,
@@ -1665,13 +1667,16 @@ export async function runPrivateProbeInPage(
         nonHistoryReceiverCount: nonHistoryReceivers.length
       };
     }
-    await sender.sendHistoryBundleAction(
+    const receipt = await sender.sendHistoryBundleAction(
       widToJid.widToGroupJid(groupWid),
       historyReceivers,
       nonHistoryReceivers,
       selectedMessageCount,
       Date.now()
     );
+    if (receipt?.bundleAcked !== true || receipt?.noticeAcked !== true) {
+      throw new Error('WhatsApp did not acknowledge the group-history bundle and notice.');
+    }
     return {
       selectedMessageCount,
       requestedParticipantWids: participantWids,

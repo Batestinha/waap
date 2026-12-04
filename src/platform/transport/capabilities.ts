@@ -207,6 +207,7 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'sendText',
   'sendPoll',
   'getChatMessages',
+  'sendGroupHistoryBundle',
   'sendMedia',
   'sendDocument',
   'downloadMedia',

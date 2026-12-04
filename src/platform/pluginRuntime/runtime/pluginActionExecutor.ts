@@ -194,7 +194,7 @@ export class PluginActionExecutor {
     return withBotSendOrigin(actionSendOrigin(input), async () => {
       const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
       const outcomes: PluginActionOutcome[] = [];
-      const sharedHistoryBundles = new Set<string>();
+      const sharedHistoryBundles = new Map<string, number | 'native'>();
       for (const action of input.actions) {
         throwIfAborted(input.signal);
         outcomes.push(await this.executeOne({ ...input, action }, fallbackBatch, sharedHistoryBundles));
@@ -207,7 +207,7 @@ export class PluginActionExecutor {
   private async executeOne(
     input: ExecutePluginActionInput,
     fallbackBatch: PendingTextAndDocumentGroupFallback[],
-    sharedHistoryBundles?: Set<string>
+    sharedHistoryBundles?: Map<string, number | 'native'>
   ): Promise<PluginActionOutcome> {
     throwIfAborted(input.signal);
     const type = String((input.action as { type?: unknown }).type ?? '');
@@ -575,7 +575,7 @@ export class PluginActionExecutor {
   private async executeKnownAction(
     input: IdentityAddressedExecutePluginActionInput,
     fallbackBatch: PendingTextAndDocumentGroupFallback[],
-    sharedHistoryBundles?: Set<string>
+    sharedHistoryBundles?: Map<string, number | 'native'>
   ): Promise<ExecuteKnownActionResult> {
     const action = input.action;
     switch (action.type) {
@@ -718,9 +718,14 @@ export class PluginActionExecutor {
         return {};
       }
       case 'message.sendTextAndDocument':
-        if (action.archiveSourceChatId && action.unlessHistoryBundleShared && input.recipientResolution &&
-            sharedHistoryBundles?.has(historyBundleKey(action.archiveSourceChatId, input.recipientResolution.canonicalWid, action.unlessHistoryBundleShared))) {
-          return { skipReason: 'history bundle shared with recipient' };
+        if (action.archiveSourceChatId && action.unlessHistoryBundleShared && input.recipientResolution) {
+          const shared = sharedHistoryBundles?.get(historyBundleKey(action.archiveSourceChatId,
+            input.recipientResolution.canonicalWid, action.unlessHistoryBundleShared));
+          // Archive Courier 0.14.1 includes the complete sendable count in each fallback document receipt.
+          const expected = action.successAudit?.metadataJson?.sendableMessageCount;
+          if (shared === 'native' || (typeof shared === 'number' && shared > 0 && shared === expected)) {
+            return { skipReason: 'history bundle shared with recipient' };
+          }
         }
         try {
           if (action.archiveSourceChatId && !await this.deps.authorizeArrivalArchive?.(input.pluginId, input.scopeId, action.archiveSourceChatId, action.chatId)) {
@@ -786,7 +791,7 @@ export class PluginActionExecutor {
         const [recipientWid] = result.requestedParticipantWids;
         if (!result.skippedReason && recipientWid && result.requestedParticipantWids.length === 1 &&
             result.historyReceiverCount === 1 && result.nonHistoryReceiverCount === 0) {
-          sharedHistoryBundles?.add(historyBundleKey(result.chatId, recipientWid, result.selectedMessageCount));
+          sharedHistoryBundles?.set(historyBundleKey(result.chatId, recipientWid, result.selectedMessageCount), result.sharedMessageCount ?? 'native');
         }
         await this.deps.audit.record({
           ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),

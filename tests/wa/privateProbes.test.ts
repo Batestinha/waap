@@ -697,7 +697,7 @@ describe('WhatsApp private probes', () => {
   });
 
   it('sends a group history bundle through the managed probe', async () => {
-    const sendHistoryBundleAction = vi.fn(async () => undefined);
+    const sendHistoryBundleAction = vi.fn(async () => ({ bundleAcked: true, noticeAcked: true }));
     await withPageGlobals({
       require: historyBundleRequire({ sendHistoryBundleAction })
     }, async () => {
@@ -721,6 +721,15 @@ describe('WhatsApp private probes', () => {
       expect.any(Number)
     );
   });
+
+  it.each([undefined, { bundleAcked: false, noticeAcked: true }, { bundleAcked: true, noticeAcked: false }])(
+    'does not confirm a share with a missing or negative receipt', async receipt => {
+      await withPageGlobals({ require: historyBundleRequire({ sendHistoryBundleAction: vi.fn(async () => receipt) }) }, async () => {
+        await expect(executePrivateProbe(fakePage(), 'group.historyBundle.send', {
+          groupId: 'group@g.us', participantWids: ['user@c.us'], selectedMessageCount: 100
+        })).rejects.toThrow('acknowledge');
+      });
+    });
 
   it('fails closed when group history sending is gated off', async () => {
     await withPageGlobals({
@@ -917,7 +926,7 @@ function historyBundleRequire(overrides: {
         };
       case 'WAWebSendHistoryBundleAction':
         return {
-          sendHistoryBundleAction: overrides.sendHistoryBundleAction ?? vi.fn(async () => undefined)
+          sendHistoryBundleAction: overrides.sendHistoryBundleAction ?? vi.fn(async () => ({ bundleAcked: true, noticeAcked: true }))
         };
       default:
         throw new Error(`missing ${moduleName}`);

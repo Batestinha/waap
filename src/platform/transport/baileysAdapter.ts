@@ -123,6 +123,8 @@ import {
   type BaileysCommunityCandidateCreatedEnvelope
 } from './baileysCommunityCandidateCreate';
 import { readBaileysTrustedContactPrivacyToken } from './baileysTrustedContactToken';
+import { sendBaileysGroupHistory } from './baileysGroupHistorySender';
+import { groupHistoryMessageCount, type SendGroupHistoryBundleOptions } from './groupHistoryBundle';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 import { observeCreatedGroupParticipantRateLimit } from './transportRateLimitObservation';
 
@@ -1228,6 +1230,22 @@ export class BaileysAdapter implements TransportAdapter {
 
   async canSendGroupHistoryBundle(_chatId: string): Promise<boolean> {
     return false;
+  }
+
+  async sendGroupHistoryBundle(chatId: string, participantWids: string[], options: SendGroupHistoryBundleOptions) {
+    const count = groupHistoryMessageCount(options.selectedMessageCount);
+    const requested = [...new Set(participantWids)];
+    const socket = await this.requireReadySocket();
+    const baileys = await this.importBaileys();
+    const result = await this.nativeGroupMutations.run(() => sendBaileysGroupHistory(
+      baileys, socket, requireBaileysJid(chatId), requested, count, this.chatMessages.get(platformWid(chatId)) ?? []
+    ));
+    if (result.skippedReason === 'no-history-messages' || result.skippedReason === 'history-disabled') {
+      // Only a pre-send miss can try Web. Once a stanza has been sent an ambiguous ACK must
+      // fall back to the archive, or the second provider could share the same history twice.
+      throw new TransportProviderUnavailableError('baileys', `The linked Baileys device could not prepare group history (${result.skippedReason}).`);
+    }
+    return result;
   }
 
   addParticipantsWithHistory(_chatId: string, _participantWids: string[], _options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {
