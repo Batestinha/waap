@@ -458,6 +458,7 @@ type CommunityLinkedGroup struct {
 	IsCommunityAnnounce bool   `json:"isCommunityAnnounce,omitempty"`
 	IsDefaultSubgroup   bool   `json:"isDefaultSubgroup,omitempty"`
 	IsGeneralSubgroup   bool   `json:"isGeneralSubgroup,omitempty"`
+	IsHidden            *bool  `json:"isHidden,omitempty"`
 }
 
 type KnownContact struct {
@@ -477,8 +478,10 @@ type UserProfileNamesResponse struct {
 }
 
 type SaveContactRequest struct {
-	WID         string `json:"wid"`
-	ContactName string `json:"contactName"`
+	WID               string  `json:"wid"`
+	ContactName       string  `json:"contactName"`
+	FirstName         *string `json:"firstName"`
+	SyncToAddressBook *bool   `json:"syncToAddressBook"`
 }
 
 type AccountDisplayNameRequest struct {
@@ -507,7 +510,8 @@ type GroupMetadataSnapshot struct {
 	LinkedParent        string         `json:"linkedParent,omitempty"`
 	IsCommunity         bool           `json:"isCommunity,omitempty"`
 	IsCommunityAnnounce bool           `json:"isCommunityAnnounce,omitempty"`
-	IsHidden            bool           `json:"isHidden"`
+	IsHidden            *bool          `json:"isHidden,omitempty"`
+	IsGeneralSubgroup   bool           `json:"isGeneralSubgroup,omitempty"`
 	MetadataKeys        []string       `json:"metadataKeys"`
 	Source              string         `json:"source"`
 	Raw                 map[string]any `json:"raw,omitempty"`

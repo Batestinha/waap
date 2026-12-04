@@ -1078,7 +1078,7 @@ export class OperatorConsoleOperationsService {
     const body = operatorTargetSchema.extend({operation:chatOperationSchema,confirm:z.boolean().optional()}).strict().parse(input);
     const context = await this.runtimeContextFromBody(body);
     if((['clear','delete','reject-request'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
-    await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
+    if (body.operation.kind !== 'inspect' && body.operation.kind !== 'inspect-settings') await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
     return this.executeRuntimeBridgeActionForBinding('operator.chat',{chatId:body.chatId,operation:body.operation},context.runtimeBindingId,{requireWhatsappReady:true});
   }
 
@@ -1290,7 +1290,7 @@ export class OperatorConsoleOperationsService {
   async groupLiveDetail(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
     try {
-      return await this.executeRuntimeBridgeActionForBinding('group.liveDetail', { chatId: parsed.chatId }, parsed.runtimeBindingId);
+      return await this.executeRuntimeBridgeActionForBinding('group.liveDetail', { chatId: parsed.chatId, includeDirectory: true }, parsed.runtimeBindingId);
     } catch (error) {
       let status = null;
       let fallbackError: unknown;

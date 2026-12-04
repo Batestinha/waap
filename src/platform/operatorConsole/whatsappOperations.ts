@@ -53,14 +53,21 @@ export async function operateOperatorChat(
 export const operatorChatIdSchema = z.string().trim().regex(/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid|g\.us)$/);
 export const contactOperationSchema = z.discriminatedUnion('kind', [
   z.object({ kind:z.enum(['inspect','block','unblock','remove']) }).strict(),
-  z.object({ kind:z.literal('save'), name:z.string().trim().min(1).max(200) }).strict()
+  z.object({ kind:z.literal('save'), name:z.string().trim().min(1).max(200) }).strict(),
+  z.object({
+    kind: z.literal('edit-address-book'),
+    firstName: z.string().trim().min(1).max(100),
+    lastName: z.string().trim().max(100).optional(),
+    syncToAddressBook: z.boolean()
+  }).strict()
 ]);
 export const operatorGroupJoinSchema = z.object({runtimeBindingId:z.string().min(1),inviteLink:z.string().trim().regex(/^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9_-]+$/),confirm:z.literal(true)}).strict();
 export const chatOperationSchema = z.discriminatedUnion('kind', [
-  z.object({kind:z.enum(['inspect','archive','unarchive','pin','unpin','read','unread','unmute','clear','delete','typing','recording','clear-presence','pinned-messages'])}).strict(),
+  z.object({kind:z.enum(['inspect','inspect-settings','archive','unarchive','pin','unpin','read','unread','unmute','clear','delete','typing','recording','clear-presence','pinned-messages'])}).strict(),
   z.object({kind:z.literal('group-requests')}).strict(),
   z.object({kind:z.enum(['approve-request','reject-request']),participantWid:operatorChatIdSchema}).strict(),
   z.object({kind:z.literal('mute'),until:z.number().int().positive().optional()}).strict(),
+  z.object({kind:z.literal('disappearing'), durationSeconds:z.union([z.literal(0), z.literal(86400), z.literal(604800), z.literal(7776000)])}).strict(),
   z.object({kind:z.literal('labels'),labelIds:z.array(z.string().min(1)).max(100)}).strict(),
   z.object({kind:z.literal('message'),messageId:z.string().min(1),action:z.enum(['react','forward','star','unstar','info','reactions','delete-local','delete-everyone','edit','pin-message','unpin-message','favorite-sticker','unfavorite-sticker','vote']),text:z.string().max(65000).optional(),durationSeconds:z.number().int().positive().optional(),emoji:z.string().max(32).optional(),destinationChatId:operatorChatIdSchema.optional(),options:z.array(z.string()).optional()}).strict()
 ]).superRefine((operation,ctx) => {

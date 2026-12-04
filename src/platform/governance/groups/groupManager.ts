@@ -2283,12 +2283,15 @@ function linkedCommunityMetadataData(
   linkedParentChatId: string,
   linkedGroup: CommunityLinkedGroup
 ): Prisma.GroupCommunityMetadataUncheckedCreateInput {
-  const isCommunityAnnounce = linkedGroup.isCommunityAnnounce ?? linkedGroup.isDefaultSubgroup ?? null;
+  const isCommunityAnnounce = linkedGroup.isGeneralSubgroup === true
+    ? false
+    : linkedGroup.isCommunityAnnounce ?? linkedGroup.isDefaultSubgroup ?? null;
   return {
     groupId,
     linkedParentChatId,
     isCommunity: false,
     isCommunityAnnounce,
+    ...(linkedGroup.isHidden !== undefined ? { isHidden: linkedGroup.isHidden, visibilityObservedAt: new Date() } : {}),
     metadataSource: 'transport.communityLinkedGroups',
     metadataKeysJson: ['id', 'subject', 'size'],
     rawJson: {

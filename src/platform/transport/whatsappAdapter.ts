@@ -1132,6 +1132,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
           saved:contact.isMyContact, blocked:contact.isBlocked, ...values,
           unavailableFields:details.flatMap((result,index)=>result.status === 'rejected' ? [fields[index]] : []) };
       }
+      case 'common-groups': return await contact.getCommonGroups();
       case 'block': return { completed:await contact.block() };
       case 'unblock': return { completed:await contact.unblock() };
       case 'remove': await client.deleteAddressbookContact(await phoneNumber()); return { completed:true };

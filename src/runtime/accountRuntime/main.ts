@@ -33,7 +33,6 @@ import { AccountPluginIdentityAccess } from '../../platform/pluginRuntime/runtim
 import { createPluginWorkflowTransport } from '../../platform/pluginRuntime/runtime/pluginWorkflowTransport';
 import type { ScopeClockContext } from '../../platform/governance/scopes/scopeClock';
 import { createPluginGroupTimezoneResolver } from '../../platform/pluginRuntime/runtime/pluginGroupTimezones';
-import { basename, extname } from 'node:path';
 import { z } from 'zod';
 import {
   OutboxDeliveryClass,
@@ -3957,7 +3956,24 @@ function createRuntimeAdminActions(input: {
         case 'operator.contact': {
           const {chatId,operation} = z.object({chatId:operatorChatIdSchema,operation:contactOperationSchema}).parse(body);
           if(chatId.endsWith('@g.us')) throw new Error('Choose an individual contact.');
-          if(operation.kind === 'save') { await input.transport.saveContactToAddressBook(chatId,operation.name); await input.accounts.refreshContacts(input.transport); return {completed:true}; }
+          if (operation.kind === 'save' || operation.kind === 'edit-address-book') {
+            if (operation.kind === 'save') {
+              await input.transport.saveContactToAddressBook(chatId, operation.name);
+            } else {
+              const name = [operation.firstName, operation.lastName].filter(Boolean).join(' ');
+              await input.transport.saveContactToAddressBook(chatId, name, {
+                firstName: operation.firstName, syncToAddressBook: operation.syncToAddressBook
+              });
+            }
+            await input.accounts.refreshContacts(input.transport);
+            return { completed: true };
+          }
+          if (input.transport.operateNativeContact && operation.kind !== 'remove') {
+            const profile = await input.transport.operateNativeContact(chatId, operation.kind);
+            if (operation.kind !== 'inspect') return profile;
+            const commonGroups = await input.transport.operateContact?.(chatId, { kind: 'common-groups' }).catch(() => undefined);
+            return { ...profile, ...(Array.isArray(commonGroups) ? { commonGroups } : {}) };
+          }
           if(!input.transport.operateContact) throw new Error('The contact operation requires a linked WhatsApp Web feature provider.');
           const result = await input.transport.operateContact(chatId,operation);
           if(operation.kind === 'remove') await input.accounts.forgetSavedContact(chatId);
@@ -3965,6 +3981,18 @@ function createRuntimeAdminActions(input: {
         }
         case 'operator.chat': {
           const {chatId,operation} = z.object({chatId:operatorChatIdSchema,operation:chatOperationSchema}).parse(body);
+          if (operation.kind === 'inspect-settings') {
+            if (input.transport.operateNativeChatSettings) {
+              return input.transport.operateNativeChatSettings(chatId, { kind: 'inspect' });
+            }
+            return operateOperatorChat(input.transport, chatId, { kind: 'inspect' });
+          }
+          if (operation.kind === 'disappearing' || operation.kind === 'mute' || operation.kind === 'unmute') {
+            if (input.transport.operateNativeChatSettings) {
+              return input.transport.operateNativeChatSettings(chatId, operation);
+            }
+            if (operation.kind === 'disappearing') throw httpError(501, 'This account has no socket route for direct-chat disappearing messages.');
+          }
           if(['group-requests','approve-request','reject-request'].includes(operation.kind)) {
             if(!chatId.endsWith('@g.us') || !(await input.transport.getGroupCapabilities(chatId)).canApproveMembers)throw new Error('This WhatsApp account cannot manage join requests.');
             if(operation.kind === 'group-requests') {
@@ -4035,10 +4063,11 @@ function createRuntimeAdminActions(input: {
           return groups;
         }
         case 'group.liveDetail': {
-          const parsed = runtimeActionSchemas.groupChat.parse(body);
+          const parsed = runtimeActionSchemas.groupChat.extend({ includeDirectory: z.boolean().optional() }).parse(body);
           return groupLiveDetail({
             chatId: parsed.chatId,
             getCachedStatus: () => input.groups.getGroupStatus(parsed.chatId),
+            includeDirectory: parsed.includeDirectory,
             transport: input.transport,
             identities: input.identityAddresses
           });
@@ -4213,10 +4242,13 @@ function createRuntimeAdminActions(input: {
         case 'native.community.description.set':
         case 'native.community.icon.set':
         case 'native.community.childGroup.create':
+        case 'native.community.group.attach':
         case 'native.community.group.unlink':
+        case 'native.community.deactivate':
         case 'native.community.groupCreatePermission.set':
         case 'native.community.members.add':
         case 'native.community.inviteLink.reset':
+        case 'native.community.inviteLink.view':
         case 'native.community.memberAddPermission.set':
         case 'native.community.members.remove':
         case 'native.community.generalChat.admins.set':
@@ -4240,12 +4272,19 @@ function createRuntimeAdminActions(input: {
         case 'native.group.inviteLinkPermission.set':
         case 'native.group.disappearingMessages.set':
         case 'native.group.sendForAdminReview.set':
+        case 'native.group.memberTag.set':
+        case 'native.group.historyShareMode.set':
+        case 'native.group.historyBundle.send':
         case 'native.group.dismantle':
           return executeNativeControlMutation(actionId, body, {
             transport: input.transport,
             groups: input.groups,
             identities: input.identityAddresses,
             currentBotIdentityId: input.currentBotIdentityId,
+            hasArchivedMessage: async (chatId, messageId) => Boolean(await input.db.waMessage.findFirst({
+              where: { runtimeBindingId: input.config.RUNTIME_BINDING_ID, chatId, waMsgId: messageId },
+              select: { waMsgId: true }
+            })),
             runGroupDismantle: input.runGroupDismantle,
             runCommunityDismantle: input.runCommunityDismantle
           });
@@ -4465,6 +4504,7 @@ async function executeNativeControlMutation(
     groups: GroupManager;
     identities: IdentityAddressService;
     currentBotIdentityId: () => string | undefined;
+    hasArchivedMessage(chatId: string, messageId: string): Promise<boolean>;
     runGroupDismantle(input: {
       chatId: string;
       scopeId?: string | undefined;
@@ -4508,7 +4548,7 @@ async function executeNativeControlMutation(
         await deps.transport.deleteGroupPicture(parsed.chatId);
         return { chatId: parsed.chatId, controlId: descriptor.id, removed: true };
       }
-      await deps.transport.setGroupPicture(parsed.chatId, transportImageFile(stringValue(input.imagePath)));
+      await deps.transport.setGroupPicture(parsed.chatId, transportGroupPhoto(stringValue(input.photo)));
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     }
     case 'native.community.childGroup.create': {
@@ -4546,8 +4586,22 @@ async function executeNativeControlMutation(
       });
       return { chatId: parsed.chatId, controlId: descriptor.id, created, group };
     }
+    case 'native.community.group.attach': {
+      const childChatId = runtimeGroupChatIdSchema.parse(objectValue(value).childChatId);
+      const child = await deps.transport.getGroupMetadataSnapshot(childChatId, { requiredProviderId: 'whatsmeow' });
+      if (child.chatId === parsed.chatId || child.source === 'not-found' || child.isCommunity || child.linkedParent) {
+        throw httpError(409, 'Choose a standalone WhatsApp group.');
+      }
+      const role = await deps.transport.getGroupCapabilities(childChatId);
+      if (!role.botIsAdmin) throw httpError(409, 'The account must be an admin of the group to attach it.');
+      await deps.transport.linkCommunityGroup(childChatId, parsed.chatId);
+      const metadata = await deps.groups.syncGroupCommunityMetadata(childChatId, deps.transport);
+      return { chatId: parsed.chatId, controlId: descriptor.id, childChatId, linked: true, metadata };
+    }
     case 'native.community.group.unlink': {
       const parentCommunityChatId = runtimeGroupChatIdSchema.parse(stringValue(objectValue(value).parentCommunityChatId));
+      const child = await deps.transport.getGroupMetadataSnapshot(parsed.chatId, { requiredProviderId: 'whatsmeow' });
+      if (child.linkedParent !== parentCommunityChatId) throw httpError(409, 'The active parent community changed. Refresh and retry.');
       await deps.transport.unlinkCommunityGroup(parsed.chatId, parentCommunityChatId);
       const metadata = await deps.groups.syncGroupCommunityMetadata(parsed.chatId, deps.transport);
       return { chatId: parsed.chatId, controlId: descriptor.id, parentCommunityChatId, unlinked: true, metadata };
@@ -4604,6 +4658,11 @@ async function executeNativeControlMutation(
         ...(participantCount !== undefined ? { participantCount } : {})
       };
     }
+    case 'native.community.deactivate': {
+      await deps.transport.deactivateCommunity(parsed.chatId);
+      await deps.groups.markLeft(parsed.chatId);
+      return { chatId: parsed.chatId, controlId: descriptor.id, deactivated: true };
+    }
     case 'native.community.dismantle': {
       const result = await deps.runCommunityDismantle({
         chatId: parsed.chatId,
@@ -4624,8 +4683,8 @@ async function executeNativeControlMutation(
     }
     case 'native.message.delete': {
       const messageId = stringValue(objectValue(value).messageId);
-      if (!messageId.trim()) {
-        throw httpError(400, 'messageId is required.');
+      if (!messageId.trim() || !await deps.hasArchivedMessage(parsed.chatId, messageId)) {
+        throw httpError(400, 'Select an archived message from this conversation.');
       }
       await deps.transport.deleteMessage(messageId);
       return { chatId: parsed.chatId, controlId: descriptor.id, messageId, deleted: true };
@@ -4693,6 +4752,7 @@ async function executeNativeControlMutation(
       const inviteCode = await deps.transport.revokeGroupInvite(parsed.chatId);
       return { chatId: parsed.chatId, controlId: descriptor.id, inviteCode };
     }
+    case 'native.community.inviteLink.view':
     case 'native.group.inviteLink.view': {
       const inviteCode = await deps.transport.getGroupInviteCode(parsed.chatId);
       return {
@@ -4720,6 +4780,26 @@ async function executeNativeControlMutation(
     case 'native.group.disappearingMessages.set':
       await deps.transport.setGroupDisappearingMessages(parsed.chatId, disappearingDurationSeconds(stringValue(value)));
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.group.memberTag.set':
+      await deps.transport.setGroupMemberTag(parsed.chatId, stringValue(value));
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.group.historyShareMode.set': {
+      const mode = z.enum(['admin_share', 'all_member_share']).parse(value);
+      await deps.transport.setGroupHistoryShareMode(parsed.chatId, mode);
+      const metadata = await deps.transport.getGroupMetadataSnapshot(parsed.chatId, { requiredProviderId: 'whatsmeow' });
+      const observedMode = objectValue(metadata.raw).memberShareGroupHistoryMode;
+      return { chatId: parsed.chatId, controlId: descriptor.id, status: observedMode === mode ? 'succeeded' : 'partial', observedMode };
+    }
+    case 'native.group.historyBundle.send': {
+      if (!deps.transport.sendGroupHistoryBundle) throw httpError(501, 'Group history sharing is unavailable.');
+      const args = objectValue(value);
+      const recipients = stringArrayValue(args.participantWids);
+      if (!recipients.length) throw httpError(400, 'Choose at least one recent group member.');
+      const result = await deps.transport.sendGroupHistoryBundle(parsed.chatId, recipients, {
+        selectedMessageCount: groupHistoryMessageCount(args.selectedMessageCount)
+      });
+      return { chatId: parsed.chatId, controlId: descriptor.id, result };
+    }
     case 'native.group.sendForAdminReview.set':
       await deps.transport.setGroupReportToAdminMode(parsed.chatId, value === true);
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
@@ -4778,30 +4858,16 @@ function stringValue(value: unknown): string {
   return typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value);
 }
 
-function transportImageFile(imagePath: string): TransportFile {
-  const trimmed = imagePath.trim();
-  if (!trimmed) {
-    throw httpError(400, 'imagePath is required unless remove is true.');
+function transportGroupPhoto(photo: string): TransportFile {
+  if (photo.length > 61_440 || !/^[A-Za-z0-9+/]+={0,2}$/.test(photo)) {
+    throw httpError(400, 'Choose a JPEG group photo smaller than 45 KiB.');
   }
-  return {
-    path: trimmed,
-    filename: basename(trimmed),
-    mimeType: imageMimeTypeFromPath(trimmed)
-  };
-}
-
-function imageMimeTypeFromPath(imagePath: string): string {
-  switch (extname(imagePath).toLowerCase()) {
-    case '.jpg':
-    case '.jpeg':
-      return 'image/jpeg';
-    case '.png':
-      return 'image/png';
-    case '.webp':
-      return 'image/webp';
-    default:
-      return 'application/octet-stream';
+  const buffer = Buffer.from(photo, 'base64');
+  if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff ||
+      buffer[buffer.length - 2] !== 0xff || buffer[buffer.length - 1] !== 0xd9) {
+    throw httpError(400, 'The group photo is not a valid JPEG.');
   }
+  return { filename: 'group-photo.jpg', mimeType: 'image/jpeg', buffer };
 }
 
 function disappearingDurationSeconds(value: string): number {

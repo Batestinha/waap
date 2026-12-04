@@ -93,6 +93,8 @@ var supportedMethods = []string{
 	"getUserProfileNames",
 	"isKnownContact",
 	"saveContactToAddressBook",
+	"operateNativeContact",
+	"operateNativeChatSettings",
 	"setFavoriteStickers", "listFavoriteStickers", "getFavoriteSticker",
 	"setAccountDisplayName",
 	"getGroupMetadataSnapshot",
@@ -279,6 +281,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/contact-aliases", s.handleContactAliases)
 	mux.HandleFunc("GET /v1/is-known-contact", s.handleIsKnownContact)
 	mux.HandleFunc("POST /v1/contacts/save", s.handleSaveContact)
+	mux.HandleFunc("POST /v1/contacts/settings", s.handleNativeContactSettings)
+	mux.HandleFunc("POST /v1/chats/settings", s.handleNativeChatSettings)
 	mux.HandleFunc("POST /v1/stickers/favorites", s.handleFavoriteStickers)
 	mux.HandleFunc("GET /v1/stickers/favorites", s.handleFavoriteStickerList)
 	mux.HandleFunc("GET /v1/stickers/favorites/{stickerId}", s.handleFavoriteStickerImage)
@@ -1761,7 +1765,8 @@ func (s *Server) handleCommunityLinkedGroups(w http.ResponseWriter, r *http.Requ
 			IsDefaultSubgroup:   group.IsDefaultSubGroup,
 			IsGeneralSubgroup:   group.IsGeneralChat,
 			ParticipantCount:    group.ParticipantCount,
-			IsCommunityAnnounce: group.IsDefaultSubGroup,
+			IsCommunityAnnounce: group.IsDefaultSubGroup && !group.IsGeneralChat,
+			IsHidden:            group.HiddenSubgroup,
 		})
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -1936,14 +1941,23 @@ func (s *Server) handleSaveContact(w http.ResponseWriter, r *http.Request) {
 	defer s.contactSaveMu.Unlock()
 	err = saveContactWithRecovery(
 		func() error {
-			return client.SendAppState(r.Context(), buildSaveContactPatch(targetJID, contactName, pnJID, lidJID))
+			patch := buildSaveContactPatch(targetJID, contactName, pnJID, lidJID)
+			action := patch.Mutations[0].Value.GetContactAction()
+			if request.FirstName != nil {
+				action.FirstName = proto.String(strings.TrimSpace(*request.FirstName))
+			}
+			if request.SyncToAddressBook != nil {
+				action.SaveOnPrimaryAddressbook = request.SyncToAddressBook
+			}
+			return client.SendAppState(r.Context(), patch)
 		},
 		func() error {
 			return client.FetchAppState(r.Context(), appstate.WAPatchCriticalUnblockLow, true, false)
 		},
 		func() bool {
 			contact, readErr := client.Store.Contacts.GetContact(r.Context(), targetJID)
-			return readErr == nil && contactMatchesSavedName(contact, contactName)
+			return request.SyncToAddressBook == nil && request.FirstName == nil &&
+				readErr == nil && contactMatchesSavedName(contact, contactName)
 		},
 	)
 	if err != nil {
@@ -2068,20 +2082,21 @@ func (s *Server) groupCapabilities(info *types.GroupInfo) rpc.GroupCapabilities 
 		}
 	}
 	botIsAdmin := bot != nil && (bot.IsAdmin || bot.IsSuperAdmin)
+	canChangeInfo := botIsAdmin || (bot != nil && !info.IsLocked)
 	return rpc.GroupCapabilities{
 		BotIsMember:       bot != nil,
 		BotIsAdmin:        botIsAdmin,
 		BotIsSuperAdmin:   bot != nil && bot.IsSuperAdmin,
 		CanSend:           bot != nil && (!info.IsAnnounce || botIsAdmin),
-		CanChangeInfo:     botIsAdmin,
-		CanAddMembers:     botIsAdmin || info.MemberAddMode == types.GroupMemberAddModeAllMember,
+		CanChangeInfo:     canChangeInfo,
+		CanAddMembers:     botIsAdmin || (bot != nil && info.MemberAddMode == types.GroupMemberAddModeAllMember),
 		CanRemoveMembers:  botIsAdmin,
 		CanPromoteDemote:  botIsAdmin,
 		CanDeleteMessages: botIsAdmin,
 		CanApproveMembers: botIsAdmin,
 		CanManageInvite:   botIsAdmin,
-		CanSetSubject:     botIsAdmin,
-		CanSetDescription: botIsAdmin,
+		CanSetSubject:     canChangeInfo,
+		CanSetDescription: canChangeInfo,
 	}
 }
 
@@ -7420,7 +7435,6 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 		"isAnnounce",
 		"isLocked",
 		"isParent",
-		"isHidden",
 		"linkedParent",
 		"memberAddMode",
 		"membershipApprovalMode",
@@ -7435,7 +7449,8 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 		"isLocked":             info.IsLocked,
 		"isParent":             info.IsParent,
 		"isDefaultSubGroup":    info.IsDefaultSubGroup,
-		"isHidden":             info.IsIncognito,
+		"isIncognito":          info.IsIncognito,
+		"isGeneralSubgroup":    info.IsGeneralChat,
 		"memberAddMode":        string(info.MemberAddMode),
 		"joinApprovalRequired": info.IsJoinApprovalRequired,
 		"disappearingTimer":    info.DisappearingTimer,
@@ -7448,6 +7463,10 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 	if !info.LinkedParentJID.IsEmpty() {
 		linkedParent = info.LinkedParentJID.String()
 		raw["linkedParent"] = linkedParent
+	}
+	if info.HiddenSubgroup != nil {
+		raw["hiddenSubgroup"] = *info.HiddenSubgroup
+		metadataKeys = append(metadataKeys, "hiddenSubgroup")
 	}
 	// Absent when WhatsApp doesn't say: an unknown mode must never look like a set one.
 	if info.MemberLinkMode != "" {
@@ -7469,8 +7488,9 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 		DisplayName:         info.Name,
 		LinkedParent:        linkedParent,
 		IsCommunity:         info.IsParent,
-		IsCommunityAnnounce: info.IsDefaultSubGroup && info.IsAnnounce,
-		IsHidden:            info.IsIncognito,
+		IsCommunityAnnounce: info.IsDefaultSubGroup && info.IsAnnounce && !info.IsGeneralChat,
+		IsHidden:            info.HiddenSubgroup,
+		IsGeneralSubgroup:   info.IsGeneralChat,
 		MetadataKeys:        metadataKeys,
 		Source:              "whatsmeow.GetGroupInfo",
 		Raw:                 raw,

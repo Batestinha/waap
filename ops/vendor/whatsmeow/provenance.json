@@ -51,9 +51,14 @@
       "path": "patches/0008-group-settings-and-linked-group-metadata.patch",
       "sha256": "2b36f86eb0d88d156a88824e4c676f85bfb53686eeae23435a1bf6132e16b5cd",
       "reason": "Read native group properties and linked subgroup roles and sizes, set history sharing, report-to-admin and community permissions, and send the owner-only parent deactivation IQ."
+    },
+    {
+      "path": "patches/0009-subgroup-visibility-and-general-chat.patch",
+      "sha256": "cebeecfef9b24ac1efe6b4830fd6973507fb862c6414167ffd784e41b788046a",
+      "reason": "Read linked-group visibility independently of incognito and retain General chat metadata. Visibility parser informed by pally-ai/whatsmeow-fork e1a628d211245d944056abdcc40e3593d1a3b0ca."
     }
   ],
-  "vendoredTreeSha256": "562a23884350cffa1c45b354cdd3662f3ad5478dcf6ef05a7b8e372ed2cf3cb8",
+  "vendoredTreeSha256": "a281dc28c948e64f61437fc5dcb401ad934b843d3486a9c5e13a1e4844f4879a",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"

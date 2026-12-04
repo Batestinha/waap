@@ -1,6 +1,6 @@
 /** Typed Web feature gaps. Stable sends and group administration use their dedicated transport methods. */
 export type ContactOperation =
-  | { kind: 'inspect' | 'block' | 'unblock' | 'remove' }
+  | { kind: 'inspect' | 'common-groups' | 'block' | 'unblock' | 'remove' }
   | { kind: 'save'; name: string };
 export type ChatOperation =
   | { kind: 'inspect' | 'archive' | 'unarchive' | 'pin' | 'unpin' | 'read' | 'unread' | 'unmute' | 'clear' | 'delete' | 'typing' | 'recording' | 'clear-presence' | 'pinned-messages' }

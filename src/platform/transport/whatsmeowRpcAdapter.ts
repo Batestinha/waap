@@ -62,6 +62,7 @@ import type {
   KnownContact,
   KnownChat,
   KnownGroup,
+  NativeChatSettingsOperation,
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
   ObjectStateUpdate,
@@ -1211,8 +1212,19 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return response.known;
   }
 
-  async saveContactToAddressBook(wid: string, contactName: string): Promise<void> {
-    await this.postOk('/v1/contacts/save', { wid, contactName });
+  operateNativeContact(wid: string, kind: 'inspect' | 'block' | 'unblock'): Promise<Record<string, unknown>> {
+    return this.request('POST', '/v1/contacts/settings', { wid, kind });
+  }
+
+  operateNativeChatSettings(chatId: string, operation: NativeChatSettingsOperation): Promise<unknown> {
+    return this.request('POST', '/v1/chats/settings', { chatId, ...operation });
+  }
+
+  async saveContactToAddressBook(wid: string, contactName: string, profile?: {
+    firstName: string;
+    syncToAddressBook?: boolean | undefined;
+  }): Promise<void> {
+    await this.postOk('/v1/contacts/save', { wid, contactName, ...profile });
   }
 
   async listFavoriteStickers(offset=0) {

@@ -1,7 +1,8 @@
+import { GroupPhotoInput, NativeTargetPicker } from './nativeControlInputs';
 import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Avatar, Badge, Button, Card, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Avatar, Badge, Button, Card, Collapse, Descriptions, Drawer, Empty, Form, Input, Popconfirm, Segmented, Select, Space, Switch, QRCode, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { DangerRow, DangerZone, EntityRow, FactList, Section, SettingRow, StatusLabel, sentenceCase } from '../../components/modern';
 import { GitBranch, Play, Plus, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -155,6 +156,7 @@ interface NativeControlDescriptor {
     when?: { path: string; equals: string } | undefined;
   }> | undefined;
   unsupportedReason?: string | undefined;
+  currentValuePaths?: string[] | undefined;
 }
 
 interface NativeControlAvailability {
@@ -312,13 +314,17 @@ function NativeControlField(props: {
     };
   }, [activeOperation?.operationId, descriptor.label, operationPending, props.runtimeBindingId]);
   const disabled = !availability.enabled;
-  const actionLike = descriptor.mutationKind === 'action' ||
-    descriptor.mutationKind === 'destructive' ||
-    descriptor.ui.widget === 'action';
+  const actionLike = descriptor.ui.widget === 'action';
+  const displayOnly = descriptor.id === 'community.groupVisibility';
+  const selectMessage = descriptor.runtimeActionId === 'native.message.delete';
+  const selectGroup = descriptor.id === 'community.groups.attachExisting';
+  const inviteResult = recordValue(recordValue(lastResult)?.result);
+  const inviteUrl = typeof inviteResult?.inviteUrl === 'string' &&
+    /^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9_-]+$/.test(inviteResult.inviteUrl) ? inviteResult.inviteUrl : undefined;
   const explicitApplyOnly = descriptor.dangerous && nativeControlUsesStringListInput(descriptor);
 
   const commit = async (value: unknown = draft) => {
-    if (disabled) {
+    if (disabled || (value === undefined && descriptor.currentValuePaths?.length)) {
       return;
     }
     const work = () => api('/api/v1/whatsapp/native-controls/mutate', {
@@ -353,13 +359,19 @@ function NativeControlField(props: {
       <Space direction="vertical" size="small" className="full-width">
         <Space wrap>
           <Typography.Text strong>{descriptor.label}</Typography.Text>
-          <Tag>{descriptor.area}</Tag>
-          <Tag color={descriptor.implementation === 'implemented' ? 'green' : descriptor.implementation === 'experimental' ? 'orange' : 'default'}>{descriptor.implementation}</Tag>
-          {descriptor.dangerous ? <Tag color="red">dangerous</Tag> : null}
         </Space>
         <Typography.Text type="secondary">{descriptor.description}</Typography.Text>
-        {!availability.enabled ? <Alert type="warning" showIcon message={availability.reason ?? 'Unavailable for this target.'} /> : null}
-        {!actionLike ? (
+        {displayOnly ? <Typography.Text>{draft === 'hidden' ? 'Hidden' : draft === 'visible' ? 'Visible' : 'Unknown'}</Typography.Text> : null}
+        {!availability.enabled && !displayOnly ? <Alert type="info" showIcon message={availability.reason ?? 'Unavailable for this target.'} /> : null}
+        {descriptor.mutationKind === 'image' ? <GroupPhotoInput disabled={disabled} onChange={setDraft} /> : null}
+        {selectMessage || selectGroup ? <NativeTargetPicker
+          kind={selectMessage ? 'message' : 'group'}
+          runtimeBindingId={props.runtimeBindingId}
+          chatId={props.chatId}
+          disabled={disabled}
+          onChange={value => setDraft(selectMessage ? { messageId: value } : { childChatId: value })}
+        /> : null}
+        {!actionLike && !displayOnly && descriptor.mutationKind !== 'image' && !selectMessage && !selectGroup ? (
           <NativeControlInput
             descriptor={descriptor}
             draft={draft}
@@ -376,15 +388,18 @@ function NativeControlField(props: {
             }}
           />
         ) : null}
-        <Button
-          disabled={disabled || operationPending}
+        {!displayOnly ? <Button
+          disabled={disabled || operationPending ||
+            (descriptor.currentValuePaths?.length ? draft === undefined : false) ||
+            (selectMessage && !recordValue(draft)?.messageId) || (selectGroup && !recordValue(draft)?.childChatId) ||
+            (descriptor.mutationKind === 'image' && !(recordValue(draft)?.photo || recordValue(draft)?.remove))}
           loading={operationPending}
           danger={descriptor.dangerous}
           icon={descriptor.dangerous ? <ShieldAlert size={15} /> : <Play size={15} />}
           onClick={() => void commit()}
         >
-          {operationPending ? 'Running' : actionLike ? 'Run' : 'Apply'}
-        </Button>
+          {operationPending ? 'Running' : actionLike ? descriptor.label : 'Apply'}
+        </Button> : null}
         {operationPollError ? (
           <Alert
             type="warning"
@@ -393,7 +408,15 @@ function NativeControlField(props: {
             description={`${operationPollError} Status polling will retry automatically.`}
           />
         ) : null}
-        {lastResult !== undefined ? (
+        {inviteUrl ? <Space direction="vertical">
+          <Typography.Text copyable>{inviteUrl}</Typography.Text>
+          <QRCode value={inviteUrl} size={160} bgColor="#ffffff" color="#182928" />
+          <Space wrap>
+            <Button href={inviteUrl} target="_blank" rel="noopener noreferrer">Open invite</Button>
+            {typeof navigator.share === 'function' ? <Button onClick={() => void navigator.share({ url: inviteUrl }).catch(() => undefined)}>Share link</Button> : null}
+          </Space>
+        </Space> : null}
+        {lastResult !== undefined && !inviteUrl ? (
           <>
             <OperationResultSummary result={lastResult} />
             <ResourceView value={lastResult as JsonRecord} />
@@ -641,6 +664,16 @@ function NativeControlInput(props: {
   onChange: (value: unknown) => void;
   onCommit: (value: unknown) => void;
 }): ReactElement {
+  if (props.draft === undefined && (props.descriptor.schema.type === 'boolean' || props.descriptor.schema.type === 'enum')) {
+    const boolean = props.descriptor.schema.type === 'boolean';
+    return <Select aria-label={props.descriptor.label} placeholder="Unknown" disabled={props.disabled}
+      options={boolean ? [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }] : props.descriptor.schema.enum}
+      onChange={choice => {
+        const value = boolean ? choice === 'on' : choice;
+        props.onChange(value);
+        props.onCommit(value);
+      }} />;
+  }
   return (
     <SchemaValueInput
       schema={props.descriptor.schema}
@@ -664,7 +697,8 @@ function nativeControlUsesStringListInput(descriptor: NativeControlDescriptor): 
 }
 
 function nativeControlDraft(control: NativeControlState, defaultValue: unknown): unknown {
-  return control.currentValue ?? defaultValue ?? defaultForNativeSchema(control.descriptor.schema);
+  return control.currentValue ?? defaultValue ??
+    (control.descriptor.currentValuePaths?.length ? undefined : defaultForNativeSchema(control.descriptor.schema));
 }
 
 function nativeControlDraftResetKey(control: NativeControlState, defaultValue: unknown): string {
@@ -1143,22 +1177,19 @@ function MembersTab(props: {
   modal: ReturnType<typeof App.useApp>['modal'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
+  const [query, setQuery] = useState('');
   const participants = props.live?.participants ?? [];
+  const needle = query.trim().toLocaleLowerCase();
+  const matches = participants.filter(participant =>
+    [memberDisplayName(participant, props.live?.contacts), participant.wid, participant.identityId]
+      .some(value => value.toLocaleLowerCase().includes(needle))
+  );
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <NativeControlsPanel
-        chatId={props.group.chatId}
-        runtimeBindingId={props.runtimeBindingId}
-        live={props.live}
-        nativeControls={props.live?.nativeControls}
-        catalogControls={props.nativeCatalogControls}
-        sections={['Group Members', 'Group Admins', 'Community Members', 'Community Admins']}
-        modal={props.modal}
-        run={props.run}
-      />
-      {participants.length ? (
+      {participants.length ? <Input.Search allowClear aria-label="Search members" placeholder="Search members" value={query} onChange={event => setQuery(event.target.value)} /> : null}
+      {matches.length ? (
         <div className="m-list member-list">
-          {participants.map((participant) => {
+          {matches.map((participant) => {
             const displayName = memberDisplayName(participant, props.live?.contacts);
             const phone = /@(s\.whatsapp\.net|c\.us)$/.test(participant.wid) ? `+${participant.wid.split('@')[0]?.split(':')[0]}` : '';
             const named = displayName !== participant.wid;
@@ -1171,7 +1202,17 @@ function MembersTab(props: {
             );
           })}
         </div>
-      ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={props.loading ? 'Loading members…' : 'WhatsApp did not send the member list'} />}
+      ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={props.loading ? 'Loading members…' : needle ? 'No matching members' : 'WhatsApp did not send the member list'} />}
+      <NativeControlsPanel
+        chatId={props.group.chatId}
+        runtimeBindingId={props.runtimeBindingId}
+        live={props.live}
+        nativeControls={props.live?.nativeControls}
+        catalogControls={props.nativeCatalogControls}
+        sections={['Group Members', 'Group Admins', 'Community Members', 'Community Admins']}
+        modal={props.modal}
+        run={props.run}
+      />
     </Space>
   );
 }

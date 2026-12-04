@@ -24,6 +24,8 @@ const GROUP_READ = { lane: 'group_control', priority: 'read' } as const;
  */
 export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   operateContact: GROUP_MUTATION,
+  operateNativeContact: GROUP_MUTATION,
+  operateNativeChatSettings: GROUP_MUTATION,
   operateChat: GROUP_MUTATION,
   start: BYPASS,
   stop: BYPASS,
