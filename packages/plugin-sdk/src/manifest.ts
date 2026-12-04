@@ -37,6 +37,7 @@ export const PLUGIN_EVENT_SUBSCRIPTIONS = [
   'group.scope.covered',
   'group.topology',
   'delivery.authorize',
+  'participant.promotion.authorize',
   'poll.vote',
   'plugin.job',
   'group.dismantled',

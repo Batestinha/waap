@@ -269,6 +269,8 @@ export interface PluginRuntimeHooks {
     envelope: PluginPrivatePollVoteRoutingEnvelope
   ): Promise<PluginPrivatePollVoteRoute | void> | PluginPrivatePollVoteRoute | void;
   onMessage?(event: PluginMessageEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
+  /** A subscribed plugin with policy in this scope can veto a WhatsApp promotion before it is sent. */
+  authorizeParticipantPromotion?(input: { scopeId: string; groupWid: string; participantWid: string }): Promise<boolean> | boolean;
   onParticipantChange?(
     event: PluginParticipantChangeEvent
   ): Promise<PluginAction[] | void> | PluginAction[] | void;
