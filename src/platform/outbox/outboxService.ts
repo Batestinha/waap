@@ -2,6 +2,7 @@ import { formatPrivateDeliveryFallbackText, normalizePrivateDeliveryFallback } f
 import { statisticsOrigin, type StatisticsTraffic } from '../statistics/context';
 import { isDeepStrictEqual } from 'node:util';
 import { crewReservedPrivateSend, isPrivateMessageHeldError, type PrivateMessageHeldError } from '../transport/privateMessageSafety';
+import { isTransportGroupNotFoundError } from '../transport/transportErrors';
 import { CrewPrivateDelivery, type CrewReservationMarker, type CrewRoute } from '../governance/crews/crewPrivateDelivery';
 import type { OperatorContent } from '../operatorConsole/whatsappOperations';
 import { createHash } from 'node:crypto';
@@ -338,8 +339,11 @@ export class OutboxService {
       }
       const failedAt = this.now();
       const errorMessage = error instanceof Error ? error.message : String(error);
-      // Manual sends require inspection after any ambiguous failure before an explicit retry.
-      const exhausted = error instanceof IneligiblePrivateDelivery || claimedAttempts >= MAX_OUTBOX_ATTEMPTS || readOutboxPayload(row).kind === 'operator-message';
+      // Manual sends require inspection after any ambiguous failure before an explicit retry. A group that no longer
+      // exists (12-04: the daemon now says so, and that nothing was sent) never takes the message: no retries, each of
+      // which would read the group again against the account's human-pace budget.
+      const exhausted = error instanceof IneligiblePrivateDelivery || isTransportGroupNotFoundError(error)
+        || claimedAttempts >= MAX_OUTBOX_ATTEMPTS || readOutboxPayload(row).kind === 'operator-message';
       const nextAttemptAt = exhausted
         ? undefined
         : new Date(failedAt.getTime() + OUTBOX_RETRY_DELAY_MS);

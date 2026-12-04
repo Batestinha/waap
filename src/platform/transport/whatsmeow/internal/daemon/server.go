@@ -528,7 +528,7 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 	}
 	response, err := s.mutateTextSend(r.Context(), client, chat, message, extra)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeSendError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
@@ -696,7 +696,7 @@ func (s *Server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 						"poll send deadline expired before provider delivery",
 					)
 				default:
-					writeError(w, http.StatusInternalServerError, guardedErr.Error())
+					writeSendError(w, guardedErr)
 				}
 				return
 			}
@@ -752,7 +752,27 @@ func (s *Server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 	}
 	response, err := client.SendMessage(r.Context(), chat, message, extra)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		// The group is gone: nothing was sent, so this attempt's fresh claim is released as on an expired deadline.
+		if _, _, refused := groupSendRefusal(err); refused && registry != nil {
+			definitelyNotSent, releaseErr := releaseExpiredOutboundPollSendClaim(
+				r.Context(), registry, accountID, chat.String(), idempotencyKey,
+				receiptClaimToken, receiptClaimFresh,
+			)
+			if releaseErr != nil {
+				writeError(w, http.StatusInternalServerError, releaseErr.Error())
+				return
+			}
+			if !definitelyNotSent {
+				writeCodedError(
+					w,
+					http.StatusConflict,
+					"delivery_outcome_unknown",
+					"a prior idempotent poll send attempt may already have reached WhatsApp",
+				)
+				return
+			}
+		}
+		writeSendError(w, err)
 		return
 	}
 	normalized, stored := s.storeOutboundMessage(chat, response.ID, message)
@@ -854,6 +874,17 @@ func (s *Server) sendPollWithHistoryOwnerGuard(
 			}
 			response, err := client.SendMessage(ctx, chat, message, extra)
 			if err != nil {
+				if _, _, refused := groupSendRefusal(err); refused {
+					definitelyNotSent, releaseErr := releaseExpiredOutboundPollSendClaim(
+						ctx, registry, accountID, chat.String(), idempotencyKey, claimToken, claimFresh,
+					)
+					if releaseErr != nil {
+						return releaseErr
+					}
+					if !definitelyNotSent {
+						return errHeldPollPriorOutcomeUnknown
+					}
+				}
 				return err
 			}
 			normalized, stored := s.storeOutboundMessage(chat, response.ID, message)
@@ -1253,7 +1284,7 @@ func (s *Server) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if _, err := client.SendMessage(r.Context(), messageID.chat, client.BuildRevoke(messageID.chat, sender, types.MessageID(messageID.stanzaID))); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeSendError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "submitted"})
@@ -1356,7 +1387,7 @@ func (s *Server) handlePinMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err = client.SendMessage(r.Context(), target.chat, message); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeSendError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -1394,7 +1425,7 @@ func (s *Server) handleUnpinMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err = client.SendMessage(r.Context(), target.chat, message); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeSendError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -3464,6 +3495,30 @@ func (s *Server) groupInfoResponse(w http.ResponseWriter, r *http.Request) (*typ
 		return nil, nil, false
 	}
 	return info, client, true
+}
+
+// groupSendRefusal says whether a send failed because its group no longer exists, or this account is no longer in it.
+// whatsmeow reads a group's members (GetGroupInfo) before it encrypts anything, and only that read returns these
+// errors, so such a send never reached WhatsApp. Before 12-04 these were plain 500s, which callers read as an unknown
+// outcome: Poll Assistant retried an announcement to a deleted group every 30 s for three months.
+func groupSendRefusal(err error) (status int, code string, ok bool) {
+	switch {
+	case errors.Is(err, whatsmeow.ErrGroupNotFound):
+		return http.StatusNotFound, "group_not_found", true
+	case errors.Is(err, whatsmeow.ErrNotInGroup):
+		return http.StatusForbidden, "group_not_member", true
+	}
+	return 0, "", false
+}
+
+// writeSendError reports a failed send or message operation: not sent when its group is gone (groupSendRefusal),
+// otherwise a 500 whose outcome stays unknown, as before.
+func writeSendError(w http.ResponseWriter, err error) {
+	if status, code, ok := groupSendRefusal(err); ok {
+		writeCodedError(w, status, code, err.Error())
+		return
+	}
+	writeError(w, http.StatusInternalServerError, err.Error())
 }
 
 func writeGroupInfoError(w http.ResponseWriter, err error) {
@@ -6690,7 +6745,7 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 	}
 	response, err := client.SendMessage(r.Context(), chat, message, extra)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeSendError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
@@ -6753,7 +6808,7 @@ func (s *Server) handleSendStickerPack(w http.ResponseWriter, r *http.Request) {
 	}
 	response, err := client.SendMessage(r.Context(), chat, message, extra)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeSendError(w, err)
 		return
 	}
 	s.observeAcceptedStickerPack(chat, response, message)

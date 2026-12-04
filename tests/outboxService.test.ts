@@ -17,6 +17,7 @@ import {
 import type { TransportAdapter } from '../src/platform/transport/transportTypes';
 import { bindMessageSlotDelivery } from '../src/platform/delivery/deliverMessageSlot';
 import { PrivateMessageHeldError } from '../src/platform/transport/privateMessageSafety';
+import { TransportGroupNotFoundError } from '../src/platform/transport/transportErrors';
 
 const SELECTED_AT = new Date('2026-09-01T10:00:00.000Z');
 const SENT_AT = new Date('2026-09-01T10:00:00.125Z');
@@ -303,6 +304,24 @@ describe('OutboxService durable retry eligibility', () => {
         status: OutboxStatus.FAILED,
         nextAttemptAt: null,
         lastError: 'still unavailable'
+      }
+    });
+  });
+
+  it('fails at once, without retries, when the group no longer exists (12-04)', async () => {
+    const row = outboxRow({ attempts: 0 });
+    const db = sendDb(row);
+    const transport = transportMock();
+    vi.mocked(transport.sendText).mockRejectedValueOnce(new TransportGroupNotFoundError('failed to get group members: that group does not exist'));
+    const service = outboxService(db, { times: [SELECTED_AT, SENT_AT] });
+
+    await expect(service.sendNext(transport)).resolves.toMatchObject({ kind: 'failed', attempts: 1 });
+    expect(db.outboxMessage.update).toHaveBeenCalledWith({
+      where: { id: row.id },
+      data: {
+        status: OutboxStatus.FAILED,
+        nextAttemptAt: null,
+        lastError: 'failed to get group members: that group does not exist'
       }
     });
   });
