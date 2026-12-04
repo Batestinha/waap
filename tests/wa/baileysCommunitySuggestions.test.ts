@@ -5,6 +5,7 @@ import {
   buildCommunityGroupSuggestionsMexIq,
   buildRejectCommunityGroupSuggestionIq,
   listBaileysCommunityGroupSuggestions,
+  mutateBaileysCommunitySuggestion,
   parseCommunityGroupSuggestionsMexResponse,
   parseRejectCommunityGroupSuggestionResponse,
   rejectBaileysCommunityGroupSuggestion
@@ -19,6 +20,20 @@ const creatorJid = '120363952630421@lid';
 const creatorPnJid = '351999000101@s.whatsapp.net';
 
 describe('Baileys community group suggestion feature gap', () => {
+  it('reads the provisional JID and creator from the native new-subgroup receipt', async () => {
+    const query = vi.fn(async (request: BinaryNode): Promise<BinaryNode> => ({
+      tag: 'iq', attrs: { id: requestId(request), type: 'result' },
+      content: [{ tag: 'sub_group_suggestion', attrs: { jid: childGroupJid, creator: creatorJid, creation: '1760000000' } }]
+    }));
+    expect(await mutateBaileysCommunitySuggestion({ generateMessageTag: () => 'suggest-1', query }, communityJid, joinedSubgroupHintJid, {
+      kind: 'submit-new', title: 'Hidden subgroup', hidden: true
+    })).toEqual({ status: 'submitted', childGroupJid });
+    expect(query.mock.calls[0]?.[0].content).toEqual([{ tag: 'sub_group_suggestion', attrs: {}, content: [
+      { tag: 'subject', attrs: {}, content: Buffer.from('Hidden subgroup') },
+      { tag: 'hidden_group', attrs: {} }
+    ] }]);
+  });
+
   it('enumerates a community with the exact QuerySuggestedGroups MEX shape and joined subgroup hint', async () => {
     const query = vi.fn(async (request: BinaryNode) => mexResponse(requestId(request), [
       suggestionNode(childGroupJid, creatorJid, 'Same display title'),

@@ -117,7 +117,8 @@ export async function mutateBaileysCommunitySuggestion(
     const approval = onlyChild(response, 'sub_group_suggestions_action', 'community group suggestion approval');
     const approved = onlyChild(approval, 'approve', 'community group suggestion approval');
     const row = onlyChild(approved, 'sub_group_suggestion', 'community group suggestion approval');
-    if (row.attrs.error || row.attrs.creator !== proposed.creatorJid || row.attrs.jid !== proposed.childGroupJid) {
+    if (row.attrs.error || nodeChildren(row, 'approved group').length ||
+        row.attrs.creator !== proposed.creatorJid || row.attrs.jid !== proposed.childGroupJid) {
       throw new Error('WhatsApp did not confirm the requested subgroup approval.');
     }
     const current = await listBaileysCommunityGroupSuggestions(socket, communityJid, hintGroupJid);
@@ -141,7 +142,12 @@ export async function mutateBaileysCommunitySuggestion(
     content: [{ tag: 'sub_group_suggestion', attrs: {}, content: contents }]
   }), requestId, 'community group suggestion submission');
   const suggestion = onlyChild(created, 'sub_group_suggestion', 'community group suggestion submission');
-  const row = onlyChild(suggestion, 'group', 'community group suggestion submission');
+  const row = operation.kind === 'submit'
+    ? onlyChild(suggestion, 'group', 'community group suggestion submission')
+    : suggestion;
+  if (operation.kind === 'submit-new') {
+    assertUserJid(requiredAttribute(row, 'creator', 'new group suggestion'), 'new group suggestion creator');
+  }
   const childGroupJid = requiredAttribute(row, 'jid', 'suggested group');
   assertGroupJid(childGroupJid, 'suggested group');
   if (row.attrs.error || nodeChildren(row, 'suggested group').length ||
