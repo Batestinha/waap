@@ -415,11 +415,10 @@ describe('operator console', () => {
         commands: ['/gm restore'],
         status: 'implemented'
       }),
-      expect.objectContaining({
-        id: 'group.discover',
-        commands: ['/gm discover'],
-        status: 'implemented'
-      })
+      ...[
+        'group.list', 'group.discover', 'group.newScope', 'group.attach', 'group.detach',
+        'group.coveragePolicy', 'group.communityInherit'
+      ].map((id) => expect.objectContaining({ id, commands: [], status: 'implemented' }))
     ]));
     expect(manifest.modules.find((module) => module.id === 'plugins')?.actions).toEqual(expect.arrayContaining([
       expect.objectContaining({
@@ -5171,10 +5170,9 @@ describe('operator console', () => {
       invocation: 'private_only',
       newcomerGuideEligible: false
     });
-    expect(byCommand.get('/gm discover')).toMatchObject({
-      operatorConsoleStatus: 'implemented',
-      operatorConsoleActionIds: ['group.discover']
-    });
+    expect([...byCommand.keys()].filter((command) => command.startsWith('/gm ')).sort()).toEqual([
+      '/gm health', '/gm ignore', '/gm ignored', '/gm leave', '/gm restore', '/gm status', '/gm unignore'
+    ]);
     expect(byCommand.get('/ops outbox-retry')).toMatchObject({
       operatorConsoleStatus: 'implemented',
       operatorConsoleActionIds: ['outbox.retry']

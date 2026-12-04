@@ -86,7 +86,7 @@ describe('group recovery commands', () => {
     await expect(route(router, `/gm restore ${GROUP_CHAT_ID}`, privateMessage())).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: `Restored persisted group state for ${GROUP_CHAT_ID}: LEFT -> DISCOVERED, mode=OBSERVE, scopes=Ops(scope-1, kind=GROUP_BUNDLE). This does not rejoin WhatsApp groups or use invite links.`
+        text: `Restored persisted group state for ${GROUP_CHAT_ID}: LEFT -> DISCOVERED, scopes=Ops(scope-1, kind=GROUP_BUNDLE). This does not rejoin WhatsApp groups or use invite links.`
       }
     });
     expect(restoreGroup).toHaveBeenLastCalledWith(GROUP_CHAT_ID, 'admin@c.us');
@@ -126,7 +126,7 @@ describe('group recovery commands', () => {
     await expect(route(router, `/gm ignore ${GROUP_CHAT_ID}`, privateMessage())).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: `Marked group ignored for ${GROUP_CHAT_ID}: ENROLLED -> IGNORED, mode=OBSERVE, scopes preserved=Ops(scope-1, kind=GROUP_BUNDLE).`
+        text: `Marked group ignored for ${GROUP_CHAT_ID}: ENROLLED -> IGNORED, scopes preserved=Ops(scope-1, kind=GROUP_BUNDLE).`
       }
     });
   });
@@ -157,7 +157,7 @@ describe('group recovery commands', () => {
     await expect(route(router, `/gm unignore ${GROUP_CHAT_ID}`, privateMessage())).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: `Unignored group ${GROUP_CHAT_ID}: IGNORED -> DISCOVERED, mode=OBSERVE, scopes preserved=Ops(scope-1, kind=GROUP_BUNDLE).`
+        text: `Unignored group ${GROUP_CHAT_ID}: IGNORED -> DISCOVERED, scopes preserved=Ops(scope-1, kind=GROUP_BUNDLE).`
       }
     });
     expect(unignoreGroup).toHaveBeenLastCalledWith(GROUP_CHAT_ID, 'admin@c.us');
