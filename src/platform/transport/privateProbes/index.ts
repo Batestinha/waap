@@ -574,6 +574,9 @@ async function evaluatePrivateProbeRequest(
 export async function runPrivateProbeInPage(
   request: PrivateProbePageRequest
 ): Promise<PrivateProbePageResult<unknown>> {
+  // This function runs inside WhatsApp Web (privateProbePageBootstrap evaluates its source there), so it may use only
+  // the page's globals and its own declarations, never anything from this module. It can also ship on its own, as a
+  // private-probe bundle, so everything a probe needs in the page belongs inside it.
   const serializeError = (error: any): SerializedPrivateProbeError => ({
     name: typeof error?.name === 'string' ? error.name : undefined,
     message: typeof error?.message === 'string' ? error.message : undefined,
