@@ -197,13 +197,14 @@ function requiredProviderIdForInvocation(
     && methodName !== 'getGroupParticipants'
     && methodName !== 'getGroupParticipantSnapshot'
     && methodName !== 'getGroupCapabilities'
+    && methodName !== 'getChatMessages'
     && methodName !== 'isKnownContact'
   ) {
     return undefined;
   }
   const optionsIndex = methodName === 'sendPoll' || methodName === 'releasePollSendReceipt'
     ? 3
-    : methodName === 'isKnownContact'
+    : methodName === 'getChatMessages' || methodName === 'isKnownContact'
       || GROUP_CONTROL_READ_OPTION_METHODS.has(methodName)
       || methodName === 'releasePollSendReceiptsByOwner'
       || methodName === 'reactivatePollSendHistoryOwner'
@@ -548,7 +549,7 @@ class TransportRouterCore {
       return this.collectPollVotes(args);
     }
     if (methodName === 'getChatMessages') {
-      return this.getChatMessagesWithPrivateReadback(args);
+      return this.getChatMessagesWithPrivateReadback(args, providers);
     }
     if (methodName === 'createGroup') {
       return this.createGroupWithSocketFallback(args);
@@ -617,9 +618,10 @@ class TransportRouterCore {
     };
   }
 
-  private async getChatMessagesWithPrivateReadback(args: readonly unknown[]): Promise<NormalizedMessage[]> {
+  private async getChatMessagesWithPrivateReadback(
+    args: readonly unknown[], providers: readonly TransportProviderBinding[]
+  ): Promise<NormalizedMessage[]> {
     const chatId = String(args[0] ?? '');
-    const providers = this.providersFor('getChatMessages');
     let unavailableError: unknown;
     let emptyPrimaryPrivateResult: NormalizedMessage[] | undefined;
     for (const provider of providers) {

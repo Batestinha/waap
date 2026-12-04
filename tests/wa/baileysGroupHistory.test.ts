@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { createDecipheriv, createHmac, hkdfSync } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { inflateSync } from 'node:zlib';
@@ -5,6 +6,8 @@ import * as baileys from '@whiskeysockets/baileys';
 import type { BinaryNode, WASocket, WAMessage, proto } from '@whiskeysockets/baileys';
 import { describe, expect, it, vi } from 'vitest';
 import { readGroupHistoryAudience, selectGroupHistoryMessages } from '../../src/platform/transport/baileysGroupHistory';
+import { fetchPreJoinGroupMessages, linkedGroupTextMessages } from '../../src/platform/transport/baileysGroupHistorySource';
+import type { NormalizedMessage } from '../../src/platform/transport/transportTypes';
 import { sendBaileysGroupHistory } from '../../src/platform/transport/baileysGroupHistorySender';
 
 const group = '123456789-123@g.us';
@@ -64,6 +67,57 @@ describe('Baileys group history', () => {
       node('prop', { name: 'group_history_message_count_limit', value: '25' })
     ])]));
     expect(await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2)).toMatchObject({ maxMessages: 25, receivers: [peerLid] });
+  });
+
+  it('reads the paired phone in two scoped pages and removes the event listener', async () => {
+    const f = fixture();
+    const events = new EventEmitter();
+    const read = vi.fn(async (_take: number, anchor: WAMessage['key']) => {
+      const first = anchor.id === 'join';
+      const id = first ? 'request-1' : 'request-2';
+      const rows = first ? Array.from({ length: 50 }, (_, i) => message(String(i), at - i - 1, { conversation: 'visible' }))
+        : [message('last', at - 51, { conversation: 'older' })];
+      const emit = (session: string, messages: WAMessage[]) => events.emit('messaging-history.set', {
+        syncType: baileys.proto.HistorySync.HistorySyncType.ON_DEMAND, peerDataRequestSessionId: session, messages
+      });
+      emit('other-request', [message('other', at - 1, { conversation: 'other' })]);
+      emit(id, [...rows, { ...rows[0]!, key: { remoteJid: '999@g.us', id: 'foreign' } }]);
+      return id;
+    });
+    Object.assign(f.socket, { ev: events, fetchMessageHistory: read });
+    const join = message('join', at, {});
+    const result = await fetchPreJoinGroupMessages(baileys, f.socket, group, at, 100, [join]);
+    expect(result).toHaveLength(51);
+    expect(result.some(m => m.key.id === 'other' || m.key.id === 'foreign')).toBe(false);
+    expect(read).toHaveBeenNthCalledWith(1, 50, join.key, at * 1000);
+    expect(read).toHaveBeenNthCalledWith(2, 50, result[49]!.key, (at - 50) * 1000);
+    expect(events.listenerCount('messaging-history.set')).toBe(0);
+  });
+
+  it('shares confirmed plain group text read from another linked device of the same account', async () => {
+    const f = fixture();
+    const text = 'confirmed pre-join text';
+    const raw = { id: { id: 'confirmed', remote: group, fromMe: true }, to: group, fromMe: true, type: 'chat',
+      ack: 1, timestamp: at - 3, body: text, _data: { type: 'chat', t: at - 3, body: text } };
+    const msg = { chatId: group, transportProviderId: 'web', fromMe: true, type: 'chat', body: text, raw } as unknown as NormalizedMessage;
+    const source = { account: '11111@c.us', messages: [msg] };
+    const read = vi.fn(async () => source);
+    await expect(sendBaileysGroupHistory(baileys, f.socket, group, [peer], 100, [], read))
+      .resolves.toMatchObject({ providerId: 'baileys', sharedMessageCount: 1 });
+    expect(read).toHaveBeenCalledWith(group, 100);
+    const only = (partial: Partial<NormalizedMessage>) => linkedGroupTextMessages(baileys, f.socket, group,
+      { ...source, messages: [{ ...msg, ...partial }] }, own);
+    expect(linkedGroupTextMessages(baileys, f.socket, group, { ...source, account: '99999@c.us' }, own)).toEqual([]);
+    expect(only({ chatId: '999@g.us' })).toEqual([]);
+    expect(only({ raw: { ...raw, ack: 0 } })).toEqual([]);
+    expect(only({ raw: { ...raw, id: { ...raw.id, remote: '999@g.us' } } })).toEqual([]);
+    for (const field of ['isEphemeral', 'ephemeralDuration', 'isViewOnce', 'isRevoked', 'lastEditTimestamp']) {
+      expect(only({ raw: { ...raw, _data: { ...raw._data, [field]: 1 } } })).toEqual([]);
+    }
+    f.state.rollout = false;
+    read.mockClear();
+    expect((await sendBaileysGroupHistory(baileys, f.socket, group, [peer], 100, [], read)).skippedReason).toBe('history-disabled');
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('encrypts a decodable newest-first pre-join bundle to the requested devices and sends the group a notice', async () => {

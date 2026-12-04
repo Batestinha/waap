@@ -4,6 +4,8 @@ import { promisify } from 'node:util';
 import { deflate } from 'node:zlib';
 import type { BinaryNode, WASocket, WAMessage, proto } from '@whiskeysockets/baileys';
 import type { GroupHistoryMessageCount } from './transportTypes';
+import { logger } from '../logging/logger';
+import { fetchPreJoinGroupMessages, linkedGroupTextMessages, type ReadLinkedGroupHistory } from './baileysGroupHistorySource';
 import { readGroupHistoryAudience, selectGroupHistoryMessages } from './baileysGroupHistory';
 import { skippedGroupHistoryBundle, type SendGroupHistoryBundleResult } from './groupHistoryBundle';
 
@@ -15,7 +17,7 @@ const ACK_TIMEOUT_MS = 15_000;
 // 1.2.26 port in lib/Socket/extras.js (MIT, see docs/licenses/baileys-group-history.LICENSE).
 export async function sendBaileysGroupHistory(
   baileys: Baileys, socket: WASocket, chatId: string, requested: string[],
-  count: GroupHistoryMessageCount, messages: readonly WAMessage[]
+  count: GroupHistoryMessageCount, messages: readonly WAMessage[], readLinked?: ReadLinkedGroupHistory
 ): Promise<SendGroupHistoryBundleResult> {
   const skip = (reason: 'no-participants' | 'no-history-receivers' | 'history-disabled' | 'no-history-messages') =>
     ({ ...skippedGroupHistoryBundle(chatId, requested, count, reason), providerId: 'baileys' as const });
@@ -26,8 +28,32 @@ export async function sendBaileysGroupHistory(
   const audience = await readGroupHistoryAudience(baileys, socket, chatId, requested, now(), messages);
   if (audience === null) return skip('history-disabled');
   if (!audience) return skip('no-history-receivers');
-  const history = selectGroupHistoryMessages(messages, chatId, audience, count, baileys.jidNormalizedUser(ownJid));
-  if (!history.length) return skip('no-history-messages');
+  const ownLid = socket.user?.lid ?? socket.authState.creds.me?.lid;
+  const author = baileys.jidNormalizedUser(audience.addressingMode === 'lid' ? ownLid ?? ownJid : ownJid);
+  const limit = Math.min(count, audience.maxMessages);
+  const sources = [...messages];
+  const select = () => selectGroupHistoryMessages(sources, chatId, audience, limit, author);
+  let history = select();
+  if (history.length < limit) {
+    const initial = history.length;
+    let linked: WAMessage[] = [];
+    if (readLinked) {
+      try {
+        linked = linkedGroupTextMessages(baileys, socket, chatId, await readLinked(chatId, limit), author);
+      } catch {
+        // An unavailable or disabled read provider does not prevent the linked phone from replying.
+      }
+      sources.push(...linked);
+      history = select();
+    }
+    const phone = history.length < limit
+      ? await fetchPreJoinGroupMessages(baileys, socket, chatId, audience.joinTime, limit, messages) : [];
+    sources.push(...phone);
+    history = select();
+    logger.info({ chatId, cached: messages.length, eligibleCached: initial, linked: linked.length,
+      phone: phone.length, selected: history.length }, 'Read original group messages for the native history share');
+    if (!history.length) return skip('no-history-messages');
+  }
 
   const parts: Uint8Array[] = [];
   for (const message of history) {
@@ -79,7 +105,7 @@ export async function sendBaileysGroupHistory(
     content.push({ tag: 'device-identity', attrs: {}, content: baileys.encodeSignedDeviceIdentity(identity, true) });
   }
   // Membership or group permissions can change while the encrypted file is uploading.
-  const current = await readGroupHistoryAudience(baileys, socket, chatId, requested, now(), messages);
+  const current = await readGroupHistoryAudience(baileys, socket, chatId, requested, now(), sources);
   if (!current || current.joinTime !== audience.joinTime || current.addressingMode !== audience.addressingMode ||
       current.receivers.join(',') !== audience.receivers.join(',') || history.length > current.maxMessages ||
       Number(history[history.length - 1]!.messageTimestamp) < current.joinTime - current.windowSeconds) return skip('no-history-receivers');
