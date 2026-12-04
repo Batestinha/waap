@@ -291,6 +291,7 @@ describe('native WhatsApp controls', () => {
       targetKind: 'group',
       role,
       capabilities: capabilities(),
+      targetFeatures: { groupHistoryBundleSend: true },
       privateProbeStatuses: [{
         id: 'group.historyBundle.send',
         risk: 'mutation',
@@ -310,6 +311,7 @@ describe('native WhatsApp controls', () => {
       targetKind: 'group',
       role,
       capabilities: capabilities(),
+      targetFeatures: { groupHistoryBundleSend: true },
       privateProbeStatuses: [{
         id: 'group.historyBundle.send',
         risk: 'mutation',
