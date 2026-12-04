@@ -45,7 +45,7 @@ export function applyProbeReport(account: AccountReport, response: unknown, regi
   account.probesBuild = version.success ? version.data : null;
   const statuses = new Map(sample.probes.map(probe => [probe.id, probe.status]));
   // Track optional modules after this account first reports them as available.
-  const expected = new Set([...account.expectedProbes, 'session.webVersion.read', 'metadata.chatModel.read']);
+  const expected = new Set([...account.expectedProbes, 'session.webVersion.read', 'chat.messages.read']);
   for (const id of registered) if (statuses.get(id) === 'available') expected.add(id);
   account.expectedProbes = registered.filter(id => expected.has(id));
   for (const key of Object.keys(account.issues)) if (key.startsWith('probe:')) delete account.issues[key];

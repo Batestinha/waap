@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
-import { PRIVATE_PROBES } from '../transport/privateProbes';
+import { ACTIVE_WEB_PRIVATE_PROBES } from '../transport/privateProbes';
 import { applyProbeReport, buildSchema, emptyReport, HOUR, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type AccountReport, type Report, type Target, type ViewerIdentity } from './report';
 import { runWebCompatibilitySuites, type WebCompatibilitySuiteFailure } from './suites';
 import type { ViewportResult } from './viewport';
@@ -10,7 +10,7 @@ import { readViewerIdentity } from './viewerIdentity';
 import { LEASE_KEY, leaseSchema, monitorLock, TEMPORARY_RUNTIME_KEY, temporaryRuntimeSchema } from './runtime';
 
 const pendingProviderReport = z.object({ sessionReadyState: z.enum(['not-started', 'client-created']) });
-const descriptors = PRIVATE_PROBES.map(probe => probe.id);
+const descriptors = ACTIVE_WEB_PRIVATE_PROBES.map(probe => probe.id);
 const DAY = 24 * HOUR;
 
 interface Checks {

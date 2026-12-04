@@ -11,11 +11,11 @@ const signal = new AbortController().signal;
 const target = (sessionId: string) => ({ sessionId, label: sessionId });
 const firstBuild = '2.3000.100';
 const secondBuild = '2.3000.101';
-function health(build = firstBuild, includeMetadata = true) {
+function health(build = firstBuild, includeMessageReadback = true) {
   return { sessionReadyState: 'ready', whatsappWebBuild: build, probes: [
     { id: 'session.webVersion.read', status: 'available' }, { id: 'chat.list.read', status: 'available' },
     { id: 'community.create', status: 'unsupported' },
-    ...(includeMetadata ? [{ id: 'metadata.chatModel.read', status: 'available' }] : [])
+    ...(includeMessageReadback ? [{ id: 'chat.messages.read', status: 'available' }] : [])
   ] };
 }
 function checks() {
@@ -77,8 +77,8 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     state = await checkWebCompatibility(state, [target('test')], runners, signal);
     expect(runners.viewport).toHaveBeenCalledTimes(3);
     expect(runners.suites).toHaveBeenCalledOnce();
-    expect(state.accounts[0]!.issues['probe:metadata.chatModel.read']).toContain('metadata.chatModel.read (missing)');
-    expect(state.accounts[0]!.issues['probe:metadata.chatModel.read']).toContain(secondBuild);
+    expect(state.accounts[0]!.issues['probe:chat.messages.read']).toContain('chat.messages.read (missing)');
+    expect(state.accounts[0]!.issues['probe:chat.messages.read']).toContain(secondBuild);
     expect(state.accounts[0]!.issues['probe:community.create']).toBeUndefined();
   });
 
@@ -178,13 +178,13 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     state = await checkWebCompatibility(state, [target('test')], runners, signal);
     const ids = compatibilityIncidents(state).map(entry => entry.id);
     expect(ids).toContain('whatsapp-web-compatibility:test:viewport');
-    expect(ids).toContain('whatsapp-web-compatibility:test:probe:metadata.chatModel.read');
+    expect(ids).toContain('whatsapp-web-compatibility:test:probe:chat.messages.read');
     runners.probes.mockResolvedValue({ sessionReadyState: 'not-started', probes: [] });
     runners.viewport.mockResolvedValue({ build: null, status: 'busy', detail: 'Test viewer is in use' });
     makeLiveChecksDue(state);
     state = await checkWebCompatibility(state, [target('test')], runners, signal);
     expect(state.accounts[0]!.issues).toMatchObject({ viewport: expect.stringContaining('phone composer'),
-      'probe:metadata.chatModel.read': expect.stringContaining('missing'), probeSession: expect.any(String), viewportSession: expect.any(String) });
+      'probe:chat.messages.read': expect.stringContaining('missing'), probeSession: expect.any(String), viewportSession: expect.any(String) });
     const poll = checks();
     poll.published.mockRejectedValueOnce(new Error('version feed unreachable'));
     const pollOnly = await checkWebCompatibility(state, [target('test')], poll, signal);

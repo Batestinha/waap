@@ -38,21 +38,21 @@ describe('Feature transport capabilities', () => {
     }
   });
 
-  it('keeps owner-only community deactivation inside the Web private-probe boundary', () => {
-    expect(WEB_FEATURE_TRANSPORT_METHOD_NAME_SET.has('deactivateCommunity')).toBe(true);
+  it('routes owner-only parent deactivation through the native Go daemon', () => {
+    expect(WEB_FEATURE_TRANSPORT_METHOD_NAME_SET.has('deactivateCommunity')).toBe(false);
     expect(BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET.has('deactivateCommunity')).toBe(false);
-    expect(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET.has('deactivateCommunity')).toBe(false);
+    expect(WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET.has('deactivateCommunity')).toBe(true);
     expect(transportMethodOwnerProviderId('deactivateCommunity')).toBeUndefined();
   });
 
-  it('starts the lazy Web provider for owner-only community deactivation', async () => {
+  it('sends owner-only deactivation once through the native provider', async () => {
     const whatsmeow = new MockTransportAdapter('whatsmeow@mock');
     const web = new MockTransportAdapter('web@mock');
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
         adapter: whatsmeow,
-        capabilities: transportCapabilitySet(['start', 'stop']),
+        capabilities: transportCapabilitySet(['start', 'stop', 'deactivateCommunity']),
         eventMode: 'full'
       },
       createWebFeatureTransportProvider(web)
@@ -66,12 +66,12 @@ describe('Feature transport capabilities', () => {
     await expect(transport.deactivateCommunity('community@g.us')).resolves.toBeUndefined();
     await transport.stop();
 
-    expect(web.sentMessages).toContainEqual({
+    expect(whatsmeow.sentMessages).toContainEqual({
       chatId: 'community@g.us',
       kind: 'deactivateCommunity',
       payload: {}
     });
-    expect(whatsmeow.sentMessages).toEqual([]);
+    expect(web.sentMessages).toEqual([]);
   });
 
   it('uses Web for poll readback while preferring Baileys for socket feature operations', async () => {

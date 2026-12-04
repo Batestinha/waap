@@ -1775,13 +1775,32 @@ describe('WhatsmeowRpcAdapter', () => {
     });
   });
 
-  it('does not advertise the unsupported owner-only community deactivation IQ', async () => {
-    const fetchImpl = vi.fn<typeof fetch>();
+  it('uses native community and group endpoints and keeps the selected group and setting', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await adapter.deactivateCommunity('community@g.us');
+    await adapter.setCommunityMemberAddEveryoneAllowed('community@g.us', true);
+    await adapter.setCommunityGroupCreateEveryoneAllowed('community@g.us', false);
+    await adapter.setGroupMemberTag('test@g.us', '');
+    await adapter.setGroupReportToAdminMode('test@g.us', true);
+    await adapter.setGroupHistoryShareMode('test@g.us', 'admin_share');
+    expect(fetchImpl.mock.calls.map(([url, init]) => [new URL(String(url)).pathname, JSON.parse(String(init?.body))])).toEqual([
+      ['/v1/communities/deactivate', { chatId: 'community@g.us' }],
+      ['/v1/groups/settings/native/community-member-add', { chatId: 'community@g.us', enabled: true }],
+      ['/v1/groups/settings/native/community-group-create', { chatId: 'community@g.us', enabled: false }],
+      ['/v1/groups/member-tag', { chatId: 'test@g.us', tag: '' }],
+      ['/v1/groups/settings/native/report-to-admin', { chatId: 'test@g.us', enabled: true }],
+      ['/v1/groups/settings/native/history-share', { chatId: 'test@g.us', mode: 'admin_share' }]
+    ]);
+  });
 
-    await expect(adapter.deactivateCommunity('community@g.us'))
-      .rejects.toThrow('does not support deactivateCommunity');
-    expect(fetchImpl).not.toHaveBeenCalled();
+  it('allows the next provider to supply the chat list until a full native sync is available', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ ready: false, chats: [] }))
+      .mockResolvedValueOnce(jsonResponse({ ready: true, chats: [{ chatId: 'test@g.us', context: 'group', lastMessageAt: '2026-12-04T00:00:00Z' }] }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await expect(adapter.getKnownChats()).rejects.toThrow('complete linked-device chat list');
+    await expect(adapter.getKnownChats()).resolves.toEqual([{ chatId: 'test@g.us', context: 'group', lastMessageAt: new Date('2026-12-04T00:00:00Z') }]);
   });
 
   it('derives bounded compound RPC timeouts from every planned primitive mutation', () => {

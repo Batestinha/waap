@@ -60,6 +60,7 @@ import type {
   GroupSettingsPatch,
   GroupSettingsReconciliationResult,
   KnownContact,
+  KnownChat,
   KnownGroup,
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
@@ -1143,6 +1144,20 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.request<string[]>('GET', `/v1/contact-aliases?wid=${encodeURIComponent(wid)}`);
   }
 
+  async getKnownChats(): Promise<KnownChat[]> {
+    const result = await this.request<{
+      ready: boolean;
+      chats: Array<Omit<KnownChat, 'lastMessageAt'> & { lastMessageAt?: string }>;
+    }>('GET', '/v1/chats');
+    if (!result.ready) {
+      throw new TransportProviderUnavailableError('whatsmeow', 'A complete linked-device chat list is not available yet.');
+    }
+    return result.chats.map(({ lastMessageAt, ...chat }) => ({
+      ...chat,
+      ...(lastMessageAt ? { lastMessageAt: new Date(lastMessageAt) } : {})
+    }));
+  }
+
   getKnownGroups(): Promise<KnownGroup[]> {
     return this.request<KnownGroup[]>('GET', '/v1/groups');
   }
@@ -1242,6 +1257,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         participantWids,
         messageTimer: options?.messageTimer,
         autoSendInviteV4: options?.autoSendInviteV4,
+        comment: options?.comment,
         memberAddMode: options?.memberAddMode,
         membershipApprovalMode: options?.membershipApprovalMode,
         isRestrict: options?.isRestrict,
@@ -1292,11 +1308,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return normalizeSuccessfulRpcRateLimitObservation(response, 'createCommunity');
   }
 
-  deactivateCommunity(_chatId: string): Promise<void> {
-    // A w:g2 community-leave IQ can leave a membership, but it does not perform
-    // the owner-only deactivation workflow. Keep that feature gap in the Web
-    // private-probe adapter instead of advertising a misleading native method.
-    return this.unsupported('deactivateCommunity');
+  async deactivateCommunity(chatId: string): Promise<void> {
+    await this.postOk('/v1/communities/deactivate', { chatId }, 'deactivateCommunity');
   }
 
   getGroupMetadataSnapshot(
@@ -1572,8 +1585,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     );
   }
 
-  setGroupMemberTag(_chatId: string, _tag: string): Promise<void> {
-    return this.unsupported('setGroupMemberTag');
+  async setGroupMemberTag(chatId: string, tag: string): Promise<void> {
+    await this.postOk('/v1/groups/member-tag', { chatId, tag }, 'setGroupMemberTag');
   }
 
   async approveMembershipRequest(chatId: string, participantWid: string): Promise<void> {
@@ -1634,20 +1647,20 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     );
   }
 
-  setGroupReportToAdminMode(_chatId: string, _enabled: boolean): Promise<void> {
-    return this.unsupported('setGroupReportToAdminMode');
+  async setGroupReportToAdminMode(chatId: string, enabled: boolean): Promise<void> {
+    await this.postOk('/v1/groups/settings/native/report-to-admin', { chatId, enabled }, 'setGroupReportToAdminMode');
   }
 
-  setGroupHistoryShareMode(_chatId: string, _mode: 'all_member_share' | 'admin_share'): Promise<void> {
-    return this.unsupported('setGroupHistoryShareMode');
+  async setGroupHistoryShareMode(chatId: string, mode: 'all_member_share' | 'admin_share'): Promise<void> {
+    await this.postOk('/v1/groups/settings/native/history-share', { chatId, mode }, 'setGroupHistoryShareMode');
   }
 
-  setCommunityMemberAddEveryoneAllowed(_chatId: string, _enabled: boolean): Promise<void> {
-    return this.unsupported('setCommunityMemberAddEveryoneAllowed');
+  async setCommunityMemberAddEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
+    await this.postOk('/v1/groups/settings/native/community-member-add', { chatId, enabled }, 'setCommunityMemberAddEveryoneAllowed');
   }
 
-  setCommunityGroupCreateEveryoneAllowed(_chatId: string, _enabled: boolean): Promise<void> {
-    return this.unsupported('setCommunityGroupCreateEveryoneAllowed');
+  async setCommunityGroupCreateEveryoneAllowed(chatId: string, enabled: boolean): Promise<void> {
+    await this.postOk('/v1/groups/settings/native/community-group-create', { chatId, enabled }, 'setCommunityGroupCreateEveryoneAllowed');
   }
 
   async setGroupSubject(chatId: string, subject: string): Promise<void> {

@@ -1,6 +1,6 @@
 import type { ChatOperation, ContactOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
 import type { Client as OperatorWebClient } from 'whatsapp-web.js';
-import { Location as WebLocation } from 'whatsapp-web.js';
+import { Location as WebLocation, ScheduledEvent as WebScheduledEvent } from 'whatsapp-web.js';
 import { splitTemplateTransportText } from '../templates/resolvedMessage';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -2132,12 +2132,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   async sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null> {
-    const chat = await this.requireClient().getChatById(chatId);
-    if (chat?.sendScheduledEvent) {
-      const sent = await chat.sendScheduledEvent(event);
-      return { messageId: sent?.id?._serialized };
-    }
-    return this.sendText(chatId, formatScheduledEventFallback(event));
+    const scheduled = new WebScheduledEvent(event.title, event.startsAt, {
+      ...(event.description ? { description: event.description } : {}),
+      ...(event.location ? { location: event.location } : {}),
+      ...(event.endsAt ? { endTime: event.endsAt } : {})
+    });
+    const sent = await this.requireClient().sendMessage(chatId, scheduled);
+    return { messageId: sent?.id?._serialized };
   }
 
   private requireClient(): WhatsappClientLike {
@@ -3171,16 +3172,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       this.messageCache.delete(oldestMessageId);
     }
   }
-}
-
-function formatScheduledEventFallback(event: ScheduledEventInput): string {
-  return [
-    `Event: ${event.title}`,
-    `Starts: ${event.startsAt.toISOString()} (${event.timezone})`,
-    ...(event.endsAt ? [`Ends: ${event.endsAt.toISOString()} (${event.timezone})`] : []),
-    ...(event.location ? [`Location: ${event.location}`] : []),
-    ...(event.description ? ['', event.description] : [])
-  ].join('\n');
 }
 
 function rawMessageLike(value: unknown): value is { getQuotedMessage?: () => Promise<unknown> } {
