@@ -326,7 +326,7 @@ function groupHistoryPrivateProbesAvailable(report: TransportPrivateProbeHealthR
       .filter((probe) => probe.status === 'available')
       .map((probe) => probe.id)
   );
-  return available.has('group.historyBundle.check') && available.has('group.historyBundle.send');
+  return available.has('group.historyBundle.check');
 }
 
 type LiveDetailEvidence<T> =

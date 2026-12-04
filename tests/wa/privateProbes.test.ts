@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import {
+  ACTIVE_WEB_PRIVATE_PROBES, PRIVATE_PROBES,
   detectPrivateProbe,
   executePrivateProbe,
   formatSerializedPrivateProbeError,
@@ -9,62 +10,11 @@ import {
 } from '../../src/platform/transport/privateProbes';
 
 describe('WhatsApp private probes', () => {
-  it('requests a pairing code without requiring the AuthStore alias', async () => {
-    const pairing = {
-      setPairingType: vi.fn(),
-      initializeAltDeviceLinking: vi.fn(async () => undefined),
-      startAltLinkingFlow: vi.fn(async () => 'ABCD1234')
-    };
-
-    await withPageGlobals({
-      AuthStore: undefined,
-      require: (moduleName: string) => {
-        if (moduleName === 'WAWebAltDeviceLinkingApi') {
-          return pairing;
-        }
-        throw new Error(`missing ${moduleName}`);
-      }
-    }, async () => {
-      await expect(executePrivateProbe(fakePage(), 'session.pairingCode.request', {
-        phoneNumber: '351912345678',
-        showNotification: false
-      })).resolves.toEqual({ code: 'ABCD1234' });
-    });
-
-    expect(pairing.setPairingType).toHaveBeenCalledWith('ALT_DEVICE_LINKING');
-    expect(pairing.initializeAltDeviceLinking).toHaveBeenCalledOnce();
-    expect(pairing.startAltLinkingFlow).toHaveBeenCalledWith('351912345678', false);
-  });
-
-  it('waits for the page-side pairing API to become ready', async () => {
-    const pairing = {
-      setPairingType: vi.fn(),
-      initializeAltDeviceLinking: vi.fn(async () => undefined),
-      startAltLinkingFlow: vi.fn(async () => 'ABCD1234')
-    };
-    let ready = false;
-    const timer = setTimeout(() => {
-      ready = true;
-    }, 20);
-
-    try {
-      await withPageGlobals({
-        AuthStore: undefined,
-        require: (moduleName: string) => {
-          if (moduleName === 'WAWebAltDeviceLinkingApi' && ready) {
-            return pairing;
-          }
-          throw new Error(`missing ${moduleName}`);
-        }
-      }, async () => {
-        await expect(executePrivateProbe(fakePage(), 'session.pairingCode.request', {
-          phoneNumber: '351912345678',
-          showNotification: true
-        })).resolves.toEqual({ code: 'ABCD1234' });
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+  it('keeps only the eligibility check active and excludes the eight library operations from signed dispatch', () => {
+    expect(ACTIVE_WEB_PRIVATE_PROBES.map(p => p.id)).toEqual(['group.historyBundle.check']);
+    const ids = PRIVATE_PROBES.map(p => p.id);
+    for (const id of ['session.webVersion.read', 'session.pairingCode.request', 'poll.votes.read', 'chat.list.read', 'chat.messages.read',
+      'group.participant.add', 'group.participant.inviteV4.send', 'group.historyBundle.send']) expect(ids).not.toContain(id);
   });
 
   it('detects community creation under the current module name', async () => {
@@ -113,82 +63,8 @@ describe('WhatsApp private probes', () => {
   });
 
   it('installs the esbuild name helper before serialized page probe execution', async () => {
-    await withPageGlobals({
-      Debug: { VERSION_STR: '2.3000.1' }
-    }, async () => {
-      await expect(detectPrivateProbe(serializingPage(), 'session.webVersion.read')).resolves.toMatchObject({
-        status: 'available',
-        detail: 'Detected WhatsApp Web build 2.3000.1.'
-      });
-    });
-  });
-
-  it('reads poll vote rows directly from the WhatsApp Web vote table', async () => {
-    const storedPollId = 'true_group@g.us_3EB0POLL_sender:25@lid';
-    const webPollId = 'true_group@g.us_3EB0POLL_sender@lid';
-    const pollMessage = {
-      id: { _serialized: webPollId },
-      pollOptions: [
-        { localId: 0, name: '1) Going' },
-        { localId: 1, name: '2) Need a ride' }
-      ]
-    };
-    const rowsByParent = new Map<string, unknown[]>([
-      [webPollId, [
-        {
-          sender: { user: 'voter', server: 'lid' },
-          senderTimestampMs: 1784233166156,
-          selectedOptionLocalIds: Uint8Array.from([1]).buffer
-        }
-      ]]
-    ]);
-
-    await withPageGlobals({
-      WWebJS: {
-        getMessageModel: (message: typeof pollMessage) => message
-      },
-      require: (moduleName: string) => {
-        switch (moduleName) {
-          case 'WAWebCollections':
-            return {
-              Msg: {
-                get: (messageId: string) => messageId === webPollId ? pollMessage : undefined,
-                getMessagesById: async (messageIds: string[]) => ({
-                  messages: messageIds.flatMap((messageId) => messageId === webPollId ? [pollMessage] : [])
-                })
-              }
-            };
-          case 'WAWebMsgKey':
-            return { fromString: (messageId: string) => ({ toString: () => messageId }) };
-          case 'WAWebPollsVotesSchema':
-            return {
-              getTable: () => ({
-                equals: async (_fields: string[], parentKey: string) => rowsByParent.get(parentKey) ?? []
-              })
-            };
-          default:
-            throw new Error(`missing ${moduleName}`);
-        }
-      }
-    }, async () => {
-      await expect(detectPrivateProbe(fakePage(), 'poll.votes.read')).resolves.toMatchObject({
-        status: 'available'
-      });
-      await expect(executePrivateProbe(fakePage(), 'poll.votes.read', {
-        pollWaMsgIds: [storedPollId, webPollId]
-      })).resolves.toEqual({
-        pollFound: true,
-        votes: [{
-          pollWaMsgId: webPollId,
-          pollChatId: 'group@g.us',
-          voterWid: 'voter@lid',
-          selectedOptions: [{ id: '1', name: '2) Need a ride', number: 2 }],
-          selectedOptionIds: ['1'],
-          selectedOptionNames: ['2) Need a ride'],
-          selectedOptionNumbers: [2],
-          interactedAt: '2026-07-16T20:19:26.156Z'
-        }]
-      });
+    await withPageGlobals({ require: historyBundleRequire() }, async () => {
+      await expect(detectPrivateProbe(serializingPage(), 'group.historyBundle.check')).resolves.toMatchObject({ status: 'available' });
     });
   });
 
@@ -589,9 +465,7 @@ describe('WhatsApp private probes', () => {
       await expect(detectPrivateProbe(fakePage(), 'group.historyBundle.check')).resolves.toMatchObject({
         status: 'available'
       });
-      await expect(detectPrivateProbe(fakePage(), 'group.historyBundle.send')).resolves.toMatchObject({
-        status: 'available'
-      });
+
     });
   });
 
@@ -642,135 +516,6 @@ describe('WhatsApp private probes', () => {
     });
 
     expect(sendPeerDataOperationRequest).toHaveBeenCalledWith(3, { chatId: 'group@g.us' });
-  });
-
-  it('lists loaded chats and reads recent messages directly from ChatStore', async () => {
-    const oldMessage = chatStoreMessage('old-message', 'hello before');
-    const recentMessage = chatStoreMessage('recent-message', 'hello now');
-    const loadEarlierMsgs = vi.fn(async () => [oldMessage]);
-    const chat = {
-      id: { _serialized: 'alice@c.us' },
-      formattedTitle: 'Alice Example',
-      timestamp: 1784116800,
-      msgs: {
-        getModelsArray: () => [recentMessage]
-      }
-    };
-
-    await withPageGlobals({
-      WWebJS: {
-        getMessageModel: (message: ReturnType<typeof chatStoreMessage>) => message.serialize()
-      },
-      require: (moduleName: string) => {
-        switch (moduleName) {
-          case 'WAWebCollections':
-            return { Chat: { getModelsArray: () => [chat] } };
-          case 'WAWebChatLoadMessages':
-            return { loadEarlierMsgs };
-          default:
-            throw new Error(`missing ${moduleName}`);
-        }
-      }
-    }, async () => {
-      await expect(detectPrivateProbe(fakePage(), 'chat.list.read')).resolves.toMatchObject({
-        status: 'available'
-      });
-      await expect(detectPrivateProbe(fakePage(), 'chat.messages.read')).resolves.toMatchObject({
-        status: 'available'
-      });
-      await expect(executePrivateProbe(fakePage(), 'chat.list.read')).resolves.toEqual([{
-        chatId: 'alice@c.us',
-        displayName: 'Alice Example',
-        isGroup: false,
-        lastMessageTimestamp: 1784116800
-      }]);
-      await expect(executePrivateProbe(fakePage(), 'chat.messages.read', {
-        chatId: 'alice@c.us',
-        limit: 2
-      })).resolves.toEqual([
-        oldMessage.serialize(),
-        recentMessage.serialize()
-      ]);
-    });
-
-    expect(loadEarlierMsgs).toHaveBeenCalledWith({ chat });
-  });
-
-  it.each([true, false])('uses post-join membership, join time and the true eligible count (eligible=%s)', async (eligible) => {
-    const joinTime = Math.floor(Date.now() / 1000) - 60;
-    const wid = (id: string) => ({ _serialized: id });
-    const member = { id: wid('321@lid'), contact: { phoneNumber: wid('123@c.us') }, joinTime };
-    const group = { id: wid('456@g.us'), participants: { getModelsArray: () => [member] } };
-    const send = vi.fn(async () => ({ bundleAcked: true, noticeAcked: true }));
-    const legacy = historyBundleRequire({ isGroupHistorySenderEnabled: () => false, sendHistoryBundleAction: send });
-    const check = vi.fn(async () => ({ eligible, messageCount: 1 }));
-    const modules: Record<string, unknown> = {
-      WAWebGroupHistoryGating: { isGroupHistorySenderEnabled: () => false, isGroupHistoryPostJoinSenderEnabled: () => true },
-      WAWebCollections: { WAWebGroupMetadataCollection: { find: async () => group } },
-      WAWebGroupHistoryPostJoinEligibility: { groupContextFromMetadata: (g: unknown) => g, getPostJoinHistoryGroupEligibility: () => ({ eligible: true }) },
-      WAWebGroupHistoryPostJoinEligibilityFull: { isEligibleForPostJoinHistoryFull: check },
-      WAWebUserUtils: { isMeAccount: () => false },
-      WAWebGroupHistoryRestrictionHelper: { isPostJoinHistoryRestrictedWid: () => false,
-        filterParticipants: (receivers: unknown[]) => ({ historyReceivers: receivers, nonHistoryReceivers: [] }) }
-    };
-    await withPageGlobals({ require: (id: string) => modules[id] ?? legacy(id) }, async () => {
-      const input = { groupId: '456@g.us', postJoin: true, selectedMessageCount: 100, participantWids: ['123@c.us'] };
-      await expect(executePrivateProbe(fakePage(), 'group.historyBundle.check', input)).resolves.toEqual({ enabled: true });
-      const result = await executePrivateProbe(fakePage(), 'group.historyBundle.send', input);
-      expect(result).toMatchObject({ historyReceiverCount: eligible ? 1 : 0 });
-      if (eligible) {
-        expect(send).toHaveBeenCalledWith('456@g.us', [member.id], [], 1, joinTime);
-        expect(result).toMatchObject({ sharedMessageCount: 1 });
-      } else {
-        expect(send).not.toHaveBeenCalled();
-      }
-    });
-  });
-  it('sends a group history bundle through the managed probe', async () => {
-    const sendHistoryBundleAction = vi.fn(async () => ({ bundleAcked: true, noticeAcked: true }));
-    await withPageGlobals({
-      require: historyBundleRequire({ sendHistoryBundleAction })
-    }, async () => {
-      await expect(executePrivateProbe(fakePage(), 'group.historyBundle.send', {
-        groupId: 'group@g.us',
-        participantWids: ['user@c.us'],
-        selectedMessageCount: '50'
-      })).resolves.toMatchObject({
-        selectedMessageCount: 50,
-        requestedParticipantWids: ['user@c.us'],
-        historyReceiverCount: 1,
-        nonHistoryReceiverCount: 0
-      });
-    });
-
-    expect(sendHistoryBundleAction).toHaveBeenCalledWith(
-      'group@g.us',
-      [{ _serialized: 'user@c.us' }],
-      [],
-      50,
-      expect.any(Number)
-    );
-  });
-
-  it.each([undefined, { bundleAcked: false, noticeAcked: true }, { bundleAcked: true, noticeAcked: false }])(
-    'does not confirm a share with a missing or negative receipt', async receipt => {
-      await withPageGlobals({ require: historyBundleRequire({ sendHistoryBundleAction: vi.fn(async () => receipt) }) }, async () => {
-        await expect(executePrivateProbe(fakePage(), 'group.historyBundle.send', {
-          groupId: 'group@g.us', participantWids: ['user@c.us'], selectedMessageCount: 100
-        })).rejects.toThrow('acknowledge');
-      });
-    });
-
-  it('fails closed when group history sending is gated off', async () => {
-    await withPageGlobals({
-      require: historyBundleRequire({ isGroupHistorySenderEnabled: () => false })
-    }, async () => {
-      await expect(executePrivateProbe(fakePage(), 'group.historyBundle.send', {
-        groupId: 'group@g.us',
-        participantWids: ['user@c.us'],
-        selectedMessageCount: 25
-      })).rejects.toThrow('WhatsApp group-history sender is not enabled for this group.');
-    });
   });
 
   it('sets a group member tag through the current member-label send action', async () => {
@@ -898,9 +643,10 @@ describe('WhatsApp private probes', () => {
     });
   });
 
-  it('keeps raw Puppeteer page evaluation inside the private probe layer', () => {
+  it('limits transport page evaluation to the signed probes and the public WA-JS adapter', () => {
     const offenders = sourceFiles(join(process.cwd(), 'src/platform/transport'))
       .filter((filePath) => !filePath.replaceAll('\\', '/').includes('/privateProbes/'))
+      .filter((filePath) => !filePath.endsWith('/whatsappWebLibrary.ts'))
       .flatMap((filePath) => {
         const source = readFileSync(filePath, 'utf8');
         return /(?:pupPage|page|client\.pupPage)\.evaluate\s*\(/.test(source)

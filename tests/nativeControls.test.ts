@@ -293,7 +293,7 @@ describe('native WhatsApp controls', () => {
       capabilities: capabilities(),
       targetFeatures: { groupHistoryBundleSend: true },
       privateProbeStatuses: [{
-        id: 'group.historyBundle.send',
+        id: 'group.historyBundle.check',
         risk: 'mutation',
         modules: ['WAWebGroupHistoryGating'],
         fallback: 'unsupported',
@@ -304,7 +304,7 @@ describe('native WhatsApp controls', () => {
     })).toMatchObject({
       visible: true,
       enabled: false,
-      reason: 'Private WhatsApp Web probe group.historyBundle.send is degraded: WWebJS.getChat is unavailable.'
+      reason: 'Private WhatsApp Web probe group.historyBundle.check is degraded: WWebJS.getChat is unavailable.'
     });
 
     expect(nativeControlAvailability(descriptor!, {
@@ -313,7 +313,7 @@ describe('native WhatsApp controls', () => {
       capabilities: capabilities(),
       targetFeatures: { groupHistoryBundleSend: true },
       privateProbeStatuses: [{
-        id: 'group.historyBundle.send',
+        id: 'group.historyBundle.check',
         risk: 'mutation',
         modules: ['WAWebGroupHistoryGating'],
         fallback: 'unsupported',
@@ -342,7 +342,7 @@ describe('native WhatsApp controls', () => {
         groupHistoryBundleSend: false
       },
       privateProbeStatuses: [{
-        id: 'group.historyBundle.send',
+        id: 'group.historyBundle.check',
         risk: 'mutation',
         modules: ['WAWebSendHistoryBundleAction'],
         fallback: 'unsupported',
@@ -360,7 +360,7 @@ describe('native WhatsApp controls', () => {
       role,
       capabilities: capabilities(),
       privateProbeStatuses: [{
-        id: 'group.historyBundle.send',
+        id: 'group.historyBundle.check',
         risk: 'mutation',
         modules: ['WAWebSendHistoryBundleAction'],
         fallback: 'unsupported',

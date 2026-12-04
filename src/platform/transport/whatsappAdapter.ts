@@ -16,6 +16,7 @@ import {
 } from './messageIds';
 import { normalizeWhatsappWebMessage } from './whatsappWebNormalizer';
 import { downloadProfilePictureUrl } from './profilePicture';
+import { whatsappWebLibrary } from './whatsappWebLibrary';
 import { normalizePollVote, normalizePollVoteEvent } from './pollVoteNormalizer';
 import { mergePollVoteRevision } from './pollVoteOrdering';
 import { acceptedPairingCode } from './pairingCode';
@@ -49,8 +50,7 @@ import {
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 import {
   groupHistoryMessageCount,
-  skippedGroupHistoryBundle,
-  type SendGroupHistoryBundleOptions,
+  type PrepareAddedGroupHistory,
   type SendGroupHistoryBundleResult
 } from './groupHistoryBundle';
 import {
@@ -65,11 +65,7 @@ import {
   type PrivateProbeCreatedCommunity,
   type PrivateProbeCreatedGroup,
   type PrivateProbeHistoryBundleCheckResult,
-  type PrivateProbeHistoryBundleResult,
   type PrivateProbeId,
-  type PrivateProbeKnownChat,
-  type PrivateProbeParticipantAddResult,
-  type PrivateProbePollVoteReadback,
   type PrivateProbeQuoteInspectResult,
   type PrivateProbeState
 } from './privateProbes';
@@ -195,6 +191,7 @@ interface PrivateSendRequest {
 }
 
 interface WhatsappWebJsAdapterOptions {
+  prepareAddedGroupHistory?: PrepareAddedGroupHistory;
   messageCacheLimit?: number | undefined;
   createClient?: ((config: AppConfig) => WhatsappClientLike) | undefined;
   nativeGroupMutationPacer?: NativeGroupMutationPacer | undefined;
@@ -233,6 +230,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private readonly deliveredMessageIds = new Set<string>();
   private readonly messageCacheLimit: number;
   private readonly createClient: (config: AppConfig) => WhatsappClientLike;
+  private readonly prepareAddedGroupHistory: PrepareAddedGroupHistory | undefined;
   private readonly nativeGroupMutations: NativeGroupMutationPacer;
   private pairingCodeRequest: Promise<TransportPairingCode> | undefined;
   private lastPairingCodeRequestAt = 0;
@@ -251,6 +249,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     private readonly config: AppConfig,
     options: WhatsappWebJsAdapterOptions = {}
   ) {
+    this.prepareAddedGroupHistory = options.prepareAddedGroupHistory;
     this.messageCacheLimit = normalizeMessageCacheLimit(options.messageCacheLimit);
     this.createClient = options.createClient ?? ((config) => createWhatsappClient(config) as WhatsappClientLike);
     this.nativeGroupMutations = options.nativeGroupMutationPacer ?? new NativeGroupMutationPacer();
@@ -489,14 +488,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       this.lastPairingCodeRequestAt = Date.now();
       logger.info('WhatsApp pairing code received. Enter it from the dedicated WhatsApp session linked-devices screen.');
       await this.handlers.onPairingCode?.(code);
-      return acceptedPairingCode(code, 'whatsapp-web.js:session.pairingCode.request');
+      return acceptedPairingCode(code, 'wa-js:conn.genLinkDeviceCodeForPhoneNumber');
     } catch (error) {
       if (isPairingCodeRateLimitError(error)) {
         this.lastPairingCodeRequestAt = Date.now();
       }
-      this.recordRawError('session.pairingCode.request', error, {
+      this.recordRawError('wa-js.pairingCode', error, {
         phoneNumber,
-        source: 'private-probe'
+        source: 'wa-js'
       });
       return this.failPairingCodeRequest(error);
     }
@@ -516,20 +515,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         const readinessTimeoutMs = Math.max(1000, deadline - Date.now());
-        const result = await this.executePrivateProbe<{ code: string }>('session.pairingCode.request', {
-          phoneNumber,
-          showNotification,
-          readinessTimeoutMs
-        });
-        return result.code;
+        return await whatsappWebLibrary.pairingCode(client.pupPage, phoneNumber, showNotification, readinessTimeoutMs);
       } catch (error) {
         if (!isTransientPageContextError(error) || attempt === 3 || Date.now() + 250 >= deadline) {
-          const message = errorMessage(error);
-          const pairingMessage = message.replace(
-            'WhatsApp rejected private probe request',
-            'WhatsApp rejected pairing code request'
-          );
-          throw pairingMessage === message ? error : new Error(pairingMessage);
+          throw error;
         }
         await sleep(250);
       }
@@ -820,80 +809,38 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const client = this.requireClient();
     const candidatePollWaMsgIds = whatsAppMessageIdAliases(pollWaMsgId);
     const votesByVoter = new Map<string, PollVoteUpdate>();
-    let sawAliasResult = false;
-    let lastError: unknown;
-    for (const candidatePollWaMsgId of candidatePollWaMsgIds) {
-      try {
-        const votes = client.getPollVotes
-          ? await client.getPollVotes(candidatePollWaMsgId)
-          : await this.messageCache.get(candidatePollWaMsgId)?.getPollVotes?.();
-        if (!Array.isArray(votes)) {
-          continue;
-        }
-        sawAliasResult = true;
-        for (const vote of votes) {
-          const normalized = normalizePollVote(vote);
-          if (normalized) {
-            const existing = votesByVoter.get(normalized.voterWid);
-            votesByVoter.set(normalized.voterWid, mergePollVoteRevision(existing, normalized));
-          }
-        }
-      } catch (error) {
-        lastError = error;
-        logger.debug({ error, pollWaMsgId: candidatePollWaMsgId }, 'Unable to read WhatsApp Web poll votes for message id alias');
+    let readError = false;
+    const collect = (votes: any[]) => {
+      let complete = true;
+      for (const vote of votes) {
+        const normalized = normalizePollVote(vote);
+        if (!normalized) { complete = false; continue; }
+        votesByVoter.set(normalized.voterWid, mergePollVoteRevision(votesByVoter.get(normalized.voterWid), normalized));
       }
-    }
-    if (votesByVoter.size > 0) {
-      return {
-        pollWaMsgId,
-        coverage: 'complete',
-        source: 'whatsapp-web.js',
-        votes: [...votesByVoter.values()]
-      };
-    }
-    try {
-      const privateReadback = await this.executePrivateProbe<PrivateProbePollVoteReadback>('poll.votes.read', {
-        pollWaMsgIds: candidatePollWaMsgIds
-      });
-      const privateVotes = Array.isArray(privateReadback?.votes) ? privateReadback.votes : [];
-      for (const vote of privateVotes) {
-        const interactedAt = vote.interactedAt ? new Date(vote.interactedAt) : undefined;
-        const normalized: PollVoteUpdate = {
-          pollWaMsgId: vote.pollWaMsgId,
-          ...(vote.pollChatId ? { pollChatId: vote.pollChatId } : {}),
-          voterWid: vote.voterWid,
-          selectedOptions: vote.selectedOptions,
-          selectedOptionIds: vote.selectedOptionIds,
-          selectedOptionNames: vote.selectedOptionNames,
-          selectedOptionNumbers: vote.selectedOptionNumbers,
-          ...(interactedAt && !Number.isNaN(interactedAt.getTime()) ? { interactedAt } : {})
-        };
-        const existing = votesByVoter.get(vote.voterWid);
-        votesByVoter.set(vote.voterWid, mergePollVoteRevision(existing, normalized));
-      }
-      if (privateReadback?.pollFound) {
-        return {
-          pollWaMsgId,
-          coverage: 'complete',
-          source: 'whatsapp-web.js-private-probe',
-          votes: [...votesByVoter.values()]
-        };
-      }
-    } catch (error) {
-      lastError = error;
-      logger.debug({ error, pollWaMsgId }, 'Unable to read WhatsApp Web poll votes through private probe');
-    }
-    return {
-      pollWaMsgId,
-      coverage: 'incomplete',
-      source: 'whatsapp-web.js',
-      votes: [],
-      reason: sawAliasResult
-        ? 'public_readback_empty_private_probe_inconclusive'
-        : lastError
-          ? 'public_and_private_readback_unavailable'
-          : 'poll_not_found'
+      return complete;
     };
+    let publicComplete = false;
+    for (const id of candidatePollWaMsgIds) {
+      try {
+        const votes = client.getPollVotes ? await client.getPollVotes(id) : await this.messageCache.get(id)?.getPollVotes?.();
+        if (Array.isArray(votes) && votes.length && collect(votes)) publicComplete = true;
+      } catch { readError = true; }
+    }
+    if (publicComplete) return { pollWaMsgId, coverage: 'complete', source: 'whatsapp-web.js', votes: [...votesByVoter.values()] };
+    let found = false;
+    let unreadableVote = false;
+    if (client.pupPage) {
+      for (const id of candidatePollWaMsgIds) {
+        try {
+          // WA-JS verifies that the parent exists and is a poll before returning an empty list.
+          if (collect(await whatsappWebLibrary.pollVotes(client.pupPage, id))) found = true;
+          else unreadableVote = true;
+        } catch { readError = true; }
+      }
+    }
+    if (found) return { pollWaMsgId, coverage: 'complete', source: 'wa-js', votes: [...votesByVoter.values()] };
+    return { pollWaMsgId, coverage: 'incomplete', source: unreadableVote ? 'wa-js' : 'whatsapp-web.js', votes: [...votesByVoter.values()],
+      reason: unreadableVote ? 'poll_readback_incomplete' : readError ? 'poll_readback_unavailable' : 'poll_not_found' };
   }
 
   async syncChatHistory(chatId: string): Promise<boolean> {
@@ -1112,30 +1059,28 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async getKnownChats(): Promise<KnownChat[]> {
     await this.waitForReady('getKnownChats');
-    try {
-      const chats = await this.requireClient().getChats();
-      return chats
-        .map((chat) => {
-          const chatId = chat.id?._serialized ?? chat.id?.id ?? '';
-          const displayName = cleanDisplayName(chat.name) ??
-            cleanDisplayName(chat.formattedTitle) ??
-            cleanDisplayName(chat.contact?.name) ??
-            cleanDisplayName(chat.contact?.pushname) ??
-            cleanDisplayName(chat.groupMetadata?.subject);
-          const lastMessageAt = timestampDate(chat.timestamp ?? chat.lastMessage?.timestamp);
-          return {
-            chatId,
-            ...(displayName ? { displayName } : {}),
-            context: chat.isGroup || chatId.endsWith('@g.us') ? 'group' as const : 'private' as const,
-            ...(lastMessageAt ? { lastMessageAt } : {})
-          };
-        })
-        .filter((chat) => chat.chatId.length > 0);
-    } catch (error) {
-      this.recordRawError('chat.list.read.public', error, undefined, 'debug');
-      logger.debug({ error }, 'Unable to list WhatsApp chats through public Web API; trying private read probe');
-      return this.getKnownChatsFromPrivateProbe();
-    }
+    const client = this.requireClient();
+    const chats = await client.getChats().catch(error => {
+      this.recordRawError('getChats', error, undefined, 'debug');
+      return whatsappWebLibrary.chats(this.requireLibraryPage());
+    });
+    return chats
+      .map((chat) => {
+        const chatId = chat.id?._serialized ?? chat.id?.id ?? '';
+        const displayName = cleanDisplayName(chat.name) ??
+          cleanDisplayName(chat.formattedTitle) ??
+          cleanDisplayName(chat.contact?.name) ??
+          cleanDisplayName(chat.contact?.pushname) ??
+          cleanDisplayName(chat.groupMetadata?.subject);
+        const lastMessageAt = timestampDate(chat.timestamp ?? chat.lastMessage?.timestamp);
+        return {
+          chatId,
+          ...(displayName ? { displayName } : {}),
+          context: chat.isGroup || chatId.endsWith('@g.us') ? 'group' as const : 'private' as const,
+          ...(lastMessageAt ? { lastMessageAt } : {})
+        };
+      })
+      .filter((chat) => chat.chatId.length > 0);
   }
 
   async getCommunityLinkedGroups(parentCommunityJid: string): Promise<CommunityLinkedGroup[]> {
@@ -1462,18 +1407,26 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   async getChatMessages(chatId: string, options: ChatMessageFetchOptions = {}): Promise<NormalizedMessage[]> {
     await this.waitForReady('getChatMessages');
+    let fetched: unknown;
     try {
       const chat = await this.requireClient().getChatById(chatId);
       if (typeof chat?.fetchMessages !== 'function') {
         throw new Error('Transport method not supported by current whatsapp-web.js Chat: fetchMessages');
       }
-      const fetched = await chat.fetchMessages(chatMessageFetchOptions(options));
-      return this.normalizeFetchedMessages(fetched);
+      fetched = await chat.fetchMessages(chatMessageFetchOptions(options));
     } catch (error) {
-      this.recordRawError('chat.messages.read.public', error, { chatId }, 'debug');
-      logger.debug({ error, chatId }, 'Unable to fetch WhatsApp chat messages through public Web API; trying private read probe');
-      return this.getChatMessagesFromPrivateProbe(chatId, options);
+      this.recordRawError('fetchMessages', error, { chatId }, 'debug');
+      return this.getChatMessagesFromLibrary(chatId, options);
     }
+    if (Array.isArray(fetched) && fetched.length === 0 && chatId.endsWith('@g.us')) {
+      // A freshly opened group can have an empty chat cache while WA-JS can already read its history.
+      try {
+        return await this.getChatMessagesFromLibrary(chatId, options);
+      } catch (error) {
+        this.recordRawError('fetchMessages.emptyGroup', error, { chatId }, 'debug');
+      }
+    }
+    return this.normalizeFetchedMessages(fetched);
   }
 
   async getQuotedMessageChain(
@@ -1575,7 +1528,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
 
   private rejectDisabledHistoryGroup(): never {
     const message = 'WhatsApp group-history sender is not enabled for this group.';
-    this.notePrivateProbeError('group.historyBundle.send', message);
+    this.notePrivateProbeError('group.historyBundle.check', message);
     throw new Error(message);
   }
 
@@ -1608,67 +1561,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       }
     }
     return result.enabled === true;
-  }
-
-  async sendGroupHistoryBundle(
-    chatId: string,
-    participantWids: string[],
-    options: SendGroupHistoryBundleOptions
-  ): Promise<SendGroupHistoryBundleResult> {
-    const selectedMessageCount = groupHistoryMessageCount(options.selectedMessageCount);
-    const requestedParticipantWids = uniqueStrings(participantWids);
-    if (requestedParticipantWids.length === 0) {
-      return skippedGroupHistoryBundle(chatId, [], selectedMessageCount, 'no-participants');
-    }
-    if (this.groupHistoryWithoutWeb(chatId, undefined, true) === false) {
-      return skippedGroupHistoryBundle(chatId, requestedParticipantWids, selectedMessageCount, 'history-disabled');
-    }
-    let enabled = false;
-    try {
-      enabled = await this.checkGroupHistoryGate(chatId, true);
-    } catch (error) {
-      const normalized = normalizeStructuredTransportRateLimitError(error, {
-        providerId: 'web',
-        method: 'sendGroupHistoryBundle',
-        outcome: 'unknown'
-      });
-      if (findTransportRateLimitError(normalized)) {
-        throw normalized;
-      }
-      return skippedGroupHistoryBundle(chatId, requestedParticipantWids, selectedMessageCount, 'web-unavailable');
-    }
-    if (enabled !== true) {
-      return skippedGroupHistoryBundle(chatId, requestedParticipantWids, selectedMessageCount, 'history-disabled');
-    }
-    try {
-      const history = await this.nativeGroupMutations.run(() =>
-        this.executePrivateProbe<PrivateProbeHistoryBundleResult>('group.historyBundle.send', {
-          groupId: chatId, postJoin: true,
-          participantWids: requestedParticipantWids,
-          selectedMessageCount
-        })
-      );
-      return {
-        chatId,
-        selectedMessageCount,
-        requestedParticipantWids,
-        providerId: 'web',
-        ...(history.sharedMessageCount !== undefined ? { sharedMessageCount: history.sharedMessageCount } : {}),
-        historyReceiverCount: history.historyReceiverCount,
-        nonHistoryReceiverCount: history.nonHistoryReceiverCount,
-        ...(history.historyReceiverCount === 0 ? { skippedReason: 'no-history-receivers' as const } : {})
-      };
-    } catch (error) {
-      const normalized = normalizeStructuredTransportRateLimitError(error, {
-        providerId: 'web',
-        method: 'sendGroupHistoryBundle',
-        outcome: 'unknown'
-      });
-      if (findTransportRateLimitError(normalized)) {
-        throw normalized;
-      }
-      return skippedGroupHistoryBundle(chatId, requestedParticipantWids, selectedMessageCount, 'web-unavailable');
-    }
   }
 
   async addParticipant(chatId: string, participantWid: string): Promise<AddParticipantResult> {
@@ -1724,17 +1616,17 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     if (await this.canSendGroupHistoryBundle(chatId) !== true) {
       this.rejectDisabledHistoryGroup();
     }
+    const count = groupHistoryMessageCount(options.selectedMessageCount);
+    if (!this.prepareAddedGroupHistory) throw new TransportProviderUnavailableError('baileys', 'The native history sender is unavailable.');
+    // Verify the linked sender before the first membership mutation.
+    const share = await this.prepareAddedGroupHistory(await this.getCurrentBotWid());
+    const addedAfter = Math.floor(Date.now() / 1000);
     const participants: AddParticipantWithHistoryResult[] = [];
     let rateLimitObservation: TransportRateLimitError | undefined;
     for (const participantWid of uniqueParticipantWids) {
-      let raw: unknown;
+      let row;
       try {
-        raw = await this.nativeGroupMutations.run(() =>
-          this.executePrivateProbe<PrivateProbeParticipantAddResult>('group.participant.add', {
-            groupId: chatId,
-            participantWid
-          })
-        );
+        row = await this.nativeGroupMutations.run(() => whatsappWebLibrary.addParticipant(this.requireLibraryPage(), chatId, participantWid));
       } catch (error) {
         const normalized = normalizeStructuredTransportRateLimitError(error, {
           providerId: 'web',
@@ -1755,29 +1647,14 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         rateLimitObservation = rateLimit;
         break;
       }
-      const privateResult = raw as PrivateProbeParticipantAddResult;
-      const [participantResult] = normalizeAddParticipantsWithHistoryResult(
-        { [participantWid]: privateResult },
-        [participantWid]
-      );
-      if (!participantResult) {
-        throw new Error(`WhatsApp did not return an add-participant result for ${participantWid}.`);
-      }
-      if (
-        participantResult.code === 403
-        && options.autoSendInviteV4 !== false
-        && privateResult.inviteV4
-      ) {
+      const participantResult: AddParticipantWithHistoryResult = {
+        participantWid, code: row.code, message: row.message, isInviteV4Sent: false, historyRequested: false
+      };
+      if (row.code === 403 && options.autoSendInviteV4 !== false && row.invite_code && row.invite_code_exp) {
+        const { invite_code, invite_code_exp } = row;
         try {
           participantResult.isInviteV4Sent = await this.nativeGroupMutations.run(() =>
-            this.executePrivateProbe<boolean>('group.participant.inviteV4.send', {
-              groupId: chatId,
-              participantWid,
-              inviteCode: privateResult.inviteV4!.code,
-              inviteExpiration: privateResult.inviteV4!.expiration,
-              ...(options.comment ? { comment: options.comment } : {})
-            })
-          );
+            whatsappWebLibrary.inviteParticipant(this.requireLibraryPage(), chatId, participantWid, invite_code, invite_code_exp, options.comment));
         } catch (error) {
           const normalized = normalizeStructuredTransportRateLimitError(error, {
             providerId: 'web',
@@ -1817,52 +1694,29 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const addedParticipantWids = participants
       .filter((participant) => participant.code === 200)
       .map((participant) => participant.participantWid);
-    let history: PrivateProbeHistoryBundleResult | undefined;
-    if (addedParticipantWids.length > 0 && !rateLimitObservation) {
+    let history: SendGroupHistoryBundleResult | undefined;
+    let historyFailure: string | undefined;
+    if (addedParticipantWids.length && !rateLimitObservation) {
       try {
         await this.verifyParticipantsPresent(chatId, addedParticipantWids);
+        const delivered = await share(chatId, addedParticipantWids, count, addedAfter);
+        if (!delivered.skippedReason && delivered.historyReceiverCount === addedParticipantWids.length) {
+          history = { ...delivered, requestedParticipantWids: addedParticipantWids };
+        } else {
+          historyFailure = delivered.skippedReason ?? 'incomplete recipient confirmation';
+        }
       } catch (error) {
-        const normalized = normalizeStructuredTransportRateLimitError(error, {
-          providerId: 'web',
-          method: 'addParticipantsWithHistory',
-          outcome: 'unknown'
-        });
-        const rateLimit = findTransportRateLimitError(normalized);
-        if (!rateLimit) {
-          throw normalized;
-        }
-        rateLimitObservation = rateLimit;
-      }
-      if (!rateLimitObservation) {
-        try {
-          history = await this.nativeGroupMutations.run(() =>
-            this.executePrivateProbe<PrivateProbeHistoryBundleResult>('group.historyBundle.send', {
-              groupId: chatId,
-              participantWids: addedParticipantWids,
-              selectedMessageCount: options.selectedMessageCount
-            })
-          );
-        } catch (error) {
-          const normalized = normalizeStructuredTransportRateLimitError(error, {
-            providerId: 'web',
-            method: 'addParticipantsWithHistory',
-            outcome: 'unknown'
-          });
-          const rateLimit = findTransportRateLimitError(normalized);
-          if (!rateLimit) {
-            throw normalized;
-          }
-          rateLimitObservation = rateLimit;
-        }
-      }
-      if (history) {
-        this.notePrivateProbeVerified('group.historyBundle.send');
+        // The membership change already happened. Return its receipt even if history could not be confirmed.
+        const normalized = normalizeStructuredTransportRateLimitError(error, { providerId: 'web', method: 'addParticipantsWithHistory', outcome: 'unknown' });
+        rateLimitObservation = findTransportRateLimitError(normalized) ?? undefined;
+        historyFailure = errorMessage(error);
       }
     }
     const result: AddParticipantsWithHistoryResult = {
       chatId,
       participants: participants.map((participant) => ({
         ...participant,
+        ...(participant.code === 200 && historyFailure ? { message: `Added. History delivery unconfirmed: ${historyFailure}` } : {}),
         historyRequested: history !== undefined
           && addedParticipantWids.includes(participant.participantWid)
       })),
@@ -2843,13 +2697,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   }
 
   private async verifyParticipantsPresent(chatId: string, participantWids: string[]): Promise<void> {
-    const expected = new Set(participantWids);
+    const expected = await Promise.all(participantWids.map(wid => this.getContactAliases(wid)));
     for (let attempt = 0; attempt < 8; attempt += 1) {
       if (attempt > 0) {
         await sleep(500);
       }
       const current = new Set((await this.getGroupParticipants(chatId)).map((participant) => participant.wid));
-      if ([...expected].every((participantWid) => current.has(participantWid))) {
+      if (expected.every(aliases => aliases.some(wid => current.has(wid)))) {
         return;
       }
     }
@@ -3039,31 +2893,15 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     }
   }
 
-  private async getKnownChatsFromPrivateProbe(): Promise<KnownChat[]> {
-    const chats = await this.executePrivateProbe<PrivateProbeKnownChat[]>('chat.list.read');
-    return chats
-      .map((chat) => {
-        const displayName = cleanDisplayName(chat.displayName);
-        const lastMessageAt = timestampDate(chat.lastMessageTimestamp);
-        return {
-          chatId: chat.chatId,
-          ...(displayName ? { displayName } : {}),
-          context: chat.isGroup || chat.chatId.endsWith('@g.us') ? 'group' as const : 'private' as const,
-          ...(lastMessageAt ? { lastMessageAt } : {})
-        };
-      })
-      .filter((chat) => chat.chatId.length > 0);
+  private requireLibraryPage() {
+    const page = this.requireClient().pupPage;
+    if (!page) throw new TransportProviderUnavailableError('web', 'WhatsApp Web has no linked browser page.');
+    return page;
   }
 
-  private async getChatMessagesFromPrivateProbe(
-    chatId: string,
-    options: ChatMessageFetchOptions
-  ): Promise<NormalizedMessage[]> {
-    const fetched = await this.executePrivateProbe<any[]>('chat.messages.read', {
-      chatId,
-      ...chatMessageFetchOptions(options)
-    });
-    // getMessageModel returns the serialized model. Chat.fetchMessages wraps the same
+  private async getChatMessagesFromLibrary(chatId: string, options: ChatMessageFetchOptions): Promise<NormalizedMessage[]> {
+    const fetched = await whatsappWebLibrary.messages(this.requireLibraryPage(), chatId, chatMessageFetchOptions(options));
+    // WA-JS returns serialized models. Chat.fetchMessages wraps the same
     // data in Message to expose the original timestamp, sender, acknowledgement and flags.
     const { Message } = require('whatsapp-web.js') as { Message: new (client: unknown, model: unknown) => unknown };
     const client = this.requireClient();

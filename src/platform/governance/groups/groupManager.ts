@@ -1234,14 +1234,15 @@ export class GroupManager {
     return true;
   }
 
-  async syncCurrentGroupMembers(chatId: string, transport: TransportAdapter): Promise<number> {
-    const { participantCount } = await this.syncGroupMemberSnapshot(chatId, transport);
+  async syncCurrentGroupMembers(chatId: string, transport: TransportAdapter, joinedWids: readonly string[] = []): Promise<number> {
+    const { participantCount } = await this.syncGroupMemberSnapshot(chatId, transport, undefined, joinedWids);
     return participantCount;
   }
 
-  private async syncGroupMemberSnapshot(chatId: string, transport: TransportAdapter, backgroundSignal?: AbortSignal) {
+  private async syncGroupMemberSnapshot(chatId: string, transport: TransportAdapter, backgroundSignal?: AbortSignal, joinedWids: readonly string[] = []) {
+    let confirmNewcomers = false;
     if (!backgroundSignal) {
-      await this.db.groupRegistry.updateMany({
+      const enrolled = await this.db.groupRegistry.updateMany({
         where: {
           runtimeBindingId: this.runtimeBindingId,
           chatId,
@@ -1252,15 +1253,22 @@ export class GroupManager {
           participantSyncError: null
         }
       });
+      confirmNewcomers = joinedWids.length > 0 && enrolled.count > 0;
     }
     try {
       let participants: GroupParticipant[];
       let capabilities: GroupCapabilities | undefined;
       if (transport.getGroupParticipantSnapshot) {
-        const snapshot = backgroundSignal
+        let snapshot = backgroundSignal
           ? await transport.getGroupParticipantSnapshot(chatId, { signal: backgroundSignal })
           : await transport.getGroupParticipantSnapshot(chatId);
         backgroundSignal?.throwIfAborted();
+        // A join notification can arrive before GetGroupInfo includes the newcomer.
+        // Only a member observed in the actual roster can acquire archive access.
+        if (confirmNewcomers && !await this.rosterContainsJoinedMembers(snapshot.participants, joinedWids)) {
+          await wait(2_000);
+          snapshot = await transport.getGroupParticipantSnapshot(chatId);
+        }
         participants = snapshot.participants;
         capabilities = snapshot.capabilities;
         if (snapshot.metadata) {
@@ -1289,6 +1297,14 @@ export class GroupManager {
       }
       throw error;
     }
+  }
+
+  private async rosterContainsJoinedMembers(participants: GroupParticipant[], joinedWids: readonly string[]): Promise<boolean> {
+    const listed = new Set(participants.map(participant => participant.wid));
+    const missing = [...new Set(joinedWids)].filter(wid => !listed.has(wid));
+    if (!missing.length) return true;
+    const matches = await this.identityAddresses.resolvePersistedStableIdentities(missing, 'whatsmeow', { skipConflicts: true });
+    return matches.length === missing.length && matches.every(({ resolution }) => resolution.aliases.some(wid => listed.has(wid)));
   }
 
   async syncEnrolledGroupMembers(transport: TransportAdapter) {

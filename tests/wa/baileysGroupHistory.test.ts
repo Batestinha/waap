@@ -70,6 +70,23 @@ describe('Baileys group history', () => {
     expect(await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2)).toMatchObject({ maxMessages: 25, receivers: [peerLid] });
   });
 
+  it('uses the direct-add rollout only for the verified add and refuses older membership', async () => {
+    const f = fixture();
+    const addProps = () => node('iq', { type: 'result' }, [props('15313', '1')]);
+    f.socketMock.query.mockResolvedValueOnce(addProps());
+    expect(await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2, [], at)).toMatchObject({ receivers: [peerLid] });
+    f.socketMock.query.mockResolvedValueOnce(addProps());
+    expect(await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2, [], at + 1)).toBeUndefined();
+    delete f.member.attrs.join_time;
+    f.socketMock.query.mockResolvedValueOnce(addProps());
+    expect((await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2, [], at))?.joinTime).toBe(at);
+    f.socketMock.query.mockResolvedValueOnce(addProps());
+    const previousShare = message('shared', at + 1, { messageHistoryNotice: { messageHistoryMetadata: { historyReceivers: [peerLid] } } });
+    expect(await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2, [previousShare], at)).toBeUndefined();
+    f.socketMock.query.mockResolvedValueOnce(addProps()).mockResolvedValueOnce(node('iq', { type: 'result' }, [props('23245', '1')]));
+    expect(await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2)).toBeNull();
+  });
+
   it('reads the paired phone in two scoped pages and removes the event listener', async () => {
     const f = fixture();
     const events = new EventEmitter();
@@ -102,10 +119,11 @@ describe('Baileys group history', () => {
       ack: 1, timestamp: at - 3, body: text, _data: { type: 'chat', t: at - 3, body: text } };
     const msg = { chatId: group, transportProviderId: 'web', fromMe: true, type: 'chat', body: text, raw } as unknown as NormalizedMessage;
     const source = { account: '11111@c.us', messages: [msg] };
-    const read = vi.fn(async () => source);
+    const read = vi.fn(async () => source).mockResolvedValueOnce({ ...source, messages: [] });
     await expect(sendBaileysGroupHistory(baileys, f.socket, group, [peer], 100, [], read))
       .resolves.toMatchObject({ providerId: 'baileys', sharedMessageCount: 1 });
     expect(read).toHaveBeenCalledWith(group, 100);
+    expect(read).toHaveBeenCalledTimes(2);
     const only = (partial: Partial<NormalizedMessage>) => linkedGroupTextMessages(baileys, f.socket, group,
       { ...source, messages: [{ ...msg, ...partial }] }, own);
     expect(linkedGroupTextMessages(baileys, f.socket, group, { ...source, account: '99999@c.us' }, own)).toEqual([]);

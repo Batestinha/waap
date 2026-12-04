@@ -124,6 +124,32 @@ describe('managed group participant refresh', () => {
     }));
   });
 
+  it.each([true, false])('uses the second roster as membership evidence after an early join (newcomer present: %s)', async present => {
+    const groups = new GroupManager({ groupRegistry: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } } as never, {} as never, 'account', 'binding');
+    const admin = { wid: 'admin@lid', isAdmin: true, isSuperAdmin: true };
+    const newcomer = { wid: 'member@lid', isAdmin: false, isSuperAdmin: false };
+    const settled = present ? [admin, newcomer] : [admin];
+    const transport = { getGroupParticipantSnapshot: vi.fn()
+      .mockResolvedValueOnce({ participants: [admin] }).mockResolvedValueOnce({ participants: settled }) };
+    vi.spyOn(IdentityAddressService.prototype, 'resolvePersistedStableIdentities').mockResolvedValue([]);
+    const sync = vi.spyOn(IdentityAccessService.prototype, 'syncManagedGroupParticipants').mockResolvedValue(settled.length);
+    await expect(groups.syncCurrentGroupMembers('principal@g.us', transport as never, [newcomer.wid])).resolves.toBe(settled.length);
+    expect(transport.getGroupParticipantSnapshot).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenCalledExactlyOnceWith('principal@g.us', settled, transport);
+  });
+
+  it('accepts a newcomer already present under its linked WhatsApp ID in the first roster', async () => {
+    const groups = new GroupManager({ groupRegistry: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } } as never, {} as never, 'account', 'binding');
+    const roster = [{ wid: '111@lid', isAdmin: false, isSuperAdmin: false }];
+    const transport = { getGroupParticipantSnapshot: vi.fn().mockResolvedValue({ participants: roster }) };
+    vi.spyOn(IdentityAddressService.prototype, 'resolvePersistedStableIdentities').mockResolvedValue([
+      { wid: '222@c.us', resolution: { aliases: ['111@lid', '222@c.us'] } } as never
+    ]);
+    vi.spyOn(IdentityAccessService.prototype, 'syncManagedGroupParticipants').mockResolvedValue(1);
+    await groups.syncCurrentGroupMembers('principal@g.us', transport as never, ['222@c.us']);
+    expect(transport.getGroupParticipantSnapshot).toHaveBeenCalledTimes(1);
+  });
+
   it('persists hidden-group visibility from the same authoritative roster snapshot', async () => {
     const observedAt = new Date('2026-10-01T12:00:00.000Z');
     const db = {

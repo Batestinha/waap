@@ -125,7 +125,7 @@ import {
 import { readBaileysTrustedContactPrivacyToken } from './baileysTrustedContactToken';
 import type { ReadLinkedGroupHistory } from './baileysGroupHistorySource';
 import { sendBaileysGroupHistory } from './baileysGroupHistorySender';
-import { groupHistoryMessageCount, type SendGroupHistoryBundleOptions } from './groupHistoryBundle';
+import { groupHistoryMessageCount, skippedGroupHistoryBundle, type PrepareAddedGroupHistory, type SendGroupHistoryBundleOptions } from './groupHistoryBundle';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 import { observeCreatedGroupParticipantRateLimit } from './transportRateLimitObservation';
 
@@ -1236,21 +1236,30 @@ export class BaileysAdapter implements TransportAdapter {
     return false;
   }
 
+  readonly prepareAddedGroupHistory: PrepareAddedGroupHistory = async (accountWid) => {
+    const socket = await this.requireReadySocket();
+    const baileys = await this.importBaileys();
+    const own = [socket.user?.id, socket.user?.lid, socket.authState.creds.me?.id, socket.authState.creds.me?.lid];
+    if (!own.some(id => id && baileys.jidNormalizedUser(id) === baileys.jidNormalizedUser(accountWid))) {
+      throw new Error('The Web and native history sessions belong to different WhatsApp accounts.');
+    }
+    return async (chatId, participants, count, addStartedAt) => {
+      if (socket !== await this.requireReadySocket()) throw new Error('The native history session changed during the group add.');
+      const requested = participants.map(requireBaileysJid);
+      return this.nativeGroupMutations.run(() => sendBaileysGroupHistory(baileys, socket, requireBaileysGroupJid(chatId), requested,
+        count, this.chatMessages.get(platformWid(chatId)) ?? [], this.readLinkedGroupHistory, addStartedAt));
+    };
+  };
+
   async sendGroupHistoryBundle(chatId: string, participantWids: string[], options: SendGroupHistoryBundleOptions) {
     const count = groupHistoryMessageCount(options.selectedMessageCount);
     const requested = [...new Set(participantWids)];
+    if (!requested.length) return { ...skippedGroupHistoryBundle(chatId, [], count, 'no-participants'), providerId: 'baileys' as const };
     const socket = await this.requireReadySocket();
     const baileys = await this.importBaileys();
-    const result = await this.nativeGroupMutations.run(() => sendBaileysGroupHistory(
-      baileys, socket, requireBaileysJid(chatId), requested, count, this.chatMessages.get(platformWid(chatId)) ?? [], this.readLinkedGroupHistory
+    return this.nativeGroupMutations.run(() => sendBaileysGroupHistory(
+      baileys, socket, requireBaileysGroupJid(chatId), requested, count, this.chatMessages.get(platformWid(chatId)) ?? [], this.readLinkedGroupHistory
     ));
-    if (result.skippedReason === 'no-history-messages' || result.skippedReason === 'history-disabled') {
-      // Only a pre-send miss can try Web. Once a stanza has been sent an ambiguous ACK must
-      // fall back to the archive, or the second provider could share the same history twice.
-      logger.info({ chatId, selectedMessageCount: count, reason: result.skippedReason }, 'Baileys group history deferred to the next provider');
-      throw new TransportProviderUnavailableError('baileys', `The linked Baileys device could not prepare group history (${result.skippedReason}).`);
-    }
-    return result;
   }
 
   addParticipantsWithHistory(_chatId: string, _participantWids: string[], _options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {

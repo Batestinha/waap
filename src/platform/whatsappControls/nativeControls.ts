@@ -387,10 +387,10 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   control('group.messageHistoryOnAdd', 'Join control', 'Add members with history', 'Add members and send recent message history to newly added participants.', 'Join Control', 380, ['group', 'community_child', 'general_chat'], 'group_admin', 'members', ADD_WITH_HISTORY_SCHEMA, { widget: 'builder' }, {
     runtimeActionId: 'native.group.members.addWithHistory',
     dangerous: true,
-    privateProbeId: 'group.historyBundle.send',
+    privateProbeId: 'group.historyBundle.check',
     requiredCapabilities: ['canAddMembers'],
     memberOptionRules: memberOptionRules('known-non-participants', 'participantWids'),
-    unsupportedReason: 'Requires WhatsApp Web group-history sender internals.'
+    unsupportedReason: 'Requires group-history eligibility and a linked native history sender.'
   }),
   control('group.infoEditPermission', 'Permissions', 'Edit group info', 'Choose who can edit group name, icon, description, and related settings.', 'Permissions', 390, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
     ['all_members', 'All members'],

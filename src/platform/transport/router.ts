@@ -15,7 +15,6 @@ import type {
   TransportStatusSnapshot,
   TransportFile
 } from './transportTypes';
-import { groupHistoryMessageCount, skippedGroupHistoryBundle } from './groupHistoryBundle';
 import { mergePollVoteRevision } from './pollVoteOrdering';
 import {
   OPTIONAL_TRANSPORT_METHOD_NAME_SET,
@@ -1100,18 +1099,6 @@ class TransportRouterCore {
     const canUseStartingProvider = STARTING_PROVIDER_SAFE_METHODS.has(methodName) &&
       this.startingProviders.has(provider);
     if (startsLazyProvider) {
-      if (provider.id === 'web' && typeof args[0] === 'string' && methodName === 'sendGroupHistoryBundle') {
-        const participantWids = Array.isArray(args[1]) ? args[1].map(String).filter((wid) => wid.length > 0) : [];
-        const selectedMessageCount = groupHistoryMessageCount(
-          args[2] && typeof args[2] === 'object' ? (args[2] as { selectedMessageCount?: unknown }).selectedMessageCount : undefined
-        );
-        if (participantWids.length === 0) {
-          return skippedGroupHistoryBundle(args[0], [], selectedMessageCount, 'no-participants') as T;
-        }
-        if (provider.adapter.groupHistoryWithoutWeb?.(args[0], undefined, true) === false) {
-          return skippedGroupHistoryBundle(args[0], participantWids, selectedMessageCount, 'history-disabled') as T;
-        }
-      }
       if (provider.id === 'web' && typeof args[0] === 'string' &&
           (methodName === 'canSendGroupHistoryBundle' ||
             (methodName === 'addParticipantsWithHistory' && Array.isArray(args[1])))) {
