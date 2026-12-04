@@ -857,6 +857,10 @@ func (cli *Client) parseGroupNode(groupNode *waBinary.Node) (*types.GroupInfo, e
 			group.HiddenSubgroup = proto.Bool(true)
 		case "general_chat":
 			group.IsGeneralChat = true
+		case "limit_sharing_enabled":
+			group.AdvancedChatPrivacy = proto.Bool(true)
+		case "limit_sharing_disabled":
+			group.AdvancedChatPrivacy = proto.Bool(false)
 		case "incognito":
 			group.IsIncognito = true
 		case "membership_approval_mode":
@@ -872,6 +876,9 @@ func (cli *Client) parseGroupNode(groupNode *waBinary.Node) (*types.GroupInfo, e
 		}
 	}
 
+	if group.AdvancedChatPrivacy == nil && !group.IsParent {
+		group.AdvancedChatPrivacy = proto.Bool(false)
+	}
 	return &group, ag.Error()
 }
 

@@ -1,0 +1,130 @@
+diff --git a/group.go b/group.go
+index 7c333ba5..6385830e 100644
+--- a/group.go
++++ b/group.go
+@@ -857,6 +857,10 @@ func (cli *Client) parseGroupNode(groupNode *waBinary.Node) (*types.GroupInfo, e
+ 			group.HiddenSubgroup = proto.Bool(true)
+ 		case "general_chat":
+ 			group.IsGeneralChat = true
++		case "limit_sharing_enabled":
++			group.AdvancedChatPrivacy = proto.Bool(true)
++		case "limit_sharing_disabled":
++			group.AdvancedChatPrivacy = proto.Bool(false)
+ 		case "incognito":
+ 			group.IsIncognito = true
+ 		case "membership_approval_mode":
+@@ -872,6 +876,9 @@ func (cli *Client) parseGroupNode(groupNode *waBinary.Node) (*types.GroupInfo, e
+ 		}
+ 	}
+ 
++	if group.AdvancedChatPrivacy == nil && !group.IsParent {
++		group.AdvancedChatPrivacy = proto.Bool(false)
++	}
+ 	return &group, ag.Error()
+ }
+ 
+diff --git a/types/group.go b/types/group.go
+index ff6db016..30dd944c 100644
+--- a/types/group.go
++++ b/types/group.go
+@@ -39,8 +39,9 @@ type GroupInfo struct {
+ 	GroupIncognito
+ 
+ 	// HiddenSubgroup is present when WhatsApp explicitly marks this subgroup hidden.
+-	HiddenSubgroup *bool
+-	IsGeneralChat  bool
++	HiddenSubgroup      *bool
++	AdvancedChatPrivacy *bool
++	IsGeneralChat       bool
+ 
+ 	GroupParent
+ 	GroupLinkedParent
+diff --git a/group_parity.go b/group_parity.go
+new file mode 100644
+index 00000000..ad6b0af6
+--- /dev/null
++++ b/group_parity.go
+@@ -0,0 +1,83 @@
++// Adapted from github.com/aryanchoudharypro/whatsmeow (5469ed5f57ec), MPL-2.0.
++// The ownership transfer query is also implemented by github.com/vinikjkkj/zapo (702fefc7de5c).
++package whatsmeow
++
++import (
++	"context"
++	"fmt"
++
++	waBinary "go.mau.fi/whatsmeow/binary"
++	"go.mau.fi/whatsmeow/types"
++)
++
++func (cli *Client) SetGroupAdvancedChatPrivacy(ctx context.Context, group types.JID, enabled bool) error {
++	data, err := cli.sendMexIQ(ctx, mutationUpdateGroupProperty, map[string]any{
++		"group_id": group.String(),
++		"update": map[string]any{
++			"limit_sharing": map[string]any{
++				"limit_sharing_enabled": enabled,
++				"limit_sharing_trigger": "CHAT_SETTING",
++			},
++		},
++	})
++	if err != nil {
++		return err
++	}
++	return groupPropertyUpdateResult(data)
++}
++
++func (cli *Client) TransferCommunityOwnership(ctx context.Context, community, successor types.JID) error {
++	const transferCommunityOwnershipQuery = "24781435194845316"
++	_, err := cli.sendMexIQ(ctx, transferCommunityOwnershipQuery, map[string]any{
++		"input": map[string]any{
++			"group_id": community.String(),
++			"role_updates": []map[string]string{
++				{"new_role": "SUPERADMIN_MEMBER", "user_jid": successor.ToNonAD().String()},
++			},
++		},
++	})
++	return err
++}
++
++func (cli *Client) JoinLinkedGroup(ctx context.Context, community, group types.JID) (bool, error) {
++	resp, err := cli.sendGroupIQ(ctx, iqSet, community, waBinary.Node{
++		Tag: "join_linked_group", Attrs: waBinary.Attrs{"jid": group},
++	})
++	if err != nil {
++		return false, err
++	}
++	_, pending := resp.GetOptionalChildByTag("membership_approval_request")
++	return pending, nil
++}
++
++func (cli *Client) ReportGroupMessageToAdmins(ctx context.Context, group types.JID, messageID types.MessageID) error {
++	_, err := cli.sendGroupIQ(ctx, iqSet, group, waBinary.Node{
++		Tag: "reports",
++		Content: []waBinary.Node{{
++			Tag: "report", Attrs: waBinary.Attrs{"message_id": messageID},
++		}},
++	})
++	return err
++}
++
++// GetReportedGroupMessageIDs gets messages reported to admins of this group.
++func (cli *Client) GetReportedGroupMessageIDs(ctx context.Context, group types.JID) ([]types.MessageID, error) {
++	resp, err := cli.sendGroupIQ(ctx, iqGet, group, waBinary.Node{Tag: "reports"})
++	if err != nil {
++		return nil, err
++	}
++	reports, found := resp.GetOptionalChildByTag("reports")
++	if !found {
++		return nil, &ElementMissingError{Tag: "reports", In: "reported group messages response"}
++	}
++	ids := make([]types.MessageID, 0)
++	for _, node := range reports.GetChildrenByTag("report") {
++		attrs := node.AttrGetter()
++		id := attrs.String("message_id")
++		if !attrs.OK() || id == "" {
++			return nil, fmt.Errorf("reported group message has no valid identifier")
++		}
++		ids = append(ids, id)
++	}
++	return ids, nil
++}

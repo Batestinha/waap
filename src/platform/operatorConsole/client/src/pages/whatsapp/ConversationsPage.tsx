@@ -14,6 +14,7 @@ import { ArchivePage } from '../archive/ArchivePage';
 import { CreateCommunityChildGroupDrawer, CreateCommunityDrawer, CreateGroupDrawer, GroupDetailWorkspace, ScopesTab, groupSelectionForChatId, type GroupTreeState } from '../groups/GroupsPage';
 import { ScopeDetail } from '../groups/ScopesPage';
 import { ContactSettingsPanel } from './ContactsPage';
+import { CommunitySuggestions } from './CommunitySuggestions';
 import { ConversationSettings } from './ConversationSettings';
 import { MessageComposer } from './MessageComposer';
 import { ProviderOperationsPanel } from './ProviderOperationsPanel';
@@ -142,8 +143,30 @@ export function ConversationsPage(props: RoutedPageProps) {
   const children = liveChildren ?? registeredChildren.filter(group => group.enrollmentStatus !== 'LEFT');
   const currentIds = new Set(children.map(child => child.chatId));
   const retiredChildren = registeredChildren.filter(child => !currentIds.has(child.chatId) && child.enrollmentStatus === 'LEFT');
-  const renderChild = (group: { chatId: string; displayName: string }) =>
-    <List.Item><Button type="text" block className="community-chat-link" onClick={() => select(group.chatId, group.displayName)}><Users size={18}/>{group.displayName}<ChevronRight size={16}/></Button></List.Item>;
+  const renderChild = (group: { chatId: string; displayName: string; isCommunityAnnounce?: boolean }) => {
+    const registered = registeredChildren.find(child => child.chatId === group.chatId);
+    const isCurrent = liveChildren?.some(child => child.chatId === group.chatId);
+    const showJoin = isCurrent && !group.isCommunityAnnounce &&
+      (!registered || registered.enrollmentStatus === 'LEFT' || registered.latestCapability?.botIsMember === false);
+    return <List.Item actions={showJoin ? [
+      <Button key="join" size="small" onClick={() => modal.confirm({
+        title: 'Join ' + group.displayName + '?',
+        onOk: async () => {
+          const result = await api<{ status?: string }>('/api/v1/whatsapp/chat-actions', {
+            method: 'POST', bodyJson: {
+              runtimeBindingId, chatId, confirm: true, operation: { kind: 'join-subgroup', groupId: group.chatId }
+            }
+          });
+          void message.success(result.status === 'pending' ? 'Join request sent.' : 'Joined group.');
+          reload();
+        }
+      })}>Join</Button>
+    ] : undefined}>
+      <Button type="text" block className="community-chat-link" onClick={() => select(group.chatId, group.displayName)}>
+        <Users size={18}/>{group.displayName}<ChevronRight size={16}/>
+      </Button>
+    </List.Item>;
+  };
   const tabs = asArray(options.conversationPanels).map(asRecord).filter(item => asArray(item.targets).includes(selected?.kind));
   const filters = asArray(options.conversationFilters).map(asRecord);
   const renderConversation = (entry: ConversationEntry) => <button type="button" className={`conversation-row${entry.id === chatId ? ' selected' : ''}`} key={entry.id} aria-current={entry.id === chatId ? 'true' : undefined} onClick={() => select(entry.id)}>
@@ -184,14 +207,22 @@ export function ConversationsPage(props: RoutedPageProps) {
         </header>
         <div className="conversation-body">
           <section className="conversation-chat" hidden={panel !== 'chat'}>
-            {selected.kind === 'community' ? <div className="conversation-settings"><Typography.Title level={4}>Community conversations</Typography.Title><Typography.Paragraph type="secondary">Open a subgroup to read and send messages. WhatsApp and scope settings are available above.</Typography.Paragraph><Button icon={<Plus size={16}/>} onClick={() => setDialog('child')}>Create subgroup</Button>{!liveChildren && !communityDirectory.loading ? <Typography.Text type="secondary">Showing groups from the last sync</Typography.Text> : null}<List loading={communityDirectory.loading} dataSource={children} renderItem={renderChild}/>{retiredChildren.length ? <Collapse items={[{ key: 'retired', label: `Retired groups (${retiredChildren.length})`, children: <List dataSource={retiredChildren} renderItem={renderChild} /> }]} /> : null}</div> : <>
+            {selected.kind === 'community' ? <div className="conversation-settings"><Typography.Title level={4}>Community conversations</Typography.Title><Typography.Paragraph type="secondary">Open a subgroup to read and send messages. WhatsApp and scope settings are available above.</Typography.Paragraph><Button icon={<Plus size={16}/>} onClick={() => setDialog('child')}>Create subgroup</Button>{!liveChildren && !communityDirectory.loading ? <Typography.Text type="secondary">Showing groups from the last sync</Typography.Text> : null}<List loading={communityDirectory.loading} dataSource={children} renderItem={renderChild}/>
+              <Collapse items={[{ key: 'suggestions', label: 'Subgroup suggestions', children:
+                <CommunitySuggestions key={chatId} runtimeBindingId={runtimeBindingId} communityId={chatId}
+                  canReview={communityChildren?.community.latestCapability?.botIsAdmin === true}
+                  hintChoices={children.filter(child => registeredChildren.some(group =>
+                    group.chatId === child.chatId && (group.latestCapability?.botIsMember ?? group.enrollmentStatus === 'ENROLLED')
+                  )).map(group => ({ value: group.chatId, label: group.displayName }))} onChanged={reload} />
+              }]} />
+              {retiredChildren.length ? <Collapse items={[{ key: 'retired', label: `Retired groups (${retiredChildren.length})`, children: <List dataSource={retiredChildren} renderItem={renderChild} /> }]} /> : null}</div> : <>
               <div className="conversation-history"><ArchivePage {...props} key={`${runtimeBindingId}:${chatId}:${messageRevision}`} loadMessageMenu={loadMessageMenu} conversation={selected}/></div>
               <MessageComposer key={`${runtimeBindingId}:${chatId}`} runtimeBindingId={runtimeBindingId} chatId={chatId} label={readableChatTitle(selected.title, selected.id)} compact reply={reply} onReplyConsumed={()=>setReply(null)} sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)} onQueued={() => { history.reload(); }}/>
             </>}
           </section>
           {panel === 'whatsapp' ? <section className="conversation-settings" key={`${runtimeBindingId}:${chatId}:whatsapp`}>
             {selected.kind === 'personal' ? <ContactSettingsPanel runtimeBindingId={runtimeBindingId} chatId={chatId} label={readableChatTitle(selected.title, selected.id)} contact={contact} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} groups={new Map(entries.filter(entry => entry.kind === 'group').map(entry => [entry.id, entry.title]))} onOpenChat={select} onShareContact={shareContact}/> : selectedGroup ? <GroupDetailWorkspace embedded selected={selectedGroup} runtimeBindingId={runtimeBindingId} scopes={scopeOptions} nativeCatalogControls={nativeCatalog.data?.controls} modal={modal} onChanged={reload}/> : <Alert type="info" message="Refresh from WhatsApp to load this group’s settings."/>}
-            {selected.kind !== 'community' ? <ConversationSettings runtimeBindingId={runtimeBindingId} chatId={chatId} isDirect={selected.kind === 'personal'}/> : null}
+            <ConversationSettings runtimeBindingId={runtimeBindingId} chatId={chatId} isDirect={selected.kind === 'personal'} isCommunity={selected.kind === 'community'}/>
             <Collapse items={[{ key: 'actions', label: 'Conversation actions', children: <ProviderOperationsPanel runtimeBindingId={runtimeBindingId} chatId={chatId} target="chat"/> }]}/>
           </section> : null}
           {panel === 'scope' ? <section className="conversation-settings" key={`${runtimeBindingId}:${chatId}:scope`}>

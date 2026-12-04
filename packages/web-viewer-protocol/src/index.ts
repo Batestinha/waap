@@ -60,6 +60,12 @@ export const locationPointSchema = z.object({
 }).strict();
 export const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('tree') }).strict(),
+  z.object({
+    action: z.literal('open-chat-panel'),
+    chatId: z.string().regex(/^[A-Za-z0-9_-]+@(g\.us|s\.whatsapp\.net|c\.us|lid)$/).max(128),
+    expectedWid: z.string().min(1).max(128),
+    panel: z.enum(['chat', 'info', 'search', 'media', 'starred', 'privacy', 'security', 'report', 'lock', 'call'])
+  }).strict(),
   z.object({ action: z.enum(['focus', 'activate']), id: z.string().uuid() }).strict(),
   z.object({ action: z.literal('copy') }).strict(),
   z.object({ action: z.literal('paste'), ...pasteSchema.shape }).strict(),

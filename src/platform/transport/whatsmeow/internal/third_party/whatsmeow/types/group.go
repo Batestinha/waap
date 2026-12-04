@@ -39,8 +39,9 @@ type GroupInfo struct {
 	GroupIncognito
 
 	// HiddenSubgroup is present when WhatsApp explicitly marks this subgroup hidden.
-	HiddenSubgroup *bool
-	IsGeneralChat  bool
+	HiddenSubgroup      *bool
+	AdvancedChatPrivacy *bool
+	IsGeneralChat       bool
 
 	GroupParent
 	GroupLinkedParent

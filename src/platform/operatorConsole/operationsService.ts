@@ -634,6 +634,7 @@ const groupParticipantInputSchema = groupRuntimeInputSchema.extend({
 }).strict();
 
 const communityChildCreateInputSchema = groupRuntimeInputSchema.extend({
+  visibility: z.enum(['visible', 'hidden']).optional(),
   title: z.string().trim().min(1),
   creatorParticipantIdentityId: z.string().trim().min(1),
   participantWids: z.array(z.string().trim().min(1)).default([]),
@@ -1077,8 +1078,8 @@ export class OperatorConsoleOperationsService {
   async operatorChatAction(input:unknown,operatorPrincipalId:string) {
     const body = operatorTargetSchema.extend({operation:chatOperationSchema,confirm:z.boolean().optional()}).strict().parse(input);
     const context = await this.runtimeContextFromBody(body);
-    if((['clear','delete','reject-request'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
-    if (body.operation.kind !== 'inspect' && body.operation.kind !== 'inspect-settings') await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
+    if((['clear','delete','reject-request','join-subgroup','approve-subgroup-suggestion','reject-subgroup-suggestion','suggest-existing-subgroup','suggest-new-subgroup'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
+    if (body.operation.kind !== 'inspect' && body.operation.kind !== 'inspect-settings' && body.operation.kind !== 'subgroup-suggestions' && body.operation.kind !== 'group-requests') await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
     return this.executeRuntimeBridgeActionForBinding('operator.chat',{chatId:body.chatId,operation:body.operation},context.runtimeBindingId,{requireWhatsappReady:true});
   }
 
@@ -1406,6 +1407,7 @@ export class OperatorConsoleOperationsService {
       creatorParticipantIdentityId: parsed.body.creatorParticipantIdentityId,
       participantWids: uniqueStrings(parsed.body.participantWids),
       parentCommunityChatId: parsed.chatId,
+      visibility: parsed.body.visibility,
       ...(parsed.body.scopeId ? { scopeId: parsed.body.scopeId } : {})
     }, parsed.body.runtimeBindingId);
   }

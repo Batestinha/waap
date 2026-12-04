@@ -16,7 +16,7 @@ COPY packages/web-viewer/src ./packages/web-viewer/src
 COPY src/platform/operatorConsole/whatsappWeb*.ts ./src/platform/operatorConsole/
 # The live compatibility journeys and the private probes they read (protocol 2 checks).
 COPY src/platform/webCompatibility/ ./src/platform/webCompatibility/
-COPY src/platform/transport/whatsappWebVersion.ts ./src/platform/transport/
+COPY src/platform/transport/whatsappWebVersion.ts src/platform/transport/whatsappWebNavigation.ts ./src/platform/transport/
 COPY src/platform/transport/privateProbes/ ./src/platform/transport/privateProbes/
 RUN node_modules/.bin/esbuild packages/web-viewer/src/host.ts --bundle --platform=node --format=esm --target=node22 \
     --external:puppeteer --external:whatsapp-web.js \

@@ -653,6 +653,7 @@ export interface CommunitySubgroupLinkOptions {
    * fall back to a standalone <links> mutation when provider readback lags.
    */
   mutationPolicy?: 'allow' | 'verify_only' | undefined;
+  hidden?: boolean | undefined;
 }
 
 /** Exact provider target frozen by a prior invite-v4 result, with IAS evidence for correlation. */
@@ -1383,7 +1384,8 @@ export interface TransportAdapter {
     title: string,
     parentCommunityJid: string,
     creatorEvidence: GroupParticipantIdentityEvidence,
-    membershipApprovalMode?: boolean
+    membershipApprovalMode?: boolean,
+    options?: { hidden?: boolean | undefined }
   ): Promise<CreatedCommunitySubgroupCandidate>;
   createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity>;
   deactivateCommunity(chatId: string): Promise<void>;

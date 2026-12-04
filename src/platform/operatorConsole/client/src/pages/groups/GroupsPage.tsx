@@ -316,7 +316,7 @@ function NativeControlField(props: {
   const disabled = !availability.enabled;
   const actionLike = descriptor.ui.widget === 'action';
   const displayOnly = descriptor.id === 'community.groupVisibility';
-  const selectMessage = descriptor.runtimeActionId === 'native.message.delete';
+  const selectMessage = descriptor.runtimeActionId === 'native.message.delete' || descriptor.id === 'group.adminReports.submit';
   const selectGroup = descriptor.id === 'community.groups.attachExisting';
   const inviteResult = recordValue(recordValue(lastResult)?.result);
   const inviteUrl = typeof inviteResult?.inviteUrl === 'string' &&
@@ -369,8 +369,11 @@ function NativeControlField(props: {
           runtimeBindingId={props.runtimeBindingId}
           chatId={props.chatId}
           disabled={disabled}
-          onChange={value => setDraft(selectMessage ? { messageId: value } : { childChatId: value })}
+          onChange={value => setDraft((current: unknown) => ({ ...recordValue(current), ...(selectMessage ? { messageId: value } : { childChatId: value }) }))}
         /> : null}
+        {selectGroup ? <Select aria-label="Visibility of attached group" value={recordValue(draft)?.visibility ?? 'visible'}
+          options={[{ value: 'visible', label: 'Visible to community members' }, { value: 'hidden', label: 'Group members only' }]}
+          disabled={disabled} onChange={visibility => setDraft((current: unknown) => ({ ...recordValue(current), visibility }))} /> : null}
         {!actionLike && !displayOnly && descriptor.mutationKind !== 'image' && !selectMessage && !selectGroup ? (
           <NativeControlInput
             descriptor={descriptor}
@@ -1502,6 +1505,9 @@ export function CreateCommunityChildGroupDrawer(props: {
         </Descriptions>
         {memberLoadError ? <Alert type="error" showIcon message="Could not load community members" description={memberLoadError} /> : null}
         <Form.Item name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Form.Item>
+        <Form.Item name="visibility" label="Who can find this group" initialValue="visible">
+          <Select options={[{ value: 'visible', label: 'Community members' }, { value: 'hidden', label: 'Group members only' }]} />
+        </Form.Item>
         <Form.Item
           name="creatorParticipantIdentityId"
           label="Creator"

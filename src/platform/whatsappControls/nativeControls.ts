@@ -123,6 +123,8 @@ export interface NativeControlIdentityResolver {
 export interface NativeControlTargetFeatures {
   groupHistoryBundleSend?: boolean | undefined;
   groupMemberInviteLink?: boolean | undefined;
+  socketGroupWorkflow?: boolean | undefined;
+  groupAllowsAdminReports?: boolean | undefined;
 }
 
 export interface NativeControlState {
@@ -210,6 +212,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     type: 'object',
     properties: {
       title: { type: 'string', required: true },
+      visibility: enumSchema([['visible', 'Visible'], ['hidden', 'Hidden']]),
       creatorParticipantIdentityId: { type: 'string', required: true },
       participantWids: WID_ARRAY_SCHEMA
     }
@@ -224,7 +227,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   control('community.groups.attachExisting', 'Community structure', 'Add existing group', 'Link an existing WhatsApp group into this community.', 'Community Structure', 50, ['community'], 'community_admin', 'members', {
     type: 'object',
     properties: {
-      childChatId: { type: 'string', required: true }
+      childChatId: { type: 'string', required: true },
+      visibility: enumSchema([['visible', 'Visible'], ['hidden', 'Hidden']])
     }
   }, { widget: 'builder' }, {
     runtimeActionId: 'native.community.group.attach',
@@ -316,10 +320,10 @@ const CONTROL_INPUTS: NativeControlInput[] = [
       ownerWid: { type: 'string', required: true }
     }
   }, { widget: 'builder' }, {
-    implementation: 'experimental',
+    runtimeActionId: 'native.community.transferOwner',
     memberOptionRules: memberOptionRules('admin-participants', 'ownerWid'),
     dangerous: true,
-    unsupportedReason: 'No implemented transport method for community ownership transfer.'
+    bulkSupported: false
   }),
   control('community.deactivate', 'Community lifecycle', 'Deactivate community', 'Deactivate the community and detach its groups. This action is permanent.', 'Danger Zone', 155, ['community'], 'community_owner', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.community.deactivate',
@@ -525,6 +529,17 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     runtimeActionId: 'native.group.sendForAdminReview.set',
     currentValuePaths: ['raw.reportToAdminMode']
   }),
+  control('group.adminReports.list', 'Moderation', 'Reported messages', 'Read the messages reported to admins of this group.', 'Moderation', 472, ['group', 'community_child', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
+    runtimeActionId: 'native.group.adminReports.list',
+    bulkSupported: false
+  }),
+  control('group.adminReports.submit', 'Moderation', 'Report message to group admins', 'Ask this group’s admins to review a message.', 'Moderation', 474, ['group', 'community_child', 'general_chat'], 'member', 'action', {
+    type: 'object', properties: { messageId: { type: 'string', required: true } }
+  }, { widget: 'builder' }, {
+    runtimeActionId: 'native.group.adminReports.submit',
+    dangerous: true,
+    bulkSupported: false
+  }),
   control('group.message.deleteForEveryone', 'Moderation', 'Delete messages for everyone', 'Delete a message for everyone as a group admin.', 'Moderation', 480, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', {
     type: 'object',
     properties: {
@@ -536,8 +551,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     dangerous: true
   }),
   control('group.advancedChatPrivacy', 'Privacy', 'Advanced Chat Privacy', 'Turn Advanced Chat Privacy on or off for this chat.', 'Retention & Privacy', 490, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
-    implementation: 'experimental',
-    unsupportedReason: 'Advanced Chat Privacy mutation is not implemented yet.'
+    runtimeActionId: 'native.group.advancedChatPrivacy.set',
+    currentValuePaths: ['raw.advancedChatPrivacy']
   }),
   control('group.metaAi.remove', 'AI-related', 'Remove Meta AI', 'Remove Meta AI from this group when present.', 'Moderation', 500, ['group', 'community_child', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
     implementation: 'experimental',
@@ -619,7 +634,8 @@ export function nativeControlStates(input: {
           privateProbeStatuses: input.privateProbeStatuses,
           targetFeatures: {
             ...input.targetFeatures,
-            groupMemberInviteLink: valueAtPath(input.metadata, 'raw.memberLinkMode') === 'all_member_link'
+            groupMemberInviteLink: valueAtPath(input.metadata, 'raw.memberLinkMode') === 'all_member_link',
+            groupAllowsAdminReports: valueAtPath(input.metadata, 'raw.reportToAdminMode') === true
           }
         });
         return {
@@ -774,6 +790,13 @@ export function nativeControlAvailability(descriptor: NativeControlDescriptor, i
     if (input.capabilities[capability] !== true) {
       return disabled(descriptor, input.targetKind, `Bot capability missing: ${capability}.`);
     }
+  }
+  if (['community.owner.transfer', 'group.advancedChatPrivacy', 'group.adminReports.list', 'group.adminReports.submit'].includes(descriptor.id) &&
+      input.targetFeatures?.socketGroupWorkflow !== true) {
+    return disabled(descriptor, input.targetKind, 'This account has no socket route for this action.');
+  }
+  if (descriptor.id === 'group.adminReports.submit' && input.targetFeatures?.groupAllowsAdminReports !== true) {
+    return disabled(descriptor, input.targetKind, 'This group has not enabled reports to admins.');
   }
   if (descriptor.id === 'group.inviteLink.view' && !input.capabilities?.canManageInvite &&
       input.targetFeatures?.groupMemberInviteLink !== true) {

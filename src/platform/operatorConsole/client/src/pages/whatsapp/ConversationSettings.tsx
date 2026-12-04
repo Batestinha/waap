@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Select, Space, Typography } from 'antd';
-import { api, errorMessage } from '../../api/client';
+import { api, errorMessage, withQueryParams } from '../../api/client';
 import { Section, SettingRow } from '../../components/modern';
 
 interface ConversationDetails {
@@ -26,6 +26,7 @@ export function ConversationSettings(props: {
   runtimeBindingId: string;
   chatId: string;
   isDirect: boolean;
+  isCommunity?: boolean | undefined;
 }) {
   const { message } = App.useApp();
   const [detail, setDetail] = useState<ConversationDetails>();
@@ -36,6 +37,7 @@ export function ConversationSettings(props: {
   const { runtimeBindingId, chatId } = props;
 
   useEffect(() => {
+    if (props.isCommunity) return;
     const controller = new AbortController();
     void api<ConversationDetails>('/api/v1/whatsapp/chat-actions', {
       method: 'POST', signal: controller.signal,
@@ -46,7 +48,7 @@ export function ConversationSettings(props: {
       if (!controller.signal.aborted) setError(errorMessage(error));
     });
     return () => controller.abort();
-  }, [runtimeBindingId, chatId, revision]);
+  }, [runtimeBindingId, chatId, revision, props.isCommunity]);
 
   async function apply(operation: Record<string, unknown>, after?: () => void) {
     setBusy(true);
@@ -71,9 +73,19 @@ export function ConversationSettings(props: {
     ? detail.mutedUntil ? 'Muted until ' + new Date(detail.mutedUntil).toLocaleString() : 'Muted'
     : detail?.muted === false ? 'Notifications on' : 'Mute status unknown';
 
-  return <Section title="Notifications and chat settings">
+  const nativeLink = (panel: string) => withQueryParams('/platform/whatsapp-web', { runtimeBindingId, chatId, nativePanel: panel });
+  const panels = props.isCommunity ? [
+    ['info', 'Community info'], ['report', 'Report to WhatsApp']
+  ] : [
+    ['call', 'Voice or video call'], ['search', 'Search this chat'], ['media', 'Media, links and documents'],
+    ['starred', 'Starred messages'], ['privacy', 'Advanced Chat Privacy'], ['security', 'Encryption'],
+    ['lock', 'Chat lock'], ['report', 'Report to WhatsApp']
+  ];
+
+  return <Section title={props.isCommunity ? 'WhatsApp Web' : 'Notifications and chat settings'}>
+    <Space wrap>{panels.map(([panel, label]) => <Button key={panel} href={nativeLink(panel!)}>{label}</Button>)}</Space>
     {error ? <Alert type="error" showIcon message={error} /> : null}
-    <div className="m-setting-rows">
+    {!props.isCommunity ? <div className="m-setting-rows">
       <SettingRow label="Mute notifications" help={muteLabel}>
         <Select aria-label="Mute notifications for" placeholder="Mute for…" loading={busy} disabled={busy}
           options={MUTE_OPTIONS} onChange={(choice: string) => {
@@ -99,6 +111,6 @@ export function ConversationSettings(props: {
             ? <Typography.Text type="secondary">Some chat settings are unknown</Typography.Text> : null}
         </Space>
       </SettingRow>
-    </div>
+    </div> : null}
   </Section>;
 }

@@ -9,6 +9,8 @@ import { whatsAppWebKeyPayload } from './whatsappWebKeyboard';
 import { planRemoteMouse, type RemoteMouseState } from './whatsappWebMouse';
 import { copyClipboardImage, copyFormatted, pasteFormatted, WhatsAppWebSemantics } from './whatsappWebPageTools';
 import { browserViewportForDisplay, type WhatsAppWebViewport } from './whatsappWebViewport';
+import { openWhatsAppWebChat } from '../transport/whatsappWebNavigation';
+import type { ViewerAction } from '../../../packages/web-viewer-protocol/src';
 
 /**
  * The WhatsApp Web engine: everything that touches the browser. The session service (core)
@@ -35,6 +37,7 @@ export type EngineInput = {
   key?: string | undefined; code?: string | undefined; text?: string | undefined; modifiers?: number | undefined;
 };
 export type EngineAction =
+  | Extract<ViewerAction, { action: 'open-chat-panel' }>
   | { action: 'tree' } | { action: 'focus' | 'activate'; id: string } | { action: 'copy' } | { action: 'image' }
   | { action: 'paste'; text: string; html: string } | { action: 'screenshot' }
   | { action: 'location'; id: string; point: { latitude: number; longitude: number; accuracy: number } | null }
@@ -266,6 +269,33 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
     };
     check();
     if (!page || !cdp) throw new Error('Viewer unavailable.');
+    if (action.action === 'open-chat-panel') {
+      if (epoch === null || await readWhatsAppWebWid(page) !== action.expectedWid) {
+        throw new Error('The active WhatsApp account could not be verified.');
+      }
+      check();
+      const panel = action.panel === 'search' ? 'search' : action.panel === 'chat' ? 'chat' : 'info';
+      await openWhatsAppWebChat(page, action.chatId, panel, check);
+      const targets: Partial<Record<typeof action.panel, string>> = {
+        media: '[data-testid="media-gallery"]',
+        starred: '[data-testid="block-starred-messages"]',
+        privacy: '[data-testid="block-advanced-chat-privacy"]',
+        security: '[data-testid="block-encryption"]',
+        report: '[data-testid="block-report"]',
+        lock: '[data-testid="block-chat-lock"]'
+      };
+      const target = targets[action.panel];
+      if (!target) return { accepted: true, reached: panel };
+      const control = await page.waitForSelector('[data-testid="chat-info-drawer"] ' + target, {
+        visible: true, timeout: 1_500
+      }).catch(() => null);
+      check();
+      if (!control) return { accepted: true, reached: 'info' };
+      await control.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      check();
+      // Leave consent, permissions and every native mutation to the operator.
+      return { accepted: true, reached: action.panel };
+    }
     if (action.action === 'location') {
       await page.evaluate(input => {
         if (location.origin === 'https://web.whatsapp.com') (window as unknown as {

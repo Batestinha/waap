@@ -34,7 +34,10 @@ interface MessageNotifier {
   error: (content: string) => void;
 }
 
+export type NativeChatPanel = 'chat' | 'info' | 'search' | 'media' | 'starred' | 'privacy' | 'security' | 'report' | 'lock' | 'call';
+
 export function RemoteWhatsAppWeb(props: {
+  handoff?: { chatId: string; panel: NativeChatPanel } | undefined;
   surface: WhatsAppWebSurface;
   runtimeBindingId?: string | undefined;
   compact?: boolean | undefined;
@@ -48,6 +51,7 @@ export function RemoteWhatsAppWeb(props: {
   layout?: 'auto' | 'phone' | 'desktop' | undefined;
 }): ReactElement {
   const { message } = App.useApp();
+  const [handoffBusy, setHandoffBusy] = useState(false);
   const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`, [props.surface, props.whatsAppSessionId]);
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
   const keyboardBridgeRef = useRef<HTMLTextAreaElement | null>(null);
@@ -374,6 +378,21 @@ export function RemoteWhatsAppWeb(props: {
         </div>
       ) : props.toolbarTarget ? createPortal(modeSwitch, props.toolbarTarget) : null}
       {status?.compactLayout === 'unavailable' ? <Alert className="whatsapp-web-alert" type="warning" showIcon message="Compact layout needs an update; showing desktop layout." /> : null}
+      {props.handoff ? <div className="whatsapp-web-native-handoff">
+        <Button size="small" type="primary" loading={handoffBusy} disabled={!canSendInput || status?.identityStatus !== 'matched'}
+          onClick={() => {
+            if (!props.handoff) return;
+            setHandoffBusy(true);
+            void viewerApi<{ reached?: NativeChatPanel }>(viewerId, '/api/v1/whatsapp-web/integration', {
+              method: 'POST', bodyJson: { action: 'open-chat-panel', viewerId, ...props.handoff }
+            }).then(result => {
+              if (result.reached === 'info' && props.handoff?.panel !== 'info' && props.handoff?.panel !== 'call') {
+                void message.info('Group or contact info is open. The requested control may depend on the linked client.');
+              }
+            }).catch(error => message.error(errorMessage(error))).finally(() => setHandoffBusy(false));
+          }}>Open requested WhatsApp panel</Button>
+        {!canSendInput ? <Typography.Text type="secondary">Take control of this window to open the panel.</Typography.Text> : null}
+      </div> : null}
       {status?.lastError ? <Alert className="whatsapp-web-alert" type="error" showIcon message={status.lastError} /> : null}
       {streamError ? <Alert className="whatsapp-web-alert" type="warning" showIcon message={streamError} /> : null}
       <div

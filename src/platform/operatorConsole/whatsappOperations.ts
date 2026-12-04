@@ -65,6 +65,12 @@ export const operatorGroupJoinSchema = z.object({runtimeBindingId:z.string().min
 export const chatOperationSchema = z.discriminatedUnion('kind', [
   z.object({kind:z.enum(['inspect','inspect-settings','archive','unarchive','pin','unpin','read','unread','unmute','clear','delete','typing','recording','clear-presence','pinned-messages'])}).strict(),
   z.object({kind:z.literal('group-requests')}).strict(),
+  z.object({kind:z.literal('join-subgroup'),groupId:operatorChatIdSchema}).strict(),
+  z.object({kind:z.literal('subgroup-suggestions'),hintGroupId:operatorChatIdSchema}).strict(),
+  z.object({kind:z.enum(['approve-subgroup-suggestion','reject-subgroup-suggestion']),hintGroupId:operatorChatIdSchema,
+    groupId:operatorChatIdSchema,creatorId:operatorChatIdSchema}).strict(),
+  z.object({kind:z.literal('suggest-existing-subgroup'),hintGroupId:operatorChatIdSchema,groupId:operatorChatIdSchema,hidden:z.boolean().optional()}).strict(),
+  z.object({kind:z.literal('suggest-new-subgroup'),hintGroupId:operatorChatIdSchema,title:z.string().trim().min(1).max(100),hidden:z.boolean().optional()}).strict(),
   z.object({kind:z.enum(['approve-request','reject-request']),participantWid:operatorChatIdSchema}).strict(),
   z.object({kind:z.literal('mute'),until:z.number().int().positive().optional()}).strict(),
   z.object({kind:z.literal('disappearing'), durationSeconds:z.union([z.literal(0), z.literal(86400), z.literal(604800), z.literal(7776000)])}).strict(),

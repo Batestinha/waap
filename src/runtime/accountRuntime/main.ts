@@ -3811,6 +3811,7 @@ const runtimeActionSchemas = {
     creatorParticipantIdentityId: z.string().trim().min(1),
     participantWids: z.array(z.string().trim().min(1)).default([]),
     parentCommunityChatId: runtimeGroupChatIdSchema,
+    visibility: z.enum(['visible', 'hidden']).optional(),
     scopeId: z.string().trim().min(1).optional()
   }).strict(),
   communityCreate: z.object({
@@ -3993,6 +3994,52 @@ function createRuntimeAdminActions(input: {
             }
             if (operation.kind === 'disappearing') throw httpError(501, 'This account has no socket route for direct-chat disappearing messages.');
           }
+          if ('hintGroupId' in operation) {
+            const parent = await input.transport.getGroupMetadataSnapshot(chatId, { requiredProviderId: 'whatsmeow' });
+            const hint = runtimeGroupChatIdSchema.parse(operation.hintGroupId);
+            const hintGroup = await input.transport.getGroupMetadataSnapshot(hint, { requiredProviderId: 'whatsmeow' });
+            if (!parent.isCommunity || hintGroup.linkedParent !== chatId || !(await input.transport.getGroupCapabilities(hint)).botIsMember) {
+              throw httpError(403, 'Choose a joined group in the selected community.');
+            }
+            const role = await input.transport.getGroupCapabilities(chatId);
+            if (!role.botIsMember) throw httpError(403, 'The account must be a community member.');
+            if (operation.kind === 'suggest-existing-subgroup' || operation.kind === 'suggest-new-subgroup') {
+              if (!input.transport.operateCommunitySuggestions) throw httpError(501, 'Subgroup suggestion submission is unavailable.');
+              if (operation.kind === 'suggest-new-subgroup') {
+                return input.transport.operateCommunitySuggestions(chatId, hint, {
+                  kind: 'submit-new', title: operation.title, hidden: operation.hidden
+                });
+              }
+              const childGroupJid = runtimeGroupChatIdSchema.parse(operation.groupId);
+              if (!(await input.transport.getGroupCapabilities(childGroupJid)).botIsAdmin) {
+                throw httpError(403, 'You must administer the group you are suggesting.');
+              }
+              return input.transport.operateCommunitySuggestions(chatId, hint, {
+                kind: 'submit', childGroupJid, hidden: operation.hidden
+              });
+            }
+            if (!role.botIsAdmin) throw httpError(403, 'You must administer this community to review subgroup suggestions.');
+            if (operation.kind === 'subgroup-suggestions') return input.transport.listCommunityGroupSuggestions(chatId, hint);
+            const childGroupJid = runtimeGroupChatIdSchema.parse(operation.groupId);
+            const creatorJid = operation.creatorId;
+            if (operation.kind === 'reject-subgroup-suggestion') {
+              return input.transport.rejectCommunityGroupSuggestion({ communityJid: chatId, childGroupJid, creatorJid }, hint);
+            }
+            if (!input.transport.operateCommunitySuggestions) throw httpError(501, 'Subgroup suggestion approval is unavailable.');
+            const result = await input.transport.operateCommunitySuggestions(chatId, hint, { kind: 'approve', childGroupJid, creatorJid });
+            const metadata = await input.groups.syncGroupCommunityMetadata(childGroupJid, input.transport);
+            return { ...objectValue(result), linked: metadata?.linkedParentChatId === chatId };
+          }
+          if (operation.kind === 'join-subgroup') {
+            if (!input.transport.operateNativeGroupSettings) throw httpError(501, 'Joining linked groups is unavailable.');
+            const groupId = runtimeGroupChatIdSchema.parse(operation.groupId);
+            const result = await input.transport.operateNativeGroupSettings(chatId, { kind: 'join-subgroup', target: groupId });
+            if (objectValue(result).status === 'joined') {
+              await input.groups.syncGroupCommunityMetadata(groupId, input.transport);
+              await input.groups.syncCurrentGroupMembers(groupId, input.transport);
+            }
+            return result;
+          }
           if(['group-requests','approve-request','reject-request'].includes(operation.kind)) {
             if(!chatId.endsWith('@g.us') || !(await input.transport.getGroupCapabilities(chatId)).canApproveMembers)throw new Error('This WhatsApp account cannot manage join requests.');
             if(operation.kind === 'group-requests') {
@@ -4095,6 +4142,7 @@ function createRuntimeAdminActions(input: {
             creatorIdentityId: parsed.creatorParticipantIdentityId,
             participantReferences: parsed.participantWids,
             parentCommunityWid: parsed.parentCommunityChatId,
+            hidden: parsed.visibility === 'hidden',
             checkpointStandalone: async (candidate) => {
               if (parsed.scopeId) {
                 await input.groups.attach(parsed.scopeId, candidate.chatId, candidate.title);
@@ -4245,6 +4293,7 @@ function createRuntimeAdminActions(input: {
         case 'native.community.group.attach':
         case 'native.community.group.unlink':
         case 'native.community.deactivate':
+        case 'native.community.transferOwner':
         case 'native.community.groupCreatePermission.set':
         case 'native.community.members.add':
         case 'native.community.inviteLink.reset':
@@ -4275,6 +4324,9 @@ function createRuntimeAdminActions(input: {
         case 'native.group.memberTag.set':
         case 'native.group.historyShareMode.set':
         case 'native.group.historyBundle.send':
+        case 'native.group.advancedChatPrivacy.set':
+        case 'native.group.adminReports.list':
+        case 'native.group.adminReports.submit':
         case 'native.group.dismantle':
           return executeNativeControlMutation(actionId, body, {
             transport: input.transport,
@@ -4568,6 +4620,7 @@ async function executeNativeControlMutation(
         creatorIdentityId,
         participantReferences: stringArrayValue(input.participantWids),
         parentCommunityWid: parsed.chatId,
+        hidden: input.visibility === 'hidden',
         checkpointStandalone: async (candidate) => {
           await deps.groups.registerManagedGroup(
             candidate.chatId,
@@ -4594,9 +4647,14 @@ async function executeNativeControlMutation(
       }
       const role = await deps.transport.getGroupCapabilities(childChatId);
       if (!role.botIsAdmin) throw httpError(409, 'The account must be an admin of the group to attach it.');
-      await deps.transport.linkCommunityGroup(childChatId, parsed.chatId);
+      const hidden = objectValue(value).visibility === 'hidden';
+      await deps.transport.linkCommunityGroup(childChatId, parsed.chatId, [], [], { hidden });
       const metadata = await deps.groups.syncGroupCommunityMetadata(childChatId, deps.transport);
-      return { chatId: parsed.chatId, controlId: descriptor.id, childChatId, linked: true, metadata };
+      const visibilityConfirmed = !hidden || metadata?.isHidden === true;
+      return {
+        chatId: parsed.chatId, controlId: descriptor.id, childChatId, linked: true, metadata,
+        status: visibilityConfirmed ? 'succeeded' : 'partial'
+      };
     }
     case 'native.community.group.unlink': {
       const parentCommunityChatId = runtimeGroupChatIdSchema.parse(stringValue(objectValue(value).parentCommunityChatId));
@@ -4657,6 +4715,13 @@ async function executeNativeControlMutation(
         updated: result.status === 'succeeded',
         ...(participantCount !== undefined ? { participantCount } : {})
       };
+    }
+    case 'native.community.transferOwner': {
+      if (!deps.transport.operateNativeGroupSettings) throw httpError(501, 'Community ownership transfer is unavailable.');
+      const target = operatorChatIdSchema.parse(objectValue(value).ownerWid);
+      await assertDestructiveNativeControlTargets([target], deps);
+      await deps.transport.operateNativeGroupSettings(parsed.chatId, { kind: 'transfer-owner', target });
+      return { chatId: parsed.chatId, controlId: descriptor.id, transferred: true };
     }
     case 'native.community.deactivate': {
       await deps.transport.deactivateCommunity(parsed.chatId);
@@ -4780,6 +4845,23 @@ async function executeNativeControlMutation(
     case 'native.group.disappearingMessages.set':
       await deps.transport.setGroupDisappearingMessages(parsed.chatId, disappearingDurationSeconds(stringValue(value)));
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.group.advancedChatPrivacy.set':
+      if (!deps.transport.operateNativeGroupSettings) throw httpError(501, 'Advanced Chat Privacy is unavailable.');
+      await deps.transport.operateNativeGroupSettings(parsed.chatId, { kind: 'advanced-chat-privacy', enabled: value === true });
+      return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
+    case 'native.group.adminReports.list':
+      if (!deps.transport.operateNativeGroupSettings) throw httpError(501, 'Group admin reports are unavailable.');
+      return deps.transport.operateNativeGroupSettings(parsed.chatId, { kind: 'reports' });
+    case 'native.group.adminReports.submit': {
+      if (!deps.transport.operateNativeGroupSettings) throw httpError(501, 'Group admin reports are unavailable.');
+      const messageId = stringValue(objectValue(value).messageId);
+      if (!messageId || !await deps.hasArchivedMessage(parsed.chatId, messageId)) {
+        throw httpError(400, 'Select an archived message from this conversation.');
+      }
+      await deps.transport.operateNativeGroupSettings(parsed.chatId, { kind: 'report', messageId });
+      return { chatId: parsed.chatId, controlId: descriptor.id, reported: true };
+    }
+
     case 'native.group.memberTag.set':
       await deps.transport.setGroupMemberTag(parsed.chatId, stringValue(value));
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };

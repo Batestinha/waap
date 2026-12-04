@@ -63,6 +63,7 @@ import type {
   KnownChat,
   KnownGroup,
   NativeChatSettingsOperation,
+  NativeGroupSettingsOperation,
   NormalizedMessage,
   NormalizedParticipantChangeEvent,
   ObjectStateUpdate,
@@ -1218,6 +1219,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   operateNativeChatSettings(chatId: string, operation: NativeChatSettingsOperation): Promise<unknown> {
     return this.request('POST', '/v1/chats/settings', { chatId, ...operation });
+  }
+
+  operateNativeGroupSettings(chatId: string, operation: NativeGroupSettingsOperation): Promise<unknown> {
+    if (operation.kind === 'advanced-chat-privacy') {
+      return this.request('POST', '/v1/groups/settings/native/advanced-chat-privacy', { chatId, enabled: operation.enabled });
+    }
+    return this.request('POST', '/v1/groups/settings/workflow', { chatId, ...operation });
   }
 
   async saveContactToAddressBook(wid: string, contactName: string, profile?: {

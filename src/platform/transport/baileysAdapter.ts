@@ -61,6 +61,7 @@ import type {
   CommunityLinkedGroup,
   CommunityPendingInviteV4ClearResult,
   CommunitySubgroupLinkOptions,
+  CommunitySuggestionOperation,
   CommunitySubgroupLinkRearmResult,
   CreateCommunityOptions,
   CreatedCommunity,
@@ -113,7 +114,8 @@ import {
 } from './baileysCommunityLinks';
 import {
   listBaileysCommunityGroupSuggestions,
-  rejectBaileysCommunityGroupSuggestion
+  rejectBaileysCommunityGroupSuggestion,
+  mutateBaileysCommunitySuggestion
 } from './baileysCommunitySuggestions';
 import {
   BaileysCommunityCandidateCreatedResponseError,
@@ -243,6 +245,7 @@ interface BaileysCommunityMutationLedgerEntry {
   lastMutationOutcome: BaileysCommunityMutationOutcome;
   /** Atomic subgroup origin: this relationship is permanently readback-only until an explicit unlink. */
   readbackOnly?: true | undefined;
+  hidden?: true | undefined;
   recordedAt: string;
 }
 
@@ -748,6 +751,13 @@ export class BaileysAdapter implements TransportAdapter {
     })).filter((group) => group.chatId);
   }
 
+  async operateCommunitySuggestions(communityJid: string, hintGroupJid: string, operation: CommunitySuggestionOperation): Promise<unknown> {
+    return this.serializeCommunityMutation(async () => {
+      const socket = await this.requireReadySocket();
+      return this.nativeGroupMutations.run(() => mutateBaileysCommunitySuggestion(socket, communityJid, hintGroupJid, operation));
+    });
+  }
+
   async listCommunityGroupSuggestions(
     communityJid: string,
     joinedSubgroupHintJid: string
@@ -803,7 +813,8 @@ export class BaileysAdapter implements TransportAdapter {
     title: string,
     parentCommunityJid: string,
     creatorEvidenceInput: GroupParticipantIdentityEvidence,
-    membershipApprovalMode = false
+    membershipApprovalMode = false,
+    options: { hidden?: boolean | undefined } = {}
   ): Promise<CreatedCommunitySubgroupCandidate> {
     const operationGeneration = this.lifecycleGeneration;
     return this.serializeCommunityMutation(async () => {
@@ -885,6 +896,7 @@ export class BaileysAdapter implements TransportAdapter {
           createKey: baileys.generateMessageIDV2(),
           parentCommunityJid: parentJid,
           membershipApprovalMode,
+          hidden: options.hidden,
           creatorEvidence,
           ...(privacyToken ? { privacyToken } : {})
         });
@@ -1467,7 +1479,8 @@ export class BaileysAdapter implements TransportAdapter {
         operationGeneration,
         expectedParticipantEvidence,
         pendingInviteV4ProviderEvidence,
-        options.mutationPolicy ?? 'allow'
+        options.mutationPolicy ?? 'allow',
+        options.hidden === true
       );
     });
   }
@@ -2389,7 +2402,8 @@ export class BaileysAdapter implements TransportAdapter {
     operationGeneration: number,
     expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = [],
     pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = [],
-    mutationPolicy: NonNullable<CommunitySubgroupLinkOptions['mutationPolicy']> = 'allow'
+    mutationPolicy: NonNullable<CommunitySubgroupLinkOptions['mutationPolicy']> = 'allow',
+    hidden = false
   ): Promise<void> {
     const childJid = requireBaileysGroupJid(childGroupJid);
     const parentJid = requireBaileysGroupJid(parentCommunityJid);
@@ -2506,6 +2520,9 @@ export class BaileysAdapter implements TransportAdapter {
     }
 
     if (persistedMutation?.operation === operation) {
+      if (operation === 'link' && Boolean(persistedMutation.hidden) !== hidden) {
+        throw new Error('Resolve the pending community link with its original visibility before changing the selection.');
+      }
       const persistedResolved = await this.reconcilePersistedCommunityMutation(
         ledgerKey,
         persistedMutation,
@@ -2521,6 +2538,7 @@ export class BaileysAdapter implements TransportAdapter {
     if (operation === 'link') {
       await this.executeCommunityMutationEpoch(ledgerKey, {
         operation,
+        ...(hidden ? { hidden: true } : {}),
         childGroupJid: childJid,
         parentCommunityJid: parentJid,
         state: 'pending',
@@ -2732,7 +2750,8 @@ export class BaileysAdapter implements TransportAdapter {
       if (pendingEntry.operation === 'link') {
         const linkedGroups = await fetchBaileysCommunityLinkedGroupJids(
           mutationSocket,
-          pendingEntry.parentCommunityJid
+          pendingEntry.parentCommunityJid,
+          pendingEntry.hidden === true
         );
         this.assertCommunityMutationGeneration(operationGeneration);
         if (mutationSocket !== this.socket || !this.ready) {
@@ -3692,6 +3711,7 @@ function parseCommunityMutationLedgerFile(value: unknown): BaileysCommunityMutat
       !isBaileysCommunityMutationLedgerState(valueEntry.state) ||
       !isBaileysCommunityMutationOutcome(valueEntry.lastMutationOutcome) ||
       (valueEntry.readbackOnly !== undefined && valueEntry.readbackOnly !== true) ||
+      (valueEntry.hidden !== undefined && (valueEntry.hidden !== true || valueEntry.operation !== 'link')) ||
       (valueEntry.readbackOnly === true && (
         valueEntry.operation !== 'link' ||
         valueEntry.mutationEpoch !== BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS ||
@@ -3736,6 +3756,7 @@ function parseCommunityMutationLedgerFile(value: unknown): BaileysCommunityMutat
     keys.add(key);
     entries.push({
       operation: valueEntry.operation,
+      ...(valueEntry.hidden === true ? { hidden: true } : {}),
       childGroupJid,
       parentCommunityJid,
       state: valueEntry.state,

@@ -505,7 +505,8 @@ export async function mutateBaileysCommunityGroup(
   socket: CommunityLinkSocket,
   operation: BaileysCommunityMutationOperation,
   childGroupJid: string,
-  parentCommunityJid: string
+  parentCommunityJid: string,
+  hidden = false
 ): Promise<BaileysCommunityMutationResult> {
   assertGroupJid(childGroupJid, 'childGroupJid');
   assertGroupJid(parentCommunityJid, 'parentCommunityJid');
@@ -517,7 +518,8 @@ export async function mutateBaileysCommunityGroup(
     requestId,
     operation,
     childGroupJid,
-    parentCommunityJid
+    parentCommunityJid,
+    hidden
   }));
   return parseBaileysCommunityMutationResponse(response, {
     requestId,
@@ -625,11 +627,13 @@ export function buildBaileysCommunityMutationIq(input: {
   operation: BaileysCommunityMutationOperation;
   childGroupJid: string;
   parentCommunityJid: string;
+  hidden?: boolean | undefined;
 }): BinaryNode {
   assertRequestId(input.requestId);
   assertGroupJid(input.childGroupJid, 'childGroupJid');
   assertGroupJid(input.parentCommunityJid, 'parentCommunityJid');
   const group: BinaryNode = { tag: 'group', attrs: { jid: input.childGroupJid } };
+  if (input.operation === 'link' && input.hidden) group.content = [{ tag: 'hidden_group', attrs: {} }];
   const mutation: BinaryNode = input.operation === 'link'
     ? {
         tag: 'links',

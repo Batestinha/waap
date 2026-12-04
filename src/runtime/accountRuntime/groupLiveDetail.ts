@@ -27,7 +27,7 @@ type GroupLiveDetailTransport = Pick<TransportAdapter,
   | 'getCurrentBotWid'
   | 'getPrivateProbeStatuses'
   | 'canSendGroupHistoryBundle'
-> & Partial<Pick<TransportAdapter, 'getCommunityLinkedGroups'>>;
+> & Partial<Pick<TransportAdapter, 'getCommunityLinkedGroups' | 'operateNativeGroupSettings'>>;
 
 export interface GroupLiveDetailResult {
   status: GroupInspectionSummary | null;
@@ -76,7 +76,8 @@ export async function groupLiveDetail(input: {
         parentRole: relation.parentRole,
         privateProbeStatuses: optional.privateProbes?.probes,
         targetFeatures: {
-          groupHistoryBundleSend: optional.groupHistoryBundleSend
+          groupHistoryBundleSend: optional.groupHistoryBundleSend,
+          socketGroupWorkflow: Boolean(input.transport.operateNativeGroupSettings)
         }
       })
     : undefined;

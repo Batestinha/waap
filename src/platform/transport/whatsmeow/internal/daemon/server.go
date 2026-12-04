@@ -95,6 +95,7 @@ var supportedMethods = []string{
 	"saveContactToAddressBook",
 	"operateNativeContact",
 	"operateNativeChatSettings",
+	"operateNativeGroupSettings",
 	"setFavoriteStickers", "listFavoriteStickers", "getFavoriteSticker",
 	"setAccountDisplayName",
 	"getGroupMetadataSnapshot",
@@ -283,6 +284,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/contacts/save", s.handleSaveContact)
 	mux.HandleFunc("POST /v1/contacts/settings", s.handleNativeContactSettings)
 	mux.HandleFunc("POST /v1/chats/settings", s.handleNativeChatSettings)
+	mux.HandleFunc("POST /v1/groups/settings/workflow", s.handleNativeGroupWorkflow)
 	mux.HandleFunc("POST /v1/stickers/favorites", s.handleFavoriteStickers)
 	mux.HandleFunc("GET /v1/stickers/favorites", s.handleFavoriteStickerList)
 	mux.HandleFunc("GET /v1/stickers/favorites/{stickerId}", s.handleFavoriteStickerImage)
@@ -7463,6 +7465,10 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 	if !info.LinkedParentJID.IsEmpty() {
 		linkedParent = info.LinkedParentJID.String()
 		raw["linkedParent"] = linkedParent
+	}
+	if info.AdvancedChatPrivacy != nil {
+		raw["advancedChatPrivacy"] = *info.AdvancedChatPrivacy
+		metadataKeys = append(metadataKeys, "advancedChatPrivacy")
 	}
 	if info.HiddenSubgroup != nil {
 		raw["hiddenSubgroup"] = *info.HiddenSubgroup
