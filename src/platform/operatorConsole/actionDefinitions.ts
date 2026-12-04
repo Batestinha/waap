@@ -338,8 +338,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'group.newScope',
-    title: 'Create scope',
-    description: 'Create a logical management scope.',
+    title: 'Create Shared Settings',
+    description: 'Create a named Shared Settings entry.',
     domain: 'groups',
     commands: ['/gm new-scope'],
     mutation: 'durable',
@@ -350,8 +350,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'group.attach',
-    title: 'Attach group to scope',
-    description: 'Attach a group to an existing scope and sync live metadata and participants.',
+    title: 'Add group to Shared Settings',
+    description: 'Link a group to Shared Settings and sync its WhatsApp details.',
     domain: 'groups',
     commands: ['/gm attach'],
     mutation: 'durable',
@@ -362,8 +362,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'group.detach',
-    title: 'Detach group from scope',
-    description: 'Detach a group from an existing scope.',
+    title: 'Remove group from Shared Settings',
+    description: 'Remove a direct Shared Settings link from a group.',
     domain: 'groups',
     commands: ['/gm detach'],
     mutation: 'durable',
@@ -616,7 +616,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'scope.list',
     title: 'List scopes',
-    description: 'Read scope inventory.',
+    description: 'List Shared Settings entries.',
     domain: 'scopes',
     commands: ['/scope list'],
     mutation: 'none',
@@ -626,7 +626,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'scope.dump',
     title: 'Dump scopes',
-    description: 'Read full scope state for all scopes or one scope.',
+    description: 'Read the details of Shared Settings entries.',
     domain: 'scopes',
     commands: ['/scope dump'],
     mutation: 'none',
@@ -635,8 +635,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'scope.tree',
-    title: 'Scope tree',
-    description: 'Read scope hierarchy.',
+    title: 'Shared Settings hierarchy',
+    description: 'Show how Shared Settings entries are nested.',
     domain: 'scopes',
     commands: ['/scope tree'],
     mutation: 'none',
@@ -645,8 +645,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'scope.duplicate',
-    title: 'Duplicate scope',
-    description: 'Create a new scope by copying selected configuration from an existing non-GLOBAL scope.',
+    title: 'Duplicate Shared Settings',
+    description: 'Copy selected configuration into a new Shared Settings entry.',
     domain: 'scopes',
     commands: [],
     mutation: 'durable',
@@ -681,7 +681,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'scope.timezone',
-    title: 'Set scope timezone',
+    title: 'Set Shared Settings timezone',
     description: 'Set an IANA timezone, or clear it to inherit from the nearest configured ancestor and then UTC.',
     domain: 'scopes',
     commands: [],
@@ -702,7 +702,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'scope.aiLocality',
     title: 'Keep AI local',
-    description: 'Keep every AI task for this scope and its children on local models, or return each task to its own rule. A task that needs the cloud then fails instead of sending group content out.',
+    description: 'Keep every AI task for this Shared Settings entry and its children on local models, or return each task to its own rule. A task that needs the cloud then fails instead of sending group content out.',
     domain: 'scopes',
     commands: [],
     mutation: 'durable',
@@ -728,8 +728,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'scope.rename',
-    title: 'Rename scope',
-    description: 'Update the display name for a selected non-GLOBAL scope.',
+    title: 'Rename Shared Settings',
+    description: 'Change the name of a Shared Settings entry.',
     domain: 'scopes',
     commands: [],
     mutation: 'durable',
@@ -769,8 +769,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'scope.delete',
-    title: 'Delete scope',
-    description: 'Delete a scope and related scope data.',
+    title: 'Delete Shared Settings',
+    description: 'Delete a Shared Settings entry and its related data.',
     domain: 'scopes',
     commands: ['/scope delete'],
     mutation: 'durable',

@@ -20,7 +20,7 @@ import type { ControlSchemaMetadata, ControlUiHint } from '../../types';
 import { LatestRequestController } from './latestRequest';
 import { memberDisplayName, memberOptionPathsForNativeControl, memberOptionsForNativeControl, type WidSelectOption } from './memberOptions';
 
-export type GroupKind = 'community' | 'announcement' | 'child' | 'standalone' | 'orphan';
+export type GroupKind = 'community' | 'announcement' | 'general' | 'child' | 'standalone' | 'orphan';
 
 interface GroupBindingOption {
   runtimeBindingId: string;
@@ -603,7 +603,11 @@ export function GroupDetailWorkspace(props: {
   };
 
   if (!group || !props.selected) return <></>;
-  return <EmbeddedGroupSettings avatarUrl={props.avatarUrl} group={group} kind={props.selected.kind} live={live}
+  const targetKind = live?.nativeControls?.targetKind;
+  const kind = targetKind === 'community' || targetKind === 'announcement' ? targetKind
+    : targetKind === 'general_chat' ? 'general'
+    : targetKind === 'community_child' ? 'child' : props.selected.kind;
+  return <EmbeddedGroupSettings avatarUrl={props.avatarUrl} group={group} kind={kind} live={live}
     loading={loading} loadLive={loadLive} run={run} runtimeBindingId={props.runtimeBindingId}
     nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} parentName={props.parentName}
     openGroupInfo={props.openGroupInfo} createChild={props.createChild} groupDirectory={props.groupDirectory}
@@ -1273,6 +1277,8 @@ function kindLabel(kind: GroupKind): string {
       return 'Community';
     case 'announcement':
       return 'Announcement';
+    case 'general':
+      return 'General group';
     case 'child':
       return 'Child group';
     case 'orphan':

@@ -41,7 +41,7 @@ async function readScope(db: PrismaClient, runtimeBindingId: string, scopeId: st
   const params = new URLSearchParams({ runtimeBindingId, scopeId });
   return { name: scope.name, scopeId, runtimeBindingId, accountId, identityId: scope.account.identityId, locality,
     enabled: instance.enabled, reply: replyConfig.safeParse(instance.config),
-    localityHref: '/bot/scopes?' + params + '&scopeTab=ai',
+    localityHref: '/settings/shared-settings?' + params + '&scopeTab=ai',
     assistantHref: pluginSettingsPath(assistantId) + '?' + params };
 }
 type Scope = Awaited<ReturnType<typeof readScope>>;

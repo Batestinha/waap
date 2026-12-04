@@ -100,7 +100,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
               onBack={phone ? () => setSelectedScopeId(null) : undefined}
               backLabel="Back to Shared Settings"
               leading={<RowIcon><Settings size={18} /></RowIcon>}
-              title={scopeLabel(selectedScope) || 'Shared setting'}
+              title={scopeLabel(selectedScope) || 'Shared Settings entry'}
               subtitle={scopeKindLabel(selectedScope.kind)}
               actions={<Space size={4} wrap>
                 <Button icon={<Pencil size={15} />} disabled={!selectedScopeIsRenamable} onClick={() => setScopeActionDrawer('rename')} aria-label="Rename"><span className="m-label">Rename</span></Button>
@@ -122,7 +122,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                 )}
               </AsyncBoundary>
               {selectedScopeIsDeletable ? <DangerZone>
-                <DangerRow title="Delete this shared setting" description="Removes its plugin settings, roles, language and archive rules. Its groups stay in WhatsApp."
+                <DangerRow title="Delete these Shared Settings" description="Removes its plugin settings, roles, language and archive rules. Its groups stay in WhatsApp."
                   action={<Button danger icon={<Trash2 size={15} />} onClick={() => setScopeActionDrawer('delete')}>Delete</Button>} />
               </DangerZone> : null}
             </DetailBody>
@@ -217,14 +217,14 @@ function CreateScopeDrawer(props: {
 }): ReactElement {
   const [form] = Form.useForm();
   return (
-    <Drawer title="Create Scope" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+    <Drawer title="Create Shared Settings" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
       <Form layout="vertical" form={form} initialValues={{ kind: 'SINGLE_GROUP' }} onFinish={(values) => void props.runAction<{ scopeId?: unknown }>({
         actionId: 'group.newScope',
         body: values,
         confirm: true,
-        confirmTitle: 'Create scope',
-        confirmContent: `Create ${values.kind} scope "${values.name}"?`,
-        successMessage: 'Scope created.',
+        confirmTitle: 'Create Shared Settings',
+        confirmContent: `Create Shared Settings named “${values.name}”?`,
+        successMessage: 'Shared Settings created.',
         onSuccess: (result) => {
           const scopeId = stringValue(asRecord(result).scopeId);
           if (scopeId) {
@@ -234,9 +234,9 @@ function CreateScopeDrawer(props: {
           props.onClose();
         }
       })}>
-        <Form.Item name="kind" label="Kind" rules={[{ required: true }]}><Select options={SCOPE_KINDS.map((value) => ({ value, label: value }))} /></Form.Item>
+        <Form.Item name="kind" label="Kind" rules={[{ required: true }]}><Select options={SCOPE_KINDS.map((value) => ({ value, label: scopeKindLabel(value) }))} /></Form.Item>
         <Form.Item name="name" label="Name" rules={[{ required: true }]}><Input /></Form.Item>
-        <Button type="primary" htmlType="submit" icon={<Plus size={16} />}>Create scope</Button>
+        <Button type="primary" htmlType="submit" icon={<Plus size={16} />}>Create Shared Settings</Button>
       </Form>
     </Drawer>
   );
@@ -286,9 +286,9 @@ function RenameScopeDrawer(props: {
   }, [form, props.open, scopeId, scopeName]);
 
   return (
-    <Drawer title="Edit Scope Name" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+    <Drawer title="Rename Shared Settings" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
       {!canRename ? (
-        <Alert type="warning" showIcon message="Select a non-global scope before editing its name." />
+        <Alert type="warning" showIcon message="Choose an entry other than the account defaults to rename." />
       ) : (
         <Form<RenameScopeFormValues> layout="vertical" form={form} onFinish={(values) => void props.runAction({
           actionId: 'scope.rename',
@@ -299,7 +299,7 @@ function RenameScopeDrawer(props: {
             props.onClose();
           }
         })}>
-          <Form.Item label="Scope ID">
+          <Form.Item label="Shared Settings ID">
             <Input value={scopeId} readOnly />
           </Form.Item>
           <Form.Item name="name" label="Name" rules={[{ required: true, whitespace: true, message: 'Enter a name for these Shared Settings.' }]}>
@@ -330,7 +330,7 @@ function DuplicateScopeDrawer(props: {
   const [form] = Form.useForm<DuplicateScopeFormValues>();
   const [options, setOptions] = useState(DEFAULT_DUPLICATE_SCOPE_OPTIONS);
   const sourceScopeId = stringValue(props.source.id);
-  const sourceName = stringValue(props.source.name, sourceScopeId || 'scope');
+  const sourceName = stringValue(props.source.name, sourceScopeId || 'Shared Settings');
   const sourceKind = stringValue(props.source.kind);
   const parentLabel = [
     stringValue(props.source.parentName),
@@ -362,7 +362,7 @@ function DuplicateScopeDrawer(props: {
         ...values
       },
       confirm: true,
-      confirmTitle: 'Duplicate scope',
+      confirmTitle: 'Duplicate Shared Settings',
       confirmContent: `Create "${values.name}" from ${scopeLabel(props.source)}? Selected copies: ${selectedSummary}.`,
       successMessage: 'Scope duplicated.',
       onSuccess: (result) => {
@@ -377,7 +377,7 @@ function DuplicateScopeDrawer(props: {
   };
 
   return (
-    <Drawer title="Duplicate Scope" open={props.open} onClose={props.onClose} width={680} destroyOnClose>
+    <Drawer title="Duplicate Shared Settings" open={props.open} onClose={props.onClose} width={680} destroyOnClose>
       <Form<DuplicateScopeFormValues>
         layout="vertical"
         form={form}
@@ -391,7 +391,7 @@ function DuplicateScopeDrawer(props: {
         })}
         onFinish={submit}
       >
-        <Form.Item name="name" label="New name" rules={[{ required: true, whitespace: true, message: 'Enter a name for the copied scope.' }]}>
+        <Form.Item name="name" label="New name" rules={[{ required: true, whitespace: true, message: 'Enter a name for the copy.' }]}>
           <Input autoFocus />
         </Form.Item>
         <Form.Item label="Kind"><Input value={sourceKind} readOnly /></Form.Item>
@@ -399,13 +399,13 @@ function DuplicateScopeDrawer(props: {
 
         <Typography.Title level={5}>Configuration to copy</Typography.Title>
         <Form.Item name="copyPlugins" valuePropName="checked">
-          <Checkbox>Plugin enablement and scope configuration</Checkbox>
+          <Checkbox>Plugin enablement and configuration</Checkbox>
         </Form.Item>
         <Form.Item name="copyLanguage" valuePropName="checked">
           <Checkbox>Language-pack installations, locale and timezone</Checkbox>
         </Form.Item>
         <Form.Item name="copyArchivePolicy" valuePropName="checked">
-          <Checkbox>Scope-specific archive policy and explicit enrollment</Checkbox>
+          <Checkbox>Archive policy and explicit enrollment</Checkbox>
         </Form.Item>
         <Form.Item name="copyIdentityPluginConfig" valuePropName="checked">
           <Checkbox>Identity-specific plugin configuration</Checkbox>
@@ -422,7 +422,7 @@ function DuplicateScopeDrawer(props: {
             type="info"
             showIcon
             message="Identity-specific plugin settings will be copied"
-            description="Only configuration attributed directly to this source scope is copied."
+            description="Copies the original entry’s own configuration."
           />
         ) : null}
         {options.copyGroups ? (
@@ -430,7 +430,7 @@ function DuplicateScopeDrawer(props: {
             type="warning"
             showIcon
             message="Direct group attachments will be shared"
-            description="Groups are not cloned. The new scope will attach to the same directly linked groups; inherited community links are excluded."
+            description="The new entry links to the same directly linked groups."
           />
         ) : null}
         {options.copyAccess ? (
@@ -463,7 +463,7 @@ function DuplicateScopeDrawer(props: {
           icon={<Copy size={16} />}
           disabled={!sourceScopeId || sourceKind === 'GLOBAL'}
         >
-          Duplicate scope
+          Duplicate Shared Settings
         </Button>
       </Form>
     </Drawer>
@@ -491,7 +491,7 @@ function duplicateScopeSummary(
     { key: 'identity-plugin-config', label: 'Identity plugin configurations', count: asArray(scope.pluginIdentityConfigs).length, selected: options.copyIdentityPluginConfig },
     { key: 'language-packs', label: 'Language-pack installations', count: asArray(scope.languagePacks).length, selected: options.copyLanguage },
     { key: 'locale-preferences', label: 'Locale preferences', count: asArray(scope.localePreferences).length, selected: options.copyLanguage },
-    { key: 'archive-policy', label: 'Archive scope-policy entries', count: archivePolicyCount, selected: options.copyArchivePolicy },
+    { key: 'archive-policy', label: 'Archive policy entries', count: archivePolicyCount, selected: options.copyArchivePolicy },
     { key: 'archive-enrollment', label: 'Explicit archive enrollments', count: archiveEnrollmentCount, selected: options.copyArchivePolicy },
     { key: 'groups', label: 'Direct group attachments', count: directGroups.length, selected: options.copyGroups },
     { key: 'roles', label: 'Active role assignments', count: activeAssignments.length, selected: options.copyAccess },
@@ -522,7 +522,7 @@ function DeleteScopeDrawer(props: {
   const [form] = Form.useForm<DeleteScopeFormValues>();
   const scopeId = stringValue(props.scope.id);
   const scopeKind = stringValue(props.scope.kind);
-  const scopeName = stringValue(props.scope.name, scopeId || 'scope');
+  const scopeName = stringValue(props.scope.name, scopeId || 'Shared Settings');
   const confirmationText = stringValue(Form.useWatch('confirmationText', form));
   const canDelete = Boolean(scopeId && scopeKind !== 'GLOBAL');
   useEffect(() => {
@@ -532,14 +532,14 @@ function DeleteScopeDrawer(props: {
   }, [form, props.open, scopeId]);
 
   return (
-    <Drawer title="Delete this shared setting" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+    <Drawer title="Delete these Shared Settings" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
       {!canDelete ? (
-        <Alert type="warning" showIcon message="The main shared setting cannot be deleted." />
+        <Alert type="warning" showIcon message="The account defaults are required." />
       ) : (
         <Form<DeleteScopeFormValues> layout="vertical" form={form} onFinish={() => void props.runAction({
           actionId: 'scope.delete',
           body: { scopeId, confirm: true },
-          successMessage: 'Scope deleted.',
+          successMessage: 'Shared Settings deleted.',
           validateResult: validateScopeDeleteResult,
           onSuccess: () => {
             form.resetFields();
@@ -580,11 +580,11 @@ function validateScopeDeleteResult(result: unknown): string | null {
     return null;
   }
 
-  const scopeId = stringValue(record.scopeId, 'the selected scope');
+  const scopeId = stringValue(record.scopeId, 'the selected entry');
   const blockers = formatScopeDeleteBlockers(asRecord(record.blockers));
   return blockers
-    ? `Scope ${scopeId} was not deleted. Related scope data remains: ${blockers}.`
-    : `Scope ${scopeId} was not deleted.`;
+    ? `Shared Settings ${scopeId} could not be deleted. Related data remains: ${blockers}.`
+    : `Shared Settings ${scopeId} could not be deleted.`;
 }
 
 function formatScopeDeleteBlockers(blockers: JsonRecord): string {
@@ -661,7 +661,7 @@ function scopeKindLabel(kind: unknown): string {
   if (value === 'GLOBAL') return 'Everything';
   if (value === 'GROUP_LIKE') return 'Group';
   const text = value.replace(/_LIKE$/, '').replace(/_/g, ' ').toLowerCase();
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Shared setting';
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Shared Settings entry';
 }
 
 function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
@@ -674,7 +674,7 @@ function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
         { label: 'Plugins on', value: `${instances.filter(instance => instance.enabled === true).length} of ${instances.length}` },
         { label: 'People with a role', value: String(asArray(props.scope.roleAssignments).length) },
         { label: 'Language packs', value: String(asArray(props.scope.languagePacks).length) },
-        { label: 'Shared setting ID', value: null, copy: stringValue(props.scope.id), technical: true }
+        { label: 'Shared Settings ID', value: null, copy: stringValue(props.scope.id), technical: true }
       ]} />
     </div>
   );
@@ -843,7 +843,7 @@ function ScopeAiLocalitySetting(props: { scope: JsonRecord; runAction: ReturnTyp
         }}
       />
       <Typography.Text>Keep AI on local models</Typography.Text>
-      {inherited ? <Tag>Set by a parent scope</Tag> : null}
+      {inherited ? <Tag>Inherited from parent Shared Settings</Tag> : null}
     </Space>
     <Typography.Text type="secondary">
       When on, no group content from this Shared Settings entry or its children goes to a cloud AI provider. Assistant conversations need a cloud
@@ -880,7 +880,7 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
                 actionId: 'language.install',
                 body: { sourcePath: stringValue(pack.sourcePath), scope: { kind: 'SCOPE', subjectId: scopeId } },
                 confirm: true,
-                successMessage: 'Language pack installed for scope.'
+                successMessage: 'Language pack installed for these Shared Settings.'
               })}
             >
               Install
@@ -1067,7 +1067,7 @@ function quotaScopeLabel(row: JsonRecord, scopeId: string): string {
   if (scopeKey === '__global__') {
     return 'Account-wide';
   }
-  return `Scope ${scopeKey}`;
+  return `Shared Settings ${scopeKey}`;
 }
 
 function quotaUsageIdentityLabel(identity: JsonRecord): string {

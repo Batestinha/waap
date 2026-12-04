@@ -879,8 +879,8 @@ function scopesModule(): OperatorConsoleModule {
   return {
     manifest: {
       id: 'scopes',
-      title: 'Scopes',
-      description: 'Scope hierarchy used by plugins, permissions, and language settings.',
+      title: 'Shared Settings',
+      description: 'Settings shared across named groups of conversations.',
       navOrder: 41,
       permissions: ['operator_console.read'],
       actions: [
@@ -889,9 +889,9 @@ function scopesModule(): OperatorConsoleModule {
       ],
       pages: [{
         id: 'scopes',
-        title: 'Scopes',
+        title: 'Shared Settings',
         navLabel: 'Scopes',
-        description: 'Scope hierarchy used by plugins, permissions, and language settings.',
+        description: 'Settings shared across named groups of conversations.',
         path: '/bot/scopes',
         apiPath: '/api/v1/scopes/list',
         renderer: 'scopes',
