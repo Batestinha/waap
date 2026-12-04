@@ -1052,11 +1052,32 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
+  it('retains the document when the provider receipt resolves to a different identity', async () => {
+    const transport = new MockTransportAdapter();
+    const executor = executorFor({ transport, audit: auditMock(), authorizeArrivalArchive: async () => true });
+    const send = transport.sendGroupHistoryBundle.bind(transport);
+    vi.spyOn(transport, 'sendGroupHistoryBundle').mockImplementation(async (...args) => ({
+      ...await send(...args), requestedParticipantWids: ['other@c.us'], sharedMessageCount: 1
+    }));
+    const outcomes = await executor.executeMany({ ...baseInput(['group.sendHistoryBundle']), actions: [
+      { type: 'group.sendHistoryBundle', groupWid: 'one@g.us', userWids: ['351900000001@c.us'], selectedMessageCount: 100, reason: 'new-member' },
+      { type: 'message.sendTextAndDocument', chatId: '10000000000029@lid', archiveSourceChatId: 'one@g.us', unlessHistoryBundleShared: 100,
+        file: { filename: 'history.txt', mimeType: 'text/plain', buffer: Buffer.from('archive') },
+        successAudit: { action: 'archive.sent', metadataJson: { sendableMessageCount: 1 } } }
+    ] });
+    expect(outcomes[1]?.reason).toBeUndefined();
+    expect(transport.sentMessages.at(-1)?.kind).toBe('document');
+  });
+
   it('suppresses only the matching member’s archive files after WhatsApp confirms a native bundle in the same batch', async () => {
     const transport = new MockTransportAdapter();
     const executor = executorFor({ transport, audit: auditMock(), authorizeArrivalArchive: async () => true });
     const recipient = '351900000001@c.us';
     const deliveryChatId = '10000000000029@lid';
+    const send = transport.sendGroupHistoryBundle.bind(transport);
+    vi.spyOn(transport, 'sendGroupHistoryBundle').mockImplementation(async (...args) => ({
+      ...await send(...args), requestedParticipantWids: ['351900000001@s.whatsapp.net']
+    }));
     const bundle = { type: 'group.sendHistoryBundle', groupWid: 'one@g.us',
       selectedMessageCount: 100, reason: 'new-member' } as const;
     const file = { type: 'message.sendTextAndDocument', chatId: deliveryChatId, archiveSourceChatId: 'one@g.us',
@@ -2178,7 +2199,7 @@ function executorFor(input: {
 }): PluginActionExecutor {
   const identityAddresses = Object.assign(new IdentityAddressTestDouble([{
     wid: '351900000001@c.us',
-    aliases: ['351900000001@c.us', '10000000000029@lid'],
+    aliases: ['351900000001@c.us', '351900000001@s.whatsapp.net', '10000000000029@lid'],
     deliveryChatId: '10000000000029@lid',
     identityId: 'identity-actor'
   }]), input.identityAddresses ?? {});
