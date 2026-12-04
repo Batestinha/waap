@@ -15,7 +15,7 @@ export function PluginRoles(props: OperatorControlBuilderProps): ReactElement {
   const runtimeBindingId = stringValue(props.context.runtimeBindingId);
   const pluginId = stringValue(props.context.pluginId);
   const state = useOptionalPageData<JsonRecord>(scopeId && runtimeBindingId
-    ? withQueryParams('/api/v1/permissions', { runtimeBindingId, scopeId, filter: scopeId, locale: document.documentElement.lang })
+    ? withQueryParams('/api/v1/permissions', { runtimeBindingId, scopeId, filter: scopeId, locale: stringValue(props.context.communityLocale) || undefined })
     : null, props.refreshKey, props.onAuthLost);
   if (!scopeId || !runtimeBindingId) return <Alert type="info" message="Choose a group or community scope." />;
   return <AsyncBoundary state={state}>{data => {

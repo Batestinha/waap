@@ -570,7 +570,7 @@ export class ScopeManager {
           chatId: link.group.chatId,
           displayName: link.group.displayName,
           enrollmentStatus: link.group.enrollmentStatus,
-          managementMode: link.group.enrollmentStatus === 'ENROLLED' ? 'MANAGE' : 'OBSERVE',
+          managementMode: link.group.enrollmentStatus === 'ENROLLED' ? ('MANAGE' as const) : ('OBSERVE' as const),
           directlyAttached: link.directlyAttached,
           inheritedFromCommunityGroupId: link.inheritedFromCommunityGroupId
         }))

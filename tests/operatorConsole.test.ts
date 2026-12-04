@@ -398,9 +398,6 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'subowner.audit' }),
       expect.objectContaining({ id: 'account.list' }),
       expect.objectContaining({ id: 'account.refreshKnownAccounts', runtime: 'bot' }),
-      expect.objectContaining({ id: 'account.setKnownType', dangerous: true }),
-      expect.objectContaining({ id: 'account.setAccessPlane', dangerous: true }),
-      expect.objectContaining({ id: 'account.setScopedRole', dangerous: true })
     ]));
     const accessActionIds = (manifest.modules.find((module) => module.id === 'access-permissions')?.actions ?? []).map((action) => action.id);
     expect(accessActionIds).not.toContain('owner.list');
@@ -2192,7 +2189,7 @@ describe('operator console', () => {
 
     expect(app).toContain('AccessPage');
     expect(app).toContain("useOptionalPageData<Record<string, unknown>>");
-    expect(app).toContain('Roles in shared settings');
+    expect(app).not.toContain('Roles in shared settings');
     expect(app).toContain('Exceptions');
     expect(app).toContain('Check access');
     expect(app).toContain('What can they do?');
@@ -2202,13 +2199,13 @@ describe('operator console', () => {
     expect(actions).toContain("id: 'subowner.list'");
     expect(actions).toContain("id: 'subowner.grant'");
     expect(actions).toContain("id: 'subowner.revoke'");
-    expect(actions).toContain("id: 'account.setKnownType'");
-    expect(actions).toContain("id: 'account.setAccessPlane'");
-    expect(actions).toContain("id: 'account.setScopedRole'");
+    expect(actions).not.toContain("id: 'account.setKnownType'");
+    expect(actions).not.toContain("id: 'account.setAccessPlane'");
+    expect(actions).not.toContain("id: 'account.setScopedRole'");
     expect(actions).not.toContain("id: 'owner.accept'");
   });
 
-  it('serves structured known accounts and replaces scoped roles through account actions', async () => {
+  it('serves structured known accounts and rejects the retired role overwrite', async () => {
     const accountList = vi.spyOn(AccountManager.prototype, 'listKnownAccountInventory').mockResolvedValue({
       knownTypes: ['bot_admin', 'bot_group', 'bot_contact'],
       accessPlanes: ['none', 'bot_admin', 'group_admin', 'group_member'],
@@ -2268,27 +2265,12 @@ describe('operator console', () => {
       }
     });
     await expect(operations.executeOperatorConsoleAction('account.setScopedRole', {
-      wid: '351900000001@c.us',
-      scopeId: 'scope-1',
-      roleName: 'scope_admin',
-      runtimeBindingId: 'docker-local',
-      confirm: true
-    })).resolves.toMatchObject({
-      ok: true,
-      result: { ok: true, targetWid: '351900000001@c.us', scopeId: 'scope-1', roleName: 'scope_admin', revoked: 1 }
-    });
+      wid: '351900000001@c.us', scopeId: 'scope-1', roleName: 'scope_admin', runtimeBindingId: 'docker-local', confirm: true
+    })).rejects.toThrow();
     expect(accountList).toHaveBeenCalledOnce();
-    expect(listAssignments).toHaveBeenCalledWith({ kind: 'identity', value: '351900000001@c.us' });
-    expect(revokeRole).toHaveBeenCalledWith(expect.objectContaining({
-      targetWid: '351900000001@c.us',
-      roleName: 'member',
-      scopeId: 'scope-1'
-    }));
-    expect(grantRole).toHaveBeenCalledWith(expect.objectContaining({
-      targetWid: '351900000001@c.us',
-      roleName: 'scope_admin',
-      scopeId: 'scope-1'
-    }));
+    expect(listAssignments).not.toHaveBeenCalled();
+    expect(revokeRole).not.toHaveBeenCalled();
+    expect(grantRole).not.toHaveBeenCalled();
   });
 
   it('grants and revokes selected subowners without legacy owner action paths', async () => {
@@ -3879,9 +3861,9 @@ describe('operator console', () => {
     expect(app).toContain('label="Post-link attendees"');
     expect(app).not.toContain('name="parentCommunityChatId"');
     expect(app).toContain('function ManagementTab');
-    expect(app).toContain('Stop managing');
-    expect(app).toContain('Start managing');
-    expect(app).toContain('/management-mode');
+    expect(app).not.toContain('Stop managing');
+    expect(app).not.toContain('Start managing');
+    expect(app).not.toContain('/management-mode');
     expect(app).toContain('Share settings with its groups');
     expect(app).toContain("api('/api/v1/operator-console/actions/group.communityInherit'");
     expect(app).toContain('Inherited from');
@@ -4847,14 +4829,14 @@ describe('operator console', () => {
       method: 'PATCH',
       url: '/api/v1/groups/123%40g.us/enrollment',
       headers,
-      payload: { action: 'enroll', runtimeBindingId: 'binding-1' }
+      payload: { action: 'ignore', runtimeBindingId: 'binding-1' }
     });
-    await server.inject({
+    expect((await server.inject({
       method: 'PATCH',
       url: '/api/v1/groups/123%40g.us/management-mode',
       headers,
       payload: { mode: 'MANAGE', runtimeBindingId: 'binding-1' }
-    });
+    })).statusCode).toBe(404);
     await server.inject({
       method: 'POST',
       url: '/api/v1/groups/123%40g.us/scopes/scope-1',
@@ -4870,14 +4852,10 @@ describe('operator console', () => {
 
     expect(operations.updateGroupEnrollment).toHaveBeenCalledWith({
       chatId: '123@g.us',
-      action: 'enroll',
+      action: 'ignore',
       runtimeBindingId: 'binding-1'
     });
-    expect(operations.updateGroupManagementMode).toHaveBeenCalledWith({
-      chatId: '123@g.us',
-      mode: 'MANAGE',
-      runtimeBindingId: 'binding-1'
-    });
+    expect(operations.updateGroupManagementMode).not.toHaveBeenCalled();
     expect(operations.attachGroupScope).toHaveBeenCalledWith({
       chatId: '123@g.us',
       scopeId: 'scope-1',
