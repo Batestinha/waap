@@ -4,6 +4,7 @@ import type {
   TransportPrivateProbeStatus,
   TransportPrivateProbeStatusKind
 } from '../transportTypes';
+import { BUILT_IN_REVISION, privateProbeRunner, type PrivateProbeRunner } from './runner';
 
 export type PrivateProbeId =
   | 'session.webVersion.read'
@@ -535,11 +536,39 @@ function privateProbePageBootstrap(
   return runner(request);
 }
 
+let builtInRunner: PrivateProbeRunner | undefined;
+let selectRunner: (() => Promise<PrivateProbeRunner>) | undefined;
+
+/** The page code this build carries. */
+export function builtInPrivateProbeRunner(): PrivateProbeRunner {
+  builtInRunner ??= privateProbeRunner(runPrivateProbeInPage.toString(), BUILT_IN_REVISION);
+  return builtInRunner;
+}
+
+/**
+ * Where this process takes the page code from: a released bundle (bots and console, see
+ * ../privateProbeBundles.ts) or the console's choice (the viewer's engine). `undefined` restores the built-in code.
+ */
+export function usePrivateProbeRunner(select: (() => Promise<PrivateProbeRunner>) | undefined): void {
+  selectRunner = select;
+}
+
+/** The page code probes run with now; the built-in code whenever the selected source fails. */
+export async function activePrivateProbeRunner(): Promise<PrivateProbeRunner> {
+  if (!selectRunner) return builtInPrivateProbeRunner();
+  try {
+    return await selectRunner();
+  } catch {
+    return builtInPrivateProbeRunner();
+  }
+}
+
 async function evaluatePrivateProbeRequest(
   page: PrivateProbePage,
   request: PrivateProbePageRequest
 ): Promise<PrivateProbePageResult<unknown>> {
-  return page.evaluate(privateProbePageBootstrap, runPrivateProbeInPage.toString(), request);
+  const runner = await activePrivateProbeRunner();
+  return page.evaluate(privateProbePageBootstrap, runner.source, request);
 }
 
 export async function runPrivateProbeInPage(

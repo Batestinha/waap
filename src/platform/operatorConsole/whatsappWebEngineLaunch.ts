@@ -4,7 +4,9 @@ import path from 'node:path';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 import { checkLinkedViewport, viewportProtocolTimeoutMs, type ViewportResult } from '../webCompatibility/viewport';
 import { PRIVATE_PROBE_CODE_HASH } from '../transport/privateProbes/codeHash';
-import { helloSchema, negotiate } from '../../../packages/web-viewer-protocol/src';
+import { helloSchema, negotiate, PROBE_RUNNER_FEATURE, type Hello } from '../../../packages/web-viewer-protocol/src';
+import { activePrivateProbeRunner } from '../transport/privateProbes';
+import { BUILT_IN_REVISION } from '../transport/privateProbes/runner';
 import { LocalWhatsAppWebEngine, readWhatsAppWebWid, type EngineHost, type WhatsAppWebEngine } from './whatsappWebEngine';
 import { RemoteWhatsAppWebEngine } from './whatsappWebRemoteEngine';
 import { launchRuntimeBrowser, runtimeBrowsers, runtimeRequest, watchRuntimeNotifications } from './whatsappWebRuntime';
@@ -17,9 +19,19 @@ export type BrowserLauncher = Pick<typeof puppeteer, 'launch'> & { preparePage?:
  * viewer switches it off. WABP_WEB_ENGINE=cdp keeps protocol 1.
  */
 export async function engineProtocol(): Promise<1 | 2> {
-  if (process.env.WABP_WEB_ENGINE === 'cdp' || !process.env.WABP_WEB_RUNTIME_SOCKET) return 1;
+  return (await engineHello())?.protocol ?? 1;
+}
+
+/** The protocol a new browser uses, and the features of the running viewer's engine (protocol 2 only). */
+export async function engineHello(): Promise<{ protocol: 1 | 2; features: string[] } | null> {
+  if (process.env.WABP_WEB_ENGINE === 'cdp' || !process.env.WABP_WEB_RUNTIME_SOCKET) return null;
   const hello = helloSchema.safeParse(await runtimeRequest('GET', '/hello').catch(() => null));
-  return hello.success && negotiate(hello.data) === 2 ? 2 : 1;
+  if (!hello.success) return null;
+  return negotiate(hello.data) === 2 ? { protocol: 2, features: featuresOf(hello.data) } : { protocol: 1, features: [] };
+}
+
+function featuresOf(hello: Hello): string[] {
+  return Array.isArray(hello.features) ? hello.features : [];
 }
 
 /**
@@ -75,10 +87,14 @@ export async function checkLinkedProfile(options: {
   profile: string; phone: string; signal: AbortSignal; checkIdleProbes: boolean; groupName?: string | undefined;
   matchesAccount: (wid: string) => Promise<boolean>; launcher?: BrowserLauncher | undefined;
 }): Promise<ViewportResult> {
-  if (await engineProtocol() === 2) {
+  const engine = await engineHello();
+  if (engine?.protocol === 2) {
+    // The engine runs this console's private-probe code when it takes it, so both count the same code.
+    const runner = await activePrivateProbeRunner();
+    const sendsRunner = engine.features.includes(PROBE_RUNNER_FEATURE);
     let found;
     try {
-      found = await RemoteWhatsAppWebEngine.check(options);
+      found = await RemoteWhatsAppWebEngine.check({ ...options, ...(sendsRunner ? { probes: runner } : {}) });
     } catch {
       options.signal.throwIfAborted();
       return { status: 'unavailable', build: null,
@@ -88,7 +104,9 @@ export async function checkLinkedProfile(options: {
     const result: ViewportResult = { ...rest, ...(languages ? { languages } : {}) };
     if (!probeReport) return result;
     // Probe results describe the engine's probe code; the monitor checks their shape, and counts them only if the console runs the same code.
-    return probeCode === PRIVATE_PROBE_CODE_HASH ? { ...result, probeReport: probeReport as NonNullable<ViewportResult['probeReport']> }
+    // An engine that takes no runner reports a hash of the probe source it was built from.
+    const sameCode = probeCode === runner.sha256 || (!sendsRunner && runner.revision === BUILT_IN_REVISION && probeCode === PRIVATE_PROBE_CODE_HASH);
+    return sameCode ? { ...result, probeReport: probeReport as NonNullable<ViewportResult['probeReport']> }
       : { ...result, probeNote: 'The viewer was built with other private-probe code than this console. Release the viewer from this commit to check probes there.' };
   }
   const launcher = options.launcher ?? puppeteer;

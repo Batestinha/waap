@@ -63,6 +63,7 @@ import { recoverStartupJobs } from './startupRecovery';
 import { scheduleContactRefresh } from './contactRefresh';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
+import { installPrivateProbeBundles } from '../transport/privateProbeBundles';
 import { operatorBotsOf } from '../governance/operatorBots';
 import { bindMessageSlotDelivery } from '../delivery/deliverMessageSlot';
 import { MessageAttachmentStore } from '../delivery/messageAttachmentStore';
@@ -91,6 +92,8 @@ async function main(): Promise<void> {
     where: { id: config.WHATSAPP_ACCOUNT_ID },
     select: { phoneNumber: true }
   });
+  // Private-probe page code can be released on its own; see privateProbeBundles.ts.
+  installPrivateProbeBundles(prisma);
   const runtimeTransport = createRuntimeTransport(config, {
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     identityAddresses,

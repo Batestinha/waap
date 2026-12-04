@@ -4,4 +4,4 @@
  * from the same probe code. tests/privateProbeCodeHash.test.ts fails until this is updated:
  *   sha256sum src/platform/transport/privateProbes/index.ts
  */
-export const PRIVATE_PROBE_CODE_HASH = '4a7b6a979682c2b97e704f49dac3ae3ae2187038ffb14a18ea9ba069eceef380';
+export const PRIVATE_PROBE_CODE_HASH = '301cf40515ca18d1aa17117416fb0d4649607c29233cc9bbcc8ae24df885c8cb';

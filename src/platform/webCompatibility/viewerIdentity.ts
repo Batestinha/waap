@@ -3,10 +3,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { runtimeRequest } from '../operatorConsole/whatsappWebRuntime';
+import { activePrivateProbeRunner } from '../transport/privateProbes';
+import { PROBE_RUNNER_FEATURE } from '../../../packages/web-viewer-protocol/src';
 import type { ViewerIdentity } from './report';
 
 const helloSchema = z.object({ protocol: z.number().int().positive(), protocols: z.array(z.number().int().positive()).optional(),
-  revision: z.string().min(1).max(128), chromium: z.string().min(1).max(128) });
+  features: z.array(z.string()).optional(), revision: z.string().min(1).max(128), chromium: z.string().min(1).max(128) });
 /** The driver when the viewer's own engine runs the journeys (protocol 2): the runtime revision names that code. */
 export const ENGINE_DRIVER = 'viewer-engine-2';
 
@@ -45,7 +47,11 @@ export async function readViewerIdentity(): Promise<ViewerIdentity | null> {
   try {
     const hello = helloSchema.parse(await runtimeRequest('GET', '/hello'));
     const engine = process.env.WABP_WEB_ENGINE !== 'cdp' && (hello.protocols ?? []).includes(2);
-    return { runtime: hello.revision, chromium: hello.chromium, driver: engine ? ENGINE_DRIVER : driverRevision() };
+    if (!engine) return { runtime: hello.revision, chromium: hello.chromium, driver: driverRevision() };
+    // An engine that runs the console's private-probe code checks new code as soon as the console runs it: a released
+    // bundle, or a core release that changes the built-in code.
+    const runner = (hello.features ?? []).includes(PROBE_RUNNER_FEATURE) ? (await activePrivateProbeRunner()).sha256.slice(0, 16) : null;
+    return { runtime: hello.revision, chromium: hello.chromium, driver: runner ? ENGINE_DRIVER + ':' + runner : ENGINE_DRIVER };
   } catch {
     return null;
   }

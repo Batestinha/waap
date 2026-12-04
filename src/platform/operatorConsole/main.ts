@@ -11,6 +11,7 @@ import { createDefaultOperatorConsoleModules } from './defaultModules';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { prisma } from '../db/prisma';
+import { installPrivateProbeBundles } from '../transport/privateProbeBundles';
 import { spawnSync } from 'node:child_process';
 import { LOCAL_OPERATOR_CONSOLE_OWNER } from './authProvider';
 import { loadConfig } from '../config/runtimeConfig';
@@ -39,6 +40,8 @@ async function main(): Promise<void> {
     operatorConsoleOwnerUserId: config.ownerTopomareUserId,
     ...(config.authProvider === 'local' || config.authProvider === 'oidc' ? { operatorConsoleOwner: LOCAL_OPERATOR_CONSOLE_OWNER } : {})
   });
+  // Private-probe page code can be released on its own; see privateProbeBundles.ts.
+  installPrivateProbeBundles(prisma);
   const compatibility = new WhatsAppWebCompatibilityMonitor(prisma, {
     probes: sessionId => operations.webCompatibilityProbeReport(sessionId),
     viewport: (sessionId, signal, checkIdleProbes, groupName) => whatsappWeb.checkTestViewport(sessionId, signal, checkIdleProbes, groupName)

@@ -34,7 +34,7 @@ export function registryProblems(registry) {
     ids.add(id);
     for (const key of ['title', 'contract', 'rollback']) if (!component[key]) problems.push(`component ${id}: ${key} is missing`);
     if (!component.paths?.length || !component.upstreams?.length) problems.push(`component ${id}: paths and upstreams must not be empty`);
-    if (!['core', 'sidecar'].includes(component.release)) problems.push(`component ${id}: release must be core or sidecar`);
+    if (!['core', 'sidecar', 'bundle'].includes(component.release)) problems.push(`component ${id}: release must be core, sidecar or bundle`);
     for (const upstream of component.upstreams ?? []) if (!registry.upstreams[upstream]) problems.push(`component ${id}: unknown upstream ${upstream}`);
     for (const path of component.paths ?? []) if (path.startsWith('src/plugins/')) problems.push(`component ${id}: plugins are developed independently and never belong here`);
     for (const suite of component.repairSuites ?? []) if (!component.offlineSuites.includes(suite)) problems.push(`component ${id}: repair suite ${suite} is not one of its offline suites`);
