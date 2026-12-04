@@ -355,7 +355,7 @@ function privateProbeReport(): TransportPrivateProbeHealthReport {
   return {
     generatedAt: '2026-09-01T00:00:00.000Z',
     sessionReadyState: 'ready',
-    probes: ['group.historyBundle.check', 'group.historyBundle.send'].map((id) => ({
+    probes: ['group.historyBundle.check'].map((id) => ({
       id,
       risk: id.endsWith('.send') ? 'mutation' : 'read-only',
       modules: ['mock'],

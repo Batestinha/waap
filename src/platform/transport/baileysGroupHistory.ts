@@ -3,12 +3,16 @@ import type { BinaryNode, WASocket, WAMessage } from '@whiskeysockets/baileys';
 type Baileys = typeof import('@whiskeysockets/baileys');
 const DAY = 86_400;
 // WhatsApp's Web AB property registry. Missing rollout flags default to off.
+const ADD_ACCOUNT = '15313';
+const ADD_GROUP = '23245';
 const POST_JOIN_ACCOUNT = '26451';
 const POST_JOIN_GROUP = '30905';
 const MESSAGE_LIMIT = '18405';
 const HISTORY_WINDOW = '18406';
 const NEW_MEMBER_WINDOW = '30333';
 const historyPropertyCodes = new Map<string, string>([
+  ['group_history_send', ADD_ACCOUNT],
+  ['group_history_send_group_level', ADD_GROUP],
   ['group_history_send_after_join', POST_JOIN_ACCOUNT],
   ['group_history_send_after_join_group_level', POST_JOIN_GROUP],
   ['group_history_message_count_limit', MESSAGE_LIMIT],
@@ -61,7 +65,7 @@ function directUser(baileys: Baileys, jid: string): string | undefined {
 // Read the current group's own server response, including join times and previous shares.
 // The general Baileys groupMetadata projection discards both fields.
 export async function readGroupHistoryAudience(
-  baileys: Baileys, socket: WASocket, group: string, requested: readonly string[], now: number, messages: readonly WAMessage[] = []
+  baileys: Baileys, socket: WASocket, group: string, requested: readonly string[], now: number, messages: readonly WAMessage[] = [], addStartedAt?: number
 ): Promise<GroupHistoryAudience | null | undefined> {
   if (!/^\d+(?:-\d+)?@g\.us$/.test(group) || !requested.length) return undefined;
   const readProps = async (attrs: Record<string, string>) => properties(baileys, await socket.query({
@@ -69,7 +73,9 @@ export async function readGroupHistoryAudience(
     content: [{ tag: 'props', attrs }]
   }, 10_000));
   const account = await readProps({ protocol: '1' });
-  if (!enabled(account.get(POST_JOIN_ACCOUNT)) && !enabled((await readProps({ group })).get(POST_JOIN_GROUP))) return null;
+  const accountFlag = addStartedAt === undefined ? POST_JOIN_ACCOUNT : ADD_ACCOUNT;
+  const groupFlag = addStartedAt === undefined ? POST_JOIN_GROUP : ADD_GROUP;
+  if (!enabled(account.get(accountFlag)) && !enabled((await readProps({ group })).get(groupFlag))) return null;
   const maxMessages = Math.min(100, limit(account.get(MESSAGE_LIMIT), 100));
   const windowSeconds = Math.min(14 * DAY, limit(account.get(HISTORY_WINDOW), 30 * DAY));
   const newMemberWindow = limit(account.get(NEW_MEMBER_WINDOW), 30 * DAY);
@@ -109,8 +115,9 @@ export async function readGroupHistoryAudience(
     const primary = aliases.get(baileys.jidNormalizedUser(id));
     const row = primary && members.get(primary);
     const membership = primary ? observedMembership(baileys, messages, group, aliases, primary) : undefined;
-    const joined = row && (row.attrs.join_time === undefined ? membership?.joined : Number(row.attrs.join_time));
+    const joined = row && (row.attrs.join_time === undefined ? (membership?.joined || addStartedAt) : Number(row.attrs.join_time));
     if (!row || !primary || !joined || !Number.isSafeInteger(joined) || joined > now || now - joined > newMemberWindow ||
+        (addStartedAt !== undefined && joined < addStartedAt) ||
         (membership && (membership.removed >= joined || membership.shared >= joined)) ||
         (row.attrs.group_history_sent !== undefined && !['false', '0'].includes(row.attrs.group_history_sent)) ||
         (row.attrs.addressable !== undefined && !enabled(row.attrs.addressable))) return undefined;

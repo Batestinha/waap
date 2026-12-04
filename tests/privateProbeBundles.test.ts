@@ -48,11 +48,11 @@ describe('private-probe bundles', () => {
   it('run the active runner in the page, and the built-in code when the source fails', async () => {
     const evaluate = vi.fn(async (_bootstrap: unknown, _source: string, request: { probeId: string }) => ({ ok: true, value: request.probeId }));
     const page = { evaluate } as never;
-    await executePrivateProbe(page, 'session.webVersion.read');
+    await executePrivateProbe(page, 'group.historyBundle.check');
     expect(evaluate.mock.calls[0]![1]).toBe(builtInPrivateProbeRunner().source);
     const released = privateProbeRunner(SOURCE, 'b'.repeat(40));
     usePrivateProbeRunner(async () => released);
-    await executePrivateProbe(page, 'session.webVersion.read');
+    await executePrivateProbe(page, 'group.historyBundle.check');
     expect(evaluate.mock.calls[1]![1]).toBe(SOURCE);
     usePrivateProbeRunner(async () => { throw new Error('database down'); });
     expect(await activePrivateProbeRunner()).toEqual(builtInPrivateProbeRunner());

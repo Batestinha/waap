@@ -70,6 +70,23 @@ describe('Baileys group history', () => {
     expect(await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2)).toMatchObject({ maxMessages: 25, receivers: [peerLid] });
   });
 
+  it('uses the direct-add rollout only for the verified add and refuses older membership', async () => {
+    const f = fixture();
+    const addProps = () => node('iq', { type: 'result' }, [props('15313', '1')]);
+    f.socketMock.query.mockResolvedValueOnce(addProps());
+    expect(await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2, [], at)).toMatchObject({ receivers: [peerLid] });
+    f.socketMock.query.mockResolvedValueOnce(addProps());
+    expect(await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2, [], at + 1)).toBeUndefined();
+    delete f.member.attrs.join_time;
+    f.socketMock.query.mockResolvedValueOnce(addProps());
+    expect((await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2, [], at))?.joinTime).toBe(at);
+    f.socketMock.query.mockResolvedValueOnce(addProps());
+    const previousShare = message('shared', at + 1, { messageHistoryNotice: { messageHistoryMetadata: { historyReceivers: [peerLid] } } });
+    expect(await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2, [previousShare], at)).toBeUndefined();
+    f.socketMock.query.mockResolvedValueOnce(addProps()).mockResolvedValueOnce(node('iq', { type: 'result' }, [props('23245', '1')]));
+    expect(await readGroupHistoryAudience(baileys, f.socket, group, [peer], at + 2)).toBeNull();
+  });
+
   it('reads the paired phone in two scoped pages and removes the event listener', async () => {
     const f = fixture();
     const events = new EventEmitter();

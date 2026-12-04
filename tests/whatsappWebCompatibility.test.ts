@@ -11,11 +11,10 @@ const signal = new AbortController().signal;
 const target = (sessionId: string) => ({ sessionId, label: sessionId });
 const firstBuild = '2.3000.100';
 const secondBuild = '2.3000.101';
-function health(build = firstBuild, includeMessageReadback = true) {
+function health(build = firstBuild, includeEligibility = true) {
   return { sessionReadyState: 'ready', whatsappWebBuild: build, probes: [
-    { id: 'session.webVersion.read', status: 'available' }, { id: 'chat.list.read', status: 'available' },
     { id: 'community.create', status: 'unsupported' },
-    ...(includeMessageReadback ? [{ id: 'chat.messages.read', status: 'available' }] : [])
+    ...(includeEligibility ? [{ id: 'group.historyBundle.check', status: 'available' }] : [])
   ] };
 }
 function checks() {
@@ -77,8 +76,8 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     state = await checkWebCompatibility(state, [target('test')], runners, signal);
     expect(runners.viewport).toHaveBeenCalledTimes(3);
     expect(runners.suites).toHaveBeenCalledOnce();
-    expect(state.accounts[0]!.issues['probe:chat.messages.read']).toContain('chat.messages.read (missing)');
-    expect(state.accounts[0]!.issues['probe:chat.messages.read']).toContain(secondBuild);
+    expect(state.accounts[0]!.issues['probe:group.historyBundle.check']).toContain('group.historyBundle.check (missing)');
+    expect(state.accounts[0]!.issues['probe:group.historyBundle.check']).toContain(secondBuild);
     expect(state.accounts[0]!.issues['probe:community.create']).toBeUndefined();
   });
 
@@ -178,13 +177,13 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     state = await checkWebCompatibility(state, [target('test')], runners, signal);
     const ids = compatibilityIncidents(state).map(entry => entry.id);
     expect(ids).toContain('whatsapp-web-compatibility:test:viewport');
-    expect(ids).toContain('whatsapp-web-compatibility:test:probe:chat.messages.read');
+    expect(ids).toContain('whatsapp-web-compatibility:test:probe:group.historyBundle.check');
     runners.probes.mockResolvedValue({ sessionReadyState: 'not-started', probes: [] });
     runners.viewport.mockResolvedValue({ build: null, status: 'busy', detail: 'Test viewer is in use' });
     makeLiveChecksDue(state);
     state = await checkWebCompatibility(state, [target('test')], runners, signal);
     expect(state.accounts[0]!.issues).toMatchObject({ viewport: expect.stringContaining('phone composer'),
-      'probe:chat.messages.read': expect.stringContaining('missing'), probeSession: expect.any(String), viewportSession: expect.any(String) });
+      'probe:group.historyBundle.check': expect.stringContaining('missing'), probeSession: expect.any(String), viewportSession: expect.any(String) });
     const poll = checks();
     poll.published.mockRejectedValueOnce(new Error('version feed unreachable'));
     const pollOnly = await checkWebCompatibility(state, [target('test')], poll, signal);
@@ -287,7 +286,7 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     let initialized = false;
     const page = { setDefaultTimeout() {}, setUserAgent: vi.fn(), setViewport: vi.fn(), goto: vi.fn(),
       waitForFunction: vi.fn(async () => { initialized = true; }),
-      evaluate: vi.fn(async (_fn: unknown, request?: unknown) => request ? { ok: true, value: initialized ? firstBuild : null } : 'sync')
+      evaluate: vi.fn(async (fn: Function) => fn.toString().includes('Debug.VERSION') ? (initialized ? firstBuild : null) : 'sync')
     };
     const browser = { pages: async () => [page], userAgent: async () => 'Chrome' } as unknown as Browser;
     try {

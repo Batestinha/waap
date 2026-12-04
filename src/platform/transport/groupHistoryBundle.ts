@@ -47,3 +47,8 @@ export function skippedGroupHistoryBundle(
     skippedReason
   };
 }
+
+/** Capability bound to the native socket of the account that is adding members. */
+export type PrepareAddedGroupHistory = (accountWid: string) => Promise<(
+  chatId: string, addedParticipants: string[], count: GroupHistoryMessageCount, addStartedAt: number
+) => Promise<SendGroupHistoryBundleResult>>;

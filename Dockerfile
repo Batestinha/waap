@@ -140,6 +140,7 @@ RUN npm run prisma:generate \
 
 RUN NODE_OPTIONS=--max-old-space-size=3072 ./node_modules/.bin/tsc -p tsconfig.build.json \
   && rm -rf /app/.cache \
+  && node --test ops/dependencies/library-routes.test.mjs \
   && node scripts/check-plugin-bundle.mjs --image \
   && test "$(id -u topomare-wabp)" = 62003 \
   && test "$(id -g topomare-wabp)" = 62003 \

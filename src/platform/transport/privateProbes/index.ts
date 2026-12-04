@@ -8,14 +8,9 @@ import { readWhatsAppWebVersion } from '../whatsappWebVersion';
 import { BUILT_IN_REVISION, privateProbeRunner, type PrivateProbeRunner } from './runner';
 
 export type PrivateProbeId =
-  | 'session.webVersion.read'
-  | 'session.pairingCode.request'
-  | 'poll.votes.read'
   | 'message.quote.inspect'
   | 'message.private.send'
   | 'chat.historySync.request'
-  | 'chat.list.read'
-  | 'chat.messages.read'
   | 'metadata.chatModel.read'
   | 'metadata.groupCollection.read'
   | 'community.linkedGroups.list'
@@ -26,10 +21,7 @@ export type PrivateProbeId =
   | 'group.create'
   | 'group.invite.reset'
   | 'group.historyBundle.check'
-  | 'group.historyBundle.send'
   | 'group.memberTag.set'
-  | 'group.participant.add'
-  | 'group.participant.inviteV4.send'
   | 'group.picture.set'
   | 'group.property.set';
 
@@ -83,25 +75,6 @@ export interface PrivateProbeCreatedGroup {
   } | undefined;
 }
 
-export interface PrivateProbeHistoryBundleResult {
-  selectedMessageCount: 25 | 50 | 100;
-  requestedParticipantWids: string[];
-  historyReceiverCount: number;
-  nonHistoryReceiverCount: number;
-  sharedMessageCount?: number | undefined;
-}
-
-export interface PrivateProbeParticipantAddResult {
-  participantWid: string;
-  code?: number | undefined;
-  message?: string | undefined;
-  isInviteV4Sent: false;
-  inviteV4?: {
-    code: string;
-    expiration: number;
-  } | undefined;
-}
-
 export interface PrivateProbeHistoryBundleCheckResult {
   enabled: boolean | null;
 }
@@ -110,33 +83,6 @@ export interface PrivateProbeQuoteInspectResult {
   found: boolean;
   canReply: boolean;
   messageId?: string | undefined;
-}
-
-export interface PrivateProbePollVote {
-  pollWaMsgId: string;
-  pollChatId?: string | undefined;
-  voterWid: string;
-  selectedOptions: Array<{
-    id?: string | undefined;
-    name?: string | undefined;
-    number?: number | undefined;
-  }>;
-  selectedOptionIds: string[];
-  selectedOptionNames: string[];
-  selectedOptionNumbers: number[];
-  interactedAt?: string | undefined;
-}
-
-export interface PrivateProbePollVoteReadback {
-  pollFound: boolean;
-  votes: PrivateProbePollVote[];
-}
-
-export interface PrivateProbeKnownChat {
-  chatId: string;
-  displayName?: string | undefined;
-  isGroup: boolean;
-  lastMessageTimestamp?: number | undefined;
 }
 
 export interface SerializedPrivateProbeError {
@@ -185,24 +131,6 @@ type PrivateProbeDetection = {
 
 export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
   {
-    id: 'session.webVersion.read',
-    risk: 'read-only',
-    modules: ['Debug.VERSION', 'Debug.VERSION_STR'],
-    fallback: 'Unsupported when WhatsApp Web does not expose a build/version global.'
-  },
-  {
-    id: 'session.pairingCode.request',
-    risk: 'mutation',
-    modules: ['AuthStore.PairingCodeLinkUtils', 'WAWebAltDeviceLinkingApi'],
-    fallback: 'Unsupported when the WhatsApp Web alternate-device linking API is unavailable.'
-  },
-  {
-    id: 'poll.votes.read',
-    risk: 'read-only',
-    modules: ['WAWebCollections', 'WAWebMsgKey', 'WAWebPollsVotesSchema'],
-    fallback: 'whatsapp-web.js Client.getPollVotes is attempted before this feature-gap probe.'
-  },
-  {
     id: 'message.quote.inspect',
     risk: 'read-only',
     modules: ['WAWebCollections', 'WAWebMsgReply'],
@@ -229,18 +157,6 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     risk: 'read-only',
     modules: ['WAWebWidFactory', 'WAWebCollections', 'WAWebSendNonMessageDataRequest'],
     fallback: 'Use already-loaded WhatsApp Web chat messages when peer history sync is unavailable.'
-  },
-  {
-    id: 'chat.list.read',
-    risk: 'read-only',
-    modules: ['WAWebCollections.Chat'],
-    fallback: 'Use whatsapp-web.js Client.getChats when direct ChatStore listing is unavailable.'
-  },
-  {
-    id: 'chat.messages.read',
-    risk: 'read-only',
-    modules: ['WAWebCollections.Chat', 'WAWebChatLoadMessages', 'WWebJS.getMessageModel'],
-    fallback: 'Use whatsapp-web.js Chat.fetchMessages when direct ChatStore message readback is unavailable.'
   },
   {
     id: 'metadata.chatModel.read',
@@ -306,19 +222,6 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
     fallback: 'Unsupported when WhatsApp Web group-history sender gating modules are unavailable.'
   },
   {
-    id: 'group.historyBundle.send',
-    risk: 'mutation',
-    modules: [
-      'WAWebWidFactory',
-      'WAWebWidToJid',
-      'WAWebGroupHistoryGating',
-      'WAWebGroupHistoryRestrictionHelper',
-      'WAWebSendHistoryBundleAction', 'WAWebCollections', 'WAWebUserUtils',
-      'WAWebGroupHistoryPostJoinEligibility', 'WAWebGroupHistoryPostJoinEligibilityFull'
-    ],
-    fallback: 'Unsupported when WhatsApp Web group-history sender modules are unavailable.'
-  },
-  {
     id: 'group.memberTag.set',
     risk: 'mutation',
     modules: [
@@ -328,28 +231,6 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
       'WAWebSendMsgResultAction.SendMsgResult'
     ],
     fallback: 'Unsupported when WhatsApp Web does not expose the per-group member tag mutation.'
-  },
-  {
-    id: 'group.participant.add',
-    risk: 'mutation',
-    modules: [
-      'WWebJS.getChat',
-      'WWebJS.getAddParticipantsRpcResult',
-      'WAWebWidFactory',
-      'WAWebGroupQueryJob',
-      'WAWebQueryExistsJob'
-    ],
-    fallback: 'Unsupported when WhatsApp Web does not expose the direct single-participant add mutation.'
-  },
-  {
-    id: 'group.participant.inviteV4.send',
-    risk: 'mutation',
-    modules: [
-      'WAWebWidFactory',
-      'WAWebCollections',
-      'WAWebChatSendMessages.sendGroupInviteMessage'
-    ],
-    fallback: 'Unsupported when WhatsApp Web does not expose direct private group invitations.'
   },
   {
     id: 'group.picture.set',
@@ -370,8 +251,7 @@ export const PRIVATE_PROBES: PrivateProbeDescriptor[] = [
   }
 ];
 
-// Keep the full interface-1 dispatch table for signed bundles and direct adapter
-// compatibility. Only probe the Web page for methods used by the live router.
+// Older direct adapter operations remain addressable. Only history eligibility is monitored on the live Web provider.
 const nativeProviderProbes = new Set<PrivateProbeId>([
   'chat.historySync.request', 'community.create', 'community.linkedGroups.list',
   'group.create', 'group.invite.reset', 'message.private.send', 'message.quote.inspect',
@@ -616,22 +496,6 @@ export async function runPrivateProbeInPage(
 
   async function detectProbe(probeId: PrivateProbeId): Promise<PrivateProbeDetection> {
     switch (probeId) {
-      case 'session.webVersion.read': {
-        const version = readWhatsAppWebBuild();
-        return version
-          ? { status: 'available', detail: `Detected WhatsApp Web build ${version}.` }
-          : { status: 'degraded', detail: 'WhatsApp Web build/version global is unavailable.' };
-      }
-      case 'session.pairingCode.request':
-        return resolvePairingCodeApi()
-          ? { status: 'available' }
-          : { status: 'unsupported', detail: 'Pairing code API is unavailable.' };
-      case 'poll.votes.read':
-        return requireMethods([
-          ['WAWebCollections', []],
-          ['WAWebMsgKey', ['fromString']],
-          ['WAWebPollsVotesSchema', ['getTable']]
-        ]);
       case 'message.quote.inspect':
         if (!getRequire()) {
           return { status: 'unsupported', detail: 'WhatsApp runtime module loader is unavailable.' };
@@ -663,21 +527,6 @@ export async function runPrivateProbeInPage(
           ['WAWebCollections', []],
           ['WAWebSendNonMessageDataRequest', ['sendPeerDataOperationRequest']]
         ]);
-      case 'chat.list.read':
-        return requireChatCollection();
-      case 'chat.messages.read': {
-        const runtime = globalThis as Record<string, any>;
-        if (typeof runtime.WWebJS?.getMessageModel !== 'function') {
-          return { status: 'degraded', detail: 'WWebJS.getMessageModel is unavailable.' };
-        }
-        const collection = requireChatCollection();
-        if (collection.status !== 'available') {
-          return collection;
-        }
-        return requireMethods([
-          ['WAWebChatLoadMessages', ['loadEarlierMsgs']]
-        ]);
-      }
       case 'metadata.chatModel.read': {
         const runtime = globalThis as Record<string, any>;
         const requireModule = runtime.require;
@@ -748,14 +597,6 @@ export async function runPrivateProbeInPage(
           ['WAWebWidFactory', ['createWid', 'asGroupWidOrThrow']],
           ['WAWebGroupHistoryGating', ['isGroupHistorySenderEnabled']]
         ]);
-      case 'group.historyBundle.send':
-        return requireMethods([
-          ['WAWebWidFactory', ['createWid', 'asGroupWidOrThrow']],
-          ['WAWebWidToJid', ['widToGroupJid']],
-          ['WAWebGroupHistoryGating', ['isGroupHistorySenderEnabled']],
-          ['WAWebGroupHistoryRestrictionHelper', ['filterParticipants']],
-          ['WAWebSendHistoryBundleAction', ['sendHistoryBundleAction']]
-        ]);
       case 'group.memberTag.set': {
         const runtime = globalThis as Record<string, any>;
         if (typeof runtime.WWebJS?.getChat !== 'function') {
@@ -763,26 +604,6 @@ export async function runPrivateProbeInPage(
         }
         return detectGroupMemberTagSetter();
       }
-      case 'group.participant.add': {
-        const runtime = globalThis as Record<string, any>;
-        if (
-          typeof runtime.WWebJS?.getChat !== 'function'
-          || typeof runtime.WWebJS?.getAddParticipantsRpcResult !== 'function'
-        ) {
-          return { status: 'degraded', detail: 'Direct participant-add helpers are unavailable.' };
-        }
-        return requireMethods([
-          ['WAWebWidFactory', ['createWid']],
-          ['WAWebGroupQueryJob', ['queryAndUpdateGroupMetadataById']],
-          ['WAWebQueryExistsJob', ['queryWidExists']]
-        ]);
-      }
-      case 'group.participant.inviteV4.send':
-        return requireMethods([
-          ['WAWebWidFactory', ['createWid']],
-          ['WAWebCollections', []],
-          ['WAWebChatSendMessages', ['sendGroupInviteMessage']]
-        ]);
       case 'group.picture.set': {
         const runtime = globalThis as Record<string, any>;
         if (typeof runtime.WWebJS?.cropAndResizeImage !== 'function') {
@@ -810,22 +631,12 @@ export async function runPrivateProbeInPage(
 
   async function executeProbe(probeId: PrivateProbeId, input: unknown): Promise<unknown> {
     switch (probeId) {
-      case 'session.webVersion.read':
-        return readWhatsAppWebBuild();
-      case 'session.pairingCode.request':
-        return requestPairingCode(input);
-      case 'poll.votes.read':
-        return readPollVotes(input);
       case 'message.quote.inspect':
         return inspectQuotedMessage(input);
       case 'message.private.send':
         return sendPrivateMessage(input);
       case 'chat.historySync.request':
         return requestChatHistorySync(input);
-      case 'chat.list.read':
-        return readChatList();
-      case 'chat.messages.read':
-        return readChatMessages(input);
       case 'metadata.chatModel.read':
         return readGroupMetadataFromChatModel(input);
       case 'metadata.groupCollection.read':
@@ -847,14 +658,8 @@ export async function runPrivateProbeInPage(
         return resetGroupInvite(input);
       case 'group.historyBundle.check':
         return checkGroupHistoryBundle(input);
-      case 'group.historyBundle.send':
-        return sendGroupHistoryBundle(input);
       case 'group.memberTag.set':
         return setGroupMemberTag(input);
-      case 'group.participant.add':
-        return addSingleGroupParticipant(input);
-      case 'group.participant.inviteV4.send':
-        return sendSingleGroupParticipantInviteV4(input);
       case 'group.picture.set':
         return setGroupPicture(input);
       case 'group.property.set':
@@ -1096,56 +901,6 @@ export async function runPrivateProbeInPage(
         };
   }
 
-  function readWhatsAppWebBuild(): string | null {
-    const runtime = globalThis as Record<string, any>;
-    const candidates = [
-      runtime.Debug?.VERSION,
-      runtime.Debug?.VERSION_STR,
-      runtime.Store?.Conn?.waVersion,
-      runtime.Store?.Conn?.webVersion,
-      runtime.WWebJS?.version
-    ];
-    for (const candidate of candidates) {
-      if (typeof candidate === 'string' && candidate.trim()) {
-        return candidate.trim();
-      }
-      if (Array.isArray(candidate) && candidate.length > 0) {
-        return candidate.join('.');
-      }
-    }
-    return null;
-  }
-
-  async function requestPairingCode(input: unknown): Promise<{ code: string }> {
-    const record = isRecord(input) ? input : {};
-    const phoneNumber = String(record.phoneNumber ?? '');
-    const showNotification = record.showNotification === true;
-    const requestedReadinessTimeoutMs = Number(record.readinessTimeoutMs ?? 30000);
-    const readinessTimeoutMs = Math.min(
-      30000,
-      Math.max(1000, Number.isFinite(requestedReadinessTimeoutMs) ? requestedReadinessTimeoutMs : 30000)
-    );
-    let pairing = resolvePairingCodeApi();
-    const startedAt = Date.now();
-    while (!pairing && Date.now() - startedAt < readinessTimeoutMs) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      pairing = resolvePairingCodeApi();
-    }
-    if (!pairing) {
-      throw new Error(`WhatsApp pairing API did not become ready within ${Math.ceil(readinessTimeoutMs / 1000)} seconds.`);
-    }
-    pairing.setPairingType('ALT_DEVICE_LINKING');
-    await pairing.initializeAltDeviceLinking();
-    const code = await pairing.startAltLinkingFlow(phoneNumber, showNotification);
-    return { code: String(code) };
-  }
-
-  function resolvePairingCodeApi(): any {
-    const runtime = globalThis as Record<string, any>;
-    const authStore = runtime.AuthStore as Record<string, any> | undefined;
-    return authStore?.PairingCodeLinkUtils ?? requireOptional('WAWebAltDeviceLinkingApi');
-  }
-
   async function readGroupMetadataFromChatModel(input: unknown): Promise<unknown | null> {
     const targetChatId = String(isRecord(input) ? input.chatId ?? '' : '');
     const runtime = globalThis as Record<string, any>;
@@ -1166,86 +921,6 @@ export async function runPrivateProbeInPage(
       chat = findResult?.chat;
     }
     return chat ? wwebjs.getChatModel(chat) : null;
-  }
-
-  function readChatList(): PrivateProbeKnownChat[] {
-    const chats = chatModelsArray();
-    return chats.flatMap((chat) => {
-      const chatId = chatIdFromChat(chat);
-      if (!chatId) {
-        return [];
-      }
-      const displayName = cleanText(
-        chat?.name ??
-        chat?.formattedTitle ??
-        chat?.contact?.name ??
-        chat?.contact?.pushname ??
-        chat?.groupMetadata?.subject
-      );
-      const lastMessageTimestamp = numberValue(
-        chat?.timestamp ??
-        chat?.t ??
-        chat?.lastMessage?.timestamp ??
-        chat?.lastReceivedKey?.t
-      );
-      return [{
-        chatId,
-        ...(displayName ? { displayName } : {}),
-        isGroup: Boolean(chat?.isGroup || chat?.groupMetadata || chatId.endsWith('@g.us')),
-        ...(lastMessageTimestamp ? { lastMessageTimestamp } : {})
-      }];
-    });
-  }
-
-  async function readChatMessages(input: unknown): Promise<unknown[]> {
-    const targetChatId = String(isRecord(input) ? input.chatId ?? '' : '').trim();
-    const limit = positiveInteger(isRecord(input) ? input.limit : undefined);
-    const fromMe = typeof (isRecord(input) ? input.fromMe : undefined) === 'boolean'
-      ? Boolean((input as Record<string, any>).fromMe)
-      : undefined;
-    const runtime = globalThis as Record<string, any>;
-    const messageModel = runtime.WWebJS?.getMessageModel;
-    if (typeof messageModel !== 'function') {
-      throw new Error('WWebJS.getMessageModel is unavailable.');
-    }
-    const chat = findLoadedChat(targetChatId);
-    if (!chat?.msgs?.getModelsArray) {
-      return [];
-    }
-    const filter = (message: any) => {
-      if (message?.isNotification) {
-        return false;
-      }
-      if (fromMe !== undefined && message?.id?.fromMe !== fromMe) {
-        return false;
-      }
-      return true;
-    };
-    let messages = chat.msgs.getModelsArray().filter(filter);
-    if (limit && messages.length < limit) {
-      const loader = getRequire()?.('WAWebChatLoadMessages');
-      while (messages.length < limit && typeof loader?.loadEarlierMsgs === 'function') {
-        const loadedMessages = await loader.loadEarlierMsgs({ chat });
-        if (!Array.isArray(loadedMessages) || loadedMessages.length === 0) {
-          break;
-        }
-        messages = [...loadedMessages.filter(filter), ...messages];
-      }
-    }
-    if (limit && messages.length > limit) {
-      messages = messages
-        .slice()
-        .sort((left: any, right: any) => messageTimestamp(left) - messageTimestamp(right))
-        .slice(messages.length - limit);
-    }
-    return messages.flatMap((message: any) => {
-      try {
-        const model = messageModel(message);
-        return model ? [model] : [];
-      } catch {
-        return [];
-      }
-    });
   }
 
   async function readGroupMetadataFromCollection(input: unknown): Promise<unknown | null> {
@@ -1633,105 +1308,6 @@ export async function runPrivateProbeInPage(
     return typeof inviteCode === 'string' && inviteCode.trim() ? inviteCode : null;
   }
 
-  async function sendGroupHistoryBundle(input: unknown): Promise<PrivateProbeHistoryBundleResult> {
-    const record = isRecord(input) ? input : {};
-    const groupId = String(record.groupId ?? '');
-    const selectedMessageCount = historyMessageCount(record.selectedMessageCount);
-    const participantWids = stringArray(record.participantWids);
-    if (!groupId || participantWids.length === 0) {
-      throw new Error('group.historyBundle.send requires groupId and participantWids.');
-    }
-    const requireModule = getRequire();
-    if (!requireModule) {
-      throw new Error('WhatsApp runtime module loader is unavailable.');
-    }
-    const widFactory = requireModule('WAWebWidFactory');
-    const widToJid = requireModule('WAWebWidToJid');
-    const gating = requireModule('WAWebGroupHistoryGating');
-    const restriction = requireModule('WAWebGroupHistoryRestrictionHelper');
-    const sender = requireModule('WAWebSendHistoryBundleAction');
-    if (
-      typeof widFactory?.createWid !== 'function' ||
-      typeof widFactory?.asGroupWidOrThrow !== 'function' ||
-      typeof widToJid?.widToGroupJid !== 'function' ||
-      typeof gating?.isGroupHistorySenderEnabled !== 'function' ||
-      typeof restriction?.filterParticipants !== 'function' ||
-      typeof sender?.sendHistoryBundleAction !== 'function'
-    ) {
-      throw new Error('WhatsApp group-history sender modules are unavailable.');
-    }
-
-    const groupWid = widFactory.asGroupWidOrThrow(widFactory.createWid(groupId));
-    if (record.postJoin === true) {
-      const group = await postJoinHistoryGroup(requireModule, groupWid);
-      const none = { selectedMessageCount, requestedParticipantWids: participantWids, historyReceiverCount: 0,
-        nonHistoryReceiverCount: participantWids.length };
-      if (!group || !postJoinHistoryEnabled(requireModule, groupWid, group)) return none;
-      const full = requireModule('WAWebGroupHistoryPostJoinEligibilityFull');
-      const members = group.participants?.getModelsArray?.();
-      if (!Array.isArray(members)) return none;
-      const receivers: any[] = [];
-      let messageCount = Number(selectedMessageCount);
-      let joined = Number.POSITIVE_INFINITY;
-      for (const id of participantWids) {
-        const matches = members.filter((member: any) => [member.id, member.phoneNumber, member.contact?.phoneNumber]
-          .some(wid => widSerialized(wid) === id));
-        if (matches.length !== 1) return none;
-        const member = matches[0];
-        const time = member.joinTime;
-        if (!Number.isSafeInteger(time) || time <= 0 || time > Date.now() / 1000 ||
-            requireModule('WAWebUserUtils').isMeAccount(member.id) || restriction.isPostJoinHistoryRestrictedWid(member.id)) return none;
-        const available = await full.isEligibleForPostJoinHistoryFull({ groupMetadata: group, groupWid, participant: member });
-        if (available?.eligible !== true || !Number.isSafeInteger(available.messageCount) || available.messageCount < 1) return none;
-        receivers.push(member.id);
-        joined = Math.min(joined, time);
-        messageCount = Math.min(messageCount, available.messageCount);
-      }
-      const filtered = await restriction.filterParticipants(receivers, restriction.isPostJoinHistoryRestrictedWid);
-      if (!Array.isArray(filtered?.historyReceivers) || !Array.isArray(filtered?.nonHistoryReceivers) ||
-          filtered.nonHistoryReceivers.length || filtered.historyReceivers.length !== receivers.length ||
-          !receivers.every(wid => filtered.historyReceivers.some((r: any) => widSerialized(r) === widSerialized(wid)))) return none;
-      // The Web client's post-join send boundary is the participant's WhatsApp join time in seconds.
-      const receipt = await sender.sendHistoryBundleAction(widToJid.widToGroupJid(groupWid), filtered.historyReceivers, [], messageCount, joined);
-      if (receipt?.bundleAcked !== true || receipt?.noticeAcked !== true) throw new Error('WhatsApp did not acknowledge the group-history bundle and notice.');
-      return { selectedMessageCount, requestedParticipantWids: participantWids, historyReceiverCount: receivers.length,
-        nonHistoryReceiverCount: 0, sharedMessageCount: messageCount };
-    }
-    if (gating.isGroupHistorySenderEnabled(groupWid) !== true) {
-      throw new Error('WhatsApp group-history sender is not enabled for this group.');
-    }
-    const participantWidObjects = participantWids.map((participantWid) => widFactory.createWid(participantWid));
-    const filtered = await restriction.filterParticipants(participantWidObjects);
-    if (!Array.isArray(filtered?.historyReceivers) || !Array.isArray(filtered?.nonHistoryReceivers)) {
-      throw new Error('WhatsApp could not verify the group-history recipients.');
-    }
-    const { historyReceivers, nonHistoryReceivers } = filtered;
-    if (historyReceivers.length === 0) {
-      return {
-        selectedMessageCount,
-        requestedParticipantWids: participantWids,
-        historyReceiverCount: 0,
-        nonHistoryReceiverCount: nonHistoryReceivers.length
-      };
-    }
-    const receipt = await sender.sendHistoryBundleAction(
-      widToJid.widToGroupJid(groupWid),
-      historyReceivers,
-      nonHistoryReceivers,
-      selectedMessageCount,
-      Date.now()
-    );
-    if (receipt?.bundleAcked !== true || receipt?.noticeAcked !== true) {
-      throw new Error('WhatsApp did not acknowledge the group-history bundle and notice.');
-    }
-    return {
-      selectedMessageCount,
-      requestedParticipantWids: participantWids,
-      historyReceiverCount: historyReceivers.length,
-      nonHistoryReceiverCount: nonHistoryReceivers.length
-    };
-  }
-
   async function postJoinHistoryGroup(requireModule: (id: string) => any, groupWid: any) {
     const collections = requireModule('WAWebCollections');
     const groups = collections?.GroupMetadata ?? collections?.WAWebGroupMetadataCollection;
@@ -1936,125 +1512,6 @@ export async function runPrivateProbeInPage(
     return msg ? wwebjs.getMessageModel(msg) : undefined;
   }
 
-  async function readPollVotes(input: unknown): Promise<PrivateProbePollVoteReadback> {
-    const record = isRecord(input) ? input : {};
-    const pollWaMsgIds = stringArray(record.pollWaMsgIds);
-    const singlePollWaMsgId = typeof record.pollWaMsgId === 'string' && record.pollWaMsgId.trim()
-      ? [record.pollWaMsgId.trim()]
-      : [];
-    const candidatePollWaMsgIds = pollWaMsgIds.length > 0 ? pollWaMsgIds : singlePollWaMsgId;
-    if (candidatePollWaMsgIds.length === 0) {
-      throw new Error('poll.votes.read requires pollWaMsgId or pollWaMsgIds.');
-    }
-    const requireModule = getRequire();
-    if (!requireModule) {
-      throw new Error('WhatsApp runtime module loader is unavailable.');
-    }
-    const collections = requireModule('WAWebCollections');
-    const msgKeyModule = requireModule('WAWebMsgKey');
-    const voteSchema = requireModule('WAWebPollsVotesSchema');
-    if (
-      !collections?.Msg ||
-      typeof msgKeyModule?.fromString !== 'function' ||
-      typeof voteSchema?.getTable !== 'function'
-    ) {
-      throw new Error('WhatsApp poll vote table modules are unavailable.');
-    }
-
-    const votesByVoter = new Map<string, PrivateProbePollVote>();
-    let pollFound = false;
-    for (const pollWaMsgId of candidatePollWaMsgIds) {
-      const message = await findMessageById(collections, pollWaMsgId);
-      pollFound = pollFound || Boolean(message);
-      const pollOptions = pollOptionsForMessage(message);
-      const pollChatId = pollChatIdForMessageId(pollWaMsgId);
-      const rows = await voteSchema.getTable().equals(['parentMsgKey'], msgKeyModule.fromString(pollWaMsgId).toString());
-      pollFound = pollFound || (Array.isArray(rows) && rows.length > 0);
-      for (const row of Array.isArray(rows) ? rows : []) {
-        const voterWid = normalizeWid(row?.sender);
-        if (!voterWid) {
-          continue;
-        }
-        const selectedOptionLocalIds = optionLocalIds(row?.selectedOptionLocalIds);
-        const selectedOptions = selectedOptionLocalIds.map((localId) => {
-          const name = pollOptions.find((option) => option.localId === localId)?.name;
-          return {
-            id: String(localId),
-            ...(name ? { name } : {}),
-            number: name ? parsePollOptionNumber(name) ?? localId + 1 : localId + 1
-          };
-        });
-        votesByVoter.set(voterWid, {
-          pollWaMsgId,
-          ...(pollChatId ? { pollChatId } : {}),
-          voterWid,
-          selectedOptions,
-          selectedOptionIds: selectedOptions.flatMap((option) => option.id ? [option.id] : []),
-          selectedOptionNames: selectedOptions.flatMap((option) => option.name ? [option.name] : []),
-          selectedOptionNumbers: selectedOptions.flatMap((option) => typeof option.number === 'number' ? [option.number] : []),
-          ...(row?.senderTimestampMs ? { interactedAt: new Date(Number(row.senderTimestampMs)).toISOString() } : {})
-        });
-      }
-    }
-    return {
-      pollFound,
-      votes: [...votesByVoter.values()]
-    };
-  }
-
-  async function findMessageById(collections: any, messageId: string): Promise<any | undefined> {
-    const cached = collections?.Msg?.get?.(messageId);
-    if (cached) {
-      return cached;
-    }
-    const messagesObject = await collections?.Msg?.getMessagesById?.([messageId]);
-    return messagesObject?.messages?.[0];
-  }
-
-  function pollOptionsForMessage(message: any): Array<{ localId: number; name: string }> {
-    let model: any;
-    try {
-      model = message && typeof (globalThis as Record<string, any>).WWebJS?.getMessageModel === 'function'
-        ? (globalThis as Record<string, any>).WWebJS.getMessageModel(message)
-        : undefined;
-    } catch {
-      model = undefined;
-    }
-    return (Array.isArray(model?.pollOptions) ? model.pollOptions : Array.isArray(message?.pollOptions) ? message.pollOptions : [])
-      .flatMap((option: any) => {
-        const localId = Number(option?.localId);
-        const name = typeof option?.name === 'string' ? option.name : undefined;
-        return Number.isSafeInteger(localId) && localId >= 0 && name ? [{ localId, name }] : [];
-      });
-  }
-
-  function optionLocalIds(value: unknown): number[] {
-    if (value instanceof ArrayBuffer) {
-      return [...new Uint8Array(value)];
-    }
-    if (ArrayBuffer.isView(value)) {
-      return [...new Uint8Array(value.buffer, value.byteOffset, value.byteLength)];
-    }
-    if (Array.isArray(value)) {
-      return value.flatMap((entry) => {
-        const parsed = Number(entry);
-        return Number.isSafeInteger(parsed) && parsed >= 0 ? [parsed] : [];
-      });
-    }
-    return [];
-  }
-
-  function pollChatIdForMessageId(messageId: string): string | undefined {
-    const parts = messageId.split('_');
-    return parts.length >= 3 && parts[1] ? parts[1] : undefined;
-  }
-
-  function parsePollOptionNumber(name: string): number | undefined {
-    const match = name.trim().match(/^(\d+)[).:-]\s+/);
-    const parsed = match?.[1] ? Number(match[1]) : NaN;
-    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-  }
-
   async function inspectQuotedMessage(input: unknown): Promise<PrivateProbeQuoteInspectResult> {
     const record = isRecord(input) ? input : {};
     const quotedMessageId = String(record.quotedMessageId ?? '').trim();
@@ -2090,133 +1547,6 @@ export async function runPrivateProbeInPage(
   function canReplyToMessage(message: any): boolean {
     const replyUtils = requireOptional('WAWebMsgReply');
     return Boolean(replyUtils ? replyUtils.canReplyMsg(message.unsafe()) : message.canReply?.());
-  }
-
-  async function addSingleGroupParticipant(input: unknown): Promise<PrivateProbeParticipantAddResult> {
-    const record = isRecord(input) ? input : {};
-    const groupId = String(record.groupId ?? '').trim();
-    const participantWid = String(record.participantWid ?? '').trim();
-    if (!groupId || !participantWid) {
-      throw new Error('group.participant.add requires groupId and participantWid.');
-    }
-    const runtime = globalThis as Record<string, any>;
-    const widFactory = requireOptional('WAWebWidFactory');
-    const groupQuery = requireOptional('WAWebGroupQueryJob');
-    const queryExists = requireOptional('WAWebQueryExistsJob');
-    if (
-      typeof runtime.WWebJS?.getChat !== 'function'
-      || typeof runtime.WWebJS?.getAddParticipantsRpcResult !== 'function'
-      || typeof widFactory?.createWid !== 'function'
-      || typeof groupQuery?.queryAndUpdateGroupMetadataById !== 'function'
-      || typeof queryExists?.queryWidExists !== 'function'
-    ) {
-      throw new Error('WhatsApp direct participant-add modules are unavailable.');
-    }
-    const groupWid = widFactory.createWid(groupId);
-    const group = await runtime.WWebJS.getChat(groupId, { getAsModel: false });
-    await groupQuery.queryAndUpdateGroupMetadataById({ id: groupId });
-    const groupParticipants = group?.groupMetadata?.participants?.serialize?.();
-    if (!Array.isArray(groupParticipants)) {
-      throw new Error('WhatsApp group participant metadata is unavailable.');
-    }
-    if (!group?.iAmAdmin?.()) {
-      throw new Error('The connected WhatsApp account is not a group admin.');
-    }
-    const requestedWid = widFactory.createWid(participantWid);
-    const providerWid = requestedWid?.server === 'lid'
-      ? requireOptional('WAWebApiContact')?.getPhoneNumber?.(requestedWid) ?? requestedWid
-      : requestedWid;
-    if (groupParticipants.some((participant: any) => (
-      normalizeWid(participant?.id ?? participant) === participantWid
-      || normalizeWid(participant?.id ?? participant) === normalizeWid(providerWid)
-    ))) {
-      return {
-        participantWid,
-        code: 409,
-        message: 'The participant is already a group member.',
-        isInviteV4Sent: false
-      };
-    }
-    if (!(await queryExists.queryWidExists(providerWid))?.wid) {
-      return {
-        participantWid,
-        code: 404,
-        message: 'The phone number is not registered on WhatsApp.',
-        isInviteV4Sent: false
-      };
-    }
-    // This is the sole native mutation in this probe. Invitation delivery is
-    // deliberately exposed as a separate paced probe below.
-    const rpcResult = await runtime.WWebJS.getAddParticipantsRpcResult(groupWid, providerWid);
-    const code = Number(rpcResult?.code);
-    if (!Number.isSafeInteger(code)) {
-      throw new Error('WhatsApp participant-add RPC returned no numeric status.');
-    }
-    const inviteExpiration = Number(rpcResult?.inviteV4CodeExp);
-    const inviteCode = typeof rpcResult?.inviteV4Code === 'string'
-      ? rpcResult.inviteV4Code
-      : '';
-    return {
-      participantWid,
-      code,
-      message: code === 200
-        ? 'The participant was added successfully.'
-        : code === 403
-          ? 'The participant can be added by sending a private invitation only.'
-          : `WhatsApp rejected the participant update with status ${String(code)}.`,
-      isInviteV4Sent: false,
-      ...(code === 403
-        && rpcResult?.name === 'ParticipantRequestCodeCanBeSent'
-        && inviteCode
-        && Number.isSafeInteger(inviteExpiration)
-        ? { inviteV4: { code: inviteCode, expiration: inviteExpiration } }
-        : {})
-    };
-  }
-
-  async function sendSingleGroupParticipantInviteV4(input: unknown): Promise<boolean> {
-    const record = isRecord(input) ? input : {};
-    const groupId = String(record.groupId ?? '').trim();
-    const participantWid = String(record.participantWid ?? '').trim();
-    const inviteCode = String(record.inviteCode ?? '').trim();
-    const inviteExpiration = Number(record.inviteExpiration);
-    const comment = String(record.comment ?? '');
-    if (!groupId || !participantWid || !inviteCode || !Number.isSafeInteger(inviteExpiration)) {
-      throw new Error('group.participant.inviteV4.send requires valid group, participant, and invitation evidence.');
-    }
-    const runtime = globalThis as Record<string, any>;
-    const widFactory = requireOptional('WAWebWidFactory');
-    const collections = requireOptional('WAWebCollections');
-    const chatSendMessages = requireOptional('WAWebChatSendMessages');
-    if (
-      typeof widFactory?.createWid !== 'function'
-      || typeof collections?.Contact?.gadd !== 'function'
-      || typeof collections?.Chat?.get !== 'function'
-      || typeof collections?.Chat?.find !== 'function'
-      || typeof chatSendMessages?.sendGroupInviteMessage !== 'function'
-    ) {
-      throw new Error('WhatsApp direct private invitation modules are unavailable.');
-    }
-    const groupWid = widFactory.createWid(groupId);
-    const requestedWid = widFactory.createWid(participantWid);
-    const providerWid = requestedWid?.server === 'lid'
-      ? requireOptional('WAWebApiContact')?.getPhoneNumber?.(requestedWid) ?? requestedWid
-      : requestedWid;
-    collections.Contact.gadd(providerWid, { silent: true });
-    const userChat = collections.Chat.get(providerWid) || await collections.Chat.find(providerWid);
-    const group = collections.Chat.get(groupWid) || await collections.Chat.find(groupWid);
-    const response = await chatSendMessages.sendGroupInviteMessage(
-      userChat,
-      groupId,
-      group?.formattedTitle || group?.name || groupId,
-      inviteCode,
-      inviteExpiration,
-      comment,
-      typeof runtime.WWebJS?.getProfilePicThumbToBase64 === 'function'
-        ? await runtime.WWebJS.getProfilePicThumbToBase64(groupWid)
-        : ''
-    );
-    return response?.messageSendResult === 'OK';
   }
 
   async function setGroupPicture(input: unknown): Promise<boolean> {
@@ -2841,16 +2171,6 @@ export async function runPrivateProbeInPage(
     return value.endsWith('@g.us') ? value : value + '@g.us';
   }
 
-  function historyMessageCount(value: unknown): 25 | 50 | 100 {
-    const numeric = typeof value === 'number'
-      ? value
-      : typeof value === 'string' && value.trim() ? Number(value) : NaN;
-    if (numeric === 25 || numeric === 50 || numeric === 100) {
-      return numeric;
-    }
-    throw new Error('selectedMessageCount must be 25, 50, or 100.');
-  }
-
   function stringArray(value: unknown): string[] {
     if (!Array.isArray(value)) {
       return [];
@@ -2890,38 +2210,6 @@ export async function runPrivateProbeInPage(
     return Boolean(value && typeof value === 'object' && !Array.isArray(value));
   }
 
-  function requireChatCollection(): PrivateProbeDetection {
-    const collections = requireOptional('WAWebCollections');
-    return collections?.Chat?.getModelsArray
-      ? { status: 'available' }
-      : { status: 'unsupported', detail: 'Missing module: WAWebCollections.Chat.' };
-  }
-
-  function chatModelsArray(): any[] {
-    const collections = getRequire()?.('WAWebCollections');
-    const chats = collections?.Chat?.getModelsArray?.();
-    return Array.isArray(chats) ? chats : [];
-  }
-
-  function findLoadedChat(chatId: string): any | undefined {
-    return chatModelsArray().find((chat) => chatIdFromChat(chat) === chatId);
-  }
-
-  function chatIdFromChat(chat: any): string {
-    const serialized = safeSerializeChat(chat);
-    return widSerialized(chat?.id) ||
-      widSerialized(serialized?.id) ||
-      '';
-  }
-
-  function safeSerializeChat(chat: any): any | undefined {
-    try {
-      return chat?.serialize?.();
-    } catch {
-      return undefined;
-    }
-  }
-
   function widSerialized(value: unknown): string {
     if (typeof value === 'string') {
       return value.trim();
@@ -2936,20 +2224,4 @@ export async function runPrivateProbeInPage(
         : '';
   }
 
-  function cleanText(value: unknown): string | undefined {
-    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-  }
-
-  function numberValue(value: unknown): number | undefined {
-    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
-  }
-
-  function positiveInteger(value: unknown): number | undefined {
-    const numeric = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
-    return Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : undefined;
-  }
-
-  function messageTimestamp(message: any): number {
-    return numberValue(message?.t ?? message?.timestamp) ?? 0;
-  }
 }

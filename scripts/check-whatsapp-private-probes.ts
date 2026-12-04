@@ -78,9 +78,9 @@ async function main(): Promise<void> {
         autoSendInviteV4: process.env.PROBES_MUTATING_HISTORY_AUTO_INVITE !== '0'
       }
     });
-    console.log(`mutating group.historyBundle.send canary: ${JSON.stringify(historyResult)}`);
+    console.log(`native add with history canary: ${JSON.stringify(historyResult)}`);
   } else {
-    console.log('mutating group.historyBundle.send canary skipped; set PROBES_MUTATING_HISTORY_PARTICIPANT_WIDS to add disposable test participants with history.');
+    console.log('native add with history canary skipped; set PROBES_MUTATING_HISTORY_PARTICIPANT_WIDS to add disposable test participants with history.');
   }
 }
 

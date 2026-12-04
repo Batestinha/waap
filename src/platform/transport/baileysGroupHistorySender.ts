@@ -18,7 +18,7 @@ const ACK_TIMEOUT_MS = 15_000;
 // 1.2.26 port in lib/Socket/extras.js (MIT, see docs/licenses/baileys-group-history.LICENSE).
 export async function sendBaileysGroupHistory(
   baileys: Baileys, socket: WASocket, chatId: string, requested: string[],
-  count: GroupHistoryMessageCount, messages: readonly WAMessage[], readLinked?: ReadLinkedGroupHistory
+  count: GroupHistoryMessageCount, messages: readonly WAMessage[], readLinked?: ReadLinkedGroupHistory, addStartedAt?: number
 ): Promise<SendGroupHistoryBundleResult> {
   const skip = (reason: 'no-participants' | 'no-history-receivers' | 'history-disabled' | 'no-history-messages') =>
     ({ ...skippedGroupHistoryBundle(chatId, requested, count, reason), providerId: 'baileys' as const });
@@ -26,7 +26,7 @@ export async function sendBaileysGroupHistory(
   const now = () => Math.floor(Date.now() / 1000);
   const ownJid = socket.user?.id;
   if (!ownJid) return skip('history-disabled');
-  const audience = await readGroupHistoryAudience(baileys, socket, chatId, requested, now(), messages);
+  const audience = await readGroupHistoryAudience(baileys, socket, chatId, requested, now(), messages, addStartedAt);
   if (audience === null) return skip('history-disabled');
   if (!audience) return skip('no-history-receivers');
   const ownLid = socket.user?.lid ?? socket.authState.creds.me?.lid;
@@ -122,7 +122,7 @@ export async function sendBaileysGroupHistory(
   // to the per-device ciphertext (whatsapp-rust 0.8, send_group_direct_branch).
   content.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg', mediatype: 'group_history' } });
   // Membership or group permissions can change while the encrypted file is uploading.
-  const current = await readGroupHistoryAudience(baileys, socket, chatId, requested, now(), sources);
+  const current = await readGroupHistoryAudience(baileys, socket, chatId, requested, now(), sources, addStartedAt);
   if (!current || current.joinTime !== audience.joinTime || current.addressingMode !== audience.addressingMode ||
       current.receivers.join(',') !== audience.receivers.join(',') || history.length > current.maxMessages ||
       Number(history[history.length - 1]!.messageTimestamp) < current.joinTime - current.windowSeconds) return skip('no-history-receivers');

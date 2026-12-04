@@ -184,7 +184,6 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
   'getKnownChats',
   'downloadProfilePicture',
   'canSendGroupHistoryBundle',
-  'sendGroupHistoryBundle',
   'addParticipantsWithHistory',
   'setAccountDisplayName',
   'sendScheduledEvent'

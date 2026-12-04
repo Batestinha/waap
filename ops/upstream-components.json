@@ -10,6 +10,7 @@
     "whatsapp-protocol": { "kind": "live", "title": "WhatsApp's servers and multi-device protocol" },
     "chromium": { "kind": "pinned", "title": "Chromium, driven through Puppeteer", "packages": ["puppeteer"] },
     "whatsapp-web.js": { "kind": "pinned", "title": "whatsapp-web.js", "packages": ["whatsapp-web.js"] },
+    "wa-js": { "kind": "pinned", "title": "WPPConnect WA-JS", "packages": ["@wppconnect/wa-js"] },
     "baileys": { "kind": "pinned", "title": "Baileys", "packages": ["@whiskeysockets/baileys"] },
     "whatsmeow": { "kind": "pinned", "title": "whatsmeow (vendored Go module)" },
     "cloudflare-turn": { "kind": "live", "title": "Cloudflare Realtime TURN", "hosts": ["rtc.live.cloudflare.com"] },
@@ -83,10 +84,10 @@
     {
       "id": "transport-adapters",
       "title": "Adapters from each WhatsApp library to the transport contract",
-      "upstreams": ["whatsapp-web", "whatsapp-protocol", "chromium", "whatsapp-web.js", "baileys", "whatsmeow"],
+      "upstreams": ["whatsapp-web", "whatsapp-protocol", "chromium", "whatsapp-web.js", "wa-js", "baileys", "whatsmeow"],
       "paths": [
         "src/platform/transport/baileys*.ts",
-        "src/platform/transport/{whatsappAdapter,whatsappWebVersion,whatsappWebNormalizer,clientFactory,whatsmeowRpcAdapter}.ts"
+        "src/platform/transport/{whatsappAdapter,whatsappWebVersion,whatsappWebLibrary,whatsappWebNormalizer,clientFactory,whatsmeowRpcAdapter}.ts"
       ],
       "contract": "src/platform/transport/transportTypes.ts, which stays in core.",
       "offlineSuites": ["WhatsApp transport adapters"],

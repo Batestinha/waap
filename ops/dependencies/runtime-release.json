@@ -74,6 +74,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "5.2.0",
     "@whiskeysockets/baileys": "7.0.0-rc14",
+    "@wppconnect/wa-js": "4.8.6",
     "ajv": "8.20.0",
     "antd": "5.29.3",
     "bullmq": "5.81.6",
@@ -135,8 +136,8 @@
   },
   "schemaVersion": 1,
   "sourceHashes": {
-    "package-lock.json": "ab1dd7571115980f7a9a3b47f56650835f01d525637d505a1b4edcd5bd1f3f4d",
-    "package.json": "ed09f7f9a5b0034bbf030b1cef536e0d8b16a3a1513a9f1e7b6dfb087eb8ce5f",
+    "package-lock.json": "d0cf932ea597b1d12863242d6a5af14a2a582067c4c82fa05af5382d3e4dfe45",
+    "package.json": "40fa4cc896549b35cdc96ac7cbc0023d3396aab47187f9d2da15dc9630145905",
     "packages/plugin-sdk/package-lock.json": "4ed938b227b4af768617b5c822b28fd4c797042c13fd8b9c24f458b8dc4e6946",
     "packages/plugin-sdk/package.json": "97b1b3641e4a996f4fc016a56a1f9f51fc1538489a50a01fc769a49a41617788",
     "src/platform/transport/whatsmeow/go.mod": "bd7c470556a0180c08849a0b324599974a9d80eccef634d59a9889fd66a0b4ef",

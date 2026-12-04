@@ -90,7 +90,24 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
       })
     : undefined;
   setActivePrivateMessageSafety(privateMessageSafety);
-  const web = new WhatsappWebJsAdapter(config, { nativeGroupMutationPacer: featureNativeGroupMutations });
+  const baileys = new BaileysAdapter(config, {
+    identityAddresses: options.identityAddresses,
+    readLinkedGroupHistory: async (chatId, limit) => {
+      const messages = await transport.getChatMessages(chatId, { limit, requiredProviderId: 'web' });
+      return { account: await web.getCurrentBotWid(), messages };
+    },
+    nativeGroupMutationPacer: featureNativeGroupMutations
+  });
+  const web = new WhatsappWebJsAdapter(config, {
+    nativeGroupMutationPacer: featureNativeGroupMutations,
+    prepareAddedGroupHistory: async (accountWid) => {
+      const share = await baileys.prepareAddedGroupHistory(accountWid);
+      return async (chatId, participants, count, startedAt) => {
+        const nativeIds = await Promise.all(participants.map(wid => options.identityAddresses.resolveGroupParticipantAddress(wid, 'baileys')));
+        return share(chatId, nativeIds, count, startedAt);
+      };
+    }
+  });
   const transport: TransportAdapter = createTransportRouter([
     createWhatsmeowTransportProvider(
       new WhatsmeowRpcAdapter(config, {
@@ -103,14 +120,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
       'hybrid'
     ),
     createBaileysFeatureTransportProvider(
-      new BaileysAdapter(config, {
-        identityAddresses: options.identityAddresses,
-        readLinkedGroupHistory: async (chatId, limit) => {
-          const messages = await transport.getChatMessages(chatId, { limit, requiredProviderId: 'web' });
-          return { account: await web.getCurrentBotWid(), messages };
-        },
-        nativeGroupMutationPacer: featureNativeGroupMutations
-      }),
+      baileys,
       options.providerEventModes?.baileys
     ),
     createWebFeatureTransportProvider(

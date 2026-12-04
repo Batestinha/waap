@@ -965,19 +965,7 @@ function defaultMockGroupCapabilities(): GroupCapabilities {
 }
 
 function mockPrivateProbeIds(): string[] {
-  return [
-    'session.webVersion.read',
-    'session.pairingCode.request',
-    'metadata.chatModel.read',
-    'metadata.groupCollection.read',
-    'community.linkedGroups.list',
-    'community.create',
-    'group.create',
-    'group.invite.reset',
-    'group.historyBundle.check',
-    'group.historyBundle.send',
-    'group.property.set'
-  ];
+  return ['group.historyBundle.check'];
 }
 
 function unique(values: string[]): string[] {
