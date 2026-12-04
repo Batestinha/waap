@@ -17,7 +17,7 @@ it('copies every source file the engine bundles into the viewer build', async ()
   // leaves out fails only in the viewer build.
   const listed = readFileSync('ops/web-viewer/context.txt', 'utf8').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'));
   const result = await build({ entryPoints: ['packages/web-viewer/src/host.ts'], bundle: true, platform: 'node', format: 'esm', target: 'node22',
-    external: ['puppeteer'], write: false, metafile: true, logLevel: 'silent' });
+    external: ['puppeteer', 'whatsapp-web.js'], write: false, metafile: true, logLevel: 'silent' });
   const sources = Object.keys(result.metafile.inputs).filter(file => /^(src|packages)\//.test(file));
   expect(sources.length).toBeGreaterThan(10);
   expect(sources.filter(file => !listed.some(entry => file === entry || file.startsWith(entry.replace(/\/$/, '') + '/')))).toEqual([]);

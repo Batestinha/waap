@@ -32,6 +32,14 @@ describe('WhatsApp Web viewer protocol', () => {
     expect(eventSchemas.link.safeParse({ url: 'not a url' }).success).toBe(false);
   });
 
+  it('restricts conversation handoff to a WhatsApp identity and a native panel', () => {
+    const target = { action: 'open-chat-panel', chatId: '123-456@g.us', expectedWid: '5511990000000@c.us', panel: 'report' };
+    expect(actionSchema.safeParse(target).success).toBe(true);
+    expect(actionSchema.safeParse({ ...target, chatId: 'https://example.test' }).success).toBe(false);
+    expect(actionSchema.safeParse({ ...target, expectedWid: undefined }).success).toBe(false);
+    expect(actionSchema.safeParse({ ...target, panel: 'submit-report' }).success).toBe(false);
+  });
+
   it('lets a check ask about the account but leaves the decision to the core', () => {
     expect(parseCommand('check', { phone: '351000000001', checkIdleProbes: false, groupName: null }).groupName).toBeNull();
     expect(commandSchemas.check.safeParse({ phone: '+351 000', checkIdleProbes: false, groupName: null }).success).toBe(false);

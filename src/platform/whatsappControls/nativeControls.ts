@@ -505,26 +505,6 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     runtimeActionId: 'native.group.memberTag.set',
     bulkSupported: false
   }),
-  control('group.keepMessagesPermission', 'Message retention', 'Keep messages permission', 'Choose who can keep messages in disappearing-message chats.', 'Retention & Privacy', 450, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
-    ['all_members', 'All members'],
-    ['admins_only', 'Only admins']
-  ]), selectUi([
-    ['all_members', 'All members'],
-    ['admins_only', 'Only admins']
-  ]), {
-    implementation: 'experimental',
-    unsupportedReason: 'Kept-message permission mutation is not implemented yet.'
-  }),
-  control('group.pinPermission', 'Pinning', 'Who can pin messages', 'Choose who can pin messages in the group.', 'Moderation', 460, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
-    ['all_members', 'All members'],
-    ['admins_only', 'Only admins']
-  ]), selectUi([
-    ['all_members', 'All members'],
-    ['admins_only', 'Only admins']
-  ]), {
-    implementation: 'experimental',
-    unsupportedReason: 'Pin permission mutation is not implemented yet.'
-  }),
   control('group.sendForAdminReview', 'Moderation', 'Send for admin review', 'Allow members to send messages to admins for review.', 'Moderation', 470, ['group', 'community_child', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
     runtimeActionId: 'native.group.sendForAdminReview.set',
     currentValuePaths: ['raw.reportToAdminMode']
@@ -553,11 +533,6 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   control('group.advancedChatPrivacy', 'Privacy', 'Advanced Chat Privacy', 'Turn Advanced Chat Privacy on or off for this chat.', 'Retention & Privacy', 490, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
     runtimeActionId: 'native.group.advancedChatPrivacy.set',
     currentValuePaths: ['raw.advancedChatPrivacy']
-  }),
-  control('group.metaAi.remove', 'AI-related', 'Remove Meta AI', 'Remove Meta AI from this group when present.', 'Moderation', 500, ['group', 'community_child', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
-    implementation: 'experimental',
-    dangerous: true,
-    unsupportedReason: 'Meta AI participant detection/removal is not implemented yet.'
   }),
   control('group.dismantle', 'Lifecycle', 'Dismantle group', 'Require bot group admin rights, archive recent history, remove members when permitted, unlink from any parent community, leave, mark LEFT, and delete the local chat when supported.', 'Danger Zone', 510, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.group.dismantle',
