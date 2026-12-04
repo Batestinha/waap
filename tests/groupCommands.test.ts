@@ -10,28 +10,12 @@ import { testMessageActor } from './identityAddressTestDouble';
 const TARGET_GROUP_ID = '120363427548927966@g.us';
 
 describe('group management commands', () => {
-  it('allows add-group and leave to be invoked with explicit group chat ids', () => {
+  it('keeps leave and health available and retires standalone enrollment and mode commands', () => {
     const { router } = createHarness();
-
-    const addGroup = findCommand(router, 'add-group');
-    const leave = findCommand(router, 'leave');
-
-    expect(addGroup?.metadata.invocation).toBe('either');
-    expect(addGroup?.metadata.help?.usage).toBe('/gm add-group [chatId]');
-    expect(leave?.metadata.invocation).toBe('either');
-    expect(leave?.metadata.help?.usage).toBe('/gm leave [chatId]');
-  });
-
-  it('allows mode and health to be invoked with explicit group chat ids', () => {
-    const { router } = createHarness();
-
-    const mode = findCommand(router, 'mode');
-    const health = findCommand(router, 'health');
-
-    expect(mode?.metadata.invocation).toBe('either');
-    expect(mode?.metadata.help?.usage).toBe('/gm mode MODE [chatId|--group chatId]');
-    expect(health?.metadata.invocation).toBe('either');
-    expect(health?.metadata.help?.usage).toBe('/gm health [chatId|--group chatId]');
+    expect(findCommand(router, 'add-group')).toBeUndefined();
+    expect(findCommand(router, 'mode')).toBeUndefined();
+    expect(findCommand(router, 'leave')?.metadata.invocation).toBe('either');
+    expect(findCommand(router, 'health')?.metadata.invocation).toBe('either');
   });
 
   it('creates a member collection as a group bundle; the retired community kind is refused', async () => {
@@ -44,50 +28,6 @@ describe('group management commands', () => {
     await expect(route(router, '/gm new-scope COMMUNITY_LIKE Old', privateMessage(), transport))
       .resolves.toMatchObject({ handled: true, response: { text: expect.stringContaining('MEMBER_COLLECTION') } });
     expect(newScope).toHaveBeenCalledTimes(2);
-  });
-
-  it('enrolls an explicit group chat id from private chat', async () => {
-    const { router, addCurrentGroup, syncGroupCommunityMetadata, syncCurrentGroupMembers } = createHarness();
-    const transport = new MockTransportAdapter();
-
-    await expect(route(router, `/gm add-group ${TARGET_GROUP_ID}`, privateMessage(), transport))
-      .resolves.toMatchObject({
-        handled: true,
-        response: {
-          kind: 'text',
-          text: 'Group enrolled with scope scope-1.'
-        }
-      });
-
-    expect(addCurrentGroup).toHaveBeenCalledWith('admin@c.us', TARGET_GROUP_ID);
-    expect(syncGroupCommunityMetadata).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
-    expect(syncCurrentGroupMembers).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
-  });
-
-  it('keeps enrolling the current group when add-group has no argument in group chat', async () => {
-    const { router, addCurrentGroup, syncGroupCommunityMetadata, syncCurrentGroupMembers } = createHarness();
-    const transport = new MockTransportAdapter();
-
-    await route(router, '/gm add-group', groupMessage(), transport);
-
-    expect(addCurrentGroup).toHaveBeenCalledWith('admin@c.us', TARGET_GROUP_ID);
-    expect(syncGroupCommunityMetadata).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
-    expect(syncCurrentGroupMembers).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
-  });
-
-  it('asks for a group chat id when add-group has no private target', async () => {
-    const { router, addCurrentGroup } = createHarness();
-
-    await expect(route(router, '/gm add-group', privateMessage()))
-      .resolves.toMatchObject({
-        handled: true,
-        response: {
-          kind: 'text',
-          text: 'Run /gm add-group from the group or pass a group chat id.'
-        }
-      });
-
-    expect(addCurrentGroup).not.toHaveBeenCalled();
   });
 
   it('marks an explicit group chat id as left from private chat', async () => {
@@ -151,21 +91,6 @@ describe('group management commands', () => {
     expect(attach).toHaveBeenCalledWith('scope-1', TARGET_GROUP_ID);
     expect(syncGroupCommunityMetadata).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
     expect(syncCurrentGroupMembers).toHaveBeenCalledWith(TARGET_GROUP_ID, transport);
-  });
-
-  it('sets management mode for an explicit group chat id from private chat', async () => {
-    const { router, setMode } = createHarness();
-
-    await expect(route(router, `/gm mode MANAGE ${TARGET_GROUP_ID}`, privateMessage()))
-      .resolves.toMatchObject({
-        handled: true,
-        response: {
-          kind: 'text',
-          text: 'Management mode set to MANAGE.'
-        }
-      });
-
-    expect(setMode).toHaveBeenCalledWith(TARGET_GROUP_ID, ManagementMode.MANAGE);
   });
 
   it('checks health for an explicit group chat id from private chat', async () => {

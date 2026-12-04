@@ -773,12 +773,6 @@ function groupsModule(): OperatorConsoleModule {
           ...(request.body as Record<string, unknown> | undefined)
         })
       );
-      server.patch('/api/v1/groups/:chatId/management-mode', async (request) =>
-        deps.operations.updateGroupManagementMode({
-          ...(request.params as { chatId: string }),
-          ...(request.body as Record<string, unknown> | undefined)
-        })
-      );
       server.post('/api/v1/groups/:chatId/scopes/:scopeId', async (request) =>
         deps.operations.attachGroupScope({
           ...(request.params as { chatId: string; scopeId: string }),

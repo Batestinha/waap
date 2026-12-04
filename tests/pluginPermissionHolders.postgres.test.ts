@@ -100,7 +100,7 @@ database('plugin permission holders with PostgreSQL', () => {
     const via = Object.fromEntries(Object.entries(people).map(([name, identity]) =>
       [name, holders.find((holder) => holder.identityId === identity.id)?.via ?? null]));
     expect(via).toEqual({
-      owner: ['owner'], subowner: ['subowner'], revokedSubowner: null, botAdmin: ['bot-admin'], inactiveBotAdmin: null,
+      owner: ['owner'], subowner: ['subowner'], revokedSubowner: null, botAdmin: null, inactiveBotAdmin: null,
       exception: ['exception'], expiredException: null, otherScopeException: null, role: ['role'], revokedRole: null,
       emptyRole: null, deniedSubowner: null, exceptionAndRole: ['exception', 'role'], nobody: null
     });

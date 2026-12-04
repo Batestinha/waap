@@ -20,7 +20,6 @@ export async function commandsLeftToAnotherBot(
       chatId: input.chatId,
       runtimeBindingId: { not: input.runtimeBindingId },
       enrollmentStatus: 'ENROLLED',
-      managementMode: { in: ['ASSIST', 'MANAGE'] },
       scopes: { some: {} },
       binding: { desiredRunning: true, whatsAppSession: { state: 'READY' } }
     },

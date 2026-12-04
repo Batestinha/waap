@@ -570,7 +570,7 @@ export class ScopeManager {
           chatId: link.group.chatId,
           displayName: link.group.displayName,
           enrollmentStatus: link.group.enrollmentStatus,
-          managementMode: link.group.managementMode,
+          managementMode: link.group.enrollmentStatus === 'ENROLLED' ? 'MANAGE' : 'OBSERVE',
           directlyAttached: link.directlyAttached,
           inheritedFromCommunityGroupId: link.inheritedFromCommunityGroupId
         }))
@@ -1244,7 +1244,7 @@ function toDumpGroup(link: ScopeDumpRecord['groups'][number]): ScopeDumpGroupSum
     chatId: group.chatId,
     displayName: group.displayName,
     enrollmentStatus: group.enrollmentStatus,
-    managementMode: group.managementMode,
+    managementMode: group.enrollmentStatus === 'ENROLLED' ? 'MANAGE' : 'OBSERVE',
     directlyAttached: link.directlyAttached,
     inheritedFromCommunityGroupId: link.inheritedFromCommunityGroupId,
     createdAt: group.createdAt,

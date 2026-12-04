@@ -191,7 +191,6 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.post('/api/v1/whatsapp/stickers/favorites/:stickerId/attachment',request=>deps.operations.operatorFavoriteStickerAttachment({...request.body as object,...request.params as object}));
   server.get('/api/v1/whatsapp/contact-access',request=>deps.operations.operatorContactAccessDetail(request.query));
-  server.post('/api/v1/whatsapp/contact-access', request => deps.operations.operatorContactAccess(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.get('/api/v1/whatsapp/contacts', request => deps.operations.operatorContacts(request.query));
   server.post('/api/v1/whatsapp/contact-actions', request => deps.operations.operatorContactAction(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.post('/api/v1/whatsapp/chat-actions', request => deps.operations.operatorChatAction(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));

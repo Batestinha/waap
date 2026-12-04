@@ -50,6 +50,7 @@ import { RuntimeIngressDrain } from '../pluginRuntime/runtime/runtimeIngressDrai
 import { standaloneWorkerPluginConsumerKey } from '../pluginRuntime/runtime/pluginRuntimeRevisionService';
 import { createRedisPluginEphemeralStoreFactory } from '../pluginRuntime/runtime/pluginEphemeralStore';
 import { LocalPluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore';
+import { withPromotionPolicy } from '../pluginRuntime/runtime/promotionPolicy';
 import { PluginScopeResolver } from '../pluginRuntime/runtime/pluginScopeResolver';
 import { FlowEngine } from '../../adminBot/flows/flowEngine';
 import { commandConversationTransport } from '../../adminBot/router/commandConversationTransport';
@@ -103,7 +104,7 @@ async function main(): Promise<void> {
   });
   identityAddresses.bindSource(runtimeTransport);
   // Classified command conversations announce a private handoff before any private send.
-  const transport: TransportAdapter = commandConversationTransport(bindMessageSlotDelivery(createChatArchiveTransport(
+  const transport: TransportAdapter = withPromotionPolicy(() => deliveryEvents, commandConversationTransport(bindMessageSlotDelivery(createChatArchiveTransport(
     runtimeTransport,
     {
       archive: chatArchive,
@@ -113,7 +114,7 @@ async function main(): Promise<void> {
     db: prisma,
     runtimeBindingId: config.RUNTIME_BINDING_ID,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
-  }));
+  })));
 
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
     onPackEnabled: () => scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue) });
@@ -375,6 +376,7 @@ async function main(): Promise<void> {
     config: { ...config, WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED: false },
     pluginManager,
     actionExecutor: new PluginActionExecutor({
+      coversGroup: (scopeId, groupId, groupWid) => pluginScopeResolver.coversGroup(scopeId, groupId, groupWid),
       authorizeArrivalArchive: authorizeArrivalArchive({ plugins: pluginManager,
         covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),
         identityId: async wid => (await identityAddresses.resolveStableIdentity(wid)).identityId,

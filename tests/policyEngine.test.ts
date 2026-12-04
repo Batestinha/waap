@@ -16,16 +16,16 @@ describe('policy engine', () => {
     expect(decision.allowed).toBe(true);
   });
 
-  it('allows an action granted by bot-admin access plane', () => {
+  it('ignores a retired bot-admin grant', () => {
     const decision = evaluatePolicySnapshot({
       actorWid: 'admin@c.us',
       action: 'permission.inspect',
       actorRoles: [],
-      actorHasBotAdminAccessPlane: true,
+      ...{ actorHasBotAdminAccessPlane: true },
       actorPermissionEffects: [],
       rolePermissionEffects: []
     });
-    expect(decision.allowed).toBe(true);
+    expect(decision.allowed).toBe(false);
   });
 
   it('denies when a plugin is disabled', () => {
@@ -81,7 +81,7 @@ describe('policy engine', () => {
     expect(decision.allowed).toBe(false);
   });
 
-  it('resolves active bot-admin access records as broad permission grants', async () => {
+  it('rejects a retired bot-admin access record for private permissions', async () => {
     const db = identityReadDb({
       waIdentity: {
         findUnique: async ({ where }: { where: { wid?: string; id?: string } }) => {
@@ -129,8 +129,7 @@ describe('policy engine', () => {
       action: 'plugin.enable',
       scopeId: 'scope-1'
     })).resolves.toMatchObject({
-      allowed: true,
-      reasons: ['Allowed to perform plugin.enable.']
+      allowed: false
     });
   });
 

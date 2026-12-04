@@ -18,8 +18,8 @@ import { asArray, asRecord, displayNameForRecord, readableDisplayNameForRecord, 
 type RunAction = ReturnType<typeof useOperatorActionRunner>['runAction'];
 type ScopeOption = { value: string; label: string };
 
-const KNOWN_TYPE_LABELS: Record<string, string> = { bot_admin: 'Bot administrator', bot_group: 'Group', bot_contact: 'Contact' };
-const ACCESS_PLANE_LABELS: Record<string, string> = { bot_admin: 'Bot administrator', group_admin: 'Group administrator', group_member: 'Group member' };
+const KNOWN_TYPE_LABELS: Record<string, string> = { bot_admin: 'Account owner or subowner', bot_group: 'Group', bot_contact: 'Contact' };
+const ACCESS_PLANE_LABELS: Record<string, string> = { bot_admin: 'Account owner or subowner', group_admin: 'WhatsApp Admin', group_member: 'WhatsApp Member' };
 const FILTERS = [
   { value: 'all', label: 'Everyone' },
   { value: 'roles', label: 'Has a role' },
@@ -90,7 +90,7 @@ function AccessWorkspace(props: { data: Record<string, unknown>; workflow: Retur
   const visible = rows.filter(row => {
     if (filter === 'roles' && !asArray(row.scopesAndRoles).map(asRecord).some(scope => stringValue(scope.roleName) && scope.roleName !== 'none')) return false;
     if (filter === 'subowners' && !isSubowner(row)) return false;
-    if (filter === 'admins' && !['bot_admin', 'group_admin'].includes(stringValue(row.accessPlane)) && row.knownType !== 'bot_admin') return false;
+    if (filter === 'admins' && row.accessPlane !== 'group_admin') return false;
     return accountMatchesFilter(row, query);
   }).sort((left, right) => accountDisplayLabel(left).localeCompare(accountDisplayLabel(right)));
   const selectedKey = params.get('person');
@@ -146,18 +146,6 @@ function AccessOverview(props: { data: Record<string, unknown>; subowners: unkno
             title={accountDisplayLabel(record)} subtitle={record.createdAt ? `Since ${formatWhen(stringValue(record.createdAt))}` : undefined} />;
         })}</div> : <EmptyState compact icon={<Users size={20} />} title="No subowners" />}
       </Section>
-      <Section title="Roles" description={`${assignments.length} ${assignments.length === 1 ? 'person has' : 'people have'} a role and ${overrides.length} ${overrides.length === 1 ? 'exception is' : 'exceptions are'} set. Pick a person to change theirs.`}>
-        {props.roles.length ? <div className="access-role-chips">{props.roles.map(role => {
-          const count = assignments.filter(row => stringValue(row.roleName ?? asRecord(row.role).name) === role).length;
-          return <span key={role} className="m-chip">{roleLabel(role, props.roleMetadata)}{count ? ` · ${count}` : ''}</span>;
-        })}</div> : <Typography.Text type="secondary">No roles are defined.</Typography.Text>}
-      </Section>
-      <Section title="Who administers this scope" description="People holding an administrator role in each shared setting.">
-        {props.scopes.map((scope) => {
-          return <EntityRow key={scope.value} leading={<RowIcon><ShieldCheck size={16} /></RowIcon>} title={scope.label}
-            subtitle={scopeAdministratorSummary(scope.value, assignments, props.roleMetadata)} />;
-        })}
-      </Section>
       {props.subownerChanges.length ? <Section title="Recent subowner changes">
         <div className="m-list">{props.subownerChanges.slice(0, 8).map((row, index) => {
           const record = asRecord(row);
@@ -183,25 +171,12 @@ function PersonDetail(props: {
 }): ReactElement {
   const wid = accountWid(props.row);
   const name = accountDisplayLabel(props.row);
-  const scopeRoles = asArray(props.row.scopesAndRoles).map(asRecord);
   const personOverrides = asArray(props.data.overrides).map(asRecord).filter(row => [row.targetWid, row.principalWid, row.wid].map(String).includes(wid));
   const permissionOptions = useMemo(() => permissionOptionsFor(props.data), [props.data]);
-  const roleOptions = roleSelectOptions(props.roles, props.roleMetadata);
-  const [roleForm] = Form.useForm();
   const [overrideForm] = Form.useForm();
   const [checkForm] = Form.useForm();
   const confirmFor = (title: string, content: string) => ({ confirm: true, confirmTitle: title, confirmContent: content });
   const scopeLabel = (id: unknown) => props.scopes.find(scope => scope.value === id)?.label ?? (id ? 'A shared setting' : 'Everywhere');
-  const setScopedRole = (scopeId: string, roleName: string) => void props.runAction({
-    actionId: 'account.setScopedRole', body: { wid, scopeId, roleName, confirm: true },
-    ...confirmFor(`Change ${name}'s role?`, `${name} becomes ${roleName === 'none' ? 'a person without a role' : roleLabel(roleName, props.roleMetadata)} in ${scopeLabel(scopeId)}.`), successMessage: 'Role saved.'
-  });
-  const grantRole = async (actionId: 'permission.grant' | 'permission.revoke') => {
-    const values = await roleForm.validateFields();
-    await props.runAction({ actionId, body: compactBody({ targetWid: wid, roleName: values.roleName, scopeId: values.scopeId }),
-      ...confirmFor(actionId === 'permission.grant' ? 'Give this role?' : 'Take this role away?', `${name}: ${values.roleName} in ${scopeLabel(values.scopeId)}.`),
-      successMessage: actionId === 'permission.grant' ? 'Role given.' : 'Role removed.' });
-  };
   const override = async (actionId: 'permission.allow' | 'permission.deny' | 'permission.clearOverride') => {
     const values = await overrideForm.validateFields();
     const verb = actionId === 'permission.allow' ? 'Always allow' : actionId === 'permission.deny' ? 'Never allow' : 'Remove the exception for';
@@ -221,7 +196,7 @@ function PersonDetail(props: {
   };
   const toggleSubowner = (next: boolean) => void props.runAction({
     actionId: next ? 'subowner.grant' : 'subowner.revoke', body: { targetWids: [wid] },
-    ...confirmFor(next ? `Make ${name} a subowner?` : `Stop ${name} being a subowner?`, next ? 'Subowners can manage this bot like an owner.' : `${name} keeps any roles given below.`),
+    ...confirmFor(next ? `Make ${name} a subowner?` : `Stop ${name} being a subowner?`, next ? 'Subowners can manage this bot like an owner.' : `${name} keeps any delegated plugin roles.`),
     successMessage: next ? 'Subowner added.' : 'Subowner removed.'
   });
   const canBeSubowner = isSubownerTargetWid(wid);
@@ -239,23 +214,11 @@ function PersonDetail(props: {
           { label: 'Identity', value: null, copy: accountIdentityId(props.row) || undefined, technical: true }
         ]} />
       </Section>
-      <SettingsSection title="Managing the bot" description="Access from contacts, ownership and group roles is worked out automatically. Grant extra access here.">
+      <SettingsSection title="Managing the bot" description="A subowner can manage this account.">
         <SettingRow label="Subowner" help={canBeSubowner ? 'Can manage this bot like an owner.' : 'Only people can be subowners.'}>
           <Switch checked={props.subowner} disabled={!canBeSubowner} onChange={toggleSubowner} aria-label="Subowner" />
         </SettingRow>
       </SettingsSection>
-      <Section title="Roles in shared settings" description="What this person may do in each shared setting they belong to.">
-        {scopeRoles.length ? <div className="m-list">{scopeRoles.map((scope, index) => <EntityRow key={`${stringValue(scope.scopeId, String(index))}:${stringValue(scope.roleName)}`}
-          leading={<RowIcon><Users size={16} /></RowIcon>} title={stringValue(scope.scopeName, scopeLabel(scope.scopeId))}
-          trailing={<Select size="small" disabled={!wid || !props.roles.length} value={stringValue(scope.roleName, 'none')} style={{ minWidth: 160 }} aria-label={`Role in ${stringValue(scope.scopeName, 'shared setting')}`}
-            options={[{ label: 'No role', options: [{ value: 'none', label: 'No role' }] }, ...roleOptions]} onChange={(roleName) => setScopedRole(stringValue(scope.scopeId), roleName)} />} />)}</div>
-          : <Typography.Text type="secondary">Not part of any shared setting yet.</Typography.Text>}
-        <Form form={roleForm} layout="inline" className="access-inline-form" initialValues={{ roleName: props.roles[0] }}>
-          <Form.Item name="roleName" rules={[{ required: true, message: 'Choose a role' }]}><Select showSearch optionFilterProp="label" placeholder="Role" options={roleOptions} style={{ minWidth: 150 }} aria-label="Role" /></Form.Item>
-          <Form.Item name="scopeId"><Select allowClear placeholder="Everywhere" options={props.scopes} style={{ minWidth: 190 }} aria-label="Shared setting" /></Form.Item>
-          <Space size={6}><Button onClick={() => void grantRole('permission.grant')}>Give role</Button><Button danger onClick={() => void grantRole('permission.revoke')}>Take away</Button></Space>
-        </Form>
-      </Section>
       <Section title="Exceptions" description="Always allow or never allow one permission, whatever their role says.">
         {personOverrides.length ? <div className="m-list">{personOverrides.map((row, index) => {
           const allow = String(row.effect ?? row.mode ?? row.allow).toLowerCase();

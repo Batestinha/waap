@@ -70,7 +70,7 @@ export function createPluginContactCapabilities(input: {
             group = candidate; break;
           }
         }
-        if (!group || group.managementMode !== 'MANAGE') throw new Error('Contact writes require a covered MANAGE group.');
+        if (!group) throw new Error('Contact writes require a covered group.');
         const identity = await input.resolve(request.wid);
         const botWid = await input.transport.getCurrentBotWid();
         if (botWid && (await input.resolve(botWid)).identityId === identity.identityId) {

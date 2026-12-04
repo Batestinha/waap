@@ -28,9 +28,7 @@ describe('plugin role listing', () => {
     expect(await manager.listRoles('pt-PT')).toEqual(expect.arrayContaining([expect.objectContaining({
       label: 'Administração de Grupo', description: 'Gerir um grupo'
     })]));
-    expect(await manager.listRoles('pt-PT')).toEqual(expect.arrayContaining([expect.objectContaining({
-      name: 'scope_admin', administrator: true
-    })]));
+    expect((await manager.listRoles('pt-PT')).some(role => role.name === 'scope_admin')).toBe(false);
     // Administrative only by declaration: a plugin role without it is not, whatever the plugin.
     expect(await manager.listRoles('en')).toEqual(expect.arrayContaining([expect.objectContaining({
       name: 'official.community-admin:member', administrator: false

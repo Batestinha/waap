@@ -140,6 +140,7 @@ describe('PluginActionExecutor access restrictions', () => {
     const audit = { record: vi.fn().mockResolvedValue(undefined) };
     const accessRestrictions = { restrict: vi.fn().mockResolvedValue('recorded'), release: vi.fn().mockResolvedValue('released') };
     const executor = new PluginActionExecutor({
+    coversGroup: async () => true,
       transport: new MockTransportAdapter(), queue: { add: vi.fn() } as never, audit, accessRestrictions,
       groups: { attach: vi.fn(), setGroupSubject: vi.fn(), registerLinkedCommunityChild: vi.fn() } as never,
       identityAddresses: new IdentityAddressTestDouble([]) as never

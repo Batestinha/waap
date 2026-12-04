@@ -4,7 +4,6 @@ import {
   EnrollmentStatus,
   KnownAccessPlane,
   KnownAccessSourceKind,
-  PermissionEffect,
   type Prisma,
   type PrismaClient
 } from '@prisma/client';
@@ -23,13 +22,6 @@ export interface ManagedGroupAccessTarget {
   displayName: string;
 }
 
-const GROUP_ADMIN_ROLES = new Set([
-  'scope_admin'
-]);
-
-const GROUP_MEMBER_ROLES = new Set(['trusted_member', 'member']);
-
-const GROUP_ADMIN_PERMISSION_PREFIXES = ['group.', 'plugin.', 'permission.'];
 const MANAGED_GROUP_SOURCE_KINDS = [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, KnownAccessSourceKind.MANAGED_GROUP_MEMBER];
 
 export class IdentityAccessService {
@@ -102,58 +94,23 @@ export class IdentityAccessService {
       planes.add('bot_admin');
     }
 
-    const now = new Date();
-    const roleAssignments = await this.db.roleAssignment.findMany({
+    // Command checks with a group must use that group's WhatsApp roster.
+    // Scope-only checks can prove membership but cannot confer Admin across groups.
+    const scopeGroups = input.scopeId && !input.groupId
+      ? await this.scopeResolver.resolveGroupsForEffectiveScope(input.scopeId)
+      : undefined;
+    const records = await this.db.identityAccessRecord.findMany({
       where: {
-        identityId,
-        revokedAt: null,
-        ...(input.scopeId ? { scopeId: input.scopeId } : {}),
-        scope: { whatsAppAccountId: this.whatsAppAccountId },
-        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
+        runtimeBindingId: this.runtimeBindingId, identityId, active: true,
+        sourceKind: { in: MANAGED_GROUP_SOURCE_KINDS },
+        ...(input.groupId ? { groupId: input.groupId } : scopeGroups ? { groupId: { in: scopeGroups.map(group => group.groupId) } } : {}),
+        group: { is: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED } }
       },
-      include: { role: true }
+      select: { sourceKind: true }
     });
-
-    if (roleAssignments.some((assignment) => GROUP_ADMIN_ROLES.has(assignment.role.name))) {
+    if (records.length) planes.add('group_member');
+    if ((!input.scopeId || input.groupId) && records.some(record => record.sourceKind === KnownAccessSourceKind.MANAGED_GROUP_ADMIN)) {
       planes.add('group_admin');
-    }
-    if (roleAssignments.some((assignment) => GROUP_MEMBER_ROLES.has(assignment.role.name))) {
-      planes.add('group_member');
-    }
-
-    const adminOverride = await this.db.permissionOverride.findFirst({
-      where: {
-        identityId,
-        effect: PermissionEffect.ALLOW,
-        ...(input.scopeId ? { scopeId: input.scopeId } : {}),
-        scope: { whatsAppAccountId: this.whatsAppAccountId },
-        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-        permission: {
-          OR: GROUP_ADMIN_PERMISSION_PREFIXES.map((prefix) => ({ action: { startsWith: prefix } }))
-        }
-      }
-    });
-    if (adminOverride) {
-      planes.add('group_admin');
-    }
-
-    const accessScopeFilters: Prisma.IdentityAccessRecordWhereInput[] = [];
-    if (input.scopeId) {
-      accessScopeFilters.push({ OR: [{ scopeId: input.scopeId }, { scopeId: null }] });
-    }
-    if (input.groupId) {
-      accessScopeFilters.push({ OR: [{ groupId: input.groupId }, { groupId: null }] });
-    }
-    const accessRecords = await this.db.identityAccessRecord.findMany({
-      where: {
-        runtimeBindingId: this.runtimeBindingId,
-        identityId,
-        active: true,
-        ...(accessScopeFilters.length > 0 ? { AND: accessScopeFilters } : {})
-      }
-    });
-    for (const record of accessRecords) {
-      planes.add(fromDbPlane(record.plane));
     }
     return [...planes];
   }
@@ -506,113 +463,6 @@ export class IdentityAccessService {
     return participants.length;
   }
 
-  async rememberBotAdmin(input: {
-    wid: string;
-    sourceKind: typeof KnownAccessSourceKind.OWNER | typeof KnownAccessSourceKind.SUBOWNER;
-    sourceId?: string | undefined;
-  }): Promise<void> {
-    this.assertAccessRuntimeBindingConfigured();
-    const identity = await this.identityAddresses.ensureIdentity(input.wid);
-    await this.rememberBotAdminForIdentity({
-      identityId: identity.id,
-      sourceKind: input.sourceKind,
-      ...(input.sourceId ? { sourceId: input.sourceId } : {})
-    });
-  }
-
-  async rememberBotAdminForIdentity(input: {
-    identityId: string;
-    sourceKind: typeof KnownAccessSourceKind.OWNER | typeof KnownAccessSourceKind.SUBOWNER;
-    sourceId?: string | undefined;
-  }): Promise<void> {
-    await this.rememberAccessRecord({
-      identityId: input.identityId,
-      plane: KnownAccessPlane.BOT_ADMIN,
-      sourceKind: input.sourceKind,
-      sourceId: input.sourceId
-    });
-  }
-
-  async rememberRoleAccess(input: {
-    wid: string;
-    roleName: string;
-    scopeId: string;
-    sourceId?: string | undefined;
-  }): Promise<void> {
-    const identity = await this.identityAddresses.ensureIdentity(input.wid);
-    await this.rememberRoleAccessForIdentity({
-      identityId: identity.id,
-      roleName: input.roleName,
-      scopeId: input.scopeId,
-      ...(input.sourceId ? { sourceId: input.sourceId } : {})
-    });
-  }
-
-  async rememberRoleAccessForIdentity(input: {
-    identityId: string;
-    roleName: string;
-    scopeId: string;
-    sourceId?: string | undefined;
-  }): Promise<void> {
-    const plane = GROUP_ADMIN_ROLES.has(input.roleName)
-      ? KnownAccessPlane.GROUP_ADMIN
-      : GROUP_MEMBER_ROLES.has(input.roleName)
-        ? KnownAccessPlane.GROUP_MEMBER
-        : undefined;
-    if (!plane) {
-      return;
-    }
-    await this.rememberAccessRecord({
-      identityId: input.identityId,
-      plane,
-      sourceKind: KnownAccessSourceKind.ROLE_ASSIGNMENT,
-      sourceId: input.sourceId,
-      scopeId: input.scopeId
-    });
-  }
-
-  async deactivateBotAdmin(input: { wid: string; sourceKind: typeof KnownAccessSourceKind.SUBOWNER }): Promise<void> {
-    const identity = await this.identityAddresses.findByWid(input.wid);
-    if (!identity) {
-      return;
-    }
-    await this.deactivateBotAdminForIdentity({
-      identityId: identity.id,
-      sourceKind: input.sourceKind
-    });
-  }
-
-  async deactivateBotAdminForIdentity(input: {
-    identityId: string;
-    sourceKind: typeof KnownAccessSourceKind.SUBOWNER;
-  }): Promise<void> {
-    await this.db.identityAccessRecord.updateMany({
-      where: {
-        identityId: input.identityId,
-        runtimeBindingId: this.runtimeBindingId,
-        plane: KnownAccessPlane.BOT_ADMIN,
-        sourceKind: input.sourceKind,
-        active: true
-      },
-      data: { active: false, lastSeenAt: new Date() }
-    });
-  }
-
-  async deactivateRoleAccess(sourceIds: string[]): Promise<void> {
-    if (sourceIds.length === 0) {
-      return;
-    }
-    await this.db.identityAccessRecord.updateMany({
-      where: {
-        runtimeBindingId: this.runtimeBindingId,
-        sourceKind: KnownAccessSourceKind.ROLE_ASSIGNMENT,
-        sourceId: { in: sourceIds },
-        active: true
-      },
-      data: { active: false, lastSeenAt: new Date() }
-    });
-  }
-
   private async rememberAccessRecord(input: {
     identityId: string;
     plane: KnownAccessPlane;
@@ -717,17 +567,6 @@ export class IdentityAccessService {
 
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
-}
-
-function fromDbPlane(plane: KnownAccessPlane): AccessPlane {
-  switch (plane) {
-    case KnownAccessPlane.BOT_ADMIN:
-      return 'bot_admin';
-    case KnownAccessPlane.GROUP_ADMIN:
-      return 'group_admin';
-    case KnownAccessPlane.GROUP_MEMBER:
-      return 'group_member';
-  }
 }
 
 function unique(values: Array<string | null | undefined>): string[] {

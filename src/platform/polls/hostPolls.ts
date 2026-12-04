@@ -717,7 +717,7 @@ export function createHostPollCapabilities(context: HostPollCapabilityContext): 
       return { actorIdentityId: actor.identityId, actorWid: actor.canonicalWid, scopeId: request.scopeId,
         groupWid: inputGroupWid.trim().toLowerCase(), outsideScope: target.outsideScope, call };
     }
-    if ((requireEnabled && target.managementMode === 'OBSERVE') || (request.groupId && request.groupId !== target.groupId)) {
+    if (request.groupId && request.groupId !== target.groupId) {
       throw privatePollRejected('Poll target is not a managed group in this scope.');
     }
     return { actorIdentityId: actor.identityId, actorWid: actor.canonicalWid,

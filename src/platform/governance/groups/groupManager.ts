@@ -703,47 +703,6 @@ export class GroupManager {
     return this.syncGroupCommunityMetadata(chatId, transport, displayName, 'event');
   }
 
-  async addCurrentGroup(actorWid: string, chatId: string, displayName?: string | undefined): Promise<string> {
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
-    await this.clearDiscoverySuppression(chatId);
-    const actor = await this.identityAddresses.ensureIdentity(actorWid);
-    const existing = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId) });
-    const requestedDisplayName = displayName?.trim();
-    const effectiveDisplayName = requestedDisplayName || existing?.displayName || chatId;
-    const group = await this.db.groupRegistry.upsert({
-      where: this.groupChatWhere(chatId),
-      create: {
-        runtimeBindingId: this.runtimeBindingId,
-        chatId,
-        displayName: effectiveDisplayName,
-        enrollmentStatus: EnrollmentStatus.ENROLLED
-      },
-      update: {
-        displayName: effectiveDisplayName,
-        enrollmentStatus: EnrollmentStatus.ENROLLED
-      }
-    });
-    const scope = await this.db.scope.create({
-      data: {
-        whatsAppAccountId: this.whatsAppAccountId,
-        kind: ScopeKind.SINGLE_GROUP,
-        name: effectiveDisplayName,
-        createdByIdentityId: actor.id,
-        groups: {
-          create: { groupId: group.id }
-        }
-      }
-    });
-    await this.audit.record({
-      actorIdentityId: actor.id,
-      scopeId: scope.id,
-      groupId: group.id,
-      action: 'group.enrolled',
-      targetJson: { chatId }
-    });
-    return scope.id;
-  }
-
   async registerManagedGroup(chatId: string, actorWid: string, displayName?: string | undefined): Promise<GroupInspectionSummary> {
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     await this.clearDiscoverySuppression(chatId);
@@ -774,46 +733,6 @@ export class GroupManager {
       targetJson: { chatId, displayName: effectiveDisplayName }
     });
     return this.toGroupInspectionSummary(group);
-  }
-
-  async unenrollManagedGroup(chatId: string, actorWid: string): Promise<GroupInspectionSummary | null> {
-    const group = await this.db.groupRegistry.findUnique({
-      where: this.groupChatWhere(chatId),
-      include: groupInspectionInclude
-    });
-    if (!group) {
-      return null;
-    }
-
-    const actor = await this.identityAddresses.ensureIdentity(actorWid);
-    const previousStatus = group.enrollmentStatus;
-    const previousScopeIds = group.scopes.map((link) => link.scopeId);
-    await this.db.scopeGroup.deleteMany({
-      where: { groupId: group.id }
-    });
-    if (group.topologyCoverageGrants?.[0]?.enabled) {
-      await this.removeInheritedCommunityScopes(group.id);
-    }
-    const updated = await this.db.groupRegistry.update({
-      where: { id: group.id },
-      data: {
-        enrollmentStatus: EnrollmentStatus.DISCOVERED,
-        managementMode: ManagementMode.OBSERVE
-      },
-      include: groupInspectionInclude
-    });
-    await this.audit.record({
-      actorIdentityId: actor.id,
-      groupId: group.id,
-      action: 'group.unenrolled',
-      targetJson: {
-        chatId,
-        previousStatus,
-        newStatus: updated.enrollmentStatus,
-        detachedScopeIds: previousScopeIds
-      }
-    });
-    return this.toGroupInspectionSummary(updated);
   }
 
   async syncGroupCommunityMetadata(
@@ -1007,32 +926,6 @@ export class GroupManager {
       await this.autoEnrollKnownCommunityChildren(group);
     }
     return 1;
-  }
-
-  async setMode(chatId: string, mode: ManagementMode): Promise<void> {
-    await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
-    const group = await this.db.groupRegistry.upsert({
-      where: this.groupChatWhere(chatId),
-      create: {
-        runtimeBindingId: this.runtimeBindingId,
-        chatId,
-        displayName: chatId,
-        enrollmentStatus: EnrollmentStatus.ENROLLED,
-        managementMode: mode
-      },
-      update: { managementMode: mode },
-      select: {
-        id: true,
-        chatId: true,
-        topologyCoverageGrants: {
-          where: { enabled: true },
-          select: { id: true }
-        }
-      }
-    });
-    if (this.rootCoverageActive(group)) {
-      await this.autoEnrollKnownCommunityChildren(group);
-    }
   }
 
   async health(chatId: string, transport: TransportAdapter): Promise<string> {
@@ -1923,17 +1816,11 @@ export class GroupManager {
       .filter((link) => link.inheritedFromCommunityGroupId === communityGroup.id)
       .map((link) => link.scopeId));
     const shouldEnroll = decision.enroll && group.enrollmentStatus !== EnrollmentStatus.ENROLLED;
-    const shouldInheritMode = decision.managementMode === 'inherit-root' && group.managementMode !== communityGroup.managementMode;
     const nextEnrollmentStatus = shouldEnroll ? EnrollmentStatus.ENROLLED : group.enrollmentStatus;
-    const nextManagementMode = shouldEnroll || shouldInheritMode ? communityGroup.managementMode : group.managementMode;
-    if (shouldEnroll || shouldInheritMode) {
-      await this.db.groupRegistry.update({
-        where: { id: group.id },
-        data: {
-          enrollmentStatus: nextEnrollmentStatus,
-          managementMode: nextManagementMode
-        }
-      });
+    // Older plugins read this field on coverage events. Actual coverage now authorizes dispatch.
+    const nextManagementMode = nextEnrollmentStatus === EnrollmentStatus.ENROLLED ? ManagementMode.MANAGE : ManagementMode.OBSERVE;
+    if (shouldEnroll) {
+      await this.db.groupRegistry.update({ where: { id: group.id }, data: { enrollmentStatus: nextEnrollmentStatus } });
     }
     await this.reconcileInheritedScopeLinks(
       group.id,
@@ -1944,11 +1831,11 @@ export class GroupManager {
 
     for (const communityScope of inheritedScopes) {
       const newlyInherited = !inheritedBefore.has(communityScope.id);
-      if (shouldEnroll || newlyInherited || shouldInheritMode) {
+      if (shouldEnroll || newlyInherited) {
         await this.audit.record({
           scopeId: communityScope.id,
           groupId: group.id,
-          action: shouldEnroll || newlyInherited ? 'group.community.auto_enrolled' : 'group.community.mode_inherited',
+          action: 'group.community.auto_enrolled',
           targetJson: {
             chatId,
             communityChatId: communityGroup.chatId,
@@ -2203,7 +2090,7 @@ function toGroupInspectionSummary(group: GroupInspectionRecord, latestCapability
     chatId: group.chatId,
     displayName: group.displayName,
     enrollmentStatus: group.enrollmentStatus,
-    managementMode: group.managementMode,
+    managementMode: group.enrollmentStatus === EnrollmentStatus.ENROLLED && group.scopes.length ? ManagementMode.MANAGE : ManagementMode.OBSERVE,
     participantsSyncedAt: group.participantsSyncedAt ?? undefined,
     participantSyncStatus: group.participantSyncStatus ?? undefined,
     participantSyncError: group.participantSyncError ?? undefined,

@@ -39,7 +39,6 @@ import {
   EnrollmentStatus,
   KnownAccessPlane,
   KnownAccessSourceKind,
-  ManagementMode,
   OutboxStatus,
   PermissionEffect,
   Prisma,
@@ -368,7 +367,6 @@ const actionSchemas = {
   groupStatus: z.object({ chatId: groupChatIdSchema }),
   groupNewScope: z.object({ kind: z.nativeEnum(ScopeKind), name: z.string().trim().min(1), memberCollection: z.boolean().optional() }),
   groupScopeLink: z.object({ scopeId: z.string().min(1), chatId: groupChatIdSchema }),
-  groupMode: z.object({ chatId: groupChatIdSchema, mode: z.nativeEnum(ManagementMode) }),
   groupChat: z.object({ chatId: groupChatIdSchema }),
   crewCreate: z.object({ employerBindingId: z.string().trim().min(1) }),
   crewWorker: z.object({ crewId: z.string().trim().min(1), workerBindingId: z.string().trim().min(1),
@@ -399,19 +397,6 @@ const actionSchemas = {
     mode: z.enum(['known-type', 'access-plane']).optional(),
     value: z.string().trim().min(1).optional(),
     scopeId: z.string().trim().min(1).optional()
-  }),
-  accountKnownType: z.object({
-    wid: z.string().trim().min(1),
-    knownType: z.enum(['bot_admin', 'bot_group', 'bot_contact'])
-  }),
-  accountAccessPlane: z.object({
-    wid: z.string().trim().min(1),
-    accessPlane: z.enum(['none', 'bot_admin', 'group_admin', 'group_member'])
-  }),
-  accountScopedRole: z.object({
-    wid: z.string().trim().min(1),
-    scopeId: z.string().trim().min(1),
-    roleName: z.string().trim().optional()
   }),
   permissionRole: z.object({
     targetWid: z.string().trim().min(1),
@@ -597,12 +582,8 @@ const groupManagementTargetSchema = z.object({
 }).strict();
 
 const groupEnrollmentMutationSchema = groupManagementTargetSchema.extend({
-  action: z.enum(['enroll', 'unenroll', 'ignore', 'unignore', 'restore', 'markLeft']),
+  action: z.enum(['ignore', 'unignore', 'restore', 'markLeft']),
   displayName: z.string().trim().min(1).optional()
-}).strict();
-
-const groupModeMutationSchema = groupManagementTargetSchema.extend({
-  mode: z.nativeEnum(ManagementMode)
 }).strict();
 
 const groupScopeMutationSchema = groupManagementTargetSchema.extend({
@@ -957,14 +938,6 @@ export class OperatorConsoleOperationsService {
       if (!address) return { ...contact, botContact: true, chatId: contact.wid, aliases: [contact.wid] };
       return { ...contact, botContact: true, chatId: address.deliveryChatId ?? contact.wid, aliases: address.aliases };
     }) };
-  }
-
-  async operatorContactAccess(input:unknown,operatorPrincipalId:string) {
-    const body = operatorTargetSchema.extend({plane:z.enum(['bot_admin','group_admin','group_member']),grant:z.boolean(),confirm:z.literal(true)}).strict().parse(input);
-    const context = await this.runtimeContextFromBody(body);
-    await this.accountManagerForRuntime(context).setManualAccess({wid:body.chatId,plane:body.plane,grant:body.grant});
-    await this.auditOperatorConsoleSystemAction('operator_console.contact.access.changed',{...body,operatorPrincipalId});
-    return {completed:true};
   }
 
   async operatorJoinGroup(input:unknown,operatorPrincipalId:string) {
@@ -1641,15 +1614,6 @@ export class OperatorConsoleOperationsService {
     const parsed = groupEnrollmentMutationSchema.parse(input ?? {});
     const groups = await this.groupManagerForManagementTarget(parsed);
     switch (parsed.action) {
-      case 'enroll':
-        return groups.registerManagedGroup(parsed.chatId, this.operatorConsoleActorWid, parsed.displayName);
-      case 'unenroll': {
-        const group = await groups.unenrollManagedGroup(parsed.chatId, this.operatorConsoleActorWid);
-        if (!group) {
-          throw httpError(404, `Unknown group: ${parsed.chatId}`);
-        }
-        return group;
-      }
       case 'ignore':
         return groupStateMutationOrThrow(await groups.ignoreGroup(parsed.chatId, this.operatorConsoleActorWid));
       case 'unignore':
@@ -1660,13 +1624,6 @@ export class OperatorConsoleOperationsService {
         await groups.markLeft(parsed.chatId);
         return groups.getGroupStatus(parsed.chatId);
     }
-  }
-
-  async updateGroupManagementMode(input: unknown = {}) {
-    const parsed = groupModeMutationSchema.parse(input ?? {});
-    const groups = await this.groupManagerForManagementTarget(parsed);
-    await groups.setMode(parsed.chatId, parsed.mode);
-    return groups.getGroupStatus(parsed.chatId);
   }
 
   async attachGroupScope(input: unknown = {}) {
@@ -2114,12 +2071,6 @@ export class OperatorConsoleOperationsService {
         const count = await this.groupManagerForRuntime(context).detach(input.scopeId, input.chatId);
         return { scopeId: input.scopeId, chatId: input.chatId, count };
       }
-      case 'group.mode': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.groupMode.parse(body);
-        await this.groupManagerForRuntime(context).setMode(input.chatId, input.mode);
-        return { chatId: input.chatId, mode: input.mode };
-      }
       case 'group.leave': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.groupChat.parse(body);
@@ -2220,21 +2171,6 @@ export class OperatorConsoleOperationsService {
         }
         return accountManager.listAccessPlane(accessPlane, input.scopeId);
       }
-      case 'account.setKnownType': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.accountKnownType.parse(body);
-        return this.accountManagerForRuntime(context).setKnownType(input);
-      }
-      case 'account.setAccessPlane': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.accountAccessPlane.parse(body);
-        return this.accountManagerForRuntime(context).setAccessPlane(input);
-      }
-      case 'account.setScopedRole': {
-        const context = await this.runtimeContextFromBody(body);
-        return this.setAccountScopedRole(actionSchemas.accountScopedRole.parse(body), this.permissionManagerForRuntime(context));
-      }
-
       case 'scope.list':
         return this.scopesList(body);
       case 'scope.dump':
@@ -3108,34 +3044,6 @@ export class OperatorConsoleOperationsService {
     return { machineRead: true, roles, permissionCatalog, assignments: [], overrides: [] };
   }
 
-  private async setAccountScopedRole(input: { wid: string; scopeId: string; roleName?: string | undefined }, permissions: PermissionManager) {
-    const assignments = (await permissions.listAssignments({ kind: 'identity', value: input.wid }))
-      .filter((assignment) => assignment.scopeId === input.scopeId);
-    for (const assignment of assignments) {
-      await permissions.revokeRole({
-        actorWid: this.operatorConsoleActorWid,
-        targetWid: input.wid,
-        roleName: assignment.roleName,
-        scopeId: input.scopeId
-      });
-    }
-    const nextRoleName = input.roleName?.trim();
-    if (nextRoleName && nextRoleName !== 'none') {
-      await permissions.grantRole({
-        actorWid: this.operatorConsoleActorWid,
-        targetWid: input.wid,
-        roleName: nextRoleName,
-        scopeId: input.scopeId
-      });
-    }
-    return {
-      ok: true,
-      targetWid: input.wid,
-      scopeId: input.scopeId,
-      roleName: nextRoleName && nextRoleName !== 'none' ? nextRoleName : undefined,
-      revoked: assignments.length
-    };
-  }
 
   async auditRecent(input: { action?: string | undefined; limit?: number | undefined }) {
     const database = await this.databaseStatus();
@@ -4598,12 +4506,7 @@ function parseKnownType(value: string | undefined): KnownTypeFilter | undefined 
 function knownTypeFromAccessRecords(
   records: Array<{ plane: KnownAccessPlane; sourceKind: KnownAccessSourceKind }>
 ): KnownTypeFilter | undefined {
-  if (records.some((record) => record.plane === KnownAccessPlane.BOT_ADMIN)) {
-    return 'bot_admin';
-  }
   if (records.some((record) =>
-    record.plane === KnownAccessPlane.GROUP_ADMIN ||
-    record.plane === KnownAccessPlane.GROUP_MEMBER ||
     record.sourceKind === KnownAccessSourceKind.MANAGED_GROUP_ADMIN ||
     record.sourceKind === KnownAccessSourceKind.MANAGED_GROUP_MEMBER
   )) {

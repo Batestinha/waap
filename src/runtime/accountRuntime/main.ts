@@ -178,6 +178,7 @@ import { AssistantPersonalityStore } from '../../platform/nlAssistant/personalit
 import { AssistantArchiveLearner } from '../../platform/nlAssistant/personalityArchiveLearning';
 import { AssistantSemanticHumourWorker } from '../../platform/nlAssistant/palhacoteCoreSemanticWorker';
 import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
+import { withPromotionPolicy } from '../../platform/pluginRuntime/runtime/promotionPolicy';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { createPluginTopologyCoverageProvider } from '../../platform/pluginRuntime/runtime/pluginTopologyCoverage';
 import { TopologyCoverageProviderChoice } from '../../platform/governance/groups/topologyCoverage';
@@ -377,14 +378,14 @@ async function main(): Promise<void> {
     onError: (error) => logger.debug({ errorName: error instanceof Error ? error.name : 'Error' }, 'Bot send origin was not recorded')
   });
   // Classified command conversations announce a private handoff before any private send.
-  const transport: TransportAdapter = commandConversationTransport(bindMessageSlotDelivery(createChatArchiveTransport(originRecordingTransport, {
+  const transport: TransportAdapter = withPromotionPolicy(() => pluginEventDispatcher, commandConversationTransport(bindMessageSlotDelivery(createChatArchiveTransport(originRecordingTransport, {
     archive: chatArchive,
     policy: () => runtimeConfig.cachedChatArchivePolicy(config)
   }), {
     db: prisma,
     runtimeBindingId: config.RUNTIME_BINDING_ID,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
-  }));
+  })));
 
   const pluginMediaStore = new LocalPluginMediaStore({
     rootDir: config.MEDIA_STORAGE_DIR,
@@ -605,6 +606,7 @@ async function main(): Promise<void> {
   const canReadArchive = async (recipientWid: string, chatId: string) =>
     chatArchiveAccess.canReadChat(recipientWid, chatId, await runtimeConfig.chatArchivePolicy(config));
   const pluginActionExecutor = new PluginActionExecutor({
+    coversGroup: (scopeId, groupId, groupWid) => pluginScopeResolver.coversGroup(scopeId, groupId, groupWid),
     authorizeArrivalArchive: authorizeArrivalArchive({ plugins: pluginManager,
       covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),
       identityId: async wid => (await identityAddresses.resolveStableIdentity(wid)).identityId,
@@ -2010,9 +2012,9 @@ async function main(): Promise<void> {
     try {
       const group = await prisma.groupRegistry.findUnique({
         where: { runtimeBindingId_chatId: { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: event.chatId } },
-        select: { enrollmentStatus: true, managementMode: true }
+        select: { enrollmentStatus: true, scopes: { take: 1, select: { id: true } } }
       });
-      if (group?.enrollmentStatus !== 'ENROLLED' || group.managementMode !== 'MANAGE') return;
+      if (group?.enrollmentStatus !== 'ENROLLED' || !group.scopes.length) return;
       for (const wid of event.affectedWids) {
         const address = await identityAddresses.resolve(wid).catch(() => undefined);
         if (!address?.deliveryChatId || (currentBotIdentityId && address.identityId === currentBotIdentityId)) continue;
@@ -4198,15 +4200,6 @@ function createRuntimeAdminActions(input: {
             : null;
           const group = await input.groups.registerManagedGroup(created.chatId, OPERATOR_CONSOLE_ACTOR_WID, created.title);
           return { created, group, announcementMetadata };
-        }
-        case 'group.addGroup': {
-          const parsed = runtimeActionSchemas.groupAdd.parse(body);
-          const scopeId = await input.groups.addCurrentGroup(OPERATOR_CONSOLE_ACTOR_WID, parsed.chatId, parsed.displayName);
-          const [communityMetadata, participantCount] = await Promise.all([
-            input.groups.syncGroupCommunityMetadata(parsed.chatId, input.transport),
-            input.groups.syncCurrentGroupMembers(parsed.chatId, input.transport)
-          ]);
-          return { scopeId, chatId: parsed.chatId, communityMetadata, participantCount };
         }
         case 'group.attach': {
           const parsed = runtimeActionSchemas.groupScopeLink.parse(body);

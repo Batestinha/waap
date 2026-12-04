@@ -86,14 +86,7 @@ export class PolicyEngine {
         reasonMessages: [{ key: 'core.guard.senderIdentityUnknown' }]
       };
     }
-    const [actorHasBotAdminAccessPlane, actor] = await Promise.all([
-      this.access.hasPlaneForIdentity({
-        identityId: actorIdentityId,
-        plane: 'bot_admin',
-        scopeId: input.scopeId,
-        ...(input.groupId ? { groupId: input.groupId } : {})
-      }),
-      this.db.waIdentity.findUnique({
+    const actor = await this.db.waIdentity.findUnique({
         where: { id: actorIdentityId },
         include: {
           subowners: {
@@ -101,9 +94,8 @@ export class PolicyEngine {
             take: 1
           }
         }
-      })
-    ]);
-    if (!actor && !actorHasBotAdminAccessPlane) {
+      });
+    if (!actor) {
       return {
         allowed: false,
         reasons: ['Sender identity is unknown to the bot.'],
@@ -202,7 +194,6 @@ export class PolicyEngine {
       actorRoles: assignments.map((assignment) => assignment.role.name),
       actorIsOwner: ownerBinding,
       actorIsSubowner: activeSubownerStatus(actor) === 'ACTIVE',
-      actorHasBotAdminAccessPlane,
       actorPermissionEffects: overrides.map((override) => override.effect),
       rolePermissionEffects: assignments.flatMap((assignment) =>
         assignment.role.permissions.map((permissionRow) => permissionRow.effect)

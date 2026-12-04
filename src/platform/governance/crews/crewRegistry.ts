@@ -256,7 +256,7 @@ export class CrewRegistry {
       this.db.runtimeBinding.findUnique({ where: { id: workerBindingId },
         select: { desiredRunning: true, lastReadyAt: true, account: { select: { identityId: true } } } }),
       this.db.groupRegistry.findMany({
-        where: { runtimeBindingId: employerBindingId, enrollmentStatus: 'ENROLLED', managementMode: { in: ['MANAGE', 'ASSIST'] } },
+        where: { runtimeBindingId: employerBindingId, enrollmentStatus: 'ENROLLED', scopes: { some: {} } },
         select: { id: true, chatId: true, displayName: true, participantsSyncedAt: true }
       }),
       this.db.groupRegistry.findMany({

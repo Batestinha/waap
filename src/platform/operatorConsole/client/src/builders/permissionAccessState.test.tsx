@@ -43,13 +43,13 @@ describe('effective permission member checkboxes', () => {
       explicitIdentityIds: ['a'] })[0]).toMatchObject({ allowed: false, source: 'Plugin disabled in this scope' });
   });
 
-  it('shows role and administrator access even without explicit or membership grants', () => {
+  it('ignores retired bot administrator records and honors declared role permissions', () => {
     const rows = permissionAccessRows({ ...input, allowScopeMembers: false, accounts: [
       member('admin', { actorHasBotAdminAccessPlane: true }),
       member('role', { rolePermissions: [{ action: input.action, effect: 'ALLOW' }] }),
       member('unrelated', { rolePermissions: [{ action: 'another.permission', effect: 'ALLOW' }] })
     ] });
-    expect(rows.map(row => row.allowed)).toEqual([true, true, false]);
+    expect(rows.map(row => row.allowed)).toEqual([false, true, false]);
   });
 
   it('shows a plugin role grant as inherited access to its own action', () => {
@@ -58,6 +58,6 @@ describe('effective permission member checkboxes', () => {
       member('moderator', { rolePermissions: [{ action, effect: 'ALLOW', roleName: 'official.community-admin:group-admin' }] }),
       member('other', { rolePermissions: [{ action: 'plugin.community-admin.send', effect: 'ALLOW' }] })
     ] });
-    expect(rows.map((row) => [row.allowed, row.inherited, row.editable])).toEqual([[true, true, false], [false, false, true]]);
+    expect(rows.map((row) => [row.allowed, row.inherited, row.editable])).toEqual([[false, true, false], [false, false, true]]);
   });
 });

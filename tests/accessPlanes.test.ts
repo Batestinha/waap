@@ -45,11 +45,11 @@ describe('IdentityAccessService', () => {
       where: expect.objectContaining({
         identityId: 'identity-1',
         active: true,
-        AND: [
-          { OR: [{ scopeId: 'scope-1' }, { scopeId: null }] },
-          { OR: [{ groupId: 'group-1' }, { groupId: null }] }
-        ]
-      })
+        groupId: 'group-1',
+        sourceKind: { in: [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, KnownAccessSourceKind.MANAGED_GROUP_MEMBER] },
+        group: { is: expect.objectContaining({ enrollmentStatus: EnrollmentStatus.ENROLLED }) }
+      }),
+      select: { sourceKind: true }
     });
   });
 
@@ -288,15 +288,7 @@ describe('IdentityAccessService', () => {
     })).rejects.toThrow('Authoritative identity identity-missing is unavailable.');
   });
 
-  it('fails access writes with a clear error when the runtime binding is not configured', async () => {
-    const db = createAccessWriteDb();
-    const service = new IdentityAccessService(db as never, 'bot-1', '', 'session-1');
 
-    await expect(service.rememberBotAdmin({
-      wid: 'owner@c.us',
-      sourceKind: KnownAccessSourceKind.OWNER
-    })).rejects.toThrow('RUNTIME_BINDING_ID');
-  });
 });
 
 function createAccessWriteDb() {

@@ -1,4 +1,4 @@
-import { ManagementMode, ScopeKind } from '@prisma/client';
+import { ScopeKind } from '@prisma/client';
 import { z } from 'zod';
 import type { CommandContext, CommandRouter } from '../router/commandRouter';
 import type { CommandTargetSpec } from '../router/commandMetadata';
@@ -27,7 +27,6 @@ const GROUP_FLAG_TARGET: CommandTargetSpec = {
   fallback: 'current_group'
 };
 const GROUP_AT_POSITION_0: CommandTargetSpec = { ...GROUP_FLAG_TARGET, position: 0 };
-const GROUP_AT_POSITION_1: CommandTargetSpec = { ...GROUP_FLAG_TARGET, position: 1 };
 
 export function registerGroupCommands(router: CommandRouter, groups: GroupManager): void {
   const admin = {
@@ -91,32 +90,6 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
       handled: true,
       text: discovered.length > 0 ? discovered.map((group) => `${group.displayName} (${group.chatId})`).join('\n') : t('core.group.noDiscovered')
     };
-  });
-
-  router.register('gm', 'add-group', {
-    ...admin,
-    interaction: 'either_same_chat',
-    mutation: 'durable',
-    dangerous: true,
-    help: {
-      familyKey: 'core.help.family.groupManagement',
-      familyOrder: 50,
-      order: 20,
-      usage: '/gm add-group [chatId]',
-      descriptionKey: 'core.help.description.groupAdd'
-    }
-  }, async ({ command, message, transport, t }) => {
-    const target = resolveTargetGroupChatId(command.args[0], message.context, message.chatId);
-    if (!target.ok) {
-      return {
-        handled: true,
-        text: target.reason === 'group-required' ? t('core.group.addFromGroup') : t('core.group.invalidGroupChatId')
-      };
-    }
-    const scopeId = await groups.addCurrentGroup(message.senderWid, target.chatId);
-    await groups.syncGroupCommunityMetadata(target.chatId, transport);
-    await groups.syncCurrentGroupMembers(target.chatId, transport);
-    return { handled: true, text: t('core.group.enrolled', { scopeId }), messageSlot: { key: 'core.group.enrolled' } };
   });
 
   router.register('gm', 'new-scope', {
@@ -191,35 +164,6 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     }
     const count = await groups.detach(targetScopeId, chatId);
     return { handled: true, text: t('core.group.detached', { count }), messageSlot: { key: 'core.group.detached' } };
-  });
-
-  router.register('gm', 'mode', {
-    ...admin,
-    mutation: 'durable',
-    dangerous: true,
-    help: {
-      familyKey: 'core.help.family.groupManagement',
-      familyOrder: 50,
-      order: 60,
-      usage: '/gm mode MODE [chatId|--group chatId]',
-      descriptionKey: 'core.help.description.groupMode'
-    },
-    targets: [GROUP_AT_POSITION_1]
-  }, async (context) => {
-    const { t } = context;
-    const mode = groupModeArg(context);
-    if (!mode || !Object.values(ManagementMode).includes(mode)) {
-      return { handled: true, text: t('core.group.usageMode', { modes: Object.values(ManagementMode).join('|') }), messageSlot: { key: 'core.group.usageMode' } };
-    }
-    const target = targetGroupChatId(context, 1);
-    if (!target.ok) {
-      return {
-        handled: true,
-        text: target.reason === 'group-required' ? t('core.group.usageMode', { modes: Object.values(ManagementMode).join('|') }) : t('core.group.invalidGroupChatId')
-      };
-    }
-    await groups.setMode(target.chatId, mode);
-    return { handled: true, text: t('core.group.modeSet', { mode }), messageSlot: { key: 'core.group.modeSet' } };
   });
 
   router.register('gm', 'status', {
@@ -467,9 +411,6 @@ function targetGroupChatId(context: CommandContext, fallbackArgIndex: number): T
   return resolveTargetGroupChatId(explicit, context.message.context, context.message.chatId);
 }
 
-function groupModeArg(context: CommandContext): ManagementMode | undefined {
-  return (context.remainingArgs?.[0] ?? context.command.args[0]) as ManagementMode | undefined;
-}
 
 function parseExplicitGroupChatId(chatId: string): TargetGroupChatId {
   const parsed = groupChatIdSchema.safeParse(chatId);
@@ -528,7 +469,6 @@ function formatGroupRow(group: GroupInspectionSummary): string {
     `status=${group.enrollmentStatus}`,
     `managed=${group.enrollmentStatus === 'ENROLLED' ? 'yes' : 'no'}`,
     `ignored=${group.enrollmentStatus === 'IGNORED' ? 'yes' : 'no'}`,
-    `mode=${group.managementMode}`,
     `community=${formatCommunityInline(group)}`,
     `scopes=${formatScopesInline(group.scopes)}`,
     `updated=${group.updatedAt.toISOString()}`
@@ -542,7 +482,6 @@ function formatGroupStatus(group: GroupInspectionSummary): string {
     `status=${group.enrollmentStatus}`,
     `managed=${group.enrollmentStatus === 'ENROLLED' ? 'yes' : 'no'}`,
     `ignored=${group.enrollmentStatus === 'IGNORED' ? 'yes' : 'no'}`,
-    `mode=${group.managementMode}`,
     `community=${formatCommunityInline(group)}`,
     `scopes=${formatScopesInline(group.scopes)}`,
     `createdAt=${group.createdAt.toISOString()}`,
@@ -588,7 +527,6 @@ function formatGroupStateMutation(
     chatId: result.group.chatId,
     previousStatus: result.previousStatus,
     newStatus: result.group.enrollmentStatus,
-    mode: result.group.managementMode,
     scopes: formatScopesInline(result.group.scopes)
   };
   switch (command) {

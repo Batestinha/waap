@@ -42,7 +42,8 @@ export class PluginScopeResolver {
         groupId: group.id,
         groupWid: group.chatId,
         ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
-        managementMode: group.managementMode
+        // Compatibility for plugins compiled against the group-mode SDK.
+        managementMode: 'MANAGE' as const
       }))
     ], (scope) => scope.scopeId);
   }
@@ -71,9 +72,24 @@ export class PluginScopeResolver {
         groupId: group.id,
         groupWid: group.chatId,
         ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
-        managementMode: group.managementMode
+        managementMode: group.enrollmentStatus === EnrollmentStatus.ENROLLED ? 'MANAGE' as const : 'OBSERVE' as const
       }))
     ], (scope) => scope.scopeId);
+  }
+
+  async coversGroup(scopeId: string, groupId?: string, groupWid?: string): Promise<boolean> {
+    if (!groupId && !groupWid) return false;
+    const group = await this.db.groupRegistry.findFirst({
+      where: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED,
+        ...(groupId ? { id: groupId } : {}), ...(groupWid ? { chatId: groupWid } : {}) },
+      select: { scopes: { select: { scopeId: true } } }
+    });
+    if (!group) return false;
+    if (group.scopes.some(link => link.scopeId === scopeId)) return true;
+    for (const link of group.scopes) {
+      if ((await this.resolveEffectiveScopeIds(link.scopeId)).includes(scopeId)) return true;
+    }
+    return false;
   }
 
   async resolveEffectiveScopeIds(scopeId: string): Promise<string[]> {
@@ -211,7 +227,7 @@ export class PluginScopeResolver {
 
   async resolveScope(scopeId: string): Promise<ResolvedPluginScope | undefined> {
     const link = await this.db.scopeGroup.findFirst({
-      where: { scopeId, scope: { whatsAppAccountId: this.whatsAppAccountId }, group: { runtimeBindingId: this.runtimeBindingId } },
+      where: { scopeId, scope: { whatsAppAccountId: this.whatsAppAccountId }, group: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED } },
       orderBy: { id: 'asc' },
       include: {
         group: true
@@ -224,7 +240,7 @@ export class PluginScopeResolver {
       scopeId,
       groupId: link.group.id,
       groupWid: link.group.chatId,
-      managementMode: link.group.managementMode
+      managementMode: 'MANAGE'
     };
   }
 }

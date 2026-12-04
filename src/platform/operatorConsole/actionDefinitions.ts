@@ -337,18 +337,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     status: 'implemented'
   }),
   action({
-    id: 'group.addGroup',
-    title: 'Enroll group',
-    description: 'Enroll a group and sync live metadata and participants.',
-    domain: 'groups',
-    commands: ['/gm add-group'],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'bot',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
     id: 'group.newScope',
     title: 'Create scope',
     description: 'Create a logical management scope.',
@@ -378,18 +366,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     description: 'Detach a group from an existing scope.',
     domain: 'groups',
     commands: ['/gm detach'],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'group.mode',
-    title: 'Set management mode',
-    description: 'Set a group management posture.',
-    domain: 'groups',
-    commands: ['/gm mode'],
     mutation: 'durable',
     dangerous: true,
     runtime: 'operator-console',
@@ -634,45 +610,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
         confirm: { type: 'boolean', required: true }
       }
     },
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'account.setKnownType',
-    title: 'Set known account type',
-    description: 'Replace an identity known-type source for operator-managed access.',
-    domain: 'accounts',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    permission: 'permission.grant',
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'account.setAccessPlane',
-    title: 'Set access plane',
-    description: 'Replace an identity access-plane source for operator-managed access.',
-    domain: 'accounts',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    permission: 'permission.grant',
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'account.setScopedRole',
-    title: 'Set scoped role',
-    description: 'Replace an identity role assignment within an attributed scope.',
-    domain: 'accounts',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    permission: 'permission.grant',
-    runtime: 'operator-console',
-    status: 'implemented',
     confirmation: { required: true }
   }),
 

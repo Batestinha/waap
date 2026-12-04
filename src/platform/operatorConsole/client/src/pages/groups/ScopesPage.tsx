@@ -6,7 +6,7 @@ import type { Key, ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, Drawer, Empty, Form, Input, InputNumber, List, Select, Space, Switch, Tabs, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { ArrowLeft, Copy, Eye, Pencil, Play, Plus, Puzzle, RefreshCw, Settings, ShieldAlert, Trash2, UserRound } from 'lucide-react';
+import { ArrowLeft, Copy, Eye, Pencil, Play, Plus, Puzzle, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import { DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, EntityRow, FactList, RailHeader, RailList, RowIcon, Section, SplitWorkspace, StatusLabel, useIsPhone } from '../../components/modern';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -17,7 +17,7 @@ import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../../components/WorkbenchLayout';
 import { api, errorMessage, withQueryParams } from '../../api/client';
-import { asArray, asRecord, displayNameForRecord, readableDisplayNameForRecord, numberValue, rowKey, stringValue, titleCase, type JsonRecord } from '../../components/value';
+import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, titleCase, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
 // The community kind is retired (12-01): a community is a GROUP_BUNDLE marked as a member collection.
@@ -630,9 +630,6 @@ export function ScopeDetail(props: {
   const archivePolicy = useOptionalPageData<JsonRecord>(activeDrawer === 'archive'
     ? withQueryParams('/api/v1/chat/archive-policy', { runtimeBindingId: props.runtimeBindingId })
     : null, props.refreshKey, props.onAuthLost);
-  const permissions = useOptionalPageData<JsonRecord>(activeDrawer === 'roles'
-    ? withQueryParams('/api/v1/permissions', { runtimeBindingId: props.runtimeBindingId })
-    : null, props.refreshKey, props.onAuthLost);
   useEffect(() => {
     setActiveDrawer(linkedTab);
   }, [scopeId, linkedTab]);
@@ -653,7 +650,6 @@ export function ScopeDetail(props: {
     </Space>}
     <Tabs activeKey={activeDrawer} onChange={key => setActiveDrawer(key as ScopeConfigDrawer)} items={[
       { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel inline={props.inlinePlugins} scope={props.scope} pluginStore={asRecord(data)} actions={props.actions} runAction={props.runAction} refreshKey={props.refreshKey} runtimeBindingId={props.runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />}</AsyncBoundary> },
-      { key:'roles', label:'People and roles', children:<AsyncBoundary state={permissions}>{data => <ScopeRolesPanel scope={props.scope} roles={roleNames(asRecord(data))} runAction={props.runAction} />}</AsyncBoundary> },
       { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
       { key:'ai', label:'AI', children:<ScopeAiLocalitySetting key={scopeId} scope={props.scope} runAction={props.runAction} /> },
       { key:'archive', label:'Archive', children:<AsyncBoundary state={archivePolicy}>{data => <ScopeArchivePanel scope={props.scope} policy={asRecord(asRecord(data).policy ?? data)} runtimeBindingId={props.runtimeBindingId} onChanged={props.onChanged} />}</AsyncBoundary> }
@@ -887,83 +883,6 @@ function PluginSettingsLink(props: {
   const navigate = useNavigate();
   return <Button size="small" icon={<Settings size={14} />} disabled={!props.pluginId || !props.scopeId}
     onClick={() => navigate(withQueryParams(pluginSettingsPath(props.pluginId), { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId }))}>Settings</Button>;
-}
-
-function ScopeRolesPanel(props: { scope: JsonRecord; roles: string[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
-  const [query, setQuery] = useState('');
-  const scopeId = stringValue(props.scope.id);
-  const assignments = asArray(props.scope.roleAssignments).map(asRecord);
-  const normalizedQuery = query.trim().toLowerCase();
-  const visibleAssignments = normalizedQuery
-    ? assignments.filter((assignment) => {
-      const identity = asRecord(assignment.identity);
-      return [
-        scopeRoleIdentityLabel(assignment),
-        stringValue(identity.wid ?? assignment.principalWid ?? assignment.targetWid),
-        stringValue(assignment.roleName)
-      ].join(' ').toLowerCase().includes(normalizedQuery);
-    })
-    : assignments;
-  return (
-    <Space direction="vertical" size="middle" className="full-width">
-      {assignments.length >= 8 ? (
-        <Input.Search
-          allowClear
-          value={query}
-          placeholder="Find a person or role"
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      ) : null}
-      <div className="m-list scope-role-list">
-        {visibleAssignments.map((assignment, index) => {
-          const identity = asRecord(assignment.identity);
-          const targetWid = stringValue(identity.wid ?? assignment.principalWid ?? assignment.targetWid);
-          const currentRole = stringValue(assignment.roleName);
-          const choices = uniqueStrings([currentRole, ...props.roles].filter(Boolean));
-          const identityLabel = scopeRoleIdentityLabel(assignment);
-          return (
-            <EntityRow key={rowKey(assignment, index)} className="scope-role-row"
-              leading={<RowIcon><UserRound size={16} /></RowIcon>}
-              title={identityLabel}
-              subtitle={/@(s\.whatsapp\.net|c\.us)$/.test(targetWid) && !identityLabel.startsWith('+') ? `+${targetWid.split('@')[0]}` : undefined}
-              trailing={<Select
-                size="small"
-                disabled={!targetWid || !scopeId}
-                value={currentRole || 'none'}
-                style={{ minWidth: 160 }}
-                aria-label={`Role of ${identityLabel}`}
-                options={[{ value: 'none', label: 'No role' }, ...choices.map((role) => ({ value: role, label: role }))]}
-                onChange={(nextRole) => void saveScopeRole({ runAction: props.runAction, targetWid, scopeId, currentRole, nextRole })}
-              />}
-            />
-          );
-        })}
-      </div>
-      {!assignments.length ? <Typography.Text type="secondary">Nobody has a role here yet. Give roles from Settings → Bot access.</Typography.Text> : null}
-      {assignments.length && !visibleAssignments.length ? <Typography.Text type="secondary">No matching role assignments.</Typography.Text> : null}
-    </Space>
-  );
-}
-
-function scopeRoleIdentityLabel(assignment: JsonRecord): string {
-  const identity = asRecord(assignment.identity);
-  const targetWid = stringValue(identity.wid ?? assignment.principalWid ?? assignment.targetWid);
-  return readableDisplayNameForRecord({
-    ...identity,
-    principalDisplayName: assignment.principalDisplayName,
-    principalWid: assignment.principalWid,
-    targetWid,
-    wid: targetWid
-  }) ?? (/@(s\.whatsapp\.net|c\.us)$/.test(targetWid) ? `+${targetWid.split('@')[0]}` : 'Unknown person');
-}
-
-async function saveScopeRole(input: { runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; targetWid: string; scopeId: string; currentRole: string; nextRole: string }): Promise<void> {
-  if (input.currentRole) {
-    await input.runAction({ actionId: 'permission.revoke', body: { targetWid: input.targetWid, scopeId: input.scopeId, roleName: input.currentRole }, confirm: true, successMessage: 'Previous scope role revoked.' });
-  }
-  if (input.nextRole !== 'none') {
-    await input.runAction({ actionId: 'permission.grant', body: { targetWid: input.targetWid, scopeId: input.scopeId, roleName: input.nextRole }, confirm: true, successMessage: 'Scope role granted.' });
-  }
 }
 
 function ScopeTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
@@ -1343,9 +1262,6 @@ function formatRequestCount(count: number): string {
   return `${count.toLocaleString()} request${count === 1 ? '' : 's'}`;
 }
 
-function roleNames(data: JsonRecord): string[] {
-  return uniqueStrings(asArray(data.roles).map((role) => stringValue(asRecord(role).name)).filter(Boolean));
-}
 
 function languageChoices(data: JsonRecord): Array<{ locale: string; label: string }> {
   const installed = asArray(data.installedPacks).map(asRecord).map((pack) => ({ locale: stringValue(pack.locale), label: stringValue(pack.displayName ?? pack.locale) })).filter((choice) => choice.locale);
@@ -1367,8 +1283,4 @@ function uniqueByLocale(values: Array<{ locale: string; label: string }>): Array
     seen.add(value.locale);
     return true;
   });
-}
-
-function uniqueStrings(values: string[]): string[] {
-  return [...new Set(values.filter(Boolean))];
 }

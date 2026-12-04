@@ -778,7 +778,6 @@ function capabilitySummaryAnswer(context: AssistantContext): AssistantModelTurn 
     `Assistant plane: ${context.plane}.`,
     scopeLine(context),
     `Enabled plugins here: ${enabledPlugins.map((plugin) => plugin.pluginId).join(', ') || 'none'}.`,
-    `Management mode: ${context.scope.managementMode}.`,
     `Known commands here: ${context.commands.map((command) => command.usage).slice(0, 24).join(', ') || 'none'}.`,
     capabilityLine(context)
   ];
@@ -805,11 +804,6 @@ function inviteLinksAnswer(context: AssistantContext): AssistantModelTurn {
     unavailable.push(context.plane === 'managed_group'
       ? 'no invite-link admin flow is configured here'
       : 'no enabled plugin declares invite revocation or invite-link message deletion');
-  }
-  if (context.scope.managementMode !== 'MANAGE') {
-    unavailable.push(context.plane === 'managed_group'
-      ? 'the bot is not set up to directly change invite links or delete invite-link messages in this group'
-      : `management mode is ${context.scope.managementMode}, and invite-link revocation or invite-message deletion actions require MANAGE`);
   }
   if (context.botCapabilities && !context.botCapabilities.canManageInvite) {
     unavailable.push(context.plane === 'managed_group'
@@ -884,11 +878,6 @@ function deleteMessagesAnswer(context: AssistantContext): AssistantModelTurn {
     unavailable.push(context.plane === 'managed_group'
       ? 'no message-deletion admin flow is configured here'
       : 'no enabled plugin declares message deletion');
-  }
-  if (context.scope.managementMode !== 'MANAGE') {
-    unavailable.push(context.plane === 'managed_group'
-      ? 'the bot is not set up to directly delete messages in this group'
-      : `management mode is ${context.scope.managementMode}; deleting messages requires MANAGE`);
   }
   if (context.botCapabilities && !context.botCapabilities.botIsAdmin) {
     unavailable.push('the bot is not a WhatsApp group admin');

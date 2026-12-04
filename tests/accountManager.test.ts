@@ -132,8 +132,8 @@ function knownAccountInventoryDb(input: { runtimeBindingId: string; groupWid: st
       findMany: vi.fn(async () => [])
     },
     identityAccessRecord: {
-      findMany: vi.fn(async (args: { where?: Record<string, any>; include?: Record<string, unknown> } = {}) =>
-        accessRecords.filter((record) => recordMatches(record, args.where)).map((record) => decorateRecord(record, args.include))
+      findMany: vi.fn(async (args: { where?: Record<string, any>; include?: Record<string, unknown>; select?: Record<string, unknown> } = {}) =>
+        accessRecords.filter((record) => recordMatches(record, args.where)).map((record) => decorateRecord(record, args.include ?? args.select))
       ),
       findFirst: vi.fn(async (args: { where?: Record<string, any> } = {}) =>
         accessRecords.find((record) => recordMatches(record, args.where)) ?? null

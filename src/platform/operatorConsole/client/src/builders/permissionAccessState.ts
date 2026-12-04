@@ -28,7 +28,7 @@ export function permissionAccessRows(input: {
       .filter(row => row.action === input.action)
       .map(row => row.effect as 'ALLOW' | 'DENY');
     const inherited = account.actorIsOwner === true || account.actorIsSubowner === true ||
-      account.actorHasBotAdminAccessPlane === true || input.resourceVisibility || roleEffects.includes('ALLOW') || input.allowScopeMembers;
+      input.resourceVisibility || roleEffects.includes('ALLOW') || input.allowScopeMembers;
     const decision = evaluatePolicySnapshot({
       actorWid: stringValue(account.wid), action: input.action,
       pluginId: 'selected-plugin', pluginEnabled: input.pluginEnabled,
@@ -36,7 +36,6 @@ export function permissionAccessRows(input: {
       actorRoles: asArray(account.actorRoles).map(String),
       actorIsOwner: account.actorIsOwner === true,
       actorIsSubowner: account.actorIsSubowner === true,
-      actorHasBotAdminAccessPlane: account.actorHasBotAdminAccessPlane === true,
       actorPermissionEffects: explicit ? ['ALLOW' as const] : deniedNow ? ['DENY' as const] : [],
       rolePermissionEffects: roleEffects,
       allowCurrentManagedGroupMember: input.allowScopeMembers,
@@ -47,7 +46,6 @@ export function permissionAccessRows(input: {
       : deniedNow ? 'Explicitly denied'
       : account.actorIsOwner ? 'Bound bot owner'
       : account.actorIsSubowner ? 'Active bot subowner'
-      : account.actorHasBotAdminAccessPlane ? 'Bot administrator access record'
       : roleEffects.includes('ALLOW') ? 'Role permission'
       : input.resourceVisibility ? 'Archive visibility rules'
       : input.allowScopeMembers && currentMember ? 'Active scope membership'
