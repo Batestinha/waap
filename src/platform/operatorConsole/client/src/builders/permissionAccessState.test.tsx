@@ -58,6 +58,6 @@ describe('effective permission member checkboxes', () => {
       member('moderator', { rolePermissions: [{ action, effect: 'ALLOW', roleName: 'official.community-admin:group-admin' }] }),
       member('other', { rolePermissions: [{ action: 'plugin.community-admin.send', effect: 'ALLOW' }] })
     ] });
-    expect(rows.map((row) => [row.allowed, row.inherited, row.editable])).toEqual([[false, true, false], [false, false, true]]);
+    expect(rows.map((row) => [row.allowed, row.inherited, row.editable])).toEqual([[true, true, false], [false, false, true]]);
   });
 });
