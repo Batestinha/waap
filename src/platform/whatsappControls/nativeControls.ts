@@ -246,7 +246,6 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['community_admins', 'Only community admins']
   ]), {
     runtimeActionId: 'native.community.groupCreatePermission.set',
-    privateProbeId: 'community.groupCreatePermission.set',
     currentValuePaths: ['raw.allowNonAdminSubGroupCreation']
   }),
   control('community.groupVisibility', 'Group visibility', 'Group visibility', 'Set child group visibility within the community.', 'Community Admission', 80, ['community_child'], 'community_admin', 'enum', enumSchema([
@@ -282,7 +281,6 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     runtimeActionId: 'native.community.memberAddPermission.set',
     implementation: 'experimental',
     unsupportedReason: 'WhatsApp currently rejects member-add permission changes for communities. Group member permissions remain available.',
-    privateProbeId: 'community.memberAddPermission.set',
     requiredCapabilities: ['canAddMembers'],
     currentValuePaths: ['raw.memberAddMode']
   }),
@@ -485,7 +483,6 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   }),
   control('group.sendForAdminReview', 'Moderation', 'Send for admin review', 'Allow members to send messages to admins for review.', 'Moderation', 470, ['group', 'community_child', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
     runtimeActionId: 'native.group.sendForAdminReview.set',
-    privateProbeId: 'group.property.set',
     currentValuePaths: ['raw.reportToAdminMode']
   }),
   control('group.message.deleteForEveryone', 'Moderation', 'Delete messages for everyone', 'Delete a message for everyone as a group admin.', 'Moderation', 480, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', {
