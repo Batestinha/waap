@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"go.mau.fi/whatsmeow/types"
 
 	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
@@ -447,5 +449,26 @@ func TestReconcileGroupSettingsSerializesAuthoritativeReadAndWriteSequences(t *t
 	}
 	if len(client.calls) != 0 {
 		t.Fatalf("mutation calls = %#v, want none", client.calls)
+	}
+}
+
+func TestNativeMetadataDistinguishesHiddenSubgroupsFromIncognito(t *testing.T) {
+	info := &types.GroupInfo{
+		JID:            types.NewJID("123", types.GroupServer),
+		GroupIncognito: types.GroupIncognito{IsIncognito: true},
+	}
+	metadata := groupMetadataSnapshot(info)
+	if metadata.IsHidden != nil || metadata.Raw["isIncognito"] != true {
+		t.Fatalf("incognito group projected a visibility value: %+v", metadata)
+	}
+	info.IsIncognito = false
+	info.HiddenSubgroup = proto.Bool(true)
+	info.IsDefaultSubGroup = true
+	info.IsAnnounce = true
+	info.IsGeneralChat = true
+	metadata = groupMetadataSnapshot(info)
+	if metadata.IsHidden == nil || !*metadata.IsHidden || metadata.Raw["hiddenSubgroup"] != true ||
+		!metadata.IsGeneralSubgroup || metadata.IsCommunityAnnounce {
+		t.Fatalf("hidden General chat metadata was lost: %+v", metadata)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -16,6 +17,9 @@ import (
 	"go.mau.fi/whatsmeow/util/cbcutil"
 )
 
+// ErrNoAppStateMutations means a removal found no matching signed record.
+var ErrNoAppStateMutations = errors.New("no app state mutations to send")
+
 // MutationInfo contains information about a single mutation to the app state.
 type MutationInfo struct {
 	// Index contains the thing being mutated (like `mute` or `pin_v1`), followed by parameters like the target JID.
@@ -24,6 +28,8 @@ type MutationInfo struct {
 	Version int32
 	// Value contains the data for the mutation.
 	Value *waSyncAction.SyncActionValue
+	// Operation defaults to SET. REMOVE consumes a previously signed value MAC.
+	Operation waServerSync.SyncdMutation_SyncdOperation
 }
 
 // PatchInfo contains information about a patch to the app state.
@@ -279,6 +285,17 @@ func (proc *Processor) EncodePatch(ctx context.Context, keyID []byte, state Hash
 			return nil, fmt.Errorf("failed to marshal mutation index: %w", err)
 		}
 
+		indexMac := concatAndHMAC(sha256.New, keys.Index, indexBytes)
+		if mutationInfo.Operation == waServerSync.SyncdMutation_REMOVE {
+			previous, err := proc.Store.AppState.GetAppStateMutationMAC(ctx, string(patchInfo.Type), indexMac)
+			if err != nil {
+				return nil, fmt.Errorf("failed to find app-state record to remove: %w", err)
+			}
+			if previous == nil {
+				continue
+			}
+		}
+
 		pbObj := &waSyncAction.SyncActionData{
 			Index:   indexBytes,
 			Value:   mutationInfo.Value,
@@ -296,17 +313,20 @@ func (proc *Processor) EncodePatch(ctx context.Context, keyID []byte, state Hash
 			return nil, fmt.Errorf("failed to encrypt mutation: %w", err)
 		}
 
-		valueMac := generateContentMAC(waServerSync.SyncdMutation_SET, encryptedContent, keyID, keys.ValueMAC)
-		indexMac := concatAndHMAC(sha256.New, keys.Index, indexBytes)
+		valueMac := generateContentMAC(mutationInfo.Operation, encryptedContent, keyID, keys.ValueMAC)
 
 		mutations = append(mutations, &waServerSync.SyncdMutation{
-			Operation: waServerSync.SyncdMutation_SET.Enum(),
+			Operation: mutationInfo.Operation.Enum(),
 			Record: &waServerSync.SyncdRecord{
 				Index: &waServerSync.SyncdIndex{Blob: indexMac},
 				Value: &waServerSync.SyncdValue{Blob: append(encryptedContent, valueMac...)},
 				KeyID: &waServerSync.KeyId{ID: keyID},
 			},
 		})
+	}
+
+	if len(mutations) == 0 && len(patchInfo.Mutations) != 0 {
+		return nil, ErrNoAppStateMutations
 	}
 
 	warn, err := state.updateHash(mutations, func(indexMAC []byte, _ int) ([]byte, error) {

@@ -24,6 +24,9 @@ const GROUP_READ = { lane: 'group_control', priority: 'read' } as const;
  */
 export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   operateContact: GROUP_MUTATION,
+  operateNativeContact: GROUP_MUTATION,
+  operateNativeChatSettings: GROUP_MUTATION,
+  operateNativeGroupSettings: GROUP_MUTATION,
   operateChat: GROUP_MUTATION,
   start: BYPASS,
   stop: BYPASS,
@@ -63,8 +66,10 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   getKnownGroups: GROUP_READ,
   getCommunityLinkedGroups: GROUP_READ,
   listCommunityGroupSuggestions: GROUP_READ,
+  operateCommunitySuggestions: GROUP_MUTATION,
   rejectCommunityGroupSuggestion: GROUP_MUTATION,
   getKnownContacts: BYPASS,
+  getBusinessCatalog: GROUP_READ,
   getKnownChats: BYPASS,
   isKnownContact: BYPASS,
   // Account changes (app state) are changes like group ones: human pace.

@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { Alert, Button, Input, Popover, Select, Switch } from 'antd';
 import { Info, RefreshCw, Square } from 'lucide-react';
@@ -9,22 +10,29 @@ import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
 import { EmptyState, StatusLabel } from '../../components/modern';
 import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
-import { RemoteWhatsAppWeb } from './RemoteWhatsAppWeb';
+import { RemoteWhatsAppWeb, type NativeChatPanel } from './RemoteWhatsAppWeb';
 import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
 
 export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
   const selectedBot = selectedRuntimeBot(props.runtimeContext);
+  const [params] = useSearchParams();
+  const chatId = params.get('chatId');
+  const panel = params.get('nativePanel');
   if (!selectedBot) {
     return <Alert type="warning" showIcon message="Choose a WhatsApp account at the top of the page to open WhatsApp Web." />;
   }
-  return <div className="m-page whatsapp-web-workspace"><WhatsAppWebPanel whatsAppSessionId={selectedBot.whatsAppSessionId} runtimeBindingId={selectedBot.runtimeBindingId} label={selectedBot.label} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} /></div>;
+  const handoff = chatId && panel && params.get('runtimeBindingId') === selectedBot.runtimeBindingId &&
+    /^[A-Za-z0-9_-]+@(g\.us|s\.whatsapp\.net|c\.us|lid)$/.test(chatId) &&
+    ['chat', 'info', 'search', 'media', 'starred', 'privacy', 'security', 'report', 'lock', 'call'].includes(panel)
+    ? { chatId, panel: panel as NativeChatPanel } : undefined;
+  return <div className="m-page whatsapp-web-workspace"><WhatsAppWebPanel handoff={handoff} whatsAppSessionId={selectedBot.whatsAppSessionId} runtimeBindingId={selectedBot.runtimeBindingId} label={selectedBot.label} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} /></div>;
 }
 
 /**
  * WhatsApp Web for one account. Opening it starts a real browser session on the server,
  * so it starts only when the operator asks for it, not when the tab is shown.
  */
-export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBindingId?: string | undefined; label: string; refreshKey: number; onAuthLost: () => void; autoOpen?: boolean | undefined; toolbarHost?: HTMLElement | null | undefined }): ReactElement {
+export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBindingId?: string | undefined; label: string; refreshKey: number; onAuthLost: () => void; autoOpen?: boolean | undefined; handoff?: { chatId: string; panel: NativeChatPanel } | undefined; toolbarHost?: HTMLElement | null | undefined }): ReactElement {
   const [open, setOpen] = useState(Boolean(props.autoOpen));
   const [streamStatus, setStreamStatus] = useState<WhatsAppWebStatus | null>(null);
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
@@ -71,7 +79,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
           {status.identityStatus === 'mismatched' ? <Alert type="error" showIcon message="WhatsApp Web is signed in to a different number"
             description={`Expected ${status.expectedAccountPhoneNumber ?? props.label}. Sign out of WhatsApp Web and link it to this account again.`} /> : null}
           {open
-            ? <RemoteWhatsAppWeb runtimeBindingId={props.runtimeBindingId} surface="page" compact whatsAppSessionId={props.whatsAppSessionId} defaultMode={status.settings.defaultMode} toolbarTarget={toolbarTarget} onStatus={setStreamStatus} />
+            ? <RemoteWhatsAppWeb handoff={props.handoff} runtimeBindingId={props.runtimeBindingId} surface="page" compact whatsAppSessionId={props.whatsAppSessionId} defaultMode={status.settings.defaultMode} toolbarTarget={toolbarTarget} onStatus={setStreamStatus} />
             : <EmptyState icon={<WhatsAppQrIcon size={26} />} title={running ? 'A WhatsApp Web session is already open' : 'WhatsApp Web is closed'}
                 description="Open it to look at this account the way WhatsApp Web shows it. You can watch first and take control when needed."
                 action={<Button type="primary" icon={<WhatsAppQrIcon size={20} />} onClick={() => setOpen(true)}>Open WhatsApp Web</Button>} />}

@@ -19,17 +19,16 @@ export async function provisionRuntimeCommunitySubgroup(input: {
   creatorIdentityId: string;
   participantReferences: string[];
   parentCommunityWid: string;
+  hidden?: boolean | undefined;
   checkpointStandalone(candidate: ManagedCommunitySubgroup): Promise<void>;
 }): Promise<CreatedCommunitySubgroupCandidate> {
   const creatorEvidence = await input.identityAddresses
     .resolveGroupParticipantEvidenceByIdentityId(input.creatorIdentityId);
   let candidate: Awaited<ReturnType<TransportAdapter['createCommunitySubgroupCandidate']>>;
   try {
-    candidate = await input.transport.createCommunitySubgroupCandidate(
-      input.title,
-      input.parentCommunityWid,
-      creatorEvidence
-    );
+    candidate = input.hidden
+      ? await input.transport.createCommunitySubgroupCandidate(input.title, input.parentCommunityWid, creatorEvidence, undefined, { hidden: true })
+      : await input.transport.createCommunitySubgroupCandidate(input.title, input.parentCommunityWid, creatorEvidence);
   } catch (error) {
     if (isTransportCommunitySubgroupCandidateCreationError(error)) {
       await input.checkpointStandalone(error.created);

@@ -122,6 +122,9 @@ export interface NativeControlIdentityResolver {
 
 export interface NativeControlTargetFeatures {
   groupHistoryBundleSend?: boolean | undefined;
+  groupMemberInviteLink?: boolean | undefined;
+  socketGroupWorkflow?: boolean | undefined;
+  groupAllowsAdminReports?: boolean | undefined;
 }
 
 export interface NativeControlState {
@@ -152,7 +155,7 @@ const WID_TAGS_UI: ControlUiHint = {
 const ICON_SCHEMA: ControlSchemaMetadata = {
   type: 'object',
   properties: {
-    imagePath: { type: 'string' },
+    photo: { type: 'string' },
     remove: { type: 'boolean' }
   }
 };
@@ -209,6 +212,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     type: 'object',
     properties: {
       title: { type: 'string', required: true },
+      visibility: enumSchema([['visible', 'Visible'], ['hidden', 'Hidden']]),
       creatorParticipantIdentityId: { type: 'string', required: true },
       participantWids: WID_ARRAY_SCHEMA
     }
@@ -223,13 +227,15 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   control('community.groups.attachExisting', 'Community structure', 'Add existing group', 'Link an existing WhatsApp group into this community.', 'Community Structure', 50, ['community'], 'community_admin', 'members', {
     type: 'object',
     properties: {
-      childChatId: { type: 'string', required: true }
+      childChatId: { type: 'string', required: true },
+      visibility: enumSchema([['visible', 'Visible'], ['hidden', 'Hidden']])
     }
   }, { widget: 'builder' }, {
-    implementation: 'experimental',
-    unsupportedReason: 'Requires private WhatsApp Web community link internals that are not implemented yet.'
+    runtimeActionId: 'native.community.group.attach',
+    bulkSupported: false,
+    dangerous: true
   }),
-  control('community.groups.unlink', 'Community structure', 'Remove/unlink group', 'Detach a child group from its parent community.', 'Community Structure', 60, ['community_child', 'announcement'], 'community_admin', 'action', {
+  control('community.groups.unlink', 'Community structure', 'Remove/unlink group', 'Detach a child group from its parent community.', 'Community Structure', 60, ['community_child'], 'community_admin', 'action', {
     type: 'object',
     properties: {
       parentCommunityChatId: { type: 'string', required: true }
@@ -248,7 +254,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     runtimeActionId: 'native.community.groupCreatePermission.set',
     currentValuePaths: ['raw.allowNonAdminSubGroupCreation']
   }),
-  control('community.groupVisibility', 'Group visibility', 'Group visibility', 'Set child group visibility within the community.', 'Community Admission', 80, ['community_child'], 'community_admin', 'enum', enumSchema([
+  control('community.groupVisibility', 'Group visibility', 'Group visibility', 'Visibility is chosen when a group is created or added to the community.', 'Community Admission', 80, ['community_child'], 'community_admin', 'enum', enumSchema([
     ['visible', 'Visible'],
     ['hidden', 'Hidden']
   ]), selectUi([
@@ -256,8 +262,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['hidden', 'Hidden']
   ]), {
     implementation: 'experimental',
-    currentValuePaths: ['raw.hiddenSubgroup'],
-    unsupportedReason: 'Child group visibility uses WhatsApp Web community internals that are not implemented yet.'
+    currentValuePaths: ['isHidden', 'raw.hiddenSubgroup'],
+    unsupportedReason: 'This setting is read-only for a linked group.'
   }),
   control('community.members.add', 'Member growth', 'Invite/add members', 'Invite or add members to this community.', 'Community Members', 90, ['community'], 'community_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.community.members.add',
@@ -265,6 +271,11 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     requiredCapabilities: ['canAddMembers'],
     memberOptionRules: memberOptionRules('known-non-participants'),
     unsupportedReason: 'Community-level member add uses the same verified participant transport as group add.'
+  }),
+  control('community.inviteLink.view', 'Invites', 'Community invite link', 'View and share the current invite link.', 'Community Members', 95, ['community'], 'community_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
+    runtimeActionId: 'native.community.inviteLink.view',
+    requiredCapabilities: ['canManageInvite'],
+    bulkSupported: false
   }),
   control('community.inviteLink.reset', 'Member growth', 'Reset community invite link', 'Revoke/reset the current community invite link.', 'Community Members', 100, ['community'], 'community_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.community.inviteLink.reset',
@@ -309,10 +320,15 @@ const CONTROL_INPUTS: NativeControlInput[] = [
       ownerWid: { type: 'string', required: true }
     }
   }, { widget: 'builder' }, {
-    implementation: 'experimental',
+    runtimeActionId: 'native.community.transferOwner',
     memberOptionRules: memberOptionRules('admin-participants', 'ownerWid'),
     dangerous: true,
-    unsupportedReason: 'No implemented transport method for community ownership transfer.'
+    bulkSupported: false
+  }),
+  control('community.deactivate', 'Community lifecycle', 'Deactivate community', 'Deactivate the community and detach its groups. This action is permanent.', 'Danger Zone', 155, ['community'], 'community_owner', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
+    runtimeActionId: 'native.community.deactivate',
+    bulkSupported: false,
+    dangerous: true
   }),
   control('community.dismantle', 'Owner-only destructive action', 'Dismantle community', 'Require community ownership and child-group admin rights, dismantle all child groups, deactivate the community, then dismantle the leftover CommunityRootGroup.', 'Danger Zone', 160, ['community'], 'community_owner', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.community.dismantle',
@@ -346,19 +362,21 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     currentValuePaths: ['raw.joinApprovalRequired', 'raw.membershipApprovalMode']
   }),
 
-  control('group.subject', 'Group identity', 'Group name/subject', 'Set or edit the group visible name.', 'Group Identity', 300, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'text', STRING_SCHEMA, TEXTAREA_UI, {
+  control('group.subject', 'Group identity', 'Group name/subject', 'Set or edit the group visible name.', 'Group Identity', 300, ['group', 'community_child', 'announcement', 'general_chat'], 'member', 'text', STRING_SCHEMA, TEXTAREA_UI, {
     runtimeActionId: 'native.group.subject.set',
+    requiredCapabilities: ['canSetSubject'],
     currentValuePaths: ['displayName']
   }),
-  control('group.icon', 'Group identity', 'Group icon/photo', 'Set or remove the group icon/photo.', 'Group Identity', 310, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'image', ICON_SCHEMA, ICON_UI, {
+  control('group.icon', 'Group identity', 'Group icon/photo', 'Set or remove the group icon/photo.', 'Group Identity', 310, ['group', 'community_child', 'announcement', 'general_chat'], 'member', 'image', ICON_SCHEMA, ICON_UI, {
     runtimeActionId: 'native.group.icon.set',
     requiredCapabilities: ['canChangeInfo']
   }),
-  control('group.description', 'Group identity', 'Group description', 'Set or edit the group description.', 'Group Identity', 320, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'long_text', STRING_SCHEMA, TEXTAREA_UI, {
+  control('group.description', 'Group identity', 'Group description', 'Set or edit the group description.', 'Group Identity', 320, ['group', 'community_child', 'announcement', 'general_chat'], 'member', 'long_text', STRING_SCHEMA, TEXTAREA_UI, {
     runtimeActionId: 'native.group.description.set',
+    requiredCapabilities: ['canSetDescription'],
     currentValuePaths: ['raw.description', 'raw.desc']
   }),
-  control('group.members.add', 'Group membership', 'Add members', 'Add contacts, phone numbers, or WIDs to the group.', 'Group Members', 330, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
+  control('group.members.add', 'Group membership', 'Add members', 'Add contacts, phone numbers, or WIDs to the group.', 'Group Members', 330, ['group', 'community_child', 'announcement', 'general_chat'], 'member', 'members', WID_ARRAY_SCHEMA, WID_TAGS_UI, {
     runtimeActionId: 'native.group.members.add',
     dangerous: true,
     requiredCapabilities: ['canAddMembers'],
@@ -370,8 +388,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     memberOptionRules: memberOptionRules('participants'),
     dangerous: true
   }),
-  control('group.inviteLink.view', 'Invites', 'Invite link / QR code', 'Read or share the group invite link.', 'Invites', 350, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
-    requiredCapabilities: ['canManageInvite'],
+  control('group.inviteLink.view', 'Invites', 'Invite link / QR code', 'Read or share the group invite link.', 'Invites', 350, ['group', 'community_child', 'announcement', 'general_chat'], 'member', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.group.inviteLink.view'
   }),
   control('group.inviteLink.reset', 'Invites', 'Reset/revoke invite link', 'Invalidate the previous invite link and create a new one.', 'Invites', 360, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
@@ -384,7 +401,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     requiredCapabilities: ['canApproveMembers'],
     currentValuePaths: ['raw.joinApprovalRequired', 'raw.membershipApprovalMode']
   }),
-  control('group.messageHistoryOnAdd', 'Join control', 'Add members with history', 'Add members and send recent message history to newly added participants.', 'Join Control', 380, ['group', 'community_child', 'general_chat'], 'group_admin', 'members', ADD_WITH_HISTORY_SCHEMA, { widget: 'builder' }, {
+  control('group.messageHistoryOnAdd', 'Join control', 'Add members with history', 'Add members and send recent message history to newly added participants.', 'Join Control', 380, ['group', 'community_child', 'general_chat'], 'member', 'members', ADD_WITH_HISTORY_SCHEMA, { widget: 'builder' }, {
     runtimeActionId: 'native.group.members.addWithHistory',
     dangerous: true,
     privateProbeId: 'group.historyBundle.check',
@@ -447,7 +464,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     memberOptionRules: memberOptionRules('admin-participants'),
     dangerous: true
   }),
-  control('group.disappearingMessages', 'Message retention', 'Disappearing messages', 'Set the disappearing-message timer.', 'Retention & Privacy', 440, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
+  control('group.disappearingMessages', 'Message retention', 'Disappearing messages', 'Set the disappearing-message timer.', 'Retention & Privacy', 440, ['group', 'community_child', 'announcement', 'general_chat'], 'member', 'enum', enumSchema([
     ['off', 'Off'],
     ['24h', '24 hours'],
     ['7d', '7 days'],
@@ -459,31 +476,49 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     ['90d', '90 days']
   ]), {
     runtimeActionId: 'native.group.disappearingMessages.set',
+    requiredCapabilities: ['canChangeInfo'],
     currentValuePaths: ['raw.disappearingTimer', 'raw.ephemeralDuration']
   }),
-  control('group.keepMessagesPermission', 'Message retention', 'Keep messages permission', 'Choose who can keep messages in disappearing-message chats.', 'Retention & Privacy', 450, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
-    ['all_members', 'All members'],
-    ['admins_only', 'Only admins']
+  control('group.historySharePermission', 'Message history', 'Who can share recent history', 'Choose who can share recent history with new members.', 'Group Permissions', 445, ['group', 'community_child', 'general_chat'], 'group_admin', 'enum', enumSchema([
+    ['admin_share', 'Only admins'],
+    ['all_member_share', 'All members']
   ]), selectUi([
-    ['all_members', 'All members'],
-    ['admins_only', 'Only admins']
+    ['admin_share', 'Only admins'],
+    ['all_member_share', 'All members']
   ]), {
-    implementation: 'experimental',
-    unsupportedReason: 'Kept-message permission mutation is not implemented yet.'
+    runtimeActionId: 'native.group.historyShareMode.set',
+    currentValuePaths: ['raw.memberShareGroupHistoryMode']
   }),
-  control('group.pinPermission', 'Pinning', 'Who can pin messages', 'Choose who can pin messages in the group.', 'Moderation', 460, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'enum', enumSchema([
-    ['all_members', 'All members'],
-    ['admins_only', 'Only admins']
-  ]), selectUi([
-    ['all_members', 'All members'],
-    ['admins_only', 'Only admins']
-  ]), {
-    implementation: 'experimental',
-    unsupportedReason: 'Pin permission mutation is not implemented yet.'
+  control('group.shareRecentHistory', 'Message history', 'Share recent history', 'Send eligible messages to people who recently joined.', 'Retention & Privacy', 446, ['group', 'community_child', 'general_chat'], 'member', 'members', {
+    type: 'object',
+    properties: {
+      participantWids: WID_ARRAY_SCHEMA,
+      selectedMessageCount: enumSchema([['25', '25 messages'], ['50', '50 messages'], ['100', '100 messages']])
+    }
+  }, { widget: 'builder' }, {
+    runtimeActionId: 'native.group.historyBundle.send',
+    dangerous: true,
+    bulkSupported: false,
+    memberOptionRules: memberOptionRules('participants', 'participantWids')
+  }),
+  control('group.memberTag', 'Group members', 'Your member tag', 'Edit the tag shown beside your own name in this group.', 'Group Members', 447, ['group', 'community_child', 'general_chat'], 'member', 'text', STRING_SCHEMA, TEXTAREA_UI, {
+    runtimeActionId: 'native.group.memberTag.set',
+    bulkSupported: false
   }),
   control('group.sendForAdminReview', 'Moderation', 'Send for admin review', 'Allow members to send messages to admins for review.', 'Moderation', 470, ['group', 'community_child', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
     runtimeActionId: 'native.group.sendForAdminReview.set',
     currentValuePaths: ['raw.reportToAdminMode']
+  }),
+  control('group.adminReports.list', 'Moderation', 'Reported messages', 'Read the messages reported to admins of this group.', 'Moderation', 472, ['group', 'community_child', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
+    runtimeActionId: 'native.group.adminReports.list',
+    bulkSupported: false
+  }),
+  control('group.adminReports.submit', 'Moderation', 'Report message to group admins', 'Ask this group’s admins to review a message.', 'Moderation', 474, ['group', 'community_child', 'general_chat'], 'member', 'action', {
+    type: 'object', properties: { messageId: { type: 'string', required: true } }
+  }, { widget: 'builder' }, {
+    runtimeActionId: 'native.group.adminReports.submit',
+    dangerous: true,
+    bulkSupported: false
   }),
   control('group.message.deleteForEveryone', 'Moderation', 'Delete messages for everyone', 'Delete a message for everyone as a group admin.', 'Moderation', 480, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'action', {
     type: 'object',
@@ -496,13 +531,8 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     dangerous: true
   }),
   control('group.advancedChatPrivacy', 'Privacy', 'Advanced Chat Privacy', 'Turn Advanced Chat Privacy on or off for this chat.', 'Retention & Privacy', 490, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'toggle', BOOLEAN_SCHEMA, TOGGLE_UI, {
-    implementation: 'experimental',
-    unsupportedReason: 'Advanced Chat Privacy mutation is not implemented yet.'
-  }),
-  control('group.metaAi.remove', 'AI-related', 'Remove Meta AI', 'Remove Meta AI from this group when present.', 'Moderation', 500, ['group', 'community_child', 'general_chat'], 'group_admin', 'action', { type: 'object', properties: {} }, { widget: 'action' }, {
-    implementation: 'experimental',
-    dangerous: true,
-    unsupportedReason: 'Meta AI participant detection/removal is not implemented yet.'
+    runtimeActionId: 'native.group.advancedChatPrivacy.set',
+    currentValuePaths: ['raw.advancedChatPrivacy']
   }),
   control('group.dismantle', 'Lifecycle', 'Dismantle group', 'Require bot group admin rights, archive recent history, remove members when permitted, unlink from any parent community, leave, mark LEFT, and delete the local chat when supported.', 'Danger Zone', 510, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.group.dismantle',
@@ -537,11 +567,14 @@ export function nativeControlTargetKind(metadata: GroupMetadataSnapshot | undefi
   if (metadata?.isCommunity) {
     return 'community';
   }
+  if (metadata?.isGeneralSubgroup) {
+    return 'general_chat';
+  }
   if (metadata?.isCommunityAnnounce) {
     return 'announcement';
   }
   const raw = metadata?.raw;
-  if (raw && typeof raw === 'object' && !Array.isArray(raw) && (raw as Record<string, unknown>).generalSubgroup === true) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw) && ((raw as Record<string, unknown>).isGeneralSubgroup === true || (raw as Record<string, unknown>).generalSubgroup === true)) {
     return 'general_chat';
   }
   if (metadata?.linkedParent) {
@@ -555,10 +588,15 @@ export function nativeControlStates(input: {
   metadata?: GroupMetadataSnapshot | undefined;
   identity: NativeControlIdentitySnapshot;
   capabilities?: GroupCapabilities | undefined;
+  parentRole?: NativeControlRoleSnapshot['botCommunityRole'] | undefined;
   privateProbeStatuses?: TransportPrivateProbeStatus[] | undefined;
   targetFeatures?: NativeControlTargetFeatures | undefined;
 }): { targetKind: NativeControlTargetKind; role: NativeControlRoleSnapshot; controls: NativeControlState[] } {
   const role = nativeControlRoleSnapshot(input);
+  if (input.parentRole !== undefined) {
+    role.botCommunityRole = input.parentRole;
+    role.evidence.push('live-parent-identity');
+  }
   return {
     targetKind: input.targetKind,
     role,
@@ -569,7 +607,11 @@ export function nativeControlStates(input: {
           role,
           capabilities: input.capabilities,
           privateProbeStatuses: input.privateProbeStatuses,
-          targetFeatures: input.targetFeatures
+          targetFeatures: {
+            ...input.targetFeatures,
+            groupMemberInviteLink: valueAtPath(input.metadata, 'raw.memberLinkMode') === 'all_member_link',
+            groupAllowsAdminReports: valueAtPath(input.metadata, 'raw.reportToAdminMode') === true
+          }
         });
         return {
           descriptor,
@@ -724,7 +766,19 @@ export function nativeControlAvailability(descriptor: NativeControlDescriptor, i
       return disabled(descriptor, input.targetKind, `Bot capability missing: ${capability}.`);
     }
   }
-  if (descriptor.id === 'group.messageHistoryOnAdd' && input.targetFeatures?.groupHistoryBundleSend !== true) {
+  if (['community.owner.transfer', 'group.advancedChatPrivacy', 'group.adminReports.list', 'group.adminReports.submit'].includes(descriptor.id) &&
+      input.targetFeatures?.socketGroupWorkflow !== true) {
+    return disabled(descriptor, input.targetKind, 'This account has no socket route for this action.');
+  }
+  if (descriptor.id === 'group.adminReports.submit' && input.targetFeatures?.groupAllowsAdminReports !== true) {
+    return disabled(descriptor, input.targetKind, 'This group has not enabled reports to admins.');
+  }
+  if (descriptor.id === 'group.inviteLink.view' && !input.capabilities?.canManageInvite &&
+      input.targetFeatures?.groupMemberInviteLink !== true) {
+    return disabled(descriptor, input.targetKind, 'WhatsApp has not granted this member access to the invite link.');
+  }
+  if ((descriptor.id === 'group.messageHistoryOnAdd' || descriptor.id === 'group.shareRecentHistory') &&
+      input.targetFeatures?.groupHistoryBundleSend !== true) {
     return disabled(
       descriptor,
       input.targetKind,
@@ -837,7 +891,7 @@ function missingRoleReason(requiredRole: NativeControlRequiredRole, role: Native
         ? undefined
         : 'Bot is not the group super admin/creator.';
     case 'community_admin':
-      return role.botCommunityRole === 'admin' || role.botCommunityRole === 'owner' || role.botGroupRole === 'admin' || role.botGroupRole === 'super_admin'
+      return role.botCommunityRole === 'admin' || role.botCommunityRole === 'owner'
         ? undefined
         : 'Bot is not a community admin.';
     case 'community_owner':

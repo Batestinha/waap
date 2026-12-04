@@ -53,16 +53,39 @@ export async function operateOperatorChat(
 export const operatorChatIdSchema = z.string().trim().regex(/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid|g\.us)$/);
 export const contactOperationSchema = z.discriminatedUnion('kind', [
   z.object({ kind:z.enum(['inspect','block','unblock','remove']) }).strict(),
-  z.object({ kind:z.literal('save'), name:z.string().trim().min(1).max(200) }).strict()
+  z.object({ kind:z.literal('business-catalog'), cursor:z.string().min(1).max(2048).optional() }).strict(),
+  z.object({ kind:z.literal('save'), name:z.string().trim().min(1).max(200) }).strict(),
+  z.object({
+    kind: z.literal('edit-address-book'),
+    firstName: z.string().trim().min(1).max(100),
+    lastName: z.string().trim().max(100).optional(),
+    syncToAddressBook: z.boolean()
+  }).strict()
 ]);
 export const operatorGroupJoinSchema = z.object({runtimeBindingId:z.string().min(1),inviteLink:z.string().trim().regex(/^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9_-]+$/),confirm:z.literal(true)}).strict();
 export const chatOperationSchema = z.discriminatedUnion('kind', [
-  z.object({kind:z.enum(['inspect','archive','unarchive','pin','unpin','read','unread','unmute','clear','delete','typing','recording','clear-presence','pinned-messages'])}).strict(),
+  z.object({kind:z.enum(['inspect','inspect-settings','archive','unarchive','pin','unpin','read','unread','clear','delete','typing','recording','clear-presence','pinned-messages'])}).strict(),
+  z.object({kind:z.literal('unmute')}).strict(),
   z.object({kind:z.literal('group-requests')}).strict(),
+  z.object({kind:z.literal('past-members')}).strict(),
+  z.object({kind:z.enum(['chat-favorites','chat-lists'])}).strict(),
+  z.object({kind:z.literal('set-chat-favorite'),enabled:z.boolean()}).strict(),
+  z.object({kind:z.literal('set-chat-list-member'),listId:z.string().min(1).max(64),enabled:z.boolean()}).strict(),
+  z.object({kind:z.literal('create-chat-list'),name:z.string().trim().min(1).max(100)}).strict(),
+  z.object({kind:z.literal('rename-chat-list'),listId:z.string().min(1).max(64),name:z.string().trim().min(1).max(100)}).strict(),
+  z.object({kind:z.literal('delete-chat-list'),listId:z.string().min(1).max(64)}).strict(),
+  z.object({kind:z.literal('join-subgroup'),groupId:operatorChatIdSchema}).strict(),
+  z.object({kind:z.literal('subgroup-suggestions'),hintGroupId:operatorChatIdSchema}).strict(),
+  z.object({kind:z.enum(['approve-subgroup-suggestion','reject-subgroup-suggestion']),hintGroupId:operatorChatIdSchema,
+    groupId:operatorChatIdSchema,creatorId:operatorChatIdSchema}).strict(),
+  z.object({kind:z.literal('suggest-existing-subgroup'),hintGroupId:operatorChatIdSchema,groupId:operatorChatIdSchema,hidden:z.boolean().optional()}).strict(),
+  z.object({kind:z.literal('suggest-new-subgroup'),hintGroupId:operatorChatIdSchema,title:z.string().trim().min(1).max(100),hidden:z.boolean().optional()}).strict(),
   z.object({kind:z.enum(['approve-request','reject-request']),participantWid:operatorChatIdSchema}).strict(),
   z.object({kind:z.literal('mute'),until:z.number().int().positive().optional()}).strict(),
+  z.object({kind:z.literal('direct-privacy'), enabled:z.boolean()}).strict(),
+  z.object({kind:z.literal('disappearing'), durationSeconds:z.union([z.literal(0), z.literal(86400), z.literal(604800), z.literal(7776000)])}).strict(),
   z.object({kind:z.literal('labels'),labelIds:z.array(z.string().min(1)).max(100)}).strict(),
-  z.object({kind:z.literal('message'),messageId:z.string().min(1),action:z.enum(['react','forward','star','unstar','info','reactions','delete-local','delete-everyone','edit','pin-message','unpin-message','favorite-sticker','unfavorite-sticker','vote']),text:z.string().max(65000).optional(),durationSeconds:z.number().int().positive().optional(),emoji:z.string().max(32).optional(),destinationChatId:operatorChatIdSchema.optional(),options:z.array(z.string()).optional()}).strict()
+  z.object({kind:z.literal('message'),messageId:z.string().min(1),action:z.enum(['react','forward','star','unstar','keep','unkeep','info','reactions','delete-local','delete-everyone','edit','pin-message','unpin-message','favorite-sticker','unfavorite-sticker','vote']),text:z.string().max(65000).optional(),durationSeconds:z.number().int().positive().optional(),emoji:z.string().max(32).optional(),destinationChatId:operatorChatIdSchema.optional(),options:z.array(z.string()).optional()}).strict()
 ]).superRefine((operation,ctx) => {
   if(operation.kind !== 'message') return;
   if(operation.action === 'edit' && !operation.text) ctx.addIssue({code:'custom',message:'Enter the new text.',path:['text']});
@@ -116,7 +139,7 @@ export const operatorChatControls = [
   {...action('labels','Conversation labels','Set WhatsApp Business label IDs.',{labelIds:{type:'array',items:string,label:'Labels'}}),requiredAccountFeature:'chatLabels',unavailableReason:'Requires a connected WhatsApp Business account.'},
   action('clear','Clear WhatsApp messages','Clear messages from this account’s WhatsApp conversation. Retained WABP archive data is managed separately.',{},true),
   {...action('delete','Delete WhatsApp conversation','Delete this account’s WhatsApp conversation. This does not dismantle a group or purge the WABP archive.',{},true),providerMethod:'deleteChat'},
-  ...[['react','React to message'],['forward','Forward message'],['star','Star message'],['unstar','Unstar message'],['info','Delivery information'],['reactions','Message reactions'],['delete-local','Delete message for this account'],['vote','Vote in poll'],['edit','Edit sent message'],['pin-message','Pin message'],['unpin-message','Unpin message'],['delete-everyone','Delete message for everyone'],['favorite-sticker','Favorite sticker'],['unfavorite-sticker','Remove favorite sticker']].map(([id,label]) => ({...action(`message:${id}`,label!,'Select a message from this conversation.',{messageId:{...string,label:'Message',required:true},...(id === 'edit' ? {text:{...string,label:'New text',required:true}} : {}),...(id === 'pin-message' ? {durationSeconds:{type:'number',label:'Pin duration in seconds',required:true}} : {}),...(id === 'react' ? {emoji:{...string,label:'Reaction'}} : {}),...(id === 'forward' ? {destinationChatId:{...string,label:'Destination chat',required:true}} : {}),...(id === 'vote' ? {options:{type:'array',items:string,label:'Poll choices'}} : {})},id === 'delete-local' || id === 'delete-everyone'),providerMethod:id === 'pin-message' ? 'pinMessage' : id === 'unpin-message' ? 'unpinMessage' : id === 'delete-everyone' ? 'deleteMessage' : id === 'edit' ? 'editMessage' : id === 'favorite-sticker' || id === 'unfavorite-sticker' ? 'setFavoriteStickers' : 'operateChat',operation:{kind:'message',action:id}}))
+  ...[['react','React to message'],['forward','Forward message'],['star','Star message'],['unstar','Unstar message'],['keep','Keep disappearing message'],['unkeep','Stop keeping message'],['info','Delivery information'],['reactions','Message reactions'],['delete-local','Delete message for this account'],['vote','Vote in poll'],['edit','Edit sent message'],['pin-message','Pin message'],['unpin-message','Unpin message'],['delete-everyone','Delete message for everyone'],['favorite-sticker','Favorite sticker'],['unfavorite-sticker','Remove favorite sticker']].map(([id,label]) => ({...action(`message:${id}`,label!,'Select a message from this conversation.',{messageId:{...string,label:'Message',required:true},...(id === 'edit' ? {text:{...string,label:'New text',required:true}} : {}),...(id === 'pin-message' ? {durationSeconds:{type:'number',label:'Pin duration in seconds',required:true}} : {}),...(id === 'react' ? {emoji:{...string,label:'Reaction'}} : {}),...(id === 'forward' ? {destinationChatId:{...string,label:'Destination chat',required:true}} : {}),...(id === 'vote' ? {options:{type:'array',items:string,label:'Poll choices'}} : {})},id === 'delete-local' || id === 'delete-everyone'),providerMethod:id === 'pin-message' ? 'pinMessage' : id === 'unpin-message' ? 'unpinMessage' : id === 'delete-everyone' ? 'deleteMessage' : id === 'edit' ? 'editMessage' : id === 'favorite-sticker' || id === 'unfavorite-sticker' ? 'setFavoriteStickers' : 'operateChat',operation:{kind:'message',action:id}}))
 ];
 
 export function operatorChatControlsForStatus(status: TransportStatusSnapshot | undefined, supports: (method: string) => boolean) {

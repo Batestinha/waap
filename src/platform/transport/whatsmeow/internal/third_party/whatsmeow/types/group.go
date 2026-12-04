@@ -38,6 +38,11 @@ type GroupInfo struct {
 	GroupEphemeral
 	GroupIncognito
 
+	// HiddenSubgroup is present when WhatsApp explicitly marks this subgroup hidden.
+	HiddenSubgroup      *bool
+	AdvancedChatPrivacy *bool
+	IsGeneralChat       bool
+
 	GroupParent
 	GroupLinkedParent
 	GroupIsDefaultSub
@@ -168,6 +173,7 @@ const (
 type GroupLinkTarget struct {
 	JID              JID
 	IsGeneralChat    bool
+	HiddenSubgroup   *bool
 	ParticipantCount *int
 	GroupName
 	GroupIsDefaultSub

@@ -19,9 +19,10 @@ func contactFirstName(contactName string) string {
 	return parts[0]
 }
 
-func contactMatchesSavedName(contact types.ContactInfo, contactName string) bool {
-	return contact.Found && strings.TrimSpace(contact.FullName) == contactName &&
-		strings.TrimSpace(contact.FirstName) == contactFirstName(contactName)
+func contactMatchesSavedFields(contact types.ContactInfo, fullName, firstName string, requestedSync, observedSync *bool) bool {
+	return contact.Found && strings.TrimSpace(contact.FullName) == fullName &&
+		strings.TrimSpace(contact.FirstName) == firstName &&
+		(requestedSync == nil || observedSync != nil && *observedSync == *requestedSync)
 }
 
 // Called with profileLookupMu held. Never query WhatsApp for an already learned name.

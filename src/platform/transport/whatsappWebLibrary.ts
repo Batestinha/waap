@@ -105,6 +105,16 @@ export const whatsappWebLibrary = {
     await ready(page);
     return await mutate(page, { kind: 'invite', group, participant, code, expiration, caption }) === true;
   },
+  async keepMessage(page: PrivateProbePage, chatId: string, messageId: string, keep: boolean): Promise<void> {
+    await ready(page);
+    await page.evaluate(async (input: { chatId: string; messageId: string; keep: boolean }) => {
+      const message = await WPP.chat.getMessageById(input.messageId);
+      if (!message || message.id.remote.toString() !== input.chatId || !message.isEphemeral || message.isViewOnce) {
+        throw new Error('Choose an eligible disappearing message from this conversation.');
+      }
+      await WPP.chat.keepMessage(message.id, input.keep);
+    }, { chatId, messageId, keep });
+  },
   async pollVotes(page: PrivateProbePage, id: string) {
     await ready(page);
     return page.evaluate(async (pollId: string) => {

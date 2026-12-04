@@ -54,7 +54,7 @@ import { isGroupMessageOperation, privateSendTargetChatId, type PrivateMessageSa
 export const TRANSPORT_PROVIDER_STATUS_TIMEOUT_MS = 2_000;
 
 const PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS = new Set<TransportMethodName>([
-  'operateContact', 'operateChat',
+  'operateContact', 'operateChat', 'operateNativeContact', 'operateNativeChatSettings', 'getBusinessCatalog',
   'deleteChat',
   'sendText',
   'sendPoll',

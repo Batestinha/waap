@@ -51,9 +51,29 @@
       "path": "patches/0008-group-settings-and-linked-group-metadata.patch",
       "sha256": "2b36f86eb0d88d156a88824e4c676f85bfb53686eeae23435a1bf6132e16b5cd",
       "reason": "Read native group properties and linked subgroup roles and sizes, set history sharing, report-to-admin and community permissions, and send the owner-only parent deactivation IQ."
+    },
+    {
+      "path": "patches/0009-subgroup-visibility-and-general-chat.patch",
+      "sha256": "cebeecfef9b24ac1efe6b4830fd6973507fb862c6414167ffd784e41b788046a",
+      "reason": "Read linked-group visibility independently of incognito and retain General chat metadata. Visibility parser informed by pally-ai/whatsmeow-fork e1a628d211245d944056abdcc40e3593d1a3b0ca."
+    },
+    {
+      "path": "patches/0010-native-group-privacy-and-workflows.patch",
+      "sha256": "ae74771ef91fb045d030b0a5d85472259a256f839513bf59560adfe9e8a6b21b",
+      "reason": "Backport native group privacy, local admin reports, and joining linked groups from aryanchoudharypro/whatsmeow 5469ed5f57ec753581a90298fd578c09d5e64400 (MPL-2.0). Community ownership transfer adapted from vinikjkkj/zapo 702fefc7de5cab0eedd43a24fbeb359caf6160ef (MIT)."
+    },
+    {
+      "path": "patches/0011-chat-organization-app-state.patch",
+      "sha256": "4ea450fd81edc67c6ed8b587a46f38c898460c8f733d4d4ab4d1e8a15766b98a",
+      "reason": "Use signed app-state chat favorites and custom lists from aryanchoudharypro/whatsmeow 5469ed5f57ec753581a90298fd578c09d5e64400 (MPL-2.0) with an exact snapshot-version write and no automatic replay."
+    },
+    {
+      "path": "patches/0012-signed-contact-removal.patch",
+      "sha256": "7ed54f60fa091a79e64f048e8bf63ccac7e5276fb6a4cc0dec9b4c9a99ed64ce",
+      "reason": "Encode signed REMOVE mutations for saved contacts using the previous value MAC, backported from aryanchoudharypro/whatsmeow 5469ed5f57ec753581a90298fd578c09d5e64400 (MPL-2.0)."
     }
   ],
-  "vendoredTreeSha256": "562a23884350cffa1c45b354cdd3662f3ad5478dcf6ef05a7b8e372ed2cf3cb8",
+  "vendoredTreeSha256": "d270ca84c1b4715c584fc90a9e6e2b5eef23d6ad90d8bb7d51c5c6def5c6c6c0",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"

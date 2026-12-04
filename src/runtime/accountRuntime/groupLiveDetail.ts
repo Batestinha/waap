@@ -1,5 +1,6 @@
 import type { GroupInspectionSummary } from '../../platform/governance/groups/groupManager';
 import type {
+  CommunityLinkedGroup,
   GroupCapabilities,
   GroupControlReadOptions,
   GroupMetadataSnapshot,
@@ -7,11 +8,13 @@ import type {
   TransportPrivateProbeHealthReport
 } from '../../platform/transport/transportTypes';
 import {
+  nativeControlRoleSnapshot,
   nativeControlStates,
   nativeControlTargetKind,
   resolveNativeControlIdentitySnapshot,
   type NativeControlIdentityResolver,
-  type NativeControlIdentitySnapshot
+  type NativeControlIdentitySnapshot,
+  type NativeControlRoleSnapshot
 } from '../../platform/whatsappControls/nativeControls';
 
 export const REQUIRED_LIVE_DETAIL_TIMEOUT_MS = 8_000;
@@ -24,10 +27,12 @@ type GroupLiveDetailTransport = Pick<TransportAdapter,
   | 'getCurrentBotWid'
   | 'getPrivateProbeStatuses'
   | 'canSendGroupHistoryBundle'
->;
+> & Partial<Pick<TransportAdapter, 'getCommunityLinkedGroups' | 'operateNativeGroupSettings'>>;
 
 export interface GroupLiveDetailResult {
   status: GroupInspectionSummary | null;
+  linkedGroups?: CommunityLinkedGroup[] | undefined;
+  observedAt?: string | undefined;
   metadata?: GroupMetadataSnapshot | undefined;
   participants: NativeControlIdentitySnapshot['participants'];
   capabilities?: GroupCapabilities | undefined;
@@ -44,6 +49,7 @@ export async function groupLiveDetail(input: {
   getCachedStatus(): Promise<GroupInspectionSummary | null>;
   transport: GroupLiveDetailTransport;
   identities: NativeControlIdentityResolver;
+  includeDirectory?: boolean | undefined;
 }): Promise<GroupLiveDetailResult> {
   // Keep optional enrichment from competing with fail-closed role evidence for
   // the stable transport lane or host resources during Web degradation.
@@ -51,10 +57,12 @@ export async function groupLiveDetail(input: {
     input,
     Date.now() + REQUIRED_LIVE_DETAIL_TIMEOUT_MS
   );
-  const optional = await resolveOptionalEvidence(
-    input,
-    Date.now() + OPTIONAL_LIVE_DETAIL_TIMEOUT_MS
-  );
+  const optionalDeadline = Date.now() + OPTIONAL_LIVE_DETAIL_TIMEOUT_MS;
+  const [optional, relation] = await Promise.all([
+    resolveOptionalEvidence(input, optionalDeadline),
+    resolveCommunityRelation(input, required.metadata, required.identity?.botIdentityId, optionalDeadline)
+  ]);
+  const warnings = [...optional.warnings, ...relation.warnings];
   const identity = required.errors.length === 0 ? required.identity : undefined;
   const capabilities = required.metadata && identity
     ? groupCapabilitiesFromRequiredEvidence(required.metadata, identity)
@@ -65,15 +73,19 @@ export async function groupLiveDetail(input: {
         metadata: required.metadata,
         identity,
         capabilities,
+        parentRole: relation.parentRole,
         privateProbeStatuses: optional.privateProbes?.probes,
         targetFeatures: {
-          groupHistoryBundleSend: optional.groupHistoryBundleSend
+          groupHistoryBundleSend: optional.groupHistoryBundleSend,
+          socketGroupWorkflow: Boolean(input.transport.operateNativeGroupSettings)
         }
       })
     : undefined;
 
   return {
     status: optional.status,
+    ...(relation.linkedGroups !== undefined ? { linkedGroups: relation.linkedGroups } : {}),
+    ...(required.metadata && identity ? { observedAt: new Date().toISOString() } : {}),
     ...(required.metadata ? { metadata: required.metadata } : {}),
     participants: identity?.participants ?? [],
     ...(capabilities ? { capabilities } : {}),
@@ -81,9 +93,55 @@ export async function groupLiveDetail(input: {
     ...(identity?.botIdentityId ? { botIdentityId: identity.botIdentityId } : {}),
     ...(nativeControls ? { nativeControls } : {}),
     ...(optional.privateProbes ? { privateProbes: optional.privateProbes } : {}),
-    ...(optional.warnings.length ? { liveWarnings: optional.warnings } : {}),
+    ...(warnings.length ? { liveWarnings: warnings } : {}),
     ...(required.errors.length ? { liveError: requiredLiveDetailError(required.errors) } : {})
   };
+}
+
+async function resolveCommunityRelation(
+  input: {
+    transport: GroupLiveDetailTransport;
+    identities: NativeControlIdentityResolver;
+    includeDirectory?: boolean | undefined;
+  },
+  metadata: GroupMetadataSnapshot | undefined,
+  botIdentityId: string | undefined,
+  deadline: number
+): Promise<{
+  warnings: string[];
+  parentRole?: NativeControlRoleSnapshot['botCommunityRole'] | undefined;
+  linkedGroups?: CommunityLinkedGroup[] | undefined;
+}> {
+  const warnings: string[] = [];
+  if (metadata?.isCommunity && input.includeDirectory && input.transport.getCommunityLinkedGroups) {
+    const directory = await captureLiveDetailEvidence(
+      'linked community groups', input.transport.getCommunityLinkedGroups(metadata.chatId),
+      deadline, OPTIONAL_LIVE_DETAIL_TIMEOUT_MS, warnings
+    );
+    return directory.ok ? { warnings, linkedGroups: directory.value } : { warnings };
+  }
+  if (!metadata?.linkedParent || !botIdentityId) return { warnings };
+
+  const readDeadline = groupControlReadDeadline(deadline, OPTIONAL_LIVE_DETAIL_TIMEOUT_MS);
+  try {
+    const parentRole = await captureLiveDetailEvidence('parent community role', (async () => {
+      const participants = await input.transport.getGroupParticipants(
+        metadata.linkedParent!, interactiveWhatsmeowReadOptions(readDeadline.signal)
+      );
+      const admins = participants.filter((participant) => !participant.snapshotAt && (participant.isAdmin || participant.isSuperAdmin));
+      const resolved = await resolveNativeControlIdentitySnapshot({ participants: admins, identities: input.identities });
+      if (resolved.resolutionErrors.length) throw new Error(resolved.resolutionErrors.join(', '));
+      const identity = {
+        ...resolved,
+        botIdentityId,
+        participants: resolved.participants.map((participant) => ({ ...participant, isBot: participant.identityId === botIdentityId }))
+      };
+      return nativeControlRoleSnapshot({ targetKind: 'community', identity }).botCommunityRole;
+    })(), deadline, OPTIONAL_LIVE_DETAIL_TIMEOUT_MS, warnings);
+    return parentRole.ok ? { warnings, parentRole: parentRole.value } : { warnings };
+  } finally {
+    readDeadline.clear();
+  }
 }
 
 async function resolveRequiredEvidence(
@@ -223,20 +281,21 @@ function groupCapabilitiesFromRequiredEvidence(
     : {};
   const isAnnounce = metadata.isCommunityAnnounce === true || raw.isAnnounce === true;
   const membersCanAdd = raw.memberAddMode === 'all_member_add';
+  const canChangeInfo = botIsAdmin || (botIsMember && raw.isLocked === false);
   return {
     botIsMember,
     botIsAdmin,
     botIsSuperAdmin,
     canSend: botIsMember && (!isAnnounce || botIsAdmin),
-    canChangeInfo: botIsAdmin,
-    canAddMembers: botIsAdmin || membersCanAdd,
+    canChangeInfo,
+    canAddMembers: botIsAdmin || (botIsMember && membersCanAdd),
     canRemoveMembers: botIsAdmin,
     canPromoteDemote: botIsAdmin,
     canDeleteMessages: botIsAdmin,
     canApproveMembers: botIsAdmin,
     canManageInvite: botIsAdmin,
-    canSetSubject: botIsAdmin,
-    canSetDescription: botIsAdmin
+    canSetSubject: canChangeInfo,
+    canSetDescription: canChangeInfo
   };
 }
 

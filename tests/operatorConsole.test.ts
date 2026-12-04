@@ -4011,8 +4011,8 @@ describe('operator console', () => {
     expect(app).not.toContain('communityRows');
     expect(app).not.toContain('communityDisplayName ??');
     expect(app).not.toContain('communityName ??');
-    // The only use left is clearing a stale ?communityId= parameter when the account changes (app/accountSelection.ts).
-    expect(app.split('communityId').length - 1).toBe(1);
+    // Archive navigation still clears the legacy filter on account changes.
+    expect(app).not.toMatch(/\.(?:get|set|has)\(\s*['"]communityId['"]\s*[),]/);
     expect(readFileSync(path.resolve('src/platform/operatorConsole/client/src/app/accountSelection.ts'), 'utf8')).toContain("'groupId', 'communityId', 'cursor'");
     expect(app).not.toContain('Not in Groups & Communities');
     expect(app).not.toContain('function chatArchiveManagedGroupsBody');

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"go.mau.fi/util/exslices"
+	"google.golang.org/protobuf/proto"
 
 	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/store"
@@ -852,6 +853,14 @@ func (cli *Client) parseGroupNode(groupNode *waBinary.Node) (*types.GroupInfo, e
 		case "parent":
 			group.IsParent = true
 			group.DefaultMembershipApprovalMode = childAG.OptionalString("default_membership_approval_mode")
+		case "hidden_group":
+			group.HiddenSubgroup = proto.Bool(true)
+		case "general_chat":
+			group.IsGeneralChat = true
+		case "limit_sharing_enabled":
+			group.AdvancedChatPrivacy = proto.Bool(true)
+		case "limit_sharing_disabled":
+			group.AdvancedChatPrivacy = proto.Bool(false)
 		case "incognito":
 			group.IsIncognito = true
 		case "membership_approval_mode":
@@ -867,6 +876,9 @@ func (cli *Client) parseGroupNode(groupNode *waBinary.Node) (*types.GroupInfo, e
 		}
 	}
 
+	if group.AdvancedChatPrivacy == nil && !group.IsParent {
+		group.AdvancedChatPrivacy = proto.Bool(false)
+	}
 	return &group, ag.Error()
 }
 
@@ -883,9 +895,14 @@ func parseGroupLinkTargetNode(groupNode *waBinary.Node) (types.GroupLinkTarget, 
 		}
 	}
 	_, general := groupNode.GetOptionalChildByTag("general_chat")
+	var hidden *bool
+	if _, ok := groupNode.GetOptionalChildByTag("hidden_group"); ok {
+		hidden = proto.Bool(true)
+	}
 	return types.GroupLinkTarget{
 		JID:              jidKey,
 		IsGeneralChat:    general,
+		HiddenSubgroup:   hidden,
 		ParticipantCount: count,
 		GroupName: types.GroupName{
 			Name:      ag.OptionalString("subject"),

@@ -1,7 +1,8 @@
 import type { BinaryNode, WASocket } from '@whiskeysockets/baileys';
 import type {
   CommunityGroupSuggestion,
-  CommunityGroupSuggestionRejectionResult
+  CommunityGroupSuggestionRejectionResult,
+  CommunitySuggestionOperation
 } from './transportTypes';
 import { TransportRateLimitError } from './transportErrors';
 
@@ -93,6 +94,71 @@ export async function rejectBaileysCommunityGroupSuggestion(
     return { status: 'already-absent' };
   }
   throw new Error('WhatsApp reported the community group suggestion as absent, but strict readback still returned it.');
+}
+
+/** The Baileys fork's suggestion mutations with candidate payloads from Cobalt's typed stanzas. */
+export async function mutateBaileysCommunitySuggestion(
+  socket: CommunitySuggestionSocket,
+  communityJid: string,
+  hintGroupJid: string,
+  operation: CommunitySuggestionOperation
+): Promise<{ status: 'submitted' | 'approved'; childGroupJid: string }> {
+  assertGroupJid(communityJid, 'communityJid');
+  assertJoinedSubgroupHintJid(communityJid, hintGroupJid);
+  const requestId = requiredRequestId(socket.generateMessageTag());
+
+  if (operation.kind === 'approve') {
+    const proposed = { communityJid, childGroupJid: operation.childGroupJid, creatorJid: operation.creatorJid };
+    assertCommunityGroupSuggestion(proposed);
+    const matches = matchingSuggestions(await listBaileysCommunityGroupSuggestions(socket, communityJid, hintGroupJid), proposed);
+    if (matches.length !== 1 || !matches[0]) throw new Error('Refresh the community and choose an exact current suggestion.');
+    const iq = buildCommunitySuggestionDecisionIq(requestId, matches[0]);
+    const response = assertIqResult(await socket.query(iq), requestId, 'community group suggestion approval');
+    const approval = onlyChild(response, 'sub_group_suggestions_action', 'community group suggestion approval');
+    const approved = onlyChild(approval, 'approve', 'community group suggestion approval');
+    const row = onlyChild(approved, 'sub_group_suggestion', 'community group suggestion approval');
+    if (row.attrs.error || nodeChildren(row, 'approved group').length ||
+        row.attrs.creator !== proposed.creatorJid || row.attrs.jid !== proposed.childGroupJid) {
+      throw new Error('WhatsApp did not confirm the requested subgroup approval.');
+    }
+    const current = await listBaileysCommunityGroupSuggestions(socket, communityJid, hintGroupJid);
+    if (matchingSuggestions(current, proposed).length) throw new Error('WhatsApp still lists that suggestion as pending.');
+    return { status: 'approved', childGroupJid: proposed.childGroupJid };
+  }
+
+  const hidden = operation.hidden ? [{ tag: 'hidden_group', attrs: {} }] : [];
+  let contents: BinaryNode[];
+  if (operation.kind === 'submit') {
+    assertGroupJid(operation.childGroupJid, 'childGroupJid');
+    if (operation.childGroupJid === communityJid) throw new Error('Choose a separate group to suggest.');
+    contents = [{ tag: 'group', attrs: { jid: operation.childGroupJid }, content: hidden }];
+  } else {
+    const subject = operation.title.trim();
+    if (!subject || subject.length > 100) throw new Error('Choose a non-empty subgroup name up to 100 characters.');
+    contents = [{ tag: 'subject', attrs: {}, content: Buffer.from(subject, 'utf8') }, ...hidden];
+  }
+  const created = assertIqResult(await socket.query({
+    tag: 'iq', attrs: { id: requestId, type: 'set', xmlns: 'w:g2', to: communityJid },
+    content: [{ tag: 'sub_group_suggestion', attrs: {}, content: contents }]
+  }), requestId, 'community group suggestion submission');
+  const suggestion = onlyChild(created, 'sub_group_suggestion', 'community group suggestion submission');
+  const row = operation.kind === 'submit'
+    ? onlyChild(suggestion, 'group', 'community group suggestion submission')
+    : suggestion;
+  if (operation.kind === 'submit-new') {
+    assertUserJid(requiredAttribute(row, 'creator', 'new group suggestion'), 'new group suggestion creator');
+  }
+  const childGroupJid = requiredAttribute(row, 'jid', 'suggested group');
+  assertGroupJid(childGroupJid, 'suggested group');
+  if (row.attrs.error || nodeChildren(row, 'suggested group').length ||
+      (operation.kind === 'submit' && childGroupJid !== operation.childGroupJid)) {
+    throw new Error('WhatsApp did not confirm the requested subgroup suggestion.');
+  }
+  return { status: 'submitted', childGroupJid };
+}
+
+function buildCommunitySuggestionDecisionIq(requestId: string, suggestion: CommunityGroupSuggestion): BinaryNode {
+  return buildCommunitySuggestionActionIq({ requestId, suggestion, action: 'approve' });
 }
 
 export function buildCommunityGroupSuggestionsMexIq(input: {
@@ -206,6 +272,14 @@ export function buildRejectCommunityGroupSuggestionIq(input: {
   requestId: string;
   suggestion: CommunityGroupSuggestion;
 }): BinaryNode {
+  return buildCommunitySuggestionActionIq({ ...input, action: 'reject' });
+}
+
+function buildCommunitySuggestionActionIq(input: {
+  requestId: string;
+  suggestion: CommunityGroupSuggestion;
+  action: 'reject' | 'approve';
+}): BinaryNode {
   assertRequestId(input.requestId);
   assertCommunityGroupSuggestion(input.suggestion);
   return {
@@ -220,7 +294,7 @@ export function buildRejectCommunityGroupSuggestionIq(input: {
       tag: 'sub_group_suggestions_action',
       attrs: {},
       content: [{
-        tag: 'reject',
+        tag: input.action,
         attrs: {},
         content: [{
           tag: 'sub_group_suggestion',

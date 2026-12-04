@@ -562,13 +562,21 @@ func (cli *Client) SendAppState(ctx context.Context, patch appstate.PatchInfo) e
 	return cli.sendAppState(ctx, patch, true)
 }
 
-func (cli *Client) sendAppState(ctx context.Context, patch appstate.PatchInfo, allowRetry bool) error {
+// SendAppStateAtVersion submits a snapshot replacement only at the version the caller read.
+func (cli *Client) SendAppStateAtVersion(ctx context.Context, patch appstate.PatchInfo, version uint64) error {
+	return cli.sendAppState(ctx, patch, false, version)
+}
+
+func (cli *Client) sendAppState(ctx context.Context, patch appstate.PatchInfo, allowRetry bool, expectedVersion ...uint64) error {
 	if cli == nil {
 		return ErrClientIsNil
 	}
 	version, hash, err := cli.Store.AppState.GetAppStateVersion(ctx, string(patch.Type))
 	if err != nil {
 		return err
+	}
+	if len(expectedVersion) != 0 && version != expectedVersion[0] {
+		return fmt.Errorf("%w: app state advanced, refresh and retry", ErrAppStateUpdate)
 	}
 	// TODO create new key instead of reusing the primary client's keys
 	latestKeyID, err := cli.Store.AppStateKeys.GetLatestAppStateSyncKeyID(ctx)

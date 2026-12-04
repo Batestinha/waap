@@ -53,7 +53,7 @@ func (s *Server) handleGroupProperty(w http.ResponseWriter, r *http.Request) {
 	}
 	setting := r.PathValue("setting")
 	switch setting {
-	case "community-member-add", "community-group-create", "report-to-admin":
+	case "community-member-add", "community-group-create", "report-to-admin", "advanced-chat-privacy":
 		if request.Enabled == nil {
 			writeError(w, http.StatusBadRequest, "enabled is required")
 			return
@@ -91,6 +91,11 @@ func (s *Server) handleGroupProperty(w http.ResponseWriter, r *http.Request) {
 	case "community-group-create":
 		matches = func(current *types.GroupInfo) bool { return current.AllowNonAdminSubGroupCreation == *request.Enabled }
 		apply = func() error { return client.SetCommunityGroupCreatePermission(ctx, info.JID, *request.Enabled) }
+	case "advanced-chat-privacy":
+		matches = func(current *types.GroupInfo) bool {
+			return current.AdvancedChatPrivacy != nil && *current.AdvancedChatPrivacy == *request.Enabled
+		}
+		apply = func() error { return client.SetGroupAdvancedChatPrivacy(ctx, info.JID, *request.Enabled) }
 	case "report-to-admin":
 		matches = func(current *types.GroupInfo) bool { return current.AllowAdminReports == *request.Enabled }
 		apply = func() error { return client.SetGroupAdminReports(ctx, info.JID, *request.Enabled) }

@@ -27,7 +27,7 @@ const FORMATS:Array<{format:ComposerFormat;label:string;icon:ReactElement}> = [
 ];
 const LABELS:Record<string,string> = {text:'Text',media:'Photo, video or audio',document:'Document',sticker:'Sticker', 'sticker-pack':'Sticker pack',poll:'Poll',event:'Event',location:'Location',contacts:'Contact cards'};
 
-export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string;onQueued?:()=>void;compact?:boolean;reply?:ReplySelection|null;onReplyConsumed?:()=>void}):ReactElement {
+export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string;onQueued?:()=>void;compact?:boolean;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void}):ReactElement {
   const {message} = App.useApp();
   const key = `${props.runtimeBindingId}:${props.chatId}`;
   const [eventStarts,setEventStarts]=useState('');
@@ -110,6 +110,14 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     if(!choice)return false;
     event.preventDefault();format(choice);return true;
   };
+  useEffect(() => {
+    if (!props.sharedContact) return;
+    setKind('contacts');
+    setCardName(props.sharedContact.name);
+    setCardPhone(props.sharedContact.phone);
+    props.onSharedContactConsumed?.();
+  }, [props.sharedContact, props.onSharedContactConsumed]);
+
   const formatBar = <div className="composer-format-bar" role="toolbar" aria-label="Text formatting">{FORMATS.map(item => <Button key={item.format} type="text" size="small" icon={item.icon} aria-label={item.label} title={item.label} onMouseDown={event => event.preventDefault()} onClick={() => format(item.format)}/>)}</div>;
   const upload = async (file:File,recorded=false) => {
     const startedKey=key;setBusy(true);setFailure('');if(kind !== 'sticker-pack')setAttachment(null);

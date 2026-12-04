@@ -69,6 +69,7 @@ export function buildBaileysCommunityCandidateCreateIq(input: {
   parentCommunityJid: string;
   creatorEvidence: GroupParticipantIdentityEvidence;
   membershipApprovalMode?: boolean | undefined;
+  hidden?: boolean | undefined;
   privacyToken?: Uint8Array | undefined;
 }): BinaryNode {
   assertNonEmpty(input.requestId, 'request id');
@@ -116,6 +117,7 @@ export function buildBaileysCommunityCandidateCreateIq(input: {
           tag: 'linked_parent',
           attrs: { jid: input.parentCommunityJid }
         },
+        ...(input.hidden ? [{ tag: 'hidden_group', attrs: {} }] : []),
         ...(input.membershipApprovalMode ? [{
           tag: 'membership_approval_mode', attrs: {}, content: [{ tag: 'group_join', attrs: { state: 'on' } }]
         }] : [])

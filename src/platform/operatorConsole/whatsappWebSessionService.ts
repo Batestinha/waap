@@ -420,7 +420,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   }
 
   async integration(viewerId: string, raw: unknown) {
-    const { action } = z.object({ action: z.enum(['tree', 'focus', 'activate', 'copy', 'paste', 'screenshot', 'image', 'drop', 'location', 'notifications']) }).parse(raw);
+    const { action } = z.object({ action: z.enum(['tree', 'focus', 'activate', 'copy', 'paste', 'screenshot', 'image', 'drop', 'location', 'notifications', 'open-chat-panel']) }).parse(raw);
     const viewer = this.viewers.get(viewerId);
     const engine = this.engine;
     const authorize = () => {
@@ -457,6 +457,18 @@ export class OperatorConsoleWhatsAppWebSessionService {
       if (this.locationRequest?.id !== position.id || this.locationRequest.viewer !== viewer) throw new Error('Location request expired.');
       this.locationRequest = null;
       return run({ action: 'location', id: position.id, point: position.point });
+    }
+    if (action === 'open-chat-panel') {
+      const input = z.object({
+        chatId: z.string().regex(/^[A-Za-z0-9_-]+@(g\.us|s\.whatsapp\.net|c\.us|lid)$/).max(128),
+        panel: z.enum(['chat', 'info', 'search', 'media', 'starred', 'privacy', 'security', 'report', 'lock', 'call'])
+      }).parse(raw);
+      const identity = await this.identityStatusForSession(viewer.whatsAppSessionId, true);
+      authorize();
+      if (identity.identityStatus !== 'matched' || !identity.observedWid) {
+        throw Object.assign(new Error('The linked WhatsApp account could not be verified.'), { statusCode: 409 });
+      }
+      return run({ action, ...input, expectedWid: identity.observedWid });
     }
     if (action === 'tree') return run({ action: 'tree' });
     if (action === 'focus' || action === 'activate') {

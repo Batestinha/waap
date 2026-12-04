@@ -430,6 +430,7 @@ export interface CommunityLinkedGroup extends KnownGroup {
   isCommunityAnnounce?: boolean | undefined;
   isDefaultSubgroup?: boolean | undefined;
   isGeneralSubgroup?: boolean | undefined;
+  isHidden?: boolean | undefined;
 }
 
 export interface CommunityGroupSuggestion {
@@ -652,6 +653,7 @@ export interface CommunitySubgroupLinkOptions {
    * fall back to a standalone <links> mutation when provider readback lags.
    */
   mutationPolicy?: 'allow' | 'verify_only' | undefined;
+  hidden?: boolean | undefined;
 }
 
 /** Exact provider target frozen by a prior invite-v4 result, with IAS evidence for correlation. */
@@ -934,6 +936,7 @@ export interface GroupMetadataSnapshot {
   isCommunity?: boolean | undefined;
   isCommunityAnnounce?: boolean | undefined;
   isHidden?: boolean | undefined;
+  isGeneralSubgroup?: boolean | undefined;
   metadataKeys: string[];
   source: 'chat.groupMetadata' | 'pupPage.WWebJS.getChatModel' | 'pupPage.groupMetadataCollection' | 'whatsmeow.GetGroupInfo' | 'baileys.groupMetadata' | 'not-found';
   raw?: JsonValue | undefined;
@@ -960,6 +963,7 @@ export interface KnownChat {
 
 export interface GroupParticipant {
   wid: string;
+  memberTag?: string | undefined;
   displayName?: string;
   isAdmin: boolean;
   isSuperAdmin: boolean;
@@ -1359,7 +1363,10 @@ export interface TransportAdapter {
   getKnownContacts(): Promise<KnownContact[]>;
   getUserProfileNames(wids: string[]): Promise<WhatsAppUserProfileNames[]>;
   isKnownContact(wid: string, options?: ProviderPinnedContactOptions): Promise<boolean>;
-  saveContactToAddressBook(wid: string, contactName: string): Promise<void>;
+  saveContactToAddressBook(wid: string, contactName: string, profile?: {
+    firstName: string;
+    syncToAddressBook?: boolean | undefined;
+  }): Promise<void>;
   /**
    * Adds (or removes) 1–30 WebP stickers to the bot account's favourite stickers,
    * the sticker collection WhatsApp syncs to all of the account's devices (whatsmeow only).
@@ -1378,7 +1385,8 @@ export interface TransportAdapter {
     title: string,
     parentCommunityJid: string,
     creatorEvidence: GroupParticipantIdentityEvidence,
-    membershipApprovalMode?: boolean
+    membershipApprovalMode?: boolean,
+    options?: { hidden?: boolean | undefined }
   ): Promise<CreatedCommunitySubgroupCandidate>;
   createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity>;
   deactivateCommunity(chatId: string): Promise<void>;

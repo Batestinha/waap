@@ -93,6 +93,9 @@ var supportedMethods = []string{
 	"getUserProfileNames",
 	"isKnownContact",
 	"saveContactToAddressBook",
+	"operateNativeContact",
+	"operateNativeChatSettings",
+	"operateNativeGroupSettings",
 	"setFavoriteStickers", "listFavoriteStickers", "getFavoriteSticker",
 	"setAccountDisplayName",
 	"getGroupMetadataSnapshot",
@@ -171,6 +174,17 @@ type Server struct {
 	messageObservations    map[string]*messageObservationState
 	groupSettingsMu        sync.Mutex
 	contactSaveMu          sync.Mutex
+	contactSyncFlags       map[types.JID]observedContactSyncFlag
+	chatPreferenceMu       sync.Mutex
+	chatPreferences        map[types.JID]observedChatPreferences
+	chatPreferenceOwner    string
+	chatOrganizationMu     sync.Mutex
+	chatOrganizationOwner  string
+	chatFavoritesSnapshot  *nativeOrganizationSnapshot
+	chatListsSnapshot      *nativeOrganizationSnapshot
+	groupActivityMu        sync.Mutex
+	groupActivityOwner     string
+	groupActivity          map[types.JID]*observedGroupActivity
 	profileLookupMu        sync.Mutex
 	appStateRecoveryMu     sync.Mutex
 	appStateRecovery       map[string]*appStateRecoveryState
@@ -279,6 +293,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/contact-aliases", s.handleContactAliases)
 	mux.HandleFunc("GET /v1/is-known-contact", s.handleIsKnownContact)
 	mux.HandleFunc("POST /v1/contacts/save", s.handleSaveContact)
+	mux.HandleFunc("POST /v1/contacts/settings", s.handleNativeContactSettings)
+	mux.HandleFunc("POST /v1/chats/settings", s.handleNativeChatSettings)
+	mux.HandleFunc("POST /v1/groups/settings/workflow", s.handleNativeGroupWorkflow)
 	mux.HandleFunc("POST /v1/stickers/favorites", s.handleFavoriteStickers)
 	mux.HandleFunc("GET /v1/stickers/favorites", s.handleFavoriteStickerList)
 	mux.HandleFunc("GET /v1/stickers/favorites/{stickerId}", s.handleFavoriteStickerImage)
@@ -1761,7 +1778,8 @@ func (s *Server) handleCommunityLinkedGroups(w http.ResponseWriter, r *http.Requ
 			IsDefaultSubgroup:   group.IsDefaultSubGroup,
 			IsGeneralSubgroup:   group.IsGeneralChat,
 			ParticipantCount:    group.ParticipantCount,
-			IsCommunityAnnounce: group.IsDefaultSubGroup,
+			IsCommunityAnnounce: group.IsDefaultSubGroup && !group.IsGeneralChat,
+			IsHidden:            group.HiddenSubgroup,
 		})
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -1934,16 +1952,38 @@ func (s *Server) handleSaveContact(w http.ResponseWriter, r *http.Request) {
 	}
 	s.contactSaveMu.Lock()
 	defer s.contactSaveMu.Unlock()
+	patch := buildSaveContactPatch(targetJID, contactName, pnJID, lidJID)
+	action := patch.Mutations[0].Value.GetContactAction()
+	if request.FirstName != nil {
+		action.FirstName = proto.String(strings.TrimSpace(*request.FirstName))
+	}
+	if request.SyncToAddressBook != nil {
+		action.SaveOnPrimaryAddressbook = request.SyncToAddressBook
+	}
+	aliases := appendUniqueJID(appendUniqueJID([]types.JID{targetJID}, pnJID), lidJID)
 	err = saveContactWithRecovery(
 		func() error {
-			return client.SendAppState(r.Context(), buildSaveContactPatch(targetJID, contactName, pnJID, lidJID))
+			return client.SendAppState(r.Context(), patch)
 		},
 		func() error {
 			return client.FetchAppState(r.Context(), appstate.WAPatchCriticalUnblockLow, true, false)
 		},
 		func() bool {
-			contact, readErr := client.Store.Contacts.GetContact(r.Context(), targetJID)
-			return readErr == nil && contactMatchesSavedName(contact, contactName)
+			for attempt := 0; attempt < 3; attempt++ {
+				contact, readErr := client.Store.Contacts.GetContact(r.Context(), targetJID)
+				if readErr != nil {
+					return false
+				}
+				syncFlag := s.getContactSyncFlag(client, aliases)
+				if contactMatchesSavedFields(contact, contactName, action.GetFirstName(), request.SyncToAddressBook, syncFlag) {
+					return true
+				}
+				// SendAppState records names synchronously and dispatches the signed contact event asynchronously.
+				if request.SyncToAddressBook == nil || attempt == 2 || sleepWithContext(r.Context(), 250*time.Millisecond) != nil {
+					return false
+				}
+			}
+			return false
 		},
 	)
 	if err != nil {
@@ -2001,7 +2041,7 @@ func (s *Server) handleGroupParticipants(w http.ResponseWriter, r *http.Request)
 		writeProviderError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, groupParticipants(r.Context(), client, info))
+	writeJSON(w, http.StatusOK, s.groupParticipants(r.Context(), client, info))
 }
 
 func (s *Server) handleGroupParticipantSnapshot(w http.ResponseWriter, r *http.Request) {
@@ -2021,7 +2061,7 @@ func (s *Server) handleGroupParticipantSnapshot(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusServiceUnavailable, "authoritative bot identity is unavailable")
 		return
 	}
-	participants := groupParticipants(r.Context(), client, info)
+	participants := s.groupParticipants(r.Context(), client, info)
 	writeJSON(w, http.StatusOK, rpc.GroupParticipantSnapshot{
 		Participants: participants,
 		ProviderID:   providerID,
@@ -2032,16 +2072,18 @@ func (s *Server) handleGroupParticipantSnapshot(w http.ResponseWriter, r *http.R
 	})
 }
 
-func groupParticipants(
+func (s *Server) groupParticipants(
 	ctx context.Context,
 	client *whatsmeow.Client,
 	info *types.GroupInfo,
 ) []rpc.GroupParticipant {
 	participants := make([]rpc.GroupParticipant, 0, len(info.Participants))
+	tags := s.groupMemberTags(info.JID)
 	for _, participant := range info.Participants {
 		participants = append(participants, rpc.GroupParticipant{
 			WID:          participant.JID.String(),
 			DisplayName:  groupParticipantDisplayName(ctx, client, participant),
+			MemberTag:    tags[participant.JID.ToNonAD()].Tag,
 			IsAdmin:      participant.IsAdmin,
 			IsSuperAdmin: participant.IsSuperAdmin,
 		})
@@ -2068,20 +2110,21 @@ func (s *Server) groupCapabilities(info *types.GroupInfo) rpc.GroupCapabilities 
 		}
 	}
 	botIsAdmin := bot != nil && (bot.IsAdmin || bot.IsSuperAdmin)
+	canChangeInfo := botIsAdmin || (bot != nil && !info.IsLocked)
 	return rpc.GroupCapabilities{
 		BotIsMember:       bot != nil,
 		BotIsAdmin:        botIsAdmin,
 		BotIsSuperAdmin:   bot != nil && bot.IsSuperAdmin,
 		CanSend:           bot != nil && (!info.IsAnnounce || botIsAdmin),
-		CanChangeInfo:     botIsAdmin,
-		CanAddMembers:     botIsAdmin || info.MemberAddMode == types.GroupMemberAddModeAllMember,
+		CanChangeInfo:     canChangeInfo,
+		CanAddMembers:     botIsAdmin || (bot != nil && info.MemberAddMode == types.GroupMemberAddModeAllMember),
 		CanRemoveMembers:  botIsAdmin,
 		CanPromoteDemote:  botIsAdmin,
 		CanDeleteMessages: botIsAdmin,
 		CanApproveMembers: botIsAdmin,
 		CanManageInvite:   botIsAdmin,
-		CanSetSubject:     botIsAdmin,
-		CanSetDescription: botIsAdmin,
+		CanSetSubject:     canChangeInfo,
+		CanSetDescription: canChangeInfo,
 	}
 }
 
@@ -2749,6 +2792,9 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	s.favoriteStickerLoadMu.Unlock()
 	catalog := &nativeChatList{}
 	client.AddEventHandler(func(evt any) {
+		if contact, ok := evt.(*events.Contact); ok {
+			s.observeContactSyncFlag(client, contact)
+		}
 		catalog.observe(evt)
 		s.handleWhatsmeowEvent(evt)
 	})
@@ -2759,6 +2805,7 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		s.pollAccountID = platformUserWid(*device.ID)
 	}
 	s.client = client
+	s.contactSyncFlags = make(map[types.JID]observedContactSyncFlag)
 	s.knownChats = catalog
 	s.started = true
 	s.mu.Unlock()
@@ -3072,6 +3119,8 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		if s.sensitiveObservationExcluded(event) {
 			return
 		}
+		s.observeConversationPreferenceMessage(event)
+		s.observeGroupMemberTag(event)
 		stateUpdate, isObjectStateUpdate, err := s.normalizeObjectStateUpdate(event)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "process incoming object state update: %v\n", err)
@@ -3163,6 +3212,7 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.storeHistorySync(event)
 		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})
 	case *events.GroupInfo:
+		s.observeGroupDepartures(event)
 		for _, change := range s.normalizeGroupInfoParticipantChanges(event) {
 			s.publishParticipantChange(change)
 		}
@@ -3992,10 +4042,16 @@ func (s *Server) storeHistorySync(event *events.HistorySync) {
 	if err != nil || event.Data == nil {
 		return
 	}
+	s.observeGroupHistory(event)
 	for _, conversation := range event.Data.GetConversations() {
 		chat, err := parseJID(conversation.GetID())
 		if err != nil {
 			continue
+		}
+
+		if isSaveableContactJID(chat) {
+			s.recordConversationPreferences(appStateChatAddress(context.Background(), client, chat), conversation.EphemeralExpiration, conversation.GetEphemeralSettingTimestamp(),
+				conversation.LimitSharing, conversation.GetLimitSharingSettingTimestamp())
 		}
 		parsedMessages := make([]*events.Message, 0, len(conversation.GetMessages()))
 		for _, item := range conversation.GetMessages() {
@@ -7420,7 +7476,6 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 		"isAnnounce",
 		"isLocked",
 		"isParent",
-		"isHidden",
 		"linkedParent",
 		"memberAddMode",
 		"membershipApprovalMode",
@@ -7435,7 +7490,8 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 		"isLocked":             info.IsLocked,
 		"isParent":             info.IsParent,
 		"isDefaultSubGroup":    info.IsDefaultSubGroup,
-		"isHidden":             info.IsIncognito,
+		"isIncognito":          info.IsIncognito,
+		"isGeneralSubgroup":    info.IsGeneralChat,
 		"memberAddMode":        string(info.MemberAddMode),
 		"joinApprovalRequired": info.IsJoinApprovalRequired,
 		"disappearingTimer":    info.DisappearingTimer,
@@ -7448,6 +7504,14 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 	if !info.LinkedParentJID.IsEmpty() {
 		linkedParent = info.LinkedParentJID.String()
 		raw["linkedParent"] = linkedParent
+	}
+	if info.AdvancedChatPrivacy != nil {
+		raw["advancedChatPrivacy"] = *info.AdvancedChatPrivacy
+		metadataKeys = append(metadataKeys, "advancedChatPrivacy")
+	}
+	if info.HiddenSubgroup != nil {
+		raw["hiddenSubgroup"] = *info.HiddenSubgroup
+		metadataKeys = append(metadataKeys, "hiddenSubgroup")
 	}
 	// Absent when WhatsApp doesn't say: an unknown mode must never look like a set one.
 	if info.MemberLinkMode != "" {
@@ -7469,8 +7533,9 @@ func groupMetadataSnapshot(info *types.GroupInfo) rpc.GroupMetadataSnapshot {
 		DisplayName:         info.Name,
 		LinkedParent:        linkedParent,
 		IsCommunity:         info.IsParent,
-		IsCommunityAnnounce: info.IsDefaultSubGroup && info.IsAnnounce,
-		IsHidden:            info.IsIncognito,
+		IsCommunityAnnounce: info.IsDefaultSubGroup && info.IsAnnounce && !info.IsGeneralChat,
+		IsHidden:            info.HiddenSubgroup,
+		IsGeneralSubgroup:   info.IsGeneralChat,
 		MetadataKeys:        metadataKeys,
 		Source:              "whatsmeow.GetGroupInfo",
 		Raw:                 raw,

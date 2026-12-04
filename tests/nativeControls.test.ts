@@ -44,6 +44,26 @@ describe('native WhatsApp controls', () => {
     ]));
   });
 
+  it('does not default absent hidden visibility to visible or grant a child admin parent powers', () => {
+    const identity = {
+      botIdentityId: 'bot', contacts: [], ownerIdentityIds: [], resolutionErrors: [],
+      participants: [{ identityId: 'bot', wid: 'bot@lid', isBot: true, isAdmin: true, isSuperAdmin: false }]
+    };
+    const input = {
+      targetKind: 'community_child' as const,
+      metadata: { chatId: 'child@g.us', linkedParent: 'community@g.us', source: 'whatsmeow.GetGroupInfo' as const, metadataKeys: [], raw: { isIncognito: true } },
+      identity
+    };
+    const current = nativeControlStates(input).controls;
+    expect(current.find(state => state.descriptor.id === 'community.groupVisibility')?.currentValue).toBeUndefined();
+    expect(current.find(state => state.descriptor.id === 'community.groups.unlink')?.availability.enabled).toBe(false);
+    const parentAdmin = nativeControlStates({
+      ...input, parentRole: 'admin', metadata: { ...input.metadata, isHidden: true }
+    }).controls;
+    expect(parentAdmin.find(state => state.descriptor.id === 'community.groupVisibility')?.currentValue).toBe('hidden');
+    expect(parentAdmin.find(state => state.descriptor.id === 'community.groups.unlink')?.availability.enabled).toBe(true);
+  });
+
   it('requires confirmation before adding recipients or sharing history', () => {
     for (const id of ['community.members.add', 'group.members.add', 'group.messageHistoryOnAdd']) {
       expect(nativeControlById(id)?.dangerous, id).toBe(true);

@@ -194,6 +194,16 @@ describe('Baileys community link protocol boundary', () => {
     });
   });
 
+  it('places the hidden marker on the group being attached', () => {
+    const iq = buildBaileysCommunityMutationIq({
+      requestId: 'link-1', childGroupJid: childJid, parentCommunityJid: parentJid, operation: 'link', hidden: true
+    });
+    expect(iq.content).toEqual([{ tag: 'links', attrs: {}, content: [{
+      tag: 'link', attrs: { link_type: 'sub_group' },
+      content: [{ tag: 'group', attrs: { jid: childJid }, content: [{ tag: 'hidden_group', attrs: {} }] }]
+    }] }]);
+  });
+
   it('preserves exact participant-transfer error 403 without negating group-row success', () => {
     expect(parseBaileysCommunityMutationResponse(linkResponse({
       children: [{
