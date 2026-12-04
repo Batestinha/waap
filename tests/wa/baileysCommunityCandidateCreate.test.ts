@@ -21,6 +21,17 @@ const creatorEvidence = buildGroupParticipantIdentityEvidence({
 const identityAddresses = new IdentityAddressTestDouble();
 
 describe('Baileys community candidate group-create protocol boundary', () => {
+  it('sets hidden visibility in the same request as the parent link', () => {
+    const iq = buildBaileysCommunityCandidateCreateIq({
+      requestId: 'request', subject: 'Hidden subgroup', createKey: 'key',
+      parentCommunityJid: 'community@g.us', creatorEvidence, hidden: true
+    });
+    expect(iq.content).toEqual([expect.objectContaining({ content: expect.arrayContaining([
+      { tag: 'hidden_group', attrs: {} },
+      { tag: 'linked_parent', attrs: { jid: 'community@g.us' } }
+    ]) })]);
+  });
+
   it('requires approval in the initial subgroup creation when requested', () => {
     const iq = buildBaileysCommunityCandidateCreateIq({ requestId: 'request', subject: 'Managed',
       createKey: 'key', parentCommunityJid: 'community@g.us', creatorEvidence,

@@ -756,6 +756,7 @@ function widOptionsForNativeControl(control: NativeControlDescriptor, live: Live
 
 export function GroupDetailWorkspace(props: {
   embedded?: boolean;
+  avatarUrl?: string | undefined;
   conversationPath?: string | undefined;
   selected: { group: GroupSummary; kind: GroupKind } | null;
   runtimeBindingId?: string | undefined;
@@ -843,7 +844,7 @@ export function GroupDetailWorkspace(props: {
 
   if (props.embedded && group) {
     const kind = props.selected?.kind ?? 'standalone';
-    return <EmbeddedGroupSettings group={group} kind={kind} live={live} loading={loading} loadLive={loadLive} run={run}
+    return <EmbeddedGroupSettings avatarUrl={props.avatarUrl} group={group} kind={kind} live={live} loading={loading} loadLive={loadLive} run={run}
       runtimeBindingId={props.runtimeBindingId} nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} />;
   }
 
@@ -930,6 +931,7 @@ function EmbeddedGroupSettings(props: {
   loading: boolean;
   loadLive: () => Promise<void>;
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
+  avatarUrl?: string | undefined;
   runtimeBindingId?: string | undefined;
   nativeCatalogControls?: NativeControlDescriptor[] | undefined;
   modal: ReturnType<typeof App.useApp>['modal'];
@@ -943,9 +945,20 @@ function EmbeddedGroupSettings(props: {
   return <div className="group-settings">
     <LiveDetailFeedback live={props.live} loading={props.loading} onRetry={props.loadLive} />
     <Section>
+      <Space size="middle" align="start">
+        <Avatar size={64} src={props.avatarUrl}>{props.group.displayName.slice(0, 1)}</Avatar>
+        <div>
+          <Typography.Title level={4}>{typeof props.live?.metadata?.displayName === 'string' ? props.live.metadata.displayName : props.group.displayName}</Typography.Title>
+          {typeof recordValue(props.live?.metadata?.raw)?.description === 'string'
+            ? <Typography.Paragraph>{String(recordValue(props.live?.metadata?.raw)?.description)}</Typography.Paragraph> : null}
+        </div>
+      </Space>
       <FactList facts={[
         { label: 'Type', value: kindLabel(props.kind) },
-        { label: 'Members', value: props.live ? `${participants.length}${admins ? ` · ${admins} ${admins === 1 ? 'admin' : 'admins'}` : ''}` : props.loading ? 'Loading…' : 'Unknown' },
+        ...(props.kind === 'child' ? [{
+          label: 'Visibility', value: props.live?.metadata?.isHidden === true ? 'Hidden' : props.live?.metadata?.isHidden === false ? 'Visible' : 'Unknown'
+        }] : []),
+        { label: 'Members', value: props.live && !props.live.liveError ? `${participants.length}${admins ? ` · ${admins} ${admins === 1 ? 'admin' : 'admins'}` : ''}` : props.loading ? 'Loading…' : 'Unknown' },
         { label: 'Bot', value: ENROLLMENT_LABELS[props.group.enrollmentStatus] ?? props.group.enrollmentStatus },
         { label: 'What the bot does', value: MODE_LABELS[props.group.managementMode] ?? props.group.managementMode },
         { label: 'WhatsApp ID', value: null, copy: props.group.chatId, technical: true },

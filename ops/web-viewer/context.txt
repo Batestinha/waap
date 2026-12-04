@@ -13,6 +13,7 @@ src/platform/operatorConsole/whatsappWebPageTools.ts
 src/platform/operatorConsole/whatsappWebRuntime.ts
 src/platform/operatorConsole/whatsappWebViewport.ts
 src/platform/transport/whatsappWebVersion.ts
+src/platform/transport/whatsappWebNavigation.ts
 src/platform/transport/privateProbes/index.ts
 src/platform/transport/privateProbes/codeHash.ts
 src/platform/transport/privateProbes/runner.ts

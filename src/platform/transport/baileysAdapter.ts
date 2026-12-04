@@ -2766,8 +2766,7 @@ export class BaileysAdapter implements TransportAdapter {
       if (pendingEntry.operation === 'link') {
         const linkedGroups = await fetchBaileysCommunityLinkedGroupJids(
           mutationSocket,
-          pendingEntry.parentCommunityJid,
-          pendingEntry.hidden === true
+          pendingEntry.parentCommunityJid
         );
         this.assertCommunityMutationGeneration(operationGeneration);
         if (mutationSocket !== this.socket || !this.ready) {
@@ -2991,7 +2990,8 @@ export class BaileysAdapter implements TransportAdapter {
           socket,
           pendingEntry.operation,
           pendingEntry.childGroupJid,
-          pendingEntry.parentCommunityJid
+          pendingEntry.parentCommunityJid,
+          pendingEntry.hidden === true
         )
       );
       if (mutation.participantFailures.length > 0) {

@@ -4004,7 +4004,7 @@ function createRuntimeAdminActions(input: {
           }
           if (operation.kind === 'direct-privacy' || operation.kind === 'disappearing' || operation.kind === 'mute' || operation.kind === 'unmute') {
             if (input.transport.operateNativeChatSettings) {
-              return input.transport.operateNativeChatSettings(chatId, operation);
+              return input.transport.operateNativeChatSettings(chatId, operation.kind === 'unmute' ? { kind: 'unmute' } : operation);
             }
             if (operation.kind === 'disappearing' || operation.kind === 'direct-privacy') {
               throw httpError(501, 'This account has no socket route for that direct-chat setting.');

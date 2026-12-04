@@ -8,7 +8,7 @@ export type ChatOperation =
   | { kind: 'labels'; labelIds: string[] }
   | { kind: 'message'; messageId: string; action: 'react'; emoji: string }
   | { kind: 'message'; messageId: string; action: 'forward'; destinationChatId: string }
-  | { kind: 'message'; messageId: string; action: 'star' | 'unstar' | 'info' | 'reactions' | 'delete-local' }
+  | { kind: 'message'; messageId: string; action: 'star' | 'unstar' | 'info' | 'reactions' | 'delete-local' | 'keep' | 'unkeep' }
   | { kind: 'message'; messageId: string; action: 'vote'; options: string[] }
   | { kind: 'location'; latitude: number; longitude: number; name?: string | undefined; address?: string | undefined }
   | { kind: 'contacts'; vcards: string[] };

@@ -1177,6 +1177,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         switch(operation.action) {
           case 'react': await message.react(operation.emoji); break;
           case 'forward': await message.forward(operation.destinationChatId); break;
+          case 'keep':
+          case 'unkeep':
+            await whatsappWebLibrary.keepMessage(this.requireLibraryPage(), chat.id._serialized, message.id._serialized, operation.action === 'keep');
+            break;
           case 'star': await message.star(); break;
           case 'unstar': await message.unstar(); break;
           case 'info': return message.getInfo();

@@ -32,6 +32,7 @@ export function ConversationSettings(props: {
   isCommunity?: boolean | undefined;
 }) {
   const { message } = App.useApp();
+  const [pinnedMessages, setPinnedMessages] = useState<{ id: string; body: string }[]>();
   const [detail, setDetail] = useState<ConversationDetails>();
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -122,6 +123,17 @@ export function ConversationSettings(props: {
         </Space>
       </SettingRow>
     </div> : null}
+    {!props.isCommunity ? <Space direction="vertical" className="full-width">
+      <Button disabled={busy} onClick={() => {
+        setBusy(true);
+        setError('');
+        void api<{ id: string; body: string }[]>('/api/v1/whatsapp/chat-actions', {
+          method: 'POST', bodyJson: { runtimeBindingId, chatId, operation: { kind: 'pinned-messages' } }
+        }).then(setPinnedMessages).catch(error => setError(errorMessage(error))).finally(() => setBusy(false));
+      }}>View pinned messages</Button>
+      {pinnedMessages?.length === 0 ? <Typography.Text type="secondary">No pinned messages</Typography.Text> : null}
+      {pinnedMessages?.map(item => <div key={item.id} className="m-row">{item.body || 'Pinned media'}</div>)}
+    </Space> : null}
     {!props.isCommunity ? <ChatOrganizationSection runtimeBindingId={runtimeBindingId} chatId={chatId} /> : null}
   </Section>;
 }
