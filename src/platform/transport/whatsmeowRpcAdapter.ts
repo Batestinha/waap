@@ -1213,7 +1213,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return response.known;
   }
 
-  operateNativeContact(wid: string, kind: 'inspect' | 'block' | 'unblock'): Promise<Record<string, unknown>> {
+  operateNativeContact(wid: string, kind: 'inspect' | 'block' | 'unblock' | 'remove'): Promise<Record<string, unknown>> {
     return this.request('POST', '/v1/contacts/settings', { wid, kind });
   }
 

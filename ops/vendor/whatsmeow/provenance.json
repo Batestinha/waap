@@ -66,9 +66,14 @@
       "path": "patches/0011-chat-organization-app-state.patch",
       "sha256": "4ea450fd81edc67c6ed8b587a46f38c898460c8f733d4d4ab4d1e8a15766b98a",
       "reason": "Use signed app-state chat favorites and custom lists from aryanchoudharypro/whatsmeow 5469ed5f57ec753581a90298fd578c09d5e64400 (MPL-2.0) with an exact snapshot-version write and no automatic replay."
+    },
+    {
+      "path": "patches/0012-signed-contact-removal.patch",
+      "sha256": "7ed54f60fa091a79e64f048e8bf63ccac7e5276fb6a4cc0dec9b4c9a99ed64ce",
+      "reason": "Encode signed REMOVE mutations for saved contacts using the previous value MAC, backported from aryanchoudharypro/whatsmeow 5469ed5f57ec753581a90298fd578c09d5e64400 (MPL-2.0)."
     }
   ],
-  "vendoredTreeSha256": "4fce82eedccb29c55f058e8e1ed71f233b88df7694d2e1c3c7c042a0e1ea008f",
+  "vendoredTreeSha256": "d270ca84c1b4715c584fc90a9e6e2b5eef23d6ad90d8bb7d51c5c6def5c6c6c0",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"

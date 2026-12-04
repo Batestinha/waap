@@ -756,7 +756,7 @@ export class BaileysAdapter implements TransportAdapter {
     const jid = requireBaileysJid(wid);
     const [page, profile] = await Promise.all([
       socket.getCatalog({ jid, limit: 20, ...(cursor ? { cursor } : {}) }),
-      !cursor ? socket.getBusinessProfile(jid) : Promise.resolve(undefined)
+      !cursor ? socket.getBusinessProfile(jid).catch(() => undefined) : Promise.resolve(undefined)
     ]);
     return {
       products: page.products.filter(product => !product.isHidden).map(product => ({

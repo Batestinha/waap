@@ -174,6 +174,7 @@ type Server struct {
 	messageObservations    map[string]*messageObservationState
 	groupSettingsMu        sync.Mutex
 	contactSaveMu          sync.Mutex
+	contactSyncFlags       map[types.JID]observedContactSyncFlag
 	chatPreferenceMu       sync.Mutex
 	chatPreferences        map[types.JID]observedChatPreferences
 	chatPreferenceOwner    string
@@ -2778,6 +2779,9 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	s.favoriteStickerLoadMu.Unlock()
 	catalog := &nativeChatList{}
 	client.AddEventHandler(func(evt any) {
+		if contact, ok := evt.(*events.Contact); ok {
+			s.observeContactSyncFlag(client, contact)
+		}
 		catalog.observe(evt)
 		s.handleWhatsmeowEvent(evt)
 	})
@@ -2788,6 +2792,7 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		s.pollAccountID = platformUserWid(*device.ID)
 	}
 	s.client = client
+	s.contactSyncFlags = make(map[types.JID]observedContactSyncFlag)
 	s.knownChats = catalog
 	s.started = true
 	s.mu.Unlock()

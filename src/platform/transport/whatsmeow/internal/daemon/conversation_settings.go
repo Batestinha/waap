@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -10,6 +11,8 @@ import (
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waServerSync"
+	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -38,8 +41,18 @@ func (s *Server) handleNativeContactSettings(w http.ResponseWriter, r *http.Requ
 	switch request.Kind {
 	case "inspect":
 		result := make(map[string]any)
-		if contact, err := client.Store.Contacts.GetContact(ctx, jid); err == nil {
-			result["saved"] = contact.FullName != "" || contact.FirstName != ""
+		aliases := appendUniqueJID(appendUniqueJID([]types.JID{jid}, pn), lid)
+		contact, contactErr := client.Store.Contacts.GetContact(ctx, jid)
+		for _, alias := range aliases[1:] {
+			if contactErr == nil && isAddressBookContact(contact) {
+				break
+			}
+			if candidate, err := client.Store.Contacts.GetContact(ctx, alias); err == nil && isAddressBookContact(candidate) {
+				contact, contactErr = candidate, nil
+			}
+		}
+		if contactErr == nil {
+			result["saved"] = isAddressBookContact(contact)
 			result["firstName"] = contact.FirstName
 			result["savedName"] = contact.FullName
 			for _, name := range []string{contact.FullName, contact.PushName, contact.BusinessName} {
@@ -48,6 +61,9 @@ func (s *Server) handleNativeContactSettings(w http.ResponseWriter, r *http.Requ
 					break
 				}
 			}
+		}
+		if flag := s.getContactSyncFlag(client, aliases); flag != nil {
+			result["syncToAddressBook"] = *flag
 		}
 		if !pn.IsEmpty() {
 			result["number"] = pn.User
@@ -77,6 +93,34 @@ func (s *Server) handleNativeContactSettings(w http.ResponseWriter, r *http.Requ
 		result["observedAt"] = time.Now().UTC()
 		result["source"] = "whatsmeow"
 		writeJSON(w, http.StatusOK, result)
+	case "remove":
+		s.contactSaveMu.Lock()
+		defer s.contactSaveMu.Unlock()
+		patch := buildRemoveContactPatch(jid, pn, lid)
+		if err := client.FetchAppState(ctx, patch.Type, false, false); err != nil {
+			writeProviderError(w, err)
+			return
+		}
+		version, _, err := client.Store.AppState.GetAppStateVersion(ctx, string(patch.Type))
+		if err != nil {
+			writeProviderError(w, err)
+			return
+		}
+		err = client.SendAppStateAtVersion(ctx, patch, version)
+		if err != nil && !errors.Is(err, appstate.ErrNoAppStateMutations) {
+			writeProviderError(w, err)
+			return
+		}
+		known, err := isKnownAddressBookContact(ctx, client, jid)
+		if err != nil {
+			writeProviderError(w, err)
+			return
+		}
+		if known {
+			writeError(w, http.StatusConflict, "WhatsApp did not confirm address-book removal")
+			return
+		}
+		writeGroupSettingsMutationOK(w)
 	case "block", "unblock":
 		action := events.BlocklistChangeAction(request.Kind)
 		list, err := client.UpdateBlocklist(ctx, jid, action, "")
@@ -99,6 +143,56 @@ func (s *Server) handleNativeContactSettings(w http.ResponseWriter, r *http.Requ
 	default:
 		writeError(w, http.StatusBadRequest, "unknown contact setting")
 	}
+}
+
+type observedContactSyncFlag struct {
+	value *bool
+	at    time.Time
+}
+
+func (s *Server) observeContactSyncFlag(client *whatsmeow.Client, event *events.Contact) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client != client {
+		return
+	}
+	jid := event.JID.ToNonAD()
+	if !event.Timestamp.Before(s.contactSyncFlags[jid].at) {
+		var flag *bool
+		if event.Action != nil && event.Action.SaveOnPrimaryAddressbook != nil {
+			flag = proto.Bool(event.Action.GetSaveOnPrimaryAddressbook())
+		}
+		s.contactSyncFlags[jid] = observedContactSyncFlag{value: flag, at: event.Timestamp}
+	}
+}
+
+func (s *Server) getContactSyncFlag(client *whatsmeow.Client, jids []types.JID) *bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client != client {
+		return nil
+	}
+	var newest observedContactSyncFlag
+	for _, jid := range jids {
+		if observed := s.contactSyncFlags[jid]; observed.at.After(newest.at) {
+			newest = observed
+		}
+	}
+	return newest.value
+}
+
+func buildRemoveContactPatch(jid, pn, lid types.JID) appstate.PatchInfo {
+	patch := appstate.PatchInfo{Type: appstate.WAPatchCriticalUnblockLow}
+	for _, alias := range appendUniqueJID(appendUniqueJID([]types.JID{jid}, pn), lid) {
+		if !alias.IsEmpty() {
+			patch.Mutations = append(patch.Mutations, appstate.MutationInfo{
+				Index: []string{appstate.IndexContact, alias.String()}, Version: 2,
+				Value:     &waSyncAction.SyncActionValue{ContactAction: &waSyncAction.ContactAction{}},
+				Operation: waServerSync.SyncdMutation_REMOVE,
+			})
+		}
+	}
+	return patch
 }
 
 func contactIsBlocked(list *types.Blocklist, jids ...types.JID) bool {

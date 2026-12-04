@@ -3973,8 +3973,9 @@ function createRuntimeAdminActions(input: {
             await input.accounts.refreshContacts(input.transport);
             return { completed: true };
           }
-          if (input.transport.operateNativeContact && operation.kind !== 'remove') {
+          if (input.transport.operateNativeContact) {
             const profile = await input.transport.operateNativeContact(chatId, operation.kind);
+            if (operation.kind === 'remove') await input.accounts.forgetSavedContact(chatId);
             if (operation.kind !== 'inspect') return profile;
             const commonGroups = await input.transport.operateContact?.(chatId, { kind: 'common-groups' }).catch(() => undefined);
             return { ...profile, ...(Array.isArray(commonGroups) ? { commonGroups } : {}) };

@@ -25,6 +25,10 @@ export function ChatOrganization(props: { runtimeBindingId: string; chatId: stri
     setLists((await operate<{ items: ChatList[] }>({ kind: 'chat-lists' })).items);
   }
 
+  async function loadFavorite() {
+    setFavorite((await operate<{ favorite: boolean }>({ kind: 'chat-favorites' })).favorite);
+  }
+
   async function run(work: () => Promise<void>) {
     setBusy(true);
     setError('');
@@ -49,13 +53,10 @@ export function ChatOrganization(props: { runtimeBindingId: string; chatId: stri
 
   return <Space direction="vertical" className="full-width">
     <Space wrap>
-      {favorite === undefined
-        ? <Button loading={busy} onClick={() => void run(async () => {
-            setFavorite((await operate<{ favorite: boolean }>({ kind: 'chat-favorites' })).favorite);
-          })}>Load favorite status</Button>
-        : <Button loading={busy} onClick={() => void run(async () => {
+      <Button loading={busy} onClick={() => void run(loadFavorite)}>{favorite === undefined ? 'Load favorite status' : 'Refresh favorite status'}</Button>
+      {favorite !== undefined ? <Button loading={busy} onClick={() => void run(async () => {
             setFavorite((await operate<{ favorite: boolean }>({ kind: 'set-chat-favorite', enabled: !favorite })).favorite);
-          })}>{favorite ? 'Remove from Favorites' : 'Add to Favorites'}</Button>}
+          })}>{favorite ? 'Remove from Favorites' : 'Add to Favorites'}</Button> : null}
       <Button loading={busy} onClick={() => void run(loadLists)}>{lists ? 'Refresh lists' : 'Load chat lists'}</Button>
       <Button disabled={busy} onClick={() => edit()}>New list</Button>
     </Space>

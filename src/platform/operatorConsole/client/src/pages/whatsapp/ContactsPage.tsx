@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, App, Avatar, Button, Checkbox, Input, Select, Space, Typography } from 'antd';
+import { Alert, App, Avatar, Button, Input, Select, Space, Typography } from 'antd';
 import { useOptionalPageData } from '../../app/hooks';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
@@ -47,17 +47,22 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
     let firstName = stringValue(profile?.firstName, stringValue(profile?.savedName, props.label));
     let lastName = stringValue(profile?.savedName).startsWith(firstName + ' ')
       ? stringValue(profile?.savedName).slice(firstName.length).trim() : '';
-    let syncToAddressBook = true;
+    let syncToAddressBook = typeof profile?.syncToAddressBook === 'boolean' ? profile.syncToAddressBook
+      : profile?.saved === false ? true : undefined;
     modal.confirm({
       title: profile?.saved === true ? 'Edit saved contact' : 'Save contact',
       content: <Space direction="vertical" className="full-width">
         <Input aria-label="First name" placeholder="First name" defaultValue={firstName} onChange={event => { firstName = event.target.value; }} />
         <Input aria-label="Last name" placeholder="Last name" defaultValue={lastName} onChange={event => { lastName = event.target.value; }} />
-        <Checkbox defaultChecked onChange={event => { syncToAddressBook = event.target.checked; }}>Sync to phone address book</Checkbox>
+        <Select aria-label="Phone address book" placeholder="Choose where to save"
+          defaultValue={syncToAddressBook === undefined ? undefined : syncToAddressBook ? 'phone' : 'whatsapp'}
+          options={[{ value: 'phone', label: 'Sync to phone address book' }, { value: 'whatsapp', label: 'Save in WhatsApp only' }]}
+          onChange={value => { syncToAddressBook = value === 'phone'; }} />
       </Space>,
       okText: 'Save',
       onOk: async () => {
         if (!firstName.trim()) throw new Error('Enter a first name.');
+        if (syncToAddressBook === undefined) throw new Error('Choose where to save the contact.');
         await changeContact({ kind: 'edit-address-book', firstName, lastName, syncToAddressBook });
       }
     });

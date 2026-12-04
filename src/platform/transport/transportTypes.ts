@@ -30,7 +30,7 @@ export interface TransportAdapter extends PluginTransportAdapter {
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions & { requiredProviderId?: TransportProviderRuntimeId }): Promise<NormalizedMessage[]>;
   /** Returns false only if this device lacks the original poll, before sending a vote. */
   voteInPoll?(chatId: string, messageId: string, options: string[], maximumSelections: number): Promise<boolean>;
-  operateNativeContact?(wid: string, kind: 'inspect' | 'block' | 'unblock'): Promise<Record<string, unknown>>;
+  operateNativeContact?(wid: string, kind: 'inspect' | 'block' | 'unblock' | 'remove'): Promise<Record<string, unknown>>;
   operateNativeChatSettings?(chatId: string, operation: NativeChatSettingsOperation): Promise<unknown>;
   getBusinessCatalog?(wid: string, cursor?: string): Promise<unknown>;
   operateCommunitySuggestions?(communityJid: string, hintGroupJid: string, operation: CommunitySuggestionOperation): Promise<unknown>;
