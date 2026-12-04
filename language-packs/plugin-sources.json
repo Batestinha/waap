@@ -1,8 +1,8 @@
 {
   "official.address-book-sync": {
-    "version": "0.3.10",
-    "packageSha256": "b45f0d345b87f323ca7602851a5155fc2fa4fe1438e4bda55aa752012bd75a76",
-    "sourceCommit": "ab3b97269aba2bc6d5176e7c29f3fb7e300abeea",
+    "version": "0.3.11",
+    "packageSha256": "c47eab653540f5356b435a45ee158ee4cb64346eafe244dcec1a9f2b1371314b",
+    "sourceCommit": "95735b8d795966d8e07efe1cd23fe0902472ff8a",
     "messages": {
       "official.address-book-sync.description": "Saves group members to the bot’s WhatsApp contacts when it learns their names. Retries pending contacts and can repair phone-number labels or duplicate names it previously saved.",
       "official.address-book-sync.help.feature.summary": "Saves contacts once a member’s name is available and lets administrators review and repair contacts saved by the plugin.",
@@ -13,9 +13,9 @@
     }
   },
   "official.admin-assistant": {
-    "version": "1.7.0",
-    "packageSha256": "128cbb48c281174f6692142aa88d1a7c399110e74c2020670d27053b21d5dcc1",
-    "sourceCommit": "182819a12f4c96506430d4b14fa62ceb4ea400f4",
+    "version": "1.13.0",
+    "packageSha256": "a869588636b865d7bdb5ef493ef16d65e5be0b1fd70814e79d180fb72ad5bbf8",
+    "sourceCommit": "5e829258421246b9920f5a7326454f2071b8b28a",
     "messages": {
       "official.admin-assistant.actions.botTargetProtected": "Refusing to demote, remove, or otherwise destructively target the WhatsApp session.",
       "official.admin-assistant.actions.confirmRequired": "Add --confirm to run this high-risk action.",
@@ -214,6 +214,13 @@
       "official.admin-assistant.notice.suspended": "You have been suspended from the groups of {scope} until {until}. Reason: {reason}. You will be added back automatically when it ends.",
       "official.admin-assistant.notice.warnedModerators": "{member}, this is a warning from the moderators: {reason}",
       "official.admin-assistant.pardoned": "Removed {count} warning(s) from {member}.",
+      "official.admin-assistant.policy.communityGroupCreate": "Not done: the community policy lets only admins create groups, so every group is created by the bot.",
+      "official.admin-assistant.policy.communityMemberAdd": "Not done: the community policy lets only admins add people to the community.",
+      "official.admin-assistant.policy.joinApproval": "Not done: the community policy keeps join approval on here, so that newcomers wait for the welcome.",
+      "official.admin-assistant.policy.memberAdd": "Not done: the community policy decides who can add members in this group.",
+      "official.admin-assistant.policy.newcomer": "Not done: this person is new here, and newcomers come in through the welcome group. Send them this link: {link}",
+      "official.admin-assistant.policy.newcomerNoLink": "Not done: this person is new here, and newcomers come in through the welcome group. Its link could not be read right now.",
+      "official.admin-assistant.policy.promote": "Not done: in this community only the bots are admins. An admin could add people directly or share the link, and both skip the welcome.",
       "official.admin-assistant.protectedMember": "I cannot moderate the bot itself or a bot owner.",
       "official.admin-assistant.reasonRequired": "Please add a reason.",
       "official.admin-assistant.report.disabled": "Reports are not switched on here.",
@@ -286,6 +293,7 @@
       "official.admin-assistant.subgroups.help.unpin": "Unpin a quoted message.",
       "official.admin-assistant.subgroups.help.unpin.example": "/admin unpin (as a reply to the message)",
       "official.admin-assistant.subgroups.infoDenied": "Only administrators can edit information in this group.",
+      "official.admin-assistant.subgroups.notGoverned": "Not done: groups are created here only in a community governed by Community Governor, where only the bots are admins of the groups.",
       "official.admin-assistant.subgroups.parentMissing": "No parent community is mapped for this scope.",
       "official.admin-assistant.subgroups.pin.apply": "Applying pin.",
       "official.admin-assistant.subgroups.pin.done": "Pinned the message for {durationLabel}.",
@@ -320,13 +328,22 @@
       "official.admin-assistant.warned": "{member} is warned ({count} active warning(s)).{dry}",
       "official.admin-assistant.warnings.header": "Active warnings for {member}:",
       "official.admin-assistant.warnings.item": "#{id} {date}: {reason}",
-      "official.admin-assistant.warnings.none": "{member} has no active warnings."
+      "official.admin-assistant.warnings.none": "{member} has no active warnings.",
+      "official.admin-assistant.alert.joinRequest": "{member} asks to join {group}: {why} The moderators decide here. To let them in: /admin approve {mention} --chat {group}. To refuse: /admin reject {mention} --chat {group}.",
+      "official.admin-assistant.alert.joinRequest.newcomer": "they are new to the community.",
+      "official.admin-assistant.alert.joinRequest.member": "they are a member coming from another group.",
+      "official.admin-assistant.policy.reportToAdmin": "Not done: the community policy keeps “send for admin review” off, because only the bots are admins. Members report with /report.",
+      "official.admin-assistant.policy.kept.welcome": "Not done: Onboarding keeps the welcome group’s name, picture, description and who writes there. Change them in Onboarding’s settings.",
+      "official.admin-assistant.policy.kept.updates": "Not done: Bot News keeps the updates group’s name, picture, description and who writes there. Change them in Bot News’s settings.",
+      "official.admin-assistant.policy.kept.event": "Not done: Event Manager names this group after its event. Rename the event instead.",
+      "official.admin-assistant.actions.historyByCourier": "Queued add for {count} group(s). Archive Courier sends them the group’s history, so WhatsApp’s own isn’t shared as well.",
+      "official.admin-assistant.actions.inviteLinkMembersOnly": "Invite link: {inviteLink}\nThis link is for members. Newcomers come in only through the welcome group: {welcomeLink}"
     }
   },
   "official.archive-courier": {
-    "version": "0.12.1",
-    "packageSha256": "503717fdaeb713cbec1bb6251f20ab36f902781f1a461470c9a4dc3d8c9744c3",
-    "sourceCommit": "f2c37cc92f3c4a8a4ae396f23836bebe4124f846",
+    "version": "0.14.0",
+    "packageSha256": "068f1711cb3c2d8021ef9638db0dfb12d71488215d75bca6b160fc201523bc35",
+    "sourceCommit": "2f3e1646cc825bf54082d538d5d2a00673c5a75f",
     "messages": {
       "official.archive-courier.description": "Privately delivers readable group archives. Newcomers can receive files automatically, and an authorized requester can send an archive to an eligible recipient.",
       "official.archive-courier.help.delivery.instruction": "This feature attempts configured formats independently in order. If one file would exceed the fixed 100 MiB delivery limit, the oldest messages are omitted until the newest history fits. A format is omitted only if even its newest content cannot fit or preparation fails.",
@@ -339,13 +356,14 @@
       "official.archive-courier.subscription.off": "Off",
       "official.archive-courier.subscription.on": "On",
       "official.archive-courier.subscription.title": "Automatic group history",
-      "official.archive-courier.subscriptionHint": "Change automatic group history with /chatarchive delivery off or /chatarchive delivery on."
+      "official.archive-courier.subscriptionHint": "Change automatic group history with /chatarchive delivery off or /chatarchive delivery on.",
+      "official.archive-courier.bundleHoldsAll": "The whole history of {group} so far is in the recent messages WhatsApp shared with you when you joined."
     }
   },
   "official.bot-news": {
-    "version": "0.1.4",
-    "packageSha256": "167c12cac66ee4b4d35bb362c98ce0fbd8a25d88b60ad0cbfbfb2d865d802c9e",
-    "sourceCommit": "5da29562d1078c66ed417e3e84158aea7f51635a",
+    "version": "0.3.0",
+    "packageSha256": "ebdef36c702d3fa149023d495b2f38f6130554cbbb75f180338acbab949943c7",
+    "sourceCommit": "e358896a4b693b88f8521166784357fda953af1c",
     "messages": {
       "official.bot-news.description": "Posts news about the bot (new features, commands, rule changes) once in a community’s updates group, which members join with /updates, or else in the announcement group. Nobody gets it privately.",
       "official.bot-news.disabled": "Bot news is not switched on here.",
@@ -371,9 +389,9 @@
     }
   },
   "official.calendar": {
-    "version": "1.2.2",
-    "packageSha256": "357ed54d0321357e57c454669841cd96a1dde69e35c6fa4d95e09124283cba39",
-    "sourceCommit": "add1400a45382c30c6025e1b4749a36fd5a9f9db",
+    "version": "1.2.4",
+    "packageSha256": "272b452f6700ec9a381366c614171b83028ed0a1945674266eb7877812737d0a",
+    "sourceCommit": "3c735d9e92e08b5066e4b279a310b0aae17fb977",
     "messages": {
       "official.calendar.description": "Publishes a community’s event schedule to the calendar feed of the workspace connected to the bot account. Members find the feed under /subscriptions. Administrators can enable or disable publication for each scope.",
       "official.calendar.subscription.title": "Workspace calendar feed",
@@ -381,19 +399,27 @@
     }
   },
   "official.chat-archive": {
-    "version": "1.1.6",
-    "packageSha256": "24f66569bb24df04332d66bef59844dfd84f6d9156ef9033d38dd89dc5c3838c",
-    "sourceCommit": "43945c9b7a859c68c84fcfe343c6224ea329abc4",
+    "version": "1.2.0",
+    "packageSha256": "8fb885838e6291f7790698d5714b4dc7de9d46309e92b3cef02f6283e05097b9",
+    "sourceCommit": "025c7a9fb8bd23bee8e5d494326ec91e0e404549",
     "messages": {
       "official.chat-archive.description": "Controls website access to retained chats in each scope. Administrators choose whether /chatarchive offers a link to the selected chat and whether members receive a private website notice.",
       "official.chat-archive.help.members": "Send /chatarchive to the bot in a private chat and pick a chat: you get it as a file or, when your community allows it, as a link to read it on the archive website.",
       "official.chat-archive.title": "Chat Archive"
     }
   },
+  "official.community-governor": {
+    "version": "0.3.0",
+    "packageSha256": "42838b755256c8504c356cbbd29ba9af64ebce6d7a72f649dc53600c742a0fe7",
+    "sourceCommit": "37f984902fcad870e3ee525e8f32b3e5d8ea1c98",
+    "messages": {
+      "official.community-governor.description": "Makes a WhatsApp community work like one server: it decides who may be an admin, how people get in, who creates groups and which groups belong to it. Admin Assistant carries it out, and other plugins ask whether the community is governed."
+    }
+  },
   "official.event-manager": {
-    "version": "0.37.0",
-    "packageSha256": null,
-    "sourceCommit": "6f3290499fabc3d0629b5593f641fb9b5427aa3b",
+    "version": "0.39.0",
+    "packageSha256": "e7589385a67437f07fc47270a75a35d12b9a81c440208924336453a7b22b5b7e",
+    "sourceCommit": "1d81897654f2823a3670ca7e781a705172e22359",
     "messages": {
       "official.event-manager.assistant.read.events": "List upcoming community events or events in a local date range. Fetch the first page with mode upcoming to find the next event.",
       "official.event-manager.assistant.read.upcomingPosts": "List the attendance polls closing soon in this chat and the weather forecasts this event group will receive, with their times.",
@@ -669,9 +695,9 @@
     }
   },
   "official.geocoder": {
-    "version": "0.3.6",
-    "packageSha256": "27332e743ac073abe7ccd5eb458f52de8318373f5f3d1a37fa4602ebeb9cab23",
-    "sourceCommit": "e07b0e8e5679f7400e37c750ddfd2a33029f0b3f",
+    "version": "0.3.8",
+    "packageSha256": "30c1008c8855f455867f0401931fa90f51776e23f8e60eab1631263f0eeeb316",
+    "sourceCommit": "5bd1c72752987c03809057d6e0acdf008c3eaa99",
     "messages": {
       "official.geocoder.alternatives": "Also found: {places}. Add the region or country to pick another.",
       "official.geocoder.chooseNumber": "These are the results for that search. Reply with the number of the right one (1 to {count}), or type a more specific search.",
@@ -686,9 +712,9 @@
     }
   },
   "official.integration-manager": {
-    "version": "1.6.4",
-    "packageSha256": "799678df30b6c8e4a02e2c7e5c3da4cace1da8f12736a0227159f21e5eaaa04d",
-    "sourceCommit": "c785b95161964e68ce8a56a40e2cdd65e303b67f",
+    "version": "1.7.0",
+    "packageSha256": "dc463f1865abde036cc673617a5314546c6ef09665b2ebbcd42d4a943fbf173b",
+    "sourceCommit": "544cca732b70a83dec4946b9ab43d69183290ab4",
     "messages": {
       "official.integration-manager.assistant.read.hub": "Look up the community’s configured Hub link.",
       "official.integration-manager.cancelFailed": "The active workspace request could not be cancelled. Try again.",
@@ -728,9 +754,9 @@
     }
   },
   "official.onboarding": {
-    "version": "0.8.2",
-    "packageSha256": "a3329f841d9945103d35e9cd167761250fdf5a29a2882c0bfda2356a3fefa1aa",
-    "sourceCommit": "9db0c34f05a30ed99b770d7d42633b3e141e47d1",
+    "version": "0.17.0",
+    "packageSha256": "9b43c06c59de952d0b2445b4243cabb61b0039bd1d495414f311279bfe3afad4",
+    "sourceCommit": "0019d016346c37f6004d74186fea71d557f16a03",
     "messages": {
       "official.onboarding.catchUp.countChanged": "The number has changed: it is now {count}. Send /onboarding catch-up post {count} to go ahead.",
       "official.onboarding.catchUp.noGroup": "Choose the announcement group in the onboarding settings first: the late welcome is posted there, once.",
@@ -746,9 +772,8 @@
       "official.onboarding.disabled": "Onboarding is not switched on here.",
       "official.onboarding.gate.packFooter": "You’ll be let into the groups you asked to join in a moment. This group is only the way in: you’ll leave it shortly, and this welcome stays on your phone.",
       "official.onboarding.gate.packFooterNone": "This group is only the way in: you’ll leave it shortly, and this welcome stays on your phone.",
-      "official.onboarding.gate.prompt": "{adder}, the person you added is waiting to be let in. Send them this link to “{group}”, where newcomers start: {link}\nOnce they have joined it and had the welcome, they’ll be let in.",
-      "official.onboarding.gate.promptNoLink": "{adder}, the person you added is waiting to be let in: newcomers start in “{group}”. Ask an administrator for its link.",
       "official.onboarding.gate.promptPrivate": "The person you added to {target} is waiting to be let in. Send them this link to “{group}”, where newcomers start: {link}\nOnce they have joined it and had the welcome, they’ll be let in.",
+      "official.onboarding.gate.promptPrivateMany": "The people you added are waiting to be let in:\n{people}\nSend them this link to “{group}”, where newcomers start: {link}\nOnce they have joined it and had the welcome, they’ll be let in.",
       "official.onboarding.guide.footer": "Send /help here any time to see everything, step by step.",
       "official.onboarding.guide.intro": "Here is what you can do here:",
       "official.onboarding.help.cmd.catch-up": "Post the welcome once in the announcement group for everyone who was here before onboarding started.",
@@ -787,13 +812,17 @@
       "official.onboarding.welcomeBack.default": "Welcome back to {scope}, {name}!",
       "official.onboarding.welcomeGroup.description": "New members of {scope} start here: read the welcome, and you’ll be let into the groups you asked to join.",
       "official.onboarding.welcomeGroup.title": "Welcome",
-      "official.onboarding.welcomeGroup.titleOutside": "Welcome to {scope}"
+      "official.onboarding.welcomeGroup.titleOutside": "Welcome to {scope}",
+      "official.onboarding.gate.packFooterModerators": "A moderator will let you into the groups you asked to join. This group is only the way in: you’ll leave it shortly, and this welcome stays on your phone.",
+      "official.onboarding.gate.wrongDoorPrivate": "Hi {name}! You asked to join “{group}” in {scope}. Newcomers come in through “{welcome}” first: {link}\nYour request stays open, and once you have joined it and had the welcome you’ll be let in.",
+      "official.onboarding.gate.wrongDoorAnnouncement": "Some people asked to join our groups with a link that is only for members:\n{people}\n\nNewcomers come in only through “{welcome}”: {link}\nIf you know them, please send them this link or add them to “{welcome}”. Their requests stay open until then.",
+      "official.onboarding.gate.addedAnnouncement": "Some of you added people who are waiting to be let in:\n{people}\n\nNewcomers come in only through “{welcome}”: {link}\nPlease send the people you added this link. Once they have joined it and had the welcome, they’ll be let in."
     }
   },
   "official.piwigo-gallery": {
-    "version": "1.1.6",
-    "packageSha256": "b39e979cce3e6aef218c2ccc1de10eb628e72e4537a71e2dc5bc78cdd99596b8",
-    "sourceCommit": "665545e9ee62fcc13025d0e82c0e342096a50138",
+    "version": "1.1.8",
+    "packageSha256": "4bb49eedbf926980a91c12c24e7d454098e5dfb1496908cb1c5b5b089681ac1b",
+    "sourceCommit": "6289793d9a315318668baee6de75ad41b109e062",
     "messages": {
       "official.piwigo-gallery.description": "Lets members upload photos and videos to Piwigo albums with /gallery. Each scope can set upload limits, provide album hints and choose whether to announce uploads.",
       "official.piwigo-gallery.title": "Piwigo",
@@ -801,9 +830,9 @@
     }
   },
   "official.poll-assistant": {
-    "version": "0.10.2",
-    "packageSha256": "4c9e7c99bb6c5fc3a1518d4e9bd4ebe3ce4184578260775c9a4212705be737cc",
-    "sourceCommit": "d61a3fd72bfbf8c3ecd1eddc962b2d49858becf6",
+    "version": "0.11.1",
+    "packageSha256": "1becf6c9bd531cf3f942a8e205053df44aa9a6c9e68082e91ee4ca551d63b791",
+    "sourceCommit": "f69a9c6b691f248cb82567760175fa51dff8043d",
     "messages": {
       "official.poll-assistant.activeLimitReached": "This group has reached its configured limit of {maximum} active polls.",
       "official.poll-assistant.announcement.activated": "Voting deadline set for “{question}”: {closesAt}. The first-response rule was activated without identifying the triggering voter. Poll ID: {pollId}",
@@ -843,6 +872,7 @@
       "official.poll-assistant.flow.ballotDelivery": "Where should each voter receive the ballot?",
       "official.poll-assistant.flow.ballotDelivery.group": "One native poll in the group",
       "official.poll-assistant.flow.ballotDelivery.private": "A private native poll for each eligible voter",
+      "official.poll-assistant.flow.ballotDelivery.recommendPrivate": "Where should each voter receive the ballot?\n\nA private poll for each voter is recommended here: people keep joining this community, and someone who joins after a group poll was posted doesn’t see it.",
       "official.poll-assistant.flow.closing": "When should voting close?",
       "official.poll-assistant.flow.closing.afterFirstResponse": "After the first non-creator response",
       "official.poll-assistant.flow.closing.deadline": "At an exact date and time",
@@ -1006,6 +1036,7 @@
       "official.poll-assistant.outcome.policy.requester_confirmation": "After confirmation from the original requester",
       "official.poll-assistant.outcome.publicationPending": "Poll saved; publication is pending.",
       "official.poll-assistant.outcome.published": "Consequences:\n{summary}\nApply result: {policy}",
+      "official.poll-assistant.outcome.recommendPrivate": "Private ballots are suggested because people keep joining this community: someone who joins after a group poll was posted doesn’t see it. You can ask for one poll in the group instead.",
       "official.poll-assistant.outcome.requesterOnly": "Only the original requester can approve, review, retry, or cancel these actions.",
       "official.poll-assistant.outcome.status": "Poll: {question}\nActions: {status}\n{actions}",
       "official.poll-assistant.outcome.status.awaiting_approval": "Awaiting requester approval",
@@ -1090,9 +1121,9 @@
     }
   },
   "official.sticker-thief": {
-    "version": "0.12.0",
-    "packageSha256": "1759ed8ecc8be4200136923b2afefb0c500550524d2b2105fedecdb6a9949157",
-    "sourceCommit": "b8e659c98aab938cfc2f3a7ec96ecea04b0fa89d",
+    "version": "0.12.2",
+    "packageSha256": "ee56921e91a441be2cb1e90e495af0b1d02441400b8a56f6da80c2662980ee26",
+    "sourceCommit": "09d741476fa1694127a93015e21ff6cd5dfed6c0",
     "messages": {
       "official.sticker-thief.announce.line.1": "",
       "official.sticker-thief.announce.line.2": "",
@@ -1159,9 +1190,9 @@
     }
   },
   "official.sticky-member-tags": {
-    "version": "0.2.0",
-    "packageSha256": "74ef652aa016a10b5f93eba3a12eb4917799867d5b0a2bec15bfd9315113df67",
-    "sourceCommit": "532554b98a74b95acc72600219e889fdbc9af4d0",
+    "version": "0.2.1",
+    "packageSha256": "b37ffd935b4ac5b5af0b13eab9a95e773b202459925593333278bb13b1da44e0",
+    "sourceCommit": "5fab4fd9d3bbf9faecd057d6521153929af143cb",
     "messages": {
       "official.sticky-member-tags.description": "Keeps the bot’s own WhatsApp member tag consistent across selected groups. It applies the configured tag when a group comes into scope and can reapply it when the bot joins.",
       "official.sticky-member-tags.help.feature.summary": "Set the bot’s member tag for the groups in a scope and choose which groups are exempt.",
@@ -1172,9 +1203,9 @@
     }
   },
   "official.weather": {
-    "version": "0.7.3",
-    "packageSha256": "0e765c7aff43cbf09692ac56f6fc652b050a851efe1c1aec82f2ad7457f8b794",
-    "sourceCommit": "cbbad5f927646fbc061c9785bfe865e05a7e1775",
+    "version": "0.7.5",
+    "packageSha256": "4d541fe2043340951079c4c97c44350866988d2ea2efe998a34b818701257339",
+    "sourceCommit": "dbdab64edb8675adad4cd2a637a82e929e315646",
     "messages": {
       "official.weather.compass.E": "E",
       "official.weather.compass.N": "N",
