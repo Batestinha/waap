@@ -426,18 +426,17 @@ export class IdentityAccessService {
           groupId: group.id,
           scopeId: scopeId ?? undefined
         });
-        await this.db.identityAccessRecord.updateMany({
-          where: {
-            identityId: identity.id,
-            runtimeBindingId: this.runtimeBindingId,
-            groupId: group.id,
-            scopeId: scopeId ?? null,
-            sourceKind: isAdmin ? KnownAccessSourceKind.MANAGED_GROUP_MEMBER : KnownAccessSourceKind.MANAGED_GROUP_ADMIN,
-            active: true
-          },
-          data: { active: false, lastSeenAt: now }
-        });
       }
+      await this.db.identityAccessRecord.updateMany({
+        where: {
+          identityId: identity.id,
+          runtimeBindingId: this.runtimeBindingId,
+          groupId: group.id,
+          sourceKind: isAdmin ? KnownAccessSourceKind.MANAGED_GROUP_MEMBER : KnownAccessSourceKind.MANAGED_GROUP_ADMIN,
+          active: true
+        },
+        data: { active: false, lastSeenAt: now }
+      });
     }
 
     await this.db.identityAccessRecord.updateMany({
