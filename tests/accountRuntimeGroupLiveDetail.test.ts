@@ -72,6 +72,56 @@ describe('account runtime group live detail', () => {
     expect(detail.liveError).toBeUndefined();
   });
 
+  it('reads the parent role through Whatsmeow capabilities before optional enrichment', async () => {
+    vi.useFakeTimers();
+    const parentId = '120363427548927967@g.us';
+    const getGroupCapabilities = vi.fn(async (_chatId: string, _options?: GroupControlReadOptions) => {
+      await new Promise(resolve => setTimeout(resolve, 2_500));
+      return capabilities();
+    });
+    const adapter = transport({ getGroupMetadataSnapshot: async () => metadata({ linkedParent: parentId }), getGroupCapabilities });
+    const participants = vi.spyOn(adapter, 'getGroupParticipants');
+    const identityAuthority = identities();
+    const resolveIdentity = vi.spyOn(identityAuthority, 'resolveStableIdentity');
+    const request = groupLiveDetail({ chatId: CHAT_ID, getCachedStatus: async () => null, transport: adapter, identities: identityAuthority });
+
+    await vi.advanceTimersByTimeAsync(2_500);
+    const detail = await request;
+
+    expect(getGroupCapabilities).toHaveBeenCalledExactlyOnceWith(parentId, expect.objectContaining({
+      requiredProviderId: 'whatsmeow', governorPriority: 'interactive', signal: expect.any(AbortSignal)
+    }));
+    expect(participants.mock.calls.map(([chatId]) => chatId)).toEqual([CHAT_ID]);
+    expect(resolveIdentity.mock.calls.every(([wid]) => wid === BOT_WID)).toBe(true);
+    expect(detail.nativeControls?.role).toMatchObject({
+      botCommunityRole: 'admin', evidence: expect.arrayContaining(['live-parent-capabilities'])
+    });
+    expect(detail.liveWarnings).toBeUndefined();
+  });
+
+  it('bounds a stalled parent read and leaves subgroup details and actions available', async () => {
+    vi.useFakeTimers();
+    const parentId = '120363427548927967@g.us';
+    const getGroupCapabilities = vi.fn((_chatId: string, _options?: GroupControlReadOptions) =>
+      new Promise<GroupCapabilities>(() => undefined));
+    const request = groupLiveDetail({ chatId: CHAT_ID, getCachedStatus: async () => null,
+      transport: transport({ getGroupMetadataSnapshot: async () => metadata({ linkedParent: parentId }), getGroupCapabilities }),
+      identities: identities()
+    });
+
+    await vi.advanceTimersByTimeAsync(REQUIRED_LIVE_DETAIL_TIMEOUT_MS);
+    const detail = await request;
+    expect(getGroupCapabilities.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(detail.liveError).toBeUndefined();
+    expect(detail.participants).toHaveLength(1);
+    expect(detail.nativeControls?.role.botGroupRole).toBe('admin');
+    const unlink = detail.nativeControls?.controls.find(control => control.descriptor.id === 'community.groups.unlink');
+    expect(unlink?.availability).toMatchObject({
+      enabled: false, reason: 'Live parent community role is unavailable.'
+    });
+    expect(detail.liveWarnings).toContain('parent community role: live detail evidence timed out after 8000ms');
+  });
+
   it('resolves optional contacts through one passive persisted-identity batch', async () => {
     const contactWid = '351900000099@c.us';
     const identityAuthority = identities();

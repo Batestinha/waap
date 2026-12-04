@@ -595,7 +595,9 @@ export function nativeControlStates(input: {
   const role = nativeControlRoleSnapshot(input);
   if (input.parentRole !== undefined) {
     role.botCommunityRole = input.parentRole;
-    role.evidence.push('live-parent-identity');
+    role.evidence.push('live-parent-capabilities');
+  } else if (input.metadata?.linkedParent && input.targetKind !== 'community') {
+    role.evidence.push('parent-community-role-unavailable');
   }
   return {
     targetKind: input.targetKind,
@@ -756,7 +758,9 @@ export function nativeControlAvailability(descriptor: NativeControlDescriptor, i
   }
   const roleReason = missingRoleReason(descriptor.requiredRole, input.role);
   if (roleReason) {
-    return disabled(descriptor, input.targetKind, roleReason);
+    const requiresParentRole = descriptor.requiredRole === 'community_admin' || descriptor.requiredRole === 'community_owner';
+    return disabled(descriptor, input.targetKind, requiresParentRole && input.role.evidence.includes('parent-community-role-unavailable')
+      ? 'Live parent community role is unavailable.' : roleReason);
   }
   for (const capability of descriptor.requiredCapabilities) {
     if (!input.capabilities) {
