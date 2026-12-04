@@ -5,6 +5,9 @@ use_default_settings: true
 general:
   instance_name: "WABP search"
   enable_metrics: false
+  # Wikipedia, Wikidata and OpenStreetMap load only with a contact URL that
+  # identifies this instance to them (contact_url: "https://…"); without one
+  # SearXNG logs that it cannot register them and searches without them.
 
 server:
   base_url: "http://searxng:8080/"

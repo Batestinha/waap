@@ -172,7 +172,7 @@
       "offlineSuites": [],
       "liveTests": [],
       "release": "sidecar",
-      "rollback": "Previous image digest in /etc/topomare/wabp/assistant-subscription.env."
+      "rollback": "Previous image digest in /etc/topomare/wabp/assistant-subscription.env, restored automatically when the self-test fails after a switch."
     },
     {
       "id": "web-search-providers",
@@ -194,7 +194,7 @@
       "offlineSuites": [],
       "liveTests": [],
       "release": "sidecar",
-      "rollback": "Previous image digest in /etc/topomare/wabp/searxng.env."
+      "rollback": "Previous image digest in /etc/topomare/wabp/searxng.env, restored automatically when engines stop loading or searches get worse after a switch."
     }
   ]
 }
