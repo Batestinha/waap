@@ -123,6 +123,9 @@ import {
   type BaileysCommunityCandidateCreatedEnvelope
 } from './baileysCommunityCandidateCreate';
 import { readBaileysTrustedContactPrivacyToken } from './baileysTrustedContactToken';
+import type { ReadLinkedGroupHistory } from './baileysGroupHistorySource';
+import { sendBaileysGroupHistory } from './baileysGroupHistorySender';
+import { groupHistoryMessageCount, type SendGroupHistoryBundleOptions } from './groupHistoryBundle';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 import { observeCreatedGroupParticipantRateLimit } from './transportRateLimitObservation';
 
@@ -132,6 +135,7 @@ type BaileysPasskeyAssertionSigner = NonNullable<BaileysSocketConfig['signPasske
 type BaileysPairingUpdate = BaileysEventMap['pairing.update'];
 
 interface BaileysAdapterOptions {
+  readLinkedGroupHistory?: ReadLinkedGroupHistory;
   authPath?: string | undefined;
   importBaileys?: (() => Promise<BaileysModule>) | undefined;
   signPasskeyAssertion?: BaileysPasskeyAssertionSigner | undefined;
@@ -288,6 +292,7 @@ export class BaileysAdapter implements TransportAdapter {
   private readonly contacts = new Map<string, KnownContact>();
   private readonly groups = new Map<string, GroupMetadata>();
   private readonly messages = new Map<string, WAMessage>();
+  private readonly readLinkedGroupHistory: ReadLinkedGroupHistory | undefined;
   private readonly chatMessages = new Map<string, WAMessage[]>();
   private communityMutationTail: Promise<void> = Promise.resolve();
   private communityMutationLedger: Map<string, BaileysCommunityMutationLedgerEntry> | undefined;
@@ -298,6 +303,7 @@ export class BaileysAdapter implements TransportAdapter {
   ) {
     this.authPath = options.authPath ?? config.WA_BAILEYS_AUTH_PATH ?? '';
     this.importBaileys = options.importBaileys ?? loadBaileys;
+    this.readLinkedGroupHistory = options.readLinkedGroupHistory;
     this.configuredPasskeySigner = options.signPasskeyAssertion;
     this.identityAddresses = options.identityAddresses;
     this.nativeGroupMutations = options.nativeGroupMutationPacer ?? new NativeGroupMutationPacer();
@@ -1228,6 +1234,23 @@ export class BaileysAdapter implements TransportAdapter {
 
   async canSendGroupHistoryBundle(_chatId: string): Promise<boolean> {
     return false;
+  }
+
+  async sendGroupHistoryBundle(chatId: string, participantWids: string[], options: SendGroupHistoryBundleOptions) {
+    const count = groupHistoryMessageCount(options.selectedMessageCount);
+    const requested = [...new Set(participantWids)];
+    const socket = await this.requireReadySocket();
+    const baileys = await this.importBaileys();
+    const result = await this.nativeGroupMutations.run(() => sendBaileysGroupHistory(
+      baileys, socket, requireBaileysJid(chatId), requested, count, this.chatMessages.get(platformWid(chatId)) ?? [], this.readLinkedGroupHistory
+    ));
+    if (result.skippedReason === 'no-history-messages' || result.skippedReason === 'history-disabled') {
+      // Only a pre-send miss can try Web. Once a stanza has been sent an ambiguous ACK must
+      // fall back to the archive, or the second provider could share the same history twice.
+      logger.info({ chatId, selectedMessageCount: count, reason: result.skippedReason }, 'Baileys group history deferred to the next provider');
+      throw new TransportProviderUnavailableError('baileys', `The linked Baileys device could not prepare group history (${result.skippedReason}).`);
+    }
+    return result;
   }
 
   addParticipantsWithHistory(_chatId: string, _participantWids: string[], _options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {

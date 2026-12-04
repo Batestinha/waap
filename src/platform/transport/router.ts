@@ -102,7 +102,8 @@ export interface TransportProviderBinding {
   adapter: TransportAdapter & {
     groupHistoryWithoutWeb?(
       chatId: string,
-      participantWids?: string[]
+      participantWids?: string[],
+      postJoin?: boolean
     ): false | AddParticipantsWithHistoryResult | undefined;
   };
   capabilities: ReadonlySet<TransportMethodName>;
@@ -196,13 +197,14 @@ function requiredProviderIdForInvocation(
     && methodName !== 'getGroupParticipants'
     && methodName !== 'getGroupParticipantSnapshot'
     && methodName !== 'getGroupCapabilities'
+    && methodName !== 'getChatMessages'
     && methodName !== 'isKnownContact'
   ) {
     return undefined;
   }
   const optionsIndex = methodName === 'sendPoll' || methodName === 'releasePollSendReceipt'
     ? 3
-    : methodName === 'isKnownContact'
+    : methodName === 'getChatMessages' || methodName === 'isKnownContact'
       || GROUP_CONTROL_READ_OPTION_METHODS.has(methodName)
       || methodName === 'releasePollSendReceiptsByOwner'
       || methodName === 'reactivatePollSendHistoryOwner'
@@ -547,7 +549,7 @@ class TransportRouterCore {
       return this.collectPollVotes(args);
     }
     if (methodName === 'getChatMessages') {
-      return this.getChatMessagesWithPrivateReadback(args);
+      return this.getChatMessagesWithPrivateReadback(args, providers);
     }
     if (methodName === 'createGroup') {
       return this.createGroupWithSocketFallback(args);
@@ -616,9 +618,10 @@ class TransportRouterCore {
     };
   }
 
-  private async getChatMessagesWithPrivateReadback(args: readonly unknown[]): Promise<NormalizedMessage[]> {
+  private async getChatMessagesWithPrivateReadback(
+    args: readonly unknown[], providers: readonly TransportProviderBinding[]
+  ): Promise<NormalizedMessage[]> {
     const chatId = String(args[0] ?? '');
-    const providers = this.providersFor('getChatMessages');
     let unavailableError: unknown;
     let emptyPrimaryPrivateResult: NormalizedMessage[] | undefined;
     for (const provider of providers) {
@@ -1105,7 +1108,7 @@ class TransportRouterCore {
         if (participantWids.length === 0) {
           return skippedGroupHistoryBundle(args[0], [], selectedMessageCount, 'no-participants') as T;
         }
-        if (provider.adapter.groupHistoryWithoutWeb?.(args[0]) === false) {
+        if (provider.adapter.groupHistoryWithoutWeb?.(args[0], undefined, true) === false) {
           return skippedGroupHistoryBundle(args[0], participantWids, selectedMessageCount, 'history-disabled') as T;
         }
       }

@@ -151,8 +151,8 @@ interface TextAndDocumentGroupFallbackBucket extends TemplateMessageMentions {
   items: PendingTextAndDocumentGroupFallback[];
 }
 
-function historyBundleKey(groupWid: string, recipientWid: string, selectedMessageCount: number): string {
-  return JSON.stringify([groupWid, recipientWid, selectedMessageCount]);
+function historyBundleKey(groupWid: string, identityId: string, selectedMessageCount: number): string {
+  return JSON.stringify([groupWid, identityId, selectedMessageCount]);
 }
 
 interface ExecuteKnownActionResult {
@@ -194,7 +194,7 @@ export class PluginActionExecutor {
     return withBotSendOrigin(actionSendOrigin(input), async () => {
       const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
       const outcomes: PluginActionOutcome[] = [];
-      const sharedHistoryBundles = new Set<string>();
+      const sharedHistoryBundles = new Map<string, number | 'native'>();
       for (const action of input.actions) {
         throwIfAborted(input.signal);
         outcomes.push(await this.executeOne({ ...input, action }, fallbackBatch, sharedHistoryBundles));
@@ -207,7 +207,7 @@ export class PluginActionExecutor {
   private async executeOne(
     input: ExecutePluginActionInput,
     fallbackBatch: PendingTextAndDocumentGroupFallback[],
-    sharedHistoryBundles?: Set<string>
+    sharedHistoryBundles?: Map<string, number | 'native'>
   ): Promise<PluginActionOutcome> {
     throwIfAborted(input.signal);
     const type = String((input.action as { type?: unknown }).type ?? '');
@@ -575,7 +575,7 @@ export class PluginActionExecutor {
   private async executeKnownAction(
     input: IdentityAddressedExecutePluginActionInput,
     fallbackBatch: PendingTextAndDocumentGroupFallback[],
-    sharedHistoryBundles?: Set<string>
+    sharedHistoryBundles?: Map<string, number | 'native'>
   ): Promise<ExecuteKnownActionResult> {
     const action = input.action;
     switch (action.type) {
@@ -718,9 +718,14 @@ export class PluginActionExecutor {
         return {};
       }
       case 'message.sendTextAndDocument':
-        if (action.archiveSourceChatId && action.unlessHistoryBundleShared && input.recipientResolution &&
-            sharedHistoryBundles?.has(historyBundleKey(action.archiveSourceChatId, input.recipientResolution.canonicalWid, action.unlessHistoryBundleShared))) {
-          return { skipReason: 'history bundle shared with recipient' };
+        if (action.archiveSourceChatId && action.unlessHistoryBundleShared && input.recipientResolution) {
+          const shared = sharedHistoryBundles?.get(historyBundleKey(action.archiveSourceChatId,
+            input.recipientResolution.identityId, action.unlessHistoryBundleShared));
+          // Archive Courier 0.14.1 includes the complete sendable count in each fallback document receipt.
+          const expected = action.successAudit?.metadataJson?.sendableMessageCount;
+          if (shared === 'native' || (typeof shared === 'number' && shared > 0 && shared === expected)) {
+            return { skipReason: 'history bundle shared with recipient' };
+          }
         }
         try {
           if (action.archiveSourceChatId && !await this.deps.authorizeArrivalArchive?.(input.pluginId, input.scopeId, action.archiveSourceChatId, action.chatId)) {
@@ -782,11 +787,22 @@ export class PluginActionExecutor {
           action.userWids,
           { selectedMessageCount: action.selectedMessageCount }
         );
-        // WhatsApp returns a receiver count, so only a single-recipient result proves who received it.
-        const [recipientWid] = result.requestedParticipantWids;
-        if (!result.skippedReason && recipientWid && result.requestedParticipantWids.length === 1 &&
-            result.historyReceiverCount === 1 && result.nonHistoryReceiverCount === 0) {
-          sharedHistoryBundles?.add(historyBundleKey(result.chatId, recipientWid, result.selectedMessageCount));
+        // A provider can address the same member by phone number or LID. A receipt can
+        // suppress a private file only for the same stable identity, group and selection.
+        const requested = action.userWids[0];
+        const reported = result.requestedParticipantWids[0];
+        let confirmedIdentityId: string | undefined;
+        if (sharedHistoryBundles && !result.skippedReason && result.chatId === action.groupWid &&
+            result.selectedMessageCount === action.selectedMessageCount && action.userWids.length === 1 && requested &&
+            result.requestedParticipantWids.length === 1 && reported && result.historyReceiverCount === 1 && result.nonHistoryReceiverCount === 0) {
+          const member = await this.deps.identityAddresses.resolveStableIdentity(requested).catch(() => undefined);
+          const delivered = requested === reported ? member :
+            await this.deps.identityAddresses.resolveStableIdentity(reported).catch(() => undefined);
+          if (member && delivered?.identityId === member.identityId) {
+            confirmedIdentityId = member.identityId;
+            sharedHistoryBundles.set(historyBundleKey(result.chatId, member.identityId, result.selectedMessageCount),
+              result.sharedMessageCount ?? 'native');
+          }
         }
         await this.deps.audit.record({
           ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
@@ -798,7 +814,7 @@ export class PluginActionExecutor {
             userWids: action.userWids,
             reason: action.reason
           },
-          metadataJson: { ...result }
+          metadataJson: { ...result, ...(confirmedIdentityId ? { confirmedRecipientIdentityId: confirmedIdentityId } : {}) }
         });
         return {};
       }

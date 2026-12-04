@@ -569,6 +569,10 @@ describe('createTransportRouter', () => {
     await expect(transport.getChatMessages('group@g.us', { limit: 20 })).resolves.toEqual([]);
     expect(primary.calls).toEqual(['start', 'getChatMessages:group@g.us:20']);
     expect(webFeatures.calls).toEqual([]);
+    await expect(transport.getChatMessages('group@g.us', { limit: 20, requiredProviderId: 'web' }))
+      .resolves.toMatchObject([{ id: 'web-group-msg' }]);
+    expect(primary.calls).toEqual(['start', 'getChatMessages:group@g.us:20']);
+    expect(webFeatures.calls).toEqual(['start', 'getChatMessages:group@g.us:20']);
   });
 
   it('merges poll vote snapshots by voter and lets WhatsApp Web refresh primary cache entries', async () => {

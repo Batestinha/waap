@@ -1052,11 +1052,32 @@ describe('PluginActionExecutor', () => {
     }));
   });
 
+  it('retains the document when the provider receipt resolves to a different identity', async () => {
+    const transport = new MockTransportAdapter();
+    const executor = executorFor({ transport, audit: auditMock(), authorizeArrivalArchive: async () => true });
+    const send = transport.sendGroupHistoryBundle.bind(transport);
+    vi.spyOn(transport, 'sendGroupHistoryBundle').mockImplementation(async (...args) => ({
+      ...await send(...args), requestedParticipantWids: ['other@c.us'], sharedMessageCount: 1
+    }));
+    const outcomes = await executor.executeMany({ ...baseInput(['group.sendHistoryBundle']), actions: [
+      { type: 'group.sendHistoryBundle', groupWid: 'one@g.us', userWids: ['351900000001@c.us'], selectedMessageCount: 100, reason: 'new-member' },
+      { type: 'message.sendTextAndDocument', chatId: '10000000000029@lid', archiveSourceChatId: 'one@g.us', unlessHistoryBundleShared: 100,
+        file: { filename: 'history.txt', mimeType: 'text/plain', buffer: Buffer.from('archive') },
+        successAudit: { action: 'archive.sent', metadataJson: { sendableMessageCount: 1 } } }
+    ] });
+    expect(outcomes[1]?.reason).toBeUndefined();
+    expect(transport.sentMessages.at(-1)?.kind).toBe('document');
+  });
+
   it('suppresses only the matching member’s archive files after WhatsApp confirms a native bundle in the same batch', async () => {
     const transport = new MockTransportAdapter();
     const executor = executorFor({ transport, audit: auditMock(), authorizeArrivalArchive: async () => true });
     const recipient = '351900000001@c.us';
     const deliveryChatId = '10000000000029@lid';
+    const send = transport.sendGroupHistoryBundle.bind(transport);
+    vi.spyOn(transport, 'sendGroupHistoryBundle').mockImplementation(async (...args) => ({
+      ...await send(...args), requestedParticipantWids: ['351900000001@s.whatsapp.net']
+    }));
     const bundle = { type: 'group.sendHistoryBundle', groupWid: 'one@g.us',
       selectedMessageCount: 100, reason: 'new-member' } as const;
     const file = { type: 'message.sendTextAndDocument', chatId: deliveryChatId, archiveSourceChatId: 'one@g.us',
@@ -1071,6 +1092,25 @@ describe('PluginActionExecutor', () => {
     await executor.executeMany({ ...request, actions: [file] });
     expect(transport.sentMessages.filter(item => item.kind === 'document')).toHaveLength(4);
   });
+
+  it.each([[1, 2, true], [2, 2, false], [1, undefined, true]] as const)(
+    'compares the %s actual bundle records with the archive count %s', async (shared, expected, keepDocument) => {
+      const transport = new MockTransportAdapter();
+      const recipient = '351900000001@c.us';
+      vi.spyOn(transport, 'sendGroupHistoryBundle').mockResolvedValueOnce({
+        chatId: 'one@g.us', requestedParticipantWids: [recipient], selectedMessageCount: 100,
+        historyReceiverCount: 1, nonHistoryReceiverCount: 0, sharedMessageCount: shared
+      });
+      const executor = executorFor({ transport, audit: auditMock(), authorizeArrivalArchive: async () => true });
+      await executor.executeMany({ ...baseInput(['group.sendHistoryBundle']), actions: [
+        { type: 'group.sendHistoryBundle', groupWid: 'one@g.us', userWids: [recipient], selectedMessageCount: 100, reason: 'new-member' },
+        { type: 'message.sendTextAndDocument', chatId: '10000000000029@lid', archiveSourceChatId: 'one@g.us',
+          unlessHistoryBundleShared: 100, file: { filename: 'history.txt', mimeType: 'text/plain', buffer: Buffer.from('archive') },
+          successAudit: { action: 'send-group-history.sent', metadataJson: { sendableMessageCount: expected } } }
+      ] });
+      expect(transport.sentMessages.some(row => row.kind === 'document')).toBe(keepDocument);
+    }
+  );
 
   it.each(['history-disabled', 'web-unavailable', 'no-history-receivers', 'rejected', 'lookup-error', 'send-error'] as const)(
     'delivers the authorized archive when native history returns %s', async (failure) => {
@@ -2159,7 +2199,7 @@ function executorFor(input: {
 }): PluginActionExecutor {
   const identityAddresses = Object.assign(new IdentityAddressTestDouble([{
     wid: '351900000001@c.us',
-    aliases: ['351900000001@c.us', '10000000000029@lid'],
+    aliases: ['351900000001@c.us', '351900000001@s.whatsapp.net', '10000000000029@lid'],
     deliveryChatId: '10000000000029@lid',
     identityId: 'identity-actor'
   }]), input.identityAddresses ?? {});

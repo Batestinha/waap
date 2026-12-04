@@ -4,6 +4,7 @@ export type SendGroupHistoryBundleSkipReason =
   | 'history-disabled'
   | 'web-unavailable'
   | 'no-history-receivers'
+  | 'no-history-messages'
   | 'no-participants';
 
 export interface SendGroupHistoryBundleOptions {
@@ -16,6 +17,11 @@ export interface SendGroupHistoryBundleResult {
   requestedParticipantWids: string[];
   historyReceiverCount: number;
   nonHistoryReceiverCount: number;
+  /** Number of records actually included by a provider that selects from its own history. */
+  sharedMessageCount?: number | undefined;
+  providerId?: 'baileys' | 'web' | undefined;
+  bundleMessageId?: string | undefined;
+  noticeMessageId?: string | undefined;
   skippedReason?: SendGroupHistoryBundleSkipReason | undefined;
 }
 

@@ -90,7 +90,8 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
       })
     : undefined;
   setActivePrivateMessageSafety(privateMessageSafety);
-  return createTransportRouter([
+  const web = new WhatsappWebJsAdapter(config, { nativeGroupMutationPacer: featureNativeGroupMutations });
+  const transport: TransportAdapter = createTransportRouter([
     createWhatsmeowTransportProvider(
       new WhatsmeowRpcAdapter(config, {
         expectedAccountPhoneNumber: options.expectedAccountPhoneNumber,
@@ -104,14 +105,16 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     createBaileysFeatureTransportProvider(
       new BaileysAdapter(config, {
         identityAddresses: options.identityAddresses,
+        readLinkedGroupHistory: async (chatId, limit) => {
+          const messages = await transport.getChatMessages(chatId, { limit, requiredProviderId: 'web' });
+          return { account: await web.getCurrentBotWid(), messages };
+        },
         nativeGroupMutationPacer: featureNativeGroupMutations
       }),
       options.providerEventModes?.baileys
     ),
     createWebFeatureTransportProvider(
-      new WhatsappWebJsAdapter(config, {
-        nativeGroupMutationPacer: featureNativeGroupMutations
-      }),
+      web,
       options.providerEventModes?.web ?? options.webFeatureEventMode
     )
   ], {
@@ -124,6 +127,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     privateMessageSafety,
     closeNativeGroupMutationPacer: () => featureNativeGroupMutations.close()
   });
+  return transport;
 }
 
 export function createBaileysFeatureTransportProvider(

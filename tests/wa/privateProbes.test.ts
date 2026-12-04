@@ -696,8 +696,38 @@ describe('WhatsApp private probes', () => {
     expect(loadEarlierMsgs).toHaveBeenCalledWith({ chat });
   });
 
+  it.each([true, false])('uses post-join membership, join time and the true eligible count (eligible=%s)', async (eligible) => {
+    const joinTime = Math.floor(Date.now() / 1000) - 60;
+    const wid = (id: string) => ({ _serialized: id });
+    const member = { id: wid('321@lid'), contact: { phoneNumber: wid('123@c.us') }, joinTime };
+    const group = { id: wid('456@g.us'), participants: { getModelsArray: () => [member] } };
+    const send = vi.fn(async () => ({ bundleAcked: true, noticeAcked: true }));
+    const legacy = historyBundleRequire({ isGroupHistorySenderEnabled: () => false, sendHistoryBundleAction: send });
+    const check = vi.fn(async () => ({ eligible, messageCount: 1 }));
+    const modules: Record<string, unknown> = {
+      WAWebGroupHistoryGating: { isGroupHistorySenderEnabled: () => false, isGroupHistoryPostJoinSenderEnabled: () => true },
+      WAWebCollections: { WAWebGroupMetadataCollection: { find: async () => group } },
+      WAWebGroupHistoryPostJoinEligibility: { groupContextFromMetadata: (g: unknown) => g, getPostJoinHistoryGroupEligibility: () => ({ eligible: true }) },
+      WAWebGroupHistoryPostJoinEligibilityFull: { isEligibleForPostJoinHistoryFull: check },
+      WAWebUserUtils: { isMeAccount: () => false },
+      WAWebGroupHistoryRestrictionHelper: { isPostJoinHistoryRestrictedWid: () => false,
+        filterParticipants: (receivers: unknown[]) => ({ historyReceivers: receivers, nonHistoryReceivers: [] }) }
+    };
+    await withPageGlobals({ require: (id: string) => modules[id] ?? legacy(id) }, async () => {
+      const input = { groupId: '456@g.us', postJoin: true, selectedMessageCount: 100, participantWids: ['123@c.us'] };
+      await expect(executePrivateProbe(fakePage(), 'group.historyBundle.check', input)).resolves.toEqual({ enabled: true });
+      const result = await executePrivateProbe(fakePage(), 'group.historyBundle.send', input);
+      expect(result).toMatchObject({ historyReceiverCount: eligible ? 1 : 0 });
+      if (eligible) {
+        expect(send).toHaveBeenCalledWith('456@g.us', [member.id], [], 1, joinTime);
+        expect(result).toMatchObject({ sharedMessageCount: 1 });
+      } else {
+        expect(send).not.toHaveBeenCalled();
+      }
+    });
+  });
   it('sends a group history bundle through the managed probe', async () => {
-    const sendHistoryBundleAction = vi.fn(async () => undefined);
+    const sendHistoryBundleAction = vi.fn(async () => ({ bundleAcked: true, noticeAcked: true }));
     await withPageGlobals({
       require: historyBundleRequire({ sendHistoryBundleAction })
     }, async () => {
@@ -721,6 +751,15 @@ describe('WhatsApp private probes', () => {
       expect.any(Number)
     );
   });
+
+  it.each([undefined, { bundleAcked: false, noticeAcked: true }, { bundleAcked: true, noticeAcked: false }])(
+    'does not confirm a share with a missing or negative receipt', async receipt => {
+      await withPageGlobals({ require: historyBundleRequire({ sendHistoryBundleAction: vi.fn(async () => receipt) }) }, async () => {
+        await expect(executePrivateProbe(fakePage(), 'group.historyBundle.send', {
+          groupId: 'group@g.us', participantWids: ['user@c.us'], selectedMessageCount: 100
+        })).rejects.toThrow('acknowledge');
+      });
+    });
 
   it('fails closed when group history sending is gated off', async () => {
     await withPageGlobals({
@@ -917,7 +956,7 @@ function historyBundleRequire(overrides: {
         };
       case 'WAWebSendHistoryBundleAction':
         return {
-          sendHistoryBundleAction: overrides.sendHistoryBundleAction ?? vi.fn(async () => undefined)
+          sendHistoryBundleAction: overrides.sendHistoryBundleAction ?? vi.fn(async () => ({ bundleAcked: true, noticeAcked: true }))
         };
       default:
         throw new Error(`missing ${moduleName}`);
