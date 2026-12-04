@@ -64,7 +64,9 @@ async function fetchPage(baileys: Baileys, socket: WASocket, group: string, anch
   socket.ev.on('messaging-history.set', onHistory);
   const timeout = setTimeout(() => finish([]), 8_000);
   try {
-    void socket.fetchMessageHistory(limit, anchor.key, Number(anchor.messageTimestamp) * 1000).then(id => {
+    // Baileys forwards this value verbatim. WhatsApp expects Unix seconds in its
+    // oldestMsgTimestampMs field (whatsmeow Client.BuildHistorySyncRequest).
+    void socket.fetchMessageHistory(limit, anchor.key, Number(anchor.messageTimestamp)).then(id => {
       requestId = id;
       if (!id) finish([]);
       else if (early.has(id)) finish(early.get(id)!);

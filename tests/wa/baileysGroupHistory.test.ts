@@ -90,8 +90,8 @@ describe('Baileys group history', () => {
     const result = await fetchPreJoinGroupMessages(baileys, f.socket, group, at, 100, [join]);
     expect(result).toHaveLength(51);
     expect(result.some(m => m.key.id === 'other' || m.key.id === 'foreign')).toBe(false);
-    expect(read).toHaveBeenNthCalledWith(1, 50, join.key, at * 1000);
-    expect(read).toHaveBeenNthCalledWith(2, 50, result[49]!.key, (at - 50) * 1000);
+    expect(read).toHaveBeenNthCalledWith(1, 50, join.key, at);
+    expect(read).toHaveBeenNthCalledWith(2, 50, result[49]!.key, at - 50);
     expect(events.listenerCount('messaging-history.set')).toBe(0);
   });
 
