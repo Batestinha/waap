@@ -3957,6 +3957,10 @@ function createRuntimeAdminActions(input: {
         case 'operator.contact': {
           const {chatId,operation} = z.object({chatId:operatorChatIdSchema,operation:contactOperationSchema}).parse(body);
           if(chatId.endsWith('@g.us')) throw new Error('Choose an individual contact.');
+          if (operation.kind === 'business-catalog') {
+            if (!input.transport.getBusinessCatalog) throw httpError(501, 'The business catalog provider is unavailable.');
+            return input.transport.getBusinessCatalog(chatId, operation.cursor);
+          }
           if (operation.kind === 'save' || operation.kind === 'edit-address-book') {
             if (operation.kind === 'save') {
               await input.transport.saveContactToAddressBook(chatId, operation.name);
@@ -3982,17 +3986,29 @@ function createRuntimeAdminActions(input: {
         }
         case 'operator.chat': {
           const {chatId,operation} = z.object({chatId:operatorChatIdSchema,operation:chatOperationSchema}).parse(body);
+          if (operation.kind === 'past-members') {
+            if (!input.transport.operateNativeGroupSettings) throw httpError(501, 'Past members are unavailable.');
+            return input.transport.operateNativeGroupSettings(runtimeGroupChatIdSchema.parse(chatId), { kind: operation.kind });
+          }
+          if (operation.kind === 'chat-favorites' || operation.kind === 'chat-lists' || operation.kind === 'set-chat-favorite' ||
+              operation.kind === 'set-chat-list-member' || operation.kind === 'create-chat-list' ||
+              operation.kind === 'rename-chat-list' || operation.kind === 'delete-chat-list') {
+            if (!input.transport.operateNativeChatSettings) throw httpError(501, 'Synchronized chat organization is unavailable.');
+            return input.transport.operateNativeChatSettings(chatId, operation);
+          }
           if (operation.kind === 'inspect-settings') {
             if (input.transport.operateNativeChatSettings) {
               return input.transport.operateNativeChatSettings(chatId, { kind: 'inspect' });
             }
             return operateOperatorChat(input.transport, chatId, { kind: 'inspect' });
           }
-          if (operation.kind === 'disappearing' || operation.kind === 'mute' || operation.kind === 'unmute') {
+          if (operation.kind === 'direct-privacy' || operation.kind === 'disappearing' || operation.kind === 'mute' || operation.kind === 'unmute') {
             if (input.transport.operateNativeChatSettings) {
               return input.transport.operateNativeChatSettings(chatId, operation);
             }
-            if (operation.kind === 'disappearing') throw httpError(501, 'This account has no socket route for direct-chat disappearing messages.');
+            if (operation.kind === 'disappearing' || operation.kind === 'direct-privacy') {
+              throw httpError(501, 'This account has no socket route for that direct-chat setting.');
+            }
           }
           if ('hintGroupId' in operation) {
             const parent = await input.transport.getGroupMetadataSnapshot(chatId, { requiredProviderId: 'whatsmeow' });

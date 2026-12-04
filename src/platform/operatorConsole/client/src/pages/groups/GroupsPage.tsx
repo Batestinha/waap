@@ -1,3 +1,4 @@
+import { GroupMembershipActivity } from './GroupMembershipActivity';
 import { GroupPhotoInput, NativeTargetPicker } from './nativeControlInputs';
 import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
 import type { ReactElement } from 'react';
@@ -105,6 +106,7 @@ interface LiveDetail {
     identityId: string;
     isBot: boolean;
     displayName?: string;
+    memberTag?: string;
     isAdmin: boolean;
     isSuperAdmin: boolean;
   }> | undefined;
@@ -1200,12 +1202,17 @@ function MembersTab(props: {
               <EntityRow key={participant.identityId}
                 leading={<Avatar size={34}>{named ? displayName.replace(/[^\p{L}]/gu, '').slice(0, 1).toUpperCase() : '?'}</Avatar>}
                 title={named ? displayName : phone || 'Unknown member'}
-                subtitle={named && phone ? phone : undefined}
+                subtitle={[participant.memberTag, named && phone ? phone : ''].filter(Boolean).join(' · ') || undefined}
                 meta={participant.isSuperAdmin ? <StatusLabel tone="warning">Owner</StatusLabel> : participant.isAdmin ? <StatusLabel tone="ok">Admin</StatusLabel> : null} />
             );
           })}
         </div>
       ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={props.loading ? 'Loading members…' : needle ? 'No matching members' : 'WhatsApp did not send the member list'} />}
+      {props.runtimeBindingId && props.live?.capabilities?.botIsMember === true && !props.group.communityMetadata?.isCommunity ? (
+        <GroupMembershipActivity runtimeBindingId={props.runtimeBindingId} chatId={props.group.chatId}
+          canApprove={props.live.capabilities.canApproveMembers === true}
+          contacts={props.live.contacts ?? []} />
+      ) : null}
       <NativeControlsPanel
         chatId={props.group.chatId}
         runtimeBindingId={props.runtimeBindingId}

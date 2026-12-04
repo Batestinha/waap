@@ -751,6 +751,22 @@ export class BaileysAdapter implements TransportAdapter {
     })).filter((group) => group.chatId);
   }
 
+  async getBusinessCatalog(wid: string, cursor?: string): Promise<unknown> {
+    const socket = await this.requireReadySocket();
+    const jid = requireBaileysJid(wid);
+    const [page, profile] = await Promise.all([
+      socket.getCatalog({ jid, limit: 20, ...(cursor ? { cursor } : {}) }),
+      !cursor ? socket.getBusinessProfile(jid) : Promise.resolve(undefined)
+    ]);
+    return {
+      products: page.products.filter(product => !product.isHidden).map(product => ({
+        id: product.id, name: product.name, description: product.description, url: product.url
+      })),
+      cursor: page.nextPageCursor,
+      ...(profile?.website ? { websites: profile.website } : {})
+    };
+  }
+
   async operateCommunitySuggestions(communityJid: string, hintGroupJid: string, operation: CommunitySuggestionOperation): Promise<unknown> {
     return this.serializeCommunityMutation(async () => {
       const socket = await this.requireReadySocket();

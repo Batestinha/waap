@@ -1,0 +1,103 @@
+diff --git a/appstate.go b/appstate.go
+index 13ca806f..b56d2d48 100644
+--- a/appstate.go
++++ b/appstate.go
+@@ -562,7 +562,12 @@ func (cli *Client) SendAppState(ctx context.Context, patch appstate.PatchInfo) e
+ 	return cli.sendAppState(ctx, patch, true)
+ }
+ 
+-func (cli *Client) sendAppState(ctx context.Context, patch appstate.PatchInfo, allowRetry bool) error {
++// SendAppStateAtVersion submits a snapshot replacement only at the version the caller read.
++func (cli *Client) SendAppStateAtVersion(ctx context.Context, patch appstate.PatchInfo, version uint64) error {
++	return cli.sendAppState(ctx, patch, false, version)
++}
++
++func (cli *Client) sendAppState(ctx context.Context, patch appstate.PatchInfo, allowRetry bool, expectedVersion ...uint64) error {
+ 	if cli == nil {
+ 		return ErrClientIsNil
+ 	}
+@@ -570,6 +575,9 @@ func (cli *Client) sendAppState(ctx context.Context, patch appstate.PatchInfo, a
+ 	if err != nil {
+ 		return err
+ 	}
++	if len(expectedVersion) != 0 && version != expectedVersion[0] {
++		return fmt.Errorf("%w: app state advanced, refresh and retry", ErrAppStateUpdate)
++	}
+ 	// TODO create new key instead of reusing the primary client's keys
+ 	latestKeyID, err := cli.Store.AppStateKeys.GetLatestAppStateSyncKeyID(ctx)
+ 	if err != nil {
+diff --git a/chat_organization.go b/chat_organization.go
+new file mode 100644
+index 00000000..a0ec1317
+--- /dev/null
++++ b/chat_organization.go
+@@ -0,0 +1,69 @@
++// Adapted from github.com/aryanchoudharypro/whatsmeow (5469ed5f57ec), MPL-2.0.
++package whatsmeow
++
++import (
++	"context"
++	"fmt"
++
++	"go.mau.fi/whatsmeow/appstate"
++	"go.mau.fi/whatsmeow/proto/waSyncAction"
++	"go.mau.fi/whatsmeow/types"
++	"go.mau.fi/whatsmeow/types/events"
++	"google.golang.org/protobuf/proto"
++)
++
++// ReadChatOrganization reads a full versioned state before replacing any account-wide favorites or lists.
++func (cli *Client) ReadChatOrganization(ctx context.Context, favorites bool) ([]*events.AppState, uint64, error) {
++	collection := appstate.WAPatchRegular
++	if favorites {
++		collection = appstate.WAPatchRegularHigh
++	}
++	observations, err := cli.fetchAppState(ctx, collection, true, false)
++	if err != nil {
++		return nil, 0, err
++	}
++	var version uint64
++	var states []*events.AppState
++	for _, event := range observations {
++		switch value := event.(type) {
++		case *events.AppState:
++			if len(value.Index) == 1 && value.Index[0] == "favorites" ||
++				len(value.Index) >= 2 && (value.Index[0] == appstate.IndexLabelEdit || value.Index[0] == appstate.IndexLabelAssociationChat) {
++				states = append(states, value)
++			}
++		case *events.AppStateSyncComplete:
++			if value.Name == collection {
++				version = value.Version
++			}
++		}
++		cli.dispatchEvent(event)
++	}
++	if version == 0 {
++		return nil, 0, fmt.Errorf("no complete chat organization snapshot received")
++	}
++	return states, version, nil
++}
++
++func (cli *Client) SetChatFavoritesAtVersion(ctx context.Context, favorites []types.JID, version uint64) error {
++	items := make([]*waSyncAction.FavoritesAction_Favorite, 0, len(favorites))
++	for _, jid := range favorites {
++		items = append(items, &waSyncAction.FavoritesAction_Favorite{ID: proto.String(jid.String())})
++	}
++	return cli.SendAppStateAtVersion(ctx, appstate.PatchInfo{
++		Type: appstate.WAPatchRegularHigh,
++		Mutations: []appstate.MutationInfo{{
++			Index: []string{"favorites"}, Version: 1,
++			Value: &waSyncAction.SyncActionValue{FavoritesAction: &waSyncAction.FavoritesAction{Favorites: items}},
++		}},
++	}, version)
++}
++
++func (cli *Client) EditChatListAtVersion(ctx context.Context, id string, action *waSyncAction.LabelEditAction, version uint64) error {
++	return cli.SendAppStateAtVersion(ctx, appstate.PatchInfo{
++		Type: appstate.WAPatchRegular,
++		Mutations: []appstate.MutationInfo{{
++			Index: []string{appstate.IndexLabelEdit, id}, Version: 3,
++			Value: &waSyncAction.SyncActionValue{LabelEditAction: action},
++		}},
++	}, version)
++}

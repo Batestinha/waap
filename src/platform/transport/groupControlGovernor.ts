@@ -69,6 +69,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   operateCommunitySuggestions: GROUP_MUTATION,
   rejectCommunityGroupSuggestion: GROUP_MUTATION,
   getKnownContacts: BYPASS,
+  getBusinessCatalog: GROUP_READ,
   getKnownChats: BYPASS,
   isKnownContact: BYPASS,
   // Account changes (app state) are changes like group ones: human pace.

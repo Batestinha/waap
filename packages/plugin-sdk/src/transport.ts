@@ -963,6 +963,7 @@ export interface KnownChat {
 
 export interface GroupParticipant {
   wid: string;
+  memberTag?: string | undefined;
   displayName?: string;
   isAdmin: boolean;
   isSuperAdmin: boolean;

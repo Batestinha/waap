@@ -489,6 +489,7 @@ type AccountDisplayNameRequest struct {
 }
 
 type GroupParticipant struct {
+	MemberTag    string `json:"memberTag,omitempty"`
 	WID          string `json:"wid"`
 	DisplayName  string `json:"displayName,omitempty"`
 	IsAdmin      bool   `json:"isAdmin"`

@@ -25,6 +25,12 @@ func (s *Server) handleNativeGroupWorkflow(w http.ResponseWriter, r *http.Reques
 	role := s.groupCapabilities(info)
 	ctx := r.Context()
 	switch request.Kind {
+	case "past-members":
+		if info.IsParent {
+			writeError(w, http.StatusBadRequest, "choose an ordinary group")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": s.pastGroupMembers(info.JID), "coverage": "observed", "windowDays": 60})
 	case "reports":
 		if info.IsParent || !role.BotIsAdmin {
 			writeError(w, http.StatusForbidden, "the current account must be a group admin")

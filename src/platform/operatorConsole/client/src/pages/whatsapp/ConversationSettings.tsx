@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Select, Space, Typography } from 'antd';
 import { api, errorMessage, withQueryParams } from '../../api/client';
+import { ChatOrganizationSection } from './ChatOrganization';
 import { Section, SettingRow } from '../../components/modern';
 
 interface ConversationDetails {
@@ -8,6 +9,8 @@ interface ConversationDetails {
   mutedUntil?: number;
   archived?: boolean;
   pinned?: boolean;
+  disappearingSeconds?: number;
+  advancedChatPrivacy?: boolean;
 }
 
 const MUTE_OPTIONS = [
@@ -54,14 +57,14 @@ export function ConversationSettings(props: {
     setBusy(true);
     setError('');
     try {
-      const result = await api<{ completed?: boolean }>('/api/v1/whatsapp/chat-actions', {
+      const result = await api<{ completed?: boolean; status?: string }>('/api/v1/whatsapp/chat-actions', {
         method: 'POST',
         bodyJson: { runtimeBindingId, chatId, operation }
       });
       if (result.completed === false) throw new Error('WhatsApp declined the change.');
       after?.();
       setRevision(value => value + 1);
-      void message.success('WhatsApp accepted the change.');
+      void message.success(result.status === 'requested' ? 'Change requested. Refresh to check the native value.' : 'WhatsApp accepted the change.');
     } catch (error) {
       setError(errorMessage(error));
     } finally {
@@ -78,7 +81,7 @@ export function ConversationSettings(props: {
     ['info', 'Community info'], ['report', 'Report to WhatsApp']
   ] : [
     ['call', 'Voice or video call'], ['search', 'Search this chat'], ['media', 'Media, links and documents'],
-    ['starred', 'Starred messages'], ['privacy', 'Advanced Chat Privacy'], ['security', 'Encryption'],
+    ['starred', 'Starred messages'], ['security', 'Encryption'],
     ['lock', 'Chat lock'], ['report', 'Report to WhatsApp']
   ];
 
@@ -95,9 +98,16 @@ export function ConversationSettings(props: {
         {detail?.muted !== false ? <Button disabled={busy} onClick={() => void apply({ kind: 'unmute' })}>Unmute</Button> : null}
       </SettingRow>
       {props.isDirect ? <SettingRow label="Disappearing messages"
-        help={duration === undefined ? 'Current timer unknown' : 'Last change requested from WABP'}>
-        <Select aria-label="Disappearing messages" placeholder="Choose a timer" value={duration} options={TIMER_OPTIONS}
+        help={detail?.disappearingSeconds !== undefined ? 'Read from WhatsApp' : duration === undefined ? 'Current timer unknown' : 'Last change requested from WABP'}>
+        <Select aria-label="Disappearing messages" placeholder="Choose a timer" value={detail?.disappearingSeconds ?? duration} options={TIMER_OPTIONS}
           disabled={busy} onChange={(value: number) => void apply({ kind: 'disappearing', durationSeconds: value }, () => setDuration(value))} />
+      </SettingRow> : null}
+      {props.isDirect ? <SettingRow label="Advanced Chat Privacy"
+        help={detail?.advancedChatPrivacy === true ? 'On' : detail?.advancedChatPrivacy === false ? 'Off' : 'Current setting unknown'}>
+        {detail?.advancedChatPrivacy !== undefined ? <Button disabled={busy} onClick={() => void apply({
+          kind: 'direct-privacy', enabled: !detail.advancedChatPrivacy
+        })}>{detail.advancedChatPrivacy ? 'Turn off' : 'Turn on'}</Button> : null}
+        <Button href={nativeLink('privacy')}>Open in WhatsApp</Button>
       </SettingRow> : null}
       <SettingRow label="Organize chat">
         <Space wrap>
@@ -112,5 +122,6 @@ export function ConversationSettings(props: {
         </Space>
       </SettingRow>
     </div> : null}
+    {!props.isCommunity ? <ChatOrganizationSection runtimeBindingId={runtimeBindingId} chatId={chatId} /> : null}
   </Section>;
 }

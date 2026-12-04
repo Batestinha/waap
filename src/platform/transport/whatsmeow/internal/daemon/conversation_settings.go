@@ -1,15 +1,19 @@
 package daemon
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/proto/waCommon"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 )
 
 func (s *Server) handleNativeContactSettings(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +121,9 @@ func (s *Server) handleNativeChatSettings(w http.ResponseWriter, r *http.Request
 		Kind            string `json:"kind"`
 		Until           *int64 `json:"until"`
 		DurationSeconds *int   `json:"durationSeconds"`
+		Enabled         *bool  `json:"enabled"`
+		ListID          string `json:"listId"`
+		Name            string `json:"name"`
 	}
 	if err := decodeRequiredJSON(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -147,6 +154,10 @@ func (s *Server) handleNativeChatSettings(w http.ResponseWriter, r *http.Request
 		}
 	}
 	switch request.Kind {
+	case "chat-favorites", "set-chat-favorite", "chat-lists", "set-chat-list-member", "create-chat-list", "rename-chat-list", "delete-chat-list":
+		s.handleChatOrganization(w, r, client, jid, nativeOrganizationRequest{
+			ChatID: request.ChatID, Kind: request.Kind, ListID: request.ListID, Name: request.Name, Enabled: request.Enabled,
+		})
 	case "inspect":
 		settings, err := client.Store.ChatSettings.GetChatSettings(ctx, jid)
 		if err != nil {
@@ -162,6 +173,13 @@ func (s *Server) handleNativeChatSettings(w http.ResponseWriter, r *http.Request
 			if muted && !settings.MutedUntil.Equal(store.MutedForever) {
 				result["mutedUntil"] = settings.MutedUntil.UnixMilli()
 			}
+		}
+		prefs := s.getConversationPreferences(jid)
+		if prefs.Timer != nil {
+			result["disappearingSeconds"] = *prefs.Timer
+		}
+		if prefs.Private != nil {
+			result["advancedChatPrivacy"] = *prefs.Private
 		}
 		writeJSON(w, http.StatusOK, result)
 	case "mute", "unmute":
@@ -190,7 +208,121 @@ func (s *Server) handleNativeChatSettings(w http.ResponseWriter, r *http.Request
 			return
 		}
 		writeGroupSettingsMutationOK(w)
+	case "direct-privacy":
+		if jid.Server == types.GroupServer || request.Enabled == nil {
+			writeError(w, http.StatusBadRequest, "a direct chat and a privacy setting are required")
+			return
+		}
+		now := time.Now()
+		setting := &waE2E.Message{LimitSharingMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{
+			ProtocolMessage: &waE2E.ProtocolMessage{
+				Type: waE2E.ProtocolMessage_LIMIT_SHARING.Enum(),
+				LimitSharing: &waCommon.LimitSharing{
+					SharingLimited:               request.Enabled,
+					Trigger:                      waCommon.LimitSharing_CHAT_SETTING.Enum(),
+					LimitSharingSettingTimestamp: proto.Int64(now.UnixMilli()),
+					InitiatedByMe:                proto.Bool(true),
+				},
+			},
+		}}}
+		if _, err := client.SendMessage(ctx, jid, setting); err != nil {
+			writeProviderError(w, err)
+			return
+		}
+		// A send acknowledgement does not prove that the linked native client applied the policy.
+		writeJSON(w, http.StatusOK, map[string]any{"status": "requested"})
 	default:
 		writeError(w, http.StatusBadRequest, "unknown conversation setting: "+strings.TrimSpace(request.Kind))
 	}
+}
+
+type observedChatPreferences struct {
+	Timer     *uint32
+	TimerAt   int64
+	Private   *bool
+	PrivacyAt int64
+}
+
+func appStateChatAddress(ctx context.Context, client *whatsmeow.Client, jid types.JID) types.JID {
+	jid = jid.ToNonAD()
+	if jid.Server == types.LegacyUserServer {
+		jid = pnLookupJID(jid)
+	}
+	if jid.Server == types.DefaultUserServer {
+		if lid, err := client.Store.LIDs.GetLIDForPN(ctx, jid); err == nil && !lid.IsEmpty() {
+			return lid
+		}
+	}
+	return jid
+}
+
+func (s *Server) observeConversationPreferenceMessage(event *events.Message) {
+	if event == nil || !isSaveableContactJID(event.Info.Chat) {
+		return
+	}
+	raw := event.Message
+	protocol := raw.GetProtocolMessage()
+	if wrapped := raw.GetLimitSharingMessage().GetMessage(); wrapped != nil {
+		protocol = wrapped.GetProtocolMessage()
+	}
+	if protocol == nil {
+		return
+	}
+	switch protocol.GetType() {
+	case waE2E.ProtocolMessage_EPHEMERAL_SETTING:
+		timestamp := protocol.GetEphemeralSettingTimestamp()
+		if timestamp == 0 {
+			timestamp = event.Info.Timestamp.Unix()
+		}
+		s.recordConversationPreferences(event.Info.Chat.ToNonAD(), protocol.EphemeralExpiration, timestamp, nil, 0)
+	case waE2E.ProtocolMessage_LIMIT_SHARING:
+		limit := protocol.GetLimitSharing()
+		if limit == nil {
+			return
+		}
+		timestamp := limit.GetLimitSharingSettingTimestamp()
+		if timestamp == 0 {
+			timestamp = event.Info.Timestamp.UnixMilli()
+		}
+		s.recordConversationPreferences(event.Info.Chat.ToNonAD(), nil, 0, limit.SharingLimited, timestamp)
+	}
+}
+
+func (s *Server) getConversationPreferences(jid types.JID) observedChatPreferences {
+	owner := s.currentBotWid()
+	s.chatPreferenceMu.Lock()
+	defer s.chatPreferenceMu.Unlock()
+	if owner == "" || owner != s.chatPreferenceOwner {
+		return observedChatPreferences{}
+	}
+	return s.chatPreferences[jid]
+}
+
+func (s *Server) recordConversationPreferences(jid types.JID, timer *uint32, timerAt int64, private *bool, privacyAt int64) {
+	if timer == nil && private == nil {
+		return
+	}
+	owner := s.currentBotWid()
+	if owner == "" {
+		return
+	}
+	s.chatPreferenceMu.Lock()
+	defer s.chatPreferenceMu.Unlock()
+	if s.chatPreferenceOwner != owner || s.chatPreferences == nil {
+		s.chatPreferences = make(map[types.JID]observedChatPreferences)
+		s.chatPreferenceOwner = owner
+	}
+	current, exists := s.chatPreferences[jid]
+	if !exists && len(s.chatPreferences) >= 16_384 {
+		return
+	}
+	if timer != nil && (current.Timer == nil || timerAt > current.TimerAt) {
+		current.Timer = proto.Uint32(*timer)
+		current.TimerAt = timerAt
+	}
+	if private != nil && (current.Private == nil || privacyAt > current.PrivacyAt) {
+		current.Private = proto.Bool(*private)
+		current.PrivacyAt = privacyAt
+	}
+	s.chatPreferences[jid] = current
 }

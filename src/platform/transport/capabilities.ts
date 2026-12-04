@@ -9,6 +9,7 @@ export type TransportMethodName = {
 const WHATSMEOW_SETTINGS_METHODS = ['operateNativeContact', 'operateNativeChatSettings', 'operateNativeGroupSettings'] as const;
 
 export const TRANSPORT_METHOD_NAMES = [
+  'getBusinessCatalog',
   'operateCommunitySuggestions',
   ...WHATSMEOW_SETTINGS_METHODS,
   'voteInPoll',
@@ -147,6 +148,7 @@ void TRANSPORT_METHOD_CLASSIFICATION_IS_EXHAUSTIVE;
 void TRANSPORT_METHOD_CLASSIFICATION_HAS_NO_OVERLAP;
 
 export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
+  'getBusinessCatalog',
   'operateCommunitySuggestions',
   ...WHATSMEOW_SETTINGS_METHODS,
   'voteInPoll',
@@ -196,6 +198,7 @@ export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
 ] as const satisfies readonly TransportMethodName[];
 
 export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
+  'getBusinessCatalog',
   'operateCommunitySuggestions',
   'start',
   'stop',
@@ -513,6 +516,7 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET = new Set<TransportMetho
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES);
 
 export const BAILEYS_OWNED_TRANSPORT_METHOD_NAMES = [
+  'getBusinessCatalog',
   'operateCommunitySuggestions',
   'listCommunityGroupSuggestions',
   'rejectCommunityGroupSuggestion',

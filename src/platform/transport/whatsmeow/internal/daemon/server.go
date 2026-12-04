@@ -174,6 +174,16 @@ type Server struct {
 	messageObservations    map[string]*messageObservationState
 	groupSettingsMu        sync.Mutex
 	contactSaveMu          sync.Mutex
+	chatPreferenceMu       sync.Mutex
+	chatPreferences        map[types.JID]observedChatPreferences
+	chatPreferenceOwner    string
+	chatOrganizationMu     sync.Mutex
+	chatOrganizationOwner  string
+	chatFavoritesSnapshot  *nativeOrganizationSnapshot
+	chatListsSnapshot      *nativeOrganizationSnapshot
+	groupActivityMu        sync.Mutex
+	groupActivityOwner     string
+	groupActivity          map[types.JID]*observedGroupActivity
 	profileLookupMu        sync.Mutex
 	appStateRecoveryMu     sync.Mutex
 	appStateRecovery       map[string]*appStateRecoveryState
@@ -2017,7 +2027,7 @@ func (s *Server) handleGroupParticipants(w http.ResponseWriter, r *http.Request)
 		writeProviderError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, groupParticipants(r.Context(), client, info))
+	writeJSON(w, http.StatusOK, s.groupParticipants(r.Context(), client, info))
 }
 
 func (s *Server) handleGroupParticipantSnapshot(w http.ResponseWriter, r *http.Request) {
@@ -2037,7 +2047,7 @@ func (s *Server) handleGroupParticipantSnapshot(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusServiceUnavailable, "authoritative bot identity is unavailable")
 		return
 	}
-	participants := groupParticipants(r.Context(), client, info)
+	participants := s.groupParticipants(r.Context(), client, info)
 	writeJSON(w, http.StatusOK, rpc.GroupParticipantSnapshot{
 		Participants: participants,
 		ProviderID:   providerID,
@@ -2048,16 +2058,18 @@ func (s *Server) handleGroupParticipantSnapshot(w http.ResponseWriter, r *http.R
 	})
 }
 
-func groupParticipants(
+func (s *Server) groupParticipants(
 	ctx context.Context,
 	client *whatsmeow.Client,
 	info *types.GroupInfo,
 ) []rpc.GroupParticipant {
 	participants := make([]rpc.GroupParticipant, 0, len(info.Participants))
+	tags := s.groupMemberTags(info.JID)
 	for _, participant := range info.Participants {
 		participants = append(participants, rpc.GroupParticipant{
 			WID:          participant.JID.String(),
 			DisplayName:  groupParticipantDisplayName(ctx, client, participant),
+			MemberTag:    tags[participant.JID.ToNonAD()].Tag,
 			IsAdmin:      participant.IsAdmin,
 			IsSuperAdmin: participant.IsSuperAdmin,
 		})
@@ -3089,6 +3101,8 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		if s.sensitiveObservationExcluded(event) {
 			return
 		}
+		s.observeConversationPreferenceMessage(event)
+		s.observeGroupMemberTag(event)
 		stateUpdate, isObjectStateUpdate, err := s.normalizeObjectStateUpdate(event)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "process incoming object state update: %v\n", err)
@@ -3180,6 +3194,7 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.storeHistorySync(event)
 		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})
 	case *events.GroupInfo:
+		s.observeGroupDepartures(event)
 		for _, change := range s.normalizeGroupInfoParticipantChanges(event) {
 			s.publishParticipantChange(change)
 		}
@@ -4009,10 +4024,16 @@ func (s *Server) storeHistorySync(event *events.HistorySync) {
 	if err != nil || event.Data == nil {
 		return
 	}
+	s.observeGroupHistory(event)
 	for _, conversation := range event.Data.GetConversations() {
 		chat, err := parseJID(conversation.GetID())
 		if err != nil {
 			continue
+		}
+
+		if isSaveableContactJID(chat) {
+			s.recordConversationPreferences(appStateChatAddress(context.Background(), client, chat), conversation.EphemeralExpiration, conversation.GetEphemeralSettingTimestamp(),
+				conversation.LimitSharing, conversation.GetLimitSharingSettingTimestamp())
 		}
 		parsedMessages := make([]*events.Message, 0, len(conversation.GetMessages()))
 		for _, item := range conversation.GetMessages() {

@@ -126,6 +126,7 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
           return [stringValue(item.DayOfWeek), stringValue(item.OpenTime), stringValue(item.CloseTime)].filter(Boolean).join(' ');
         }).filter(Boolean).join(' · ') || null }
       ]} />
+      <ContactCatalog runtimeBindingId={runtimeBindingId} chatId={chatId} />
     </Section> : null}
     <Section title="Bot access" description="What this person may ask the bot to do. Most access comes from ownership, roles and group membership.">
       {detail.error ? <Alert type="error" showIcon message={detail.error} /> : null}
@@ -144,4 +145,48 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
       {showActions ? <ProviderOperationsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} target="contact" /> : <Typography.Text type="secondary">Actions load when you open them.</Typography.Text>}
     </Section>
   </div>;
+}
+
+function ContactCatalog(props: { runtimeBindingId: string; chatId: string }) {
+  type Product = { id: string; name: string; description?: string; url?: string };
+  const [products, setProducts] = useState<Product[]>();
+  const [websites, setWebsites] = useState<string[]>([]);
+  const [cursor, setCursor] = useState<string>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<{ products: Product[]; cursor?: string; websites?: string[] }>('/api/v1/whatsapp/contact-actions', {
+        method: 'POST',
+        bodyJson: {
+          ...props,
+          operation: { kind: 'business-catalog', ...(cursor ? { cursor } : {}) }
+        }
+      });
+      setProducts(current => [...(current ?? []), ...result.products]);
+      setCursor(result.cursor);
+      if (result.websites) setWebsites(result.websites);
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Space direction="vertical" className="full-width">
+    {!products || cursor ? <Button loading={busy} onClick={() => void load()}>{products ? 'More products' : 'View catalog'}</Button> : null}
+    {error ? <Alert type="info" showIcon message={error} /> : null}
+    {websites.filter(url => /^https?:\/\//i.test(url)).map(url => <Typography.Link key={url} href={url} target="_blank" rel="noopener noreferrer">{url}</Typography.Link>)}
+    {products?.length === 0 ? <Typography.Text type="secondary">No catalog products available</Typography.Text> : null}
+    {products?.map(product => <div className="m-row" key={product.id}>
+      <span className="m-row-copy">
+        <strong>{product.name}</strong>
+        {product.description ? <Typography.Text type="secondary">{product.description}</Typography.Text> : null}
+      </span>
+      {product.url && /^https?:\/\//i.test(product.url) ? <Button href={product.url} target="_blank" rel="noopener noreferrer">Open</Button> : null}
+    </div>)}
+  </Space>;
 }

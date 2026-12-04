@@ -61,9 +61,14 @@
       "path": "patches/0010-native-group-privacy-and-workflows.patch",
       "sha256": "ae74771ef91fb045d030b0a5d85472259a256f839513bf59560adfe9e8a6b21b",
       "reason": "Backport native group privacy, local admin reports, and joining linked groups from aryanchoudharypro/whatsmeow 5469ed5f57ec753581a90298fd578c09d5e64400 (MPL-2.0). Community ownership transfer adapted from vinikjkkj/zapo 702fefc7de5cab0eedd43a24fbeb359caf6160ef (MIT)."
+    },
+    {
+      "path": "patches/0011-chat-organization-app-state.patch",
+      "sha256": "4ea450fd81edc67c6ed8b587a46f38c898460c8f733d4d4ab4d1e8a15766b98a",
+      "reason": "Use signed app-state chat favorites and custom lists from aryanchoudharypro/whatsmeow 5469ed5f57ec753581a90298fd578c09d5e64400 (MPL-2.0) with an exact snapshot-version write and no automatic replay."
     }
   ],
-  "vendoredTreeSha256": "621dadeaf2fa5ce61d21305c96131661dddec073057d41111ae77fba4ff18b93",
+  "vendoredTreeSha256": "4fce82eedccb29c55f058e8e1ed71f233b88df7694d2e1c3c7c042a0e1ea008f",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"

@@ -53,6 +53,7 @@ export async function operateOperatorChat(
 export const operatorChatIdSchema = z.string().trim().regex(/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid|g\.us)$/);
 export const contactOperationSchema = z.discriminatedUnion('kind', [
   z.object({ kind:z.enum(['inspect','block','unblock','remove']) }).strict(),
+  z.object({ kind:z.literal('business-catalog'), cursor:z.string().min(1).max(2048).optional() }).strict(),
   z.object({ kind:z.literal('save'), name:z.string().trim().min(1).max(200) }).strict(),
   z.object({
     kind: z.literal('edit-address-book'),
@@ -65,6 +66,13 @@ export const operatorGroupJoinSchema = z.object({runtimeBindingId:z.string().min
 export const chatOperationSchema = z.discriminatedUnion('kind', [
   z.object({kind:z.enum(['inspect','inspect-settings','archive','unarchive','pin','unpin','read','unread','unmute','clear','delete','typing','recording','clear-presence','pinned-messages'])}).strict(),
   z.object({kind:z.literal('group-requests')}).strict(),
+  z.object({kind:z.literal('past-members')}).strict(),
+  z.object({kind:z.enum(['chat-favorites','chat-lists'])}).strict(),
+  z.object({kind:z.literal('set-chat-favorite'),enabled:z.boolean()}).strict(),
+  z.object({kind:z.literal('set-chat-list-member'),listId:z.string().min(1).max(64),enabled:z.boolean()}).strict(),
+  z.object({kind:z.literal('create-chat-list'),name:z.string().trim().min(1).max(100)}).strict(),
+  z.object({kind:z.literal('rename-chat-list'),listId:z.string().min(1).max(64),name:z.string().trim().min(1).max(100)}).strict(),
+  z.object({kind:z.literal('delete-chat-list'),listId:z.string().min(1).max(64)}).strict(),
   z.object({kind:z.literal('join-subgroup'),groupId:operatorChatIdSchema}).strict(),
   z.object({kind:z.literal('subgroup-suggestions'),hintGroupId:operatorChatIdSchema}).strict(),
   z.object({kind:z.enum(['approve-subgroup-suggestion','reject-subgroup-suggestion']),hintGroupId:operatorChatIdSchema,
@@ -73,6 +81,7 @@ export const chatOperationSchema = z.discriminatedUnion('kind', [
   z.object({kind:z.literal('suggest-new-subgroup'),hintGroupId:operatorChatIdSchema,title:z.string().trim().min(1).max(100),hidden:z.boolean().optional()}).strict(),
   z.object({kind:z.enum(['approve-request','reject-request']),participantWid:operatorChatIdSchema}).strict(),
   z.object({kind:z.literal('mute'),until:z.number().int().positive().optional()}).strict(),
+  z.object({kind:z.literal('direct-privacy'), enabled:z.boolean()}).strict(),
   z.object({kind:z.literal('disappearing'), durationSeconds:z.union([z.literal(0), z.literal(86400), z.literal(604800), z.literal(7776000)])}).strict(),
   z.object({kind:z.literal('labels'),labelIds:z.array(z.string().min(1)).max(100)}).strict(),
   z.object({kind:z.literal('message'),messageId:z.string().min(1),action:z.enum(['react','forward','star','unstar','info','reactions','delete-local','delete-everyone','edit','pin-message','unpin-message','favorite-sticker','unfavorite-sticker','vote']),text:z.string().max(65000).optional(),durationSeconds:z.number().int().positive().optional(),emoji:z.string().max(32).optional(),destinationChatId:operatorChatIdSchema.optional(),options:z.array(z.string()).optional()}).strict()
