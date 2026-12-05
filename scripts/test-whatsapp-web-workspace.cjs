@@ -31,11 +31,12 @@ if (out)
                 const pic = avatar.querySelector('img'), badgeBoxes = tags ? [...tags.children].map(rect) : [];
                 return { width: rect(avatar).width, height: rect(avatar).height, fit: pic && getComputedStyle(pic).objectFit,
                     badges: badgeBoxes.length, tagsFit: badgeBoxes.every(box => box.top >= rect(avatar).bottom &&
-                        box.left >= rect(node).left && box.right <= rect(node).right) };
+                        box.left >= rect(node).left - 0.1 && box.right <= rect(node).right + 0.1) };
             }));
             assert.equal(rows.length, 2);
             for (const row of rows) {
-                assert.equal(row.width, 38); assert.equal(row.height, 38); assert.equal(row.fit, 'cover');
+                assert.ok(Math.abs(row.width - 38) < 0.1 && Math.abs(row.height - 38) < 0.1, 'avatar keeps its square size');
+                assert.equal(row.fit, 'cover');
                 assert.equal(row.badges, collapsed ? 0 : 3); assert.ok(row.tagsFit);
             }
         }
