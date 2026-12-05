@@ -195,7 +195,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     const cloudConfigured=await cloudFlowBinding(runtimeBindingId).then(()=>true,()=>false);
     return {controls:nativeCapabilityCatalog(runtimeBindingId,language,cloudConfigured)};
   });
-  registerCloudFlowRoutes(server, req => requireAuthenticatedPrincipal(authenticatedPrincipals, req).permissions.full);
+  registerCloudFlowRoutes(server, {
+    fullAccess: req => requireAuthenticatedPrincipal(authenticatedPrincipals, req).permissions.full,
+    audit: (req, event) => deps.operations.auditOperatorConsoleSystemAction('operator_console.cloud_flow.requested', {
+      ...event, operatorPrincipalId: requireAuthenticatedPrincipal(authenticatedPrincipals, req).operatorId
+    })
+  });
   server.post('/api/v1/whatsapp/account-operations', async (request, reply) => {
     const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
     if (!principal.permissions.full) return reply.code(403).send({error:'Account operator access is required.'});

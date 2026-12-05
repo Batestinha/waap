@@ -129,9 +129,10 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
     vi.stubEnv('WABP_CLOUD_FLOWS_BINDINGS_FILE', file);
     vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS', bind);
     vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:1');
+    const audit = vi.fn(async (_req: unknown, _event: unknown) => {});
     const server = () => {
       const s = Fastify();
-      registerCloudFlowRoutes(s, (r) => r.headers.authorization === 'fixture', client);
+      registerCloudFlowRoutes(s, { fullAccess: (r) => r.headers.authorization === 'fixture', audit }, client);
       return s;
     };
     let app = server();
@@ -206,6 +207,8 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
         true
       );
       expect(sends).toBe(1);
+      expect(audit).toHaveBeenCalledTimes(1);
+      expect(audit.mock.calls[0]?.[1]).toEqual({ runtimeBindingId: bind, requestId, operation: 'send' });
       expect((await post(reply(b.recipients[0]!, 'fixture-parent'), 'invalid')).statusCode).toBe(403);
       await post(reply('10000000002', 'fixture-parent'));
       await post(reply(b.recipients[0]!, 'wrong'));

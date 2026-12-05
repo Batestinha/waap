@@ -27,7 +27,13 @@ const storedOrigin = z.object({
 
 export function registerCloudFlowRoutes(
   server: FastifyInstance,
-  fullAccess: (r: FastifyRequest) => boolean,
+  access: {
+    fullAccess: (r: FastifyRequest) => boolean;
+    audit: (
+      r: FastifyRequest,
+      event: { runtimeBindingId: string; requestId: string; operation: string }
+    ) => Promise<void>;
+  },
   db: Pick<PrismaClient, 'jobRecord'> = prisma
 ) {
   let pacer: ReturnType<typeof createNativeRequestPacer> | undefined;
@@ -41,7 +47,7 @@ export function registerCloudFlowRoutes(
   });
   const base = '/api/v1/whatsapp-accounts/:runtimeBindingId/cloud-flows';
   server.post(base, { bodyLimit: 1024 * 1024 }, async (req, reply) => {
-    if (!fullAccess(req)) return reply.code(403).send();
+    if (!access.fullAccess(req)) return reply.code(403).send();
     reply.header('cache-control', 'no-store');
     const { runtimeBindingId } = params.parse(req.params);
     const { requestId, action } = requestBody.parse(req.body);
@@ -51,6 +57,8 @@ export function registerCloudFlowRoutes(
     if ('recipient' in action && !b.recipients.includes(action.recipient))
       return reply.code(403).send({ message: 'Recipient is outside the configured Cloud audience.' });
     const perform = async () => {
+      if (action.kind !== 'list' && action.kind !== 'inspect')
+        await access.audit(req, { runtimeBindingId, requestId, operation: action.kind });
       if ('flowId' in action) {
         const info = await callCloudFlow(b, { kind: 'inspect', flowId: action.flowId }, token, acquire);
         if ((info.whatsapp_business_account as { id?: string } | undefined)?.id !== b.wabaId)
@@ -88,7 +96,7 @@ export function registerCloudFlowRoutes(
     );
   });
   server.get(base + '/submissions/:requestId', async (req, reply) => {
-    if (!fullAccess(req)) return reply.code(403).send();
+    if (!access.fullAccess(req)) return reply.code(403).send();
     reply.header('cache-control', 'no-store');
     const { runtimeBindingId, requestId } = params.extend({ requestId: z.string().uuid() }).parse(req.params);
     const found = await db.jobRecord.findUnique({
