@@ -954,11 +954,13 @@ export class OperatorConsoleOperationsService {
   async operatorCapabilities(input:unknown) {
     const body = operatorTargetSchema.parse(input);
     const context = await this.runtimeContextFromBody(body);
-    const snapshot=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId) as {nativeProviders?:Array<{providerId:string;methods:string[]}>; canSend:boolean};
+    const snapshot=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId) as {nativeProviders?:Array<{providerId:string;ready:boolean;methods:string[]}>; canSend:boolean};
     const disabled = snapshot.nativeProviders?.length ? await this.db.whatsAppProviderMethodPolicy.findMany({
       where:{whatsAppAccountId:context.whatsAppAccountId, enabled:false},select:{providerId:true,methodName:true}
     }) : [];
-    const nativeMethods = [...new Set((snapshot.nativeProviders ?? []).flatMap(p=>p.methods.filter(method=>
+    const idle=(snapshot.nativeProviders??[]).filter(p=>!p.ready).map(p=>p.providerId);
+    const linked=idle.length?await this.db.whatsAppProviderLink.findMany({where:{whatsAppAccountId:context.whatsAppAccountId,providerId:{in:idle},status:'LINKED'},select:{providerId:true}}):[];
+    const nativeMethods = [...new Set((snapshot.nativeProviders ?? []).filter(p=>p.ready || linked.some(l=>l.providerId===p.providerId)).flatMap(p=>p.methods.filter(method=>
       !disabled.some(policy=>policy.providerId===p.providerId && policy.methodName===method))))];
     const value = {...snapshot,nativeMethods};
     const cache=this.menuCapabilities??=new Map();cache.set(`${context.runtimeBindingId}:${body.chatId}`,{at:Date.now(),value});
