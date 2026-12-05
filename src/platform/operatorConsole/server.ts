@@ -56,7 +56,7 @@ type OperatorConsoleControlQuery = z.infer<typeof operatorConsoleControlQuerySch
 type OperatorConsoleControlValue = Awaited<ReturnType<ControlCatalogService['controlValue']>>;
 
 import { cloudFlowBinding } from '../transport/cloudFlows';
-import { composerMethod, nativeCapabilityCatalog } from '../whatsappControls/nativeCapabilityCatalog';
+import { composerCapabilities, nativeCapabilityCatalog } from '../whatsappControls/nativeCapabilityCatalog';
 import { registerCloudFlowRoutes, cloudFlowWebhookPath } from './cloudFlowRoutes';
 
 export interface OperatorConsoleServerDeps {
@@ -196,8 +196,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     const controls=nativeCapabilityCatalog(runtimeBindingId,language,cloudConfigured);
     if (!chatId) return {controls};
     const caps=await deps.operations.operatorCapabilities({runtimeBindingId,chatId});
-    return {controls:controls.filter(c=>c.location==='composer' && (!chatId.endsWith('@g.us') || !['inline-form','published-form'].includes(c.id))).map(c=>({...c,
-      enabled:c.enabled && caps.canSend && caps.nativeMethods.includes(composerMethod(c.route,c.id))}))};
+    return { controls: composerCapabilities(controls, caps, chatId, language) };
   });
   registerCloudFlowRoutes(server, {
     fullAccess: req => requireAuthenticatedPrincipal(authenticatedPrincipals, req).permissions.full,

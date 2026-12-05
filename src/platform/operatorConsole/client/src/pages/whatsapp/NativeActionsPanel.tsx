@@ -18,6 +18,7 @@ type Control = {
   dangerous: boolean;
   evidence: string;
   requirement?: string;
+  unavailableReason?: string;
   enabled: boolean;
 };
 export function NativeActionsPanel(props: {
@@ -190,7 +191,7 @@ export function NativeActionsPanel(props: {
   const editor = <Space direction="vertical" className="full-width">
               {control && !control.enabled && (
                 <Typography.Text type="secondary">
-                  {control.requirement === 'cloud-binding'
+                  {control.unavailableReason ?? (control.requirement === 'cloud-binding'
                     ? label(
                         'This account needs a Meta Cloud phone binding.',
                         'Esta conta precisa de uma ligação telefónica à Meta Cloud.'
@@ -198,7 +199,7 @@ export function NativeActionsPanel(props: {
                     : label(
                         'Awaiting qualification or account setup.',
                         'A aguardar validação ou configuração da conta.'
-                      )}
+                      ))}
                 </Typography.Text>
               )}
               {control?.enabled && (
@@ -250,7 +251,12 @@ export function NativeActionsPanel(props: {
   if (props.attachments) {
     const attachments = props.attachments;
     return <><Dropdown trigger={['click']} menu={{
-      items:[...attachments.items,...controls.map(c=>({key:key(c),label:c.id==='inline-form'?label('Form','Formulário'):c.label,disabled:!c.enabled,...(!c.enabled?{title:label('Unavailable with this account’s current providers or qualification.','Indisponível com os fornecedores ou a validação atual desta conta.')}: {})}))],
+      items: [...attachments.items, ...controls.map(c => ({
+        key: key(c),
+        label: c.id === 'inline-form' ? label('Form', 'Formulário') : c.label,
+        disabled: !c.enabled,
+        ...(c.unavailableReason ? { title: c.unavailableReason } : {})
+      }))],
       onClick:({key:id})=>{const c=controls.find(item=>key(item)===id); if(c) selectControl(c); else attachments.choose(id);}
     }}><Button type="text" aria-label={label('Attach','Anexar')} icon={<Paperclip size={22}/>} disabled={attachments.disabled}/></Dropdown>
     <Modal open={Boolean(control)} title={control?.label} footer={null} onCancel={()=>{if(!busy)setSelected('');}}>{editor}</Modal></>;
