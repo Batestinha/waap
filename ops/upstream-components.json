@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "upstreams": {
+    "github-releases": { "kind": "live", "title": "GitHub release and commit evidence", "hosts": ["api.github.com", "github.com"] },
     "whatsapp-web": {
       "kind": "live",
       "title": "WhatsApp Web pages, modules and page structure",
@@ -36,6 +37,15 @@
     "batestinha.github.io", "chat.whatsapp.com", "fonts.gstatic.com", "www.google.com"
   ],
   "components": [
+    {
+      "id": "edition-release-evidence",
+      "title": "Deployed release evidence",
+      "upstreams": ["github-releases"],
+      "paths": ["src/platform/pluginRuntime/runtime/releaseContext.ts", "src/platform/pluginRuntime/runtime/releaseJournal.ts"],
+      "contract": "Bounded, scope-bound evidence since an editorial checkpoint, using the deployed revision or installed archive.",
+      "offlineSuites": ["edition release evidence"], "liveTests": [], "release": "core",
+      "rollback": "Restore the previous WABP release. Unavailable repositories retain their editorial checkpoint."
+    },
     {
       "id": "meta-cloud-flows", "title": "Official WhatsApp Cloud Flows",
       "upstreams": ["meta-cloud-flows"], "paths": ["src/platform/transport/cloudFlows.ts"],

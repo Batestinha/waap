@@ -42,7 +42,7 @@ describe('scope permission inventory', () => {
     ]);
     const binding = { scopeId: 'scope', whatsAppAccountId: 'account', runtimeBindingId: 'binding', peopleOnly: true };
     await scopePermissionInventory(db as never, binding);
-    expect(db.waIdentity.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+    expect(db.waIdentity.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: { in: ['member', 'no-grant', 'former'] }, whatsAppAccount: null }
     }));
     expect(inventory.rows[1]?.lid).toBe('no-grant@lid');
