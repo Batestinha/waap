@@ -60,7 +60,7 @@ export function registerCloudFlowRoutes(
     const { runtimeBindingId } = params.parse(req.params);
     const { requestId, action } = requestBody.parse(req.body);
     const b = await cloudFlowBinding(runtimeBindingId, db);
-    requireNativeOperation(runtimeBindingId, 'cloud', action.kind, { cloudConfigured: true });
+    requireNativeOperation('cloud', action.kind, { cloudConfigured: true });
     await requireBusiness(access, runtimeBindingId, false);
     const token = flowToken(b, requestId);
     if ('recipient' in action && !b.recipients.includes(action.recipient))

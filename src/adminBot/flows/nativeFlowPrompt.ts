@@ -13,7 +13,6 @@ import {
 } from '../../platform/whatsappControls/nativeWebMessages';
 import type { FlowStep } from '../../../packages/plugin-sdk/src/flow-types';
 import { nativePromptSchema } from '../../platform/whatsappControls/nativePrompts';
-import { nativeOperationEnabled } from '../../platform/whatsappControls/nativeCapabilityCatalog';
 import type { NormalizedMessage } from '../../platform/transport/transportTypes';
 
 export type FlowPresentationSpec =
@@ -58,7 +57,6 @@ export function nativeFlowPrompt(input: {
   if (!input.binding || !input.question.trim()) return;
   const { spec, options, t } = input;
   if (spec?.kind === 'carousel') {
-    if (!nativeOperationEnabled(input.binding, 'flow', 'carousel')) return;
     const byId = new Map(options.map((option, i) => [option.id, { id: 'w' + (i + 1), title: option.label }]));
     const allIds = spec.cards.flatMap((card) => card.optionIds);
     if (
@@ -81,7 +79,6 @@ export function nativeFlowPrompt(input: {
     return;
   }
   const kind = spec?.kind === 'form' ? 'inline-form' : options.length <= 3 ? 'buttons' : 'list';
-  if (!nativeOperationEnabled(input.binding, 'flow', kind)) return;
   const title = t('core.flow.native.choose');
   const descriptions = options.filter((o) => o.description).map((o) => o.label + ' — ' + o.description);
   const body = [input.question, ...descriptions].join('\n');

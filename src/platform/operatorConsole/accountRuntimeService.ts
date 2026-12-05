@@ -2269,8 +2269,6 @@ export class OperatorConsoleAccountRuntimeService {
       [DEFAULT_LOCAL_REDIS_URL, defaultSharedRedisUrl]
     );
     const sharedEnv: Record<string, string> = {
-      WABP_NATIVE_FIXTURE_BINDINGS: process.env.WABP_NATIVE_FIXTURE_BINDINGS ?? envMap.WABP_NATIVE_FIXTURE_BINDINGS ?? '',
-      WABP_NATIVE_VERIFIED_OPERATIONS: process.env.WABP_NATIVE_VERIFIED_OPERATIONS ?? envMap.WABP_NATIVE_VERIFIED_OPERATIONS ?? '',
       COMPOSE_INFRA_MODE: SHARED_INFRA_COMPOSE_MODE,
       WABP_BOT_NETWORK_ALIAS: infraAliases.bot,
       WABP_POSTGRES_NETWORK_ALIAS: infraAliases.postgres,

@@ -81,17 +81,16 @@ describe('native flow presentation and shared reducer', () => {
     [10, 'list'],
     [11, undefined]
   ] as const)('presents %i visible options', (count, kind) => {
-    vi.stubEnv('WABP_NATIVE_VERIFIED_OPERATIONS', 'lab/flow/buttons,lab/flow/list');
     const options = Array.from({ length: count }, (_, i) => ({
       id: i ? 'option-' + i : 'core-flow-control-back',
       number: i + 1,
       label: 'Option ' + i
     }));
     expect(nativeFlowPrompt({ binding: 'lab', options, question: 'Choose', t })?.prompt.kind).toBe(kind);
-    expect(nativeFlowPrompt({ binding: 'unqualified', options, question: 'Choose', t })).toBeUndefined();
+    expect(nativeFlowPrompt({ binding: 'any-account', options, question: 'Choose', t })?.prompt.kind).toBe(kind);
+    expect(nativeFlowPrompt({ options, question: 'Choose', t })).toBeUndefined();
   });
   it('uses the offered ID on Android template replies and rejects IDs outside the prompt', () => {
-    vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS', 'lab');
     const content = nativeFlowPrompt({
       binding: 'lab',
       options: [{ id: 'domain-value', label: 'Yes', number: 1 }],
@@ -204,7 +203,6 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     await db.$disconnect();
   });
   it('saves an early reply, preserves original values after menu reordering and consumes a replay only once', async () => {
-    vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS', binding);
     let response: NormalizedMessage;
     const def: FlowDefinition = {
       flowType: binding,
@@ -278,7 +276,6 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     expect((await db.flowPrompt.findUniqueOrThrow({ where: { id: revisited[1]!.id } })).status).toBe('OPEN');
   });
   it('holds a lost send receipt until its exact parent can be reconciled, without sending a second control', async () => {
-    vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS', binding);
     const input = {
       purpose: binding,
       question: 'Question',

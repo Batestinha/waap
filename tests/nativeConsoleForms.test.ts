@@ -12,34 +12,37 @@ import { encodeFormReply, formSubmissionKey } from '../src/platform/whatsappCont
 import { composerCapabilities, nativeCapabilityCatalog, requireNativeOperation } from '../src/platform/whatsappControls/nativeCapabilityCatalog';
 
 describe('the selected account’s paperclip', () => {
-  const binding = 'unlisted-personal-account';
   const chat = '10000000001@lid';
   const methods = ['sendText', 'sendNativePrompt', 'sendNativeAlbumPart'];
   const controls = (canSend: boolean, nativeMethods: string[], id = chat, language: 'en' | 'pt' = 'en') =>
-    composerCapabilities(nativeCapabilityCatalog(binding, language), { canSend, nativeMethods }, id, language);
+    composerCapabilities(nativeCapabilityCatalog(language), { canSend, nativeMethods }, id, language);
 
-  it('offers the supported linked actions and keeps account-specific operations gated', () => {
+  it('offers every native action on any account, limited only by the account and its providers', () => {
     const menu = controls(true, methods);
     for (const id of ['buttons', 'list', 'inline-form', 'text-table', 'album']) {
       expect(menu.find(item => item.id === id)).toMatchObject({ enabled: true });
-      expect(() => requireNativeOperation(binding, 'message', id)).not.toThrow();
+      expect(() => requireNativeOperation('message', id)).not.toThrow();
     }
+    for (const id of ['event.rsvp', 'event.edit', 'carousel']) expect(() => requireNativeOperation('web', id)).not.toThrow();
+    for (const id of ['privacy.set', 'timer.set', 'channel.create', 'status.audience.set']) expect(() => requireNativeOperation('account', id)).not.toThrow();
+    expect(nativeCapabilityCatalog('en').filter(item => item.route !== 'cloud' && item.id !== 'published-form').every(item => item.enabled)).toBe(true);
+    expect(() => requireNativeOperation('message', 'no-such-control')).toThrow('Unknown native operation');
     expect(menu.find(item => item.id === 'carousel')).toMatchObject({ enabled: false, unavailableReason: expect.stringContaining('WhatsApp Web') });
     expect(controls(true, [...methods, 'sendNativeWebMessage']).find(item => item.id === 'carousel')).toMatchObject({ enabled: true });
     expect(menu.find(item => item.id === 'published-form')).toMatchObject({ enabled: false, unavailableReason: expect.stringContaining('verified WhatsApp Business account') });
-    expect(() => requireNativeOperation(binding, 'message', 'published-form')).toThrow();
+    expect(() => requireNativeOperation('message', 'published-form')).toThrow();
   });
 
-  it('accepts a published form for a verified Business account without a fixture or a Cloud binding', () => {
+  it('accepts a published form for a verified Business account without a fixture or a Cloud number', () => {
     const business = { appType: 'business' };
-    const catalog = nativeCapabilityCatalog(binding, 'en', business);
+    const catalog = nativeCapabilityCatalog('en', business);
     const menu = composerCapabilities(catalog, { canSend: true, nativeMethods: methods }, chat, 'en');
     expect(menu.find(item => item.id === 'published-form')?.enabled).toBe(true);
-    expect(() => requireNativeOperation(binding, 'message', 'published-form', business)).not.toThrow();
-    expect(() => requireNativeOperation(binding, 'cloud', 'list', business)).toThrow();
+    expect(() => requireNativeOperation('message', 'published-form', business)).not.toThrow();
+    expect(() => requireNativeOperation('cloud', 'list', business)).toThrow();
     for (const appType of ['unknown', 'personal']) {
       const account = { appType, cloudConfigured: true };
-      expect(() => requireNativeOperation(binding, 'message', 'published-form', account)).toThrow();
+      expect(() => requireNativeOperation('message', 'published-form', account)).toThrow();
     }
   });
 

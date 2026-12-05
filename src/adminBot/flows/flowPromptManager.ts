@@ -3,8 +3,7 @@ import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/t
 import type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 export type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 import { formatDescribedFlowChoice } from './flowPromptText';
-import { nativeOperationEnabled } from '../../platform/whatsappControls/nativeCapabilityCatalog';
-import { executeNativeOnce, readNativeOperation } from '../../platform/operatorConsole/nativeOperationReceipt';
+import { executeNativeOnce } from '../../platform/operatorConsole/nativeOperationReceipt';
 import { parseSerializedWhatsAppMessageId } from '../../platform/transport/messageIds';
 import { FLOW_COMPLETION_APPROVAL } from './flowCompletion';
 import { nativeFlowPrompt, nativeFlowStanza, nativeRequestKey, nativeReplySelection, savedFlowReply, type HostFlowPromptInput } from './nativeFlowPrompt';
@@ -580,10 +579,6 @@ export class FlowPromptManager {
 
   private async sendNativePart(prompt: FlowPrompt, part: Extract<FlowPromptDeliveryPart, {messageKind: 'native'}>, transport: TransportAdapter): Promise<import('../../platform/transport/transportTypes').OutboundSendResult> {
     const binding = prompt.nativeBindingId!;
-    if (!nativeOperationEnabled(binding, 'flow', part.content.prompt.kind) &&
-        !await readNativeOperation(this.db,binding,part.idempotencyKey)) {
-      throw new TransportDeliveryError('Native flow delivery is disabled on this binding.', 'not_sent', 'delivery_rejected');
-    }
     const parentMatches = async (id?: string) => {
       const parent = id && parseSerializedWhatsAppMessageId(id);
       if (!parent || !parent.fromMe || parent.stanzaId !== prompt.nativeStanzaId) return false;
@@ -2166,9 +2161,8 @@ async function buildFlowPromptDeliveryPlan(
       continue;
     }
     if (carousel || (nativeEligible && input.visibleOptions.length <= 10)) {
-      const expected = carousel ? 'carousel' : input.visibleOptions.length <= 3 ? 'buttons' : 'list';
-      const reason = carousel ? 'carousel_unavailable' :
-        input.binding && nativeOperationEnabled(input.binding, 'flow', expected) ? 'native_content_limits' : 'native_unqualified';
+      // Native controls are always on; 'native_unqualified' now only records a prompt without a runtime binding.
+      const reason = carousel ? 'carousel_unavailable' : input.binding ? 'native_content_limits' : 'native_unqualified';
       presentationDecisions[presentationDecisions.length - 1] = { ...decision, reason };
     }
     if (input.nativeSpec && !carousel) throw new Error('The saved native flow presentation is unavailable.');

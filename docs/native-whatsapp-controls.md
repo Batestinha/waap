@@ -4,9 +4,9 @@ Open the paperclip in **WhatsApp → Chats** on the selected account. **Form** o
 
 ## Account rollout
 
-The paperclip offers reply buttons, selection lists, inline forms, text tables and media albums through linked providers. Image carousels require WhatsApp Web. Each control checks the selected account’s provider methods and the chat’s send permission. A disabled item explains its requirement. **Table as text** sends ordinary WhatsApp text. A **Published Business-app form** requires a verified Business account and the ID of an already published form. It uses the linked provider and needs no fixture flag or Meta Cloud binding.
+The paperclip offers reply buttons, selection lists, inline forms, text tables and media albums through linked providers. Image carousels require WhatsApp Web. Each control checks the selected account’s provider methods and the chat’s send permission. A disabled item explains its requirement. **Table as text** sends ordinary WhatsApp text. A **Published Business-app form** requires a verified Business account and the ID of an already published form. It uses the linked provider and needs no Meta Cloud binding.
 
-For other account-specific operations, set `WABP_NATIVE_VERIFIED_OPERATIONS` to a comma-separated list of verified `binding/route/operation` entries. Use `WABP_NATIVE_FIXTURE_BINDINGS` for dedicated qualification accounts and apply the same values to console replicas.
+Every native operation is available on every account, in the console and in flows. There is no per-account setting. A control is unavailable only when the account can't do it (a published form needs a Business account and Cloud Flows need a configured Cloud number) or when no connected provider offers its sending method.
 
 Cloud Flow sends share the selected account's private-message limits with linked sends. When the account holds a send, the API returns HTTP 429 and a `Retry-After` header. Retry with the same request ID. Outbox requests and administrative commands use stable request IDs. After an ambiguous administrative dispatch, inspect the account or submission before authorizing a fresh request.
 

@@ -196,7 +196,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       deps.operations.verifiedAccountApp(runtimeBindingId).catch(() => ({ appType: 'unknown' })),
       chatId ? false : cloudFlowBinding(runtimeBindingId).then(() => true, () => false)
     ]);
-    const controls = nativeCapabilityCatalog(runtimeBindingId, language, {
+    const controls = nativeCapabilityCatalog(language, {
       appType: account.appType, cloudConfigured: hasCloudBinding && account.appType === 'business'
     });
     if (!chatId) return {controls};

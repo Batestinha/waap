@@ -8,7 +8,6 @@ import {
   executeNativeOnce,
   readNativeOperation
 } from '../../platform/operatorConsole/nativeOperationReceipt';
-import { nativeOperationEnabled } from '../../platform/whatsappControls/nativeCapabilityCatalog';
 
 export type FlowMediaStores = { forPlugin(pluginId: string): PluginMediaStore };
 
@@ -48,7 +47,7 @@ export async function sendFlowOutput(input: {
   }
   const store = input.stores?.forPlugin(owner);
   const send = transport.sendNativeAlbumPart?.bind(transport);
-  if (!store || !send || !nativeOperationEnabled(binding, 'flow', 'album'))
+  if (!store || !send)
     throw new Error('Album delivery is unavailable for this binding.');
   const read = async (id: string) => {
     const file = await store.read(id);
@@ -86,12 +85,6 @@ export async function sendFlowOutput(input: {
   }
   if (files.length !== output.mediaIds.length || files.some((file, i) => file.id !== output.mediaIds[i]))
     throw new Error('Staged album references changed.');
-  const videos = files.filter((file) => file.mimeType === 'video/mp4').length;
-  if (
-    videos &&
-    !nativeOperationEnabled(binding, 'flow', videos === files.length ? 'album.video' : 'album.mixed')
-  )
-    throw new Error('This album media combination is unqualified.');
   await part(
     'parent',
     files.map((file) => file.sha256),

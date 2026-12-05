@@ -11,7 +11,7 @@ import { operatorGroupJoinSchema } from './whatsappOperations';
 import { isDeepStrictEqual } from 'node:util';
 import { existingFormReply, formStates, formSubmissionKey, readFormParent } from '../whatsappControls/formReply';
 import { checkedFormAnswers } from '../whatsappControls/nativeContent';
-import { composerMethod, nativeOperationEnabled, requireNativeOperation } from '../whatsappControls/nativeCapabilityCatalog';
+import { composerMethod, requireNativeOperation } from '../whatsappControls/nativeCapabilityCatalog';
 import { nativeAccountOperation, nativeAccountReadOperations } from '../whatsappControls/accountOperations';
 import { executeNativeOnce } from './nativeOperationReceipt';
 import { operatorSendSchema, operatorChatIdSchema, operatorTargetSchema, chatOperationSchema, contactOperationSchema } from './whatsappOperations';
@@ -999,9 +999,7 @@ export class OperatorConsoleOperationsService {
     }
     if(detail.nativeContent) actions.push({id:'native-content',label:detail.nativeContent.kind==='form-offer'?'View form':'View structured reply'});
     if (detail.payload?.kind==='event' && capabilities.nativeMethods?.includes('sendNativeWebMessage')) {
-      for (const id of detail.fromMe ? ['event.edit','event.cancel'] : ['event.rsvp']) {
-        if (nativeOperationEnabled(body.runtimeBindingId,'web',id)) actions.push({id,label:id});
-      }
+      for (const id of detail.fromMe ? ['event.edit','event.cancel'] : ['event.rsvp']) actions.push({id,label:id});
     }
     return {text:detail.bodyText,actions,nativeContent:detail.nativeContent,message:{id:detail.searchDocumentId,providerMessageId:detail.waMsgId,chatId:body.chatId,sender,senderName,text:detail.bodyText,fromMe:detail.fromMe}};
   }
@@ -1160,7 +1158,7 @@ export class OperatorConsoleOperationsService {
     const body = z.object({runtimeBindingId:z.string().min(1), requestId:z.string().uuid(),
       operation:nativeAccountOperation}).strict().parse(input);
     const context = await this.runtimeContextFromBody(body);
-    requireNativeOperation(context.runtimeBindingId,'account',body.operation.kind);
+    requireNativeOperation('account',body.operation.kind);
     const perform = () => this.executeRuntimeBridgeActionForBinding('operator.nativeAccount', body.operation,
       context.runtimeBindingId, {requireWhatsappReady:true});
     if (nativeAccountReadOperations.has(body.operation.kind)) return {result:await perform()};
@@ -1175,16 +1173,16 @@ export class OperatorConsoleOperationsService {
   async operatorSend(input:unknown,operatorPrincipalId:string) {
     const body = operatorSendSchema.parse(input);
     if(body.content.kind==='album') {
-      requireNativeOperation(body.runtimeBindingId,'message','album');
+      requireNativeOperation('message','album');
       const available=await this.db.operatorConsoleAttachment.count({where:{runtimeBindingId:body.runtimeBindingId,id:{in:body.content.attachmentIds},
         expiresAt:{gt:new Date()},sizeBytes:{gt:0,lte:8*1024*1024},mimeType:{in:['image/jpeg','image/png','video/mp4']}}});
       if(available!==body.content.attachmentIds.length) throw httpError(400,'Use available JPEG, PNG or MP4 attachments up to 8 MiB each.');
     }
-    if(body.content.kind==='text-table') requireNativeOperation(body.runtimeBindingId,'message','text-table');
-    if(body.content.kind==='native-web-message') requireNativeOperation(body.runtimeBindingId,'web',body.content.operation.kind);
+    if(body.content.kind==='text-table') requireNativeOperation('message','text-table');
+    if(body.content.kind==='native-web-message') requireNativeOperation('web',body.content.operation.kind);
     if(body.content.kind==='native-prompt') {
       const account = body.content.prompt.kind === 'published-form' ? await this.verifiedAccountApp(body.runtimeBindingId) : {};
-      requireNativeOperation(body.runtimeBindingId, 'message', body.content.prompt.kind, account);
+      requireNativeOperation('message', body.content.prompt.kind, account);
       if(body.chatId.endsWith('@g.us') && ['inline-form','published-form'].includes(body.content.prompt.kind)) throw httpError(400,'A private form recipient is required.');
     }
     const context = await this.runtimeContextFromBody(body);
@@ -1214,7 +1212,7 @@ export class OperatorConsoleOperationsService {
     }
     let dedupeKey = 'console:' + context.runtimeBindingId + ':' + body.requestId;
     if (body.content.kind === 'native-form-response') {
-      requireNativeOperation(context.runtimeBindingId, 'message', 'inline-form');
+      requireNativeOperation('message', 'inline-form');
       const parent = await readFormParent(this.db,context.runtimeBindingId,body.chatId,body.content.parentMessageId);
       body.content.answers = checkedFormAnswers(parent.form, body.content.answers);
       dedupeKey = formSubmissionKey(context.runtimeBindingId, body.chatId, parent.parentId);

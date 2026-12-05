@@ -5,7 +5,6 @@ import type { WorkflowPrincipal, NativeWorkflowOperation } from './contracts';
 import { workflowDigest, type WorkflowActionResult } from './contracts';
 import type { AvailableWorkflowAction, WorkflowActionCatalogDeps } from './actionCatalog';
 import { executeNativeOnce, readNativeOperation } from '../operatorConsole/nativeOperationReceipt';
-import { nativeOperationEnabled } from '../whatsappControls/nativeCapabilityCatalog';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
 import type { ObjectStateUpdate, TransportAdapter } from '../transport/transportTypes';
 import type { IdentityAddressService } from '../identity/identityAddressService';
@@ -69,8 +68,6 @@ export class NativeWorkflowActions {
   }
 
   private async target(p: Principal, owner: string, op: NativeWorkflowOperation, raw: unknown) {
-    if (!nativeOperationEnabled(p.runtimeBindingId, 'flow', op))
-      throw new Error('This workflow operation is unavailable on the account.');
     if (op === 'channel.post') {
       const cfg = (await this.deps.configFor(owner, p.scopeId)) as { flowChannelId?: string };
       const channel = z
