@@ -23,6 +23,8 @@ export class WorkflowActionUnavailableError extends Error {}
 export class WorkflowActionCatalog {
   constructor(private readonly deps: WorkflowActionCatalogDeps) {}
 
+  isOwnerEnabled(owner: string, scopeId: string) { return this.deps.enabled(owner, scopeId); }
+
   async list(principal: WorkflowPrincipal): Promise<AvailableWorkflowAction[]> {
     const available: AvailableWorkflowAction[] = [];
     for (const manifest of this.deps.manifests()) {

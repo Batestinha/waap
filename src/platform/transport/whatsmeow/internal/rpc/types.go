@@ -734,7 +734,7 @@ type NativeMessageContent struct {
 	Kind     string             `json:"kind"`
 	Form     string             `json:"form,omitempty"`
 	ParentID string             `json:"parentId,omitempty"`
-	Answers  map[string]any     `json:"answers,omitempty"`
+	Answers  map[string]any     `json:"answers,omitzero"`
 	Tables   [][]NativeTableRow `json:"tables,omitempty"`
 }
 

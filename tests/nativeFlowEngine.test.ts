@@ -1,0 +1,139 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { PrismaClient } from '@prisma/client';
+import { FlowEngine } from '../src/adminBot/flows/flowEngine';
+import { nativeFlowPrompt, nativeFlowStanza, nativeReplySelection } from '../src/adminBot/flows/nativeFlowPrompt';
+import { FlowPromptManager } from '../src/adminBot/flows/flowPromptManager';
+import { parseFlowPromptDeliveryPlan } from '../src/adminBot/flows/flowPromptDeliveryPlan';
+import { previewAssistantFlow } from '../packages/plugin-sdk/src/flow-preview';
+import { flowFormFieldsSchema, validateFlowForm, type FlowFormField } from '../packages/plugin-sdk/src/flow-form';
+import { resolveFlowFormSubmission, resolveFlowStepInput } from '../packages/plugin-sdk/src/flow-input';
+import type { FlowDefinition, FlowState } from '../packages/plugin-sdk/src/flow-types';
+import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+
+const t = (key: string) => key;
+const fields: FlowFormField[] = [
+  { id: 'one', label: 'One', choices: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }], required: true, multiple: false },
+  { id: 'many', label: 'Many', choices: [{ id: 'c', title: 'C' }, { id: 'd', title: 'D' }], required: false, multiple: true }
+];
+const form: FlowDefinition = { t, flowType:'survey', initialStepId:'survey', context:'private', timeoutMinutes:10,
+  steps:{ survey:{ id:'survey',kind:'form',prompt:'Survey',fields,nextStepId:'confirmation' },
+    confirmation:{id:'confirmation',kind:'confirmation',prompt:'Confirm'} } };
+function incoming(chat: string, parent: string, selectedId: string): NormalizedMessage {
+  return { id:'false_'+chat+'_'+randomUUID(), chatId:chat, authorWid:chat, senderWid:chat, fromMe:false, context:'private', type:'chat',
+    timestamp:new Date(), hasMedia:false,links:[],mentions:[],body:'1',replyTo:{messageId:'true_'+chat+'_'+parent},
+    payload:{version:1,kind:'interactive_response',response:{controlType:'template',selectedId}} };
+}
+afterEach(()=>vi.unstubAllEnvs());
+
+describe('native flow presentation and shared reducer',()=>{
+  it.each([[1,'buttons'],[3,'buttons'],[4,'list'],[10,'list'],[11,undefined]] as const)('presents %i visible options', (count,kind)=>{
+    vi.stubEnv('WABP_NATIVE_VERIFIED_OPERATIONS','lab/flow/buttons,lab/flow/list');
+    const options=Array.from({length:count},(_,i)=>({id:i?'option-'+i:'core-flow-control-back',number:i+1,label:'Option '+i}));
+    expect(nativeFlowPrompt({binding:'lab',options,question:'Choose',t})?.prompt.kind).toBe(kind);
+    expect(nativeFlowPrompt({binding:'unqualified',options,question:'Choose',t})).toBeUndefined();
+  });
+  it('uses the offered ID on Android template replies and rejects IDs outside the prompt',()=>{
+    vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS','lab');
+    const content=nativeFlowPrompt({binding:'lab',options:[{id:'domain-value',label:'Yes',number:1}],question:'Pick',t})!;
+    expect(nativeReplySelection(content,incoming('123@lid','parent','w1'))).toEqual({optionId:'domain-value'});
+    expect(nativeReplySelection(content,incoming('123@lid','parent','unknown'))).toBeUndefined();
+  });
+  it('records the same complete form for native, conversational and preview branches',()=>{
+    const draft:FlowState={currentStepId:'survey',history:[],data:{},navigationStack:[],formDraft:{stepId:'survey',mode:'text',fields,cursor:0,answers:{}}};
+    const first=resolveFlowStepInput(form,draft,'2');
+    expect(first.state.formDraft?.answers).toEqual({one:'b'});
+    const back=resolveFlowStepInput(form,structuredClone(first.state),'/back');
+    expect(back.state.formDraft?.cursor).toBe(0);
+    const final=resolveFlowStepInput(form,JSON.parse(JSON.stringify(first.state)),'1,2');
+    const native=resolveFlowFormSubmission(form,{...draft,formDraft:{...draft.formDraft!,mode:'native'}},form.steps.survey!,{one:'b',many:['c','d']});
+    expect(final.state).toEqual(native.state);
+    expect(final.state.navigationStack).toHaveLength(1);
+    expect(final.state.data.survey).toEqual({one:'b',many:['c','d']});
+    expect(resolveFlowStepInput(form,first.state,'/skip').state.data.survey).toEqual({one:'b'});
+    expect(previewAssistantFlow(form,{'survey.one':'2','survey.many':'1,2'}).current?.field).toBe('confirmation');
+    expect(resolveFlowStepInput(form,final.state,'1').status).toBe('error');
+    expect(resolveFlowStepInput(form,final.state,'CONFIRM').status).toBe('complete');
+  });
+  it('rejects unknown fields, missing answers, duplicate selections and dangerous field IDs',()=>{
+    for(const answers of [{},{one:['a']},{one:'z'},{one:'a',many:'c'},{one:'a',many:['c','c']},{one:'a',other:'c'}])
+      expect(validateFlowForm(fields,answers)).toBeUndefined();
+    expect(flowFormFieldsSchema.safeParse([fields[0],fields[0]]).success).toBe(false);
+    expect(flowFormFieldsSchema.safeParse([{...fields[0],id:'constructor'}]).success).toBe(false);
+  });
+  it('reads legacy delivery plans',()=>{
+    expect(parseFlowPromptDeliveryPlan({version:1,presentationDecisions:[],maxOptionsPerPoll:12,scheduleReconciliation:false,
+      primaryParts:[{key:'a',chatId:'peer',idempotencyKey:'original',messageKind:'text',text:'Question',options:{requiredRemoteChatId:'peer'}}]})?.version).toBe(1);
+  });
+});
+
+const url=process.env.WABP_NATIVE_TEST_DATABASE_URL;
+describe.skipIf(!url)('durable native flow routing in PostgreSQL',()=>{
+  let db:PrismaClient, engine:FlowEngine, manager:FlowPromptManager;
+  const binding='flow-test-'+randomUUID(), peer='12025550144@c.us', wrong='12025550145@c.us';
+  const actor=binding+'-actor', other=binding+'-other';
+  const transport=Object.assign(new MockTransportAdapter(),{sendNativePrompt:vi.fn()});
+  beforeAll(async()=>{
+    db=new PrismaClient({datasourceUrl:url!});
+    await db.whatsAppAccount.create({data:{id:binding,displayName:'Test'}});
+    await db.whatsAppSession.create({data:{id:binding,whatsAppAccountId:binding,localAuthPath:binding}});
+    await db.runtimeBinding.create({data:{id:binding,whatsAppAccountId:binding,whatsAppSessionId:binding}});
+    for(const [id,wid] of [[actor,peer],[other,wrong]] as const)await db.waIdentity.create({data:{id,wid,aliases:{create:[{wid,source:'test'}]}}});
+    manager=new FlowPromptManager(db,undefined,undefined,t,binding);
+    engine=new FlowEngine(transport,db,undefined,undefined,binding,t);
+  });
+  afterAll(async()=>{
+    if(!db)return;
+    await db.flowPrompt.deleteMany({where:{nativeBindingId:binding}});
+    await db.jobRecord.deleteMany({where:{type:'whatsapp.native.intent.v1',payloadJson:{path:['binding'],equals:binding}}});
+    await db.whatsAppAccount.delete({where:{id:binding}});
+    await db.waIdentity.deleteMany({where:{id:{in:[actor,other]}}});
+    await db.$disconnect();
+  });
+  it('saves an early reply, preserves original values after menu reordering and consumes a replay only once',async()=>{
+    vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS',binding);
+    let response:NormalizedMessage;
+    const def:FlowDefinition={flowType:binding,t,initialStepId:'choice',context:'private',timeoutMinutes:10,completionReply:false,steps:{
+      choice:{id:'choice',kind:'choice',prompt:'Pick',options:[{label:'A',value:'original'},{label:'B',value:'different'}],nextStepId:'typed'},
+      typed:{id:'typed',kind:'confirmation',prompt:'Confirm'}}};
+    transport.sendNativePrompt.mockImplementationOnce(async(chat,_prompt,key)=>{
+      response=incoming(chat,nativeFlowStanza(key),'w1');
+      expect((await manager.observeNativeReply({...response,isHistoryMessage:true},transport)).handled).toBe(true);
+      expect((await manager.observeNativeReply({...response,senderWid:wrong},transport)).handled).toBe(false);
+      expect((await manager.observeNativeReply(incoming(chat,'otherparent','w1'),transport)).handled).toBe(false);
+      await manager.observeNativeReply(incoming(chat,nativeFlowStanza(key),'not-offered'),transport);
+      await manager.observeNativeReply(response,transport);
+      return {messageId:'true_'+chat+'_'+nativeFlowStanza(key)};
+    });
+    const first=await engine.startFlow({definition:def,message:incoming(peer,'unused','')});
+    const p=await db.flowPrompt.findFirstOrThrow({where:{flowSessionId:first.flowSessionId,stepId:'choice'}});
+    expect(p.status).toBe('LOCKED');
+    def.steps.choice!.options!.reverse();
+    const restarted=new FlowEngine(transport,db,undefined,undefined,binding,t);restarted.register(def);
+    const lock=await manager.getLockedPromptLock(p.id);
+    expect(lock?.selectedOptions[0]?.flowValue).toBe('original');
+    expect(await restarted.dispatchPromptLock(lock!,transport)).toBe(true);
+    expect((await db.flowSession.findUniqueOrThrow({where:{id:first.flowSessionId}})).stateJson).toMatchObject({data:{choice:['original']},currentStepId:'typed'});
+    expect((await manager.observeNativeReply(response!,transport))).toMatchObject({handled:true,locked:false});
+    // Revisiting the same field creates a fresh delivery and invalidates the first parent.
+    transport.sendNativePrompt.mockImplementation(async(chat,_prompt,key)=>({messageId:'true_'+chat+'_'+nativeFlowStanza(key)}));
+    await restarted.handleFlowInput(incoming(peer,'unused',''),'/back');
+    const revisited=await db.flowPrompt.findMany({where:{flowSessionId:first.flowSessionId,stepId:'choice'},orderBy:{createdAt:'asc'}});
+    expect(revisited).toHaveLength(2); expect(revisited[1]!.nativeStanzaId).not.toBe(revisited[0]!.nativeStanzaId);
+    expect(await manager.observeNativeReply(response!,transport)).toMatchObject({handled:true,locked:false});
+    expect((await db.flowPrompt.findUniqueOrThrow({where:{id:revisited[1]!.id}})).status).toBe('OPEN');
+  });
+  it('holds a lost send receipt until its exact parent can be reconciled, without sending a second control',async()=>{
+    vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS',binding);
+    const input={purpose:binding,question:'Question',options:[{id:'one',label:'One'}],recipientWids:[peer],eligibleVoterIdentityIds:[actor],
+      questionSendOptions:{idempotencyKey:randomUUID()},announceLock:false};
+    transport.sendNativePrompt.mockReset().mockRejectedValueOnce(new Error('Connection interrupted'));
+    await expect(manager.prompt(input,transport)).rejects.toThrow();
+    await expect(manager.prompt(input,transport)).rejects.toThrow(/evidence/);
+    const parent=await db.flowPrompt.findFirstOrThrow({where:{deliveryKey:input.questionSendOptions.idempotencyKey}});
+    await manager.observeNativeReply(incoming(peer,parent.nativeStanzaId!,'w1'),transport);
+    await manager.prompt(input,transport);
+    expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
+    expect((await db.flowPrompt.findUniqueOrThrow({where:{id:parent.id}})).status).toBe('LOCKED');
+  });
+});

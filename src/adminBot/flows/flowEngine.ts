@@ -193,6 +193,8 @@ export class FlowEngine {
     string,
     Promise<StepPromptDeliveryResult>
   >();
+  private readonly flowTypeOwners = new Map<string,string>();
+  private readonly resolvedOwners = new WeakMap<FlowDefinition,string>();
   private readonly completion: FlowCompletionService;
   flowMediaStores?: FlowMediaStores | undefined;
   private readonly prompts: FlowPromptManager;
@@ -228,6 +230,11 @@ export class FlowEngine {
   }
 
   register(definition: FlowDefinition): void {
+    const owner = pluginFlowOwner.getStore() ?? this.resolvedOwners.get(definition);
+    const previous = this.flowTypeOwners.get(definition.flowType);
+    if (previous && owner !== previous && this.definitions.get(definition.flowType) !== definition)
+      throw new Error('A flow type is already registered by another owner.');
+    if (owner) this.flowTypeOwners.set(definition.flowType, owner);
     this.definitions.set(definition.flowType, definition);
     for (const step of Object.values(definition.steps)) {
       if (usesManagedPrompt(step)) {
@@ -258,10 +265,16 @@ export class FlowEngine {
         + `prefix "${overlap.flowTypePrefix}" owned by "${overlap.ownerId}".`
       );
     }
+    const plugin = pluginFlowOwner.getStore();
     this.definitionResolvers.push({
       ownerId,
       flowTypePrefix,
-      resolve: registration.resolve
+      resolve: plugin ? async session => {
+        if (session.ownerPluginId && session.ownerPluginId !== plugin) throw new Error('Unexpected flow resolver owner.');
+        const definition = await pluginFlowOwner.run(plugin, () => registration.resolve(session));
+        if (definition) this.resolvedOwners.set(definition, plugin);
+        return definition;
+      } : registration.resolve
     });
     this.scheduleActiveDefinitionRecovery(true);
   }
@@ -801,6 +814,16 @@ export class FlowEngine {
     const chatId = conversationAudienceChat(conversation, conversation.policy.resultAudience);
     await this.commandConversations.beforePrivateDelivery(conversation, chatId, this.transport, t);
     await this.transport.sendText(chatId, text, { idempotencyKey: key, requiredRemoteChatId: chatId });
+  }
+  deliverCompletion(id: string) { return this.completion.deliver(id); }
+
+  async getNativeEventAttendance(scopeId: string, eventKey: string) {
+    const owner = pluginFlowOwner.getStore();
+    if (!owner || !this.workflowActions || !await this.workflowActions.isOwnerEnabled(owner, scopeId))
+      throw new Error('Enabled flow owner required to read native attendance.');
+    const rows = await this.db.flowNativeRsvp.findMany({ where: { event: { binding: this.runtimeBindingId, owner, scopeId, eventKey },
+      response: { not: 'none' } }, orderBy: { participantId: 'asc' } });
+    return rows.map(row => ({ identityId: row.participantId, response: row.response, ...(row.guests !== null ? { guests: row.guests } : {}), updatedAt: row.occurredAt.toISOString() }));
   }
   get workflowRuntimeBindingId(): string { return this.runtimeBindingId; }
   workflowActions?: WorkflowActionCatalog | undefined;
@@ -2400,7 +2423,7 @@ export class FlowEngine {
       return false;
     }
     const step = flowStepForState(rawStep, state);
-    if (lock.deliveryKey && currentStepPromptDelivery(state)?.deliveryKey !== lock.deliveryKey) return false;
+    if (lock.deliveryKey && state.promptDelivery && currentStepPromptDelivery(state)?.deliveryKey !== lock.deliveryKey) return false;
     if (step.kind === 'form') {
       if (!lock.formAnswers || state.formDraft?.mode !== 'native') return false;
       const resolved = resolveFlowFormSubmission(definition, state, step, lock.formAnswers);
@@ -2752,7 +2775,10 @@ export class FlowEngine {
         await tx.flowCompletionDelivery.create({ data: { flowSessionId: session.id, runtimeBindingId: this.runtimeBindingId, payloadJson: payload as Prisma.InputJsonValue } });
         return true;
       });
-      if (updated) await this.completion.deliver(session.id);
+      if (updated) {
+        if (this.queue) await enqueueJob(this.queue, 'flowSession.complete', { flowSessionId: session.id }, { jobId: 'flow-complete-' + session.id });
+        else await this.completion.deliver(session.id);
+      }
     } else updated = await this.updateActiveSessionIfCurrent(session.id, expectedState, changes);
     if (!updated) {
       return;
@@ -4488,6 +4514,7 @@ function isUniqueConstraintError(error: unknown): boolean {
 }
 
 function flowSessionSnapshot(session: {
+  ownerPluginId?: string | null | undefined;
   id: string;
   flowType: string;
   status: FlowSessionStatus;
@@ -4502,6 +4529,7 @@ function flowSessionSnapshot(session: {
   return {
     id: session.id,
     flowType: session.flowType,
+    ...(session.ownerPluginId ? { ownerPluginId: session.ownerPluginId } : {}),
     status: session.status,
     chatId: session.chatId,
     ...(session.originChatId ? { originChatId: session.originChatId } : {}),

@@ -1,4 +1,10 @@
 {
+  "official.admin-assistant.channel.post.title": "Publicar no canal configurado",
+  "official.admin-assistant.channel.post.description": "Publica uma mensagem de texto no canal WhatsApp autorizado para este âmbito.",
+  "official.admin-assistant.subgroup.create.title": "Criar um subgrupo da comunidade",
+  "official.admin-assistant.subgroup.create.description": "Cria um subgrupo nesta comunidade com a visibilidade aprovada.",
+  "official.admin-assistant.subgroup.link.title": "Associar um subgrupo à comunidade",
+  "official.admin-assistant.subgroup.link.description": "Associa um grupo inscrito a esta comunidade com a visibilidade aprovada.",
   "official.admin-assistant.actions.botTargetProtected": "Recuso despromover, remover, rejeitar, ou atingir de forma destrutiva a conta do bot.",
   "official.admin-assistant.actions.confirmRequired": "Adiciona --confirm para executar esta acao de alto risco.",
   "official.admin-assistant.actions.deleteReplyRequired": "Responde a uma mensagem com /admin delete.",

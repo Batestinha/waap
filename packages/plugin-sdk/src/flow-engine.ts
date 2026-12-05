@@ -45,6 +45,7 @@ export interface FlowPromptLockHandlerOptions {
 
 
 export interface FlowSessionSnapshot {
+  ownerPluginId?: string | undefined;
   id: string;
   flowType: string;
   status: FlowSessionStatus;
@@ -131,6 +132,8 @@ export type FlowIdentityStartInspection =
 
 /** Durable flow operations supplied by the host, without exposing its database. */
 export interface PluginFlowEngine {
+  /** Attendance on the owning plugin's associated WhatsApp event. */
+  getNativeEventAttendance?(scopeId: string, eventKey: string): Promise<{identityId: string; response: string; guests?: number; updatedAt: string}[]>;
   registerDefinitionResolver(registration: FlowDefinitionResolverRegistration): void;
   startFlow(input: FlowStartInput): Promise<FlowStartResult>;
   getSessionSnapshot(sessionId: string): Promise<FlowSessionSnapshot | undefined>;

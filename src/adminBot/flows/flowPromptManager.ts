@@ -249,21 +249,12 @@ export class FlowPromptManager {
       }
     }
     let flowPrompt: FlowPromptWithMessages;
-    const previouslyPlanned = normalized.flowSessionId && await this.db.flowPrompt.findUnique({
-      where: { deliveryKey }, include: { messages: true }
-    });
-    if (previouslyPlanned) {
-      flowPrompt = previouslyPlanned;
-    } else if (normalized.flowSessionId) {
+    if (normalized.flowSessionId) {
+      const previous = await this.db.flowPrompt.findUnique({ where: { deliveryKey }, select: { id: true } });
       const backControlSubject = normalized.visibleOptions.some((option) => option.control)
         ? parseRuntimeBoundPromptSubjectType(normalized.subjectType)
         : undefined;
-      const deliveryPlan = await buildFlowPromptDeliveryPlan(
-        normalized,
-        deliveryKey,
-        transport,
-        this.identityAddresses
-      );
+      const deliveryPlan = previous ? undefined : await buildFlowPromptDeliveryPlan(normalized, deliveryKey, transport, this.identityAddresses);
       flowPrompt = await this.db.$transaction(async (tx) => {
         const sessions = await tx.$queryRaw<Array<{
           id: string;
@@ -293,6 +284,7 @@ export class FlowPromptManager {
         if (existing) {
           return existing;
         }
+        if (!deliveryPlan) throw new Error('The saved flow prompt delivery plan disappeared.');
         return tx.flowPrompt.create({
           data: pendingFlowPromptData(normalized, deliveryKey, deliveryPlan, expirationNoticeText),
           include: { messages: true }
@@ -585,7 +577,7 @@ export class FlowPromptManager {
     });
   }
 
-  private async sendNativePart(prompt: FlowPrompt, part: Extract<FlowPromptDeliveryPart, {messageKind: 'native'}>, transport: TransportAdapter) {
+  private async sendNativePart(prompt: FlowPrompt, part: Extract<FlowPromptDeliveryPart, {messageKind: 'native'}>, transport: TransportAdapter): Promise<import('../../platform/transport/transportTypes').OutboundSendResult> {
     const saved = await executeNativeOnce(this.db, prompt.nativeBindingId!, part.idempotencyKey, part.content, async () => {
       const result = await sendFlowPromptDeliveryPart(transport, part);
       if (!result.messageId || parseSerializedWhatsAppMessageId(result.messageId)?.stanzaId !== prompt.nativeStanzaId)
@@ -606,21 +598,23 @@ export class FlowPromptManager {
 
   async recoverNativeReplies(transport: TransportAdapter): Promise<void> {
     if (!this.runtimeBindingId || !this.db.flowPrompt?.findMany) return;
+    let after: string | undefined;
     for (;;) {
       const rows = await this.db.flowPrompt.findMany({ where: {
-        nativeBindingId: this.runtimeBindingId, nativeReplyPending: true, status: FlowPromptStatus.OPEN
+        ...(after ? { id: { gt: after } } : {}), nativeBindingId: this.runtimeBindingId, nativeReplyPending: true, status: FlowPromptStatus.OPEN
       }, select: { id: true }, orderBy: { id: 'asc' }, take: 50 });
       for (const row of rows) {
         const result = await this.finishNativeReply(row.id, transport);
         if (result.handled && result.locked) this.onNativeLock?.(result.lock);
       }
       if (rows.length < 50) return;
+      after = rows[rows.length - 1]!.id;
     }
   }
 
   async observeNativeReply(incoming: NormalizedMessage, transport: TransportAdapter): Promise<FlowPromptObservationResult> {
     const invalid = { handled: true, locked: false, reason: 'invalid_selection' } as const;
-    if (!this.runtimeBindingId || incoming.isHistoryMessage || incoming.isForwarded || incoming.fromMe ||
+    if (!this.runtimeBindingId || incoming.isHistoryMessage || incoming.isEditedAfterReceivedAsHistory || incoming.isForwarded || incoming.fromMe ||
         incoming.archive?.observationKind === 'update') return invalid;
     const quoted = parseSerializedWhatsAppMessageId(incoming.replyTo?.messageId);
     if (!quoted) return { handled: false };

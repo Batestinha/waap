@@ -63,6 +63,16 @@ func TestNativeFormReplyCorrelates(t *testing.T) {
 		}
 	}
 }
+func TestEmptyInlineFormAnswersRemainAnObject(t *testing.T) {
+	message := decodedNativeMessage(t, map[string]any{"interactiveResponseMessage": map[string]any{"contextInfo": map[string]string{"stanzaID": "parent"}, "nativeFlowResponseMessage": map[string]any{"name": "form_message", "paramsJSON": "{}"}}})
+	content, _ := nativeMessageContent(message, 0)
+	data, err := json.Marshal(content)
+	var wire map[string]json.RawMessage
+	if err != nil || json.Unmarshal(data, &wire) != nil || string(wire["answers"]) != "{}" {
+		t.Fatalf("missing empty answers on the wire: %s", data)
+	}
+}
+
 func TestNativePromptNamedStanza(t *testing.T) {
 	data := json.RawMessage(`{"body":{"text":"Form"},"nativeFlowMessage":{"buttons":[{"name":"form_message","buttonParamsJSON":""}],"messageParamsJSON":"{}"}}`)
 	message, nodes, err := nativePromptMessage("form_message", data)

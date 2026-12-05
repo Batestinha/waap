@@ -4,6 +4,7 @@ import { flowOutputSchema, flowCompletionActionSchema } from '../../../packages/
 import type { FlowPromptLock } from '../../../packages/plugin-sdk/src/flow-prompts';
 import type { FlowEngine } from './flowEngine';
 import type { TransportAdapter } from '../../platform/transport/transportTypes';
+import { runtimeBoundPromptSubjectType } from './runtimeBoundPrompt';
 import { sendFlowOutput } from './flowMediaOutput';
 import { logger } from '../../platform/logging/logger';
 
@@ -40,7 +41,7 @@ export class FlowCompletionService {
       if (run.status === 'awaiting_approval') {
         const digest = run.state.proposalDigest!;
         const actor = await this.db.waIdentity.findUniqueOrThrow({ where: { id: session.identityId }, select: { wid: true } });
-        await this.engine.promptChoice({ purpose: FLOW_COMPLETION_APPROVAL, subjectType: 'FlowCompletion', subjectId: run.id,
+        await this.engine.promptChoice({ purpose: FLOW_COMPLETION_APPROVAL, subjectType: runtimeBoundPromptSubjectType({ runtimeBindingId: binding, subjectType: 'FlowCompletion' }), subjectId: run.id,
           question: [run.state.summary, payload.approveText].join('\n\n'), options: [{ id: 'confirm:' + digest, label: 'CONFIRM' }, { id: 'cancel:' + digest, label: payload.cancelText }],
           recipientWids: [actor.wid], eligibleVoterIdentityIds: [session.identityId], presentation: 'text', announceLock: false,
           questionSendOptions: { idempotencyKey: 'flow-approval:' + id + ':' + digest }, expiresAt: new Date(run.state.approvalExpiresAt!) });
@@ -50,7 +51,7 @@ export class FlowCompletionService {
   }
 
   async decide(lock: FlowPromptLock): Promise<boolean> {
-    if (lock.subjectType !== 'FlowCompletion' || !lock.subjectId || lock.selectedOptions.length !== 1) return false;
+    if (lock.subjectType !== runtimeBoundPromptSubjectType({ runtimeBindingId: this.engine.workflowRuntimeBindingId, subjectType: 'FlowCompletion' }) || !lock.subjectId || lock.selectedOptions.length !== 1) return false;
     const match = /^(confirm|cancel):([a-f0-9]{64})$/.exec(lock.selectedOptions[0]!.id);
     const run = await this.engine.workflowRuns.get(lock.subjectId);
     if (!match || run?.state.principal.source !== 'flow_completion' || run.state.principal.actorIdentityId !== lock.voterIdentityId ||
