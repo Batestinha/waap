@@ -23,6 +23,24 @@ if (out)
             await page.locator('.whatsapp-web-mode-menu-item ::-p-text(' + label + ')').click();
         }
 
+        async function checkAccountRail(selector, collapsed = false) {
+            await page.waitForSelector(selector + ' .is-crew-worker .operator-account-avatar', { visible: true });
+            const rows = await page.$$eval(selector + ' .operator-account-row', nodes => nodes.map(node => {
+                const rect = element => element.getBoundingClientRect();
+                const avatar = node.querySelector('.operator-account-avatar'), tags = node.querySelector('.operator-account-tags');
+                const pic = avatar.querySelector('img'), badgeBoxes = tags ? [...tags.children].map(rect) : [];
+                return { width: rect(avatar).width, height: rect(avatar).height, fit: pic && getComputedStyle(pic).objectFit,
+                    badges: badgeBoxes.length, tagsFit: badgeBoxes.every(box => box.top >= rect(avatar).bottom &&
+                        box.left >= rect(node).left - 0.1 && box.right <= rect(node).right + 0.1) };
+            }));
+            assert.equal(rows.length, 2);
+            for (const row of rows) {
+                assert.ok(Math.abs(row.width - 38) < 0.1 && Math.abs(row.height - 38) < 0.1, 'avatar keeps its square size');
+                assert.equal(row.fit, 'cover');
+                assert.equal(row.badges, collapsed ? 0 : 3); assert.ok(row.tagsFit);
+            }
+        }
+
         page.on('pageerror', e => { errors.push(e.message); console.error('Fixture page error:', e.message); });
         await page.setRequestInterception(true);
         page.on('request', r => { const url = new URL(r.url()); const asset = ['/client.js', '/client-fixture.js', '/client.css'].includes(url.pathname); const file = path.join(root, asset ? url.pathname : 'index.html'); void r.respond({ status: 200, contentType: file.endsWith('.js') ? 'application/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html', body: fs.readFileSync(file) }); });
@@ -39,6 +57,7 @@ if (out)
                 ]) {
                     await page.tap(opener);
                     await page.waitForFunction(() => [...document.querySelectorAll('.ant-drawer-open .ant-drawer-content-wrapper')].some(n => n.getBoundingClientRect().x >= -0.1));
+                    if (shortcut === '.operator-account-settings') await checkAccountRail('.ant-drawer-open .operator-account-rail');
                     await page.tap('.operator-mobile-nav ' + shortcut);
                     await page.waitForSelector('.ant-drawer-mask', { hidden: true });
                     await page.locator('.m-panel-tabs [aria-label="Transport Providers"]').click();
@@ -54,6 +73,14 @@ if (out)
                 await page.waitForSelector('.whatsapp-web-section');
             }
             if (width === 1440) {
+                const rail = '.operator-accounts-sider .operator-account-rail';
+                for (const screenWidth of [1743, 1024, width]) {
+                    await page.setViewport({ width: screenWidth, height, deviceScaleFactor: 2 });
+                    await checkAccountRail(rail);
+                }
+                await page.click('[aria-label="Collapse accounts"]');
+                await checkAccountRail(rail, true);
+                await page.click('[aria-label="Expand accounts"]');
                 const info = '[aria-label="WhatsApp Web session information"]';
                 const toggle = '[role="switch"][aria-label="Use this account for live compatibility checks"]';
                 await page.click(info);

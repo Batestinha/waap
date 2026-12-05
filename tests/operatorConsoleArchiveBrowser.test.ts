@@ -23,6 +23,14 @@ describe('shared operator archive browser', () => {
     expect(latestMessagePreviews).toHaveBeenCalledWith(expect.objectContaining({ chatIds: ['new@g.us'], since: new Date(input.since) }));
     expect(first.pageInfo.hasNextPage).toBe(true);
     expect(messageCountsByChat).toHaveBeenCalledWith({ since: new Date(input.since) });
+    expect(first).not.toHaveProperty('groupSummaries');
+    const directory = await operations.chatArchiveChats({ ...input, includeGroupSummaries: 'true' });
+    expect(directory.items.map(item => item.id)).toEqual(['new@g.us']);
+    expect(directory.groupSummaries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'old@g.us', retired: true, messageCount: 2 }),
+      expect.objectContaining({ id: 'new@g.us', retired: false, messageCount: 5 })
+    ]));
+    expect(directory.groupSummaries).toHaveLength(2);
     const next = await operations.chatArchiveChats({ ...input, cursor: first.pageInfo.nextCursor });
     expect(next.items.map(item => item.id)).toEqual(['old@g.us']);
     await expect(operations.chatArchiveChats({ ...input, cursor: first.pageInfo.nextCursor, status: 'retired' })).rejects.toThrow('Invalid archive page cursor');

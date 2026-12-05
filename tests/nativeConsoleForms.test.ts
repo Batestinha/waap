@@ -43,10 +43,10 @@ describe('the selected account’s paperclip', () => {
     }
   });
 
-  it('respects disabled sending and missing methods and omits private forms in a group', () => {
+  it('respects disabled sending and missing methods and explains the private-chat requirement in a group', () => {
     expect(controls(false, methods).filter(item => item.enabled)).toEqual([]);
     expect(controls(true, [], chat, 'pt').find(item => item.id === 'list')).toMatchObject({ enabled: false, unavailableReason: expect.stringContaining('fornecedor') });
-    expect(controls(true, methods, 'test@g.us').map(item => item.id)).not.toContain('inline-form');
+    expect(controls(true, methods, 'test@g.us').find(item => item.id === 'inline-form')).toMatchObject({ enabled: false, requirement: 'private-chat', unavailableReason: expect.stringContaining('private chat') });
     expect(controls(true, methods, 'test@g.us').map(item => item.id)).not.toContain('published-form');
   });
 });

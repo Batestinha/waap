@@ -66,16 +66,18 @@ export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean
               <button type="button" className="operator-account-select" onClick={() => select(account)} aria-pressed={selected}
                 aria-label={`${account.displayLabel}, ${connection}, ${status}${crew ? `, ${crew.role === 'employer' ? 'employer of a crew' : 'worker bot'}` : ''}`}>
                 <AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} />
-                {!props.collapsed ? <span className="operator-account-copy">
-                  <span className="operator-account-name">{account.displayLabel}</span>
-                  <span className="operator-account-phone">{account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber ?? 'Linking a phone'}</span>
-                  <span className="operator-account-connection">{connection}</span>
+                {!props.collapsed ? <>
+                  <span className="operator-account-copy">
+                    <span className="operator-account-name">{account.displayLabel}</span>
+                    <span className="operator-account-phone">{account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber ?? 'Linking a phone'}</span>
+                    <span className="operator-account-connection">{connection}</span>
+                  </span>
                   <span className="operator-account-tags">
                     <Tag className="operator-account-status" color={runtime ? running ? 'success' : 'error' : 'default'}>{status}</Tag>
                     {account.whatsAppAccountId ? <Tag>{account.appType === 'business' ? 'Business' : account.appType==='personal' ? (navigator.language.startsWith('pt') ? 'Pessoal' : 'Personal') : (navigator.language.startsWith('pt') ? 'Tipo desconhecido' : 'Type unknown')}</Tag> : null}
                     {crew ? <Tag className="operator-account-crew">{crew.role === 'employer' ? 'Employer' : 'Worker'}</Tag> : null}
                   </span>
-                </span> : <span className={`operator-account-dot ${runtime ? running ? 'is-running' : 'is-stopped' : ''}`} aria-label={status} />}
+                </> : <span className={`operator-account-dot ${runtime ? running ? 'is-running' : 'is-stopped' : ''}`} aria-label={status} />}
               </button>
             </Tooltip>
             <Tooltip title={props.showTooltips === false ? undefined : `${context.settingsPage?.accountNavigation?.settingsLabel ?? 'Account connections'} for ${account.displayLabel}`} placement="right">

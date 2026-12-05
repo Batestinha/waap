@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Checkbox, Form, Input, Modal, Space, Typography } from 'antd';
 import { api, errorMessage } from '../../api/client';
@@ -5,19 +6,16 @@ import { StringListInput } from '../../components/SchemaForm';
 import { NativeActionsPanel } from '../whatsapp/NativeActionsPanel';
 import { formLabel as t } from '../whatsapp/InlineFormEditor';
 
-type State = {
-  account: { appType: string };
-  source: 'server' | 'console' | 'none';
-  revision: number;
-  graphVersion?: string;
-  wabaId?: string;
-  phoneNumberId?: string;
-  recipients?: string[];
-  callbackPath: string;
-  credentialsCheckedAt: string | null;
-  webhookVerifiedAt: string | null;
-  signedEventAt: string | null;
-};
+const bindingState = z.object({
+  account: z.object({ appType: z.enum(['personal', 'business', 'unknown']) }),
+  source: z.enum(['server', 'console', 'none']),
+  revision: z.number().int().nonnegative(),
+  graphVersion: z.string().optional(), wabaId: z.string().optional(), phoneNumberId: z.string().optional(),
+  recipients: z.array(z.string()).optional(),
+  callbackPath: z.string().startsWith('/webhooks/whatsapp/flows/'),
+  credentialsCheckedAt: z.string().nullish(), webhookVerifiedAt: z.string().nullish(), signedEventAt: z.string().nullish()
+});
+type State = z.infer<typeof bindingState>;
 export const appTypeLabel = (kind?: string) =>
   kind === 'personal'
     ? t('Personal', 'Pessoal')
@@ -35,8 +33,13 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
   const { modal, message } = App.useApp();
   const mounted = useRef(false);
   const reload = async () => {
-    const result = await api<State>(base);
-    if (mounted.current) setState(result);
+    const result = bindingState.safeParse(await api<unknown>(base));
+    if (!mounted.current) return;
+    if (!result.success) {
+      setState(undefined);
+      throw new Error(t('Cloud connection details are unavailable. Refresh to try again.', 'Os dados da ligação Cloud estão indisponíveis. Atualiza para tentar novamente.'));
+    }
+    setState(result.data);
   };
   useEffect(() => {
     mounted.current = true;

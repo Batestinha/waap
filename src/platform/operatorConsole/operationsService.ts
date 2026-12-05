@@ -313,6 +313,7 @@ const chatArchivePageLocationInputSchema = z.object({
 }).strict();
 const chatArchiveChatsInputSchema = z.object({
   perspective: z.literal('account').optional(),
+  includeGroupSummaries: optionalBooleanQueryParam,
   chatId: optionalArchiveQueryParam,
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   query: optionalArchiveQueryParam,
@@ -3371,15 +3372,25 @@ export class OperatorConsoleOperationsService {
     ]);
     const countsByChat = new Map(counts.map(row => [row.chatId, row.count]));
     const matchesByChat = new Map(matches.map(row => [row.chatId, row.count]));
-    const items = chats.flatMap(chat => {
-      if (parsed.chatId && parsed.chatId !== chat.chatId) return [];
+    const groups = [];
+    const items = [];
+    for (const chat of chats) {
+      if ((parsed.chatId && parsed.chatId !== chat.chatId) ||
+          (parsed.status === 'active' && chat.retired) || (parsed.status === 'retired' && !chat.retired)) continue;
+      const total = countsByChat.get(chat.chatId) ?? 0;
+      if (!total) continue;
       const title = chat.chatDisplayName || chat.groupDisplayName || chat.chatId;
+      const summary = { id: chat.chatId, title, kind: chat.context === 'private' ? 'personal' as const : 'group' as const,
+        retired: chat.retired, messageCount: total, firstMessageAt: chat.firstMessageAt?.toISOString() ?? null,
+        lastMessageAt: chat.lastMessageAt?.toISOString() ?? null };
+      if (parsed.includeGroupSummaries && summary.kind === 'group') {
+        groups.push({ ...summary, ...(chat.communityChatId ? { community: { id: chat.communityChatId } } : {}) });
+      }
       const titleMatch = !parsed.query || `${title} ${chat.chatId}`.toLocaleLowerCase().includes(parsed.query.toLocaleLowerCase());
-      const count = (titleMatch ? countsByChat : matchesByChat).get(chat.chatId) ?? 0;
-      if (!count || (parsed.status === 'active' && chat.retired) || (parsed.status === 'retired' && !chat.retired)) return [];
-      return [{ id: chat.chatId, title, kind: chat.context === 'private' ? 'personal' : 'group', retired: chat.retired,
-        messageCount: count, firstMessageAt: chat.firstMessageAt?.toISOString() ?? null, lastMessageAt: chat.lastMessageAt?.toISOString() ?? null }];
-    }).sort((a, b) => (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? '') || b.id.localeCompare(a.id));
+      const count = titleMatch ? total : matchesByChat.get(chat.chatId) ?? 0;
+      if (count) items.push({ ...summary, messageCount: count });
+    }
+    items.sort((a, b) => (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? '') || b.id.localeCompare(a.id));
     const { cursor: _cursor, ...criteria } = parsed;
     const fingerprint = createHash('sha256').update(JSON.stringify(criteria)).digest('hex');
     let after: { hash: string; id: string; t: string } | undefined;
@@ -3407,7 +3418,7 @@ export class OperatorConsoleOperationsService {
       const { searchDocumentId: _id, chatId: _chatId, ...lastMessage } = preview;
       return { ...enriched, lastMessage };
     });
-    return { schemaVersion: 1, items: enriched, pageInfo: { hasNextPage,
+    return { schemaVersion: 1, items: enriched, ...(parsed.includeGroupSummaries ? { groupSummaries: groups } : {}), pageInfo: { hasNextPage,
       nextCursor: hasNextPage && last ? Buffer.from(JSON.stringify({ hash: fingerprint, id: last.id, t: last.lastMessageAt ?? '' })).toString('base64url') : null } };
   }
 

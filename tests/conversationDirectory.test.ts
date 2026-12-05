@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { conversationDirectory, conversationMatchesFilter, type ConversationEntry } from '../src/platform/operatorConsole/client/src/pages/whatsapp/conversationDirectory';
+import { conversationDirectory, conversationMatchesFilter, groupDeparture, type ConversationEntry } from '../src/platform/operatorConsole/client/src/pages/whatsapp/conversationDirectory';
 const entry = (id: string, extra: Partial<ConversationEntry> = {}): ConversationEntry => ({ id, title: id, kind: 'personal', messageCount: 0, lastMessageAt: null, searchText: id, ...extra });
 
 describe('operator conversation directory', () => {
@@ -46,6 +46,14 @@ describe('operator conversation directory', () => {
 });
 
 describe('community and retired nesting', () => {
+  it('keeps legacy retirements despite a past capability and honours later WhatsApp membership events', () => {
+    const retired = { enrollmentStatus: 'LEFT', latestCapability: { botIsMember: true } };
+    expect(groupDeparture(retired)).toBe('unknown');
+    expect(groupDeparture({ ...retired, whatsAppDeparture: 'LEFT' })).toBe('left');
+    expect(groupDeparture({ ...retired, whatsAppDeparture: 'REMOVED' })).toBe('removed');
+    expect(groupDeparture({ ...retired, membershipObservedAt: '2026-12-05T12:00:00Z' })).toBeUndefined();
+    expect(groupDeparture({ enrollmentStatus: 'ENROLLED' })).toBeUndefined();
+  });
   it('keeps retired children inside their community and retired standalone groups separate', async () => {
     const { conversationSections } = await import('../src/platform/operatorConsole/client/src/pages/whatsapp/conversationDirectory');
     const items = [entry('community@g.us', { kind: 'community', title: 'Neighbours' }),
