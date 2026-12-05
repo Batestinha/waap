@@ -53,7 +53,7 @@ export function registerCloudFlowRoutes(
     const { requestId, action } = requestBody.parse(req.body);
     const b = await cloudFlowBinding(runtimeBindingId,db);
     requireNativeOperation(runtimeBindingId,'cloud',action.kind,true);
-    const account=await requireBusiness(access,runtimeBindingId,false);
+    await requireBusiness(access,runtimeBindingId,false);
     const token = flowToken(b, requestId);
     if ('recipient' in action && !b.recipients.includes(action.recipient))
       return reply.code(403).send({ message: 'Recipient is outside the configured Cloud audience.' });
@@ -69,7 +69,8 @@ export function registerCloudFlowRoutes(
     const beforeDispatch = async () => {
       if ('flowId' in action) await inspectOwnedFlow(action.flowId);
       if (!('recipient' in action)) return;
-      await verifyCloudPhone(b,account.phone);
+      const verified=await requireBusiness(access,runtimeBindingId,true);
+      await verifyCloudPhone(b,verified.phone);
       await requireFreeCloudDelivery(db,b,action);
       const { whatsAppAccountId } = await db.runtimeBinding.findUniqueOrThrow({
         where: { id: runtimeBindingId }, select: { whatsAppAccountId: true }
