@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { NativeRequestPacer } from '../src/platform/transport/nativeRequestPacer';
+import { NativeRequestPacer, acquireCurrentNativeOperationSlot, runWithNativeOperationClock } from '../src/platform/transport/nativeRequestPacer';
 import {
   callCloudFlow,
   cloudCompletions,
@@ -8,6 +8,22 @@ import {
   type CloudFlowBinding
 } from '../src/platform/transport/cloudFlows';
 import { nativeAccountOperation } from '../src/platform/whatsappControls/accountOperations';
+
+it('paces nested Baileys requests only while the host operation is active', async () => {
+  const grant = vi.fn(async () => {});
+  expect(acquireCurrentNativeOperationSlot()).toBeUndefined();
+  let finish!: () => void;
+  let later!: Promise<void>;
+  await runWithNativeOperationClock(grant, async () => {
+    await acquireCurrentNativeOperationSlot();
+    await acquireCurrentNativeOperationSlot();
+    later = new Promise<void>(resolve => { finish = resolve; }).then(() => {
+      expect(acquireCurrentNativeOperationSlot()).toBeUndefined();
+    });
+  });
+  finish(); await later;
+  expect(grant).toHaveBeenCalledTimes(2);
+});
 
 const binding: CloudFlowBinding = {
   runtimeBindingId: 'fixture',

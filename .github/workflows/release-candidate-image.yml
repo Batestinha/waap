@@ -2,6 +2,11 @@ name: Build WABP release candidate image
 
 on:
   workflow_dispatch:
+    inputs:
+      native_smoke:
+        description: Verify the native operator controls and runtime in an isolated network
+        type: boolean
+        default: false
   push:
     branches: [feat/template-conditions-mentions]
 
@@ -62,6 +67,11 @@ jobs:
             import { writeFileSync } from "node:fs";
             writeFileSync("release-evidence/image.json", JSON.stringify({sourceCommit: process.env.GITHUB_SHA, sourceTree: process.env.SOURCE_TREE, imageReference: "ghcr.io/batestinha/wabp@" + process.env.IMAGE_DIGEST, imageDigest: process.env.IMAGE_DIGEST}, null, 2) + "\n");
           '
+      - name: Exercise the rebuilt console and account runtime
+        if: inputs.native_smoke
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: bash scripts/verify-native-candidate.sh "ghcr.io/batestinha/wabp@${IMAGE_DIGEST}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: wabp-candidate-image-${{ github.sha }}

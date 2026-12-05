@@ -4,6 +4,7 @@ import { setPriority, tmpdir } from 'node:os';
 import path from 'node:path';
 
 export const webCompatibilitySuites: Record<string, string[]> = {
+  'native Cloud Flow contract': ['node_modules/vitest/vitest.mjs', 'run', '--maxWorkers=1', '--no-file-parallelism', 'tests/nativeCapabilityIntegration.test.ts', 'tests/nativeOperationReceipts.test.ts'],
   'private probes': ['node_modules/vitest/vitest.mjs', 'run', '--maxWorkers=1', '--no-file-parallelism', 'tests/wa/privateProbes.test.ts'],
   'WhatsApp transport adapters': ['node_modules/vitest/vitest.mjs', 'run', '--maxWorkers=1', '--no-file-parallelism',
     '--exclude', 'tests/wa/privateProbes.test.ts', 'tests/wa/', 'tests/whatsappAdapter.test.ts', 'tests/whatsappClientFactory.test.ts',

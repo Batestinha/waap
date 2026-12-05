@@ -191,8 +191,9 @@ export function NativeActionsPanel(props: {
                 value={selected || undefined}
                 options={controls.map((c) => ({ value: key(c), label: c.label }))}
                 onChange={(value) => {
-                  const c = controls.find((item) => key(item) === value)!;
-                  setSelected(value);
+                  const c = controls.find((item) => key(item) === value);
+                  if (!c) return;
+                  setSelected(key(c));
                   change(defaultForSchema(c.schema));
                   setFailure('');
                   setAsset(null);

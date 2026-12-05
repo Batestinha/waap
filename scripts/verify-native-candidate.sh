@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# GitHub-hosted candidate verification. The network has no route to WhatsApp.
+set -euo pipefail
+: "${GITHUB_RUN_ID:?A hosted candidate run is required}" "${GITHUB_RUN_ATTEMPT:?}"
+image=${1:?Supply the immutable candidate reference}
+[[ "$image" =~ @sha256:[a-f0-9]{64}$ ]]
+network="wabp-native-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+created=()
+docker network create --internal "$network" >/dev/null
+cleanup() {
+  for container in "${created[@]}"; do docker rm -fv "$container" >/dev/null || true; done
+  docker network rm "$network" >/dev/null
+}
+trap cleanup EXIT
+start() {
+  local name=$1
+  shift
+  docker run -d --name "$network-$name" --network "$network" --network-alias "$name" "$@" >/dev/null
+  created+=("$network-$name")
+}
+start pg -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD=fixture -e POSTGRES_DB=native_fixture \
+  docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+start redis docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+for i in {1..45}; do docker exec "$network-pg" pg_isready -U fixture >/dev/null 2>&1 && break; sleep 1; done
+common=(-e DATABASE_URL=postgresql://fixture:fixture@pg:5432/native_fixture -e REDIS_URL=redis://redis:6379
+  -e SECRET_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000
+  -e WABS_DISABLED=true -e BOT_INTERNAL_ADMIN_TOKEN=isolated-native-runner-token -e WABP_NATIVE_FIXTURE_BINDINGS=native-candidate)
+docker run --rm --network "$network" "${common[@]}" "$image" ./node_modules/.bin/prisma db push --skip-generate >/dev/null
+start console "${common[@]}" -e WABP_CONSOLE_AUTH_PROVIDER=local "$image" node dist/src/platform/operatorConsole/main.js
+ready() {
+  local service=$1 port=$2
+  for i in {1..75}; do
+    if docker exec "$network-$service" node -e "fetch('http://127.0.0.1:$port/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then return; fi
+    if [[ $(docker inspect -f '{{.State.Running}}' "$network-$service") != true ]]; then break; fi
+    sleep 1
+  done
+  docker logs --tail 8 "$network-$service" 2>&1 | sed -E 's/(setup code: ).*/\1[redacted]/; s/(postgresql|redis):\/\/[^ ]+/[redacted]/g'
+  return 1
+}
+ready console 3100
+setup=$(docker logs "$network-console" 2>&1 | sed -nE 's/.*setup code: ([A-Z0-9-]+).*/\1/p' | tail -1)
+test -n "$setup"
+docker exec -i -e NATIVE_FIXTURE_SETUP="$setup" "$network-console" node <<'JS'
+const assert = require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+(async()=>{
+  const base='http://127.0.0.1:3100';
+  const signIn=await fetch(base+'/api/v1/auth/local/setup',{method:'POST',headers:{'content-type':'application/json',origin:base},
+    body:JSON.stringify({username:'fixture-owner',password:randomUUID(),setupCode:process.env.NATIVE_FIXTURE_SETUP})});
+  assert.ok(signIn.ok,'isolated console owner setup '+signIn.status);
+  const cookie=signIn.headers.getSetCookie().map(row=>row.split(';')[0]).join('; ');
+  async function get(path){const r=await fetch(base+path,{headers:{cookie}});assert.equal(r.status,200,path);return r.json();}
+  const report=await get('/api/v1/providers/native-coverage');
+  assert.equal(report.retained.providers.length,3); assert.ok(report.retained.ports['account.defaultTimer.read']);
+  const {controls}=await get('/api/v1/whatsapp/native-capabilities?runtimeBindingId=native-candidate');
+  assert.ok(controls.some(c=>c.id==='inline-form'&&c.enabled)); assert.ok(controls.some(c=>c.id==='send'&&c.route==='cloud'&&!c.enabled));
+  console.log('Rebuilt console served the account controls and retained-provider inventory.');
+})().catch(err=>{console.error(err.message);process.exitCode=1;});
+JS
+# Seed only this database. The bot runs outside any production namespace and has no linked credentials.
+docker exec -i "$network-console" node <<'JS'
+const { PrismaClient }=require('@prisma/client'); const db=new PrismaClient();
+(async()=>{
+  await db.whatsAppAccount.create({data:{id:'native-candidate-account',displayName:'Fixture'}});
+  await db.whatsAppSession.create({data:{id:'native-candidate-session',whatsAppAccountId:'native-candidate-account',localAuthPath:'data/wwebjs_auth/fixture'}});
+  await db.runtimeBinding.create({data:{id:'native-candidate',whatsAppAccountId:'native-candidate-account',whatsAppSessionId:'native-candidate-session'}});
+})().finally(()=>db.$disconnect());
+JS
+start bot "${common[@]}" -e WHATSAPP_ACCOUNT_ID=native-candidate-account -e WHATSAPP_SESSION_ID=native-candidate-session \
+  -e RUNTIME_BINDING_ID=native-candidate "$image" node dist/src/runtime/accountRuntime/main.js
+ready bot 3000
+docker exec "$network-bot" ./node_modules/.bin/tsx scripts/replay-chat-archive.ts --mode knownPrivateChats --limit 1 --json
