@@ -38,6 +38,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
         chatId: chat,
         actorIdentityId: actor
       };
+    let childPermission = true;
     let allowed = true,
       role = 'owner',
       linked: { chatId: string; isHidden: boolean }[] = [],
@@ -47,6 +48,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
       resolveGroupParticipantEvidenceByIdentityId: async () => ({})
     } as unknown as IdentityAddressService;
     const transport = Object.assign(new MockTransportAdapter(), {
+      sendText: vi.fn(async (dest: string) => ({ messageId: 'true_' + dest + '_' + randomUUID() })),
       operateNativeAccount: vi.fn(async (input) =>
         input.kind === 'channel.info'
           ? { viewer_metadata: { role }, thread_metadata: { name: { text: 'Fixture news' } } }
@@ -93,8 +95,9 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
       native,
       manifests: () => [manifest],
       enabled: async () => true,
-      authorize: async () => {
-        if (!allowed) throw new Error('denied');
+      authorize: async (target: typeof p) => {
+        if (!allowed || (target.groupId === binding + '-child' && !childPermission))
+          throw new Error('denied');
       },
       services: { forPlugin: () => ({ call: vi.fn() }) }
     };
@@ -143,6 +146,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
     });
     afterAll(async () => {
       vi.unstubAllEnvs();
+      await db.flowPrompt.deleteMany({ where: { eligibleVoterIdentityIdsJson: { equals: [actor] } } });
       await db.flowNativeEvent.deleteMany({ where: { binding } });
       await db.jobRecord.deleteMany({
         where: { type: 'whatsapp.native.intent.v1', payloadJson: { path: ['binding'], equals: binding } }
@@ -218,6 +222,9 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
       ).rejects.toThrow();
       const node = await prepare('subgroup.link', { childGroupId: binding + '-child', hidden: true });
       expect(node.prepared.summary).toContain('visibility.hidden');
+      childPermission = false;
+      await expect(catalog.execute(p, node, node.input, 'link', {})).rejects.toThrow('denied');
+      childPermission = true;
       await catalog.execute(p, node, node.input, 'link', {});
       expect(linked).toEqual([{ chatId: child, isHidden: true }]);
       const create = await prepare('subgroup.create', { title: 'Visible group', hidden: false });
@@ -322,6 +329,24 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
         transport
       });
       expect(result.locked).toBe(false);
+      const posts = () =>
+        transport.operateNativeAccount.mock.calls.filter(([op]) => op.kind === 'channel.post').length;
+      const before = posts();
+      vi.spyOn(restarted, 'enqueueWorkflowRun').mockImplementation(async (id) => {
+        await restarted.workflowExecutor!.run(id);
+      });
+      const approval = await restarted.observePlainReply({
+        chatId: peer,
+        voterWid: peer,
+        body: 'CONFIRM',
+        fromMe: false,
+        transport
+      });
+      expect(approval.locked).toBe(true);
+      if (!approval.locked) throw new Error('Approval missing');
+      await restarted.dispatchPromptLock(approval.lock, transport);
+      await service.deliver(flowSessionId);
+      expect(posts()).toBe(before + 1);
     });
   }
 );

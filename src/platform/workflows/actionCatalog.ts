@@ -95,7 +95,7 @@ export class WorkflowActionCatalog {
         if (typeof current.eventKey !== 'string' || current.eventKey !== args.input.eventKey) throw new WorkflowActionUnavailableError('Associated event changed.');
         request = {...args, input:current};
       }
-      return this.deps.native.call(principal,action,method,request);
+      return this.deps.native.call(principal,action,method,request,this.deps.authorize);
     }
     // Neutral host: the run acts as the plugin declaring the workflow-caller contract for its source.
     // Until a plugin declares it, the caller is the plugin that always played the part (loaded or not, as before).

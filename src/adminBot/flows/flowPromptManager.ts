@@ -3,7 +3,8 @@ import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/t
 import type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 export type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 import { formatDescribedFlowChoice } from './flowPromptText';
-import { executeNativeOnce } from '../../platform/operatorConsole/nativeOperationReceipt';
+import { nativeOperationEnabled } from '../../platform/whatsappControls/nativeCapabilityCatalog';
+import { executeNativeOnce, readNativeOperation } from '../../platform/operatorConsole/nativeOperationReceipt';
 import { parseSerializedWhatsAppMessageId } from '../../platform/transport/messageIds';
 import { FLOW_COMPLETION_APPROVAL } from './flowCompletion';
 import { nativeFlowPrompt, nativeFlowStanza, nativeRequestKey, nativeReplySelection, savedFlowReply, type HostFlowPromptInput } from './nativeFlowPrompt';
@@ -578,9 +579,21 @@ export class FlowPromptManager {
   }
 
   private async sendNativePart(prompt: FlowPrompt, part: Extract<FlowPromptDeliveryPart, {messageKind: 'native'}>, transport: TransportAdapter): Promise<import('../../platform/transport/transportTypes').OutboundSendResult> {
-    const saved = await executeNativeOnce(this.db, prompt.nativeBindingId!, part.idempotencyKey, part.content, async () => {
+    const binding = prompt.nativeBindingId!;
+    if (!nativeOperationEnabled(binding, 'flow', part.content.prompt.kind) &&
+        !await readNativeOperation(this.db,binding,part.idempotencyKey)) {
+      throw new TransportDeliveryError('Native flow delivery is disabled on this binding.', 'not_sent', 'delivery_rejected');
+    }
+    const parentMatches = async (id?: string) => {
+      const parent = id && parseSerializedWhatsAppMessageId(id);
+      if (!parent || !parent.fromMe || parent.stanzaId !== prompt.nativeStanzaId) return false;
+      if (parent.remoteChatId === part.chatId) return true;
+      if (part.chatId.endsWith('@g.us') || parent.remoteChatId.endsWith('@g.us')) return false;
+      return (await this.identityAddresses.resolveStableIdentity(parent.remoteChatId)).identityId === prompt.nativeRecipientIdentityId;
+    };
+    const saved = await executeNativeOnce(this.db, binding, part.idempotencyKey, part.content, async () => {
       const result = await sendFlowPromptDeliveryPart(transport, part);
-      if (!result.messageId || parseSerializedWhatsAppMessageId(result.messageId)?.stanzaId !== prompt.nativeStanzaId)
+      if (!result.messageId || !await parentMatches(result.messageId))
         throw new TransportDeliveryError('Native parent receipt requires reconciliation.', 'unknown', 'delivery_unknown');
       return { messageId: result.messageId };
     }, result => ({ messageId: (result as {messageId: string}).messageId })) as { result?: {messageId: string} };
@@ -590,7 +603,7 @@ export class FlowPromptManager {
     if (current.nativeReplyPending) return { messageId: 'true_' + part.chatId + '_' + prompt.nativeStanzaId };
     const recent = await transport.getChatMessages(part.chatId, { fromMe: true, limit: 50 }).catch(() => []);
     const original = recent.find(message => message.fromMe && parseSerializedWhatsAppMessageId(message.id)?.stanzaId === prompt.nativeStanzaId);
-    if (original) return { messageId: original.id };
+    if (original && await parentMatches(original.id)) return { messageId: original.id };
     throw new TransportDeliveryError('Native prompt is awaiting evidence of delivery.', 'unknown', 'delivery_unknown');
   }
 
@@ -2151,6 +2164,12 @@ async function buildFlowPromptDeliveryPlan(
         idempotencyKey: nativeRequestKey(input.binding!, targetChatId, deliveryKey), chatId: targetChatId,
         messageKind: 'native', content, questionAnchor: true });
       continue;
+    }
+    if (carousel || (nativeEligible && input.visibleOptions.length <= 10)) {
+      const expected = carousel ? 'carousel' : input.visibleOptions.length <= 3 ? 'buttons' : 'list';
+      const reason = carousel ? 'carousel_unavailable' :
+        input.binding && nativeOperationEnabled(input.binding, 'flow', expected) ? 'native_content_limits' : 'native_unqualified';
+      presentationDecisions[presentationDecisions.length - 1] = { ...decision, reason };
     }
     if (input.nativeSpec && !carousel) throw new Error('The saved native flow presentation is unavailable.');
     if (input.combineTextEntries && decision.mode === 'text') {

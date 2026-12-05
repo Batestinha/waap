@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import type { WorkflowPrincipal, NativeWorkflowOperation } from './contracts';
 import { workflowDigest, type WorkflowActionResult } from './contracts';
-import type { AvailableWorkflowAction } from './actionCatalog';
+import type { AvailableWorkflowAction, WorkflowActionCatalogDeps } from './actionCatalog';
 import { executeNativeOnce, readNativeOperation } from '../operatorConsole/nativeOperationReceipt';
 import { nativeOperationEnabled } from '../whatsappControls/nativeCapabilityCatalog';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
@@ -116,7 +116,8 @@ export class NativeWorkflowActions {
     p: Principal,
     action: AvailableWorkflowAction,
     method: 'describe' | 'prepare' | 'execute' | 'inspect',
-    request: unknown
+    request: unknown,
+    authorize: WorkflowActionCatalogDeps['authorize']
   ) {
     const op = action.nativeOperation!;
     const args = z
@@ -129,6 +130,15 @@ export class NativeWorkflowActions {
     if (method === 'inspect') return this.inspect(p, action.pluginId, z.string().parse(args.operationId));
     const input = schemas[op].parse(args.input),
       target = await this.target(p, action.pluginId, op, input);
+    if (op === 'subgroup.link' && target.childChatId) {
+      const { childGroupId } = schemas[op].parse(input);
+      await authorize(
+        { ...p, groupId: childGroupId, groupWid: target.childChatId },
+        action.pluginId,
+        action.requiredPermissions,
+        action.requiredBotCapabilities
+      );
+    }
     const guard = {
       target: target.chatId,
       digest: workflowDigest([op, input, target.chatId, target.childChatId ?? null])

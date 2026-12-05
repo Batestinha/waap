@@ -131,7 +131,7 @@ const presentationDecisionSchema = z.object({
   recipientWid: z.string().min(1),
   mode: z.enum(['poll', 'text', 'text_then_poll', 'buttons', 'list', 'inline-form', 'carousel']),
   reason: z.enum([
-    'qualified_native',
+    'qualified_native', 'native_unqualified', 'native_content_limits', 'carousel_unavailable',
     'private_preferred',
     'group_chat',
     'requested_text',
