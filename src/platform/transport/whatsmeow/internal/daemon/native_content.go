@@ -119,6 +119,72 @@ func nativeMessageContent(m *waE2E.Message, depth int) (*rpc.NativeMessageConten
 	return nil, ""
 }
 
+func nativeChoiceReply(reply *waE2E.InteractiveResponseMessage) *rpc.NormalizedInteractiveResponsePayload {
+	flow := reply.GetNativeFlowResponseMessage()
+	if flow == nil || len(flow.GetParamsJSON()) > 8192 {
+		return nil
+	}
+	var selected struct {
+		ID          string `json:"id"`
+		Title       string `json:"title"`
+		DisplayText string `json:"display_text"`
+	}
+	if json.Unmarshal([]byte(flow.GetParamsJSON()), &selected) != nil || selected.ID == "" {
+		return nil
+	}
+	var kind string
+	switch flow.GetName() {
+	case "quick_reply":
+		kind = "button"
+	case "single_select":
+		kind = "list"
+	case "menu_options":
+		// Messenger returns menu_options for a Business sender's single-select
+		// offer. Verify that the quoted parent actually offered the selected ID.
+		if reply.GetContextInfo().GetStanzaID() == "" || !quotedListOffers(reply.GetContextInfo().GetQuotedMessage(), selected.ID, 0) {
+			return nil
+		}
+		kind = "list"
+	default:
+		return nil
+	}
+	return &rpc.NormalizedInteractiveResponsePayload{ControlType: kind, SelectedID: selected.ID, SelectedLabel: firstNonEmpty(selected.Title, selected.DisplayText, reply.GetBody().GetText())}
+}
+
+func quotedListOffers(message *waE2E.Message, id string, depth int) bool {
+	if message == nil || depth > 5 {
+		return false
+	}
+	for _, button := range message.GetInteractiveMessage().GetNativeFlowMessage().GetButtons() {
+		if button.GetName() != "single_select" || len(button.GetButtonParamsJSON()) > 65536 {
+			continue
+		}
+		var offer struct {
+			Sections []struct {
+				Rows []struct {
+					ID string `json:"id"`
+				} `json:"rows"`
+			} `json:"sections"`
+		}
+		if json.Unmarshal([]byte(button.GetButtonParamsJSON()), &offer) != nil {
+			continue
+		}
+		for _, section := range offer.Sections {
+			for _, row := range section.Rows {
+				if row.ID == id {
+					return true
+				}
+			}
+		}
+	}
+	for _, inner := range wrappedMessages(message) {
+		if quotedListOffers(inner, id, depth+1) {
+			return true
+		}
+	}
+	return false
+}
+
 func publishedFormAnswers(values map[string]any) map[string]any {
 	params, _ := values["wa_flow_response_params"].(map[string]any)
 	text, _ := params["response_message"].(string)

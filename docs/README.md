@@ -38,6 +38,7 @@ the console, signing in, backups, updating and how the parts fit together.
 | Document | What it covers |
 | --- | --- |
 | [Control catalog](operator-console-control-catalog.md) | Controls, runtime planes, APIs, and the vocabulary plugins use to draw their settings and panels. |
+| [Native WhatsApp controls](native-whatsapp-controls.md) | Account qualification, protocol evidence, Cloud Flows and provider coverage. |
 | [Compact WhatsApp Web](whatsapp-web-compact.md) | The console's floating WhatsApp Web window. |
 | [Browser soak](operator-console-browser-soak.md) | Driving the built console in Chromium for longer checks. |
 | [Phone UI tests](phone-ui-testing.md) | Repeatable tests on a real Android phone over ADB. |

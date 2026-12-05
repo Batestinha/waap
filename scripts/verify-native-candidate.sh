@@ -18,14 +18,22 @@ start() {
   docker run -d --name "$network-$name" --network "$network" --network-alias "$name" "$@" >/dev/null
   created+=("$network-$name")
 }
-start pg -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD=fixture -e POSTGRES_DB=native_fixture \
+start pg --mount "type=bind,source=$PWD/prisma/migrations,target=/fixture-migrations,readonly" -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD=fixture -e POSTGRES_DB=native_fixture \
   docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
 start redis docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
 for i in {1..45}; do docker exec "$network-pg" pg_isready -U fixture >/dev/null 2>&1 && break; sleep 1; done
 common=(-e DATABASE_URL=postgresql://fixture:fixture@pg:5432/native_fixture -e REDIS_URL=redis://redis:6379
   -e SECRET_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000
-  -e WABS_DISABLED=true -e BOT_INTERNAL_ADMIN_TOKEN=isolated-native-runner-token -e WABP_NATIVE_FIXTURE_BINDINGS=native-candidate)
-docker run --rm --network "$network" "${common[@]}" "$image" ./node_modules/.bin/prisma db push --skip-generate >/dev/null
+  -e WABS_DISABLED=true -e BOT_INTERNAL_ADMIN_TOKEN=isolated-native-runner-token -e WABP_NATIVE_FIXTURE_BINDINGS=native-candidate
+  -e TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE= -e PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE=
+  -e WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE= -e BOT_INTERNAL_ADMIN_TOKEN_FILE=)
+# Each migration is one PostgreSQL query, including files that use temporary
+# tables or a standalone CREATE INDEX CONCURRENTLY.
+docker exec "$network-pg" sh -ec '
+  for migration in /fixture-migrations/*/migration.sql; do
+    psql -X -q -v ON_ERROR_STOP=1 -U fixture -d native_fixture -c "$(cat "$migration")" >/dev/null
+  done
+'
 start console "${common[@]}" -e WABP_CONSOLE_AUTH_PROVIDER=local "$image" node dist/src/platform/operatorConsole/main.js
 ready() {
   local service=$1 port=$2
@@ -69,4 +77,4 @@ JS
 start bot "${common[@]}" -e WHATSAPP_ACCOUNT_ID=native-candidate-account -e WHATSAPP_SESSION_ID=native-candidate-session \
   -e RUNTIME_BINDING_ID=native-candidate "$image" node dist/src/runtime/accountRuntime/main.js
 ready bot 3000
-docker exec "$network-bot" ./node_modules/.bin/tsx scripts/replay-chat-archive.ts --mode knownPrivateChats --limit 1 --json
+docker exec "$network-bot" ./node_modules/.bin/tsx scripts/replay-chat-archive.ts --mode policy --limit 1 --json

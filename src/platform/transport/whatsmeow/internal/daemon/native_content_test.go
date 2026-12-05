@@ -40,6 +40,17 @@ func TestNativeRichTableLegacy(t *testing.T) {
 	}
 }
 
+func TestNativeListReplyReferencesOfferedRow(t *testing.T) {
+	parent := map[string]any{"interactiveMessage": map[string]any{"nativeFlowMessage": map[string]any{"buttons": []any{map[string]string{"name": "single_select", "buttonParamsJSON": `{"sections":[{"rows":[{"id":"maple"}]}]}`}}}}}
+	for _, id := range []string{"maple", "unoffered"} {
+		msg := decodedNativeMessage(t, map[string]any{"interactiveResponseMessage": map[string]any{"body": map[string]any{"text": "Maple"}, "contextInfo": map[string]any{"stanzaID": "parent", "quotedMessage": parent}, "nativeFlowResponseMessage": map[string]any{"name": "menu_options", "paramsJSON": `{"id":"` + id + `","description":""}`}}})
+		res := normalizedInteractiveResponsePayload(msg)
+		if id == "maple" && (res == nil || res.ControlType != "list" || res.SelectedLabel != "Maple") || id != "maple" && res != nil {
+			t.Fatal("incorrect selection correlation")
+		}
+	}
+}
+
 func TestNativeFormReplyCorrelates(t *testing.T) {
 	for _, test := range []struct{ name, params string }{
 		{"form_message", `{"choice":"blue"}`},

@@ -677,8 +677,16 @@ export class OutboxService {
         return parent;
       }
       if(content.kind==='native-web-message') {
-        if(!transport.sendNativeWebMessage) throw new Error('The Web provider is unavailable for this message.');
-        return transport.sendNativeWebMessage(row.chatId,content.operation);
+        const send = transport.sendNativeWebMessage?.bind(transport);
+        if (!send) throw new Error('The Web provider is unavailable for this message.');
+        const saved = await executeNativeOnce(this.db, row.runtimeBindingId, payload.requestId + '/web-message',
+          {chatId:row.chatId,operation:content.operation}, async () => {
+            const receipt = await send(row.chatId,content.operation);
+            if (!receipt.messageId) throw new Error('The Web operation needs reconciliation.');
+            return {messageId:receipt.messageId};
+          }, result => ({messageId:(result as {messageId:string}).messageId})) as {result?:OutboundSendResult};
+        if (!saved.result?.messageId) throw new Error('The Web operation needs reconciliation.');
+        return saved.result;
       }
       if(content.kind==='native-prompt') {
         if(!transport.sendNativePrompt) throw new Error('Native prompts are unavailable on this account.');

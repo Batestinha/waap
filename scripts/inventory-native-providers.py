@@ -199,7 +199,7 @@ def run(root,output):
     # Record implementation and qualification separately from upstream name matches.
     ports={
         'account.defaultTimer.read':['timer.read','GetOwnDefaultTimer','fixture-read'],
-        'account.username.available':['username.check','CheckUsernameAvailability','source'],
+        'account.username.available':['username.check','CheckUsernameAvailability','fixture-read'],
         'account.username.self':['username.read','GetUserInfo','fixture-read-unassigned'],
         'account.username.set':['username.claim','SetOwnUsername','eligibility-required'],
         'account.username.remove':['username.release','SetOwnUsername','eligibility-required'],

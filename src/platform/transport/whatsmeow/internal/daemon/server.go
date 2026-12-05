@@ -5417,22 +5417,8 @@ func normalizedInteractiveResponsePayload(message *waE2E.Message) *rpc.Normalize
 			return payload
 		}
 	}
-	if reply := message.GetInteractiveResponseMessage(); reply != nil {
-		flow := reply.GetNativeFlowResponseMessage()
-		if flow.GetName() == "quick_reply" || flow.GetName() == "single_select" {
-			var selection struct {
-				ID          string `json:"id"`
-				Title       string `json:"title"`
-				DisplayText string `json:"display_text"`
-			}
-			if len(flow.GetParamsJSON()) <= 8192 && json.Unmarshal([]byte(flow.GetParamsJSON()), &selection) == nil && selection.ID != "" {
-				kind := "button"
-				if flow.GetName() == "single_select" {
-					kind = "list"
-				}
-				return &rpc.NormalizedInteractiveResponsePayload{ControlType: kind, SelectedID: selection.ID, SelectedLabel: firstNonEmpty(selection.Title, selection.DisplayText)}
-			}
-		}
+	if reply := nativeChoiceReply(message.GetInteractiveResponseMessage()); reply != nil {
+		return reply
 	}
 	if response := message.GetButtonsResponseMessage(); response != nil {
 		return &rpc.NormalizedInteractiveResponsePayload{
@@ -5552,6 +5538,9 @@ func messageBody(message *waE2E.Message) string {
 	if pack := message.GetStickerPackMessage(); pack != nil {
 		return strings.TrimSpace(pack.GetCaption())
 	}
+	if reply := message.GetInteractiveResponseMessage(); reply != nil {
+		return strings.TrimSpace(reply.GetBody().GetText())
+	}
 	if response := message.GetButtonsResponseMessage(); response != nil {
 		return firstNonEmpty(response.GetSelectedDisplayText(), response.GetSelectedButtonID())
 	}
@@ -5643,6 +5632,8 @@ func messageTypeForMessage(message *waE2E.Message) string {
 		return "poll_creation"
 	case message.GetEventMessage() != nil:
 		return "scheduled_event_creation"
+	case message.GetInteractiveResponseMessage() != nil:
+		return "interactive_response"
 	case message.GetButtonsResponseMessage() != nil:
 		return "buttons_response"
 	case message.GetListResponseMessage() != nil:
