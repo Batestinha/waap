@@ -182,7 +182,8 @@ export class WhatsAppJourneys {
     await this.expect(['linked-devices'], 15_000, 'the linked devices list');
     await this.ui.actOk(WHATSAPP, 'id', W + 'link_device_button', 'click');
     for (let step = 0; step < 4; step++) {
-      const { screen } = await this.screen(15_000);
+      // The scanner activity draws an empty frame before its views; wait for a known screen.
+      const screen = await this.expect(['enter-link-code', 'permission', 'link-scanner', 'dialog'], 20_000, 'the device-linking screen');
       if (screen.kind === 'enter-link-code') break;
       if (screen.kind === 'permission') {
         // The QR scanner asks for the camera; the code path never needs it.
@@ -190,10 +191,8 @@ export class WhatsAppJourneys {
       } else if (screen.kind === 'link-scanner') {
         const viaBanner = await this.ui.act(WHATSAPP, 'id', W + 'bottom_banner', 'click');
         if (viaBanner !== 'done') await this.ui.actOk(WHATSAPP, 'text', 'Link with phone number instead', 'click');
-      } else if (screen.kind === 'dialog') {
-        throw new JourneyError(`WhatsApp refused to link a device: ${screen.title} ${screen.message}`.trim(), 'blocked');
       } else {
-        throw new JourneyError(`Unexpected screen while opening the code entry: ${describe(screen)}.`);
+        throw new JourneyError(`WhatsApp refused to link a device: ${screen.title} ${screen.message}`.trim(), 'blocked');
       }
       await this.ui.pause(1_200);
     }
