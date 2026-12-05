@@ -430,7 +430,7 @@ describe('operator console', () => {
     expect(manifest.modules.find((module) => module.id === 'access-permissions')?.actions).toEqual(expect.arrayContaining([
       expect.objectContaining({
         id: 'permission.grant',
-        commands: ['/pm grant'],
+        commands: [],
         status: 'implemented'
       })
     ]));

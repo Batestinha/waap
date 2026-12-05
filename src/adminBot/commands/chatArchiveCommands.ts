@@ -1,4 +1,4 @@
-import { archiveDeliveryCommand, type ArchiveOptions } from './chatArchiveOptions';
+import type { ArchiveOptions } from './chatArchiveOptions';
 import type { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
 import { logger } from '../../platform/logging/logger';
 import type { AppConfig } from '../../platform/config/runtimeConfig';
@@ -41,11 +41,6 @@ const ARCHIVE_COMMAND_META = {
 
 export function registerChatArchiveCommands(router: CommandRouter, services: ChatArchiveCommandServices): void {
   registerChatArchiveFlow(services);
-  const options = services.options;
-  if (options) router.register('chatarchive', 'delivery', {
-    plane: 'system', invocation: 'either', conversation: 'same_chat', mutation: 'durable', auditAction: 'chat.archive.delivery',
-    help: { familyKey: 'core.help.family.chatArchive', descriptionKey: 'core.archive.deliveryHelp', usage: '/chatarchive delivery [on|off]' }
-  }, ctx => archiveDeliveryCommand(ctx, options));
   router.register('chatarchive', '*', {
     ...ARCHIVE_COMMAND_META,
     assistant: {
@@ -126,8 +121,7 @@ async function startArchiveBrowser(ctx: CommandContext, services: ChatArchiveCom
     chooseScope = chooseScope && inventory.scopeChoices.length > 1;
   }
   if (inventory.chats.length === 0) {
-    const hasDelivery = ctx.actor && services.options && (await services.options.memberScopes(ctx.actor.identityAddress.identityId).catch(() => [])).length > 0;
-    return { handled: true, text: [ctx.t('core.archive.empty'), ...(hasDelivery ? [ctx.t('core.archive.deliveryUsage')] : [])].join('\n\n') };
+    return { handled: true, text: ctx.t('core.archive.empty') };
   }
   return startChatArchiveFlow(services, {
     context: ctx,

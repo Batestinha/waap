@@ -10,7 +10,6 @@ import type {
   PluginVerifyResult
 } from '../../platform/pluginRuntime/manager/pluginManager';
 import type { PermissionManager } from '../../platform/governance/permissions/permissionManager';
-import { validatePluginManifest } from '../../platform/pluginRuntime/manifest';
 import type { TranslateFn } from '../../platform/i18n';
 import { requireStableIdentityAddress } from '../../platform/identity/messageActor';
 import type { MessageActor } from '../../platform/identity/messageActor';
@@ -453,39 +452,6 @@ export function registerPluginCommands(router: CommandRouter, plugins: PluginMan
         pluginIds: result.pluginIds.join(', ') || 'none'
       }), messageSlot: { key: 'core.plugin.reloadRequested' }
     };
-  });
-
-  router.register('plugin', 'test', {
-    ...admin,
-    help: {
-      familyKey: 'core.help.family.plugins',
-      familyOrder: 60,
-      order: 60,
-      usage: '/plugin test plugin.id',
-      descriptionKey: 'core.help.description.pluginTest'
-    }
-  }, async ({ command, t }) => {
-    const pluginId = command.args[0];
-    if (!pluginId) {
-      return { handled: true, text: t('core.plugin.usageTest'), messageSlot: { key: 'core.plugin.usageTest' } };
-    }
-    const manifest = plugins.listManifests().find((candidate) => candidate.pluginId === pluginId);
-    if (!manifest) {
-      return { handled: true, text: t('core.plugin.unknown', { pluginId }), messageSlot: { key: 'core.plugin.unknown' } };
-    }
-    try {
-      validatePluginManifest(manifest);
-      manifest.configSchema.parse({});
-      return { handled: true, text: t('core.plugin.testPassed', { pluginId, version: manifest.version }), messageSlot: { key: 'core.plugin.testPassed' } };
-    } catch (error) {
-      return {
-        handled: true,
-        text: t('core.plugin.testFailed', {
-          pluginId,
-          reason: error instanceof Error ? error.message : String(error)
-        }), messageSlot: { key: 'core.plugin.testFailed' }
-      };
-    }
   });
 
   router.register('plugin', 'explain', {

@@ -368,22 +368,6 @@ describe('plugin config reset commands', () => {
       removedKeys: 0
     });
   });
-
-  it('keeps plugin test distinct from explain after adding config reset commands', async () => {
-    const explain = vi.fn(() => 'explain output');
-    const router = pluginRouter({
-      listManifests: vi.fn(() => [TEST_MANIFEST]),
-      explain
-    });
-
-    await expect(route(router, '/plugin test example.plugin')).resolves.toMatchObject({
-      response: {
-        kind: 'text',
-        text: 'Plugin example.plugin@0.1.0 passed manifest and default config checks.'
-      }
-    });
-    expect(explain).not.toHaveBeenCalled();
-  });
 });
 
 function pluginRouter(overrides: Partial<PluginManager>): CommandRouter {

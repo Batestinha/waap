@@ -400,37 +400,33 @@ describe('chat archive commands', () => {
     });
   });
 
-  it('offers delivery preferences for actual memberships with empty archives and rechecks picker selections', async () => {
-    const h = createHarness({ chats: [] });
-    const scopes = [{ id: 'scope-a', name: 'Alpha' }, { id: 'scope-b', name: 'Beta' }];
-    const options = { memberScopes: vi.fn(async () => scopes), preference: vi.fn(async (_scope: string, _id: string, value?: boolean) => value ?? true),
-      canSend: vi.fn(async () => false), send: vi.fn(async () => false), webChats: vi.fn(async () => ({})), webLink: vi.fn(async () => undefined) };
-    const router = registeredRouter({ ...h.services, options });
+  it('rejects the retired delivery subcommand before reading an archive or starting a menu', async () => {
+    const h = createHarness();
+    const router = registeredRouter(h.services);
     const transport = new MockTransportAdapter();
-    const choose = await route(router, transport, '/chatarchive delivery off');
-    expect(choose.privateManagedTargetSelection?.choices.map(c => c.id)).toEqual(['scope-a', 'scope-b']);
-    expect(options.preference).not.toHaveBeenCalled();
-    scopes.pop();
-    const saved = await route(router, transport, '/chatarchive delivery off');
-    expect(saved.response).toMatchObject({ kind: 'text', chatId: ACTOR_WID, disablePrivateDeliveryFallback: true });
-    expect(options.preference).toHaveBeenCalledWith('scope-a', expect.any(String), false);
-    scopes.pop();
-    const none = await route(router, transport, '/chatarchive delivery');
-    expect(none.privateManagedTargetSelection).toBeUndefined();
-    expect(options.preference).toHaveBeenCalledTimes(1);
+
+    await expect(route(router, transport, '/chatarchive delivery off')).resolves.toMatchObject({
+      response: { kind: 'text', messageSlot: { key: 'core.archive.usage' } }
+    });
+    expect(h.archive.listChats).not.toHaveBeenCalled();
+    expect(h.flow.startFlowForIdentity).not.toHaveBeenCalled();
   });
 
   it('offers scoped web and Courier actions and uses the same privileged action after confirming a recipient', async () => {
     const h = createHarness();
-    const options = { memberScopes: vi.fn(async () => [{ id: 'community', name: 'Main', sourceScopeIds: ['scope-main'] }]), preference: vi.fn(async () => true),
-      canSend: vi.fn(async () => true), send: vi.fn(async () => true), webChats: vi.fn(async () => ({ 'scope-main': ['launch@g.us'] })),
+    const options = { canSend: vi.fn(async () => true), send: vi.fn(async () => true), webChats: vi.fn(async () => ({ 'scope-main': ['launch@g.us'] })),
       webLink: vi.fn(async () => 'https://archive.example/chat') };
     const router = registeredRouter({ ...h.services, options });
     const transport = new MockTransportAdapter();
     await route(router, transport, '/chatarchive');
     const start = flowStart(h.flow.startFlowForIdentity.mock.calls[0]?.[0]);
-    const state = flowState('action', { ...start.initialData, scope: ['scope-main'], chats: ['launch@g.us'] });
-    expect(start.definition.steps.action!.optionsForState!(state).map(o => o.value)).toEqual(['download', 'search', 'web', 'delivery', 'send']);
+    const state = flowState('action', {
+      ...start.initialData,
+      scope: ['scope-main'],
+      chats: ['launch@g.us']
+    });
+    expect(start.definition.steps.delivery).toBeUndefined();
+    expect(start.definition.steps.action!.optionsForState!(state).map(o => o.value)).toEqual(['download', 'search', 'web', 'send']);
     const recipient = await resolveFlowStepInputForEngine(start.definition, flowState('recipient', { ...state.data, action: ['send'] }), '+351900000001');
     expect(recipient.state.currentStepId).toBe('send-confirm');
     const confirm = await resolveFlowStepInputForEngine(start.definition, recipient.state, '1');
@@ -441,10 +437,34 @@ describe('chat archive commands', () => {
     expect(h.exporter.exportChat).not.toHaveBeenCalled();
   });
 
+  it('acknowledges an old automatic history confirmation without acting on it', async () => {
+    const h = createHarness();
+    const router = registeredRouter(h.services);
+    const transport = new MockTransportAdapter();
+    await route(router, transport, '/chatarchive');
+    const start = flowStart(h.flow.startFlowForIdentity.mock.calls[0]?.[0]);
+    const lock = { ...completionLock(), purpose: 'flow.' + CHAT_ARCHIVE_FLOW_TYPE + '.delivery' };
+    h.flow.getSessionSnapshot.mockResolvedValue({
+      ...completedSnapshot('pdf'),
+      state: flowState('delivery', {
+        ...start.initialData,
+        scope: ['scope-main'],
+        chats: ['launch@g.us'],
+        action: ['delivery'],
+        delivery: ['off']
+      })
+    });
+
+    await h.flow.completionHandler()(lock, transport);
+
+    expect(h.flow.acknowledgePromptLock).toHaveBeenCalledWith(lock.flowPromptId);
+    expect(h.exporter.exportChat).not.toHaveBeenCalled();
+    expect(transport.sentMessages).toHaveLength(0);
+  });
+
   it('lets the private format choice confirm delivery of a PDF and link for a unique group', async () => {
     const h = createHarness();
     const options = {
-      memberScopes: vi.fn(async () => []), preference: vi.fn(async () => true),
       canSend: vi.fn(async () => false), canGet: vi.fn(async () => true), send: vi.fn(async () => false),
       webChats: vi.fn(async () => ({ 'scope-main': ['launch@g.us'] })),
       webLink: vi.fn(async () => 'https://archive.example/chat')
@@ -467,7 +487,6 @@ describe('chat archive commands', () => {
   it('prepares a unique group from the group and sends a PDF and link only after a private yes', async () => {
     const h = createHarness();
     const options = {
-      memberScopes: vi.fn(async () => []), preference: vi.fn(async () => true),
       canSend: vi.fn(async () => false), canGet: vi.fn(async () => true), send: vi.fn(async () => false),
       webChats: vi.fn(async () => ({ 'scope-main': ['launch@g.us'] })),
       webLink: vi.fn(async () => 'https://archive.example/chat')
