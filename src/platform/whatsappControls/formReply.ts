@@ -75,9 +75,10 @@ export async function existingFormReply(
         { nativeContentJson: { path: ['parentId'], equals: parentId } }
       ]
     },
-    select: { id: true }
+    select: { nativeContentJson: true }
   });
-  return Boolean(response);
+  const content = nativeContentSchema.safeParse(response?.nativeContentJson);
+  return content.success && content.data.kind === 'form-response' ? content.data.answers : undefined;
 }
 
 export type FormState = 'submitted' | 'queued' | 'failed';

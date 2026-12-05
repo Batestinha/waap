@@ -197,6 +197,15 @@ export class OutboxService {
         status: OutboxStatus.PENDING
       },
       update: {}
+    }).catch(async (error:unknown)=>{
+      // Prisma can race on an empty-update upsert. Recover the winning intent
+      // before comparing its immutable content and waking its delivery.
+      if(input.payload.kind==='operator-message' && input.payload.content.kind==='native-form-response' &&
+        (error as {code?:string})?.code==='P2002') {
+        const winner=await this.db.outboxMessage.findUnique({where:{dedupeKey:input.dedupeKey}});
+        if(winner) return winner;
+      }
+      throw error;
     });
     if(input.payload.kind === 'operator-message' && (row.chatId !== input.chatId || !operatorPayloadMatches(row.payloadJson, input.payload))) {
       throw Object.assign(new Error('The send request ID was already used for different content.'),{statusCode:409});
