@@ -31,7 +31,7 @@ export function createPluginConsoleContext(input: {
   const clock = new ScopeClockService(input.db, input.runtime.whatsAppAccountId);
   const assertScope = async (scopeId: string) => {
     const scope = await input.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: input.runtime.whatsAppAccountId }, select: { id: true } });
-    if (!scope) throw forbidden('Unknown plugin console scope.', 404);
+    if (!scope) throw forbidden('Shared Settings entry not found.', 404);
   };
   const assertOperator = () => {
     if (input.declaration.authorization !== 'operator') throw forbidden('This operation has no operator authority.');

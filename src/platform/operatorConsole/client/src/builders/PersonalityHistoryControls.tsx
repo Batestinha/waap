@@ -87,7 +87,7 @@ export function PersonalityHistoryControls({ state, endpoint, disabled, change }
     </>}
     {!!state.imports.length && <List header="History imports" dataSource={state.imports} renderItem={batch =>
       <List.Item><Space wrap><Typography.Text>{new Date(batch.date).toLocaleString()} · {batch.count} imported examples</Typography.Text>
-        <Popconfirm title="Undo this history import?" description="Removes this batch’s remaining evidence and recalculates the scope’s habits. Feedback learned since the import is kept."
+        <Popconfirm title="Undo this history import?" description="Remove the remaining evidence from this import and recalculate habits for these Shared Settings. Feedback learned since the import is kept."
           disabled={busy} okText="Undo import" onConfirm={() => change('UNDO_IMPORT', { batchId: batch.id, confirm: true })}>
           <Button icon={<Undo2 size={14} />} disabled={busy}>Undo import</Button>
         </Popconfirm></Space></List.Item>} />}

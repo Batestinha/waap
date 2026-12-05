@@ -1,3 +1,4 @@
+import { SyncChatsAndContacts } from '../whatsapp/SyncChatsAndContacts';
 import { useAccountContext } from '../../app/AccountContext';
 import { AccountAvatar } from '../../components/AccountAvatar';
 import { navIcon } from '../../components/NavigationIcon';
@@ -126,6 +127,7 @@ function AccountDetail(props: {
     />
     <DetailBody>
       {props.tab === 'connection' ? <>
+        {runtime?.runtimeBindingId ? <SyncChatsAndContacts runtimeBindingId={runtime.runtimeBindingId} onSynced={props.onChanged} /> : null}
         {props.account.whatsAppAccountId ? <AccountRuntimePanel apiPath={props.runtimeApiPath} whatsAppAccountId={props.account.whatsAppAccountId}
           runtimeBindingId={runtime?.runtimeBindingId} refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} runtimeContext={props.routed.runtimeContext} /> : null}
         <SessionWorkspace

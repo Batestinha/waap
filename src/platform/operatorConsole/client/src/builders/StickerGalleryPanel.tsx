@@ -125,7 +125,7 @@ export function StickerGalleryPanel(props: {
   }), [token]);
 
   if (!ready) {
-    return <Alert type="info" showIcon message="Select a runtime and a scope to see the collected stickers." />;
+    return <Alert type="info" showIcon message="Choose a bot and a Shared Settings entry to see the collected stickers." />;
   }
   return (
     <Card

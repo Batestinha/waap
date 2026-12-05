@@ -3,7 +3,7 @@ import type { PluginConsoleChoice } from '../../../packages/plugin-sdk/src/conso
 
 export class PluginConsoleGroupDirectory {
  constructor(private readonly db: Pick<PrismaClient, 'scope' | 'groupRegistry' | 'scopeGroup' | 'waMessageSearchDocument'>, private readonly context: { runtimeBindingId: string; whatsAppAccountId: string }) {}
- private async assertScope(scopeId: string): Promise<void> { const scope = await this.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: this.context.whatsAppAccountId }, select: { id: true } }); if (!scope) throw Object.assign(new Error('Unknown plugin console scope.'), { statusCode: 404 }); }
+ private async assertScope(scopeId: string): Promise<void> { const scope = await this.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: this.context.whatsAppAccountId }, select: { id: true } }); if (!scope) throw Object.assign(new Error('Shared Settings entry not found.'), { statusCode: 404 }); }
 async communityForScope(scopeId: string): Promise<PluginConsoleChoice | null> {
     const context = this.context;
     await this.assertScope(scopeId);

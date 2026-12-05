@@ -33,7 +33,7 @@ export function WorkflowProgramBuilder(props: {
   return <Card size="small" title="Actions after the result">
     <Space direction="vertical" className="full-width">
       <Typography.Text type="secondary">Actions are validated for the requester when the poll is created. The requester chooses automatic application or confirmation in chat. Option references use option:1, option:2, etc., or an exact option label.</Typography.Text>
-      {!props.actions.length ? <Alert type="info" message="No enabled plugins declare poll outcome actions in this scope." /> : null}
+      {!props.actions.length ? <Alert type="info" message="No plugins enabled in these Shared Settings provide poll outcome actions." /> : null}
       {nodes.map((node) => {
         const action = props.actions.find((action) => action.actionId === node.actionId && action.version === node.version);
         return <Card size="small" key={node.id} title={`${node.id} · ${action?.label ?? node.actionId}`} extra={<Button type="text" danger

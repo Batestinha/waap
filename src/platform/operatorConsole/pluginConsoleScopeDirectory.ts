@@ -5,7 +5,7 @@ export class PluginConsoleScopeDirectory {
 
   async assertScope(scopeId: string): Promise<void> {
     const scope = await this.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: this.accountId }, select: { id: true } });
-    if (!scope) throw Object.assign(new Error(`Unknown plugin console scope: ${scopeId}`), { statusCode: 404 });
+    if (!scope) throw Object.assign(new Error(`Shared Settings entry not found: ${scopeId}`), { statusCode: 404 });
   }
 
   async lineage(scopeId: string): Promise<string[]> {
@@ -18,7 +18,7 @@ export class PluginConsoleScopeDirectory {
       const scope: { id: string; parentScopeId: string | null } | null = await this.db.scope.findFirst({
         where: { id: currentScopeId, whatsAppAccountId: this.accountId }, select: { id: true, parentScopeId: true }
       });
-      if (!scope) throw Object.assign(new Error(`Unknown plugin console scope: ${currentScopeId}`), { statusCode: 404 });
+      if (!scope) throw Object.assign(new Error(`Shared Settings entry not found: ${currentScopeId}`), { statusCode: 404 });
       lineage.unshift(scope.id);
       currentScopeId = scope.parentScopeId;
     }
@@ -44,5 +44,5 @@ export class PluginConsoleScopeDirectory {
 }
 
 function cycle(scopeId: string): Error {
-  return Object.assign(new Error(`Scope tree cycle detected at ${scopeId}`), { statusCode: 409 });
+  return Object.assign(new Error(`Shared Settings hierarchy contains a cycle at ${scopeId}`), { statusCode: 409 });
 }

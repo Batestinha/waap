@@ -279,7 +279,7 @@ export class NativeControlOperationRunner implements NativeControlOperationServi
   }
 }
 
-function nativeControlOperationId(input: NativeControlOperationInput): string {
+export function nativeControlOperationId(input: Pick<NativeControlOperationInput, 'runtimeBindingId' | 'chatId' | 'controlId'>): string {
   const digest = createHash('sha256')
     .update(JSON.stringify([
       input.runtimeBindingId,

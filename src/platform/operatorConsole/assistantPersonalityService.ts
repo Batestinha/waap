@@ -47,7 +47,7 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
     select: { id: true, name: true, whatsAppAccountId: true, account: { select: { identityId: true, displayName: true,
       runtimeBinding: { select: { displayName: true } } } } }
   });
-  if (!scope) throw Object.assign(new Error('This scope is unavailable for the selected bot.'), { statusCode: 404 });
+  if (!scope) throw Object.assign(new Error('These Shared Settings are unavailable for the selected bot.'), { statusCode: 404 });
   const { identityId, displayName, runtimeBinding } = scope.account;
   const profile = identityId && await db.assistantScopePersonality.findUnique({
     where: { botIdentityId_scopeId: { botIdentityId: identityId, scopeId } },
@@ -176,7 +176,7 @@ export class AssistantPersonalityService {
           const routeChanged = config.mode !== current?.config.mode || config.localAccountId !== current?.config.localAccountId ||
             config.cloudAccountId !== current?.config.cloudAccountId;
           if (config.mode === 'hybrid' && routeChanged && !change.confirmCloud) {
-            throw Object.assign(new Error('Confirm external processing for this scope.'), { statusCode: 400 });
+            throw Object.assign(new Error('Confirm external processing for these Shared Settings.'), { statusCode: 400 });
           }
           if (config.mode !== 'deterministic' && routeChanged) {
             const accounts = await humourAccountOptions(tx);

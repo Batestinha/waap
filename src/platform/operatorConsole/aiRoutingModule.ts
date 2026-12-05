@@ -55,7 +55,7 @@ export function aiRoutingModule(): OperatorConsoleModule {
       id: 'ai-routing', title: 'AI Routing', description: 'Shared AI accounts, budgets and effective routes.',
       navOrder: 20, permissions: ['operator_console.read', 'bot.runtime.manage'], actions: [],
       pages: [{ id: 'ai-routing', title: 'AI Routing', navLabel: 'AI Routing', path: AI_ROUTING_PATH, apiPath: AI_ACCOUNTS_API,
-        description: 'Manage shared model accounts and see which route a scope can use.',
+        description: 'Manage shared model accounts and preview model routing for Shared Settings.',
         renderer: 'aiRouting', runtimeContext: 'hidden', order: 32, mutation: 'durable', permission: 'bot.runtime.manage' }]
     },
     registerRoutes(server, deps) {

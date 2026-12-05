@@ -46,7 +46,7 @@ function HabitCard({ habit, style, state, endpoint, version }: {
   const setting = field && definition?.options.find(([value]) => value === style?.[field])?.[1];
   const expression = groupExpression(habit.key);
   const observation = expression ? `Members use “${expression.wording}” ${expressionUse[expression.use]}.` : habit.detail ?? detail?.observation ?? (habit.kind === 'term'
-    ? 'Members have supplied a local expression and its meaning in this scope.'
+    ? 'Members have supplied an expression and its meaning for these Shared Settings.'
     : habit.kind === 'reply' ? 'Group feedback on assistant replies contributed to this habit.' : 'This pattern recurs in group conversations.');
   return <details className="personality-habit" onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary>
@@ -74,7 +74,7 @@ function HabitCard({ habit, style, state, endpoint, version }: {
 }
 
 const modeHelp: Record<ConsolePersonalityState['mode'], string> = {
-  ACTIVE: 'Established habits can guide replies in scoped groups and private chats with their members.',
+  ACTIVE: 'Established habits can guide replies in covered groups and members’ private chats.',
   REVIEW: 'Review mode collects evidence. Established habits can guide replies when you switch to Active.',
   PAUSED: 'Learning is paused. Saved habits are available to inspect.',
   OFF: 'Turn on learning in Learning settings to begin collecting group patterns.'

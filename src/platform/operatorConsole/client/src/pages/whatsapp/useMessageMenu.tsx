@@ -2,6 +2,7 @@ import { conversationCapabilities } from './conversationCapabilities';
 import { useCallback, useRef } from 'react';
 import { App, Input, Select, Space } from 'antd';
 import type { MessageMenuLoader } from '@topomare/archive-ui';
+import { asArray, asRecord, formatCell } from '../../components/value';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import type { ConversationEntry } from './conversationDirectory';
 export interface ReplySelection { messageId:string; sourceChatId:string; targetChatId:string; author:string; text:string }
@@ -20,10 +21,24 @@ export function useMessageMenu(props:{runtimeBindingId:string;entries:Conversati
       if(caps.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
       if(caps.chatActions)actions.push({id:'star',label:'Star'},{id:'delete-local',label:'Delete for me',danger:true});
       if(caps.messageActions?.includes('message:delete-everyone')&&(context.fromMe||caps.group?.canDeleteMessages))actions.push({id:'delete-everyone',label:'Delete for everyone',danger:true});
+      const extraActions = [
+        { id: 'unpin-message', label: 'Unpin message' }, { id: 'unstar', label: 'Unstar message' },
+        { id: 'keep', label: 'Keep disappearing message' }, { id: 'unkeep', label: 'Stop keeping message' },
+        { id: 'reactions', label: 'View reactions' },
+        ...(context.fromMe ? [{ id: 'edit', label: 'Edit message' }, { id: 'info', label: 'Delivery information' }] : [])
+      ];
+      actions.push(...extraActions.filter(action => caps.messageActions?.includes(`message:${action.id}`)));
       data={text:context.text,actions,message:{...context,chatId}};
     }else data=await api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id}));
     const run=async(action:string,value:Record<string,unknown>={})=>{
-      try {await api('/api/v1/whatsapp/chat-actions',{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId,confirm:action.startsWith('delete-'),operation:{kind:'message',messageId:data.message.providerMessageId,action,...value}}});props.changed();}
+      try {
+        const result = await api('/api/v1/whatsapp/chat-actions', { method: 'POST', bodyJson: {
+          runtimeBindingId: props.runtimeBindingId, chatId, confirm: action.startsWith('delete-'),
+          operation: { kind: 'message', messageId: data.message.providerMessageId, action, ...value }
+        } });
+        if (action !== 'info' && action !== 'reactions') props.changed();
+        return result;
+      }
       catch(error){message.error(errorMessage(error));throw error;}
     };
     return {text:data.text,actions:data.actions.map(action=>({...action,run:()=>{
@@ -36,8 +51,27 @@ export function useMessageMenu(props:{runtimeBindingId:string;entries:Conversati
       if(action.id==='react') {let emoji='';const dialog=modal.confirm({title:'React to message',content:<Space wrap>{['👍','❤️','😂','😮','😢','🙏'].map(value=><button className="message-reaction-choice" key={value} aria-label={`React ${value}`} onClick={()=>{void run('react',{emoji:value}).then(()=>dialog.destroy()).catch(()=>{});}}>{value}</button>)}<Input aria-label="Custom reaction" placeholder="Or enter an emoji" onChange={event=>{emoji=event.target.value;}} maxLength={32}/></Space>,onOk:()=>{if(!emoji)throw new Error('Choose a reaction.');return run('react',{emoji});}});return;}
       if(action.id==='forward'){let destination='';modal.confirm({title:'Forward message',content:<Select style={{width:'100%'}} showSearch optionFilterProp="label" aria-label="Forward destination" placeholder="Choose a conversation" options={props.entries.filter(entry=>entry.kind!=='community').map(entry=>({value:entry.id,label:entry.title}))} onChange={value=>{destination=value;}}/>,onOk:()=>{if(!destination)throw new Error('Choose a conversation.');return run('forward',{destinationChatId:destination});}});return;}
       if(action.id==='pin-message'){let durationSeconds=86400;modal.confirm({title:'Pin message',content:<Select aria-label="Pin duration" defaultValue={86400} options={[{value:86400,label:'24 hours'},{value:604800,label:'7 days'},{value:2592000,label:'30 days'}]} onChange={value=>{durationSeconds=value;}}/>,onOk:()=>run('pin-message',{durationSeconds})});return;}
+      if (action.id === 'edit') {
+        let text = data.text;
+        modal.confirm({ title: 'Edit message', okText: 'Save',
+          content: <Input.TextArea aria-label="Message" defaultValue={text} onChange={event => { text = event.target.value; }} />,
+          onOk: async () => {
+            if (!text.trim()) throw new Error('Enter a message.');
+            await run('edit', { text });
+          } });
+        return;
+      }
+      if (action.id === 'info' || action.id === 'reactions') {
+        void run(action.id).then(result => {
+          const values = Array.isArray(result) ? asArray(result) : Object.entries(asRecord(result)).map(([key, value]) => ({ [key]: value }));
+          modal.info({ title: action.label, content: values.length ? <ul>{values.map((row, index) =>
+            <li key={index}>{formatCell(row)}</li>
+          )}</ul> : 'WhatsApp returned no details.' });
+        }).catch(() => undefined);
+        return;
+      }
       if(action.danger){modal.confirm({title:action.label,content:'Remove this message from WhatsApp? Retained archive copies follow the archive policy.',okButtonProps:{danger:true},onOk:()=>run(action.id)});return;}
-      return run(action.id);
+      return run(action.id).then(() => undefined);
     }}))};
   },[modal,message]);
 }

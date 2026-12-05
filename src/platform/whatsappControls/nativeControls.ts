@@ -235,7 +235,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     bulkSupported: false,
     dangerous: true
   }),
-  control('community.groups.unlink', 'Community structure', 'Remove/unlink group', 'Detach a child group from its parent community.', 'Community Structure', 60, ['community_child'], 'community_admin', 'action', {
+  control('community.groups.unlink', 'Community structure', 'Remove from community', 'Detach a child group from its parent community.', 'Community Structure', 60, ['community_child'], 'community_admin', 'action', {
     type: 'object',
     properties: {
       parentCommunityChatId: { type: 'string', required: true }
@@ -330,7 +330,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     bulkSupported: false,
     dangerous: true
   }),
-  control('community.dismantle', 'Owner-only destructive action', 'Dismantle community', 'Require community ownership and child-group admin rights, dismantle all child groups, deactivate the community, then dismantle the leftover CommunityRootGroup.', 'Danger Zone', 160, ['community'], 'community_owner', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
+  control('community.dismantle', 'Owner-only destructive action', 'Dismantle community and its groups', 'Dismantle all linked groups, deactivate the community, and dismantle its remaining root group. This cannot be undone. WhatsApp requires community ownership and admin rights in each linked group.', 'Danger Zone', 160, ['community'], 'community_owner', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.community.dismantle',
     dangerous: true,
     bulkSupported: false
@@ -534,7 +534,7 @@ const CONTROL_INPUTS: NativeControlInput[] = [
     runtimeActionId: 'native.group.advancedChatPrivacy.set',
     currentValuePaths: ['raw.advancedChatPrivacy']
   }),
-  control('group.dismantle', 'Lifecycle', 'Dismantle group', 'Require bot group admin rights, archive recent history, remove members when permitted, unlink from any parent community, leave, mark LEFT, and delete the local chat when supported.', 'Danger Zone', 510, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
+  control('group.dismantle', 'Lifecycle', 'Dismantle group', 'Archive eligible recent messages, remove members where WhatsApp allows it, detach the group from its community, and exit. This cannot be undone.', 'Danger Zone', 510, ['group', 'community_child', 'announcement', 'general_chat'], 'group_admin', 'destructive', { type: 'object', properties: {} }, { widget: 'action' }, {
     runtimeActionId: 'native.group.dismantle',
     dangerous: true,
     bulkSupported: true

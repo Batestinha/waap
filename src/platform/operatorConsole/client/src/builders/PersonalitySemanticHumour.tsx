@@ -50,7 +50,7 @@ export function PersonalitySemanticHumour({ state, disabled, change }: {
       (patch.mode !== undefined || patch.cloudAccountId !== undefined || patch.localAccountId !== undefined);
     if (!external) return void change('SEMANTIC_HUMOUR', { config: patch });
     modal.confirm({
-      title: 'Allow cloud processing for this scope?',
+      title: 'Allow cloud processing for these Shared Settings?',
       content: 'If local classification is unavailable or inconclusive, the selected OpenAI account can receive the eligible remark and its linked setup. Cloud requests count against both limits.',
       okText: 'Allow cloud processing',
       onOk: () => change('SEMANTIC_HUMOUR', { config: patch, confirmCloud: true })

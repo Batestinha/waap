@@ -213,7 +213,7 @@
   "official.admin-assistant.report.resolved": "Denúncia #{id}: {action} feito.{dry}",
   "official.admin-assistant.report.thanksModerators": "Obrigado, os moderadores foram avisados em privado.",
   "official.admin-assistant.report.unknown": "Não há nenhuma denúncia aberta #{id}.",
-  "official.admin-assistant.role.group.description": "Modera membros e edita informações do grupo neste âmbito.",
+  "official.admin-assistant.role.group.description": "Modera membros e edita informações dos grupos destas Definições Partilhadas.",
   "official.admin-assistant.role.group.label": "Moderador",
   "official.admin-assistant.rule.flood": "demasiadas mensagens de seguida",
   "official.admin-assistant.rule.forwarded": "sem mensagens em cadeia reencaminhadas",

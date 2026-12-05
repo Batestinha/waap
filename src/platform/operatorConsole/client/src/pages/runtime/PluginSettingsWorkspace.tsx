@@ -1,5 +1,5 @@
 import type { PluginIntegrationSection } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
-import { Alert, Button, Descriptions, Select, Space, Tabs, Typography } from 'antd';
+import { Alert, Button, Descriptions, Select, Space, Switch, Tabs, Typography } from 'antd';
 import { ChevronLeft, Package } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { useEffect, useRef } from 'react';
@@ -29,14 +29,14 @@ function ReadPluginSettings(props: RoutedPageProps) {
   const pluginId = typeof props.page.rendererOptions?.pluginId === 'string' ? props.page.rendererOptions.pluginId : '';
   const read = useOptionalPageData<{ settingsPluginName?: string; settings?: Array<{ section: string; label: string; value?: boolean | number | string }> }>(
     scopeId ? '/api/v1/plugin-store?' + new URLSearchParams({ scopeId, ...(pluginId ? { pluginId } : {}) }) : null, props.refreshKey, props.onAuthLost);
-  if (!scopeId) return <EmptyState title="Select a scope to view its settings." />;
+  if (!scopeId) return <EmptyState title="Choose Shared Settings to view plugin settings." />;
   return <AsyncBoundary state={read}>{data => {
     const settings = data.settings ?? [];
     return <Space className="full-width" direction="vertical"><Typography.Title level={2}>{data.settingsPluginName ?? 'Plugin settings'}</Typography.Title>
       {[...new Set(settings.map(s => s.section))].map(section => <Descriptions column={1} key={section} title={section}
         items={settings.filter(s => s.section === section).map(s => ({ key: s.label, label: s.label,
           children: s.value === undefined ? 'Inherited' : String(s.value) }))} />)}
-      {!settings.length ? <Typography.Text>No readable settings for this scope.</Typography.Text> : null}
+      {!settings.length ? <Typography.Text>No readable plugin settings for this entry.</Typography.Text> : null}
     </Space>;
   }}</AsyncBoundary>;
 }
@@ -87,26 +87,42 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const controls = useOptionalPageData<{ controls: ControlValueResponse[]; locale?: string; integrations?: PluginIntegrationSection[] }>(runtimeBindingId && validScope
     ? withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId, ...(scopeId ? { scopeId } : {}), pluginId }) : null, props.refreshKey, props.onAuthLost);
   const actions = useOperatorActionRunner(controls.reload, runtimeBindingId);
+  const selectedSettings = useOptionalPageData<Record<string, unknown>>(
+    runtimeBindingId && validScope && scopeId && pluginId !== CORE_PLUGIN_ID
+      ? withQueryParams('/api/v1/scopes/detail', { runtimeBindingId, scopeId }) : null,
+    props.refreshKey, props.onAuthLost
+  );
+  const instance = asArray(selectedSettings.data?.pluginInstances).map(asRecord).find(row => row.pluginId === pluginId);
+  const lifecycle = useOperatorActionRunner(() => { selectedSettings.reload(); controls.reload(); }, runtimeBindingId);
   const sections = asArray(options.settingsSections).map(asRecord).map(section => ({ id: stringValue(section.id, stringValue(section.title).toLowerCase().replace(/[^a-z0-9]+/g, '-')), title: stringValue(section.title), controlIds: asArray(section.controlIds).map(String) }));
   const plugin = asArray(asRecord(store.data).plugins).map(asRecord).find(row => stringValue(row.pluginId) === pluginId);
   const scopeOptions = [...(allowAccountDefault ? [{ value: '', label: 'Bot defaults · all chats' }] : []),
-    ...scopeRows.map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed shared setting') }))];
+    ...scopeRows.map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed Shared Settings entry') }))];
   const pluginNames = new Map(asArray(asRecord(store.data).plugins).map(asRecord).map(row => [stringValue(row.pluginId), stringValue(row.name, stringValue(row.pluginId))]));
   const settings = <div className="m-page">
     {!runtimeBindingId ? <Alert type="info" showIcon message="Choose a bot at the top of the page." /> : <>
       <div className="plugin-config-scope m-setting-rows">
-        <SettingRow label="Settings for" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a shared setting changes them.' : 'Each shared setting keeps its own plugin settings.'}>
+        <SettingRow label="Settings for" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a Shared Settings entry overrides them.' : 'Each Shared Settings entry keeps its own plugin settings.'}>
           <Select aria-label="Community or group" showSearch optionFilterProp="label" value={scopeId || (allowAccountDefault ? '' : undefined)}
-            placeholder="Choose a shared setting" options={scopeOptions}
+            placeholder="Choose Shared Settings" options={scopeOptions}
             onChange={value => choose({ runtimeBindingId, scopeId: value ?? '' })} />
         </SettingRow>
       </div>
-      {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="That shared setting belongs to another bot. Choose one of this bot's." /> : null}
+      {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="That Shared Settings entry belongs to another bot. Choose one of this bot's entries." /> : null}
+      {selectedSettings.data && scopeId ? <SettingRow label="Plugin enabled">
+        <Switch aria-label="Plugin enabled" checked={instance?.enabled === true}
+          onChange={enabled => void lifecycle.runAction({
+            actionId: enabled ? 'plugin.enable' : 'plugin.disable',
+            body: { pluginId, scopeId }, confirm: true,
+            confirmTitle: enabled ? 'Enable plugin here?' : 'Disable plugin here?',
+            successMessage: enabled ? 'Plugin enabled.' : 'Plugin disabled.'
+          })} />
+      </SettingRow> : null}
       {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
         pluginId={pluginId} pluginName={props.page.title} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
         onChanged={() => {}} controls={data.controls} reloadControls={controls.reload} />}</AsyncBoundary>
-        : !scopeId ? <EmptyState icon={<Package size={22} />} title="Choose where these settings apply" description="Plugins are set up separately for each shared setting, so each community can work its own way." /> : null}
+        : !scopeId ? <EmptyState icon={<Package size={22} />} title="Choose where these settings apply" description="Plugins are set up separately for each Shared Settings entry, so each community can work its own way." /> : null}
     </>}
   </div>;
   return <div className="m-page plugin-config-page">
@@ -121,7 +137,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
     {pluginId && pluginId !== CORE_PLUGIN_ID ? <Tabs activeKey={tab} onChange={key => {
       const next = new URLSearchParams(params); key === 'settings' ? next.delete('tab') : next.set('tab', key); setParams(next, { replace: true });
     }} items={[
-      { key: 'settings', label: 'Shared settings', children: settings },
+      { key: 'settings', label: 'Shared Settings', children: settings },
       // Reopening a tab reads the package again, so an update or verification shows in both.
       ...(['package', 'health'] as const).map(view => ({ key: view, label: view === 'package' ? 'Package' : 'Safety & Health', destroyInactiveTabPane: true,
         children: <AsyncBoundary state={store}>{data => <PluginDetailPage view={view} pluginId={pluginId} pluginNames={pluginNames} store={data}

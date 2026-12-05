@@ -273,7 +273,7 @@ export function DesiredPermissionSelector(props: DesiredPermissionSelectorProps)
       title: `Apply ${props.subjectLabel.toLowerCase()}`,
       content: previousAction
         ? `Replace explicit ALLOW overrides for ${props.action} with the ${selection.length} selected identities and atomically clear overrides for ${previousAction}?`
-        : `Apply ${selection.length} explicit grants for ${props.action}? Access provided by scope membership and roles remains active.`,
+        : `Apply ${selection.length} explicit grants for ${props.action}? Access through these Shared Settings and assigned roles remains active.`,
       okButtonProps: { danger: true, loading: saving },
       onCancel: () => {
         setDraftSelection(currentSelection);
@@ -378,7 +378,7 @@ export function DesiredPermissionSelector(props: DesiredPermissionSelectorProps)
       {!selectableAccounts.length ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={props.inventoryLoading ? 'Loading accounts' : 'No scoped accounts with canonical identities found'}
+          description={props.inventoryLoading ? 'Loading accounts' : 'No WhatsApp accounts with canonical identities found in these Shared Settings'}
         />
       ) : null}
     </Space>
@@ -406,10 +406,10 @@ function EffectiveScopeMembershipToggle(props: {
     }
     confirmOpen.current = true;
     modal.confirm({
-      title: `${nextValue ? 'Enable' : 'Disable'} managed-scope access?`,
+      title: `${nextValue ? 'Enable' : 'Disable'} access through group membership?`,
       content: nextValue
-        ? 'This independently allows active members of any managed group enrolled in the effective scope. New members qualify once active; former members stop qualifying.'
-        : 'Effective-scope membership will stop granting this access. Explicit user grants remain unchanged.',
+        ? 'Give access to current members of the groups covered by these Shared Settings. Access follows changes in group membership.'
+        : 'Only explicit grants and other applicable permissions will continue to grant access.',
       okText: nextValue ? 'Enable access' : 'Disable access',
       okButtonProps: { danger: true },
       onOk: async () => {
@@ -449,13 +449,13 @@ function EffectiveScopeMembershipToggle(props: {
         disabled={props.saving || saving}
         onChange={(event) => confirmChange(event.target.checked)}
       >
-        {props.saving || saving ? 'Saving managed-scope access…' : props.label}
+        {props.saving || saving ? 'Saving access through group membership…' : props.label}
       </Checkbox>
       <Typography.Text type="secondary">
         Includes people who join later and ends when they leave. People chosen below keep their own access.
       </Typography.Text>
       {saveError ? (
-        <Alert type="error" showIcon message="Managed-scope access was not saved" description={saveError} />
+        <Alert type="error" showIcon message="Access through group membership was not saved" description={saveError} />
       ) : null}
     </Space>
   );
@@ -557,7 +557,7 @@ function PluginActionPermissionAssignment(props: {
               checked={props.scopeMemberAccess}
               saving={props.scopeMemberAccessSaving}
               label="Every current member"
-              successMessage="Event creation managed-scope access saved."
+              successMessage="Event creation access through group membership saved."
               onChange={props.onScopeMemberAccessChange}
             />
           </>

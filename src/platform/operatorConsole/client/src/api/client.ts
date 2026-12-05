@@ -281,11 +281,11 @@ function scopeDeleteFailureMessage(payload: Record<string, unknown>): string | n
   if (!Object.hasOwn(payload, 'scopeId') && !Object.hasOwn(payload, 'blockers')) {
     return null;
   }
-  const scopeId = stringField(payload, 'scopeId') ?? 'the selected scope';
+  const scopeId = stringField(payload, 'scopeId') ?? 'the selected Shared Settings entry';
   const blockers = blockerSummary(payload.blockers);
   return blockers
-    ? `Scope ${scopeId} was not deleted. Related scope data remains: ${blockers}.`
-    : `Scope ${scopeId} was not deleted.`;
+    ? `Could not delete Shared Settings (${scopeId}). Related data remains: ${blockers}.`
+    : `Could not delete Shared Settings (${scopeId}).`;
 }
 
 function blockerSummary(value: unknown): string {

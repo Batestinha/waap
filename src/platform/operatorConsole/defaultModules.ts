@@ -859,6 +859,9 @@ function groupsModule(): OperatorConsoleModule {
       server.post('/api/v1/whatsapp/native-controls/mutate', async (request) =>
         deps.operations.mutateNativeControl(request.body ?? {})
       );
+      server.get('/api/v1/whatsapp/native-controls/operations', async (request) =>
+        deps.operations.nativeDismantleOperationForChat(request.query ?? {})
+      );
       server.get('/api/v1/whatsapp/native-controls/operations/:operationId', async (request) =>
         deps.operations.nativeControlOperation({
           ...(request.params as { operationId: string }),
@@ -876,8 +879,8 @@ function scopesModule(): OperatorConsoleModule {
   return {
     manifest: {
       id: 'scopes',
-      title: 'Scopes',
-      description: 'Scope hierarchy used by plugins, permissions, and language settings.',
+      title: 'Shared Settings',
+      description: 'Settings shared across named groups of conversations.',
       navOrder: 41,
       permissions: ['operator_console.read'],
       actions: [
@@ -886,9 +889,9 @@ function scopesModule(): OperatorConsoleModule {
       ],
       pages: [{
         id: 'scopes',
-        title: 'Scopes',
-        navLabel: 'Scopes',
-        description: 'Scope hierarchy used by plugins, permissions, and language settings.',
+        title: 'Shared Settings',
+        navLabel: 'Shared Settings',
+        description: 'Settings shared across named groups of conversations.',
         path: '/bot/scopes',
         apiPath: '/api/v1/scopes/list',
         renderer: 'scopes',
@@ -1045,7 +1048,7 @@ function pluginsModule(): OperatorConsoleModule {
           if (key in body && body[key] !== value) throw Object.assign(new Error(`${key} differs between the query and the body.`), { statusCode: 400 });
         }
         const fields: Record<string, unknown> = { ...query, ...body };
-        if ('scopeId' in fields && fields.scopeId !== scopeId) throw Object.assign(new Error('The scope is given by the path.'), { statusCode: 400 });
+        if ('scopeId' in fields && fields.scopeId !== scopeId) throw Object.assign(new Error('Use the Shared Settings ID from the request path.'), { statusCode: 400 });
         const { runtimeBindingId } = runtimeBindingQuerySchema.parse(fields);
         return { pluginId, operation, payload: { ...fields, scopeId, runtimeBindingId }, runtime: { runtimeBindingId } };
       };

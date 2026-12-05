@@ -44,7 +44,7 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
   };
 
   if (snapshot.pluginId && snapshot.pluginEnabled === false) {
-    addReason(`Plugin ${snapshot.pluginId} is disabled in this scope.`, {
+    addReason(`Plugin ${snapshot.pluginId} is disabled in these Shared Settings.`, {
       key: 'core.guard.pluginDisabled',
       params: { pluginId: snapshot.pluginId }
     });
