@@ -50,6 +50,7 @@ export interface ConsoleViewField {
 
 export type ConsoleViewBlock =
   | { type: 'heading'; text: string }
+  | { type: 'link'; text: string; href: string }
   | { type: 'text'; text: string; tone?: ConsoleViewTone | undefined }
   | { type: 'alert'; tone: 'info' | 'success' | 'warning' | 'error'; title: string; text?: string | undefined }
   | { type: 'stats'; items: Array<{ label: string; value: string | number; tone?: ConsoleViewTone | undefined }> }
@@ -184,6 +185,11 @@ function cell(value: unknown, where: string): ConsoleViewCell {
 function block(raw: unknown, where: string, endpoints: ReadonlySet<string>): ConsoleViewBlock {
   const value = record(raw, where);
   switch (value.type) {
+    case 'link': {
+      const href = new URL(text(value.href, where + '.href')!);
+      if (href.protocol !== 'https:' || href.username || href.password) throw new ViewError('Links require an HTTPS URL.');
+      return { type: 'link', text: text(value.text, where + '.text')!, href: href.href };
+    }
     case 'heading': return { type: 'heading', text: text(value.text, `${where}.text`)! };
     case 'text': {
       const t = tone<ConsoleViewTone>(value.tone, TONES, `${where}.tone`);

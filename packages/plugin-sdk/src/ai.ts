@@ -56,3 +56,13 @@ export type PluginAiResult = { kind: 'text'; text: string } | { kind: 'structure
 export interface PluginAi {
   run(taskId: string, input: PluginAiPrompt | PluginAiStructuredPrompt | PluginTextTranslationInput): Promise<PluginAiResult>;
 }
+
+/** Published revisions visible in the currently executing scope. Keys are stable component IDs. */
+export interface PluginReleaseCheckpoint { since: string; revision?: string }
+export interface PluginReleaseEvidence {
+  component: string; version: string; url: string; notes: string;
+  checkpoint: PluginReleaseCheckpoint; unavailable?: boolean;
+}
+export interface PluginReleaseContext {
+  read(input: { since: string; checkpoints: Record<string, PluginReleaseCheckpoint>; signal?: AbortSignal }): Promise<PluginReleaseEvidence[]>;
+}
