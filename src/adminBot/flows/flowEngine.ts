@@ -21,7 +21,7 @@ import { FlowCompletionService, FLOW_COMPLETION_APPROVAL, completionPayload } fr
 import { pluginFlowOwner } from './pluginFlowOwner';
 import { sendFlowOutput, type FlowMediaStores } from './flowMediaOutput';
 import { flowOutputSchema } from '../../../packages/plugin-sdk/src/flow-output';
-import { formFieldPrompt, flowFormDraftSchema, flowFormFieldsSchema } from '../../../packages/plugin-sdk/src/flow-form';
+import { formFieldPrompt, flowFormDraftSchema, flowFormFieldsSchema, validateFlowForm, type FlowFormAnswers } from '../../../packages/plugin-sdk/src/flow-form';
 import { resolveFlowFormSubmission } from '../../../packages/plugin-sdk/src/flow-input';
 import { nativeFlowPrompt, type HostFlowPromptInput } from './nativeFlowPrompt';
 import { isDeepStrictEqual } from 'node:util';
@@ -2428,8 +2428,8 @@ export class FlowEngine {
     if (step.kind === 'form') {
       if (!lock.formAnswers || state.formDraft?.mode !== 'native') return false;
       const resolved = resolveFlowFormSubmission(definition, state, step, lock.formAnswers);
-      if (resolved.status === 'error') return false;
-      await this.applyFlowResolution(session, definition, state, resolved);
+      await this.applyFlowResolution(session, definition, state,
+        resolved.status === 'error' ? continueIncompleteNativeForm(definition, state, step, lock.formAnswers) : resolved);
       return true;
     }
     if (step.kind === 'confirmation' && step.confirmationMode === 'tap') {
@@ -4324,6 +4324,33 @@ function persistedPromptHasExactBackControl(options: unknown, lockedOptionIds: u
 
 function usesManagedPrompt(step: FlowStep): boolean {
   return step.kind === 'choice' || step.kind === 'form' || (step.kind === 'confirmation' && step.confirmationMode === 'tap');
+}
+
+/**
+ * A submitted form WhatsApp let through with fields empty or unreadable: keep every valid answer and continue
+ * the same form as typed questions from the first field still needing one. The person never has to resend it.
+ */
+function continueIncompleteNativeForm(
+  definition: FlowDefinition,
+  state: FlowState,
+  step: FlowStep,
+  raw: FlowFormAnswers
+): FlowInputResolution {
+  const draft = state.formDraft!;
+  const answers: FlowFormAnswers = {};
+  let cursor = -1;
+  for (const [index, field] of draft.fields.entries()) {
+    const checked = validateFlowForm([field], Object.hasOwn(raw, field.id) ? { [field.id]: raw[field.id] } : {});
+    const answer = checked?.[field.id];
+    if (answer !== undefined) answers[field.id] = answer;
+    else if (cursor < 0 && !checked) cursor = index;
+  }
+  if (cursor < 0) {
+    const complete = resolveFlowFormSubmission(definition, state, step, answers);
+    if (complete.status !== 'error') return complete;
+    cursor = 0;
+  }
+  return { status: 'continue', nextStep: step, state: { ...state, formDraft: { ...draft, mode: 'text', cursor, answers } } };
 }
 
 /** Whether this delivery is a FlowPrompt: a form or tap confirmation that went typed is plain text with no prompt to close. */

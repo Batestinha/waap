@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   flowFormFieldsSchema,
-  validateFlowForm,
+  type FlowFormAnswers,
   type FlowFormField
 } from '../../../packages/plugin-sdk/src/flow-form';
 import type { FlowPromptOption, FlowPromptPromptInput } from '../../../packages/plugin-sdk/src/flow-prompts';
@@ -115,8 +115,17 @@ export function nativeReplySelection(content: NativeFlowContent, incoming: Norma
   if (content.fields) {
     const response = incoming.nativeContent;
     if (response?.kind !== 'form-response' || response.form !== 'form_message') return;
-    const answers = validateFlowForm(content.fields, response.answers);
-    return answers ? { optionId: content.optionIds[0]!, answers } : undefined;
+    // WhatsApp sends a form with fields left empty, since it cannot require them. Keep what was given for this
+    // form's fields; the engine checks each answer and asks for anything missing or unreadable.
+    const raw: unknown = response.answers;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    const answers: FlowFormAnswers = {};
+    for (const field of content.fields) {
+      const value: unknown = Object.hasOwn(raw, field.id) ? (raw as Record<string, unknown>)[field.id] : undefined;
+      if (typeof value === 'string' || (Array.isArray(value) && value.every((item) => typeof item === 'string')))
+        answers[field.id] = value;
+    }
+    return { optionId: content.optionIds[0]!, answers };
   }
   const response = incoming.payload;
   if (response?.kind !== 'interactive_response') return;

@@ -138,6 +138,18 @@ describe('native flow presentation and shared reducer', () => {
     expect(resolveFlowStepInput(form, final.state, '1').status).toBe('error');
     expect(resolveFlowStepInput(form, final.state, 'CONFIRM').status).toBe('complete');
   });
+  it('keeps a form WhatsApp sent with fields empty, restricted to this form\'s fields, for the engine to check', () => {
+    const content = nativeFlowPrompt({ binding: 'lab', spec: { kind: 'form', fields }, options: [{ id: 'submit', number: 1, label: 'Submit' }], question: 'Survey', t })!;
+    const submitted = (answers: unknown) => ({
+      ...incoming('123@lid', 'parent', ''), payload: undefined,
+      nativeContent: { kind: 'form-response', form: 'form_message', parentId: 'parent', answers }
+    }) as unknown as NormalizedMessage;
+    expect(nativeReplySelection(content, submitted(JSON.parse('{"many":["c"],"other":"x","__proto__":"y"}')))).toEqual({
+      optionId: 'submit', answers: { many: ['c'] }
+    });
+    expect(nativeReplySelection(content, submitted({ one: 'z', many: [1] }))).toEqual({ optionId: 'submit', answers: { one: 'z' } });
+    expect(nativeReplySelection(content, submitted('nope'))).toBeUndefined();
+  });
   it('rejects unknown fields, missing answers, duplicate selections and dangerous field IDs', () => {
     for (const answers of [
       {},
@@ -363,9 +375,33 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     expect(await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'survey' } })).toMatchObject({ status: 'CANCELLED' });
     expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: expect.stringContaining('1. A') } });
     await engine.handleFlowInput(typed(peer, '1'), '1');
-    expect(await session()).toMatchObject({ currentStepId: 'survey', formDraft: { mode: 'text', cursor: 1, answers: { one: ['a'] } } });
+    expect(await session()).toMatchObject({ currentStepId: 'survey', formDraft: { mode: 'text', cursor: 1, answers: { one: 'a' } } });
     await engine.handleFlowInput(typed(peer, '/back'), '/back');
     await engine.handleFlowInput(typed(peer, '/back'), '/back');
     expect(await session()).toMatchObject({ currentStepId: 'name' });
+  });
+  it('continues a native form submitted with a required field empty as typed questions, keeping the other answers', async () => {
+    const def: FlowDefinition = { ...form, flowType: binding + '-partial' };
+    engine.register(def);
+    let parent = '';
+    transport.sendNativePrompt.mockReset().mockImplementation(async (chat, _prompt, key) => {
+      parent = nativeFlowStanza(key);
+      return { messageId: 'true_' + chat + '_' + parent };
+    });
+    const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
+    const submission = {
+      ...incoming(peer, parent, ''), payload: undefined,
+      nativeContent: { kind: 'form-response', form: 'form_message', parentId: parent, answers: { one: '', many: ['d'] } }
+    } as unknown as NormalizedMessage;
+    const observed = await manager.observeNativeReply(submission, transport);
+    expect(observed).toMatchObject({ handled: true, locked: true });
+    if (observed.handled && observed.locked) expect(await engine.dispatchPromptLock(observed.lock, transport)).toBe(true);
+    const state = (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
+    expect(state).toMatchObject({ currentStepId: 'survey', formDraft: { mode: 'text', cursor: 0, answers: { many: ['d'] } } });
+    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: expect.stringContaining('1. A') } });
+    await engine.handleFlowInput(typed(peer, '2'), '2');
+    await engine.handleFlowInput(typed(peer, '1'), '1');
+    expect((await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson)
+      .toMatchObject({ currentStepId: 'confirmation', data: { survey: { one: 'b', many: ['c'] } } });
   });
 });

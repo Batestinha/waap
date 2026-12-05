@@ -601,7 +601,7 @@ export class FlowPromptManager {
         id: flowPrompt.id,
         status: FlowPromptStatus.PENDING_DELIVERY,
         deliveryCompletedAt: null,
-        deliveryPlanJson: { equals: flowPrompt.deliveryPlanJson as Prisma.InputJsonValue }
+        deliveryPlanJson: { equals: flowPrompt.deliveryPlanJson as unknown as Prisma.InputJsonValue }
       },
       data: {
         deliveryPlanJson: flowPromptDeliveryPlanJson(replacement),
@@ -2436,7 +2436,7 @@ async function sendFlowPromptDeliveryPart(
 
 /** WhatsApp or the router refused a native control before sending it. Nothing was sent; the same control would be refused again. */
 export class NativePresentationRefusedError extends Error {
-  override readonly cause: unknown;
+  readonly cause: unknown;
 
   constructor(readonly flowPromptId: string, cause: unknown) {
     super(`FlowPrompt ${flowPromptId} native control was refused before sending: ${errorMessage(cause)}`);
