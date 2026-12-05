@@ -272,7 +272,7 @@ function WhatsAppWebFloatingWindow(props: {
         <div className="whatsapp-web-floating-controls">
           {!overlay.minimized ? <Dropdown trigger={['click']} menu={{ items: [
             { key: 'layout', icon: overlay.layout === 'phone' ? <Monitor size={16} /> : <Smartphone size={16} />,
-              label: overlay.layout === 'phone' ? 'Switch to desktop layout' : 'Switch to phone layout',
+              label: overlay.layout === 'phone' ? 'Switch to desktop layout' : 'Switch to mobile layout',
               onClick: () => { setRestore(null); setOverlay(normalizeOverlayState({ ...overlay, layout: overlay.layout === 'phone' ? 'desktop' : 'phone', width: overlay.layout === 'phone' ? 982 : 398, height: overlay.layout === 'phone' ? 640 : 850 })); } },
             { key: 'fit', icon: restore ? <Minimize2 size={16} /> : <Maximize2 size={16} />, label: restore ? 'Restore size' : 'Fit to screen', onClick: toggleFit },
             { key: 'page', icon: <ExternalLink size={16} />, label: 'Open full page', onClick: () => { props.onClose(); navigate(whatsAppWebPagePath(props.selectedBot.runtimeBindingId)); } }

@@ -180,17 +180,17 @@ export function registerCloudBindingRoutes(server: FastifyInstance, access: Clou
     if (!parsed.success)
       throw fail(
         400,
-        'Enter the Business Account ID, phone number ID, Graph version, credentials and allowed recipient numbers.'
+        'Enter the Business Account ID, number ID, Graph version, credentials and allowed recipient numbers.'
       );
     const { revision, rotateWebhook, ...input } = parsed.data;
     const account = await requireBusiness(access, id);
     const files = await configuredCloudFile();
     if (files.some((f) => f.runtimeBindingId === id || f.phoneNumberId === input.phoneNumberId))
-      throw fail(409, 'This phone is managed by the server configuration.');
+      throw fail(409, 'This number is managed by the server configuration.');
     const prior = await db.whatsAppCloudBinding.findUnique({ where: { runtimeBindingId: id } });
     if ((prior?.revision ?? 0) !== revision) throw fail(409, 'The connection changed. Refresh and retry.');
     if (prior && (input.phoneNumberId !== prior.phoneNumberId || input.wabaId !== prior.wabaId))
-      throw fail(409, 'Disconnect the current Cloud phone before changing its identity.');
+      throw fail(409, 'Disconnect the current Cloud number before changing its identity.');
     const store = new SecretStore(loadConfig());
     const previous = prior
       ? bindingSchema.parse(JSON.parse(store.decryptSecret(prior.encryptedBinding)))
@@ -221,7 +221,7 @@ export function registerCloudBindingRoutes(server: FastifyInstance, access: Clou
       } else await db.whatsAppCloudBinding.create({ data: { ...data, runtimeBindingId: id } });
     } catch (error) {
       if ((error as { code?: string }).code === 'P2002')
-        throw fail(409, 'This Cloud phone already has a connection.');
+        throw fail(409, 'This Cloud number already has a connection.');
       throw error;
     }
     await audit(req, id, prior ? 'binding.rotate' : 'binding.connect');

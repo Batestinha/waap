@@ -193,7 +193,7 @@ export function NativeActionsPanel(props: {
                 <Typography.Text type="secondary">
                   {control.unavailableReason ?? (control.requirement === 'cloud-binding'
                     ? label(
-                        'This account needs a Meta Cloud phone binding.',
+                        'This account needs a Meta Cloud number binding.',
                         'Esta conta precisa de uma ligação telefónica à Meta Cloud.'
                       )
                     : label(

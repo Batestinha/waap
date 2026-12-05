@@ -997,7 +997,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'official.address-book-sync.backfill',
     title: 'Backfill address book',
-    description: 'Save unknown current members or repair plugin-saved phone fallback names through official.address-book-sync.',
+    description: 'Save unknown current members or repair plugin-saved number fallback names through official.address-book-sync.',
     domain: 'official-plugin-settings',
     commands: [],
     mutation: 'durable',
@@ -1015,7 +1015,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
           type: 'enum',
           enum: [
             { value: 'unknown-members', label: 'Save unknown members' },
-            { value: 'repair-phone-fallbacks', label: 'Repair phone fallback names' }
+            { value: 'repair-phone-fallbacks', label: 'Repair number fallback names' }
           ]
         },
         dryRun: { type: 'boolean' },

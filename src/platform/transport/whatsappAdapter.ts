@@ -461,7 +461,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const phoneNumber = normalizePairingPhoneNumber(phoneNumberInput ?? this.config.WA_PAIRING_PHONE_NUMBER);
     if (!phoneNumber) {
       return this.failPairingCodeRequest(
-        new Error('A pairing phone number is required before requesting a WhatsApp pairing code.')
+        new Error('A pairing number is required before requesting a WhatsApp pairing code.')
       );
     }
 
@@ -508,7 +508,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const client = this.requireClient();
     while (!client.pupPage?.evaluate) {
       if (this.client !== client || Date.now() + 100 >= deadline) {
-        throw new Error('WhatsApp page runtime did not become ready for phone linking.');
+        throw new Error('WhatsApp page runtime did not become ready for primary device linking.');
       }
       await sleep(100);
     }
@@ -1168,7 +1168,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const phoneNumber = async () => {
       const pn = contact.id.server === 'c.us' ? contact.id._serialized
         : (await client.getContactLidAndPhone([wid]))[0]?.pn;
-      if (!pn || !/^\d+@(c\.us|s\.whatsapp\.net)$/.test(pn)) throw new Error('A verified phone number is required for address-book changes.');
+      if (!pn || !/^\d+@(c\.us|s\.whatsapp\.net)$/.test(pn)) throw new Error('A verified WhatsApp number is required for address-book changes.');
       return pn.split('@')[0]!;
     };
     switch(operation.kind) {

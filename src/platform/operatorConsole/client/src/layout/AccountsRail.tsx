@@ -69,7 +69,7 @@ export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean
                 {!props.collapsed ? <>
                   <span className="operator-account-copy">
                     <span className="operator-account-name">{account.displayLabel}</span>
-                    <span className="operator-account-phone">{account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber ?? 'Linking a phone'}</span>
+                    <span className="operator-account-phone">{account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber ?? 'Linking a primary device'}</span>
                     <span className="operator-account-connection">{connection}</span>
                   </span>
                   <span className="operator-account-tags">

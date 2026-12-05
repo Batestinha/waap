@@ -349,9 +349,9 @@ function appStateRecoveryIncidents(runtime: OperatorConsoleOverviewRuntime, now:
       id: `app-state-recovery-${runtime.runtimeBindingId}-${recovery.collection}`,
       severity: 'warning',
       domain: 'whatsapp',
-      title: 'WhatsApp needs the phone',
+      title: 'WhatsApp needs the primary device',
       detail: `${runtime.whatsAppAccountLabel} keeps ${contents} in a synced WhatsApp list that is out of step with the server. `
-        + `A repair was requested from the phone ${minutes} minutes ago and has not arrived: open this account in WhatsApp on the phone `
+        + `A repair was requested from the primary device ${minutes} minutes ago and has not arrived: open this account in WhatsApp on the primary device `
         + 'and keep it in the foreground for a minute. Until then the bot cannot add favourite stickers or change these settings.',
       primaryLabel: runtime.label,
       referenceId: runtime.whatsAppSessionId,

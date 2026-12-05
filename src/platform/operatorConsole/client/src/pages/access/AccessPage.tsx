@@ -206,7 +206,7 @@ function PersonDetail(props: {
     <DetailBody>
       <Section>
         <FactList facts={[
-          { label: 'Phone', value: phoneLabel(props.row.phoneNumber) },
+          { label: 'Number', value: phoneLabel(props.row.phoneNumber) },
           { label: 'Known as', value: KNOWN_TYPE_LABELS[stringValue(props.row.knownType)] ?? (props.row.knownType ? sentence(stringValue(props.row.knownType)) : null) },
           { label: 'Access comes from', value: ACCESS_PLANE_LABELS[stringValue(props.row.accessPlane)] ?? (props.row.accessPlane ? sentence(stringValue(props.row.accessPlane)) : 'Contacts and group membership') },
           { label: 'WhatsApp ID', value: null, copy: stringValue(props.row.wid) || undefined, technical: true },

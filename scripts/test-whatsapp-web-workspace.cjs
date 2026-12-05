@@ -138,7 +138,7 @@ if (out)
         for (const [width, height] of [[1440,1000], [320,600], [390,844], [740,360]]) {
             await page.setViewport({width,height});
             for (const preset of ['phone','desktop']) {
-                if (!await page.$(`.whatsapp-web-floating.layout-${preset}`)) await windowOption(`Switch to ${preset} layout`);
+                if (!await page.$(`.whatsapp-web-floating.layout-${preset}`)) await windowOption(`Switch to ${preset === 'phone' ? 'mobile' : preset} layout`);
                 await interactionMode('Interact');
                 await page.waitForSelector('.whatsapp-web-floating .whatsapp-web-frame-shell.interactive');
                 await interactionMode('View only');

@@ -105,9 +105,9 @@ export function ConversationsPage(props: RoutedPageProps) {
   };
   const newConversation = () => {
     let value = '';
-    modal.confirm({ title: 'Start a conversation', content: <Input autoFocus aria-label="Phone or WhatsApp ID" placeholder="Phone number with country code" onChange={event => { value = event.target.value; }}/>, okText: 'Open chat', onOk: () => {
+    modal.confirm({ title: 'Start a conversation', content: <Input autoFocus aria-label="Number or WhatsApp ID" placeholder="WhatsApp number with country code" onChange={event => { value = event.target.value; }}/>, okText: 'Open chat', onOk: () => {
       const id = value.includes('@') ? value.trim() : `${value.replace(/\D/g, '')}@s.whatsapp.net`;
-      if (!/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid)$/.test(id)) throw new Error('Enter a phone number with country code or a WhatsApp ID.');
+      if (!/^[^\s@]+@(s\.whatsapp\.net|c\.us|lid)$/.test(id)) throw new Error('Enter a WhatsApp number with country code or a WhatsApp ID.');
       select(id);
     }});
   };

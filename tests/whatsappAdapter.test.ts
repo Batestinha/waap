@@ -52,7 +52,7 @@ describe('WhatsappWebJsAdapter', () => {
     await adapter.operateContact('100000000000021@lid', { kind: 'remove' });
     expect(remove).toHaveBeenCalledWith('351999000101');
     fake.client.getContactByIdResult = { id: { server: 'lid', user: '100000000000021', _serialized: '100000000000021@lid' }, number: '100000000000021' };
-    await expect(adapter.operateContact('100000000000021@lid', { kind: 'remove' })).rejects.toThrow('verified phone number');
+    await expect(adapter.operateContact('100000000000021@lid', { kind: 'remove' })).rejects.toThrow('verified WhatsApp number');
     expect(remove).toHaveBeenCalledTimes(1);
   });
   it.each(['android', 'smba', 'smbi'])('gates conversation labels for account platform %s', async (platform) => {

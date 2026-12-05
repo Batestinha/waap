@@ -29,7 +29,7 @@ export async function configuredCloudFile(): Promise<CloudFlowBinding[]> {
   try { entries=z.array(bindingSchema).parse(JSON.parse(await readFile(file,'utf8'))); }
   catch { throw Object.assign(new Error('The server-managed Cloud configuration is invalid.'),{statusCode:503}); }
   if(new Set(entries.map(b=>b.runtimeBindingId)).size!==entries.length || new Set(entries.map(b=>b.phoneNumberId)).size!==entries.length)
-    throw Object.assign(new Error('Each server-managed Cloud phone needs a unique binding.'),{statusCode:409});
+    throw Object.assign(new Error('Each server-managed Cloud number needs a unique binding.'),{statusCode:409});
   return entries;
 }
 
@@ -43,7 +43,7 @@ export async function cloudFlowBinding(runtimeBindingId:string, db:PrismaClient=
     return bindingSchema.parse(JSON.parse(secrets.decryptSecret(saved.encryptedBinding)));
   }
   if(!saved && !file) throw Object.assign(new Error('Meta Cloud is not connected.'),{statusCode:404});
-  throw Object.assign(new Error('A unique Cloud phone binding is required.'),{statusCode:409});
+  throw Object.assign(new Error('A unique Cloud number binding is required.'),{statusCode:409});
 }
 
 export async function graphRead(b:Pick<CloudFlowBinding,'graphVersion'|'accessToken'>, path:string) {
@@ -72,7 +72,7 @@ export async function verifyCloudPhone(b:CloudFlowBinding, expectedPhone:string)
     if(!parsed.data.paging?.next || !after || seen.has(after)) break;
     seen.add(after);
   }
-  throw Object.assign(new Error('The Business Account ID and phone number ID must belong to this WhatsApp number.'),{statusCode:422});
+  throw Object.assign(new Error('The Business Account ID and number ID must belong to this WhatsApp number.'),{statusCode:422});
 }
 
 const templateName = z.string().regex(/^[a-z0-9_]{1,512}$/);
