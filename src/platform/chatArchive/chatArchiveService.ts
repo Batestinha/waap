@@ -42,7 +42,7 @@ import {
   type ChatArchiveObjectStatePayload,
   type ChatArchivePollState
 } from './chatArchiveObjectState';
-import { buildChatArchiveObjectView, type ChatArchiveObjectView } from './chatArchiveObjectView';
+import { buildChatArchiveObjectView, promptOptionLabels, type ChatArchiveObjectView } from './chatArchiveObjectView';
 import {
   classifyChatArchiveRow,
   type ChatArchiveDisposition,
@@ -4378,7 +4378,7 @@ function archiveSearchText(message: Pick<NormalizedMessage, 'body' | 'payload'>,
         payload.prompt.text,
         payload.prompt.footer,
         payload.prompt.actionLabel,
-        ...payload.prompt.options
+        ...promptOptionLabels(payload.prompt.options)
       ]);
     case 'group_invite':
       return joinSearchText([bodyText, payload.groupInvite.groupName, payload.groupInvite.caption]);

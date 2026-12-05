@@ -1,7 +1,7 @@
 import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatArchiveExportService, type ChatArchiveSearchResult } from '../src/platform/chatArchive';
-import { buildChatArchiveObjectView } from '../src/platform/chatArchive/chatArchiveObjectView';
+import { buildChatArchiveObjectView, promptOptionLabels } from '../src/platform/chatArchive/chatArchiveObjectView';
 import { classifyChatArchiveRow, isChatArchiveRowVisible } from '../src/platform/chatArchive/chatArchiveVisibility';
 import type { NormalizedMessagePayload } from '../src/platform/transport/transportTypes';
 
@@ -385,6 +385,29 @@ describe('archive cards', () => {
     expect(printed).toContain('<details class="native-card-actions native-sheet" open><summary class="native-action">');
     expect(printed).toContain('<span>Green</span>');
     expect(printed).not.toContain('archive-form-open');
+  });
+
+  it('never shows a native button kind that older records hold in place of its text', async () => {
+    // Before c291c8e6 the daemon stored "quick_reply" or "single_select" when it could not read a button's text.
+    const prompt = (title: string, options: string[], controlType: 'interactive' | 'buttons' = 'interactive') =>
+      ({ version: 1, kind: 'prompt', prompt: { controlType, title, text: 'Choose a fixture value', options } }) as const;
+    const legacyList = prompt('Juniper fixture', ['single_select']);
+    const legacyButtons = prompt('Event type', ['quick_reply', 'quick_reply']);
+    const current = prompt('Mixed', ['Social', 'quick_reply']);
+    const messages = [legacyList, legacyButtons, current].map((payload, index) => row(payload.prompt.title, {
+      waMsgId: `legacy-${index}`, messageType: 'interactive', payload, objectView: buildChatArchiveObjectView({ messageType: 'interactive', payload })
+    }));
+    const service = new ChatArchiveExportService({} as never, {} as never, async () => Buffer.from('%PDF-1.7'));
+    const html = (await service.exportAuthorizedMessages({ chatId: 'group@g.us', chatTitle: 'Native', format: 'html', messages })).buffer.toString();
+    const cards = html.match(/<section class="native-card">[\s\S]*?<\/section>/g) ?? [];
+    expect(cards).toHaveLength(3);
+    expect(cards.join('')).not.toMatch(/quick_reply|single_select/);
+    // A list keeps its list row; its options were never recorded.
+    expect(html).toContain('<span>View options</span></summary><p class="native-sheet-question native-action-muted">Options unavailable</p>');
+    // Each reply button keeps its place, muted, and a known label still shows.
+    expect(occurrences(html, '<div class="native-action native-action-muted"><span>Button text unavailable</span></div>')).toBe(3);
+    expect(html).toContain('<div class="native-action"><span>Social</span></div>');
+    expect(promptOptionLabels(['Social', 'quick_reply', 'form_message'])).toEqual(['Social']);
   });
 });
 
