@@ -57,7 +57,15 @@ export async function requireFreeCloudDelivery(db:PrismaClient,b:CloudFlowBindin
   const fail=(message:string)=>{throw Object.assign(new Error(message),{statusCode:409});};
   if(a.kind==='send' && (!window?.serviceUntil || window.serviceUntil<=now))
     return fail('A verified open customer service window is required for this Flow.');
-  if(window?.freeUntil && window.freeUntil>now) return;
+  const serviceOpen=Boolean(window?.serviceUntil && window.serviceUntil>now);
+  if (!serviceOpen) {
+    // The limit counts unique recipients across the whole business portfolio.
+    // A counter for this one WABP number cannot establish remaining capacity.
+    const phone=await graphRead(b,b.phoneNumberId+'?fields=id,whatsapp_business_manager_messaging_limit');
+    if(phone.id!==b.phoneNumberId || phone.whatsapp_business_manager_messaging_limit!=='TIER_UNLIMITED')
+      return fail('Meta has not confirmed remaining portfolio messaging capacity outside the customer service window.');
+  }
+  if(window?.freeUntil && window.freeUntil>new Date()) return;
   if(a.kind==='send') {
     const policy=await graphRead(b,b.wabaId+'?fields=id,service_pricing_policy');
     if(policy.id===b.wabaId && policy.service_pricing_policy==='PAID_EXEMPT' && window!.serviceUntil!>new Date())return;

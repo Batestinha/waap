@@ -74,6 +74,9 @@ export function registerCloudFlowRoutes(
       const { whatsAppAccountId } = await db.runtimeBinding.findUniqueOrThrow({
         where: { id: runtimeBindingId }, select: { whatsAppAccountId: true }
       });
+      const pending=await db.outboxMessage.findFirst({where:{runtimeBindingId,status:{in:['PENDING','RETRYING']},
+        OR:[{chatId:{endsWith:'@c.us'}},{chatId:{endsWith:'@lid'}},{chatId:{endsWith:'@s.whatsapp.net'}}]},select:{id:true}});
+      if(pending) throw Object.assign(new Error('This account has private messages queued. Retry after they are delivered.'),{statusCode:409});
       const config = new RuntimeConfigService(db, whatsAppAccountId, runtimeBindingId);
       const safety = new PrivateMessageSafety({
         accountId: whatsAppAccountId,
