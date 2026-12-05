@@ -2826,6 +2826,7 @@ dt {
 .conversation-row:hover { background:var(--m-hover); }
 .conversation-row.selected { background:var(--m-selected); box-shadow:inset 3px 0 var(--m-accent); }
 .conversation-row .ant-avatar,.conversation-header .ant-avatar { flex-shrink:0; color:#87d7b4; background:#294737; }
+.conversation-row-copy.summary-only .chat-list-preview-excerpt { display:none; }
 .conversation-row-copy { display:flex; flex-direction:column; gap:5px; min-width:0; flex:1; }
 .conversation-row-heading { display:flex; align-items:baseline; gap:8px; }
 .conversation-row-heading strong { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }

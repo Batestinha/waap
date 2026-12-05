@@ -204,10 +204,21 @@ export function ConversationsPage(props: RoutedPageProps) {
     isDirect={selected.kind === 'personal'} isCommunity={selected.kind === 'community'} />;
   const tabs = asArray(options.conversationPanels).map(asRecord).filter(item => asArray(item.targets).includes(selected?.kind));
   const filters = asArray(options.conversationFilters).map(asRecord);
-  const renderConversation = (entry: ConversationEntry) => <button type="button" className={`conversation-row${entry.id === chatId ? ' selected' : ''}`} key={entry.id} aria-current={entry.id === chatId ? 'true' : undefined} onClick={() => select(entry.id)}>
-          <ConversationAvatar size={42} src={entry.avatarDataUrl} kind={entry.kind} label={readableChatTitle(entry.title, entry.id)}/>
-          <span className="conversation-row-copy"><span className="conversation-row-heading"><strong>{readableChatTitle(entry.title, entry.id)}</strong></span>{entry.kind === 'community' ? <span className="conversation-row-context">Community</span> : (entry.messageCount || history.data?.groupSummaries) ? <ConversationPreview count={entry.messageCount} lastMessage={entry.lastMessage} lastMessageAt={entry.lastMessageAt} /> : null}</span>
-        </button>;
+  const renderConversation = (entry: ConversationEntry) => {
+    const knownCount = entry.messageCount > 0 || (entry.kind === 'group'
+      ? Boolean(history.data?.groupSummaries)
+      : history.data?.pageInfo.hasNextPage === false && !search);
+    const summaryOnly = entry.messageCount > 0 && !entry.lastMessage;
+    return <button type="button" className={`conversation-row${entry.id === chatId ? ' selected' : ''}`}
+      key={entry.id} aria-current={entry.id === chatId ? 'true' : undefined} onClick={() => select(entry.id)}>
+      <ConversationAvatar size={42} src={entry.avatarDataUrl} kind={entry.kind} label={readableChatTitle(entry.title, entry.id)}/>
+      <span className={`conversation-row-copy${summaryOnly ? ' summary-only' : ''}`}>
+        <span className="conversation-row-heading"><strong>{readableChatTitle(entry.title, entry.id)}</strong></span>
+        {entry.kind === 'community' ? <span className="conversation-row-context">Community</span>
+          : knownCount ? <ConversationPreview count={entry.messageCount} lastMessage={entry.lastMessage} lastMessageAt={entry.lastMessageAt}/> : null}
+      </span>
+    </button>;
+  };
 
   return <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={310} storageKey="wabp-conversation-list-width">
     <aside className="conversation-rail" aria-label="Conversations">
