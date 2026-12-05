@@ -26,6 +26,8 @@
   "flow.startHelp": "Para sair desta configuração guiada antes de terminar, envia /cancel.",
   "flow.backChoice": "Voltar atrás",
   "flow.skipChoice": "Ignorar esta pergunta",
+  "flow.action.approve": "Escreve CONFIRM para aprovar esta ação ou Cancelar para a recusar.",
+  "flow.action.cancel": "Cancelar",
   "flow.native.choose": "Escolher uma opção",
   "flow.native.confirm": "Confirmar",
   "flow.native.submit": "Enviar",

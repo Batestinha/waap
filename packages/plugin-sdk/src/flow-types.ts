@@ -4,6 +4,8 @@ import type { TranslateFn } from './i18n';
 import type { CommandInteractionPolicy } from './command-interaction';
 
 import type { FlowFormDraft, FlowFormField } from './flow-form';
+import type { FlowOutput, FlowCompletionAction } from './flow-output';
+export type { FlowOutput, FlowCompletionAction } from './flow-output';
 export type { FlowFormAnswers, FlowFormField } from './flow-form';
 
 export type FlowContextRequirement = 'private' | 'group' | 'either';
@@ -48,6 +50,7 @@ export interface FlowStep {
   id: string;
   kind: FlowStepKind;
   confirmationMode?: 'typed' | 'tap' | undefined;
+  introduction?: FlowOutput | ((state: FlowState) => FlowOutput | undefined) | undefined;
   carousel?: { cards: Array<{ imageId: string; description: string; optionIds: string[] }> } | undefined;
   fields?: FlowFormField[] | undefined;
   prompt: string;
@@ -134,6 +137,8 @@ export interface FlowDefinition {
   context: FlowContextRequirement;
   timeoutMinutes: number;
   completionReply?: string | false | undefined;
+  completionOutput?: FlowOutput | ((state: FlowState) => FlowOutput | undefined) | undefined;
+  completionAction?: ((state: FlowState) => FlowCompletionAction | undefined) | undefined;
   steps: Record<string, FlowStep>;
   /** Metadata used by FlowEngine to own scope selection and session binding. */
   scopeDisambiguation?: FlowScopeDisambiguation | undefined;
@@ -179,6 +184,7 @@ export type FlowStepPromptDeliveryStatus =
   | 'delivered';
 
 export interface FlowStepPromptDelivery {
+  introduction?: FlowOutput | null | undefined;
   confirmationMode?: 'typed' | 'tap' | undefined;
   deliveryKey: string;
   stepId: string;

@@ -4,6 +4,7 @@ import type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionI
 export type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 import { formatDescribedFlowChoice } from './flowPromptText';
 import { parseSerializedWhatsAppMessageId } from '../../platform/transport/messageIds';
+import { FLOW_COMPLETION_APPROVAL } from './flowCompletion';
 import { nativeFlowPrompt, nativeFlowStanza, nativeRequestKey, nativeReplySelection, savedFlowReply, type HostFlowPromptInput } from './nativeFlowPrompt';
 import { randomUUID } from 'node:crypto';
 import { CommandConversationService, commandConversationExecution } from '../router/commandConversation';
@@ -1927,8 +1928,12 @@ function resolveSelectedOptionsFromRaw(
 function parseFlowPromptReply(
   body: string,
   options: FlowPromptOption[],
-  flowPrompt: Pick<FlowPrompt, 'minSelections' | 'maxSelections' | 'deliveryPlanJson'>
+  flowPrompt: Pick<FlowPrompt, 'minSelections' | 'maxSelections' | 'deliveryPlanJson' | 'purpose'>
 ): ({ ok: true; selectedOptions: FlowPromptOption[] } | { ok: false; error: ChoiceReplyError }) {
+  if (flowPrompt.purpose === FLOW_COMPLETION_APPROVAL) {
+    const match = options.find(option => option.id.startsWith('confirm:') ? body.trim() === 'CONFIRM' : body.trim() === option.label);
+    return match ? { ok: true, selectedOptions: [match] } : { ok: false, error: { code: 'unrecognized' } };
+  }
   const native = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson)?.primaryParts.find(part => part.messageKind === 'native');
   if (native?.messageKind === 'native') {
     if (native.content.fields) return { ok: false, error: { code: 'unrecognized' } };

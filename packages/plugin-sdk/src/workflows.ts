@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
-export const workflowSourceSchema = z.enum(['assistant', 'poll_outcome']);
+export const workflowSourceSchema = z.enum(['assistant', 'poll_outcome', 'flow_completion']);
 export type WorkflowSource = z.infer<typeof workflowSourceSchema>;
 const id = z.string().trim().min(1).max(200);
 const path = z.array(z.string().min(1).max(200).refine(
@@ -122,6 +122,8 @@ export interface WorkflowPrincipal {
   actorIdentityId: string;
   chatId: string;
   source: WorkflowSource;
+  /** Original plugin recorded on the flow session by its host. */
+  ownerPluginId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
 }

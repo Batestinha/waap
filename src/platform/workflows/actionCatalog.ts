@@ -25,6 +25,7 @@ export class WorkflowActionCatalog {
   async list(principal: WorkflowPrincipal): Promise<AvailableWorkflowAction[]> {
     const available: AvailableWorkflowAction[] = [];
     for (const manifest of this.deps.manifests()) {
+      if (principal.source === 'flow_completion' && principal.ownerPluginId !== manifest.pluginId) continue;
       if (!await this.deps.enabled(manifest.pluginId, principal.scopeId)) continue;
       if (principal.source === 'assistant' && this.deps.assistantIntegrationEnabled
           && !await this.deps.assistantIntegrationEnabled(manifest.pluginId, principal.scopeId)) continue;
@@ -75,9 +76,14 @@ export class WorkflowActionCatalog {
     if (!action) throw new WorkflowActionUnavailableError(`Workflow action is unavailable or unauthorized: ${actionId}@${version}`);
     // Neutral host: the run acts as the plugin declaring the workflow-caller contract for its source.
     // Until a plugin declares it, the caller is the plugin that always played the part (loaded or not, as before).
-    const legacy = LEGACY_PROVIDERS.workflowCaller[principal.source];
-    const caller = hostContractProvider(this.deps.manifests(), workflowCallerContract(principal.source), legacy)?.pluginId
-      ?? legacy[0]!.pluginId;
+    let caller: string;
+    if (principal.source === 'flow_completion') {
+      if (action.pluginId !== principal.ownerPluginId) throw new WorkflowActionUnavailableError('Flow action owner changed.');
+      caller = action.pluginId;
+    } else {
+      const legacy = LEGACY_PROVIDERS.workflowCaller[principal.source];
+      caller = hostContractProvider(this.deps.manifests(), workflowCallerContract(principal.source), legacy)?.pluginId ?? legacy[0]!.pluginId;
+    }
     return this.deps.services.forPlugin(caller).call({
       serviceId: action.serviceId,
       method: action.methods[method],

@@ -215,6 +215,7 @@ import { ASSISTANT_AMBIENT_OWN_MESSAGES_MAX } from '../../platform/nlAssistant/a
 import { LocalPluginMediaStore } from '../../platform/pluginRuntime/runtime/pluginMediaStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import type { PluginGroupDismantleSource } from '../../platform/pluginRuntime/types';
+import { scopedFlowEngine } from '../../adminBot/flows/pluginFlowOwner';
 import { FlowEngine, type FlowPromptLock } from '../../adminBot/flows/flowEngine';
 import { ContactCacheService } from '../../platform/governance/authz/contactCache';
 import { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
@@ -1094,6 +1095,7 @@ async function main(): Promise<void> {
     },
     identityAddresses
   );
+  flowEngine.flowMediaStores = pluginMediaStore;
   flowEngine.configureWorkflowActions({
     manifests: () => loadedPluginManifests,
     enabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
@@ -2760,7 +2762,7 @@ async function main(): Promise<void> {
       router,
       permissions: permissionManager,
       config: pluginDeploymentConfig(config, pluginId, plugin.manifest),
-      flowEngine,
+      flowEngine: scopedFlowEngine(flowEngine, pluginId),
       queue,
       ai: pluginAi(plugin.manifest, i18n, config, pluginManager),
       i18n: pluginLanguageService(i18n, pluginId, config, pluginManager),
@@ -2895,7 +2897,7 @@ async function main(): Promise<void> {
       pluginId,
       manifest: plugin.manifest,
       config: pluginDeploymentConfig(config, pluginId, plugin.manifest),
-      flowEngine,
+      flowEngine: scopedFlowEngine(flowEngine, pluginId),
       logger: logger.child({ pluginId }),
       audit: new PrismaAuditLogger(prisma),
       dataStore,
@@ -2977,7 +2979,7 @@ async function main(): Promise<void> {
       ...shared,
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
       runtimeBindingId: config.RUNTIME_BINDING_ID,
-      flowEngine,
+      flowEngine: scopedFlowEngine(flowEngine, plugin.manifest.pluginId),
       operator: createPluginOperatorCapabilities({ db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID,
         manifest: plugin.manifest, scopeResolver: pluginScopeResolver, archive: chatArchiveExporter,
         archivePolicy: () => runtimeConfig.chatArchivePolicy(config), canReadArchive,

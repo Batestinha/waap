@@ -31,6 +31,8 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'flow.startHelp': 'To leave this guided setup before it finishes, send /cancel.',
   'flow.backChoice': 'Go back',
   'flow.skipChoice': 'Skip this question',
+  'flow.action.approve': 'Type CONFIRM to approve this action, or Cancel to decline.',
+  'flow.action.cancel': 'Cancel',
   'flow.native.choose': 'Choose an option',
   'flow.native.confirm': 'Confirm',
   'flow.native.submit': 'Submit',
