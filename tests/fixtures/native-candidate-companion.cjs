@@ -31,6 +31,18 @@ const reads = new Map([
 createServer((req, res) => {
   const url = new URL(req.url, 'http://fixture');
   const route = req.method + ' ' + decodeURIComponent(url.pathname);
+  if (route === 'POST /v1/send/native-prompt' || route === 'POST /v1/send/text') {
+    let chunks = '';
+    req.on('data', chunk => { chunks += chunk; });
+    req.on('end', () => {
+      const input = JSON.parse(chunks);
+      const key = input.idempotencyKey || 'candidate';
+      const stanza = '3EB0' + require('node:crypto').createHash('sha256').update(key).digest('hex').slice(0,18).toUpperCase();
+      res.writeHead(200, {'content-type':'application/json'});
+      res.end(JSON.stringify({messageId:'true_'+input.chatId+'_'+stanza,deliveryChatId:input.chatId}));
+    });
+    return;
+  }
   req.resume();
   if (route === 'GET /v1/events') {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -40,7 +52,7 @@ createServer((req, res) => {
     return;
   }
   const wid = url.searchParams.get('wid');
-  const value = route === 'GET /v1/contact-aliases' && [chat, owner].includes(wid) ? [wid] : reads.get(route);
+  const value = route === 'GET /v1/contact-aliases' && [chat, owner].includes((wid || '').replace('@c.us','@s.whatsapp.net')) ? [wid,wid.replace('@c.us','@s.whatsapp.net')] : reads.get(route);
   res.writeHead(value === undefined ? 404 : 200, { 'content-type': 'application/json' });
   res.end(JSON.stringify(value ?? { error: 'Unknown fixture operation' }));
 }).listen(32145, '0.0.0.0');

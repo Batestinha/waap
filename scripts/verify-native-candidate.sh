@@ -86,6 +86,7 @@ done
 start bot "${common[@]}" -e WA_WHATSMEOW_DAEMON_URL=http://companion:32145 -e WHATSAPP_ACCOUNT_ID=native-candidate-account -e WHATSAPP_SESSION_ID=native-candidate-session \
   -e RUNTIME_BINDING_ID=native-candidate "$image" node dist/src/runtime/accountRuntime/main.js
 ready bot 3000
+docker exec -i "$network-bot" node < tests/fixtures/native-flow-candidate.cjs
 for pass in 1 2; do
   docker exec "$network-bot" ./node_modules/.bin/tsx scripts/replay-chat-archive.ts --chat 12025550129@c.us --limit 4 --json |
     jq -e 'if .chatCount == 1 and .totals.fetched == 1 and .totals.archived == 1 then true else error("Unexpected archive result " + tostring) end'

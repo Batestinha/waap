@@ -255,6 +255,7 @@ async function main(): Promise<void> {
   flowEngine.flowMediaStores = pluginMediaStore;
   flowEngine.configureWorkflowActions({
     native: new NativeWorkflowActions({ db: prisma, transport, identities: identityAddresses,
+      translatorFor: (actor, scope) => i18n.translatorForIdentity(actor, scope),
       configFor: async (id, scope) => (await pluginManager.resolveConfig(id, scope)).config }),
     manifests: () => pluginRuntime.plugins.map((plugin) => plugin.manifest),
     enabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),

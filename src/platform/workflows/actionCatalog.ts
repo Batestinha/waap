@@ -1,3 +1,4 @@
+import { nativeOperationEnabled } from '../whatsappControls/nativeCapabilityCatalog';
 import type { PluginManifest } from '../pluginRuntime/manifest';
 import { assertWorkflowBindings } from './schemaValidation';
 import { LEGACY_PROVIDERS, hostContractProvider, workflowCallerContract } from '../pluginRuntime/hostContracts';
@@ -35,6 +36,8 @@ export class WorkflowActionCatalog {
       for (const declaration of manifest.workflowActions ?? []) {
         const action = workflowActionDeclarationSchema.parse(declaration);
         if (!action.sources.includes(principal.source)) continue;
+        if (action.nativeOperation && (!action.requiredPermissions.length ||
+          !nativeOperationEnabled(principal.runtimeBindingId, 'flow', action.nativeOperation))) continue;
         try {
           await this.deps.authorize(principal, manifest.pluginId, action.requiredPermissions, action.requiredBotCapabilities);
           available.push({ ...action, pluginId: manifest.pluginId });
@@ -79,7 +82,20 @@ export class WorkflowActionCatalog {
     if (!action) throw new WorkflowActionUnavailableError(`Workflow action is unavailable or unauthorized: ${actionId}@${version}`);
     if (action.nativeOperation) {
       if (!this.deps.native || principal.source !== 'flow_completion') throw new WorkflowActionUnavailableError('Native workflow operations are unavailable.');
-      return this.deps.native.call(principal,action,method,input);
+      let request = input;
+      if (action.nativeEventSource && action.nativeOperation === 'event.create' && method !== 'inspect') {
+        const source = action.nativeEventSource;
+        const service = this.deps.manifests().find(m => m.pluginId === action.pluginId)?.services?.find(s => s.serviceId === source.serviceId);
+        if (!service?.methods.some(m => m.name === source.method && m.access === 'read')) throw new WorkflowActionUnavailableError('Missing event source.');
+        const args = input as { input: Record<string, unknown> };
+        const current = await this.deps.services.forPlugin(action.pluginId).call<Record<string, unknown>>({
+          ...source, scopeId: principal.scopeId, actorIdentityId: principal.actorIdentityId,
+          groupId:principal.groupId, groupWid:principal.groupWid, input:{eventKey:args.input.eventKey}
+        });
+        if (typeof current.eventKey !== 'string' || current.eventKey !== args.input.eventKey) throw new WorkflowActionUnavailableError('Associated event changed.');
+        request = {...args, input:current};
+      }
+      return this.deps.native.call(principal,action,method,request);
     }
     // Neutral host: the run acts as the plugin declaring the workflow-caller contract for its source.
     // Until a plugin declares it, the caller is the plugin that always played the part (loaded or not, as before).

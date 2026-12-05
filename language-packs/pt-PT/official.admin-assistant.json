@@ -1,4 +1,11 @@
 {
+  "official.admin-assistant.flow.body": "Que texto deve o bot publicar?",
+  "official.admin-assistant.flow.name": "Que nome deve ter o novo subgrupo?",
+  "official.admin-assistant.flow.child": "Indica o ID WABP do grupo inscrito.",
+  "official.admin-assistant.flow.visibility": "Quem pode ver este subgrupo na comunidade?",
+  "official.admin-assistant.flow.hidden": "Apenas membros do subgrupo",
+  "official.admin-assistant.flow.visible": "Todos os membros da comunidade",
+  "official.admin-assistant.flow.unavailable": "Esta ação está indisponível neste grupo.",
   "official.admin-assistant.channel.post.title": "Publicar no canal configurado",
   "official.admin-assistant.channel.post.description": "Publica uma mensagem de texto no canal WhatsApp autorizado para este âmbito.",
   "official.admin-assistant.subgroup.create.title": "Criar um subgrupo da comunidade",

@@ -21,6 +21,8 @@ export const workflowActionDeclarationSchema = z.object({
   sources: z.array(workflowSourceSchema).min(1),
   serviceId: id,
   nativeOperation: z.enum(nativeWorkflowOperations).optional(),
+  /** Owning plugin's read method for the current authorized event schedule and destination. */
+  nativeEventSource: z.object({ serviceId: id, method: id }).strict().optional(),
   nativeEventMirror: z.enum(['edit','cancel']).optional(),
   methods: z.object({ describe: id, prepare: id, execute: id, inspect: id }).strict(),
   inputSchema: jsonRecord,

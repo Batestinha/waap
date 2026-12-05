@@ -1,9 +1,16 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { flowFormFieldsSchema, validateFlowForm, type FlowFormField } from '../../../packages/plugin-sdk/src/flow-form';
+import {
+  flowFormFieldsSchema,
+  validateFlowForm,
+  type FlowFormField
+} from '../../../packages/plugin-sdk/src/flow-form';
 import type { FlowPromptOption, FlowPromptPromptInput } from '../../../packages/plugin-sdk/src/flow-prompts';
 import type { TranslateFn } from '../../../packages/plugin-sdk/src/i18n';
-import { nativeCarouselSchema, nativeWebMessageSchema } from '../../platform/whatsappControls/nativeWebMessages';
+import {
+  nativeCarouselSchema,
+  nativeWebMessageSchema
+} from '../../platform/whatsappControls/nativeWebMessages';
 import type { FlowStep } from '../../../packages/plugin-sdk/src/flow-types';
 import { nativePromptSchema } from '../../platform/whatsappControls/nativePrompts';
 import { nativeOperationEnabled } from '../../platform/whatsappControls/nativeCapabilityCatalog';
@@ -18,12 +25,14 @@ export interface HostFlowPromptInput extends FlowPromptPromptInput {
   nativeSpec?: FlowPresentationSpec | undefined;
 }
 
-export const nativeFlowContent = z.object({
-  prompt: z.union([nativePromptSchema, nativeCarouselSchema]),
-  optionIds: z.array(z.string()).min(1),
-  fields: flowFormFieldsSchema.optional(),
-  confirmation: z.boolean().optional()
-}).strict();
+export const nativeFlowContent = z
+  .object({
+    prompt: z.union([nativePromptSchema, nativeCarouselSchema]),
+    optionIds: z.array(z.string()).min(1),
+    fields: flowFormFieldsSchema.optional(),
+    confirmation: z.boolean().optional()
+  })
+  .strict();
 export type NativeFlowContent = z.infer<typeof nativeFlowContent>;
 
 export function nativeFlowStanza(key: string): string {
@@ -31,46 +40,79 @@ export function nativeFlowStanza(key: string): string {
 }
 
 export function nativeRequestKey(binding: string, chat: string, deliveryKey: string): string {
-  return 'flow-native-v1:' + createHash('sha256').update(JSON.stringify([binding, chat, deliveryKey])).digest('hex');
+  return (
+    'flow-native-v1:' +
+    createHash('sha256')
+      .update(JSON.stringify([binding, chat, deliveryKey]))
+      .digest('hex')
+  );
 }
 
 export function nativeFlowPrompt(input: {
-  binding?: string | undefined; options: FlowPromptOption[]; question: string;
-  spec?: FlowPresentationSpec | undefined; t: TranslateFn
+  binding?: string | undefined;
+  options: FlowPromptOption[];
+  question: string;
+  spec?: FlowPresentationSpec | undefined;
+  t: TranslateFn;
 }): NativeFlowContent | undefined {
   if (!input.binding || !input.question.trim()) return;
   const { spec, options, t } = input;
   if (spec?.kind === 'carousel') {
     if (!nativeOperationEnabled(input.binding, 'flow', 'carousel')) return;
     const byId = new Map(options.map((option, i) => [option.id, { id: 'w' + (i + 1), title: option.label }]));
-    const allIds = spec.cards.flatMap(card => card.optionIds);
-    if (new Set(allIds).size !== options.length || allIds.length !== options.length || allIds.some(id => !byId.has(id))) return;
-    const parsed = nativeWebMessageSchema.safeParse({ kind: 'carousel', body: input.question,
-      cards: spec.cards.map(card => ({ imageId: card.imageId, description: card.description, choices: card.optionIds.map(id => byId.get(id)) })) });
-    if (parsed.success && parsed.data.kind === 'carousel') return { prompt: parsed.data, optionIds: options.map(o => o.id) };
+    const allIds = spec.cards.flatMap((card) => card.optionIds);
+    if (
+      new Set(allIds).size !== options.length ||
+      allIds.length !== options.length ||
+      allIds.some((id) => !byId.has(id))
+    )
+      return;
+    const parsed = nativeWebMessageSchema.safeParse({
+      kind: 'carousel',
+      body: input.question,
+      cards: spec.cards.map((card) => ({
+        imageId: card.imageId,
+        description: card.description,
+        choices: card.optionIds.map((id) => byId.get(id))
+      }))
+    });
+    if (parsed.success && parsed.data.kind === 'carousel')
+      return { prompt: parsed.data, optionIds: options.map((o) => o.id) };
     return;
   }
   const kind = spec?.kind === 'form' ? 'inline-form' : options.length <= 3 ? 'buttons' : 'list';
   if (!nativeOperationEnabled(input.binding, 'flow', kind)) return;
   const title = t('core.flow.native.choose');
-  const descriptions = options.filter(o => o.description).map(o => o.label + ' — ' + o.description);
+  const descriptions = options.filter((o) => o.description).map((o) => o.label + ' — ' + o.description);
   const body = [input.question, ...descriptions].join('\n');
   const choices = options.map((o, i) => ({ id: 'w' + (i + 1), title: o.label }));
   const common = { title, body };
-  const proposal = spec?.kind === 'form'
-    ? { ...common, kind, fields: spec.fields.map(({ required: _required, ...field }) => ({ ...field, customAnswer: false })) }
-    : { ...common, kind, format: 'native', choices, ...(kind === 'list' ? { openLabel: title } : {}) };
+  const proposal =
+    spec?.kind === 'form'
+      ? {
+          ...common,
+          kind,
+          fields: spec.fields.map(({ required: _required, ...field }) => ({ ...field, customAnswer: false }))
+        }
+      : { ...common, kind, format: 'native', choices, ...(kind === 'list' ? { openLabel: title } : {}) };
   const parsed = nativePromptSchema.safeParse(proposal);
   if (!parsed.success) return;
-  return { prompt: parsed.data, optionIds: options.map(o => o.id),
+  return {
+    prompt: parsed.data,
+    optionIds: options.map((o) => o.id),
     ...(spec?.kind === 'form' ? { fields: spec.fields } : {}),
-    ...(spec?.kind === 'confirm' ? { confirmation: true } : {}) };
+    ...(spec?.kind === 'confirm' ? { confirmation: true } : {})
+  };
 }
 
-export const savedFlowReply = z.object({
-  voterWid: z.string(), voterIdentityId: z.string(), optionId: z.string(),
-  answers: z.record(z.union([z.string(),z.array(z.string())])).optional()
-}).strict();
+export const savedFlowReply = z
+  .object({
+    voterWid: z.string(),
+    voterIdentityId: z.string(),
+    optionId: z.string(),
+    answers: z.record(z.union([z.string(), z.array(z.string())])).optional()
+  })
+  .strict();
 
 export function nativeReplySelection(content: NativeFlowContent, incoming: NormalizedMessage) {
   if (content.fields) {
@@ -83,15 +125,22 @@ export function nativeReplySelection(content: NativeFlowContent, incoming: Norma
   if (response?.kind !== 'interactive_response') return;
   const control = response.response.controlType;
   // Android Business quick replies can arrive as TemplateButtonReplyMessage.
-  if (content.prompt.kind === 'list' ? control !== 'list' : control !== 'button' && control !== 'template') return;
+  if (content.prompt.kind === 'list' ? control !== 'list' : control !== 'button' && control !== 'template')
+    return;
   const wireId = response.response.selectedId;
-  const offered = content.prompt.kind === 'carousel' ? content.prompt.cards.flatMap(card => card.choices)
-    : content.prompt.kind === 'list' || content.prompt.kind === 'buttons' ? content.prompt.choices : [];
-  if (!offered.some(choice => choice.id === wireId) || !wireId || !/^w[1-9]\d*$/.test(wireId)) return;
+  const offered =
+    content.prompt.kind === 'carousel'
+      ? content.prompt.cards.flatMap((card) => card.choices)
+      : content.prompt.kind === 'list' || content.prompt.kind === 'buttons'
+        ? content.prompt.choices
+        : [];
+  if (!offered.some((choice) => choice.id === wireId) || !wireId || !/^w[1-9]\d*$/.test(wireId)) return;
   const optionId = content.optionIds[Number(wireId.slice(1)) - 1];
   return optionId ? { optionId } : undefined;
 }
 
 export function isStructuredFlowReply(incoming: NormalizedMessage): boolean {
-  return incoming.payload?.kind === 'interactive_response' || incoming.nativeContent?.kind === 'form-response';
+  return (
+    incoming.payload?.kind === 'interactive_response' || incoming.nativeContent?.kind === 'form-response'
+  );
 }
