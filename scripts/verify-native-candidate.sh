@@ -21,7 +21,13 @@ start() {
 start pg --mount "type=bind,source=$PWD/prisma/migrations,target=/fixture-migrations,readonly" -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD=fixture -e POSTGRES_DB=native_fixture \
   docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
 start redis docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
-for i in {1..45}; do docker exec "$network-pg" pg_isready -U fixture >/dev/null 2>&1 && break; sleep 1; done
+# The image starts a temporary Unix-socket-only server while it creates the database.
+# TCP becomes ready after the final server has taken over.
+for i in {1..45}; do
+  if docker exec "$network-pg" pg_isready -h 127.0.0.1 -U fixture -d native_fixture >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+docker exec "$network-pg" pg_isready -h 127.0.0.1 -U fixture -d native_fixture >/dev/null
 common=(-e 'DATABASE_URL=postgresql://fixture:fixture@pg:5432/native_fixture?sslmode=disable' -e REDIS_URL=redis://redis:6379
   -e SECRET_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000
   -e WABS_DISABLED=true -e BOT_INTERNAL_ADMIN_TOKEN=isolated-native-runner-token -e WABP_NATIVE_FIXTURE_BINDINGS=native-candidate
