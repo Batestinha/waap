@@ -78,6 +78,20 @@ const { PrismaClient }=require('@prisma/client'); const db=new PrismaClient();
   await db.whatsAppAccount.create({data:{id:'native-candidate-account',displayName:'Fixture',phoneNumber:'12025550178'}});
   await db.whatsAppSession.create({data:{id:'native-candidate-session',whatsAppAccountId:'native-candidate-account',localAuthPath:'data/wwebjs_auth/fixture'}});
   await db.runtimeBinding.create({data:{id:'native-candidate',whatsAppAccountId:'native-candidate-account',whatsAppSessionId:'native-candidate-session'}});
+  // Seed the previous account's installed pack before starting the rebuilt runtime.
+  const {I18nService} = require('./dist/src/platform/i18n/i18nService');
+  const {MessageCatalogService} = require('./dist/src/platform/i18n/messageCatalogs');
+  const account='native-candidate-account';
+  await new I18nService({db,whatsAppAccountId:account}).installFromDirectory('/app/language-packs/pt-PT');
+  const pack=await db.languagePackInstallation.findFirstOrThrow({where:{whatsAppAccountId:account,locale:'pt-PT'}});
+  const previous=structuredClone(pack.sourceCatalogsJson);
+  delete previous.core['flow.form.multiple'];
+  const edited=structuredClone(previous);
+  edited.core['flow.startHelp']='Ajuda da comunidade de teste.';
+  await db.languagePackInstallation.update({where:{id:pack.id},data:{catalogsJson:edited,sourceCatalogsJson:previous}});
+  await new MessageCatalogService(db,account).initialize('core',{
+    en:{'core.flow.startHelp':'Old fixture start help.'},'pt-PT':{'core.flow.startHelp':edited.core['flow.startHelp']}
+  });
   for (const number of ['12025550129','12025550178']) {
     const aliases = ['c.us','s.whatsapp.net'].map(domain => ({wid:number+'@'+domain,source:'candidate-fixture'}));
     await db.waIdentity.create({data:{wid:aliases[0].wid,aliases:{create:aliases}}});

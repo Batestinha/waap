@@ -90,23 +90,15 @@ const db = new PrismaClient();
   const binding = 'native-candidate',
     peer = '12025550129@c.us';
   const i18n = new I18nService({ db, whatsAppAccountId: 'native-candidate-account' });
-  await i18n.installFromDirectory('/app/language-packs/pt-PT');
+  // Read the catalogs that the running account reconciled on startup.
+  await i18n.loadInstalledLanguagePacks();
   const installed = await db.languagePackInstallation.findFirstOrThrow({
     where: { whatsAppAccountId: 'native-candidate-account', locale: 'pt-PT' }
   });
   const key = 'flow.form.multiple';
-  const stale = JSON.parse(JSON.stringify(installed.catalogsJson));
-  assert.equal(typeof stale.core[key], 'string');
-  delete stale.core[key];
-  await db.languagePackInstallation.update({
-    where: { id: installed.id },
-    data: { catalogsJson: stale, sourceCatalogsJson: stale }
-  });
-  await i18n.refreshSourceBackedLanguagePacks();
-  await i18n.reloadInstalledLanguagePacks();
   const t = i18n.translator('pt-PT');
-  const refreshed = await db.languagePackInstallation.findUniqueOrThrow({ where: { id: installed.id } });
-  assert.equal(t('core.' + key), refreshed.catalogsJson.core[key]);
+  assert.equal(t('core.' + key), installed.catalogsJson.core[key]);
+  assert.equal(t('core.flow.startHelp'), 'Ajuda da comunidade de teste.');
   assert.match(t('core.' + key), /vírgulas/);
   const transport = new WhatsmeowRpcAdapter(loadConfig(), {
     spawnDaemon: false,
