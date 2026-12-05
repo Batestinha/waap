@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as pause } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
@@ -10,8 +11,16 @@ import { readViewerIdentity } from './viewerIdentity';
 import { LEASE_KEY, leaseSchema, monitorLock, TEMPORARY_RUNTIME_KEY, temporaryRuntimeSchema } from './runtime';
 
 const pendingProviderReport = z.object({ sessionReadyState: z.enum(['not-started', 'client-created']) });
+const startingProviderReport = z.object({ sessionReadyState: z.literal('client-created') });
 const descriptors = ACTIVE_WEB_PRIVATE_PROBES.map(probe => probe.id);
 const DAY = 24 * HOUR;
+/**
+ * How long a woken Web provider may take to finish syncing. The probe read starts an idle provider, and whatsapp-web.js
+ * resolves `initialize()` before the session syncs, so the first answer is `client-created`. On 12-05 a test account's
+ * provider was ready ~40 s after its bot started; the checks after a release read it in that window and fell back to
+ * the console viewer, which made the private-probe check depend on a linked viewer profile.
+ */
+export const PROBE_READY_WAIT = { limitMs: 90_000, pollMs: 5_000 };
 
 interface Checks {
   prepareRuntime(sessionId: string, signal: AbortSignal): Promise<void>;
@@ -21,6 +30,19 @@ interface Checks {
   viewport(sessionId: string, signal: AbortSignal, checkIdleProbes: boolean, groupName?: string): Promise<ViewportResult>;
   /** Failed suites; plain names are accepted from callers that have no output. */
   suites(signal: AbortSignal): Promise<Array<string | WebCompatibilitySuiteFailure>>;
+  probeReadyWait?: typeof PROBE_READY_WAIT;
+}
+
+/** The runtime's own probe report, once a provider that the read just woke has finished starting, or the last answer. */
+async function runtimeProbes(checks: Pick<Checks, 'probes' | 'probeReadyWait'>, sessionId: string, signal: AbortSignal): Promise<unknown> {
+  const { limitMs, pollMs } = checks.probeReadyWait ?? PROBE_READY_WAIT;
+  let sample = await checks.probes(sessionId);
+  const deadline = Date.now() + limitMs;
+  while (startingProviderReport.safeParse(sample).success && Date.now() + pollMs <= deadline) {
+    await pause(pollMs, undefined, { signal });
+    sample = await checks.probes(sessionId);
+  }
+  return sample;
 }
 
 async function checkAccount(account: AccountReport, checks: Checks, signal: AbortSignal, observed: Set<string>): Promise<void> {
@@ -32,7 +54,7 @@ async function checkAccount(account: AccountReport, checks: Checks, signal: Abor
     if (account.probesBuild) observed.add(account.probesBuild);
   };
   try {
-    const sample = await checks.probes(account.sessionId);
+    const sample = await runtimeProbes(checks, account.sessionId, signal);
     checkViewerProbes = pendingProviderReport.safeParse(sample).success;
     if (checkViewerProbes) account.issues.probeSession = 'The Web provider is not ready. A connected test viewer is needed to check its probes.';
     else recordProbes(sample, 'runtime');
