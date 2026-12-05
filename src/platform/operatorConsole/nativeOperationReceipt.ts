@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { isPrivateMessageHeldError } from '../transport/privateMessageSafety';
+import {
+  isDefinitelyNotAttemptedTransportRateLimitError,
+  isDefinitelyNotSentTransportError,
+  isTransportProviderUnavailableError
+} from '../transport/transportErrors';
 
 function fingerprint(input: unknown): string {
   const serialized = JSON.stringify(input, (_key, value: unknown) =>
@@ -8,6 +14,19 @@ function fingerprint(input: unknown): string {
       : value
   );
   return createHash('sha256').update(serialized).digest('hex');
+}
+
+/**
+ * True only for failures that prove WhatsApp received nothing: a pace hold, a refusal before the send,
+ * a provider that was not ready (the router tries the next provider on this too), or a missing capability.
+ * Anything else may have reached WhatsApp, so it must not be sent again without evidence.
+ */
+export function nativeDispatchSentNothing(error: unknown): boolean {
+  return isPrivateMessageHeldError(error)
+    || isDefinitelyNotSentTransportError(error)
+    || isDefinitelyNotAttemptedTransportRateLimitError(error)
+    || isTransportProviderUnavailableError(error)
+    || (error instanceof Error && error.name === 'TransportCapabilityError');
 }
 
 export async function readNativeOperation(db: Pick<PrismaClient, 'jobRecord'>, binding: string, requestId: string) {
@@ -70,9 +89,12 @@ export async function executeNativeOnce(
     });
     return { operationId: id, result };
   } catch (error) {
+    // Nothing reached WhatsApp, so the same intent may be sent later; otherwise the outcome is unknown.
     await db.jobRecord.update({
       where: { id },
-      data: { status: 'FAILED', lastError: 'Dispatch outcome requires reconciliation.' }
+      data: nativeDispatchSentNothing(error)
+        ? { status: 'PENDING', lastError: 'Not sent: ' + (error instanceof Error ? error.message : String(error)).slice(0, 500) }
+        : { status: 'FAILED', lastError: 'Dispatch outcome requires reconciliation.' }
     });
     throw error;
   }

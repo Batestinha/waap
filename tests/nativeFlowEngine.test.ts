@@ -18,6 +18,8 @@ import {
 import { resolveFlowFormSubmission, resolveFlowStepInput } from '../packages/plugin-sdk/src/flow-input';
 import type { FlowDefinition, FlowState } from '../packages/plugin-sdk/src/flow-types';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { TransportDeliveryError } from '../src/platform/transport/transportErrors';
+import { PrivateMessageHeldError } from '../src/platform/transport/privateMessageSafety';
 
 const t = (key: string) => key;
 const fields: FlowFormField[] = [
@@ -71,6 +73,11 @@ function incoming(chat: string, parent: string, selectedId: string): NormalizedM
     payload: { version: 1, kind: 'interactive_response', response: { controlType: 'template', selectedId } }
   };
 }
+function typed(chat: string, body: string): NormalizedMessage {
+  const { replyTo: _replyTo, payload: _payload, ...message } = incoming(chat, 'unused', '');
+  return { ...message, body };
+}
+const refused = () => new TransportDeliveryError('Invalid prompt destination or content', 'not_sent', 'http_client_rejected');
 afterEach(() => vi.unstubAllEnvs());
 
 describe('native flow presentation and shared reducer', () => {
@@ -295,5 +302,70 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     await manager.prompt(input, transport);
     expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
     expect((await db.flowPrompt.findUniqueOrThrow({ where: { id: parent.id } })).status).toBe('LOCKED');
+  });
+  it('sends a held native control once pacing admits it, under the same reserved parent', async () => {
+    const input = {
+      purpose: binding,
+      question: 'Held',
+      options: [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }],
+      recipientWids: [peer],
+      eligibleVoterIdentityIds: [actor],
+      questionSendOptions: { idempotencyKey: randomUUID() },
+      announceLock: false
+    };
+    transport.sendNativePrompt.mockReset()
+      .mockRejectedValueOnce(new PrivateMessageHeldError({ retryAt: new Date(Date.now() + 60_000), reason: 'spacing', audience: 'contact' }))
+      .mockImplementation(async (chat, _prompt, key) => ({ messageId: 'true_' + chat + '_' + nativeFlowStanza(key) }));
+    await expect(manager.prompt(input, transport)).rejects.toThrow(/held/);
+    await manager.prompt(input, transport);
+    expect(transport.sendNativePrompt).toHaveBeenCalledTimes(2);
+    expect(transport.sendNativePrompt.mock.calls[1]![2]).toBe(transport.sendNativePrompt.mock.calls[0]![2]);
+    const prompt = await db.flowPrompt.findFirstOrThrow({ where: { deliveryKey: input.questionSendOptions.idempotencyKey } });
+    expect(prompt.status).toBe('OPEN');
+    // The parent stays reserved, so the recipient's reply still finds this prompt.
+    expect(await manager.observeNativeReply(incoming(peer, prompt.nativeStanzaId!, 'w2'), transport)).toMatchObject({ handled: true, locked: true });
+  });
+  it('sends a refused native choice as the poll it would otherwise be, and never offers the refused control again', async () => {
+    const input = {
+      purpose: binding,
+      question: 'Refused',
+      options: [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }],
+      recipientWids: [peer],
+      eligibleVoterIdentityIds: [actor],
+      questionSendOptions: { idempotencyKey: randomUUID() },
+      announceLock: false
+    };
+    const before = transport.sentMessages.length;
+    transport.sendNativePrompt.mockReset().mockRejectedValue(refused());
+    await manager.prompt(input, transport);
+    await manager.prompt(input, transport);
+    expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
+    expect(transport.sentMessages.slice(before).map((message) => message.kind)).toEqual(['poll']);
+    const prompt = await db.flowPrompt.findFirstOrThrow({ where: { deliveryKey: input.questionSendOptions.idempotencyKey } });
+    expect(prompt).toMatchObject({ status: 'OPEN', nativeBindingId: null, nativeStanzaId: null });
+    expect(parseFlowPromptDeliveryPlan(prompt.deliveryPlanJson)?.presentationDecisions[0]).toMatchObject({ mode: 'poll', reason: 'native_content_limits' });
+  });
+  it('continues a refused native form as typed questions, and /back still leaves the typed form', async () => {
+    const def: FlowDefinition = {
+      ...form,
+      flowType: binding + '-form',
+      initialStepId: 'name',
+      steps: { name: { id: 'name', kind: 'text', prompt: 'Name', nextStepId: 'survey' }, ...form.steps }
+    };
+    engine.register(def);
+    transport.sendNativePrompt.mockReset().mockRejectedValue(refused());
+    const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
+    await engine.handleFlowInput(typed(peer, 'Ada'), 'Ada').catch(() => undefined);
+    expect(await engine.ensureSessionStepPromptDelivered(flowSessionId)).toBe(true);
+    expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
+    const session = async () => (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
+    expect(await session()).toMatchObject({ currentStepId: 'survey', formDraft: { mode: 'text', cursor: 0 } });
+    expect(await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'survey' } })).toMatchObject({ status: 'CANCELLED' });
+    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: expect.stringContaining('1. A') } });
+    await engine.handleFlowInput(typed(peer, '1'), '1');
+    expect(await session()).toMatchObject({ currentStepId: 'survey', formDraft: { mode: 'text', cursor: 1, answers: { one: ['a'] } } });
+    await engine.handleFlowInput(typed(peer, '/back'), '/back');
+    await engine.handleFlowInput(typed(peer, '/back'), '/back');
+    expect(await session()).toMatchObject({ currentStepId: 'name' });
   });
 });
