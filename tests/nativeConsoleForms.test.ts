@@ -64,7 +64,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('durable incoming fo
   it('scopes the archive parent and deduplicates concurrent operators across reloads', async () => {
     const db = new PrismaClient({ datasourceUrl: process.env.WABP_NATIVE_TEST_DATABASE_URL! });
     const id = randomUUID(),
-      chat = '10000000001@c.us',
+      chat = '10000000001@lid',
       waMsgId = 'false_' + chat + '_stanza';
     try {
       await db.whatsAppAccount.create({ data: { id } });
@@ -77,7 +77,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('durable incoming fo
           chatId: chat,
           waMsgId,
           fromMe: false,
-          authorWid: chat,
+          authorWid: '10000000001:12@lid',
           timestamp: new Date(),
           messageType: 'interactive'
         }
@@ -96,7 +96,9 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('durable incoming fo
           nativeContentJson: { kind: 'form-offer', prompt: form }
         }
       });
-      expect((await readFormParent(db, id, chat, waMsgId)).parentId).toBe('stanza');
+      expect(await readFormParent(db, id, chat, waMsgId)).toMatchObject({ parentId: 'stanza', participant: chat });
+      await db.waMessage.update({ where: { id: parent.id }, data: { authorWid: '10000000001:2@c.us' } });
+      expect((await readFormParent(db, id, chat, waMsgId)).participant).toBe('10000000001@s.whatsapp.net');
       await expect(readFormParent(db, id, '10000000002@c.us', waMsgId)).rejects.toThrow();
       await expect(readFormParent(db, 'wrong', chat, waMsgId)).rejects.toThrow();
       const outbox = new OutboxService(db, undefined, id);
