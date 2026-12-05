@@ -1,3 +1,4 @@
+import { nativeContentSchema } from '../whatsappControls/nativeContent';
 import { publicMessageText } from './chatArchiveMessagePreview';
 import type { ArchivedStickerMessage } from './archivedStickerSend';
 import { ChatArchiveSkipReason, ChatArchiveScopePolicy, ChatArchivePolicy, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
@@ -938,6 +939,8 @@ export class ChatArchiveService {
   ): Promise<ChatArchiveWriteResult> {
     if (!await this.sensitiveMessages.sanitize(message)) return skipped(message, 'redacted-message');
     const bodyText = archiveBodyText(message);
+    const parsedNative = nativeContentSchema.safeParse('nativeContent' in message ? message.nativeContent : undefined);
+    const nativeData = parsedNative.success ? {nativeContentJson:parsedNative.data} : {};
     const searchText = archiveSearchText(message, bodyText);
 
     const expiresAt = options.expiresAt ?? resolveExpiresAt(message.timestamp, options.retentionDays);
@@ -1252,6 +1255,7 @@ export class ChatArchiveService {
             bodyText: mergedBodyText,
             searchText: mergedSearchText,
             bodyLength: Array.from(mergedBodyText).length,
+            ...nativeData,
             ...(options.language ? { language: options.language } : {}),
             ...(expiresAt ? { expiresAt } : {})
           },
@@ -1265,6 +1269,7 @@ export class ChatArchiveService {
             bodyText: mergedBodyText,
             searchText: mergedSearchText,
             bodyLength: Array.from(mergedBodyText).length,
+            ...nativeData,
             language: options.language ?? existingMessage?.searchDocument?.language ?? null,
             expiresAt: expiresAt ?? existingMessage?.searchDocument?.expiresAt ?? null,
             redactedAt: null,
@@ -2523,6 +2528,7 @@ export class ChatArchiveService {
             bodyText: '',
             searchText: '',
             bodyLength: 0,
+            nativeContentJson: Prisma.DbNull,
             redactedAt
           }
         })
@@ -2638,6 +2644,7 @@ export class ChatArchiveService {
             bodyText: '',
             searchText: '',
             bodyLength: 0,
+            nativeContentJson: Prisma.DbNull,
             redactedAt: now
           }
         });

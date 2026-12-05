@@ -293,6 +293,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/contact-aliases", s.handleContactAliases)
 	mux.HandleFunc("GET /v1/is-known-contact", s.handleIsKnownContact)
 	mux.HandleFunc("POST /v1/contacts/save", s.handleSaveContact)
+	mux.HandleFunc("POST /v1/send/native-prompt", s.handleNativePrompt)
+	mux.HandleFunc("POST /v1/account/native", s.handleNativeAccount)
 	mux.HandleFunc("POST /v1/contacts/settings", s.handleNativeContactSettings)
 	mux.HandleFunc("POST /v1/chats/settings", s.handleNativeChatSettings)
 	mux.HandleFunc("POST /v1/groups/settings/workflow", s.handleNativeGroupWorkflow)
@@ -4914,6 +4916,21 @@ func normalizeMessageWithTargetResolver(
 			}
 		}
 	}
+	native, nativeBody := nativeMessageContent(event.Message, 0)
+	if native == nil {
+		native, nativeBody = nativeMessageContent(event.RawMessage, 0)
+	}
+	if native != nil {
+		if native.Kind == "rich-table" && (event.Info.MsgBotInfo.EditType == types.EditTypeFirst || event.Info.MsgBotInfo.EditType == types.EditTypeInner) {
+			native = nil
+		} else {
+			messageType = native.Kind
+			body = nativeBody
+			if native.Kind == "rich-table" && event.Info.MsgBotInfo.EditTargetID != "" {
+				messageID = serializeMessageID(event.Info.IsFromMe, chatID, event.Info.MsgBotInfo.EditTargetID, senderWid)
+			}
+		}
+	}
 	context := "private"
 	if event.Info.IsGroup || strings.HasSuffix(chatID, "@g.us") {
 		context = "group"
@@ -4933,6 +4950,7 @@ func normalizeMessageWithTargetResolver(
 		Type:              messageType,
 		Body:              body,
 		Payload:           payload,
+		NativeContent:     native,
 		HasMedia:          media != nil || messageType == "sticker_pack" || messageHasInlineCardJPEG(event.Message) || messageHasInlineCardJPEG(event.RawMessage) || messageHasInlineCardJPEG(event.SourceWebMsg.GetMessage()),
 		Media:             media,
 		Links:             extractMessageLinks(body),
@@ -5380,6 +5398,23 @@ func normalizedInteractiveResponsePayload(message *waE2E.Message) *rpc.Normalize
 	for _, wrapped := range wrappedMessages(message) {
 		if payload := normalizedInteractiveResponsePayload(wrapped); payload != nil {
 			return payload
+		}
+	}
+	if reply := message.GetInteractiveResponseMessage(); reply != nil {
+		flow := reply.GetNativeFlowResponseMessage()
+		if flow.GetName() == "quick_reply" || flow.GetName() == "single_select" {
+			var selection struct {
+				ID          string `json:"id"`
+				Title       string `json:"title"`
+				DisplayText string `json:"display_text"`
+			}
+			if len(flow.GetParamsJSON()) <= 8192 && json.Unmarshal([]byte(flow.GetParamsJSON()), &selection) == nil && selection.ID != "" {
+				kind := "button"
+				if flow.GetName() == "single_select" {
+					kind = "list"
+				}
+				return &rpc.NormalizedInteractiveResponsePayload{ControlType: kind, SelectedID: selection.ID, SelectedLabel: firstNonEmpty(selection.Title, selection.DisplayText)}
+			}
 		}
 	}
 	if response := message.GetButtonsResponseMessage(); response != nil {
@@ -5834,6 +5869,9 @@ func messageContextInfo(message *waE2E.Message) *waE2E.ContextInfo {
 		return response.GetContextInfo()
 	}
 	if response := message.GetTemplateButtonReplyMessage(); response != nil {
+		return response.GetContextInfo()
+	}
+	if response := message.GetInteractiveResponseMessage(); response != nil {
 		return response.GetContextInfo()
 	}
 	if bundle := message.GetMessageHistoryBundle(); bundle != nil {

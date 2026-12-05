@@ -1,0 +1,38 @@
+import { createHash } from 'node:crypto';
+import type { Prisma, PrismaClient } from '@prisma/client';
+
+function fingerprint(input: unknown): string {
+  const serialized = JSON.stringify(input, (_key, value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)))
+      : value);
+  return createHash('sha256').update(serialized).digest('hex');
+}
+
+export async function executeNativeOnce(
+  db: Pick<PrismaClient, 'jobRecord'>, binding: string, requestId: string, input: unknown,
+  execute: () => Promise<unknown>,
+  receipt: (result: unknown) => Prisma.InputJsonValue = () => ({ requested: true })
+): Promise<unknown> {
+  const id = 'native-intent-' + fingerprint([binding, requestId]);
+  const digest = fingerprint(input);
+  try {
+    await db.jobRecord.create({data:{id, type:'whatsapp.native.intent.v1', status:'RUNNING', attempts:1,
+      payloadJson:{binding, digest}}});
+  } catch (error) {
+    if ((error as {code?:string}).code !== 'P2002') throw error;
+    const job=await db.jobRecord.findUniqueOrThrow({where:{id}});
+    const saved=job.payloadJson as {digest:string; result?:unknown};
+    if (digest!==saved.digest) throw Object.assign(new Error('Request ID already belongs to another operation.'),{statusCode:409});
+    if (job.status==='COMPLETED') return {operationId:id, result:saved.result, replay:true};
+    return {operationId:id, state:'reconciliation_required'};
+  }
+  try {
+    const result=await execute();
+    await db.jobRecord.update({where:{id},data:{status:'COMPLETED',payloadJson:{binding,digest,result:receipt(result)}}});
+    return {operationId:id, result};
+  } catch (error) {
+    await db.jobRecord.update({where:{id},data:{status:'FAILED',lastError:'Dispatch outcome requires reconciliation.'}});
+    throw error;
+  }
+}

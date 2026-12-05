@@ -249,6 +249,9 @@ interface PendingRpcMessagesResponse {
   reviewCount: number;
 }
 
+import { nativeContentSchema } from '../whatsappControls/nativeContent';
+import { encodeNativePrompt, type NativePrompt } from '../whatsappControls/nativePrompts';
+
 interface RpcNormalizedMessage extends Omit<NormalizedMessage, 'timestamp' | 'reaction'> {
   timestamp: string;
   reaction?: Omit<NonNullable<NormalizedMessage['reaction']>, 'senderTimestamp'> & {
@@ -1215,6 +1218,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   operateNativeContact(wid: string, kind: 'inspect' | 'block' | 'unblock' | 'remove'): Promise<Record<string, unknown>> {
     return this.request('POST', '/v1/contacts/settings', { wid, kind });
+  }
+
+  sendNativePrompt(chatId: string, prompt: NativePrompt, requestId: string): Promise<OutboundSendResult> {
+    return this.request('POST','/v1/send/native-prompt',{chatId,idempotencyKey:requestId,...encodeNativePrompt(prompt)});
+  }
+
+  operateNativeAccount(operation: import('../whatsappControls/accountOperations').NativeAccountOperation): Promise<unknown> {
+    return this.request('POST', '/v1/account/native', operation);
   }
 
   operateNativeChatSettings(chatId: string, operation: NativeChatSettingsOperation): Promise<unknown> {
@@ -2724,7 +2735,8 @@ async function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 
 function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: string): NormalizedMessage {
   const chatId = message.chatId || fallbackChatId;
-  const { reaction, payload, archive, ...rpcFields } = message;
+  const { reaction, payload, archive, nativeContent, ...rpcFields } = message;
+  const parsedNative = nativeContentSchema.safeParse(nativeContent);
   const messageWithoutReaction = rpcFields as Omit<
     NormalizedMessage,
     'timestamp' | 'reaction' | 'payload' | 'archive'
@@ -2737,6 +2749,7 @@ function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: stri
       };
   const normalized: NormalizedMessage = {
     ...messageWithoutReaction,
+    ...(parsedNative.success ? {nativeContent:parsedNative.data} : {}),
     chatId,
     timestamp: new Date(message.timestamp),
     context: message.context === 'group' || chatId.endsWith('@g.us') ? 'group' : 'private',

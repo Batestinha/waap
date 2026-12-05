@@ -24,6 +24,7 @@ const GROUP_READ = { lane: 'group_control', priority: 'read' } as const;
  */
 export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   operateContact: GROUP_MUTATION,
+  operateNativeAccount: BYPASS,
   operateNativeContact: GROUP_MUTATION,
   operateNativeChatSettings: GROUP_MUTATION,
   operateNativeGroupSettings: GROUP_MUTATION,
@@ -32,6 +33,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   stop: BYPASS,
   requestPairingCode: BYPASS,
   unpair: BYPASS,
+  sendNativePrompt: BYPASS,
   sendText: BYPASS,
   sendPoll: BYPASS,
   getPollSendReceipt: BYPASS,

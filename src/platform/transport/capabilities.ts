@@ -6,7 +6,7 @@ export type TransportMethodName = {
   [K in keyof TransportAdapter]-?: NonNullable<TransportAdapter[K]> extends (...args: never[]) => unknown ? K : never;
 }[keyof TransportAdapter] & string;
 
-const WHATSMEOW_SETTINGS_METHODS = ['operateNativeContact', 'operateNativeChatSettings', 'operateNativeGroupSettings'] as const;
+const WHATSMEOW_SETTINGS_METHODS = ['sendNativePrompt', 'operateNativeAccount', 'operateNativeContact', 'operateNativeChatSettings', 'operateNativeGroupSettings'] as const;
 
 export const TRANSPORT_METHOD_NAMES = [
   'getBusinessCatalog',

@@ -93,7 +93,10 @@ export const chatOperationSchema = z.discriminatedUnion('kind', [
   if(operation.action === 'forward' && !operation.destinationChatId) ctx.addIssue({code:'custom',message:'Choose a destination.',path:['destinationChatId']});
   if(operation.action === 'vote' && !operation.options?.length) ctx.addIssue({code:'custom',message:'Choose a poll option.',path:['options']});
 });
+import { nativePromptSchema } from '../whatsappControls/nativePrompts';
+
 export const operatorContentSchema = z.discriminatedUnion('kind',[
+  z.object({kind:z.literal('native-prompt'),prompt:nativePromptSchema}).strict(),
   z.object({kind:z.literal('text'),text:z.string().min(1).max(65000),quotedMessageId:z.string().optional(),quotedChatId:operatorChatIdSchema.optional(),mentionedWids:z.array(z.string().min(1)).max(1024).optional(),mentionAll:z.boolean().optional()}).strict(),
   z.object({kind:z.enum(['media','document','sticker']),attachmentId:z.string().uuid(),voice:z.boolean().optional(),gif:z.boolean().optional(),viewOnce:z.boolean().optional(),caption:z.string().max(4000).optional(),quotedMessageId:z.string().optional(),quotedChatId:operatorChatIdSchema.optional()}).strict(),
   z.object({kind:z.literal('sticker-pack'),attachmentIds:z.array(z.string().uuid()).min(1).max(60),name:z.string().trim().min(1).max(128)}).strict(),

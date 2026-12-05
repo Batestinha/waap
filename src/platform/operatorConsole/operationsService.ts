@@ -9,6 +9,8 @@ import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymen
 import { cleanupOperatorAttachments } from './operatorAttachmentStore';
 import { operatorGroupJoinSchema } from './whatsappOperations';
 import { isDeepStrictEqual } from 'node:util';
+import { nativeAccountOperation, nativeAccountReadOperations } from '../whatsappControls/accountOperations';
+import { executeNativeOnce } from './nativeOperationReceipt';
 import { operatorSendSchema, operatorChatIdSchema, operatorTargetSchema, chatOperationSchema, contactOperationSchema } from './whatsappOperations';
 import { openOperatorAttachment, operatorAttachmentResponse, storeOperatorAttachment } from './operatorAttachmentStore';
 import type { Readable } from 'node:stream';
@@ -1102,6 +1104,21 @@ export class OperatorConsoleOperationsService {
       if (error instanceof ZodError) throw httpError(400, error.issues[0]?.message ?? 'This attachment cannot be saved.');
       throw error;
     }
+  }
+
+  async operatorNativeAccount(input: unknown, principalId: string) {
+    const body = z.object({runtimeBindingId:z.string().min(1), requestId:z.string().uuid(),
+      operation:nativeAccountOperation}).strict().parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    const perform = () => this.executeRuntimeBridgeActionForBinding('operator.nativeAccount', body.operation,
+      context.runtimeBindingId, {requireWhatsappReady:true});
+    if (nativeAccountReadOperations.has(body.operation.kind)) return {result:await perform()};
+    await this.auditOperatorConsoleSystemAction('operator_console.native_account.requested',
+      {runtimeBindingId:context.runtimeBindingId, operation:body.operation.kind, operatorPrincipalId:principalId});
+    return executeNativeOnce(this.db, context.runtimeBindingId, body.requestId, body.operation, perform, result => {
+      if (result && typeof result==='object' && 'postId' in result && typeof result.postId==='string') return {postId:result.postId};
+      return {requested:true};
+    });
   }
 
   async operatorSend(input:unknown,operatorPrincipalId:string) {

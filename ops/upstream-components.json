@@ -13,6 +13,7 @@
     "wa-js": { "kind": "pinned", "title": "WPPConnect WA-JS", "packages": ["@wppconnect/wa-js"] },
     "baileys": { "kind": "pinned", "title": "Baileys", "packages": ["@whiskeysockets/baileys"] },
     "whatsmeow": { "kind": "pinned", "title": "whatsmeow (vendored Go module)" },
+    "meta-cloud-flows": { "kind": "live", "title": "Meta WhatsApp Business Platform Flows", "hosts": ["graph.facebook.com"] },
     "cloudflare-turn": { "kind": "live", "title": "Cloudflare Realtime TURN", "hosts": ["rtc.live.cloudflare.com"] },
     "ai-apis": {
       "kind": "live",
@@ -35,6 +36,13 @@
     "batestinha.github.io", "chat.whatsapp.com", "fonts.gstatic.com", "www.google.com"
   ],
   "components": [
+    {
+      "id": "meta-cloud-flows", "title": "Official WhatsApp Cloud Flows",
+      "upstreams": ["meta-cloud-flows"], "paths": ["src/platform/transport/cloudFlows.ts"],
+      "contract": "Pinned Graph version, fixture-bound Flow lifecycle and signed completion callback.",
+      "offlineSuites": ["native Cloud Flow contract"], "liveTests": [], "release": "core",
+      "rollback": "Disable the account Cloud binding and retain operation receipts."
+    },
     {
       "id": "web-viewer",
       "title": "WhatsApp Web viewer and its live journeys",

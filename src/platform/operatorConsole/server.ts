@@ -55,6 +55,8 @@ const CONTROL_READ_CACHE_MAX_ENTRIES = 16;
 type OperatorConsoleControlQuery = z.infer<typeof operatorConsoleControlQuerySchema>;
 type OperatorConsoleControlValue = Awaited<ReturnType<ControlCatalogService['controlValue']>>;
 
+import { registerCloudFlowRoutes, cloudFlowWebhookPath } from './cloudFlowRoutes';
+
 export interface OperatorConsoleServerDeps {
   config: OperatorConsoleConfig;
   auth: OperatorConsoleAuthProvider;
@@ -95,6 +97,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     if (!requestOrigin) {
       return reply.code(400).send({ error: 'Untrusted request host.' });
     }
+    if (request.routeOptions.url === cloudFlowWebhookPath && (request.method === 'POST' || request.method === 'GET')) return;
     const brokerRoute = deps.auth.browserAuthRoute(request);
     assertTrustedOrigin(request, requestOrigin, {
       allowCrossSiteNavigation:
@@ -179,6 +182,13 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.patch(personalityEndpoint, request => deps.operations.assistantPersonality.update(personalityContext(request),
     request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
 
+  registerCloudFlowRoutes(server, req => requireAuthenticatedPrincipal(authenticatedPrincipals, req).permissions.full);
+  server.post('/api/v1/whatsapp/account-operations', async (request, reply) => {
+    const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
+    if (!principal.permissions.full) return reply.code(403).send({error:'Account operator access is required.'});
+    reply.header('cache-control','no-store');
+    return deps.operations.operatorNativeAccount(request.body, principal.operatorId);
+  });
   server.post('/api/v1/whatsapp/group-join',request => deps.operations.operatorJoinGroup(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.get('/api/v1/whatsapp/capabilities', request => deps.operations.operatorCapabilities(request.query));
   server.get('/api/v1/whatsapp/message-menu',request=>deps.operations.operatorMessageMenu(request.query));

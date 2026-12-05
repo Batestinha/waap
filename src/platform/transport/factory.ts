@@ -28,6 +28,7 @@ import {
   type PrivateMessageSafetyPolicy
 } from './privateMessageSafety';
 import { logger } from '../logging/logger';
+import { createNativeRequestPacer } from './nativeRequestPacer';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 
 export interface CreateRuntimeTransportOptions {
@@ -65,6 +66,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
   const featureNativeGroupMutations = new NativeGroupMutationPacer({
     policy: nativeGroupMutationPolicy
   });
+  const nativeRequestPacer = createNativeRequestPacer(config.REDIS_URL);
   const cooldownPersistence = createRedisGroupControlCooldownStore(config.REDIS_URL);
   // Human pace (Core API 0.3.61): hourly and daily budgets shared by every process of the account.
   const budgetStore = createRedisGroupControlBudgetStore(config.REDIS_URL, logger);
@@ -77,6 +79,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
       logger
     }),
     async () => {
+      nativeRequestPacer.close();
       await Promise.all([cooldownPersistence.close(), budgetStore.close()]);
     }
   );
@@ -135,6 +138,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     identityAddresses: options.identityAddresses,
     groupControlGovernor,
     privateMessageSafety,
+    acquireNativeRequestSlot: nativeRequestPacer.acquire,
     closeNativeGroupMutationPacer: () => featureNativeGroupMutations.close()
   });
   return transport;
