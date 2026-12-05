@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { createHash } from 'node:crypto';
+import { normalizeDeviceWid } from '../identity/identityAddressService';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
 import { checkedFormAnswers, nativeContentSchema, type InlineForm } from './nativeContent';
 import { encodeNativePrompt } from './nativePrompts';
@@ -38,12 +39,13 @@ export async function readFormParent(
   const parsed = nativeContentSchema.safeParse(doc?.nativeContentJson);
   const identity = parseSerializedWhatsAppMessageId(parentMessageId);
   const privateAddress = /^[0-9]+@(c\.us|s\.whatsapp\.net|lid)$/;
-  const sender = parent?.authorWid || chatId;
+  // WhatsApp identifies the sending companion device on incoming private forms.
+  const sender = normalizeDeviceWid(parent?.authorWid || chatId);
   if (
     !doc ||
     doc.redactedAt ||
     (doc.expiresAt && doc.expiresAt <= new Date()) ||
-    !privateAddress.test(chatId) ||
+    !privateAddress.test(normalizeDeviceWid(chatId)) ||
     !privateAddress.test(sender) ||
     !parsed.success ||
     parsed.data.kind !== 'form-offer' ||

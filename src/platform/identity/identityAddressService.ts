@@ -723,7 +723,7 @@ function firstDuplicate(values: readonly string[]): string | undefined {
   return undefined;
 }
 
-function normalizeDeviceWid(wid: string): string {
+export function normalizeDeviceWid(wid: string): string {
   return wid.trim().replace(/^([^:@]+):\d+@(lid|c\.us|s\.whatsapp\.net)$/i, '$1@$2');
 }
 
