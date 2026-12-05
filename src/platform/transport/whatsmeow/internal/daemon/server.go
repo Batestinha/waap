@@ -3098,6 +3098,101 @@ func (s *Server) health(ctx context.Context) rpc.HealthResponse {
 	return response
 }
 
+func (s *Server) observeWhatsAppMessage(event *events.Message) {
+	if s.sensitiveObservationExcluded(event) {
+		return
+	}
+	s.observeConversationPreferenceMessage(event)
+	s.observeGroupMemberTag(event)
+	stateUpdate, isObjectStateUpdate, err := s.normalizeObjectStateUpdate(event)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "process incoming object state update: %v\n", err)
+		return
+	}
+	if isObjectStateUpdate {
+		if err := s.storeDurableObjectStateUpdate(stateUpdate); err != nil {
+			fmt.Fprintf(os.Stderr, "persist incoming object state update before emission: %v\n", err)
+			return
+		}
+	}
+	ingested := s.ingestMessageObservation(event, messageObservationLive)
+	if ingested.action != messageIngestEmit {
+		return
+	}
+	if isObjectStateUpdate {
+		if !s.publish(rpc.Event{
+			Type:              "object_state_update",
+			RawType:           stateUpdate.Payload.Kind,
+			ChatID:            stateUpdate.ChatID,
+			MessageID:         stateUpdate.SourceWaMsgID,
+			ObjectStateUpdate: stateUpdate,
+		}) {
+			s.releaseMessageEmission(ingested)
+			return
+		}
+		s.acknowledgeMessageEmission(ingested)
+		return
+	}
+	normalized := ingested.message
+	if err := s.registerPollCreation(context.Background(), normalized, event, event.Message); err != nil {
+		fmt.Fprintf(os.Stderr, "persist incoming poll creation: %v\n", err)
+		s.releaseMessageEmission(ingested)
+		return
+	}
+	vote, isPollVote, err := s.normalizePollVote(event)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "process incoming poll vote: %v\n", err)
+		s.releaseMessageEmission(ingested)
+		return
+	}
+	if isPollVote {
+		if err := s.storeDurablePollVote(vote); err != nil {
+			fmt.Fprintf(os.Stderr, "persist incoming poll vote event before emission: %v\n", err)
+			s.releaseMessageEmission(ingested)
+			return
+		}
+		if !s.publish(rpc.Event{
+			Type:      "poll_vote",
+			RawType:   "poll_vote",
+			ChatID:    vote.PollChatID,
+			MessageID: vote.PollWaMsgID,
+			PollVote:  vote,
+		}) {
+			s.releaseMessageEmission(ingested)
+			return
+		}
+		s.acknowledgeMessageEmission(ingested)
+		return
+	}
+	messageEvent := rpc.Event{
+		Type:              "message",
+		RawType:           "message",
+		ChatID:            normalized.ChatID,
+		MessageID:         normalized.ID,
+		SourceEventID:     ingested.sourceEventID,
+		MessageKind:       ingested.messageKind,
+		NormalizedMessage: &normalized,
+	}
+	if !isSensitiveInboundMessage(normalized) {
+		messageEvent.DeliveryID = ingested.sourceEventID + ":" + ingested.revision
+		if err := s.persistInbound(messageEvent); err != nil {
+			fmt.Fprintf(os.Stderr, "persist incoming message before emission: %v\n", err)
+			s.recordIngestionFailure(messageEvent, err)
+			// The durable claim path cannot consume a message that was not stored.
+			// Keep its source identity while routing it through live ingress.
+			messageEvent.FallbackDeliveryID = messageEvent.DeliveryID
+			messageEvent.DeliveryID = ""
+		} else {
+			s.markIngestionHealthy()
+		}
+	}
+	if !s.publish(messageEvent) {
+		s.releaseMessageEmission(ingested)
+		return
+	}
+	s.acknowledgeMessageEmission(ingested)
+}
+
 func (s *Server) handleWhatsmeowEvent(evt any) {
 	s.mu.Lock()
 	s.lastCallbackAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -3129,98 +3224,7 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.LoggedOut:
 		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
 	case *events.Message:
-		if s.sensitiveObservationExcluded(event) {
-			return
-		}
-		s.observeConversationPreferenceMessage(event)
-		s.observeGroupMemberTag(event)
-		stateUpdate, isObjectStateUpdate, err := s.normalizeObjectStateUpdate(event)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "process incoming object state update: %v\n", err)
-			return
-		}
-		if isObjectStateUpdate {
-			if err := s.storeDurableObjectStateUpdate(stateUpdate); err != nil {
-				fmt.Fprintf(os.Stderr, "persist incoming object state update before emission: %v\n", err)
-				return
-			}
-		}
-		ingested := s.ingestMessageObservation(event, messageObservationLive)
-		if ingested.action != messageIngestEmit {
-			return
-		}
-		if isObjectStateUpdate {
-			if !s.publish(rpc.Event{
-				Type:              "object_state_update",
-				RawType:           stateUpdate.Payload.Kind,
-				ChatID:            stateUpdate.ChatID,
-				MessageID:         stateUpdate.SourceWaMsgID,
-				ObjectStateUpdate: stateUpdate,
-			}) {
-				s.releaseMessageEmission(ingested)
-				return
-			}
-			s.acknowledgeMessageEmission(ingested)
-			return
-		}
-		normalized := ingested.message
-		if err := s.registerPollCreation(context.Background(), normalized, event, event.Message); err != nil {
-			fmt.Fprintf(os.Stderr, "persist incoming poll creation: %v\n", err)
-			s.releaseMessageEmission(ingested)
-			return
-		}
-		vote, isPollVote, err := s.normalizePollVote(event)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "process incoming poll vote: %v\n", err)
-			s.releaseMessageEmission(ingested)
-			return
-		}
-		if isPollVote {
-			if err := s.storeDurablePollVote(vote); err != nil {
-				fmt.Fprintf(os.Stderr, "persist incoming poll vote event before emission: %v\n", err)
-				s.releaseMessageEmission(ingested)
-				return
-			}
-			if !s.publish(rpc.Event{
-				Type:      "poll_vote",
-				RawType:   "poll_vote",
-				ChatID:    vote.PollChatID,
-				MessageID: vote.PollWaMsgID,
-				PollVote:  vote,
-			}) {
-				s.releaseMessageEmission(ingested)
-				return
-			}
-			s.acknowledgeMessageEmission(ingested)
-			return
-		}
-		messageEvent := rpc.Event{
-			Type:              "message",
-			RawType:           "message",
-			ChatID:            normalized.ChatID,
-			MessageID:         normalized.ID,
-			SourceEventID:     ingested.sourceEventID,
-			MessageKind:       ingested.messageKind,
-			NormalizedMessage: &normalized,
-		}
-		if !isSensitiveInboundMessage(normalized) {
-			messageEvent.DeliveryID = ingested.sourceEventID + ":" + ingested.revision
-			if err := s.persistInbound(messageEvent); err != nil {
-				fmt.Fprintf(os.Stderr, "persist incoming message before emission: %v\n", err)
-				s.recordIngestionFailure(messageEvent, err)
-				// The durable claim path cannot consume a message that was not stored.
-				// Keep its source identity while routing it through live ingress.
-				messageEvent.FallbackDeliveryID = messageEvent.DeliveryID
-				messageEvent.DeliveryID = ""
-			} else {
-				s.markIngestionHealthy()
-			}
-		}
-		if !s.publish(messageEvent) {
-			s.releaseMessageEmission(ingested)
-			return
-		}
-		s.acknowledgeMessageEmission(ingested)
+		s.observeWhatsAppMessage(event)
 	case *events.HistorySync:
 		s.storeHistorySync(event)
 		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})
