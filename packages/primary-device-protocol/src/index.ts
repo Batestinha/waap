@@ -1,0 +1,176 @@
+/**
+ * The protocol between the operator console (core) and the primary-device sidecar
+ * (`ops/primary-device`): the Android device on which WABP's WhatsApp accounts are registered.
+ *
+ * Transport: HTTP/1.1 with JSON bodies over a Unix socket that only the console mounts.
+ * Numbers are E.164 digits without "+". Codes, PINs and numbers never appear in a URL path
+ * that is logged by either side: paths carry the number only for the console's own requests,
+ * and both sides redact digits in logs.
+ *
+ * Who decides what: the core decides which accounts exist, when to link or relink, and what
+ * to tell people. The sidecar only performs device steps, and refuses any step that would act
+ * on an account other than the one named.
+ */
+import { z } from 'zod';
+
+export const PRIMARY_DEVICE_PROTOCOL = 1;
+export const SUPPORTED_PRIMARY_DEVICE_PROTOCOLS = [1] as const;
+/** The socket inside the shared volume. */
+export const PRIMARY_DEVICE_SOCKET_NAME = 'primary-device.sock';
+
+export const numberSchema = z.string().regex(/^[1-9]\d{6,14}$/, 'E.164 digits without +');
+export const displayNameSchema = z.string().trim().min(1).max(25);
+export const linkCodeSchema = z.string().transform((v) => v.replace(/[-\s]/g, '').toUpperCase()).pipe(z.string().regex(/^[A-Z0-9]{8}$/));
+export const verificationCodeSchema = z.string().transform((v) => v.replace(/[-\s]/g, '')).pipe(z.string().regex(/^\d{6}$/));
+export const pinSchema = z.string().regex(/^\d{6}$/);
+
+export const slotKeySchema = z.string().regex(/^u\d{1,3}a[12]$/);
+export const slotSchema = z.object({
+  /** `u<android user>a<account index>`: WhatsApp holds two accounts per app, one app per Android user. */
+  key: slotKeySchema,
+  androidUser: z.number().int().nonnegative(),
+  index: z.union([z.literal(1), z.literal(2)]),
+  number: numberSchema.nullable(),
+  profileName: z.string().nullable(),
+  /** registered: WhatsApp on the device holds this account. registering: a job owns the slot. */
+  state: z.enum(['free', 'registering', 'registered', 'logged-out', 'banned', 'unknown']),
+  checkedAt: z.string().datetime().nullable()
+}).strict();
+export type Slot = z.infer<typeof slotSchema>;
+
+export const helloSchema = z.object({
+  protocols: z.array(z.number().int()),
+  revision: z.string(),
+  device: z.object({
+    reachable: z.boolean(),
+    booted: z.boolean(),
+    androidUsers: z.array(z.object({ id: z.number().int(), running: z.boolean() }).strict()),
+    whatsappVersion: z.string().nullable()
+  }).strict(),
+  busy: z.boolean()
+}).strict();
+export type Hello = z.infer<typeof helloSchema>;
+
+export const inventorySchema = z.object({ slots: z.array(slotSchema) }).strict();
+export type Inventory = z.infer<typeof inventorySchema>;
+
+export const linkedDeviceSchema = z.object({ name: z.string(), status: z.string() }).strict();
+export const linkedDevicesSchema = z.object({
+  number: numberSchema,
+  devices: z.array(linkedDeviceSchema)
+}).strict();
+export type LinkedDevices = z.infer<typeof linkedDevicesSchema>;
+
+/** Enter a pairing code that a provider of `number` requested. */
+export const linkCodeRequestSchema = z.object({ number: numberSchema, code: linkCodeSchema }).strict();
+export const linkCodeResultSchema = z.discriminatedUnion('result', [
+  z.object({ result: z.literal('entered'), linkedDevices: z.number().int().nonnegative() }).strict(),
+  z.object({
+    result: z.literal('refused'),
+    /**
+     * not-held: no slot holds the number. identity: the device shows another account.
+     * blocked: WhatsApp refused to link now (e.g. a restriction); retry later.
+     * ui: an unexpected screen; `message` says which.
+     */
+    reason: z.enum(['not-held', 'identity', 'blocked', 'ui', 'busy']),
+    message: z.string()
+  }).strict()
+]);
+export type LinkCodeResult = z.infer<typeof linkCodeResultSchema>;
+
+export const registrationStateSchema = z.enum([
+  'starting',
+  'code-required',
+  'pin-required',
+  'finishing',
+  'registered',
+  'failed',
+  'canceled'
+]);
+export const codeChannelSchema = z.enum(['whatsapp-other-device', 'sms', 'voice', 'unknown']);
+export const registrationSchema = z.object({
+  id: z.string().uuid(),
+  number: numberSchema,
+  slot: slotKeySchema,
+  state: registrationStateSchema,
+  /** Where WhatsApp sent the 6-digit code, when it said. */
+  channel: codeChannelSchema.nullable(),
+  /** WhatsApp's own wording for the destination, e.g. a device model. Never a number. */
+  destination: z.string().nullable(),
+  /** Set when the sidecar reads the code itself (the number sits on another slot here). */
+  automatic: z.boolean(),
+  error: z.string().nullable(),
+  updatedAt: z.string().datetime()
+}).strict();
+export type Registration = z.infer<typeof registrationSchema>;
+
+export const registrationRequestSchema = z.object({
+  number: numberSchema,
+  displayName: displayNameSchema,
+  /** Optional: the slot to use; otherwise the first free one. */
+  slot: slotKeySchema.optional()
+}).strict();
+export const registrationCodeSchema = z.object({ code: verificationCodeSchema }).strict();
+export const registrationPinSchema = z.object({ pin: pinSchema }).strict();
+
+export const errorSchema = z.object({ error: z.string(), message: z.string() }).strict();
+
+/** Routes (method + path) → request and response schemas. */
+export const routes = {
+  hello: { method: 'GET', path: '/hello', response: helloSchema },
+  inventory: { method: 'GET', path: '/inventory', response: inventorySchema },
+  verifyInventory: { method: 'POST', path: '/inventory/verify', response: inventorySchema },
+  linkCode: { method: 'POST', path: '/link-code', request: linkCodeRequestSchema, response: linkCodeResultSchema },
+  linkedDevices: { method: 'POST', path: '/linked-devices', request: z.object({ number: numberSchema }).strict(), response: linkedDevicesSchema },
+  register: { method: 'POST', path: '/registrations', request: registrationRequestSchema, response: registrationSchema },
+  registration: { method: 'GET', path: '/registrations/:id', response: registrationSchema },
+  registrationCode: { method: 'POST', path: '/registrations/:id/code', request: registrationCodeSchema, response: registrationSchema },
+  registrationPin: { method: 'POST', path: '/registrations/:id/pin', request: registrationPinSchema, response: registrationSchema },
+  cancelRegistration: { method: 'POST', path: '/registrations/:id/cancel', response: registrationSchema }
+} as const;
+
+/**
+ * ITU-T E.164 country calling codes in use. The set is prefix-free, so a number's code is the
+ * one member that prefixes it. WhatsApp's registration form takes code and national number apart.
+ */
+const CALLING_CODES = new Set<string>([
+  '1', '7', '20', '27', '30', '31', '32', '33', '34', '36', '39', '40', '41', '43', '44', '45', '46', '47', '48', '49',
+  '51', '52', '53', '54', '55', '56', '57', '58', '60', '61', '62', '63', '64', '65', '66', '81', '82', '84', '86',
+  '90', '91', '92', '93', '94', '95', '98', '211', '212', '213', '216', '218',
+  ...range(220, 258), ...range(260, 269), '290', '291', '297', '298', '299', ...range(350, 359),
+  ...range(370, 378), '380', '381', '382', '383', '385', '386', '387', '389', '420', '421', '423',
+  ...range(500, 509), ...range(590, 599), '670', ...range(672, 683), ...range(685, 692),
+  '800', '808', '850', '852', '853', '855', '856', '870', '878', '880', '881', '882', '883', '886', '888',
+  ...range(960, 968), ...range(970, 977), '979', ...range(992, 996), '998'
+]);
+
+function range(from: number, to: number): string[] {
+  const out: string[] = [];
+  for (let n = from; n <= to; n++) out.push(String(n));
+  return out;
+}
+
+export function splitCallingCode(number: string): { countryCode: string; nationalNumber: string } | null {
+  const digits = numberSchema.safeParse(number);
+  if (!digits.success) return null;
+  for (const length of [1, 2, 3]) {
+    const code = number.slice(0, length);
+    if (CALLING_CODES.has(code)) {
+      const nationalNumber = number.slice(length);
+      return nationalNumber.length >= 4 ? { countryCode: code, nationalNumber } : null;
+    }
+  }
+  return null;
+}
+
+/** Digits of 8 or more joined by short runs of separators (spaces, NBSP, bidi marks, dashes). */
+const NUMBER_PATTERN = /[+‪-‮⁦-⁩]*\d(?:[\W_]{0,3}\d){7,}[‪-‮⁦-⁩]*/g;
+
+/** For logs and journals: hides anything that looks like a phone number. Codes are never logged at all. */
+export function redactNumbers(text: string): string {
+  return text.replace(NUMBER_PATTERN, '<number>');
+}
+
+export function digitsOf(text: string): string {
+  return text.replace(/\D/g, '');
+}

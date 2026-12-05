@@ -1,0 +1,19 @@
+[Unit]
+Description=WABP primary device Android session (Waydroid)
+Requires=waydroid-container.service wabp-primary-compositor.service
+After=waydroid-container.service wabp-primary-compositor.service
+BindsTo=wabp-primary-compositor.service
+
+[Service]
+User=wabp-primary
+Group=wabp-primary
+Slice=wabpdevice.slice
+Environment=XDG_RUNTIME_DIR=/run/wabp-primary WAYLAND_DISPLAY=wayland-wabp
+ExecStart=/usr/bin/dbus-run-session -- /usr/local/libexec/wabp-primary-session.sh
+ExecStop=/usr/bin/waydroid session stop
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,4 @@
+# Repository paths the primary-device image is built from, besides ops/primary-device.
+# wabp-maintainers' component.py copies exactly these into the build context.
+packages/primary-device-protocol/src
+packages/primary-device/src

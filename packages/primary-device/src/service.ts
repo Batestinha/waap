@@ -1,0 +1,358 @@
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, renameSync, statSync } from 'node:fs';
+import {
+  redactNumbers,
+  type Hello,
+  type LinkCodeResult,
+  type Registration,
+  type Slot
+} from '../../primary-device-protocol/src';
+import { Adb } from './adb';
+import { Inventory } from './inventory';
+import { JourneyError, WhatsAppJourneys } from './whatsapp';
+
+export class ServiceError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+/** One device, one UI journey at a time. Waiting is bounded: pairing codes expire. */
+class DeviceLock {
+  private tail: Promise<void> = Promise.resolve();
+  private held = false;
+
+  get busy(): boolean {
+    return this.held;
+  }
+
+  async run<T>(waitMs: number, task: () => Promise<T>): Promise<T> {
+    let release!: () => void;
+    const previous = this.tail;
+    this.tail = new Promise<void>((resolve) => { release = resolve; });
+    let timer: NodeJS.Timeout | undefined;
+    const acquired = await Promise.race([
+      previous.then(() => true),
+      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), waitMs); })
+    ]);
+    clearTimeout(timer);
+    if (!acquired) {
+      // Keep the queue order: this slot releases as soon as the previous holder does.
+      void previous.then(release);
+      throw new ServiceError(409, 'busy', 'The primary device is busy with another step.');
+    }
+    this.held = true;
+    try {
+      return await task();
+    } finally {
+      this.held = false;
+      release();
+    }
+  }
+}
+
+interface Job extends Registration {
+  displayName: string;
+  /** Slot of another Android user that holds the same number (a move), if any. */
+  sourceSlot: string | null;
+  expiresAt: number;
+}
+
+const CODE_WAIT_MS = 20 * 60 * 1000;
+const LINK_LOCK_WAIT_MS = 60 * 1000;
+
+export class PrimaryDeviceService {
+  private readonly lock = new DeviceLock();
+  private readonly jobs = new Map<string, Job>();
+
+  constructor(
+    private readonly adb: Adb,
+    private readonly journeys: WhatsAppJourneys,
+    private readonly inventory: Inventory,
+    private readonly revision: string,
+    private readonly journalFile: string
+  ) {}
+
+  /** Holds the device for one step, after making sure adb reaches it. */
+  private device<T>(waitMs: number, task: () => Promise<T>): Promise<T> {
+    return this.lock.run(waitMs, async () => {
+      const state = await this.adb.ensureConnected().catch(() => 'offline' as const);
+      if (state !== 'device') throw new ServiceError(503, 'device-unreachable', `The primary device is ${state}.`);
+      return task();
+    });
+  }
+
+  journal(op: string, outcome: string, detail = ''): void {
+    const line = JSON.stringify({ at: new Date().toISOString(), op, outcome, detail: redactNumbers(detail).slice(0, 400) });
+    try {
+      if ((statSync(this.journalFile, { throwIfNoEntry: false })?.size ?? 0) > 5 * 1024 * 1024) {
+        renameSync(this.journalFile, `${this.journalFile}.1`);
+      }
+      appendFileSync(this.journalFile, `${line}\n`, { mode: 0o600 });
+    } catch {
+      // The journal is evidence, never a reason to fail a step.
+    }
+  }
+
+  async hello(): Promise<Hello> {
+    const connection = await this.adb.ensureConnected().catch(() => 'offline' as const);
+    const reachable = connection === 'device';
+    let booted = false;
+    let androidUsers: Hello['device']['androidUsers'] = [];
+    let whatsappVersion: string | null = null;
+    if (reachable) {
+      booted = (await this.adb.shell(['getprop', 'sys.boot_completed']).catch(() => null))?.stdout.trim() === '1';
+      const users = (await this.adb.shell(['pm', 'list', 'users']).catch(() => null))?.stdout ?? '';
+      androidUsers = [...users.matchAll(/UserInfo\{(\d+):[^}]*\}( running)?/g)].map((m) => ({ id: Number(m[1]), running: Boolean(m[2]) }));
+      const pkg = (await this.adb.shell(['dumpsys', 'package', 'com.whatsapp']).catch(() => null))?.stdout ?? '';
+      whatsappVersion = /versionName=(\S+)/.exec(pkg)?.[1] ?? null;
+    }
+    return {
+      protocols: [1],
+      revision: this.revision,
+      device: { reachable, booted, androidUsers, whatsappVersion },
+      busy: this.lock.busy
+    };
+  }
+
+  inventorySlots(): Slot[] {
+    return this.inventory.list();
+  }
+
+  /** Re-reads every Android user's accounts from the device. */
+  async verifyInventory(): Promise<Slot[]> {
+    return this.device(LINK_LOCK_WAIT_MS, async () => {
+      for (const user of new Set(this.inventory.list().map((s) => s.androidUser))) {
+        if (this.waitingJobFor(user)) continue;
+        try {
+          const accounts = await this.journeys.accounts(user);
+          this.inventory.recordUser(user, { kind: 'accounts', accounts });
+        } catch (error) {
+          const reason = error instanceof JourneyError ? error.reason : 'ui';
+          if (reason === 'not-registered') this.inventory.recordUser(user, { kind: 'fresh' });
+          else if (reason === 'banned' || reason === 'logged-out') this.inventory.recordUser(user, { kind: 'state', state: reason });
+          this.journal('verify-inventory', 'failed', `user ${user}: ${(error as Error).message}`);
+        }
+      }
+      this.journal('verify-inventory', 'done');
+      return this.inventory.list();
+    });
+  }
+
+  async linkCode(number: string, code: string): Promise<LinkCodeResult> {
+    const slot = this.inventory.holding(number);
+    if (!slot || slot.state === 'registering') {
+      return { result: 'refused', reason: 'not-held', message: 'No slot on the primary device holds this number.' };
+    }
+    if (this.waitingJobFor(slot.androidUser)) {
+      return { result: 'refused', reason: 'busy', message: 'A registration is waiting for its code in the same WhatsApp app.' };
+    }
+    try {
+      return await this.device(LINK_LOCK_WAIT_MS, async () => {
+        try {
+          const done = await this.journeys.enterLinkCode(slot.androidUser, number, code);
+          this.inventory.update(slot.key, { state: 'registered', checkedAt: new Date().toISOString() });
+          this.journal('link-code', 'entered', `slot ${slot.key}, ${done.linkedDevices} linked devices`);
+          return { result: 'entered' as const, linkedDevices: done.linkedDevices };
+        } catch (error) {
+          if (!(error instanceof JourneyError)) throw error;
+          if (error.reason === 'banned' || error.reason === 'logged-out') this.inventory.update(slot.key, { state: error.reason });
+          const reason = error.reason === 'identity' ? 'identity'
+            : error.reason === 'blocked' ? 'blocked'
+              : error.reason === 'ui' ? 'ui' : 'not-held';
+          this.journal('link-code', `refused:${reason}`, error.message);
+          return { result: 'refused' as const, reason, message: redactNumbers(error.message) };
+        }
+      });
+    } catch (error) {
+      if (error instanceof ServiceError && error.code === 'busy') return { result: 'refused', reason: 'busy', message: error.message };
+      throw error;
+    }
+  }
+
+  async linkedDevices(number: string): Promise<Array<{ name: string; status: string }>> {
+    const slot = this.inventory.holding(number);
+    if (!slot) throw new ServiceError(404, 'not-held', 'No slot on the primary device holds this number.');
+    if (this.waitingJobFor(slot.androidUser)) throw new ServiceError(409, 'busy', 'A registration is waiting in the same WhatsApp app.');
+    return this.device(LINK_LOCK_WAIT_MS, () => this.journeys.linkedDevices(slot.androidUser, number));
+  }
+
+  // ---- Registration jobs ----------------------------------------------------------------
+
+  private waitingJobFor(androidUser: number): Job | undefined {
+    this.expireJobs();
+    return [...this.jobs.values()].find((job) => ['starting', 'code-required', 'pin-required', 'finishing'].includes(job.state)
+      && this.inventory.get(job.slot)?.androidUser === androidUser);
+  }
+
+  private expireJobs(): void {
+    for (const job of this.jobs.values()) {
+      if ((job.state === 'code-required' || job.state === 'pin-required') && Date.now() > job.expiresAt) {
+        this.fail(job, 'Nobody sent the code in time. Start again to get a new one.');
+      }
+    }
+  }
+
+  private view(job: Job): Registration {
+    return {
+      id: job.id,
+      number: job.number,
+      slot: job.slot,
+      state: job.state,
+      channel: job.channel,
+      destination: job.destination,
+      automatic: job.automatic,
+      error: job.error,
+      updatedAt: job.updatedAt
+    };
+  }
+
+  private set(job: Job, patch: Partial<Job>): void {
+    Object.assign(job, patch, { updatedAt: new Date().toISOString() });
+  }
+
+  private fail(job: Job, message: string): void {
+    this.set(job, { state: 'failed', error: redactNumbers(message) });
+    const slot = this.inventory.get(job.slot);
+    // Nothing was registered: the slot is free again (a half-done form is backed out next time).
+    if (slot?.state === 'registering') this.inventory.update(job.slot, { state: 'free', number: null, profileName: null });
+    this.journal('registration', 'failed', `slot ${job.slot}: ${message}`);
+  }
+
+  registration(id: string): Registration {
+    this.expireJobs();
+    const job = this.jobs.get(id);
+    if (!job) throw new ServiceError(404, 'not-found', 'No such registration.');
+    return this.view(job);
+  }
+
+  register(number: string, displayName: string, requestedSlot?: string): Registration {
+    this.expireJobs();
+    const holder = this.inventory.holding(number);
+    if (holder && holder.state === 'registered' && !requestedSlot) {
+      throw new ServiceError(409, 'already-held', `Slot ${holder.key} already holds this number.`);
+    }
+    if ([...this.jobs.values()].some((j) => j.number === number && !['registered', 'failed', 'canceled'].includes(j.state))) {
+      throw new ServiceError(409, 'in-progress', 'A registration for this number is already running.');
+    }
+    const slot = this.inventory.freeSlot(requestedSlot);
+    if (!slot) throw new ServiceError(409, 'no-slot', requestedSlot ? 'That slot is not free.' : 'Every slot on the primary device is in use.');
+    if (this.waitingJobFor(slot.androidUser)) throw new ServiceError(409, 'busy', 'Another registration is running in the same WhatsApp app.');
+    const now = new Date().toISOString();
+    const job: Job = {
+      id: randomUUID(),
+      number,
+      slot: slot.key,
+      state: 'starting',
+      channel: null,
+      destination: null,
+      automatic: false,
+      error: null,
+      updatedAt: now,
+      displayName,
+      sourceSlot: holder && holder.androidUser !== slot.androidUser ? holder.key : null,
+      expiresAt: Date.now() + CODE_WAIT_MS
+    };
+    this.jobs.set(job.id, job);
+    this.inventory.update(slot.key, { state: 'registering', number, profileName: displayName });
+    this.journal('registration', 'started', `slot ${slot.key}`);
+    void this.runStart(job, slot);
+    return this.view(job);
+  }
+
+  private async runStart(job: Job, slot: Slot): Promise<void> {
+    try {
+      const verify = await this.device(5 * 60 * 1000, () => this.journeys.startRegistration(slot.androidUser, slot.index === 2, job.number));
+      this.set(job, { state: 'code-required', channel: verify.channel, destination: verify.destination, expiresAt: Date.now() + CODE_WAIT_MS });
+      this.journal('registration', 'code-required', `slot ${job.slot}, channel ${verify.channel}`);
+      if (verify.channel === 'whatsapp-other-device' && job.sourceSlot) await this.readCodeAutomatically(job);
+    } catch (error) {
+      this.fail(job, (error as Error).message);
+    }
+  }
+
+  /** The number moves between slots here: read the code where WhatsApp shows it. */
+  private async readCodeAutomatically(job: Job): Promise<void> {
+    const source = job.sourceSlot ? this.inventory.get(job.sourceSlot) : undefined;
+    const target = this.inventory.get(job.slot);
+    if (!source || !target) return;
+    const code = await this.device(LINK_LOCK_WAIT_MS, () => this.journeys.readMoveCode(source.androidUser, job.number)).catch(() => null);
+    if (!code) {
+      this.journal('registration', 'automatic-code-missing', `slot ${job.slot}`);
+      return;
+    }
+    this.set(job, { automatic: true });
+    await this.device(LINK_LOCK_WAIT_MS, async () => {
+      await this.journeys.open(target.androidUser);
+    }).catch(() => undefined);
+    await this.submitCode(job.id, code).catch((error: unknown) => this.fail(job, (error as Error).message));
+  }
+
+  async submitCode(id: string, code: string): Promise<Registration> {
+    const job = this.jobs.get(id);
+    if (!job) throw new ServiceError(404, 'not-found', 'No such registration.');
+    if (job.state !== 'code-required') throw new ServiceError(409, 'state', `The registration is ${job.state}, not waiting for a code.`);
+    const slot = this.inventory.get(job.slot)!;
+    this.set(job, { state: 'finishing' });
+    try {
+      const next = await this.device(LINK_LOCK_WAIT_MS, async () => {
+        await this.journeys.open(slot.androidUser);
+        return this.journeys.submitVerificationCode(code);
+      });
+      if (next === 'pin') {
+        this.set(job, { state: 'pin-required', expiresAt: Date.now() + CODE_WAIT_MS });
+        this.journal('registration', 'pin-required', `slot ${job.slot}`);
+        return this.view(job);
+      }
+      await this.finish(job, slot);
+    } catch (error) {
+      this.fail(job, (error as Error).message);
+    }
+    return this.view(job);
+  }
+
+  async submitPin(id: string, pin: string): Promise<Registration> {
+    const job = this.jobs.get(id);
+    if (!job) throw new ServiceError(404, 'not-found', 'No such registration.');
+    if (job.state !== 'pin-required') throw new ServiceError(409, 'state', `The registration is ${job.state}, not waiting for a PIN.`);
+    const slot = this.inventory.get(job.slot)!;
+    this.set(job, { state: 'finishing' });
+    try {
+      await this.device(LINK_LOCK_WAIT_MS, async () => {
+        await this.journeys.open(slot.androidUser);
+        await this.journeys.submitPin(pin);
+      });
+      await this.finish(job, slot);
+    } catch (error) {
+      this.fail(job, (error as Error).message);
+    }
+    return this.view(job);
+  }
+
+  private async finish(job: Job, slot: Slot): Promise<void> {
+    await this.device(LINK_LOCK_WAIT_MS, async () => {
+      await this.journeys.finishRegistration(job.displayName);
+      // Prove the result from the device before recording it.
+      const profile = await this.journeys.activeProfile(slot.androidUser);
+      if (profile.phoneDigits !== job.number) throw new JourneyError('After registration the device shows another account.', 'identity');
+    });
+    this.inventory.update(job.slot, { state: 'registered', number: job.number, profileName: job.displayName, checkedAt: new Date().toISOString() });
+    if (job.sourceSlot) {
+      // WhatsApp logged the number out of its previous slot here.
+      this.inventory.update(job.sourceSlot, { state: 'logged-out', checkedAt: new Date().toISOString() });
+    }
+    this.set(job, { state: 'registered', error: null });
+    this.journal('registration', 'registered', `slot ${job.slot}`);
+  }
+
+  cancel(id: string): Registration {
+    const job = this.jobs.get(id);
+    if (!job) throw new ServiceError(404, 'not-found', 'No such registration.');
+    if (['registered', 'failed', 'canceled'].includes(job.state)) return this.view(job);
+    if (job.state === 'finishing' || job.state === 'starting') throw new ServiceError(409, 'state', 'The device is in the middle of a step; cancel after it.');
+    this.set(job, { state: 'canceled' });
+    if (this.inventory.get(job.slot)?.state === 'registering') this.inventory.update(job.slot, { state: 'free', number: null, profileName: null });
+    this.journal('registration', 'canceled', `slot ${job.slot}`);
+    return this.view(job);
+  }
+}
