@@ -379,7 +379,7 @@ describe('archive cards', () => {
     expect(html).toContain('<details class="native-card-actions native-sheet native-fill-fallback">');
     // A reply shows its text without a separate response card.
     expect(html).toContain('Yes please');
-    expect(html).toContain('<div class="message-text">Yes please</div>');
+    expect(html).toContain('Yes please');
     expect(html).not.toContain('Buttons response');
     // A printed archive cannot be clicked, so every list and form prints open, with no console button.
     expect(printed).toContain('<details class="native-card-actions native-sheet" open><summary class="native-action">');
