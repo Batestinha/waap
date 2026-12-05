@@ -1182,7 +1182,8 @@ export class OperatorConsoleOperationsService {
     if(body.content.kind==='text-table') requireNativeOperation(body.runtimeBindingId,'message','text-table');
     if(body.content.kind==='native-web-message') requireNativeOperation(body.runtimeBindingId,'web',body.content.operation.kind);
     if(body.content.kind==='native-prompt') {
-      requireNativeOperation(body.runtimeBindingId,'message',body.content.prompt.kind);
+      const account = body.content.prompt.kind === 'published-form' ? await this.verifiedAccountApp(body.runtimeBindingId) : {};
+      requireNativeOperation(body.runtimeBindingId, 'message', body.content.prompt.kind, account);
       if(body.chatId.endsWith('@g.us') && ['inline-form','published-form'].includes(body.content.prompt.kind)) throw httpError(400,'A private form recipient is required.');
     }
     const context = await this.runtimeContextFromBody(body);

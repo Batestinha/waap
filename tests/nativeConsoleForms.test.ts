@@ -26,8 +26,21 @@ describe('the selected account’s paperclip', () => {
     }
     expect(menu.find(item => item.id === 'carousel')).toMatchObject({ enabled: false, unavailableReason: expect.stringContaining('WhatsApp Web') });
     expect(controls(true, [...methods, 'sendNativeWebMessage']).find(item => item.id === 'carousel')).toMatchObject({ enabled: true });
-    expect(menu.find(item => item.id === 'published-form')).toMatchObject({ enabled: false, unavailableReason: expect.stringContaining('published WhatsApp Business app form') });
+    expect(menu.find(item => item.id === 'published-form')).toMatchObject({ enabled: false, unavailableReason: expect.stringContaining('verified WhatsApp Business account') });
     expect(() => requireNativeOperation(binding, 'message', 'published-form')).toThrow();
+  });
+
+  it('accepts a published form for a verified Business account without a fixture or a Cloud binding', () => {
+    const business = { appType: 'business' };
+    const catalog = nativeCapabilityCatalog(binding, 'en', business);
+    const menu = composerCapabilities(catalog, { canSend: true, nativeMethods: methods }, chat, 'en');
+    expect(menu.find(item => item.id === 'published-form')?.enabled).toBe(true);
+    expect(() => requireNativeOperation(binding, 'message', 'published-form', business)).not.toThrow();
+    expect(() => requireNativeOperation(binding, 'cloud', 'list', business)).toThrow();
+    for (const appType of ['unknown', 'personal']) {
+      const account = { appType, cloudConfigured: true };
+      expect(() => requireNativeOperation(binding, 'message', 'published-form', account)).toThrow();
+    }
   });
 
   it('respects disabled sending and missing methods and omits private forms in a group', () => {

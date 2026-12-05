@@ -338,7 +338,11 @@ const tokens = (value: string | undefined) =>
   );
 const linkedComposerMessages = new Set(['buttons', 'list', 'inline-form', 'text-table', 'album']);
 
-export function nativeOperationEnabled(binding: string, route: Definition['route'] | 'flow', id: string) {
+type NativeAccountCapabilities = { appType?: string; cloudConfigured?: boolean };
+
+export function nativeOperationEnabled(binding: string, route: Definition['route'] | 'flow', id: string, account: NativeAccountCapabilities = {}) {
+  if (route === 'message' && id === 'published-form') return account.appType === 'business';
+  if (route === 'cloud') return account.cloudConfigured === true;
   return (
     (route === 'message' && linkedComposerMessages.has(id)) ||
     (route === 'web' && id === 'carousel') ||
@@ -347,7 +351,7 @@ export function nativeOperationEnabled(binding: string, route: Definition['route
     tokens(process.env.WABP_NATIVE_VERIFIED_OPERATIONS).has(binding + '/' + route + '/' + id)
   );
 }
-export function nativeCapabilityCatalog(binding: string, language: Lang, cloudConfigured = false) {
+export function nativeCapabilityCatalog(binding: string, language: Lang, account: NativeAccountCapabilities = {}) {
   const idx = language === 'pt' ? 1 : 0;
   return definitions.map((d) => ({
     id: d.id,
@@ -357,11 +361,8 @@ export function nativeCapabilityCatalog(binding: string, language: Lang, cloudCo
     schema: obj(translated(d.schema, idx)),
     dangerous: d.dangerous ?? false,
     evidence: d.evidence,
-    enabled:
-      d.available !== false &&
-      (d.route !== 'cloud' || cloudConfigured) &&
-      (d.route === 'cloud' ? cloudConfigured : nativeOperationEnabled(binding, d.route, d.id)),
-    ...(d.route === 'cloud' && !cloudConfigured ? { requirement: 'cloud-binding' } : {})
+    enabled: d.available !== false && nativeOperationEnabled(binding, d.route, d.id, account),
+    ...(d.route === 'cloud' && !account.cloudConfigured ? { requirement: 'cloud-binding' } : {})
   }));
 }
 export function composerMethod(route: string, id: string) {
@@ -383,7 +384,7 @@ export function composerCapabilities(
     let unavailableReason: string | undefined;
     if (!control.enabled) {
       unavailableReason = control.id === 'published-form'
-        ? local('Requires a published WhatsApp Business app form and an account enabled to send it.', 'É necessário um formulário publicado na aplicação WhatsApp Business e uma conta com o envio ativado.')
+        ? local('Requires a verified WhatsApp Business account and the ID of an existing published form.', 'Requer uma conta WhatsApp Business verificada e o ID de um formulário já publicado.')
         : local('This action has not been enabled for this account.', 'Esta ação ainda não foi ativada para esta conta.');
     } else if (!caps.canSend) {
       unavailableReason = local('This account cannot currently send to this chat.', 'Neste momento, esta conta não pode enviar mensagens para esta conversa.');
@@ -396,12 +397,14 @@ export function composerCapabilities(
   });
 }
 
-export function requireNativeOperation(binding: string, route: Definition['route'], id: string, cloudConfigured = false) {
+export function requireNativeOperation(binding: string, route: Definition['route'], id: string, account: NativeAccountCapabilities = {}) {
   if (
     !definitions.some((d) => d.id === id && d.route === route && d.available !== false) ||
-    !(route === 'cloud' && cloudConfigured) && !nativeOperationEnabled(binding, route, id)
+    !nativeOperationEnabled(binding, route, id, account)
   )
-    throw Object.assign(new Error('This native operation has not been enabled for the selected account.'), {
+    throw Object.assign(new Error(id === 'published-form' && route === 'message'
+      ? 'A verified WhatsApp Business account is required to send a published form.'
+      : 'This native operation has not been enabled for the selected account.'), {
       statusCode: 409
     });
 }

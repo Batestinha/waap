@@ -204,6 +204,10 @@ export function NativeActionsPanel(props: {
               )}
               {control?.enabled && (
                 <>
+                  {control.id === 'published-form' && <Typography.Paragraph>
+                    {label('Enter the ID of a form you have already published. To write new questions in this chat, choose Form.',
+                      'Introduz o ID de um formulário que já publicaste. Para escrever novas perguntas nesta conversa, escolhe Formulário.')}
+                  </Typography.Paragraph>}
                   {control.id === 'inline-form' ? <InlineFormEditor form={draft as unknown as InlineForm} onChange={change} disabled={busy}/> : Object.keys(control.schema.properties ?? {}).length > 0 && (
                     <SchemaValueInput
                       schema={props.event ? {...control.schema,properties:Object.fromEntries(Object.entries(control.schema.properties??{}).filter(([k])=>k!=='messageId'))} : control.schema}

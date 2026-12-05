@@ -192,8 +192,13 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/api/v1/whatsapp/native-capabilities', async (request,reply) => {
     if(!requireAuthenticatedPrincipal(authenticatedPrincipals,request).permissions.full) return reply.code(403).send();
     const {runtimeBindingId,language,chatId}=z.object({runtimeBindingId:z.string().min(1),chatId:z.string().min(1).optional(),language:z.enum(['en','pt']).default('en')}).parse(request.query);
-    const cloudConfigured=!chatId && await cloudFlowBinding(runtimeBindingId).then(async()=>(await deps.operations.verifiedAccountApp(runtimeBindingId)).appType==='business',()=>false);
-    const controls=nativeCapabilityCatalog(runtimeBindingId,language,cloudConfigured);
+    const [account, hasCloudBinding] = await Promise.all([
+      deps.operations.verifiedAccountApp(runtimeBindingId).catch(() => ({ appType: 'unknown' })),
+      chatId ? false : cloudFlowBinding(runtimeBindingId).then(() => true, () => false)
+    ]);
+    const controls = nativeCapabilityCatalog(runtimeBindingId, language, {
+      appType: account.appType, cloudConfigured: hasCloudBinding && account.appType === 'business'
+    });
     if (!chatId) return {controls};
     const caps=await deps.operations.operatorCapabilities({runtimeBindingId,chatId});
     return { controls: composerCapabilities(controls, caps, chatId, language) };
