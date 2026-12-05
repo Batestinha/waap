@@ -41,14 +41,14 @@ export function permissionAccessRows(input: {
       allowCurrentManagedGroupMember: input.allowScopeMembers,
       resourceVisibilityGrantsAccess: input.resourceVisibility
     });
-    const source = !input.pluginEnabled ? 'Plugin disabled in this scope'
-      : (input.requireMembership ?? true) && !currentMember ? 'Not a current scope member'
+    const source = !input.pluginEnabled ? 'Plugin disabled in these Shared Settings'
+      : (input.requireMembership ?? true) && !currentMember ? 'Membership in these Shared Settings is required'
       : deniedNow ? 'Explicitly denied'
       : account.actorIsOwner ? 'Bound bot owner'
       : account.actorIsSubowner ? 'Active bot subowner'
       : roleEffects.includes('ALLOW') ? 'Role permission'
       : input.resourceVisibility ? 'Archive visibility rules'
-      : input.allowScopeMembers && currentMember ? 'Active scope membership'
+      : input.allowScopeMembers && currentMember ? 'Current membership in these Shared Settings'
       : explicit ? 'Explicit grant' : 'No permission';
     return {
       account, identityId, currentMember, explicit, allowed: decision.allowed, source,
