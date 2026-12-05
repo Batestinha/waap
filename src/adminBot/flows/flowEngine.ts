@@ -2890,7 +2890,7 @@ export class FlowEngine {
             if (acknowledged.count !== 1) {
               throw new BackNavigationConflictError();
             }
-          } else if (currentStep?.kind === 'choice') {
+          } else if (currentStep && usesManagedPrompt(currentStep)) {
             const acknowledged = await transaction.flowPrompt.updateMany({
               where: {
                 flowSessionId: session.id,

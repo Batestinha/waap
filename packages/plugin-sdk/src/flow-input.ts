@@ -213,6 +213,7 @@ export async function resolveFlowStepInputForEngine(
     || isFlowBackCommand(lowered)
     || step.kind === 'choice'
     || step.kind === 'confirmation'
+    || step.kind === 'form'
     || (step.privateOnly && message?.context === 'group')
     || (step.groupOnly && message?.context === 'private')
     || (step.skipOnSymbolInput && isSymbolOnlyFlowInput(normalized))

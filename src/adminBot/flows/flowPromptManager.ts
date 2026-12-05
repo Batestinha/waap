@@ -3,6 +3,7 @@ import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/t
 import type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 export type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 import { formatDescribedFlowChoice } from './flowPromptText';
+import { executeNativeOnce } from '../../platform/operatorConsole/nativeOperationReceipt';
 import { parseSerializedWhatsAppMessageId } from '../../platform/transport/messageIds';
 import { FLOW_COMPLETION_APPROVAL } from './flowCompletion';
 import { nativeFlowPrompt, nativeFlowStanza, nativeRequestKey, nativeReplySelection, savedFlowReply, type HostFlowPromptInput } from './nativeFlowPrompt';
@@ -387,7 +388,7 @@ export class FlowPromptManager {
           await conversations.beforePrivateDelivery(conversation, part.chatId, transport,
             this.promptTranslators.get(flowPrompt.id) ?? this.fallbackT);
         }
-        const sent = await sendFlowPromptDeliveryPart(transport, part);
+        const sent = part.messageKind === 'native' ? await this.sendNativePart(flowPrompt, part, transport) : await sendFlowPromptDeliveryPart(transport, part);
         if (!sent.messageId) {
           throw new TransportDeliveryError(
             `FlowPrompt delivery part ${part.key} did not return a WhatsApp message id.`,
@@ -584,6 +585,23 @@ export class FlowPromptManager {
     });
   }
 
+  private async sendNativePart(prompt: FlowPrompt, part: Extract<FlowPromptDeliveryPart, {messageKind: 'native'}>, transport: TransportAdapter) {
+    const saved = await executeNativeOnce(this.db, prompt.nativeBindingId!, part.idempotencyKey, part.content, async () => {
+      const result = await sendFlowPromptDeliveryPart(transport, part);
+      if (!result.messageId || parseSerializedWhatsAppMessageId(result.messageId)?.stanzaId !== prompt.nativeStanzaId)
+        throw new TransportDeliveryError('Native parent receipt requires reconciliation.', 'unknown', 'delivery_unknown');
+      return { messageId: result.messageId };
+    }, result => ({ messageId: (result as {messageId: string}).messageId })) as { result?: {messageId: string} };
+    if (saved.result) return saved.result;
+    // A validated recipient reply or the exact outbound message establishes a lost receipt.
+    const current = await this.db.flowPrompt.findUniqueOrThrow({ where: { id: prompt.id } });
+    if (current.nativeReplyPending) return { messageId: 'true_' + part.chatId + '_' + prompt.nativeStanzaId };
+    const recent = await transport.getChatMessages(part.chatId, { fromMe: true, limit: 50 }).catch(() => []);
+    const original = recent.find(message => message.fromMe && parseSerializedWhatsAppMessageId(message.id)?.stanzaId === prompt.nativeStanzaId);
+    if (original) return { messageId: original.id };
+    throw new TransportDeliveryError('Native prompt is awaiting evidence of delivery.', 'unknown', 'delivery_unknown');
+  }
+
   onNativeLock?: (lock: FlowPromptLock) => void;
 
   async recoverNativeReplies(transport: TransportAdapter): Promise<void> {
@@ -638,7 +656,12 @@ export class FlowPromptManager {
     const saved = await this.db.flowPrompt.updateMany({ where: {
       id: parent.id, status: { in: ['PENDING_DELIVERY','OPEN'] }, nativeReplyJson: { equals: Prisma.DbNull }
     }, data: { nativeReplyPending: true, nativeReplyJson: { ...selection, voterWid: voter.canonicalWid, voterIdentityId: voter.identityId } } });
-    if (!saved.count) return { handled: true, locked: false, reason: 'already_closed' };
+    if (!saved.count) {
+      logger.debug({ flowPromptId: parent.id }, 'Suppressed duplicate native flow reply');
+      return { handled: true, locked: false, reason: 'already_closed' };
+    }
+    if (parent.status === 'PENDING_DELIVERY' && parent.deliveryFailedAt && plan)
+      await this.dispatchDeliveryPlan(parent, plan, transport);
     return this.finishNativeReply(parent.id, transport);
   }
 
@@ -1456,9 +1479,7 @@ export class FlowPromptManager {
       },
       metadataJson: {
         voterIdentityId: lock.voterIdentityId,
-        voterWid: lock.voterWid,
-        selectedOptionIds,
-        selectedOptionLabels,
+        ...(flowPrompt.nativeBindingId ? { presentation: 'native', selectedCount: selectedOptionIds.length } : { voterWid: lock.voterWid, selectedOptionIds, selectedOptionLabels }),
         selectionRule: lock.selectionRule
       }
     });

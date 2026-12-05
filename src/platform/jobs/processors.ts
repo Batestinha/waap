@@ -53,6 +53,7 @@ import { LocalPluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore
 import { withPromotionPolicy } from '../pluginRuntime/runtime/promotionPolicy';
 import { PluginScopeResolver } from '../pluginRuntime/runtime/pluginScopeResolver';
 import { FlowEngine } from '../../adminBot/flows/flowEngine';
+import { NativeWorkflowActions } from '../workflows/nativeActions';
 import { scopedFlowEngine } from '../../adminBot/flows/pluginFlowOwner';
 import { commandConversationTransport } from '../../adminBot/router/commandConversationTransport';
 import { GroupManager } from '../governance/groups/groupManager';
@@ -253,6 +254,8 @@ async function main(): Promise<void> {
   });
   flowEngine.flowMediaStores = pluginMediaStore;
   flowEngine.configureWorkflowActions({
+    native: new NativeWorkflowActions({ db: prisma, transport, identities: identityAddresses,
+      configFor: async (id, scope) => (await pluginManager.resolveConfig(id, scope)).config }),
     manifests: () => pluginRuntime.plugins.map((plugin) => plugin.manifest),
     enabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
     services: pluginServiceRegistry,

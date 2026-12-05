@@ -80,8 +80,10 @@ export function nativeReplySelection(content: NativeFlowContent, incoming: Norma
     return answers ? { optionId: content.optionIds[0]!, answers } : undefined;
   }
   const response = incoming.payload;
-  if (response?.kind !== 'interactive_response' ||
-    response.response.controlType !== (content.prompt.kind === 'list' ? 'list' : 'button')) return;
+  if (response?.kind !== 'interactive_response') return;
+  const control = response.response.controlType;
+  // Android Business quick replies can arrive as TemplateButtonReplyMessage.
+  if (content.prompt.kind === 'list' ? control !== 'list' : control !== 'button' && control !== 'template') return;
   const wireId = response.response.selectedId;
   const offered = content.prompt.kind === 'carousel' ? content.prompt.cards.flatMap(card => card.choices)
     : content.prompt.kind === 'list' || content.prompt.kind === 'buttons' ? content.prompt.choices : [];

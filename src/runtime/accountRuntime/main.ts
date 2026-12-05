@@ -215,6 +215,7 @@ import { ASSISTANT_AMBIENT_OWN_MESSAGES_MAX } from '../../platform/nlAssistant/a
 import { LocalPluginMediaStore } from '../../platform/pluginRuntime/runtime/pluginMediaStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import type { PluginGroupDismantleSource } from '../../platform/pluginRuntime/types';
+import { NativeWorkflowActions, observeFlowEventRsvp } from '../../platform/workflows/nativeActions';
 import { scopedFlowEngine } from '../../adminBot/flows/pluginFlowOwner';
 import { FlowEngine, type FlowPromptLock } from '../../adminBot/flows/flowEngine';
 import { ContactCacheService } from '../../platform/governance/authz/contactCache';
@@ -1097,6 +1098,8 @@ async function main(): Promise<void> {
   );
   flowEngine.flowMediaStores = pluginMediaStore;
   flowEngine.configureWorkflowActions({
+    native: new NativeWorkflowActions({ db: prisma, transport, identities: identityAddresses,
+      configFor: async (id, scope) => (await pluginManager.resolveConfig(id, scope)).config }),
     manifests: () => loadedPluginManifests,
     enabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
     assistantIntegrationEnabled,
@@ -3668,6 +3671,7 @@ async function main(): Promise<void> {
           }, 'Skipped account WhatsApp object state update');
           return;
         }
+        await observeFlowEventRsvp(prisma, config.RUNTIME_BINDING_ID, identityAddresses, update);
         const archiveResult = await chatArchive.archiveTransportObjectStateUpdate(update).catch((error) => {
           logger.warn({
             error,

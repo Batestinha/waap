@@ -1681,6 +1681,32 @@ model CommandConversation {
   @@index([createdAt])
 }
 
+model FlowNativeEvent {
+  id String @id @default(cuid())
+  binding String
+  owner String
+  scopeId String
+  eventKey String
+  chatId String
+  requestId String
+  messageId String?
+  stanzaId String?
+  cancelled Boolean @default(false)
+  responses FlowNativeRsvp[]
+  @@unique([binding, owner, scopeId, eventKey])
+  @@unique([binding, chatId, stanzaId])
+}
+model FlowNativeRsvp {
+  eventId String
+  participantId String
+  sourceId String
+  occurredAt DateTime
+  response String
+  guests Int?
+  event FlowNativeEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  @@id([eventId, participantId])
+}
+
 model FlowCompletionDelivery {
   flowSessionId String @id
   runtimeBindingId String

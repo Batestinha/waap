@@ -9,6 +9,7 @@ import {
 } from './contracts';
 
 export interface WorkflowActionCatalogDeps {
+  native?: import('./nativeActions').NativeWorkflowActions | undefined;
   manifests(): PluginManifest[];
   enabled(pluginId: string, scopeId: string): Promise<boolean>;
   assistantIntegrationEnabled?(pluginId: string, scopeId: string): Promise<boolean>;
@@ -74,6 +75,10 @@ export class WorkflowActionCatalog {
   private async call(principal: WorkflowPrincipal, actionId: string, version: number, method: keyof WorkflowActionDeclaration['methods'], input: unknown): Promise<unknown> {
     const action = (await this.list(principal)).find((candidate) => candidate.actionId === actionId && candidate.version === version);
     if (!action) throw new WorkflowActionUnavailableError(`Workflow action is unavailable or unauthorized: ${actionId}@${version}`);
+    if (action.nativeOperation) {
+      if (!this.deps.native || principal.source !== 'flow_completion') throw new WorkflowActionUnavailableError('Native workflow operations are unavailable.');
+      return this.deps.native.call(principal,action,method,input);
+    }
     // Neutral host: the run acts as the plugin declaring the workflow-caller contract for its source.
     // Until a plugin declares it, the caller is the plugin that always played the part (loaded or not, as before).
     let caller: string;
@@ -84,7 +89,7 @@ export class WorkflowActionCatalog {
       const legacy = LEGACY_PROVIDERS.workflowCaller[principal.source];
       caller = hostContractProvider(this.deps.manifests(), workflowCallerContract(principal.source), legacy)?.pluginId ?? legacy[0]!.pluginId;
     }
-    return this.deps.services.forPlugin(caller).call({
+    const result = await this.deps.services.forPlugin(caller).call({
       serviceId: action.serviceId,
       method: action.methods[method],
       scopeId: principal.scopeId,
@@ -93,6 +98,11 @@ export class WorkflowActionCatalog {
       ...(principal.groupWid ? { groupWid: principal.groupWid } : {}),
       input
     });
+    if (action.nativeEventMirror && this.deps.native && (method === 'execute' || method === 'inspect')) {
+      const id = (input as { operationId: string }).operationId;
+      return this.deps.native.mirror(principal,action,workflowActionResultSchema.parse(result),id);
+    }
+    return result;
   }
 }
 

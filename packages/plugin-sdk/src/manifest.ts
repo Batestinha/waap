@@ -482,7 +482,10 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
     }
     workflowIds.add(action.actionId);
     const service = manifest.services?.find((candidate) => candidate.serviceId === action.serviceId);
+    if (action.nativeOperation && (action.serviceId !== 'host.flow-native.v1' || action.sources.some(s => s !== 'flow_completion') || !action.requiredPermissions.length))
+      throw new Error('Native workflow operations require a scoped permission and a flow owner.');
     for (const [role, methodName] of Object.entries(action.methods)) {
+      if (action.nativeOperation) continue;
       const method = service?.methods.find((candidate) => candidate.name === methodName);
       if (!method || method.access !== (role === 'execute' ? 'mutation' : 'read')) {
         throw new Error(`Workflow action ${action.actionId} requires a declared ${role} service method`);
