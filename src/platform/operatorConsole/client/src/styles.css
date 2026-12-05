@@ -3273,6 +3273,10 @@ button.m-row-main { cursor:pointer; }
   .access-page .m-row-trailing { padding:0 12px 10px 66px; }
 }
 
+ .inline-form-fields, .inline-form-fields fieldset, .inline-form-fields label { display:grid; gap:.45rem; min-width:0; }
+.inline-form-fields { border:0; padding:0; gap:1rem; }
+.inline-form-fields fieldset { border:1px solid var(--ant-color-border, #85948b); border-radius:6px; padding:.75rem; }
+.inline-form-fields legend { width:auto; padding:0 .25rem; }
 /* Account connections: Transport Providers and WhatsApp Web. */
 .account-settings-workspace { min-height:calc(100dvh - 190px); border:1px solid var(--m-border); border-radius:var(--m-radius); overflow:hidden; }
 .account-settings-workspace.whatsapp-web-workspace { display:flex; flex-direction:column; flex:1; min-height:0; border:0; border-radius:0; }

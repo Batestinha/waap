@@ -11,11 +11,23 @@ import (
 	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func nativePromptMessage(variant string, data json.RawMessage) (*waE2E.Message, []waBinary.Node, error) {
 	switch variant {
+	case "inline_form_response":
+		response := &waE2E.InteractiveResponseMessage{}
+		if err := protojson.Unmarshal(data, response); err != nil {
+			return nil, nil, err
+		}
+		flow := response.GetNativeFlowResponseMessage()
+		ctx := response.GetContextInfo()
+		if flow.GetName() != "form_message" || ctx.GetStanzaID() == "" || ctx.GetParticipant() == "" || inlineFormOffer(ctx.GetQuotedMessage().GetInteractiveMessage()) == nil {
+			return nil, nil, fmt.Errorf("invalid form reply")
+		}
+		return &waE2E.Message{InteractiveResponseMessage: response}, nil, nil
 	case "buttons":
 		buttons := &waE2E.ButtonsMessage{}
 		if err := protojson.Unmarshal(data, buttons); err != nil {
@@ -83,7 +95,7 @@ func (s *Server) handleNativePrompt(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "Invalid prompt destination or content")
 		return
 	}
-	if chat.Server == types.GroupServer && (request.Variant == "form_message" || request.Variant == "galaxy_message") {
+	if chat.Server == types.GroupServer && (request.Variant == "form_message" || request.Variant == "galaxy_message" || request.Variant == "inline_form_response") {
 		writeError(w, 400, "A private form recipient is required")
 		return
 	}
@@ -110,6 +122,17 @@ func (s *Server) handleNativePrompt(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeSendError(w, err)
 		return
+	}
+	// Linked devices may omit the sender's own echo. Feed the acknowledged
+	// private message into the same deduplicating archive path as a socket echo.
+	if (request.Variant == "form_message" || request.Variant == "inline_form_response") && receipt.ID != "" && !receipt.Timestamp.IsZero() {
+		sender := receipt.Sender
+		if sender.IsEmpty() && client.Store.ID != nil {
+			sender = *client.Store.ID
+		}
+		s.observeWhatsAppMessage(&events.Message{Info: types.MessageInfo{
+			MessageSource: types.MessageSource{Chat: chat, Sender: sender, IsFromMe: true}, ID: receipt.ID, Timestamp: receipt.Timestamp,
+		}, Message: message})
 	}
 	writeJSON(w, 200, s.outboundSendResponse(chat, receipt))
 }

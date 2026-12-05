@@ -156,7 +156,7 @@ add('composer', 'message', 'fixture', 'list', ['Selection list', 'Lista de opç�
   openLabel: string,
   choices
 });
-add('composer', 'message', 'fixture', 'inline-form', ['Inline Business form', 'Formulário Business'], {
+add('composer', 'message', 'fixture', 'inline-form', ['Inline form', 'Formulário na conversa'], {
   ...header,
   fields: array(obj({ id: string, label: string, multiple: flag, customAnswer: flag, choices }))
 });
@@ -338,6 +338,7 @@ const tokens = (value: string | undefined) =>
   );
 export function nativeOperationEnabled(binding: string, route: Definition['route'] | 'flow', id: string) {
   return (
+    ((route === 'message' || route === 'flow') && id === 'inline-form') ||
     tokens(process.env.WABP_NATIVE_FIXTURE_BINDINGS).has(binding) ||
     tokens(process.env.WABP_NATIVE_VERIFIED_OPERATIONS).has(binding + '/' + route + '/' + id)
   );
@@ -358,6 +359,12 @@ export function nativeCapabilityCatalog(binding: string, language: Lang, cloudCo
       nativeOperationEnabled(binding, d.route, d.id),
     ...(d.route === 'cloud' && !cloudConfigured ? { requirement: 'cloud-binding' } : {})
   }));
+}
+export function composerMethod(route: string, id: string) {
+  if (route === 'web') return 'sendNativeWebMessage';
+  if (id === 'text-table') return 'sendText';
+  if (id === 'album') return 'sendNativeAlbumPart';
+  return 'sendNativePrompt';
 }
 export function requireNativeOperation(binding: string, route: Definition['route'], id: string) {
   if (

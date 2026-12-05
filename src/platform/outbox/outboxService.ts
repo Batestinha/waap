@@ -5,6 +5,7 @@ import { crewReservedPrivateSend, isPrivateMessageHeldError, type PrivateMessage
 import { isTransportGroupNotFoundError } from '../transport/transportErrors';
 import { CrewPrivateDelivery, type CrewReservationMarker, type CrewRoute } from '../governance/crews/crewPrivateDelivery';
 import { executeNativeOnce } from '../operatorConsole/nativeOperationReceipt';
+import { readFormParent } from '../whatsappControls/formReply';
 import type { OperatorContent } from '../operatorConsole/whatsappOperations';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -41,6 +42,8 @@ function inheritedTraffic(value: OutboxMessage['payloadJson']) {
 function operatorPayloadMatches(stored: OutboxMessage['payloadJson'], requested: OutboxPayload) {
   if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return false;
   const { statisticsTraffic: _origin, ...content } = stored;
+  if (requested.kind === 'operator-message' && requested.content.kind === 'native-form-response')
+    return content.kind === 'operator-message' && isDeepStrictEqual(content.content, requested.content);
   return isDeepStrictEqual(content, requested);
 }
 
@@ -194,6 +197,15 @@ export class OutboxService {
         status: OutboxStatus.PENDING
       },
       update: {}
+    }).catch(async (error:unknown)=>{
+      // Prisma can race on an empty-update upsert. Recover the winning intent
+      // before comparing its immutable content and waking its delivery.
+      if(input.payload.kind==='operator-message' && input.payload.content.kind==='native-form-response' &&
+        (error as {code?:string})?.code==='P2002') {
+        const winner=await this.db.outboxMessage.findUnique({where:{dedupeKey:input.dedupeKey}});
+        if(winner) return winner;
+      }
+      throw error;
     });
     if(input.payload.kind === 'operator-message' && (row.chatId !== input.chatId || !operatorPayloadMatches(row.payloadJson, input.payload))) {
       throw Object.assign(new Error('The send request ID was already used for different content.'),{statusCode:409});
@@ -687,6 +699,11 @@ export class OutboxService {
           }, result => ({messageId:(result as {messageId:string}).messageId})) as {result?:OutboundSendResult};
         if (!saved.result?.messageId) throw new Error('The Web operation needs reconciliation.');
         return saved.result;
+      }
+      if (content.kind === 'native-form-response') {
+        if (!transport.sendNativePrompt) throw new Error('Form replies are unavailable on this account.');
+        const parent = await readFormParent(this.db,row.runtimeBindingId,row.chatId,content.parentMessageId);
+        return transport.sendNativePrompt(row.chatId,{kind:'inline-form-response',...parent,answers:content.answers},options.idempotencyKey);
       }
       if(content.kind==='native-prompt') {
         if(!transport.sendNativePrompt) throw new Error('Native prompts are unavailable on this account.');

@@ -94,12 +94,14 @@ export const chatOperationSchema = z.discriminatedUnion('kind', [
   if(operation.action === 'vote' && !operation.options?.length) ctx.addIssue({code:'custom',message:'Choose a poll option.',path:['options']});
 });
 import { nativeWebMessageSchema } from '../whatsappControls/nativeWebMessages';
+import { formAnswersSchema } from '../whatsappControls/nativeContent';
 import { nativePromptSchema } from '../whatsappControls/nativePrompts';
 
 export const operatorContentSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('text-table'),rows:z.array(z.object({cells:z.array(z.string().trim().min(1).max(200).regex(/^[^\r\n]+$/)).min(1).max(8)}).strict()).min(1).max(32)}).strict(),
   z.object({kind:z.literal('album'),attachmentIds:z.array(z.string().uuid()).min(2).max(10).refine(ids=>new Set(ids).size===ids.length)}).strict(),
   z.object({kind:z.literal('native-web-message'),operation:nativeWebMessageSchema}).strict(),
+  z.object({kind:z.literal('native-form-response'),parentMessageId:z.string().min(1).max(250),answers:formAnswersSchema}).strict(),
   z.object({kind:z.literal('native-prompt'),prompt:nativePromptSchema}).strict(),
   z.object({kind:z.literal('text'),text:z.string().min(1).max(65000),quotedMessageId:z.string().optional(),quotedChatId:operatorChatIdSchema.optional(),mentionedWids:z.array(z.string().min(1)).max(1024).optional(),mentionAll:z.boolean().optional()}).strict(),
   z.object({kind:z.enum(['media','document','sticker']),attachmentId:z.string().uuid(),voice:z.boolean().optional(),gif:z.boolean().optional(),viewOnce:z.boolean().optional(),caption:z.string().max(4000).optional(),quotedMessageId:z.string().optional(),quotedChatId:operatorChatIdSchema.optional()}).strict(),

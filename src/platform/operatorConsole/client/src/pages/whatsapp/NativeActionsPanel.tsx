@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Collapse, Input, Select, Space, Typography } from 'antd';
+import { Alert, App, Button, Collapse, Dropdown, Input, Modal, Select, Space, Typography } from 'antd';
 import { api, errorMessage } from '../../api/client';
 import type { ControlSchemaMetadata } from '../../types';
 import { SchemaValueInput, defaultForSchema } from '../../components/SchemaForm';
+import { Paperclip } from 'lucide-react';
+import { authoredInlineForm, newInlineForm, InlineFormEditor } from './InlineFormEditor';
+import { nativePromptSchema } from '../../../../../whatsappControls/nativePrompts';
+import type { InlineForm } from '../../../../../whatsappControls/nativeContent';
 import { ResourceView } from '../../components/ResourceView';
 
 type Control = {
@@ -20,6 +24,8 @@ export function NativeActionsPanel(props: {
   runtimeBindingId: string;
   chatId?: string;
   onQueued?: () => void;
+  attachments?: {items:Array<{key:string;label:string}>;choose:(id:string)=>void;disabled:boolean};
+  event?: {action:string;messageId:string};
 }) {
   const { modal } = App.useApp();
   const pt = navigator.language.toLowerCase().startsWith('pt');
@@ -49,13 +55,14 @@ export function NativeActionsPanel(props: {
     intent.current = null;
     api<{ controls: Control[] }>(
       '/api/v1/whatsapp/native-capabilities?' +
-        new URLSearchParams({ runtimeBindingId: props.runtimeBindingId, language: pt ? 'pt' : 'en' })
+        new URLSearchParams({ runtimeBindingId: props.runtimeBindingId, language: pt ? 'pt' : 'en', ...(props.chatId ? {chatId:props.chatId}:{}) })
     )
       .then((v) => {
-        if (active)
-          setControls(
-            v.controls.filter((c) => (props.chatId ? c.location === 'composer' : c.location !== 'composer'))
-          );
+        if (!active) return;
+        const applicable = v.controls.filter(c => props.event ? c.id === props.event.action
+          : props.chatId ? c.location === 'composer' && !c.id.startsWith('event.') : c.location !== 'composer');
+        setControls(applicable);
+        if (props.event && applicable[0]) selectControl(applicable[0]);
       })
       .catch((e) => {
         if (active) setFailure(errorMessage(e));
@@ -63,7 +70,7 @@ export function NativeActionsPanel(props: {
     return () => {
       active = false;
     };
-  }, [scope, pt, props.runtimeBindingId, props.chatId]);
+  }, [scope, pt, props.runtimeBindingId, props.chatId, props.event?.action, props.event?.messageId]);
   const key = (c: Control) => c.route + '/' + c.id;
   const control = controls.find((c) => key(c) === selected);
   const change = (value: unknown) => {
@@ -71,6 +78,11 @@ export function NativeActionsPanel(props: {
     intent.current = null;
     setResult(null);
   };
+  function selectControl(c:Control) {
+    setSelected(key(c));
+    change(c.id === 'inline-form' ? newInlineForm() : {...defaultForSchema(c.schema) as object,...(props.event ? {messageId:props.event.messageId}:{})});
+    setFailure(''); setAsset(null); setAlbumFiles([]); albumUploads.current=[];
+  }
   async function run() {
     if (!control?.enabled || busy) return;
     const savedScope = scope;
@@ -129,7 +141,9 @@ export function NativeActionsPanel(props: {
         }
         data.attachmentIds = [...albumUploads.current];
       }
-      const action = { ...data, kind: control.id };
+      const action = control.id === 'inline-form' ? authoredInlineForm(draft as unknown as InlineForm) : { ...data, kind: control.id };
+      if (control.id === 'inline-form' && !nativePromptSchema.safeParse(action).success)
+        throw new Error(label('Enter a title, instructions, and text for every question and option.', 'Preenche o título, as instruções, as perguntas e as opções.'));
       const route =
         control.route === 'cloud'
           ? '/api/v1/whatsapp-accounts/' + encodeURIComponent(props.runtimeBindingId) + '/cloud-flows'
@@ -160,7 +174,7 @@ export function NativeActionsPanel(props: {
       if (currentScope.current !== savedScope) return;
       setResult(control.route === 'cloud' ? { requestId, response } : response);
       intent.current = null;
-      if (control.route === 'message' || control.route === 'web') props.onQueued?.();
+      if (control.route === 'message' || control.route === 'web') { props.onQueued?.(); if (props.attachments) setSelected(''); }
     } catch (error) {
       if (currentScope.current === savedScope) setFailure(errorMessage(error));
     } finally {
@@ -172,44 +186,7 @@ export function NativeActionsPanel(props: {
       modal.confirm({ title: control.label, okButtonProps: { danger: true }, onOk: run });
     else void run();
   };
-  return (
-    <Collapse
-      items={[
-        {
-          key: 'native',
-          label: props.chatId
-            ? label('Interactive messages', 'Mensagens interativas')
-            : label('WhatsApp account, Channels and Flows', 'Conta WhatsApp, canais e Flows'),
-          children: (
-            <Space direction="vertical" className="full-width">
-              <Select
-                showSearch
-                optionFilterProp="label"
-                disabled={busy}
-                className="full-width"
-                placeholder={label('Choose an operation', 'Escolhe uma operação')}
-                value={selected || undefined}
-                options={controls.map((c) => ({ value: key(c), label: c.label }))}
-                onChange={(value) => {
-                  const c = controls.find((item) => key(item) === value);
-                  if (!c) return;
-                  setSelected(key(c));
-                  change(defaultForSchema(c.schema));
-                  setFailure('');
-                  setAsset(null);
-                  setAlbumFiles([]);
-                  albumUploads.current = [];
-                }}
-              />
-              {control && (
-                <Typography.Text type="secondary">
-                  {control.evidence === 'fixture'
-                    ? label('Observed in a fixture test', 'Observado num teste com contas de ensaio')
-                    : control.evidence === 'platform'
-                      ? label('Standard text message', 'Mensagem de texto normal')
-                      : label('Source implementation', 'Implementação no código-fonte')}
-                </Typography.Text>
-              )}
+  const editor = <Space direction="vertical" className="full-width">
               {control && !control.enabled && (
                 <Typography.Text type="secondary">
                   {control.requirement === 'cloud-binding'
@@ -225,9 +202,9 @@ export function NativeActionsPanel(props: {
               )}
               {control?.enabled && (
                 <>
-                  {Object.keys(control.schema.properties ?? {}).length > 0 && (
+                  {control.id === 'inline-form' ? <InlineFormEditor form={draft as unknown as InlineForm} onChange={change} disabled={busy}/> : Object.keys(control.schema.properties ?? {}).length > 0 && (
                     <SchemaValueInput
-                      schema={control.schema}
+                      schema={props.event ? {...control.schema,properties:Object.fromEntries(Object.entries(control.schema.properties??{}).filter(([k])=>k!=='messageId'))} : control.schema}
                       value={draft}
                       onChange={change}
                       onCommit={change}
@@ -267,10 +244,32 @@ export function NativeActionsPanel(props: {
               )}
               {failure && <Alert type="error" message={failure} />}
               {result !== null && <ResourceView value={result} />}
-            </Space>
-          )
-        }
-      ]}
-    />
-  );
+  </Space>;
+  if (props.event) return editor;
+  if (props.attachments) {
+    const attachments = props.attachments;
+    return <><Dropdown trigger={['click']} menu={{
+      items:[...attachments.items,...controls.map(c=>({key:key(c),label:c.id==='inline-form'?label('Form','Formulário'):c.label,disabled:!c.enabled,...(!c.enabled?{title:label('Unavailable with this account’s current providers or qualification.','Indisponível com os fornecedores ou a validação atual desta conta.')}: {})}))],
+      onClick:({key:id})=>{const c=controls.find(item=>key(item)===id); if(c) selectControl(c); else attachments.choose(id);}
+    }}><Button type="text" aria-label={label('Attach','Anexar')} icon={<Paperclip size={22}/>} disabled={attachments.disabled}/></Dropdown>
+    <Modal open={Boolean(control)} title={control?.label} footer={null} onCancel={()=>{if(!busy)setSelected('');}}>{editor}</Modal></>;
+  }
+  return <Collapse items={[{key:'native',label:props.chatId ? label('Interactive messages','Mensagens interativas') : label('WhatsApp account, Channels and Flows','Conta WhatsApp, canais e Flows'),
+    children:<Space direction="vertical" className="full-width">
+              <Select
+                showSearch
+                optionFilterProp="label"
+                disabled={busy}
+                className="full-width"
+                placeholder={label('Choose an operation', 'Escolhe uma operação')}
+                value={selected || undefined}
+                options={controls.map((c) => ({ value: key(c), label: c.label }))}
+                onChange={(value) => {
+                  const c = controls.find((item) => key(item) === value);
+                  if (!c) return;
+                  selectControl(c);
+                }}
+              />
+      {editor}
+    </Space>}]}/>;
 }

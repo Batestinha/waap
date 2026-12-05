@@ -54,7 +54,8 @@ describe('native operation contracts', () => {
     vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS', 'fixture');
     vi.stubEnv('WABP_NATIVE_VERIFIED_OPERATIONS', 'ordinary/message/list');
     expect(() => requireNativeOperation('ordinary', 'message', 'list')).not.toThrow();
-    expect(() => requireNativeOperation('ordinary', 'message', 'inline-form')).toThrow();
+    expect(() => requireNativeOperation('ordinary', 'message', 'inline-form')).not.toThrow();
+    expect(() => requireNativeOperation('ordinary', 'message', 'published-form')).toThrow();
     expect(() => requireNativeOperation('ordinary', 'cloud', 'list')).toThrow();
     expect(nativeCapabilityCatalog('fixture', 'pt').find((c) => c.id === 'event.cancel')?.dangerous).toBe(
       true

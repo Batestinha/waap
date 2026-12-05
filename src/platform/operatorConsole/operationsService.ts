@@ -9,7 +9,9 @@ import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymen
 import { cleanupOperatorAttachments } from './operatorAttachmentStore';
 import { operatorGroupJoinSchema } from './whatsappOperations';
 import { isDeepStrictEqual } from 'node:util';
-import { requireNativeOperation } from '../whatsappControls/nativeCapabilityCatalog';
+import { existingFormReply, formStates, formSubmissionKey, readFormParent } from '../whatsappControls/formReply';
+import { checkedFormAnswers } from '../whatsappControls/nativeContent';
+import { composerMethod, nativeOperationEnabled, requireNativeOperation } from '../whatsappControls/nativeCapabilityCatalog';
 import { nativeAccountOperation, nativeAccountReadOperations } from '../whatsappControls/accountOperations';
 import { executeNativeOnce } from './nativeOperationReceipt';
 import { operatorSendSchema, operatorChatIdSchema, operatorTargetSchema, chatOperationSchema, contactOperationSchema } from './whatsappOperations';
@@ -952,7 +954,15 @@ export class OperatorConsoleOperationsService {
   async operatorCapabilities(input:unknown) {
     const body = operatorTargetSchema.parse(input);
     const context = await this.runtimeContextFromBody(body);
-    const value=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId);
+    const snapshot=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId) as {nativeProviders?:Array<{providerId:string;ready:boolean;methods:string[]}>; canSend:boolean};
+    const disabled = snapshot.nativeProviders?.length ? await this.db.whatsAppProviderMethodPolicy.findMany({
+      where:{whatsAppAccountId:context.whatsAppAccountId, enabled:false},select:{providerId:true,methodName:true}
+    }) : [];
+    const idle=(snapshot.nativeProviders??[]).filter(p=>!p.ready).map(p=>p.providerId);
+    const linked=idle.length?await this.db.whatsAppProviderLink.findMany({where:{whatsAppAccountId:context.whatsAppAccountId,providerId:{in:idle},status:'LINKED'},select:{providerId:true}}):[];
+    const nativeMethods = [...new Set((snapshot.nativeProviders ?? []).filter(p=>p.ready || linked.some(l=>l.providerId===p.providerId)).flatMap(p=>p.methods.filter(method=>
+      !disabled.some(policy=>policy.providerId===p.providerId && policy.methodName===method))))];
+    const value = {...snapshot,nativeMethods};
     const cache=this.menuCapabilities??=new Map();cache.set(`${context.runtimeBindingId}:${body.chatId}`,{at:Date.now(),value});
     if(cache.size>128)cache.delete(cache.keys().next().value!);
     return value;
@@ -964,7 +974,7 @@ export class OperatorConsoleOperationsService {
     const key=`${body.runtimeBindingId}:${body.chatId}`;
     const cached=this.menuCapabilities?.get(key);
     if(cached&&Date.now()-cached.at>30000&&!cached.refreshing){cached.refreshing=true;void this.operatorCapabilities(body).catch(()=>{}).finally(()=>{cached.refreshing=false;});}
-    const capabilities=(cached?.value??await this.operatorCapabilities(body)) as {canSend:boolean;chatActions:boolean;messageActions?:string[];group?:{canDeleteMessages?:boolean}};
+    const capabilities=(cached?.value??await this.operatorCapabilities(body)) as {canSend:boolean;chatActions:boolean;nativeMethods?:string[];messageActions?:string[];group?:{canDeleteMessages?:boolean}};
     const sender=detail.authorIdentity?.referenceWid || detail.authorWid;
     const senderName=detail.authorIdentity?.displayName || 'Unknown participant';
     const actions:Array<{id:string;label:string;danger?:boolean}>=[];
@@ -973,7 +983,16 @@ export class OperatorConsoleOperationsService {
     if(capabilities.chatActions)actions.push({id:'react',label:'React'},{id:'forward',label:'Forward'},{id:'star',label:'Star'},{id:'delete-local',label:'Delete for me',danger:true});
     if(capabilities.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
     if(capabilities.messageActions?.includes('message:delete-everyone')&&(detail.fromMe || capabilities.group?.canDeleteMessages))actions.push({id:'delete-everyone',label:'Delete for everyone',danger:true});
-    if(detail.nativeContent) actions.push({id:'native-content',label:'View structured reply'});
+    if(detail.nativeContent?.kind==='form-offer' && !detail.fromMe && capabilities.canSend && capabilities.nativeMethods?.includes('sendNativePrompt')) {
+      const states=await formStates(this.db,body.runtimeBindingId,body.chatId,[detail.waMsgId]);
+      if(!states.has(detail.waMsgId)) actions.push({id:'fill-form',label:'Fill in form'});
+    }
+    if(detail.nativeContent) actions.push({id:'native-content',label:detail.nativeContent.kind==='form-offer'?'View form':'View structured reply'});
+    if (detail.payload?.kind==='event' && capabilities.nativeMethods?.includes('sendNativeWebMessage')) {
+      for (const id of detail.fromMe ? ['event.edit','event.cancel'] : ['event.rsvp']) {
+        if (nativeOperationEnabled(body.runtimeBindingId,'web',id)) actions.push({id,label:id});
+      }
+    }
     return {text:detail.bodyText,actions,nativeContent:detail.nativeContent,message:{id:detail.searchDocumentId,providerMessageId:detail.waMsgId,chatId:body.chatId,sender,senderName,text:detail.bodyText,fromMe:detail.fromMe}};
   }
 
@@ -1139,7 +1158,12 @@ export class OperatorConsoleOperationsService {
       if(body.chatId.endsWith('@g.us') && ['inline-form','published-form'].includes(body.content.prompt.kind)) throw httpError(400,'A private form recipient is required.');
     }
     const context = await this.runtimeContextFromBody(body);
-    await this.executeRuntimeBridgeActionForBinding('operator.canSend',{chatId:body.chatId},context.runtimeBindingId,{requireWhatsappReady:true});
+    const native = body.content.kind === 'native-prompt' ? body.content.prompt.kind : body.content.kind;
+    if (['native-prompt','native-form-response','native-web-message','text-table','album'].includes(body.content.kind)) {
+      const caps = await this.operatorCapabilities({runtimeBindingId:context.runtimeBindingId,chatId:body.chatId});
+      if (!caps.canSend || !caps.nativeMethods.includes(composerMethod(body.content.kind === 'native-web-message' ? 'web':'message',native)))
+        throw httpError(409,'This conversation has no available provider for this message.');
+    } else await this.executeRuntimeBridgeActionForBinding('operator.canSend',{chatId:body.chatId},context.runtimeBindingId,{requireWhatsappReady:true});
     if('attachmentId' in body.content && !await this.db.operatorConsoleAttachment.findFirst({where:{id:body.content.attachmentId,runtimeBindingId:context.runtimeBindingId,sizeBytes:{gt:0},expiresAt:{gt:new Date()}}})) throw httpError(404,'Attachment expired or belongs to another account.');
     if('quotedMessageId' in body.content && body.content.quotedMessageId) {
       const sourceChatId=body.content.quotedChatId ?? body.chatId;
@@ -1158,9 +1182,27 @@ export class OperatorConsoleOperationsService {
       const found=await this.db.operatorConsoleAttachment.count({where:{id:{in:body.content.attachmentIds},runtimeBindingId:context.runtimeBindingId,sizeBytes:{gt:0},mimeType:'image/webp',expiresAt:{gt:new Date()}}});
       if(found !== new Set(body.content.attachmentIds).size)throw httpError(404,'A sticker attachment expired or belongs to another account.');
     }
-    const dedupeKey = `console:${context.runtimeBindingId}:${body.requestId}`;
+    let dedupeKey = 'console:' + context.runtimeBindingId + ':' + body.requestId;
+    if (body.content.kind === 'native-form-response') {
+      requireNativeOperation(context.runtimeBindingId, 'message', 'inline-form');
+      const parent = await readFormParent(this.db,context.runtimeBindingId,body.chatId,body.content.parentMessageId);
+      body.content.answers = checkedFormAnswers(parent.form, body.content.answers);
+      dedupeKey = formSubmissionKey(context.runtimeBindingId, body.chatId, parent.parentId);
+      const received=await existingFormReply(this.db,context.runtimeBindingId,body.chatId,parent.parentId);
+      if (received) {
+        let same=false;
+        try { same=isDeepStrictEqual(checkedFormAnswers(parent.form,received),body.content.answers); } catch { /* Older clients may use a different answer representation. */ }
+        if(!same) throw httpError(409,'This form already has a different answer.');
+        return {status:'submitted'};
+      }
+    }
     const payload = {kind:'operator-message' as const,content:body.content,operatorPrincipalId,requestId:body.requestId};
     const existing = await this.db.outboxMessage.findUnique({where:{dedupeKey}});
+    if (existing && body.content.kind === 'native-form-response') {
+      if (!isDeepStrictEqual((existing.payloadJson as {content?:unknown}).content,body.content))
+        throw httpError(409,'This form already has a submission.');
+      return {outboxId:existing.id,status:existing.status.toLowerCase()};
+    }
     if(existing && (existing.chatId !== body.chatId || JSON.stringify(existing.payloadJson) !== JSON.stringify(payload))) {
       // JSON object ordering is irrelevant for an idempotency comparison.
       const prior = existing.payloadJson as {content?:unknown;operatorPrincipalId?:string};
@@ -1169,7 +1211,7 @@ export class OperatorConsoleOperationsService {
     const queue = createOutboxDeliveryQueue(this.configForRuntime(context));
     try {
       const outboxId = await new OutboxService(this.db,new PrismaAuditLogger(this.db),context.runtimeBindingId,{wake:createOutboxWakeCallback(queue)}).enqueue({dedupeKey,chatId:body.chatId,payload,deliveryClass:'INTERACTIVE'});
-      await this.db.outboxMessage.update({where:{id:outboxId},data:{operatorPrincipalId}});
+      // enqueue records the operator atomically with the message.
       await this.auditOperatorConsoleSystemAction('operator_console.message.queued',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,outboxId,operatorPrincipalId,kind:body.content.kind});
       return {outboxId,status:'queued'};
     } finally { await queue.close(); }
@@ -3364,7 +3406,9 @@ export class OperatorConsoleOperationsService {
       waMsgIds: details.flatMap(detail => detail.replyTo ? [detail.replyTo.messageId] : []),
       snapshotAt: new Date(page.pageInfo.asOf)
     });
+    const states=await formStates(this.db,context.runtimeBindingId,parsed.chatId,details.filter(d=>!d.fromMe && d.nativeContent?.kind==='form-offer').map(d=>d.waMsgId));
     const renderedDetails = details.map(detail => {
+      if(states.has(detail.waMsgId)) detail={...detail,formState:states.get(detail.waMsgId)};
       if (!detail.replyTo) return detail;
       const messageId = replyDocumentIds.get(detail.replyTo.messageId);
       return messageId ? { ...detail, replyTo: { ...detail.replyTo, messageId } } : detail;
