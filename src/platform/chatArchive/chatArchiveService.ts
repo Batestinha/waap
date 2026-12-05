@@ -330,6 +330,7 @@ export interface ChatArchiveSearchResult {
   archiveDetectedObjectTypes?: string[] | undefined;
   bodyText: string;
   nativeContent?: NativeContent;
+  formState?: import('../whatsappControls/formReply').FormState | undefined;
   payload?: NormalizedMessagePayload | undefined;
   mentions: ChatArchiveMention[];
   replyTo?: ChatArchiveReply | undefined;

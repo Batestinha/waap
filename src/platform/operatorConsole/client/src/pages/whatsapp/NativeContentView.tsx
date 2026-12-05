@@ -1,13 +1,15 @@
-import type { NativeContent } from '../../../../../whatsappControls/nativeContent';
+import { formAnswerRows, type NativeContent } from '../../../../../whatsappControls/nativeContent';
 
 export function NativeContentView({ content }: { content: NativeContent }) {
+  if (content.kind === 'form-offer') return <div><strong>{content.prompt.title}</strong><p>{content.prompt.body}</p>
+    {content.prompt.fields.map(f=><div key={f.id}>{f.label}<ul>{f.choices.map(c=><li key={c.id}>{c.title}</li>)}</ul></div>)}</div>;
   if (content.kind === 'form-response')
     return (
       <dl>
-        {Object.entries(content.answers).map(([field, value]) => (
+        {formAnswerRows(content).map(({label:field,value}) => (
           <div key={field}>
             <dt>{field}</dt>
-            <dd>{Array.isArray(value) ? value.join(', ') : String(value ?? '')}</dd>
+            <dd>{value}</dd>
           </div>
         ))}
       </dl>

@@ -32,6 +32,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const [filter, setFilter] = useState('all');
   const [reply,setReply]=useState<ReplySelection|null>(null);
   const [messageRevision,setMessageRevision]=useState(0);
+  const archiveHost=useRef<HTMLDivElement>(null);
   const [sharedContact, setSharedContact] = useState<{ chatId: string; name: string; phone: string }>();
   const [dialog, setDialog] = useState<string | null>(null);
   const [earlierChats, setEarlierChats] = useState<ArchiveChats['items']>([]);
@@ -126,6 +127,23 @@ export function ConversationsPage(props: RoutedPageProps) {
     }});
   };
   const loadMessageMenu = useMessageMenu({runtimeBindingId,entries,open:select,reply:setReply,changed:()=>{setMessageRevision(value=>value+1);history.reload();}});
+  useEffect(()=>{
+    let active=true;
+    const openForm=(event:MessageEvent)=>{
+      const frame=archiveHost.current?.querySelector('iframe');
+      const data=event.data;
+      if(!frame || frame.contentWindow!==event.source || data?.channel!=='topomare.archive' || data.version!==1 || data.type!=='open-form' ||
+        typeof data.messageId!=='string' || !data.messageId || data.messageId.length>160) return;
+      void Promise.resolve(loadMessageMenu(chatId,data.messageId)).then(menu=>{
+        if(!active)return;
+        const action=menu.actions.find(a=>a.id==='fill-form');
+        if(action) return action.run();
+        message.info(navigator.language.startsWith('pt')?'Este formulário já foi respondido ou está indisponível.':'This form was answered or is unavailable.');
+      }).catch(()=>{if(active)message.error(navigator.language.startsWith('pt')?'Não foi possível abrir o formulário.':'Could not open this form.');});
+    };
+    window.addEventListener('message',openForm);
+    return ()=>{active=false;window.removeEventListener('message',openForm);};
+  },[chatId,runtimeBindingId,loadMessageMenu,message]);
   if (!runtimeBindingId) return <Alert type="info" message="Select a WhatsApp account to open its conversations."/>;
   const communityChildren = groups.data?.communities.find(node => node.community.chatId === chatId);
   const registeredChildren = communityChildren ? [...communityChildren.announcementGroups, ...communityChildren.childGroups] : [];
@@ -224,7 +242,7 @@ export function ConversationsPage(props: RoutedPageProps) {
               {!liveChildren && !communityDirectory.loading ? <Typography.Text type="secondary">Showing groups from the last sync</Typography.Text> : null}
               {renderGroupDirectory(liveChildren, false)}
             </div> : null) : <>
-              <div className="conversation-history"><ArchivePage {...props} key={`${runtimeBindingId}:${chatId}:${messageRevision}`} loadMessageMenu={loadMessageMenu} conversation={selected}/></div>
+              <div ref={archiveHost} className="conversation-history"><ArchivePage {...props} key={`${runtimeBindingId}:${chatId}:${messageRevision}`} loadMessageMenu={loadMessageMenu} conversation={selected}/></div>
               <MessageComposer key={`${runtimeBindingId}:${chatId}`} runtimeBindingId={runtimeBindingId} chatId={chatId} label={readableChatTitle(selected.title, selected.id)} compact reply={reply} onReplyConsumed={()=>setReply(null)} sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)} onQueued={() => { history.reload(); }}/>
             </>}
           </section>

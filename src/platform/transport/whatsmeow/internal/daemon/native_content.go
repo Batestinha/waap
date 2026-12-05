@@ -78,6 +78,9 @@ func nativeMessageContent(m *waE2E.Message, depth int) (*rpc.NativeMessageConten
 			return &rpc.NativeMessageContent{Kind: "rich-table", Tables: tables}, strings.Join(lines, "\n")
 		}
 	}
+	if form := inlineFormOffer(m.GetInteractiveMessage()); form != nil {
+		return &rpc.NativeMessageContent{Kind: "form-offer", Prompt: form}, form.Body
+	}
 	if response := m.GetInteractiveResponseMessage(); response != nil {
 		flow := response.GetNativeFlowResponseMessage()
 		if flow != nil && (flow.GetName() == "form_message" || flow.GetName() == "galaxy_message") && response.GetContextInfo().GetStanzaID() != "" {
@@ -101,7 +104,7 @@ func nativeMessageContent(m *waE2E.Message, depth int) (*rpc.NativeMessageConten
 					v, _ := json.Marshal(answers[k])
 					lines = append(lines, k+" = "+string(v))
 				}
-				return &rpc.NativeMessageContent{Kind: "form-response", Form: flow.GetName(), ParentID: response.GetContextInfo().GetStanzaID(), Answers: answers}, strings.Join(lines, "\n")
+				return &rpc.NativeMessageContent{Kind: "form-response", Prompt: inlineFormOffer(response.GetContextInfo().GetQuotedMessage().GetInteractiveMessage()), Form: flow.GetName(), ParentID: response.GetContextInfo().GetStanzaID(), Answers: answers}, strings.Join(lines, "\n")
 			}
 		}
 	}

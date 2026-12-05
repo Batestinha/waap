@@ -16,6 +16,17 @@ import (
 
 func nativePromptMessage(variant string, data json.RawMessage) (*waE2E.Message, []waBinary.Node, error) {
 	switch variant {
+	case "inline_form_response":
+		response := &waE2E.InteractiveResponseMessage{}
+		if err := protojson.Unmarshal(data, response); err != nil {
+			return nil, nil, err
+		}
+		flow := response.GetNativeFlowResponseMessage()
+		ctx := response.GetContextInfo()
+		if flow.GetName() != "form_message" || ctx.GetStanzaID() == "" || ctx.GetParticipant() == "" || inlineFormOffer(ctx.GetQuotedMessage().GetInteractiveMessage()) == nil {
+			return nil, nil, fmt.Errorf("invalid form reply")
+		}
+		return &waE2E.Message{InteractiveResponseMessage: response}, nil, nil
 	case "buttons":
 		buttons := &waE2E.ButtonsMessage{}
 		if err := protojson.Unmarshal(data, buttons); err != nil {
@@ -83,7 +94,7 @@ func (s *Server) handleNativePrompt(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "Invalid prompt destination or content")
 		return
 	}
-	if chat.Server == types.GroupServer && (request.Variant == "form_message" || request.Variant == "galaxy_message") {
+	if chat.Server == types.GroupServer && (request.Variant == "form_message" || request.Variant == "galaxy_message" || request.Variant == "inline_form_response") {
 		writeError(w, 400, "A private form recipient is required")
 		return
 	}

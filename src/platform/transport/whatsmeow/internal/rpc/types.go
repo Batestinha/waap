@@ -730,7 +730,26 @@ type NativeTableRow struct {
 	Cells  []string `json:"cells"`
 }
 
+type FormChoice struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+type FormField struct {
+	ID           string       `json:"id"`
+	Label        string       `json:"label"`
+	Multiple     bool         `json:"multiple"`
+	CustomAnswer bool         `json:"customAnswer"`
+	Choices      []FormChoice `json:"choices"`
+}
+type InlineForm struct {
+	Kind   string      `json:"kind"`
+	Title  string      `json:"title"`
+	Body   string      `json:"body"`
+	Footer string      `json:"footer,omitempty"`
+	Fields []FormField `json:"fields"`
+}
 type NativeMessageContent struct {
+	Prompt   *InlineForm        `json:"prompt,omitempty"`
 	Kind     string             `json:"kind"`
 	Form     string             `json:"form,omitempty"`
 	ParentID string             `json:"parentId,omitempty"`

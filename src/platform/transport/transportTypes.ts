@@ -40,7 +40,7 @@ export interface TransportAdapter extends PluginTransportAdapter {
   sendNativeAlbumPart?(chatId:string, requestId:string, part:
     {kind:'parent'; images:number; videos:number} |
     {kind:'item'; index:number; filename:string; mimeType:string; buffer:Buffer}):Promise<OutboundSendResult>;
-  sendNativePrompt?(chatId: string, prompt: import('../whatsappControls/nativePrompts').NativePrompt, requestId: string): Promise<OutboundSendResult>;
+  sendNativePrompt?(chatId: string, prompt: import('../whatsappControls/nativePrompts').NativePrompt | import('../whatsappControls/formReply').PreparedFormReply, requestId: string): Promise<OutboundSendResult>;
   operateNativeAccount?(operation: import('../whatsappControls/accountOperations').NativeAccountOperation): Promise<unknown>;
   operateNativeContact?(wid: string, kind: 'inspect' | 'block' | 'unblock' | 'remove'): Promise<Record<string, unknown>>;
   operateNativeChatSettings?(chatId: string, operation: NativeChatSettingsOperation): Promise<unknown>;

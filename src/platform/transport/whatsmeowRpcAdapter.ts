@@ -250,6 +250,7 @@ interface PendingRpcMessagesResponse {
 }
 
 import { nativeContentSchema } from '../whatsappControls/nativeContent';
+import { encodeFormReply, type PreparedFormReply } from '../whatsappControls/formReply';
 import { encodeNativePrompt, type NativePrompt } from '../whatsappControls/nativePrompts';
 
 interface RpcNormalizedMessage extends Omit<NormalizedMessage, 'timestamp' | 'reaction'> {
@@ -1225,8 +1226,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.request('POST','/v1/send/album-part',{chatId,requestId,...data},90_000,true);
   }
 
-  sendNativePrompt(chatId: string, prompt: NativePrompt, requestId: string): Promise<OutboundSendResult> {
-    return this.request('POST','/v1/send/native-prompt',{chatId,idempotencyKey:requestId,...encodeNativePrompt(prompt)});
+  sendNativePrompt(chatId: string, prompt: NativePrompt | PreparedFormReply, requestId: string): Promise<OutboundSendResult> {
+    return this.request('POST','/v1/send/native-prompt',{chatId,idempotencyKey:requestId,...(prompt.kind === 'inline-form-response' ? encodeFormReply(prompt) : encodeNativePrompt(prompt))});
   }
 
   operateNativeAccount(operation: import('../whatsappControls/accountOperations').NativeAccountOperation): Promise<unknown> {

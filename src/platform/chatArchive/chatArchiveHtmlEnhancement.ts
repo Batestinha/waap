@@ -526,6 +526,10 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     icon.append(path); button.append(icon);
     button.setAttribute('aria-label', document.documentElement.lang === 'pt-PT' ? 'Ações da mensagem' : 'Message actions');
     button.addEventListener('click', event => { const rect=button.getBoundingClientRect(); messageMenu(entry,rect.right,rect.bottom); event.stopPropagation(); });
+    const formButton = bubble.querySelector('.archive-form-open');
+    formButton?.addEventListener('click', () => {
+      if (embedded && hostedControls) window.parent.postMessage({channel:'topomare.archive',version:1,type:'open-form',messageId:entry.dataset.archiveMessageId}, '*');
+    });
     bubble.append(button);
     bubble.addEventListener('contextmenu', event => { if (!embedded || !hostedControls) return; event.preventDefault(); messageMenu(entry,event.clientX,event.clientY); });
   } };

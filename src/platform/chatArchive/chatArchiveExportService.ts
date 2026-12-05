@@ -1476,8 +1476,11 @@ function renderTextExport(input: ArchiveRenderInput): string {
       `\n  ${reaction.emoji} ${reaction.reactors.map((reactor) => reactor.name).join(', ')}`
     ).join('');
     const text = message.text || (!message.media.length && !message.objectView ? message.typeLabel : '');
-    const object = renderObjectViewText(message);
-    return `[${archiveDate(message.timestamp, input.locale)}] ${message.author.name}: ${text}${object}${reply}${media}${reactions}`;
+    const native=message.nativeContent;
+    const formText=native?.kind==='form-offer'?[native.prompt.title,native.prompt.body,...native.prompt.fields.map(f=>f.label+' — '+f.choices.map(c=>c.title).join(', ')),native.prompt.footer].filter(Boolean).join('\n')
+      :native?.kind==='form-response'?formAnswerRows(native).map(row=>row.label+' — '+row.value).join('\n'):undefined;
+    const object = formText===undefined ? renderObjectViewText(message) : '';
+    return `[${archiveDate(message.timestamp, input.locale)}] ${message.author.name}: ${formText??text}${object}${reply}${media}${reactions}`;
   });
   return `${header.join('\n')}\n\n${body.join('\n')}`;
 }
@@ -1539,6 +1542,9 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .avatar-image { background-position: center; background-repeat: no-repeat; background-size: cover; }
     .avatar-fallback { display: grid; place-items: center; color: #c5d9d0; font-size: 12px; font-weight: 700; }
     .message-menu-button { display:none; position:absolute; top:2px; right:2px; width:24px; height:24px; padding:0; border:0; border-radius:5px; color:var(--muted); background:var(--incoming); font:20px system-ui; cursor:pointer; opacity:0; }
+    .archive-form-open { display:none; cursor:pointer; padding:6px 12px; color:inherit; border:1px solid currentColor; border-radius:6px; background:transparent; }
+    .archive-hosted-controls .archive-form-open { display:block; }
+    .native-form ul { margin:.25rem 0 .6rem; padding-inline-start:1.4rem; }
     .archive-hosted-controls .message-menu-button { display:block; }
     .message:hover .message-menu-button,.message-menu-button:focus-visible { opacity:1; }
     .archive-hosted-controls .message { padding: 6px; }
@@ -1861,7 +1867,7 @@ function renderHtmlTimelineEntry(input: {
       input.linkedMediaUrlForId,
       input.avatarAssets,
       input.locale,
-      input.offerStickerSend
+      input.offerStickerSend, Boolean(operatorContext)
     )}
   </div>`;
 }
@@ -1994,7 +2000,8 @@ function renderHtmlMessage(
   linkedMediaUrlForId: ((mediaId: string) => string) | undefined,
   avatarAssets: Map<string, string>,
   locale?: 'en' | 'pt-PT',
-  offerStickerSend?: boolean
+  offerStickerSend?: boolean,
+  operatorForm = false
 ): string {
   if (message.reactionEvent) {
     return renderReactionEvent(message, avatarAssets, Boolean(linkedMediaUrlForId));
@@ -2002,7 +2009,7 @@ function renderHtmlMessage(
   if (message.objectStateEvent) {
     return renderObjectStateEvent(message, avatarAssets, Boolean(linkedMediaUrlForId));
   }
-  const body = renderHtmlMessageBody(message, embeddedMedia, linkedMediaUrlForId, locale, offerStickerSend);
+  const body = renderHtmlMessageBody(message, embeddedMedia, linkedMediaUrlForId, locale, offerStickerSend, operatorForm);
   const article = `<article class="message">
     ${renderSearchMatch(message, locale)}
     <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span>${archiveTime(message.timestamp, locale)}</div>
@@ -2013,19 +2020,41 @@ function renderHtmlMessage(
   return renderBubbleRow(message.direction, message.author, article, avatarAssets);
 }
 
+import { formAnswerRows } from '../whatsappControls/nativeContent';
+
+function renderNativeForm(message:ChatArchiveTranscriptMessage, pt:boolean, hosted:boolean):string | undefined {
+  const content=message.nativeContent;
+  if(content?.kind==='form-offer') {
+    const form=content.prompt;
+    const questions=form.fields.map(f=>'<div class="form-question"><strong>'+escapeHtml(f.label)+'</strong><ul>'+f.choices.map(c=>'<li>'+escapeHtml(c.title)+'</li>').join('')+'</ul></div>').join('');
+    const state=message.formState;
+    const status=state==='submitted'?(pt?'Resposta enviada':'Answer submitted'):state==='queued'?(pt?'Resposta em fila':'Answer queued'):state==='failed'?(pt?'Falha no envio':'Delivery failed'):'';
+    const action=status?'<small>'+status+'</small>':hosted && message.direction==='incoming'?'<button type="button" class="archive-form-open">'+(pt?'Preencher formulário':'Fill in form')+'</button>':'';
+    return '<section class="native-form"><strong>'+escapeHtml(form.title)+'</strong><p>'+whatsAppTextHtml(form.body)+'</p>'+questions+(form.footer?'<small>'+escapeHtml(form.footer)+'</small>':'')+action+'</section>';
+  }
+  if(content?.kind==='form-response')
+    return '<dl class="native-form">'+formAnswerRows(content).map(row=>'<dt>'+escapeHtml(row.label)+'</dt><dd>'+escapeHtml(row.value)+'</dd>').join('')+'</dl>';
+  const view=message.objectView;
+  if(view?.kind==='prompt' && view.options.includes('form_message'))
+    return '<section class="native-form"><strong>'+escapeHtml(view.title??'')+'</strong><p>'+whatsAppTextHtml(view.text||message.text)+'</p><small>'+(pt?'Detalhes do formulário indisponíveis':'Form details unavailable')+'</small></section>';
+  return undefined;
+}
+
 function renderHtmlMessageBody(
   message: ChatArchiveTranscriptMessage,
   embeddedMedia: Map<string, EmbeddedArchiveMedia>,
   linkedMediaUrlForId: ((mediaId: string) => string) | undefined,
   locale?: 'en' | 'pt-PT',
-  offerStickerSend?: boolean
+  offerStickerSend?: boolean,
+  operatorForm = false
 ): string {
-  const blocks = message.text
+  const form=renderNativeForm(message,locale==='pt-PT',operatorForm);
+  const blocks = form ? [form] : message.text
     ? [whatsAppTextHtml(message.text)]
     : message.media.length === 0
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
-  if (message.objectView) {
+  if (!form && message.objectView) {
     blocks.push(renderObjectViewHtml(message, 'defer', { locale, hosted: Boolean(linkedMediaUrlForId), offerStickerSend }));
   }
   const claimed = claimedArchiveMediaIds(message.objectView);
@@ -2050,7 +2079,7 @@ function renderPdfMessage(
   if (message.objectStateEvent) {
     return renderObjectStateEvent(message, avatarAssets);
   }
-  const body = renderPdfMessageBody(message, embeddedMedia);
+  const body = renderPdfMessageBody(message, embeddedMedia, locale);
   const article = `<article class="message">
     ${renderSearchMatch(message, locale)}
     <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span>${archiveTime(message.timestamp, locale)}</div>
@@ -2061,13 +2090,14 @@ function renderPdfMessage(
   return renderBubbleRow(message.direction, message.author, article, avatarAssets);
 }
 
-function renderPdfMessageBody(message: ChatArchiveTranscriptMessage, embeddedMedia: Map<string, EmbeddedArchiveMedia>): string {
-  const blocks = message.text
+function renderPdfMessageBody(message: ChatArchiveTranscriptMessage, embeddedMedia: Map<string, EmbeddedArchiveMedia>, locale?:ArchiveLocale): string {
+  const form=renderNativeForm(message,locale==='pt-PT',false);
+  const blocks = form ? [form] : message.text
     ? [`<div class="message-text">${whatsAppTextHtml(message.text)}</div>`]
     : message.media.length === 0
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
-  if (message.objectView) {
+  if (!form && message.objectView) {
     blocks.push(renderObjectViewHtml(message, 'omit'));
   }
   for (const media of mediaForMessage(message)) {
