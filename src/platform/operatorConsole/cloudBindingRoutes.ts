@@ -9,7 +9,7 @@ import {SecretStore} from '../security/secretStore';
 export interface CloudAccess {
   fullAccess:(r:FastifyRequest)=>boolean;
   account:(id:string,refresh:boolean)=>Promise<{appType:string;phone:string;verifiedAt:Date|null}>;
-  audit:(r:FastifyRequest,event:{runtimeBindingId:string;requestId:string;operation:string})=>Promise<void>;
+  auditFor:(r:FastifyRequest)=>(event:{runtimeBindingId:string;requestId:string;operation:string})=>Promise<void>;
 }
 export const callbackReceiptId=(b:CloudFlowBinding,kind:'challenge'|'event')=>'cloud-callback-'+createHash('sha256').update(JSON.stringify([b.runtimeBindingId,b.wabaId,b.phoneNumberId,b.verifyToken,kind])).digest('hex');
 export async function recordCloudCallback(db:PrismaClient,b:CloudFlowBinding,kind:'challenge'|'event') {
@@ -39,7 +39,7 @@ export function registerCloudBindingRoutes(server:FastifyInstance, access:CloudA
     if(!access.fullAccess(req))throw fail(403,'Account operator access is required.');
     return idParam.parse(req.params).runtimeBindingId;
   };
-  const audit=(req:FastifyRequest,id:string,operation:string)=>access.audit(req,{runtimeBindingId:id,requestId:randomUUID(),operation});
+  const audit=(req:FastifyRequest,id:string,operation:string)=>access.auditFor(req)({runtimeBindingId:id,requestId:randomUUID(),operation});
   const lookupFile=async(id:string)=>(await configuredCloudFile()).find(b=>b.runtimeBindingId===id);
   server.get(base,async(req,reply)=>{
     reply.header('cache-control','no-store');

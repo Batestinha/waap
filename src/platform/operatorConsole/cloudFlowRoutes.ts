@@ -95,7 +95,7 @@ export function registerCloudFlowRoutes(
       }
     };
     const perform = async () => {
-      await access.audit(req, { runtimeBindingId, requestId, operation: action.kind });
+      await access.auditFor(req)({ runtimeBindingId, requestId, operation: action.kind });
       if ('recipient' in action) {
         const origin = { requestId, recipient: action.recipient };
         const id = flowRecordId('origin', runtimeBindingId, token);

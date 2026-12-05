@@ -202,9 +202,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   registerCloudFlowRoutes(server, {
     fullAccess: req => requireAuthenticatedPrincipal(authenticatedPrincipals, req).permissions.full,
     account:(id,refresh)=>deps.operations.verifiedAccountApp(id,refresh),
-    audit: (req, event) => deps.operations.auditOperatorConsoleSystemAction('operator_console.cloud_flow.requested', {
-      ...event, operatorPrincipalId: requireAuthenticatedPrincipal(authenticatedPrincipals, req).operatorId
-    })
+    auditFor: req => {
+      const operatorPrincipalId=requireAuthenticatedPrincipal(authenticatedPrincipals,req).operatorId;
+      return event=>deps.operations.auditOperatorConsoleSystemAction('operator_console.cloud_flow.requested',{...event,operatorPrincipalId});
+    }
   });
   server.post('/api/v1/whatsapp/account-operations', async (request, reply) => {
     const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);

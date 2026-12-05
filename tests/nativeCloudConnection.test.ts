@@ -43,7 +43,7 @@ describe.skipIf(!url)('guided Meta Cloud connection',()=>{
     const bind=randomUUID(),accountId=randomUUID();
     let appType='personal';const app=Fastify();const audit=vi.fn(async()=>{});
     vi.stubEnv('WABP_CLOUD_FLOWS_BINDINGS_FILE','');
-    registerCloudFlowRoutes(app,{account:async()=>({appType,phone:'123456789',verifiedAt:new Date()}),audit,fullAccess:r=>r.headers.authorization==='operator'},db);
+    registerCloudFlowRoutes(app,{account:async()=>({appType,phone:'123456789',verifiedAt:new Date()}),auditFor:()=>audit,fullAccess:r=>r.headers.authorization==='operator'},db);
     const graph=vi.fn(async()=>Response.json({data:[{id:b.phoneNumberId,display_phone_number:'+123456789'}]}));vi.stubGlobal('fetch',graph);
     const path='/api/v1/whatsapp-accounts/'+bind+'/cloud-binding',hook='/webhooks/whatsapp/flows/'+bind;
     const headers={authorization:'operator'};

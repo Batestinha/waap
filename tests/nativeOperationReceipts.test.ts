@@ -133,10 +133,10 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
     vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS', bind);
     const accountId = randomUUID();
     const store = new MemoryPrivateMessageSafetyStore();
-    const audit = vi.fn(async (_req: unknown, _event: unknown) => {});
+    const audit = vi.fn(async (_event: unknown) => {});
     const server = () => {
       const s = Fastify();
-      registerCloudFlowRoutes(s, { fullAccess: (r) => r.headers.authorization === 'fixture', account:async()=>({appType:'business',phone:'10000000999',verifiedAt:new Date()}), audit }, client, () => store);
+      registerCloudFlowRoutes(s, { fullAccess: (r) => r.headers.authorization === 'fixture', account:async()=>({appType:'business',phone:'10000000999',verifiedAt:new Date()}), auditFor:()=>audit }, client, () => store);
       return s;
     };
     let app = server();
@@ -236,7 +236,7 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
       expect(store.snapshot(accountId)?.privateSends).toHaveLength(2);
       expect(sends).toBe(1);
       expect(audit).toHaveBeenCalledTimes(1);
-      expect(audit.mock.calls[0]?.[1]).toEqual({ runtimeBindingId: bind, requestId, operation: 'send' });
+      expect(audit.mock.calls[0]?.[0]).toEqual({ runtimeBindingId: bind, requestId, operation: 'send' });
       expect((await post(reply(b.recipients[0]!, 'fixture-parent'), 'invalid')).statusCode).toBe(403);
       await post(reply('10000000002', 'fixture-parent'));
       await post(reply(b.recipients[0]!, 'wrong'));
