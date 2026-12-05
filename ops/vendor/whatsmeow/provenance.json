@@ -76,9 +76,14 @@
       "path": "patches/0013-account-profile.patch",
       "sha256": "315e3f816e1258ed50b272f2f117c6e228fe20835a3c4f7f6b561dab8f9d82d6",
       "reason": "Read own default timer and support account-scoped username lookups and mutations, based on the public profile coordinator in vinikjkkj/zapo 702fefc7de5cab0eedd43a24fbeb359caf6160ef (MIT)."
+    },
+    {
+      "path": "patches/0014-inline-form-response.patch",
+      "sha256": "ab91b4dfa35c94368acdf00fa930edb2925025cf7a521b5ab3c43aca52110bc1",
+      "reason": "Classify private inline form replies as native flow responses on the encrypted message envelope."
     }
   ],
-  "vendoredTreeSha256": "c89146aa74a99b357c57a02508bd2d2e03d422462b3903016a00bc8eeb811432",
+  "vendoredTreeSha256": "f7602fd9123dc46f6fa3546ea0df1cd99a296809dade69628f5ef03360099343",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"

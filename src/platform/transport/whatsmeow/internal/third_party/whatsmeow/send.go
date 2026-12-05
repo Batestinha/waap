@@ -1028,6 +1028,10 @@ func getButtonTypeFromMessage(msg *waE2E.Message) string {
 	case msg.ListResponseMessage != nil:
 		return "list_response"
 	case msg.InteractiveResponseMessage != nil:
+		// An inline form answer is classified on the encrypted media node.
+		if msg.GetInteractiveResponseMessage().GetNativeFlowResponseMessage().GetName() == "form_message" {
+			return ""
+		}
 		return "interactive_response"
 	default:
 		return ""
@@ -1184,6 +1188,20 @@ func (cli *Client) getMessageContent(
 	return content
 }
 
+// Only private messages have an encrypted device-sent copy.
+func privateMediaAttributes(message *waE2E.Message, private bool) waBinary.Attrs {
+	attrs := waBinary.Attrs{}
+	if private {
+		if mediaType := getMediaTypeFromMessage(message); mediaType != "" {
+			attrs["mediatype"] = mediaType
+		}
+		if name := message.GetInteractiveResponseMessage().GetNativeFlowResponseMessage().GetName(); name == "form_message" {
+			attrs["native_flow_name"] = name
+		}
+	}
+	return attrs
+}
+
 func (cli *Client) prepareMessageNode(
 	ctx context.Context,
 	to types.JID,
@@ -1208,11 +1226,7 @@ func (cli *Client) prepareMessageNode(
 	}
 
 	msgType := getTypeFromMessage(message)
-	encAttrs := waBinary.Attrs{}
-	// Only include encMediaType for 1:1 messages (groups don't have a device-sent message plaintext)
-	if encMediaType := getMediaTypeFromMessage(message); dsmPlaintext != nil && encMediaType != "" {
-		encAttrs["mediatype"] = encMediaType
-	}
+	encAttrs := privateMediaAttributes(message, dsmPlaintext != nil)
 	attrs := waBinary.Attrs{
 		"id":   id,
 		"type": msgType,

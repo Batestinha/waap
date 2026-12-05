@@ -336,9 +336,13 @@ const tokens = (value: string | undefined) =>
       .map((s) => s.trim())
       .filter(Boolean)
   );
+const linkedComposerMessages = new Set(['buttons', 'list', 'inline-form', 'text-table', 'album']);
+
 export function nativeOperationEnabled(binding: string, route: Definition['route'] | 'flow', id: string) {
   return (
-    ((route === 'message' || route === 'flow') && id === 'inline-form') ||
+    (route === 'message' && linkedComposerMessages.has(id)) ||
+    (route === 'web' && id === 'carousel') ||
+    (route === 'flow' && id === 'inline-form') ||
     tokens(process.env.WABP_NATIVE_FIXTURE_BINDINGS).has(binding) ||
     tokens(process.env.WABP_NATIVE_VERIFIED_OPERATIONS).has(binding + '/' + route + '/' + id)
   );
@@ -366,6 +370,32 @@ export function composerMethod(route: string, id: string) {
   if (id === 'album') return 'sendNativeAlbumPart';
   return 'sendNativePrompt';
 }
+export function composerCapabilities(
+  controls: ReturnType<typeof nativeCapabilityCatalog>,
+  caps: { canSend: boolean; nativeMethods: string[] },
+  chatId: string,
+  language: Lang
+) {
+  const local = (en: string, pt: string) => language === 'pt' ? pt : en;
+  return controls.filter(control => control.location === 'composer' &&
+    (!chatId.endsWith('@g.us') || !['inline-form', 'published-form'].includes(control.id))
+  ).map(control => {
+    let unavailableReason: string | undefined;
+    if (!control.enabled) {
+      unavailableReason = control.id === 'published-form'
+        ? local('Requires a published WhatsApp Business app form and an account enabled to send it.', 'É necessário um formulário publicado na aplicação WhatsApp Business e uma conta com o envio ativado.')
+        : local('This action has not been enabled for this account.', 'Esta ação ainda não foi ativada para esta conta.');
+    } else if (!caps.canSend) {
+      unavailableReason = local('This account cannot currently send to this chat.', 'Neste momento, esta conta não pode enviar mensagens para esta conversa.');
+    } else if (!caps.nativeMethods.includes(composerMethod(control.route, control.id))) {
+      unavailableReason = control.route === 'web'
+        ? local('Connect WhatsApp Web and enable this action under Transport Providers.', 'Liga o WhatsApp Web e ativa esta ação em Fornecedores de transporte.')
+        : local('No connected provider has this sending method enabled.', 'Nenhum fornecedor ligado tem este método de envio ativo.');
+    }
+    return { ...control, enabled: !unavailableReason, ...(unavailableReason ? { unavailableReason } : {}) };
+  });
+}
+
 export function requireNativeOperation(binding: string, route: Definition['route'], id: string) {
   if (
     !definitions.some((d) => d.id === id && d.route === route && d.available !== false) ||

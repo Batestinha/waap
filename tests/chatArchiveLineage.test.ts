@@ -100,6 +100,26 @@ describe('a crew shares one archive', () => {
     expect(forWorker).toEqual(forEmployer);
   });
 
+  it('opens the selected participant’s copy in Chats and keeps one employer copy in the shared archive', async () => {
+    const employer = '10000000001@lid', worker = '10000000002@lid';
+    const identities = [
+      { runtimeBindingId: 'giz', wid: employer },
+      { runtimeBindingId: 'tb1', wid: worker }
+    ];
+    const db = { ...crewDb(), $queryRaw: async (sql: TemplateStringsArray) => sql.join('?').includes('"authorWid"') ? identities : [] };
+    const shared = await archiveView(db as never, 'tb1');
+    const fromEmployer = await archiveView(db as never, 'giz', 'account');
+    const fromWorker = await archiveView(db as never, 'tb1', 'account');
+    const hidden = (view: typeof shared, id: string) => view.hiddenPrivateChats?.find(row => row.runtimeBindingId === id)?.chatIds ?? [];
+    expect(hidden(shared, 'tb1')).toContain(employer);
+    expect(hidden(shared, 'giz')).not.toContain(worker);
+    expect(fromEmployer).toEqual(shared);
+    expect(hidden(fromWorker, 'tb1')).not.toContain(employer);
+    expect(hidden(fromWorker, 'giz')).toContain(worker);
+    expect(fromWorker.segments).toEqual(shared.segments);
+    expect(fromWorker.primaryGroupChatIds).toEqual(shared.primaryGroupChatIds);
+  });
+
   it('reads a worker\'s group copies only for groups the employer chain never saw', async () => {
     const archive = new ChatArchiveService({} as never, 'acct-tb1', { runtimeBindingId: 'tb1', mediaStore: { read: async () => null } as never,
       lineage: async () => archiveView(crewDb() as never, 'tb1') }) as unknown as { messageOwnerWhere(): Promise<{ OR: unknown[] }> };

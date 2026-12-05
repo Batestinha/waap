@@ -1,0 +1,93 @@
+diff --git a/inline_form_response_test.go b/inline_form_response_test.go
+new file mode 100644
+index 00000000..0453685c
+--- /dev/null
++++ b/inline_form_response_test.go
+@@ -0,0 +1,38 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at https://mozilla.org/MPL/2.0/.
++
++package whatsmeow
++
++import (
++	"testing"
++
++	waBinary "go.mau.fi/whatsmeow/binary"
++	"go.mau.fi/whatsmeow/proto/waE2E"
++)
++
++func TestPrivateInlineFormReplyStanza(t *testing.T) {
++	reply := &waE2E.Message{InteractiveResponseMessage: &waE2E.InteractiveResponseMessage{
++		InteractiveResponseMessage: &waE2E.InteractiveResponseMessage_NativeFlowResponseMessage_{
++			NativeFlowResponseMessage: &waE2E.InteractiveResponseMessage_NativeFlowResponseMessage{Name: new("form_message")},
++		},
++	}}
++	if getTypeFromMessage(reply) != "media" {
++		t.Fatal("expected a media stanza")
++	}
++	enc := privateMediaAttributes(reply, true)
++	if enc["mediatype"] != "native_flow_response" || enc["native_flow_name"] != "form_message" {
++		t.Fatalf("incorrect private form classification: %v", enc)
++	}
++	nodes := (&Client{}).getMessageContent(waBinary.Node{Tag: "participants"}, reply, waBinary.Attrs{"type": "media"}, false, nodeExtraParams{})
++	if len(nodes) != 1 || nodes[0].Tag != "participants" {
++		t.Fatal("an inline form answer must not include a business prompt classifier")
++	}
++	if len(privateMediaAttributes(reply, false)) != 0 {
++		t.Fatal("group encryption metadata changed")
++	}
++	reply.GetInteractiveResponseMessage().GetNativeFlowResponseMessage().Name = new("quick_reply")
++	if _, ok := privateMediaAttributes(reply, true)["native_flow_name"]; ok || getButtonTypeFromMessage(reply) != "interactive_response" {
++		t.Fatal("unrelated response classification changed")
++	}
++}
+diff --git a/send.go b/send.go
+index 9bfd84ba..b1cc6cc6 100644
+--- a/send.go
++++ b/send.go
+@@ -1028,6 +1028,10 @@ func getButtonTypeFromMessage(msg *waE2E.Message) string {
+ 	case msg.ListResponseMessage != nil:
+ 		return "list_response"
+ 	case msg.InteractiveResponseMessage != nil:
++		// An inline form answer is classified on the encrypted media node.
++		if msg.GetInteractiveResponseMessage().GetNativeFlowResponseMessage().GetName() == "form_message" {
++			return ""
++		}
+ 		return "interactive_response"
+ 	default:
+ 		return ""
+@@ -1184,6 +1188,20 @@ func (cli *Client) getMessageContent(
+ 	return content
+ }
+ 
++// Only private messages have an encrypted device-sent copy.
++func privateMediaAttributes(message *waE2E.Message, private bool) waBinary.Attrs {
++	attrs := waBinary.Attrs{}
++	if private {
++		if mediaType := getMediaTypeFromMessage(message); mediaType != "" {
++			attrs["mediatype"] = mediaType
++		}
++		if name := message.GetInteractiveResponseMessage().GetNativeFlowResponseMessage().GetName(); name == "form_message" {
++			attrs["native_flow_name"] = name
++		}
++	}
++	return attrs
++}
++
+ func (cli *Client) prepareMessageNode(
+ 	ctx context.Context,
+ 	to types.JID,
+@@ -1208,11 +1226,7 @@ func (cli *Client) prepareMessageNode(
+ 	}
+ 
+ 	msgType := getTypeFromMessage(message)
+-	encAttrs := waBinary.Attrs{}
+-	// Only include encMediaType for 1:1 messages (groups don't have a device-sent message plaintext)
+-	if encMediaType := getMediaTypeFromMessage(message); dsmPlaintext != nil && encMediaType != "" {
+-		encAttrs["mediatype"] = encMediaType
+-	}
++	encAttrs := privateMediaAttributes(message, dsmPlaintext != nil)
+ 	attrs := waBinary.Attrs{
+ 		"id":   id,
+ 		"type": msgType,
