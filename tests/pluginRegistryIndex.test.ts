@@ -29,6 +29,17 @@ describe('plugin registry index', () => {
     });
   });
 
+  it('applies the people-only restriction to a declared role and rejects an unknown role', async () => {
+    const roles = [{ key: 'mod', labelKey: 'role.mod', descriptionKey: 'role.mod.help', permissions: ['manage'] }];
+    const valid = versionEntry({ roles, humanOnlyRoles: ['mod'] });
+    const invalid = versionEntry({ version: '2.0.0', roles, humanOnlyRoles: ['missing'] });
+    const skipped: Array<{ reason: string }> = [];
+    const index = await loadPluginRegistryIndex(registryFile(registryIndex({ versions: [valid, invalid] })),
+      { onSkipped: entry => skipped.push(entry) });
+    expect(index.plugins[0]?.versions.map(version => [version.version, version.roles[0]?.humanOnly])).toEqual([['1.2.3', true]]);
+    expect(skipped[0]?.reason).toContain('role declared by this plugin');
+  });
+
   it('skips one version this host cannot read instead of failing the whole index', async () => {
     const future = versionEntry({ version: '2.0.0', roles: [{ key: 'admin', labelKey: 'a', descriptionKey: 'b',
       permissions: ['x'], fromANewerCore: true }] });

@@ -92,21 +92,27 @@ type messageIngestResult struct {
 	revision      string
 }
 
+// A decrypted live group envelope identifies the sender device. The outbox and
+// history projections normalize the same account address and cannot prove manual origin.
+func primaryPhoneObservation(event *events.Message, origin messageObservationOrigin, decoded messageDecodeClass, ownAliases func() []types.JID) bool {
+	if origin != messageObservationLive || decoded != messageDecodeComplete || !event.Info.IsFromMe ||
+		event.Info.Chat.Server != types.GroupServer || event.Info.Sender.IsEmpty() || event.Info.Sender.Device != 0 {
+		return false
+	}
+	for _, own := range ownAliases() {
+		if event.Info.Sender == own.ToNonAD() {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) ingestMessageObservation(event *events.Message, origin messageObservationOrigin) messageIngestResult {
 	if s.sensitiveObservationExcluded(event) {
 		return messageIngestResult{action: messageIngestIgnore}
 	}
 	projection := s.projectMessageObservation(event, origin == messageObservationHistory)
-	// Only the live, decrypted group envelope preserves the originating device address.
-	if origin == messageObservationLive && projection.decodeClass == messageDecodeComplete &&
-		event.Info.IsFromMe && event.Info.Chat.Server == types.GroupServer && !event.Info.Sender.IsEmpty() && event.Info.Sender.Device == 0 {
-		for _, own := range s.currentBotAliasJIDs() {
-			if event.Info.Sender == own.ToNonAD() {
-				projection.message.FromPrimaryPhone = true
-				break
-			}
-		}
-	}
+	projection.message.FromPrimaryPhone = primaryPhoneObservation(event, origin, projection.decodeClass, s.currentBotAliasJIDs)
 	if projection.sourceEventID == "" || projection.message.ID == "" || projection.message.ChatID == "" {
 		return messageIngestResult{action: messageIngestIgnore}
 	}
@@ -695,6 +701,9 @@ func (s *Server) upsertJournalMessageLocked(
 			continue
 		}
 		if entry.sourceEventID == sourceEventID && entry.revision == revision {
+			if message.FromPrimaryPhone {
+				existing[idx].message.FromPrimaryPhone = true
+			}
 			if origin == messageObservationLive && !entry.liveEmitted {
 				return true, entry.everLiveEmitted
 			}

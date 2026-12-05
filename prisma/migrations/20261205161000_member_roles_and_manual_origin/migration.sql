@@ -23,6 +23,25 @@ BEGIN
 END;
 $$;
 
+-- Direct role writers (including scope duplication) share the grant invariant.
+CREATE FUNCTION check_human_role_grant() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE human_only boolean;
+BEGIN
+  IF NEW."revokedAt" IS NULL THEN
+    SELECT "humanOnly" INTO human_only FROM "Role" WHERE id = NEW."roleId" FOR SHARE;
+    IF human_only THEN
+      PERFORM 1 FROM "WaIdentity" WHERE id = NEW."identityId" FOR UPDATE;
+      IF EXISTS (SELECT 1 FROM "WhatsAppAccount" WHERE "identityId" = NEW."identityId") THEN
+        RAISE EXCEPTION 'This role can only be granted to a person.' USING ERRCODE = '23514';
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER reject_human_role_for_bot BEFORE INSERT OR UPDATE OF "roleId", "identityId", "revokedAt" ON "RoleAssignment"
+FOR EACH ROW EXECUTE FUNCTION check_human_role_grant();
+
 CREATE FUNCTION reconcile_bot_role_restriction() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_TABLE_NAME = 'Role' THEN

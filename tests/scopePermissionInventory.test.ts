@@ -40,6 +40,11 @@ describe('scope permission inventory', () => {
       { groupId: 'inherited-group', name: 'Inherited group', admin: false },
       { groupId: 'current-group', name: 'Principal', admin: true }
     ]);
+    const binding = { scopeId: 'scope', whatsAppAccountId: 'account', runtimeBindingId: 'binding', peopleOnly: true };
+    await scopePermissionInventory(db as never, binding);
+    expect(db.waIdentity.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { id: { in: ['member', 'no-grant', 'former'] }, whatsAppAccount: null }
+    }));
     expect(inventory.rows[1]?.lid).toBe('no-grant@lid');
     expect(inventory.enabledPluginIds).toEqual(['events']);
     expect(inventory.groups.map(group => group.displayName)).toEqual(['Principal', 'Inherited group']);

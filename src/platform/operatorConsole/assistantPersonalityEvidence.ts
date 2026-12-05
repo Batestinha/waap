@@ -168,6 +168,7 @@ export async function personalityEvidencePage(tx: Prisma.TransactionClient, bind
   }
   const entries = page.map((row): PersonalityEvidenceEntry => ({
     ...(row.semanticCandidateId && { provenance: 'semantic' as const }),
+    ...(practice.startsWith('humour|operator|') && { operatorTaught: true }),
     date: row.occurredAt.toISOString(), direction: row.weight > 0 ? 'supports' : 'discourages',
     ...(sources.get(JSON.stringify([row.sourceChatId, row.sourceMessageId])) ?? { kind: 'record' })
   }));

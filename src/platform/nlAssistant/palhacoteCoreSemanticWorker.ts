@@ -4,7 +4,7 @@ import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
 import { classifyAssistantFailure, PrismaAssistantAccountRouteStore } from './accounts';
 import type { AssistantQuotaConfig } from './config';
-import { scopedHumour } from './palhacoteCore';
+import { scopedHumour, taughtHumourPractices } from './palhacoteCore';
 import { conversationSetting, readConversationSetting } from './personalityArchiveLearning';
 import { semanticHumourExchange } from './palhacoteCoreArchive';
 import {
@@ -354,7 +354,8 @@ export class AssistantSemanticHumourWorker {
             ...(fresh && row.sourceIds.join('\0') !== fresh.exchange.sourceIds.join('\0') && { sourceIds: fresh.exchange.sourceIds }) }
         });
         const observation = result?.verdict === 'humour' && fresh ? { ...fresh.exchange, practices: fresh.exchange.operatorTaught
-          ? result.practices.map(practice => 'humour|operator|' + practice.split('|')[2]) : result.practices } : undefined;
+          ? result.practices.map(practice => 'humour|operator|' + practice.split('|')[2])
+            .filter(practice => !taughtHumourPractices(fresh.exchange.remark, fresh.exchange.setup).includes(practice)) : result.practices } : undefined;
         for (const practice of await setSemanticHumourEvidence(tx, row, observation)) affected.add(practice);
       }
       if (affected.size) await refreshPersonalitySummary(tx, target.profileId, practiceSummary(scope.profile.summary), [...affected]);

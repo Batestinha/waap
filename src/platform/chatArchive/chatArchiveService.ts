@@ -1174,6 +1174,17 @@ export class ChatArchiveService {
         if (message.reaction) {
           await tx.waMessageSearchDocument.deleteMany({ where: { waMessageId: waMessage.id } });
           await tx.waMessageReply.deleteMany({ where: { waMessageId: waMessage.id } });
+          const reactedAt = message.reaction.senderTimestamp ?? message.timestamp;
+          if (message.fromMe) {
+            const previous = await tx.waMessageReaction.findUnique({ where: {
+              runtimeBindingId_targetWaMsgId_reactorWid: { runtimeBindingId: this.runtimeBindingId,
+                targetWaMsgId: message.reaction.targetMessageId, reactorWid: message.senderWid }
+            }, select: { reactedAt: true, removed: true } });
+            if (previous && (previous.reactedAt > reactedAt || (+previous.reactedAt === +reactedAt && previous.removed && !message.reaction.removed))) {
+              return { archived: true as const, waMessageId: waMessage.id, chatId: message.chatId,
+                archiveDisposition: archiveMetadata.disposition, ...(expiresAt ? { expiresAt } : {}) };
+            }
+          }
           await tx.waMessageReaction.deleteMany({
             where: {
               OR: [
@@ -1194,7 +1205,7 @@ export class ChatArchiveService {
               reactorWid: message.senderWid,
               emoji: message.reaction.emoji,
               removed: message.reaction.removed,
-              reactedAt: message.reaction.senderTimestamp ?? message.timestamp
+              reactedAt
             }
           });
           return {

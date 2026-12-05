@@ -20,6 +20,7 @@ export interface PersonalitySeedExample {
 export interface PersonalityHistoryCursor { groupId: string; timestamp: string; id: string }
 export interface PersonalityEvidenceEntry {
   provenance?: 'semantic';
+  operatorTaught?: boolean;
   relatedExcerpt?: string;
   setupExcerpt?: string;
   sharedLaughter?: boolean;

@@ -55,6 +55,12 @@ retrieve excerpts from the eligible archive. Stale results are reconciled from
 archive changes and bounded periodic rechecks. Archive data removed without a
 change notification is picked up on the next recheck of the candidate.
 
+## Operator-taught jokes
+
+In a selected group, send a text through the bot account and use that same account to react to it with 😂 or 🤣. One demonstration can teach a style or timing immediately. The text and the mark may come from different manual surfaces. A live primary-phone envelope or an authenticated console send receipt proves each part independently. The console evidence identifies the demonstration as operator-taught and shows the original exchange while it is visible.
+
+Review collects evidence for an operator to inspect. Active can use an abstract lesson in replies. Paused suspends learning. Changing the reaction, removing the message or expiring the source withdraws support when the learner rechecks it. Audience votes are evaluated separately. Group selection and requests for seriousness continue to apply.
+
 ## Limits and evaluation
 
 The worker runs one request at a time per account runtime. Operators can limit

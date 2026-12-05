@@ -42,5 +42,10 @@
   "official.bot-news.ai.draftEdition": "Prepara uma edição para os membros com base nas versões publicadas, nas regras e nos comandos.",
   "official.bot-news.editor.preview": "Pré-visualização da publicação",
   "official.bot-news.sources.previous": "Fontes anteriores",
-  "official.bot-news.sources.next": "Mais fontes"
+  "official.bot-news.sources.next": "Mais fontes",
+  "official.bot-news.history.read": "Ler a edição completa",
+  "official.bot-news.history.back": "Voltar às edições",
+  "official.bot-news.history.previousPart": "Parte anterior",
+  "official.bot-news.history.nextPart": "Parte seguinte",
+  "official.bot-news.editor.recordReview": "Guardar a revisão das fontes com este rascunho"
 }

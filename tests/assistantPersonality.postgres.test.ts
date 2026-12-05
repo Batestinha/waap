@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { AssistantPersonalityService } from '../src/platform/operatorConsole/assistantPersonalityService';
+import { humourEvents, semanticHumourExchange } from '../src/platform/nlAssistant/palhacoteCoreArchive';
+import { humourEstablished, scopedHumour } from '../src/platform/nlAssistant/palhacoteCore';
 import { AssistantPersonalityStore } from '../src/platform/nlAssistant/personalityStore';
 import { AssistantArchiveLearner, conversationSetting, readConversationSetting } from '../src/platform/nlAssistant/personalityArchiveLearning';
 import { AssistantSemanticHumourWorker } from '../src/platform/nlAssistant/palhacoteCoreSemanticWorker';
@@ -53,6 +55,72 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     }
     return { store, fresh, group, member, bot: bot.id, runtimeBindingId: id, accountId: account.id };
   }
+  it('learns an operator-demonstrated joke from one self mark, verifies both devices, and withdraws replaced marks', async () => {
+    const owner = await identity();
+    const { a } = await owner.group('operator-joke-' + randomUUID());
+    const location = { runtimeBindingId: owner.runtimeBindingId, chatId: a.groupWid };
+    const authorWid = (await db.waIdentity.findUniqueOrThrow({ where: { id: owner.bot } })).wid;
+    await db.waChat.create({ data: { ...location, context: 'GROUP' } });
+    const now = new Date();
+    const timestamp = new Date(+now - 1000), since = new Date(+now - 10_000);
+    const data = { ...location, fromMe: true, authorWid, timestamp, messageType: 'chat' };
+    const text = 'Pardon the pun!';
+    const target = await db.waMessage.create({ data: { ...data, waMsgId: randomUUID(), fromPrimaryPhone: true,
+      searchDocument: { create: { ...data, bodyText: text, searchText: '', bodyLength: text.length, paginationTimestamp: timestamp } } } });
+    const marker = await db.waMessage.create({ data: { ...location, fromMe: true, fromPrimaryPhone: true, waMsgId: randomUUID(),
+      messageType: 'reaction', timestamp: now, archiveDisposition: 'semantic_system', reaction: { create: {
+        runtimeBindingId: owner.runtimeBindingId, targetWaMsgId: target.waMsgId, reactorWid: authorWid, emoji: '🤣', reactedAt: now } } } });
+    const observe = () => humourEvents(db, location, a.scopeId, [marker.waMsgId], since, now, true);
+    const lessons = async () => (await observe()).flatMap(event => event.votes.map(v => v.practice));
+    const lesson = 'humour|operator|wordplay';
+    expect(await lessons()).toContain(lesson);
+    const summary = [{ practice: lesson, people: 1, days: 1, span: 0, score: 2 }];
+    expect(humourEstablished(summary[0]!)).toBe(true);
+    expect(scopedHumour(summary, 'Olá!')).toMatchObject({ observations: [{ kind: 'operator', members: 0 }] });
+    expect(scopedHumour(summary, 'No jokes please')).toEqual({ keepSerious: true });
+    const exchange = () => semanticHumourExchange(db, location, target.waMsgId, since, now);
+    expect(await exchange()).toMatchObject({ operatorTaught: true, sourceIds: [target.waMsgId, marker.waMsgId] });
+    await db.waMessage.update({ where: { id: target.id }, data: { fromPrimaryPhone: false } });
+    expect(await lessons()).toEqual([]);
+    await db.outboxMessage.create({ data: { ...location, dedupeKey: randomUUID(), providerMessageId: target.waMsgId, status: 'SENT',
+      operatorPrincipalId: 'operator', payloadJson: { kind: 'operator-message', content: { kind: 'text', text } } } });
+    expect(await lessons()).toContain(lesson);
+    await db.waMessage.update({ where: { id: marker.id }, data: { fromPrimaryPhone: false } });
+    expect(await lessons()).toEqual([]);
+    await db.waMessage.update({ where: { id: target.id }, data: { operatorReactionId: 'true_' + a.groupWid + '_' + marker.waMsgId } });
+    expect(await lessons()).toContain(lesson);
+    await db.waMessageReaction.update({ where: { sourceWaMessageId: marker.id }, data: { emoji: '👍' } });
+    expect(await lessons()).toEqual([]);
+    await db.waMessageReaction.update({ where: { sourceWaMessageId: marker.id }, data: { emoji: '😂', removed: true } });
+    expect(await lessons()).toEqual([]);
+    expect(await exchange()).toBeUndefined();
+    await db.waMessageReaction.update({ where: { sourceWaMessageId: marker.id }, data: { removed: false } });
+    await db.waMessageSearchDocument.update({ where: { waMessageId: target.id }, data: { expiresAt: timestamp } });
+    expect(await lessons()).toEqual([]);
+    expect(await humourEvents(db, { ...location, chatId: 'unrelated@g.us' }, a.scopeId, [marker.waMsgId], since, now)).toEqual([]);
+  });
+
+  it('withdraws existing bot grants on role adoption and on linking an account, and rejects new grants to bots', async () => {
+    const owner = await identity(), { a } = await owner.group('role-' + randomUUID());
+    const role = await db.role.create({ data: { name: 'fixture:' + randomUUID(), description: 'Moderator' } });
+    const grant = (identityId: string) => db.roleAssignment.create({ data: { roleId: role.id, scopeId: a.scopeId, identityId } });
+    const botGrant = await grant(owner.bot);
+    await db.identityAccessRecord.create({ data: { runtimeBindingId: owner.runtimeBindingId, scopeId: a.scopeId, identityId: owner.bot,
+      plane: 'GROUP_ADMIN', sourceKind: 'ROLE_ASSIGNMENT', sourceId: botGrant.id } });
+    await db.role.update({ where: { id: role.id }, data: { humanOnly: true } });
+    expect((await db.roleAssignment.findUniqueOrThrow({ where: { id: botGrant.id } })).revokedAt).toBeInstanceOf(Date);
+    expect(await db.identityAccessRecord.count({ where: { sourceId: botGrant.id, active: true } })).toBe(0);
+    await expect(grant(owner.bot)).rejects.toThrow();
+    const member = await db.waIdentity.create({ data: { wid: randomUUID() + '@c.us' } });
+    members.push(member.id);
+    const humanGrant = await grant(member.id);
+    expect(humanGrant.revokedAt).toBeNull();
+    const linked = await db.whatsAppAccount.create({ data: { identityId: member.id } });
+    expect((await db.roleAssignment.findUniqueOrThrow({ where: { id: humanGrant.id } })).revokedAt).toBeInstanceOf(Date);
+    await db.whatsAppAccount.delete({ where: { id: linked.id } });
+    await db.role.delete({ where: { id: role.id } });
+  });
+
   async function record(store: AssistantPersonalityStore, a: PersonalityAddress, n: number, answer: string, body: string, actor = 'm' + n % 2) {
     const room = (await store.groupProfile(a))!;
     await store.sent(a, room, 'reply' + n, answer);

@@ -141,3 +141,9 @@ Integration tests use the exact repository commits and archive versions in
 `tests/fixtures/official-plugins.lock.json`. `npm test` prepares them; run
 `npm run test:fixtures` first if you invoke Vitest directly. The prepared
 sources live in the ignored `.cache` directory and never enter an image.
+
+### Release evidence for Bot News
+
+Bot News drafts from the deployed core and the plugin versions enabled in the selected scope. The release image carries its source journal. Official plugin archives can include the same format as `edition-releases.json` beside their manifest. Private editions of the software can therefore supply release context without sharing a repository credential with the runtime. In older archives the runtime can use an exact version snapshot in `docs/edition-sources/<pluginId>.json` or fetch the installed archive's public release tag.
+
+Refresh a legacy snapshot from the same commit used to qualify the archive. Run `python3 scripts/edition-release-journal.py --checkout <repo> --revision <commit> --component <pluginId> --version <version> --repository <owner/repo> --release-notes --output docs/edition-sources/<pluginId>.json`. The repository credential stays with the release operator. The composer lists unavailable sources and carries their checkpoints into the next edition.

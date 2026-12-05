@@ -57,6 +57,8 @@ export const registryPluginVersionSchema = z.object({
   eventSubscriptions: z.array(z.string().min(1)).default([]),
   requiredPermissions: z.array(z.string().min(1)).default([]),
   roles: z.array(pluginRoleDeclarationSchema).default([]),
+  // Older registries parse role objects strictly, but ignore unknown version-level properties.
+  humanOnlyRoles: z.array(z.string().regex(/^[a-z][a-z0-9-]*$/)).optional(),
   operationCatalogVersion: z.literal(1).optional(),
   operationPermissions: pluginOperationPermissionsSchema.optional(),
   requiredBotCapabilities: z.array(z.string().min(1)).default([]),
@@ -79,6 +81,9 @@ export const registryPluginVersionSchema = z.object({
   help: pluginHelpMetadataSchema.optional(),
   operatorConsole: pluginOperatorConsoleMetadataSchema.optional()
 }).superRefine((version, ctx) => {
+  if (version.humanOnlyRoles?.some(key => !version.roles.some(role => role.key === key))) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['humanOnlyRoles'], message: 'Choose a role declared by this plugin version.' });
+  }
   if (version.integrations !== undefined && version.dependencies === undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['dependencies'], message: 'Declare dependencies explicitly, using [] when there are none.' });
   }
@@ -113,7 +118,10 @@ export const registryPluginVersionSchema = z.object({
       }
     }
   }
-}).transform(version => ({ ...version, dependencies: version.dependencies ?? [] }));
+}).transform(({ humanOnlyRoles, ...version }) => ({
+  ...version, dependencies: version.dependencies ?? [],
+  roles: humanOnlyRoles?.length ? version.roles.map(role => humanOnlyRoles.includes(role.key) ? { ...role, humanOnly: true } : role) : version.roles
+}));
 
 export const registryPluginSchema = z.object({
   pluginId: pluginIdSchema,
