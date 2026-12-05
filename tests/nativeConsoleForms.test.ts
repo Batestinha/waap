@@ -9,6 +9,35 @@ import {
   type InlineForm
 } from '../src/platform/whatsappControls/nativeContent';
 import { encodeFormReply, formSubmissionKey } from '../src/platform/whatsappControls/formReply';
+import { composerCapabilities, nativeCapabilityCatalog, requireNativeOperation } from '../src/platform/whatsappControls/nativeCapabilityCatalog';
+
+describe('the selected account’s paperclip', () => {
+  const binding = 'unlisted-personal-account';
+  const chat = '10000000001@lid';
+  const methods = ['sendText', 'sendNativePrompt', 'sendNativeAlbumPart'];
+  const controls = (canSend: boolean, nativeMethods: string[], id = chat, language: 'en' | 'pt' = 'en') =>
+    composerCapabilities(nativeCapabilityCatalog(binding, language), { canSend, nativeMethods }, id, language);
+
+  it('offers the supported linked actions and keeps account-specific operations gated', () => {
+    const menu = controls(true, methods);
+    for (const id of ['buttons', 'list', 'inline-form', 'text-table', 'album']) {
+      expect(menu.find(item => item.id === id)).toMatchObject({ enabled: true });
+      expect(() => requireNativeOperation(binding, 'message', id)).not.toThrow();
+    }
+    expect(menu.find(item => item.id === 'carousel')).toMatchObject({ enabled: false, unavailableReason: expect.stringContaining('WhatsApp Web') });
+    expect(controls(true, [...methods, 'sendNativeWebMessage']).find(item => item.id === 'carousel')).toMatchObject({ enabled: true });
+    expect(menu.find(item => item.id === 'published-form')).toMatchObject({ enabled: false, unavailableReason: expect.stringContaining('published WhatsApp Business app form') });
+    expect(() => requireNativeOperation(binding, 'message', 'published-form')).toThrow();
+  });
+
+  it('respects disabled sending and missing methods and omits private forms in a group', () => {
+    expect(controls(false, methods).filter(item => item.enabled)).toEqual([]);
+    expect(controls(true, [], chat, 'pt').find(item => item.id === 'list')).toMatchObject({ enabled: false, unavailableReason: expect.stringContaining('fornecedor') });
+    expect(controls(true, methods, 'test@g.us').map(item => item.id)).not.toContain('inline-form');
+    expect(controls(true, methods, 'test@g.us').map(item => item.id)).not.toContain('published-form');
+  });
+});
+
 const form: InlineForm = {
   kind: 'inline-form',
   title: 'Cores',

@@ -259,6 +259,7 @@ const chatArchiveBrowseInputSchema = z.object({
   limit: optionalArchiveLimitParam
 }).strict();
 const chatArchiveMessagesInputSchema = z.object({
+  perspective: z.literal('account').optional(),
   order: z.enum(['asc', 'desc']).optional(),
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: optionalArchiveQueryParam,
@@ -276,6 +277,7 @@ const chatArchiveMessagesInputSchema = z.object({
   { message: 'Choose a conversation or enter a search query.' }
 );
 const chatArchiveViewInputSchema = z.object({
+  perspective: z.literal('account').optional(),
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: requiredArchiveQueryParam,
   query: optionalArchiveQueryParam,
@@ -291,10 +293,13 @@ const chatArchiveViewInputSchema = z.object({
   includeTimelineEvents: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
   knownRevision: z.string().regex(/^[a-f0-9]{64}$/u).optional(), snapshot: z.string().datetime().optional()
 }).strict();
-const chatArchiveLocationInputSchema = z.object({ runtimeBindingId: requiredRuntimeBindingIdSchema,
+const chatArchiveLocationInputSchema = z.object({
+  perspective: z.literal('account').optional(),
+  runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: requiredArchiveQueryParam, messageId: z.string().min(1).max(160),
   order: z.enum(['asc', 'desc']).optional(), pageSize: z.coerce.number().int().min(1).max(100).optional() }).strict();
 const chatArchivePageLocationInputSchema = z.object({
+  perspective: z.literal('account').optional(),
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: requiredArchiveQueryParam,
   section: z.enum(['messages', 'media']),
@@ -307,6 +312,7 @@ const chatArchivePageLocationInputSchema = z.object({
   snapshot: z.string().datetime().optional()
 }).strict();
 const chatArchiveChatsInputSchema = z.object({
+  perspective: z.literal('account').optional(),
   chatId: optionalArchiveQueryParam,
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   query: optionalArchiveQueryParam,
@@ -317,6 +323,7 @@ const chatArchiveChatsInputSchema = z.object({
   cursor: optionalArchiveQueryParam
 }).strict();
 const chatArchiveMessageDetailInputSchema = z.object({
+  perspective: z.literal('account').optional(),
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: requiredArchiveQueryParam,
   searchDocumentId: requiredArchiveQueryParam
@@ -332,6 +339,7 @@ const chatArchiveDeleteResultSchema = z.object({
   deletedChat: z.boolean()
 }).strict();
 const chatArchiveExportInputSchema = z.object({
+  perspective: z.literal('account').optional(),
   query: optionalArchiveQueryParam,
   locale: z.enum(['en', 'pt-PT']).optional(),
   runtimeBindingId: requiredRuntimeBindingIdSchema,
@@ -355,6 +363,7 @@ const pluginStagedImageParamsSchema = z.object({
   runtimeBindingId: requiredRuntimeBindingIdSchema
 });
 const chatArchiveMediaParamsSchema = z.object({
+  perspective: z.literal('account').optional(),
   mediaId: z.string().trim().min(1),
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   disposition: z.preprocess(firstQueryValue, z.enum(['inline', 'attachment']).optional()).optional()
@@ -970,7 +979,7 @@ export class OperatorConsoleOperationsService {
 
   async operatorMessageMenu(input:unknown) {
     const body=operatorTargetSchema.extend({messageId:z.string().min(1).max(160)}).parse(input);
-    const detail=await this.chatArchiveMessageDetail({runtimeBindingId:body.runtimeBindingId,chatId:body.chatId,searchDocumentId:body.messageId});
+    const detail=await this.chatArchiveMessageDetail({runtimeBindingId:body.runtimeBindingId,chatId:body.chatId,searchDocumentId:body.messageId,perspective:'account'});
     const key=`${body.runtimeBindingId}:${body.chatId}`;
     const cached=this.menuCapabilities?.get(key);
     if(cached&&Date.now()-cached.at>30000&&!cached.refreshing){cached.refreshing=true;void this.operatorCapabilities(body).catch(()=>{}).finally(()=>{cached.refreshing=false;});}
@@ -2741,11 +2750,11 @@ export class OperatorConsoleOperationsService {
     return new RuntimeConfigService(this.db, context.whatsAppAccountId, context.runtimeBindingId);
   }
 
-  private chatArchiveForRuntime(context: SelectedRuntimeContext): ChatArchiveService {
+  private chatArchiveForRuntime(context: SelectedRuntimeContext, perspective?: 'account'): ChatArchiveService {
     return new ChatArchiveService(this.db, context.whatsAppAccountId, {
       mediaStore: new LocalChatArchiveMediaStore(this.config.MEDIA_STORAGE_DIR),
       runtimeBindingId: context.runtimeBindingId,
-      lineage: () => archiveView(this.db, context.runtimeBindingId)
+      lineage: () => archiveView(this.db, context.runtimeBindingId, perspective)
     });
   }
 
@@ -3329,7 +3338,7 @@ export class OperatorConsoleOperationsService {
     const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
     if (!database.ok) throw httpError(503, 'Chat archive storage is unavailable.');
-    const archive = this.chatArchiveForRuntime(context);
+    const archive = this.chatArchiveForRuntime(context, parsed.perspective);
     const dates = {
       ...(parsed.since ? { since: parseIsoDate(parsed.since, 'since') } : {}),
       ...(parsed.until ? { until: parseIsoDate(parsed.until, 'until') } : {})
@@ -3385,7 +3394,7 @@ export class OperatorConsoleOperationsService {
   async chatArchiveView(input: unknown = {}) {
     const parsed = chatArchiveViewInputSchema.parse(input);
     const context = await this.resolveRuntimeContext(parsed);
-    const archive = this.chatArchiveForRuntime(context);
+    const archive = this.chatArchiveForRuntime(context, parsed.perspective);
     const { locale } = parsed;
     const criteria = { chatId: parsed.chatId, query: parsed.query,
       since: parsed.since ? parseIsoDate(parsed.since, 'since') : undefined,
@@ -3446,7 +3455,7 @@ export class OperatorConsoleOperationsService {
   async chatArchiveMessageLocation(input: unknown) {
     const parsed = chatArchiveLocationInputSchema.parse(input);
     const context = await this.resolveRuntimeContext(parsed);
-    const result = await this.chatArchiveForRuntime(context).locateMessagePage({ chatId: parsed.chatId,
+    const result = await this.chatArchiveForRuntime(context, parsed.perspective).locateMessagePage({ chatId: parsed.chatId,
       messageId: parsed.messageId, ...(parsed.order ? { order: parsed.order } : {}),
       ...(parsed.pageSize ? { pageSize: parsed.pageSize } : {}) });
     if (!result) throw httpError(404, 'Archived message is unavailable.');
@@ -3456,7 +3465,7 @@ export class OperatorConsoleOperationsService {
   async chatArchivePageLocation(input: unknown) {
     const parsed = chatArchivePageLocationInputSchema.parse(input);
     const context = await this.resolveRuntimeContext(parsed);
-    return this.chatArchiveForRuntime(context).locatePage({
+    return this.chatArchiveForRuntime(context, parsed.perspective).locatePage({
       chatId: parsed.chatId,
       page: parsed.page,
       mediaOnly: parsed.section === 'media',
@@ -3476,7 +3485,7 @@ export class OperatorConsoleOperationsService {
     if (!database.ok) {
       throw httpError(503, 'Chat archive storage is unavailable.');
     }
-    const archive = this.chatArchiveForRuntime(context);
+    const archive = this.chatArchiveForRuntime(context, parsed.perspective);
     const page = await archive.listMessagePage({
       bodyPreviewCharacters: 420,
       order: parsed.order ?? 'desc',
@@ -3505,7 +3514,7 @@ export class OperatorConsoleOperationsService {
     if (!database.ok) {
       throw httpError(503, 'Chat archive storage is unavailable.');
     }
-    const message = await this.chatArchiveForRuntime(context).getMessageDetail({
+    const message = await this.chatArchiveForRuntime(context, parsed.perspective).getMessageDetail({
       chatId: parsed.chatId,
       searchDocumentId: parsed.searchDocumentId
     });
@@ -3519,9 +3528,9 @@ export class OperatorConsoleOperationsService {
     const parsed: ChatArchiveExportInput = chatArchiveExportInputSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
     const format = parseArchiveFormat(parsed.format);
-    const exporter = new ChatArchiveExportService(this.chatArchiveForRuntime(context), this.chatArchiveAccessForRuntime(context));
+    const exporter = new ChatArchiveExportService(this.chatArchiveForRuntime(context, parsed.perspective), this.chatArchiveAccessForRuntime(context));
     const linkedMediaUrlForId = parsed.disposition === 'inline' && format === 'html'
-      ? (mediaId: string) => operatorConsoleArchiveMediaUrl(mediaId, context.runtimeBindingId)
+      ? (mediaId: string) => operatorConsoleArchiveMediaUrl(mediaId, context.runtimeBindingId, parsed.perspective)
       : undefined;
     const document = await exporter.exportChat({
       actorWid: this.operatorConsoleActorWid,
@@ -3567,7 +3576,7 @@ export class OperatorConsoleOperationsService {
   async chatArchiveMediaDownload(input: unknown) {
     const parsed: ChatArchiveMediaParams = chatArchiveMediaParamsSchema.parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
-    const download = await this.chatArchiveForRuntime(context).getMediaDownload(parsed.mediaId);
+    const download = await this.chatArchiveForRuntime(context, parsed.perspective).getMediaDownload(parsed.mediaId);
     if (!download) {
       throw httpError(404, 'Archived media is not available for download.');
     }
@@ -4758,8 +4767,8 @@ function parseArchiveFormat(value: string | undefined): ChatArchiveExportFormat 
   throw new Error(`Unsupported archive export format: ${value}`);
 }
 
-function operatorConsoleArchiveMediaUrl(mediaId: string, runtimeBindingId: string): string {
-  const query = new URLSearchParams({ runtimeBindingId, disposition: 'inline' });
+function operatorConsoleArchiveMediaUrl(mediaId: string, runtimeBindingId: string, perspective?: 'account'): string {
+  const query = new URLSearchParams({ runtimeBindingId, disposition: 'inline', ...(perspective ? { perspective } : {}) });
   return `/api/v1/chat/archive/media/${encodeURIComponent(mediaId)}/download?${query.toString()}`;
 }
 

@@ -100,10 +100,11 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
       if (body.op === 'catalog') return Response.json({ scopes: [{ id: runtimeBindingId, name: 'Selected bot' }], personal: { available: false } });
       if (body.op === 'chats' && conversation.current) return Response.json({ schemaVersion: 1, items: [{ ...conversation.current, kind: conversation.current.id.endsWith('@g.us') ? 'group' : 'personal', retired: false, firstMessageAt: null }], pageInfo: { nextCursor: null, hasNextPage: false } });
       const { op, selection: _selection, presentation: _presentation, ...criteria } = body;
-      const params = Object.fromEntries(Object.entries({ ...criteria, runtimeBindingId, ...(op === 'media-view' ? { mediaOnly: true } : {}) })
+      const accountView = conversation.current ? { perspective: 'account' as const } : {};
+      const params = Object.fromEntries(Object.entries({ ...criteria, runtimeBindingId, ...accountView, ...(op === 'media-view' ? { mediaOnly: true } : {}) })
         .map(([key, value]) => [key, typeof value === 'boolean' ? String(value) : value])) as Record<string, string | number | undefined>;
       if (op === 'export' || op === 'media') {
-        const path = op === 'media' ? withQueryParams(`${mediaPath}/${encodeURIComponent(String(body.mediaId))}/download`, { runtimeBindingId })
+        const path = op === 'media' ? withQueryParams(`${mediaPath}/${encodeURIComponent(String(body.mediaId))}/download`, { runtimeBindingId, ...accountView })
           : withQueryParams(exportPath, { ...params, maxMessages: MAX_ARCHIVE_EXPORT_MESSAGES, overflowStrategy: 'reject' });
         const response = await fetch(path,
           { credentials: 'same-origin', cache: 'no-store', ...(signal ? { signal } : {}) });
@@ -111,7 +112,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
         return response;
       }
       if(op === 'message') {
-        const value=await api<{bodyText:string}>(withQueryParams(`/api/v1/chat/archive/messages/${encodeURIComponent(String(body.messageId))}`,{runtimeBindingId,chatId:String(body.chatId)}),signal?{signal}:{});
+        const value=await api<{bodyText:string}>(withQueryParams(`/api/v1/chat/archive/messages/${encodeURIComponent(String(body.messageId))}`,{runtimeBindingId,chatId:String(body.chatId),...accountView}),signal?{signal}:{});
         return Response.json({text:value.bodyText});
       }
       try {

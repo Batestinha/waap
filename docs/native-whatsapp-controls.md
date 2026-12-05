@@ -1,10 +1,12 @@
 # Native WhatsApp controls
 
-Use the selected WhatsApp account for privacy, profile, Channels and Cloud Flows. Open **Interactive messages** in a private conversation to send choices, forms or media. The message menu opens archived structured form answers and tables. **Table as text** sends ordinary WhatsApp text. Forwarding a genuine rich message uses the existing message-forward action.
+Open the paperclip in **WhatsApp → Chats** on the selected account. **Form** opens a private inline form editor on both Personal and Business accounts. A recipient can open **Fill in form**, choose answers and submit them. In a conversation between two managed accounts, switching accounts shows that participant’s side. The shared archive keeps one copy. The message menu opens archived structured answers and tables.
 
 ## Account rollout
 
-The console defaults to disabling the new actions. Set `WABP_NATIVE_FIXTURE_BINDINGS` to a comma-separated list of dedicated runtime binding IDs for qualification. After checking a particular account and operation, `WABP_NATIVE_VERIFIED_OPERATIONS` enables individual `binding/route/operation` entries. For example, `demo/message/inline-form` enables the inline form on the `demo` runtime. Use the same values on console replicas. The linked providers remain whatsmeow, Baileys and WhatsApp Web. The public plugin SDK is unchanged.
+The paperclip offers reply buttons, selection lists, inline forms, text tables and media albums through linked providers. Image carousels require WhatsApp Web. Each control checks the selected account’s provider methods and the chat’s send permission. A disabled item explains its requirement. **Table as text** sends ordinary WhatsApp text. A **Published Business-app form** requires a published form ID and an account qualified to send it.
+
+For other account-specific operations, set `WABP_NATIVE_VERIFIED_OPERATIONS` to a comma-separated list of verified `binding/route/operation` entries. Use `WABP_NATIVE_FIXTURE_BINDINGS` for dedicated qualification accounts and apply the same values to console replicas.
 
 Cloud Flow sends share the selected account's private-message limits with linked sends. When the account holds a send, the API returns HTTP 429 and a `Retry-After` header. Retry with the same request ID. Outbox requests and administrative commands use stable request IDs. After an ambiguous administrative dispatch, inspect the account or submission before authorizing a fresh request.
 

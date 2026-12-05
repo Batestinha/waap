@@ -197,7 +197,7 @@ export function hiddenPrivateChats(ranked: readonly string[], identities: Readon
   });
 }
 
-export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'waChat' | 'scopeGroup'> & Partial<Pick<PrismaClient, '$queryRaw'>>, runtimeBindingId: string): Promise<ArchiveView> {
+export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'waChat' | 'scopeGroup'> & Partial<Pick<PrismaClient, '$queryRaw'>>, runtimeBindingId: string, perspective: 'crew' | 'account' = 'crew'): Promise<ArchiveView> {
   const membership = crewRoleOf(await readCrews(db), runtimeBindingId);
   const anchor = membership ? membership.crew.employerBindingId : runtimeBindingId;
   const segments = await archiveLineage(db, anchor);
@@ -215,7 +215,8 @@ export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'wa
   const gapChats = [...new Set([...primaryGroupChatIds, ...bySegment.flatMap((segment) => segment.chatIds)])];
   // Like the scope segments, gap filling only adds history; it never takes the view down.
   const gapFill = db.$queryRaw ? await gapFillMessageIds(db as Pick<PrismaClient, '$queryRaw'>, [...chain], others, gapChats).catch(() => [] as string[]) : [];
-  const ranked = [...chain, ...others];
+  // An operator composing in a crew member's chat must see the copy that member can answer.
+  const ranked = [...new Set([...(perspective === 'account' ? [runtimeBindingId] : []), ...chain, ...others])];
   const hidden = db.$queryRaw && ranked.length > 1
     ? hiddenPrivateChats(ranked, await botIdentities(db as Pick<PrismaClient, '$queryRaw'>, ranked).catch(() => new Map<string, Set<string>>()))
     : [];
