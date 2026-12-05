@@ -12,6 +12,14 @@ interface Rank {
 }
 interface Coverage {
   ranking: Rank[];
+  retained: {
+    providers: string[];
+    upstreamCovered: number;
+    reviewedUniverse: number;
+    uniqueSourceNames: number;
+    remainingSourceGaps: string[];
+    ports: Record<string, { control: string; provider: string; evidence: string; method: string }>;
+  };
   trios: { providers: string[]; covered: number; missing: string[] }[];
 }
 
@@ -27,6 +35,11 @@ export function ProviderCoverage(props: RoutedPageProps) {
             <AsyncBoundary state={data}>
               {(summary) => (
                 <>
+                  <p>
+                    {summary.retained.providers.join(' + ')} cover {summary.retained.upstreamCovered} of{' '}
+                    {summary.retained.reviewedUniverse} reviewed operations in the pinned upstream sources.
+                    The inventory includes {summary.retained.uniqueSourceNames} distinct source names.
+                  </p>
                   <Table
                     rowKey="provider"
                     size="small"
@@ -43,6 +56,30 @@ export function ProviderCoverage(props: RoutedPageProps) {
                       }
                     ]}
                   />
+                  <Table
+                    title={() => 'Account operations implemented in WABP’s retained socket provider'}
+                    rowKey="operation"
+                    size="small"
+                    pagination={false}
+                    dataSource={Object.entries(summary.retained.ports).map(([operation, port]) => ({
+                      operation,
+                      ...port
+                    }))}
+                    columns={[
+                      { title: 'Ported operation', dataIndex: 'operation' },
+                      { title: 'Operator control', dataIndex: 'control' },
+                      { title: 'Socket method', dataIndex: 'method' },
+                      { title: 'Evidence', dataIndex: 'evidence' }
+                    ]}
+                  />
+                  <p>
+                    {summary.retained.remainingSourceGaps.length
+                      ? 'The retained providers still lack ' +
+                        summary.retained.remainingSourceGaps.join(', ') +
+                        '.'
+                      : 'The retained providers cover the reviewed source set.'}{' '}
+                    Upstream coverage counts include unverified operations.
+                  </p>
                   <Table
                     rowKey={(row) => row.providers.join('/')}
                     size="small"

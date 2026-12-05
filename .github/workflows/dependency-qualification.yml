@@ -10,6 +10,10 @@ on:
       - packages/plugin-sdk/package*.json
       - Dockerfile
       - src/platform/transport/baileys*
+      - src/platform/whatsappControls/native*
+      - src/platform/operatorConsole/cloudFlowRoutes.ts
+      - src/platform/operatorConsole/nativeOperationReceipt.ts
+      - tests/native*
       - tests/wa/baileys*
       - .github/workflows/dependency-qualification.yml
   workflow_dispatch:
@@ -24,7 +28,17 @@ concurrency:
 jobs:
   qualify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
+    services:
+      native-db:
+        image: docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: wabp_native_test
+        ports:
+          - 5432/tcp
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 15
     env:
       PUPPETEER_SKIP_DOWNLOAD: 'true'
       NODE_OPTIONS: --max-old-space-size=6144
@@ -44,5 +58,13 @@ jobs:
       - run: npm run prisma:generate
       - name: Build WABP backend, plugin SDK, and operator console
         run: npm run build
+      - name: Type-check the operator console
+        run: npm run operator-console:typecheck
+      - name: Verify native controls and durable duplicate protection
+        env:
+          WABP_NATIVE_TEST_DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:${{ job.services.native-db.ports[5432] }}/wabp_native_test
+        run: |
+          DATABASE_URL="$WABP_NATIVE_TEST_DATABASE_URL" ./node_modules/.bin/prisma db push --skip-generate
+          ./node_modules/.bin/vitest run tests/nativeCapabilityIntegration.test.ts tests/nativeOperationReceipts.test.ts --maxWorkers=1
       - name: Check WABP Baileys adapters
         run: ./node_modules/.bin/vitest run tests/wa/baileysAdapter.test.ts tests/wa/baileysCommunityCandidateCreate.test.ts tests/wa/baileysCommunityLinks.test.ts tests/wa/baileysCommunitySuggestions.test.ts tests/wa/baileysTrustedContactToken.test.ts --maxWorkers=2

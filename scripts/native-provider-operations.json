@@ -71,6 +71,8 @@
     "Vote in poll"
   ],
   "message.send.buttons": [
+    "Button.send",
+    "ButtonV2.send",
     "SendButtons",
     "buildButtons",
     "sendButtonsMessage",
@@ -85,6 +87,7 @@
     "Send interactive list"
   ],
   "message.send.carousel": [
+    "Carousel.send",
     "sendCarouselMessage",
     "handleCarousel",
     "Send carousel"
@@ -101,6 +104,7 @@
     "Send WhatsApp native form"
   ],
   "message.rich.compose.source": [
+    "AIRich.send",
     "handleAiRich",
     "sendAiRich",
     "Build rich AI response"

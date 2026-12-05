@@ -16,7 +16,11 @@ export function useMessageMenu(props:{runtimeBindingId:string;entries:Conversati
     const props=current.current;
     let data:Menu;
     if(context){
-      const caps=await conversationCapabilities(props.runtimeBindingId,chatId);const actions:Menu['actions']=[];
+      const [caps, detail] = await Promise.all([
+        conversationCapabilities(props.runtimeBindingId,chatId),
+        api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id})).catch(()=>undefined)
+      ]);
+      const actions:Menu['actions']=[];
       if(caps.canSend)actions.push({id:'reply',label:'Reply'});
       if(context.sender&&!context.fromMe&&chatId.endsWith('@g.us'))actions.push({id:'reply-private',label:'Reply privately'},{id:'message-user',label:`Message ${context.senderName}`});
       if(caps.chatActions)actions.push({id:'react',label:'React'},{id:'forward',label:'Forward'});
@@ -30,13 +34,9 @@ export function useMessageMenu(props:{runtimeBindingId:string;entries:Conversati
         ...(context.fromMe ? [{ id: 'edit', label: 'Edit message' }, { id: 'info', label: 'Delivery information' }] : [])
       ];
       actions.push(...extraActions.filter(action => caps.messageActions?.includes(`message:${action.id}`)));
-      data={text:context.text,actions,message:{...context,chatId}};
+      if(detail?.nativeContent) actions.push({id:'native-content',label:'View structured reply'});
+      data={text:context.text,actions,message:{...context,chatId},...(detail?.nativeContent?{nativeContent:detail.nativeContent}:{})};
     }else data=await api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id}));
-    if(context) {
-      // The archive UI can provide a lightweight row without the retained structure.
-      const content=(context as typeof context & {nativeContent?:NativeContent}).nativeContent;
-      if(content){data.nativeContent=content;data.actions.push({id:'native-content',label:'View structured reply'});}
-    }
     const run=async(action:string,value:Record<string,unknown>={})=>{
       try {
         const result = await api('/api/v1/whatsapp/chat-actions', { method: 'POST', bodyJson: {

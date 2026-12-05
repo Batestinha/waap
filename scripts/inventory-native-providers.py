@@ -66,7 +66,7 @@ def collect(root, repo):
     elif repo=='wwebjs/whatsapp-web.js':
         path=base/'index.d.ts';owner=''
         for no,line in enumerate(lines(path),1):
-            m=re.match(r'    export (?:abstract )?class (\w+)',line)
+            m=re.match(r'    export (?:abstract )?(?:class|interface) (\w+)',line)
             if m:owner=m[1]
             elif re.match(r'^    }',line):owner=''
             elif owner:
@@ -105,6 +105,9 @@ def collect(root, repo):
                     if m:add(p,no,namespace+'.'+m[1])
     elif repo=='oxidezap/whatsapp-rust':
         paths=list((base/'src/features').rglob('*.rs'))+list((base/'src/client').rglob('*.rs'))+[base/'src/client.rs']
+        public_types=set()
+        for path in paths:
+            public_types.update(re.findall(r'^pub (?:struct|enum|type) (\w+)', path.read_text(), re.M))
         for path in sorted(paths):
             owner=''
             for no,line in enumerate(lines(path),1):
@@ -113,11 +116,18 @@ def collect(root, repo):
                 elif line.startswith('}'):owner=''
                 elif owner:
                     m=re.match(r'    pub (?:async )?fn (\w+)',line)
-                    if m:add(path,no,owner+'.'+m[1])
+                    if m and owner in public_types:add(path,no,owner+'.'+m[1])
     elif repo=='Yudzxml/Baileys':
         match_files([base/'lib/Socket/index.d.ts'],r'^    (\w+): \(')
         for path in sorted((base/'lib/MessageBuilder').glob('*.d.ts')):
-            match_files([path],r'^  (?:static )?(\w+)\(','MessageBuilder.')
+            owner=''
+            for no,line in enumerate(lines(path),1):
+                m=re.match(r'export declare class (\w+)',line)
+                if m:owner=m[1]
+                elif line.startswith('}'):owner=''
+                elif owner:
+                    m=re.match(r'^  (?:static )?(\w+)\(',line)
+                    if m and m[1]!='constructor':add(path,no,owner+'.'+m[1])
     else:
         directory=base/'src/Socket'
         for path in sorted(directory.glob('*')):
@@ -132,6 +142,16 @@ def collect(root, repo):
                 if re.match(r'^(?:\t|    )}',line):break
                 m=re.match(r'^(?:\t\t|        )(\w+)\s*(?:[:,]|$)',line)
                 if m:add(path,no,m[1])
+    if repo=='raoltech/baileys':
+        path=base/'src/Builders/index.js'
+        owner=''
+        for no,line in enumerate(lines(path),1):
+            m=re.match(r'class (BaseBuilder|Button|ButtonV2|Carousel|AIRich)\b',line)
+            if m:owner=m[1]
+            elif line.startswith('}'):owner=''
+            elif owner:
+                m=re.match(r'    (?:(?:static|async) )*(\w+)\(',line)
+                if m and m[1]!='constructor':add(path,no,owner+'.'+m[1])
     # A single sendMessage entry selects distinct wire operations. Retain the
     # discriminator's exact source location as well as the generic entry point.
     if repo=='WhiskeySockets/Baileys':
@@ -173,7 +193,25 @@ def run(root,output):
         union=set.union(*(sets[f] for f in trio))
         trios.append({'providers':list(trio),'covered':len(union),'missing':sorted(set.union(*sets.values())-union)})
     trios.sort(key=lambda t:(-t['covered'],-len(set(t['providers'])&{'web','baileys','whatsmeow'}),t['providers']))
-    output.write_text(json.dumps({'sources':sources,'ranking':ranked,'trios':trios},ensure_ascii=False,separators=(',',':'),sort_keys=True)+'\n')
+    retained={'web','baileys','whatsmeow'}
+    baseline=next(t for t in trios if set(t['providers'])==retained)
+    # These are host integrations, independent of the surveyed upstream surfaces.
+    # Record implementation and qualification separately from upstream name matches.
+    ports={
+        'account.defaultTimer.read':['timer.read','GetOwnDefaultTimer','fixture-read'],
+        'account.username.available':['username.check','CheckUsernameAvailability','source'],
+        'account.username.self':['username.read','GetUserInfo','fixture-read-unassigned'],
+        'account.username.set':['username.claim','SetOwnUsername','eligibility-required'],
+        'account.username.remove':['username.release','SetOwnUsername','eligibility-required'],
+        'account.username.resolve':['username.resolve','ResolveNativeUsername','eligibility-required'],
+    }
+    source_path='src/platform/transport/whatsmeow/internal/daemon/native_account.go'
+    retained_report={'providers':sorted(retained),'upstreamCovered':baseline['covered'],
+        'reviewedUniverse':len(set.union(*sets.values())),
+        'ports':{op:{'control':p[0],'provider':'whatsmeow','source':source_path,'method':p[1],'evidence':p[2]} for op,p in ports.items()},
+        'remainingSourceGaps':sorted(set(baseline['missing'])-ports.keys()),
+        'uniqueSourceNames':len(set.union(*(set(v['symbols']) for v in sources.values())))}
+    output.write_text(json.dumps({'sources':sources,'ranking':ranked,'trios':trios,'retained':retained_report},ensure_ascii=False,separators=(',',':'),sort_keys=True)+'\n')
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)

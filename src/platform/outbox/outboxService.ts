@@ -641,6 +641,9 @@ export class OutboxService {
       const content = payload.content;
       const options = { idempotencyKey:`console:${row.runtimeBindingId}:${payload.requestId}`, ...(content.kind === 'text' || 'quotedMessageId' in content ? {quotedMessageId:content.quotedMessageId} : {}) };
       if (content.kind === 'text') return transport.sendText(row.chatId, content.text, {...options,mentionedWids:content.mentionedWids,mentionAll:content.mentionAll});
+      if (content.kind === 'text-table') {
+        return transport.sendText(row.chatId, content.rows.map(row => row.cells.join(' | ')).join('\n'), options);
+      }
       if(content.kind==='album') {
         const send=transport.sendNativeAlbumPart?.bind(transport);
         if(!send) throw new Error('Album sending is unavailable.');

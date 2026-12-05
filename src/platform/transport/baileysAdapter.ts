@@ -1,3 +1,4 @@
+import { acquireCurrentNativeOperationSlot } from './nativeRequestPacer';
 import { splitTemplateTransportText } from '../templates/resolvedMessage';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -356,6 +357,7 @@ export class BaileysAdapter implements TransportAdapter {
     this.pairingQrReady = false;
     this.saveCreds = saveCreds;
     const socket = baileys.makeWASocket({
+      wabpWaitForOperationSlot: acquireCurrentNativeOperationSlot,
       auth: state,
       ...(webVersion ? { version: webVersion } : {}),
       logger: pino({ level: 'silent' }),

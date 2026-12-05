@@ -31,6 +31,15 @@ func TestNativeRichTableAndForward(t *testing.T) {
 		}
 	}
 }
+func TestNativeRichTableLegacy(t *testing.T) {
+	original := map[string]any{"tableMetadata": map[string]any{"rows": []any{map[string]any{"isHeading": true, "items": []string{"Heading"}}}}}
+	message := decodedNativeMessage(t, map[string]any{"richResponseMessage": map[string]any{"submessages": []any{original}}})
+	content, body := nativeMessageContent(message, 0)
+	if content == nil || !content.Tables[0][0].Header || body != "Heading" {
+		t.Fatal("missing legacy table")
+	}
+}
+
 func TestNativeFormReplyCorrelates(t *testing.T) {
 	for _, test := range []struct{ name, params string }{
 		{"form_message", `{"choice":"blue"}`},

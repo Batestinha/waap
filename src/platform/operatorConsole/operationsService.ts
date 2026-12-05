@@ -1132,6 +1132,7 @@ export class OperatorConsoleOperationsService {
         expiresAt:{gt:new Date()},sizeBytes:{gt:0,lte:8*1024*1024},mimeType:{in:['image/jpeg','image/png','video/mp4']}}});
       if(available!==body.content.attachmentIds.length) throw httpError(400,'Use available JPEG, PNG or MP4 attachments up to 8 MiB each.');
     }
+    if(body.content.kind==='text-table') requireNativeOperation(body.runtimeBindingId,'message','text-table');
     if(body.content.kind==='native-web-message') requireNativeOperation(body.runtimeBindingId,'web',body.content.operation.kind);
     if(body.content.kind==='native-prompt') {
       requireNativeOperation(body.runtimeBindingId,'message',body.content.prompt.kind);

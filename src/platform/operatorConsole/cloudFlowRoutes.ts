@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { Prisma } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import {
   callCloudFlow,
@@ -25,7 +25,11 @@ const storedOrigin = z.object({
   messageId: z.string().optional()
 });
 
-export function registerCloudFlowRoutes(server: FastifyInstance, fullAccess: (r: FastifyRequest) => boolean) {
+export function registerCloudFlowRoutes(
+  server: FastifyInstance,
+  fullAccess: (r: FastifyRequest) => boolean,
+  db: Pick<PrismaClient, 'jobRecord'> = prisma
+) {
   let pacer: ReturnType<typeof createNativeRequestPacer> | undefined;
   const acquire = () => {
     if (!process.env.REDIS_URL) throw new Error('The shared native request clock is unavailable.');
@@ -44,6 +48,8 @@ export function registerCloudFlowRoutes(server: FastifyInstance, fullAccess: (r:
     requireNativeOperation(runtimeBindingId, 'cloud', action.kind);
     const b = await cloudFlowBinding(runtimeBindingId);
     const token = flowToken(b, requestId);
+    if ('recipient' in action && !b.recipients.includes(action.recipient))
+      return reply.code(403).send({ message: 'Recipient is outside the configured Cloud audience.' });
     const perform = async () => {
       if ('flowId' in action) {
         const info = await callCloudFlow(b, { kind: 'inspect', flowId: action.flowId }, token, acquire);
@@ -54,20 +60,16 @@ export function registerCloudFlowRoutes(server: FastifyInstance, fullAccess: (r:
         if (action.kind === 'inspect') return info;
       }
       if ('recipient' in action) {
-        if (!b.recipients.includes(action.recipient))
-          throw Object.assign(new Error('Recipient is outside the configured Cloud audience.'), {
-            statusCode: 403
-          });
         const origin = { requestId, recipient: action.recipient };
         const id = flowRecordId('origin', runtimeBindingId, token);
-        await prisma.jobRecord.create({
+        await db.jobRecord.create({
           data: { id, type: 'whatsapp.cloud.flow.origin.v1', status: 'RUNNING', payloadJson: origin }
         });
         const sent = await callCloudFlow(b, action, token, acquire);
         const messageId = z
           .object({ messages: z.array(z.object({ id: z.string().min(1) })).min(1) })
           .parse(sent).messages[0]!.id;
-        await prisma.jobRecord.update({
+        await db.jobRecord.update({
           where: { id },
           data: { status: 'COMPLETED', payloadJson: { ...origin, messageId } }
         });
@@ -77,7 +79,7 @@ export function registerCloudFlowRoutes(server: FastifyInstance, fullAccess: (r:
     };
     if (action.kind === 'inspect' || action.kind === 'list') return perform();
     return executeNativeOnce(
-      prisma,
+      db,
       runtimeBindingId,
       requestId,
       { cloudFlow: action },
@@ -89,7 +91,7 @@ export function registerCloudFlowRoutes(server: FastifyInstance, fullAccess: (r:
     if (!fullAccess(req)) return reply.code(403).send();
     reply.header('cache-control', 'no-store');
     const { runtimeBindingId, requestId } = params.extend({ requestId: z.string().uuid() }).parse(req.params);
-    const found = await prisma.jobRecord.findUnique({
+    const found = await db.jobRecord.findUnique({
       where: { id: flowRecordId('reply', runtimeBindingId, requestId) }
     });
     if (!found) return reply.code(404).send();
@@ -122,14 +124,14 @@ export function registerCloudFlowRoutes(server: FastifyInstance, fullAccess: (r:
       )
         return reply.code(403).send();
       for (const completion of cloudCompletions(req.body, b)) {
-        const record = await prisma.jobRecord.findUnique({
+        const record = await db.jobRecord.findUnique({
           where: { id: flowRecordId('origin', b.runtimeBindingId, completion.token) }
         });
         const origin = storedOrigin.safeParse(record?.payloadJson);
         if (!origin.success || origin.data.recipient !== completion.from) continue;
-        if (origin.data.messageId && completion.parentId && origin.data.messageId !== completion.parentId)
-          continue;
-        await prisma.jobRecord.createMany({
+        if (!origin.data.messageId) return reply.header('retry-after', '3').code(503).send();
+        if (origin.data.messageId !== completion.parentId) continue;
+        await db.jobRecord.createMany({
           skipDuplicates: true,
           data: [
             {
@@ -138,7 +140,7 @@ export function registerCloudFlowRoutes(server: FastifyInstance, fullAccess: (r:
               status: 'COMPLETED',
               payloadJson: {
                 messageId: completion.messageId,
-                parentId: completion.parentId ?? origin.data.messageId ?? null,
+                parentId: origin.data.messageId,
                 answers: completion.answers as Prisma.InputJsonObject,
                 receivedAt: new Date().toISOString()
               }

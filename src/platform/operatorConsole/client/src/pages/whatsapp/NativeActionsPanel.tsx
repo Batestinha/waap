@@ -13,6 +13,7 @@ type Control = {
   schema: ControlSchemaMetadata;
   dangerous: boolean;
   evidence: string;
+  requirement?: string;
   enabled: boolean;
 };
 export function NativeActionsPanel(props: {
@@ -150,7 +151,9 @@ export function NativeActionsPanel(props: {
                   runtimeBindingId: props.runtimeBindingId,
                   requestId,
                   chatId: props.chatId,
-                  content: control.id === 'album' ? action : { kind: 'native-prompt', prompt: action }
+                  content: ['album', 'text-table'].includes(control.id)
+                    ? action
+                    : { kind: 'native-prompt', prompt: action }
                 }
               : { runtimeBindingId: props.runtimeBindingId, requestId, operation: action };
       const response = await api<unknown>(route, { method: 'POST', bodyJson: body });
@@ -201,15 +204,22 @@ export function NativeActionsPanel(props: {
                 <Typography.Text type="secondary">
                   {control.evidence === 'fixture'
                     ? label('Observed in a fixture test', 'Observado num teste com contas de ensaio')
-                    : label('Source implementation', 'Implementação no código-fonte')}
+                    : control.evidence === 'platform'
+                      ? label('Standard text message', 'Mensagem de texto normal')
+                      : label('Source implementation', 'Implementação no código-fonte')}
                 </Typography.Text>
               )}
               {control && !control.enabled && (
                 <Typography.Text type="secondary">
-                  {label(
-                    'Awaiting qualification or account setup.',
-                    'A aguardar validação ou configuração da conta.'
-                  )}
+                  {control.requirement === 'cloud-binding'
+                    ? label(
+                        'This account needs a Meta Cloud phone binding.',
+                        'Esta conta precisa de uma ligação telefónica à Meta Cloud.'
+                      )
+                    : label(
+                        'Awaiting qualification or account setup.',
+                        'A aguardar validação ou configuração da conta.'
+                      )}
                 </Typography.Text>
               )}
               {control?.enabled && (

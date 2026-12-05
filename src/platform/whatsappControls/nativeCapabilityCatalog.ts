@@ -110,7 +110,14 @@ for (const [id, en, pt] of [
   ['channel.follow', 'Follow Channel', 'Seguir canal'],
   ['channel.unfollow', 'Unfollow Channel', 'Deixar de seguir canal']
 ] as const)
-  add('channel', 'account', 'source', id, [en, pt], id === 'channel.list' ? {} : { channel: string });
+  add(
+    'channel',
+    'account',
+    id === 'channel.list' ? 'fixture' : 'source',
+    id,
+    [en, pt],
+    id === 'channel.list' ? {} : { channel: string }
+  );
 add('channel', 'account', 'fixture', 'channel.create', ['Create Channel', 'Criar canal'], {
   name: string,
   description: { type: 'string' }
@@ -226,7 +233,10 @@ add(
   { messageId: string },
   { dangerous: true }
 );
-add('composer', 'message', 'source', 'album', ['Media album', 'Álbum de multimédia']);
+add('composer', 'message', 'platform', 'text-table', ['Table as text', 'Tabela em texto'], {
+  rows: array(obj({ cells: array(string) }))
+});
+add('composer', 'message', 'fixture', 'album', ['Media album', 'Álbum de multimédia']);
 add('composer', 'web', 'fixture', 'carousel', ['Image carousel', 'Carrossel de imagens'], {
   body: string,
   cards: array(obj({ imageId: string, description: string, choices }))
@@ -332,7 +342,7 @@ export function nativeOperationEnabled(binding: string, route: Definition['route
     tokens(process.env.WABP_NATIVE_VERIFIED_OPERATIONS).has(binding + '/' + route + '/' + id)
   );
 }
-export function nativeCapabilityCatalog(binding: string, language: Lang) {
+export function nativeCapabilityCatalog(binding: string, language: Lang, cloudConfigured = false) {
   const idx = language === 'pt' ? 1 : 0;
   return definitions.map((d) => ({
     id: d.id,
@@ -342,7 +352,11 @@ export function nativeCapabilityCatalog(binding: string, language: Lang) {
     schema: obj(translated(d.schema, idx)),
     dangerous: d.dangerous ?? false,
     evidence: d.evidence,
-    enabled: d.available !== false && nativeOperationEnabled(binding, d.route, d.id)
+    enabled:
+      d.available !== false &&
+      (d.route !== 'cloud' || cloudConfigured) &&
+      nativeOperationEnabled(binding, d.route, d.id),
+    ...(d.route === 'cloud' && !cloudConfigured ? { requirement: 'cloud-binding' } : {})
   }));
 }
 export function requireNativeOperation(binding: string, route: Definition['route'], id: string) {

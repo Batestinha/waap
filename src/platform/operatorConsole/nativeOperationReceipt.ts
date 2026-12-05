@@ -20,18 +20,19 @@ export async function executeNativeOnce(
 ): Promise<unknown> {
   const id = 'native-intent-' + fingerprint([binding, requestId]);
   const digest = fingerprint(input);
-  try {
-    await db.jobRecord.create({
-      data: {
+  const claim = await db.jobRecord.createMany({
+    data: [
+      {
         id,
         type: 'whatsapp.native.intent.v1',
         status: 'RUNNING',
         attempts: 1,
         payloadJson: { binding, digest }
       }
-    });
-  } catch (error) {
-    if ((error as { code?: string }).code !== 'P2002') throw error;
+    ],
+    skipDuplicates: true
+  });
+  if (!claim.count) {
     const job = await db.jobRecord.findUniqueOrThrow({ where: { id } });
     const saved = job.payloadJson as { digest: string; result?: unknown };
     if (digest !== saved.digest)

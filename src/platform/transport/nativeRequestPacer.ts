@@ -1,5 +1,25 @@
 import Redis from 'ioredis';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
+
+const operationClock = new AsyncLocalStorage<{ acquire: () => Promise<void>; active: boolean }>();
+
+export function acquireCurrentNativeOperationSlot(): Promise<void> | undefined {
+  const clock = operationClock.getStore();
+  return clock?.active ? clock.acquire() : undefined;
+}
+
+export async function runWithNativeOperationClock<T>(
+  acquire: () => Promise<void>,
+  task: () => Promise<T>
+): Promise<T> {
+  const scope = { acquire, active: true };
+  try {
+    return await operationClock.run(scope, task);
+  } finally {
+    scope.active = false;
+  }
+}
 
 export const NATIVE_REQUEST_INTERVAL_MS = 3_000;
 

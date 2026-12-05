@@ -15,9 +15,6 @@ func nativeMessageContent(m *waE2E.Message, depth int) (*rpc.NativeMessageConten
 	}
 	if rr := m.GetRichResponseMessage(); rr != nil {
 		data := rr.GetUnifiedResponse().GetData()
-		if len(data) == 0 || len(data) > 512*1024 {
-			return nil, ""
-		}
 		var layout struct {
 			Sections []struct {
 				View struct {
@@ -28,8 +25,10 @@ func nativeMessageContent(m *waE2E.Message, depth int) (*rpc.NativeMessageConten
 				} `json:"view_model"`
 			} `json:"sections"`
 		}
-		if json.Unmarshal(data, &layout) != nil {
-			return nil, ""
+		if len(data) > 0 && len(data) <= 512*1024 {
+			if json.Unmarshal(data, &layout) != nil {
+				layout.Sections = nil
+			}
 		}
 		var tables [][]rpc.NativeTableRow
 		var lines []string
@@ -51,6 +50,28 @@ func nativeMessageContent(m *waE2E.Message, depth int) (*rpc.NativeMessageConten
 			tables = append(tables, p.Rows)
 			for _, row := range p.Rows {
 				lines = append(lines, strings.Join(row.Cells, " | "))
+			}
+		}
+		if len(tables) == 0 {
+			for _, part := range rr.GetSubmessages() {
+				rows := part.GetTableMetadata().GetRows()
+				if len(rows) == 0 || len(rows) > 200 {
+					continue
+				}
+				table := make([]rpc.NativeTableRow, 0, len(rows))
+				for _, row := range rows {
+					if len(row.GetItems()) == 0 || len(row.GetItems()) > 50 {
+						break
+					}
+					table = append(table, rpc.NativeTableRow{Header: row.GetIsHeading(), Cells: row.GetItems()})
+				}
+				if len(table) != len(rows) {
+					continue
+				}
+				tables = append(tables, table)
+				for _, row := range table {
+					lines = append(lines, strings.Join(row.Cells, " | "))
+				}
 			}
 		}
 		if len(tables) > 0 {

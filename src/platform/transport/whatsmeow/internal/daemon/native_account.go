@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -46,7 +47,12 @@ func (s *Server) handleNativeAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	value, err := s.nativeAccount(r.Context(), client, request)
 	if err != nil {
-		writeSendError(w, err)
+		var iq *whatsmeow.IQError
+		if errors.As(err, &iq) && iq.Code >= 400 && iq.Code < 500 {
+			writeCodedError(w, iq.Code, "account_operation_declined", "WhatsApp declined this account operation.")
+			return
+		}
+		writeError(w, http.StatusBadGateway, "The account operation could not be completed.")
 		return
 	}
 	if value == nil {

@@ -1,3 +1,4 @@
+import { runWithNativeOperationClock } from './nativeRequestPacer';
 import type {
   AddParticipantsWithHistoryResult,
   GroupControlReadOptions,
@@ -1132,8 +1133,10 @@ class TransportRouterCore {
       }
       const resolvedArgs = await this.resolveIdentityAddressArguments(provider, methodName, args);
       try {
-        if (!passiveSnapshot && !LOCAL_PROVIDER_METHODS.has(methodName)) await this.acquireNativeRequestSlot?.();
-        return await Reflect.apply(method, provider.adapter, resolvedArgs) as T;
+        const invoke = async () => await Reflect.apply(method, provider.adapter, resolvedArgs) as T;
+        if (passiveSnapshot || LOCAL_PROVIDER_METHODS.has(methodName) || !this.acquireNativeRequestSlot) return await invoke();
+        await this.acquireNativeRequestSlot();
+        return await runWithNativeOperationClock(this.acquireNativeRequestSlot, invoke);
       } catch (error) {
         throw normalizeStructuredTransportRateLimitError(error, {
           providerId: provider.id,

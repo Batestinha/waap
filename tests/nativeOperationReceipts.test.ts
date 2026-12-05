@@ -1,0 +1,229 @@
+import { createHmac, randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Fastify from 'fastify';
+import { PrismaClient } from '@prisma/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { encodeNativePrompt, nativePromptSchema } from '../src/platform/whatsappControls/nativePrompts';
+import { nativeWebMessageSchema } from '../src/platform/whatsappControls/nativeWebMessages';
+import {
+  nativeCapabilityCatalog,
+  requireNativeOperation
+} from '../src/platform/whatsappControls/nativeCapabilityCatalog';
+import { executeNativeOnce } from '../src/platform/operatorConsole/nativeOperationReceipt';
+import { registerCloudFlowRoutes } from '../src/platform/operatorConsole/cloudFlowRoutes';
+import { flowToken, type CloudFlowBinding } from '../src/platform/transport/cloudFlows';
+
+vi.mock('../src/platform/transport/nativeRequestPacer', () => ({
+  createNativeRequestPacer: () => ({ acquire: async () => {}, close: () => {} })
+}));
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+describe('native operation contracts', () => {
+  it('preserves the form subtype and uniquely identifies answers', () => {
+    const prompt = {
+      kind: 'inline-form' as const,
+      title: 'Fixture',
+      body: 'Choose',
+      fields: [
+        {
+          id: 'choice',
+          label: 'Colour',
+          customAnswer: true,
+          multiple: false,
+          choices: [{ id: 'blue', title: 'Blue' }]
+        }
+      ]
+    };
+    const encoded = encodeNativePrompt(prompt);
+    expect(encoded.variant).toBe('form_message');
+    const flow = JSON.parse(JSON.stringify(encoded.content)).nativeFlowMessage;
+    expect(flow.buttons).toEqual([{ name: 'form_message', buttonParamsJSON: '' }]);
+    expect(JSON.parse(flow.messageParamsJSON).payload.data.components[1].allow_custom_answer).toBe(true);
+    expect(
+      nativePromptSchema.safeParse({ ...prompt, fields: [...prompt.fields, ...prompt.fields] }).success
+    ).toBe(false);
+  });
+  it('keeps Cloud, Web and socket controls independently scoped', () => {
+    vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS', 'fixture');
+    vi.stubEnv('WABP_NATIVE_VERIFIED_OPERATIONS', 'ordinary/message/list');
+    expect(() => requireNativeOperation('ordinary', 'message', 'list')).not.toThrow();
+    expect(() => requireNativeOperation('ordinary', 'message', 'inline-form')).toThrow();
+    expect(() => requireNativeOperation('ordinary', 'cloud', 'list')).toThrow();
+    expect(nativeCapabilityCatalog('fixture', 'pt').find((c) => c.id === 'event.cancel')?.dangerous).toBe(
+      true
+    );
+    expect(
+      nativeWebMessageSchema.safeParse({ kind: 'event.rsvp', messageId: 'other', response: 'going' }).success
+    ).toBe(false);
+  });
+});
+
+const dbUrl = process.env.WABP_NATIVE_TEST_DATABASE_URL;
+describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
+  it('claims once across concurrent requests, retains certain outcomes and blocks ambiguous retries', async () => {
+    const client = new PrismaClient({ datasourceUrl: dbUrl! });
+    const binding = randomUUID(),
+      id = randomUUID(),
+      sig = { kind: 'test' };
+    let resolve!: () => void;
+    const entered = new Promise<void>((r) => (resolve = r));
+    let finish!: () => void;
+    const wait = new Promise<void>((r) => (finish = r));
+    const send = vi.fn(async () => {
+      resolve();
+      await wait;
+      return { postId: 'fixture' };
+    });
+    try {
+      const first = executeNativeOnce(client, binding, id, sig, send, (r) => r as { postId: string });
+      await entered;
+      expect(await executeNativeOnce(client, binding, id, sig, send)).toMatchObject({
+        state: 'reconciliation_required'
+      });
+      finish();
+      await first;
+      expect(await executeNativeOnce(client, binding, id, sig, send)).toMatchObject({
+        replay: true,
+        result: { postId: 'fixture' }
+      });
+      await expect(executeNativeOnce(client, binding, id, { kind: 'other' }, send)).rejects.toMatchObject({
+        statusCode: 409
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      const failed = randomUUID();
+      await expect(
+        executeNativeOnce(client, binding, failed, sig, async () => {
+          throw new Error('connection lost');
+        })
+      ).rejects.toThrow('connection lost');
+      expect(await executeNativeOnce(client, binding, failed, sig, send)).toMatchObject({
+        state: 'reconciliation_required'
+      });
+    } finally {
+      finish();
+      await client.$disconnect();
+    }
+  });
+  it('binds a signed submission to the allowed account and recipient, and reads it after reopening', async () => {
+    const client = new PrismaClient({ datasourceUrl: dbUrl! });
+    const folder = await mkdtemp(join(tmpdir(), 'wabp-cloud-contract-'));
+    const file = join(folder, 'binding.json'),
+      bind = randomUUID(),
+      requestId = randomUUID();
+    const b: CloudFlowBinding = {
+      runtimeBindingId: bind,
+      phoneNumberId: '1234',
+      wabaId: '5678',
+      graphVersion: 'v24.0',
+      accessToken: 'test',
+      appSecret: 'test-app',
+      verifyToken: 'test-verify',
+      recipients: ['10000000001']
+    };
+    await writeFile(file, JSON.stringify([b]), { mode: 0o600 });
+    vi.stubEnv('WABP_CLOUD_FLOWS_BINDINGS_FILE', file);
+    vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS', bind);
+    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:1');
+    const server = () => {
+      const s = Fastify();
+      registerCloudFlowRoutes(s, (r) => r.headers.authorization === 'fixture', client);
+      return s;
+    };
+    let app = server();
+    const path = '/api/v1/whatsapp-accounts/' + bind + '/cloud-flows',
+      hook = '/webhooks/whatsapp/flows/' + bind;
+    const auth = { authorization: 'fixture' };
+    let sends = 0;
+    vi.stubGlobal('fetch', async (u: string, opts: RequestInit) => {
+      if (opts.method === 'GET') return Response.json({ whatsapp_business_account: { id: b.wabaId } });
+      sends++;
+      return Response.json({ messages: [{ id: 'fixture-parent' }] });
+    });
+    const payload = {
+      requestId,
+      action: {
+        kind: 'send',
+        flowId: '123',
+        recipient: b.recipients[0],
+        mode: 'draft',
+        screen: 'START',
+        body: 'Choose',
+        label: 'Open'
+      }
+    };
+    const post = (body: unknown, signature?: string) => {
+      const wire = JSON.stringify(body);
+      return app.inject({
+        method: 'POST',
+        url: hook,
+        payload: wire,
+        headers: {
+          'content-type': 'application/json',
+          'x-hub-signature-256':
+            signature ?? 'sha256=' + createHmac('sha256', b.appSecret).update(wire).digest('hex')
+        }
+      });
+    };
+    const reply = (from: string, parent: string) => ({
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          id: b.wabaId,
+          changes: [
+            {
+              field: 'messages',
+              value: {
+                metadata: { phone_number_id: b.phoneNumberId },
+                messages: [
+                  {
+                    type: 'interactive',
+                    from,
+                    id: 'completion',
+                    context: { id: parent },
+                    interactive: {
+                      type: 'nfm_reply',
+                      nfm_reply: {
+                        response_json: JSON.stringify({ flow_token: flowToken(b, requestId), colour: 'blue' })
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    });
+    try {
+      expect((await app.inject({ method: 'POST', url: path, payload })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'POST', url: path, headers: auth, payload })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'POST', url: path, headers: auth, payload })).json().replay).toBe(
+        true
+      );
+      expect(sends).toBe(1);
+      expect((await post(reply(b.recipients[0]!, 'fixture-parent'), 'invalid')).statusCode).toBe(403);
+      await post(reply('10000000002', 'fixture-parent'));
+      await post(reply(b.recipients[0]!, 'wrong'));
+      await post(reply(b.recipients[0]!, ''));
+      const result = () =>
+        app.inject({ method: 'GET', url: path + '/submissions/' + requestId, headers: auth });
+      expect((await result()).statusCode).toBe(404);
+      expect((await post(reply(b.recipients[0]!, 'fixture-parent'))).statusCode).toBe(200);
+      const saved = (await result()).json();
+      expect(saved.answers).toEqual({ colour: 'blue' });
+      await app.close();
+      app = server();
+      await post(reply(b.recipients[0]!, 'fixture-parent'));
+      expect((await result()).json()).toEqual(saved);
+    } finally {
+      await app.close();
+      await client.$disconnect();
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+});
