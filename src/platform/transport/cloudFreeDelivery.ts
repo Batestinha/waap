@@ -57,7 +57,7 @@ export function signedCloudWindows(raw: Buffer, b: CloudFlowBinding, now = Date.
         if (
           s.success &&
           s.data.timestamp <= now &&
-          s.data.conversation.expiration_timestamp <= s.data.timestamp + 72 * hour
+          s.data.conversation.expiration_timestamp <= s.data.timestamp + 7 * 24 * hour
         )
           extend(s.data.recipient_id, 'freeUntil', s.data.conversation.expiration_timestamp);
       }
@@ -121,7 +121,8 @@ export async function requireFreeCloudDelivery(
         'Meta has not confirmed remaining portfolio messaging capacity outside the customer service window.'
       );
   }
-  if (window?.freeUntil && window.freeUntil > new Date()) return;
+  if (window?.freeUntil && window.freeUntil > new Date())
+    return Math.min(window.freeUntil.getTime(), serviceOpen ? window.serviceUntil!.getTime() : Infinity);
   if (a.kind === 'send') {
     const policy = await graphRead(b, b.wabaId + '?fields=id,service_pricing_policy');
     if (
@@ -129,7 +130,7 @@ export async function requireFreeCloudDelivery(
       policy.service_pricing_policy === 'PAID_EXEMPT' &&
       window!.serviceUntil! > new Date()
     )
-      return;
+      return window!.serviceUntil!.getTime();
   }
   // Meta shares the monthly allowance across all senders on a number. Past
   // free delivery receipts cannot prove there is still allowance at dispatch.
