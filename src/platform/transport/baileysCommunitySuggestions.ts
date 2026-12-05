@@ -60,7 +60,7 @@ export async function rejectBaileysCommunityGroupSuggestion(
     suggestion.creatorPnJid &&
     listed.creatorPnJid !== suggestion.creatorPnJid
   ) {
-    throw new Error('WhatsApp community group suggestion creator phone JID does not match the listed suggestion.');
+    throw new Error('WhatsApp community group suggestion creator number JID does not match the listed suggestion.');
   }
   const exactSuggestion: CommunityGroupSuggestion = {
     communityJid: suggestion.communityJid,
@@ -333,9 +333,9 @@ export function parseRejectCommunityGroupSuggestionResponse(
   }
   const echoedCreatorPnJid = echoed.attrs.creator_pn;
   if (echoedCreatorPnJid !== undefined) {
-    assertPhoneJid(echoedCreatorPnJid, 'community group suggestion rejection creator phone JID');
+    assertPhoneJid(echoedCreatorPnJid, 'community group suggestion rejection creator number JID');
     if (expected.suggestion.creatorPnJid && echoedCreatorPnJid !== expected.suggestion.creatorPnJid) {
-      throw new Error('WhatsApp community group suggestion rejection echoed a different creator phone JID.');
+      throw new Error('WhatsApp community group suggestion rejection echoed a different creator number JID.');
     }
   }
   const allowedAttributes = new Set(['creator', 'jid', 'creator_pn', 'error']);

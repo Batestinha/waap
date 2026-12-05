@@ -259,7 +259,7 @@ export class OperatorConsoleAccountRuntimeService {
     const body = isRecord(rawInput) ? rawInput : {};
     const phoneNumber = normalizePhoneNumber(body.phoneNumber);
     if (!phoneNumber) {
-      throw new Error('Phone number is required.');
+      throw new Error('The WhatsApp number is required.');
     }
     const displayName = optionalDisplayName(body.displayName);
     const account = await ensureWhatsAppAccountForPhone(

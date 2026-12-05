@@ -2077,8 +2077,8 @@ describe('operator console', () => {
     expect(app).toContain('accountReadiness');
     expect(app).toContain('accountHasPriorLinkedIdentity');
     expect(app).toContain('WhatsApp is not ready for this account.');
-    expect(app).toContain('The phone is linked.');
-    expect(app).toContain('Link the phone again');
+    expect(app).toContain('The primary device is linked.');
+    expect(app).toContain('Link the primary device again');
     expect(app).toContain('AdditionalProvidersPanel');
     expect(app).toContain('Extra connections');
     expect(app).not.toContain('SecondaryProvidersPanel');
@@ -2155,7 +2155,7 @@ describe('operator console', () => {
     expect(app).toContain('/providers/${providerId}');
     expect(app).not.toContain('No WhatsApp WID is bound, so deletion happens immediately.');
     expect(app).not.toContain('Provider Routing');
-    expect(app).toContain('Phone link');
+    expect(app).toContain('Primary device link');
     expect(app).toContain('Waiting for WhatsApp to send a QR code');
     expect(css.replace(/\r\n/g, '\n')).toContain('.whatsapp-web-overlay-launcher {\n    display: none;');
     expect(app).not.toContain("data.account.wid ?? 'Unlinked'");

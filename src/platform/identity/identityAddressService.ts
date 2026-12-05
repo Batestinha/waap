@@ -532,7 +532,7 @@ export class IdentityAddressService {
     const phoneWid = resolution.phoneWid;
     if (!phoneWid) {
       throw new Error(
-        `Authoritative phone address is unavailable for Baileys group participant ${resolution.originalWid || wid}.`
+        `Authoritative number address is unavailable for Baileys group participant ${resolution.originalWid || wid}.`
       );
     }
     return projectPhoneWid(phoneWid, providerId);

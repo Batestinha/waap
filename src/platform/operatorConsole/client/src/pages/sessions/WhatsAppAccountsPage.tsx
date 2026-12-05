@@ -96,7 +96,7 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
         runtimeApiPath={runtimePage?.apiPath ?? '/api/v1/container-runtime'} routed={props}
         onChanged={context.refresh} onDeleted={() => { setParams({}); context.refresh(); }} />
     </div> : <EmptyState icon={<Smartphone size={22} />} title={context.accounts.length ? 'Choose an account' : 'Connect your WhatsApp account'}
-      description="Use Accounts in the sidebar to connect a phone or open its settings." />}
+      description="Use Accounts in the sidebar to connect a primary device or open its settings." />}
   </AsyncBoundary>;
 }
 
@@ -141,7 +141,7 @@ function AccountDetail(props: {
           onAuthLost={props.routed.onAuthLost}
         />
         {props.account.whatsAppAccountId ? <DangerZone>
-          <DangerRow title="Delete this account" description="Removes the account, its phone links and its bot from WABP. The phone keeps WhatsApp." action={<DeleteAccountButton account={props.account} onDeleted={props.onDeleted} />} />
+          <DangerRow title="Delete this account" description="Removes the account, its device links and its bot from WABP. The primary device keeps WhatsApp." action={<DeleteAccountButton account={props.account} onDeleted={props.onDeleted} />} />
         </DangerZone> : null}
       </> : null}
       {props.tab === 'web' ? <WhatsAppWebPanel runtimeBindingId={runtime?.runtimeBindingId} whatsAppSessionId={props.account.whatsAppSessionId} label={props.account.displayLabel}
@@ -161,9 +161,9 @@ export function LinkPrimaryProviderForm(props: {
   const [starting, setStarting] = useState(false);
   return (
     <div className="link-account-form">
-      <Typography.Paragraph type="secondary">Give the bot its own WhatsApp account by linking a phone, the same way you link WhatsApp Web. After you start, a QR code and a pairing code appear on the account's Transport Providers tab.</Typography.Paragraph>
-      <SettingRow label="Phone number" help="With country code. Needed for a pairing code; leave empty to scan a QR code instead." stacked>
-        <Input value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+351 912 345 678" inputMode="tel" aria-label="Phone number" />
+      <Typography.Paragraph type="secondary">Give the bot its own WhatsApp account by linking its primary device, the same way you link WhatsApp Web. After you start, a QR code and a pairing code appear on the account's Transport Providers tab.</Typography.Paragraph>
+      <SettingRow label="WhatsApp number" help="With country code. Needed for a pairing code; leave empty to scan a QR code instead." stacked>
+        <Input value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+351 912 345 678" inputMode="tel" aria-label="WhatsApp number" />
       </SettingRow>
       <SettingRow label="Connection method" help="How the bot talks to WhatsApp. Keep the default unless told otherwise." stacked>
         <Select
@@ -191,7 +191,7 @@ export function LinkPrimaryProviderForm(props: {
                 ...(phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : {})
               }
             });
-            message.success('Linking started. Finish connecting on your phone.');
+            message.success('Linking started. Finish connecting on the primary device.');
             props.onStarted(linked.session.whatsAppSessionId);
           } catch (error) {
             message.error(errorMessage(error));
@@ -216,8 +216,8 @@ function DeleteAccountButton(props: { account: WhatsAppAccountGroup; onDeleted: 
     modal.confirm({
       title: `Delete ${label}?`,
       content: props.account.runningRuntimes > 0
-        ? `The running bot for ${label} is stopped first. Its phone links and settings are removed from WABP.`
-        : `This removes ${label}, its phone links and its bot from WABP.`,
+        ? `The running bot for ${label} is stopped first. Its device links and settings are removed from WABP.`
+        : `This removes ${label}, its device links and its bot from WABP.`,
       okText: 'Delete account',
       okType: 'danger',
       async onOk() {
@@ -586,20 +586,20 @@ function PrimaryWhatsAppLinkPanel(props: {
   const statusTone: Tone = linked ? 'ok' : providerActive ? 'info' : props.provider.status === 'mismatched' || props.provider.status === 'error' || props.provider.status === 'logged_out' ? 'critical' : 'warning';
   return (
     <Section
-      title="Phone link"
-      description="The phone whose WhatsApp account the bot uses."
+      title="Primary device link"
+      description="The primary device whose WhatsApp account the bot uses."
       actions={<StatusLabel tone={statusTone}>{providerActive ? 'Linking now' : linked ? 'Linked' : sentenceLabel(providerStatusLabel(props.provider.status))}</StatusLabel>}
     >
       <FactList facts={[
         { label: 'Account', value: props.account.displayLabel },
-        { label: 'Phone', value: props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber ?? (linked && providerWid ? `+${providerWid.split('@')[0]?.split(':')[0]}` : 'Not linked') },
+        { label: 'WhatsApp number', value: props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber ?? (linked && providerWid ? `+${providerWid.split('@')[0]?.split(':')[0]}` : 'Not linked') },
         { label: 'Last connected', value: props.session.session.readyAt ? formatWhen(props.session.session.readyAt) : 'Never' },
         { label: 'Last QR code', value: providerActive && props.session.session.lastQrAt ? formatWhen(props.session.session.lastQrAt) : null },
         { label: 'WhatsApp ID', value: null, copy: linked && providerWid ? providerWid : undefined, technical: true },
         { label: 'Connection method', value: providerLabel, technical: true },
         { label: 'Session', value: null, copy: props.session.session.whatsAppSessionId, technical: true }
       ]} />
-      <SettingRow label="Connection method" help="How the bot talks to WhatsApp. Changing it needs the phone to be linked again.">
+      <SettingRow label="Connection method" help="How the bot talks to WhatsApp. Changing it needs the primary device to be linked again.">
         <Select
           showSearch
           optionFilterProp="label"
@@ -622,7 +622,7 @@ function PrimaryWhatsAppLinkPanel(props: {
           type="error"
           showIcon
           message="WhatsApp logged this linked device out."
-          description={props.provider.message ?? 'Restarting the bot will not reconnect it: link the phone again.'}
+          description={props.provider.message ?? 'Restarting the bot will not reconnect it: link the primary device again.'}
         />
       ) : null}
       {props.provider.status === 'saved_credentials' && !linked ? (
@@ -641,7 +641,7 @@ function PrimaryWhatsAppLinkPanel(props: {
             <Alert
               type="info"
               showIcon
-              message="The phone is linked."
+              message="The primary device is linked."
               description={linkedPrimaryProviderDescription(props.account, props.session.session.active)}
             />
           )}
@@ -659,7 +659,7 @@ function PrimaryWhatsAppLinkPanel(props: {
             ) : null}
             <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
             {props.provider.canUnlink ? (
-              <Button danger icon={<ShieldAlert size={15} />} onClick={props.onUnlinkProvider}>Unlink phone</Button>
+              <Button danger icon={<ShieldAlert size={15} />} onClick={props.onUnlinkProvider}>Unlink primary device</Button>
             ) : null}
           </Space>
         </>
@@ -667,14 +667,14 @@ function PrimaryWhatsAppLinkPanel(props: {
       {!linked && !providerActive ? (
         <Space wrap>
           {canStartPrimaryLink ? (
-            <Button type="primary" icon={<Play size={15} />} onClick={() => void props.onStartLink()}>{hasPriorPrimaryLink ? 'Link the phone again' : 'Start linking'}</Button>
+            <Button type="primary" icon={<Play size={15} />} onClick={() => void props.onStartLink()}>{hasPriorPrimaryLink ? 'Link the primary device again' : 'Start linking'}</Button>
           ) : null}
           <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
         </Space>
       ) : null}
       {providerActive ? (
         <ActiveLinkingPanel
-          title="Link the phone"
+          title="Link the primary device"
           provider={props.provider}
           qrCode={qrCodeForProvider(props.session.session.qrCode, props.provider.providerId)}
           pairingCode={pairingCodeForProvider(props.session.session.pairingCode, props.provider.providerId)}
@@ -794,9 +794,9 @@ function ActiveLinkingPanel(props: {
       <div className="active-linking-steps">
         <h4>{props.title}</h4>
         <ol>
-          <li>On the phone, open WhatsApp → Settings → Linked devices.</li>
+          <li>On the primary device, open WhatsApp → Settings → Linked devices.</li>
           <li>Tap <strong>Link a device</strong> and scan this QR code.</li>
-          <li>Or tap <strong>Link with phone number instead</strong> and type the pairing code below.</li>
+          <li>Or choose to link with a number instead, and type the pairing code below.</li>
         </ol>
         <PairingCodeRequestForm
           id={`active:${props.provider.providerId}`}
@@ -1195,7 +1195,7 @@ function PairingCodeRequestForm(props: {
         <Input
           value={phoneNumber}
           onChange={(event) => setPhoneNumber(event.target.value)}
-          placeholder="Phone number with country code"
+          placeholder="WhatsApp number with country code"
           disabled={Boolean(props.disabled) || Boolean(props.phoneNumber)}
         />
         <Button

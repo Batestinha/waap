@@ -137,7 +137,7 @@ export function StickerGalleryPanel(props: {
     >
       <Space direction="vertical" size="middle" style={{ width: '100%' }}>
         <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-          Every collected sticker is added to the bot account's favourite stickers, the list WhatsApp syncs to the bot's phone.
+          Every collected sticker is added to the bot account's favourite stickers, the list WhatsApp syncs to the bot's primary device.
           The pictures below are the stickers as the bot stored them.
         </Typography.Paragraph>
         {page ? <Space wrap>
@@ -147,9 +147,9 @@ export function StickerGalleryPanel(props: {
           {page.favoriteState.attempts > 0 && !waiting ? <Tag>{page.favoriteState.attempts} retries</Tag> : null}
         </Space> : null}
         {waiting && page ? <Alert type="warning" showIcon icon={<Smartphone size={16} />}
-          message={`Favourites are waiting on the phone since ${formatWhen(page.favoriteState.failingSince)}`}
+          message={`Favourites are waiting on the primary device since ${formatWhen(page.favoriteState.failingSince)}`}
           description={<Space direction="vertical" size={4}>
-            <span>Open the bot's account in WhatsApp on the phone and keep it in the foreground for a minute so it can answer the repair request. The bot retries by itself{page.favoriteState.nextRetryAt ? `, next at ${formatWhen(page.favoriteState.nextRetryAt)}` : ''}.</span>
+            <span>Open the bot's account in WhatsApp on its primary device and keep it in the foreground for a minute so it can answer the repair request. The bot retries by itself{page.favoriteState.nextRetryAt ? `, next at ${formatWhen(page.favoriteState.nextRetryAt)}` : ''}.</span>
             {page.favoriteState.lastError ? <Typography.Text type="secondary" style={{ fontSize: 12 }}>Last attempt ({formatWhen(page.favoriteState.lastErrorAt)}): {page.favoriteState.lastError}</Typography.Text> : null}
           </Space>} /> : null}
         {page && !page.favoritesEnabled && page.counts.pending > 0 ? <Alert type="info" showIcon

@@ -69,7 +69,7 @@ export function AccountRuntimePanel(props: {
       return account
         ? <AccountBotCard account={account} lifecycleActionsAvailable={data.lifecycleActionsAvailable} runtimeContext={props.runtimeContext}
             onChanged={() => { void state.reload(); void props.runtimeContext.reload(); }} />
-        : <EmptyState icon={<Server size={22} />} title="No bot for this account" description="A bot is set up for an account when its phone is linked." />;
+        : <EmptyState icon={<Server size={22} />} title="No bot for this account" description="A bot is set up for an account when its primary device is linked." />;
     }}
   </AsyncBoundary>;
 }
@@ -215,7 +215,7 @@ function AccountBotCard(props: {
         <FactList facts={[
           { label: 'Automatic recovery', value: runtime ? recoveryText(runtime) : null },
           { label: 'Last recovery attempt', value: runtime?.recovery?.lastAttemptAt ? formatWhen(runtime.recovery.lastAttemptAt) : null },
-          { label: 'Phone', value: props.account.formattedPhoneNumber },
+          { label: 'WhatsApp number', value: props.account.formattedPhoneNumber },
           { label: 'Settings file', value: null, copy: runtime?.envFile, technical: true },
           { label: 'Address', value: null, copy: runtime?.appBaseUrl, technical: true },
           { label: 'Bot ID', value: null, copy: runtime?.runtimeBindingId, technical: true },

@@ -24,7 +24,7 @@ describe('a WhatsApp device that was logged out', () => {
     expect(accountConnectionLabel({ activeLink: true, needsLink: true, loggedOut: true, connected: false })).toBe('Linking');
   });
 
-  it('tells the operator to link the phone again rather than restart the bot', () => {
+  it('tells the operator to link the primary device again rather than restart the bot', () => {
     const rows = [{ whatsAppAccountId: 'mag', displayName: 'Marcelo', wid: '351999000101@c.us', sessionIds: ['wa-mag'], providerLinks: [] }] as unknown as WhatsAppAccountSummary[];
     const runtime = {
       runtimeBindingId: 'bot-mag', whatsAppAccountId: 'mag', whatsAppSessionId: 'wa-mag', whatsAppSessionWid: '351999000101@c.us',
@@ -34,7 +34,7 @@ describe('a WhatsApp device that was logged out', () => {
     expect(group?.loggedOut).toBe(true);
     const readiness = accountReadiness(group!, '401: logged out from another device');
     expect(readiness).toMatchObject({ ready: false, shortLabel: 'Logged out', message: "WhatsApp logged this account's linked device out." });
-    expect(readiness.description).toContain('Link the phone again');
+    expect(readiness.description).toContain('Link the primary device again');
     expect(readiness.description).not.toContain('Restart the bot');
   });
 });

@@ -904,7 +904,7 @@ export function CreateGroupDrawer(props: {
         }}
       >
         <Form.Item name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Form.Item>
-        <Form.Item name="participantWids" label="Initial members"><StringListInput tokenSeparators={[',', ' ']} placeholder="Known contact, phone, or WID" /></Form.Item>
+        <Form.Item name="participantWids" label="Initial members"><StringListInput tokenSeparators={[',', ' ']} placeholder="Known contact, number, or WID" /></Form.Item>
         <Form.Item name="scopeId" label="Shared Settings (optional)"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Form.Item>
         <Form.Item name="autoSendInviteV4" label="Send private invite when direct add is blocked" valuePropName="checked" initialValue><Switch /></Form.Item>
         <Button type="primary" htmlType="submit" loading={saving}>Create group</Button>
@@ -1008,7 +1008,7 @@ export function CreateCommunityChildGroupDrawer(props: {
         >
           <StringListInput
             tokenSeparators={[',', ' ']}
-            placeholder="Choose a community member or enter a phone/WID"
+            placeholder="Choose a community member or enter a number/WID"
             options={attendeeOptions}
             loading={loadingMembers}
           />

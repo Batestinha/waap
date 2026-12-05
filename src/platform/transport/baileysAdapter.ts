@@ -524,7 +524,7 @@ export class BaileysAdapter implements TransportAdapter {
   async requestPairingCode(phoneNumber?: string, showNotification?: boolean): Promise<TransportPairingCode> {
     const normalizedPhoneNumber = normalizePairingPhoneNumber(phoneNumber || this.config.WA_PAIRING_PHONE_NUMBER);
     if (!normalizedPhoneNumber) {
-      throw new Error('A pairing phone number is required before requesting a Baileys pairing code.');
+      throw new Error('A pairing number is required before requesting a Baileys pairing code.');
     }
     this.passkeyPairingMessage = undefined;
     let socket = await this.requirePairingSocket({ clearRegisteredAuth: !this.ready });

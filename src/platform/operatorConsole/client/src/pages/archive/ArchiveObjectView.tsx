@@ -265,7 +265,7 @@ function ContactsView(props: { view: Record<string, unknown> }): ReactElement {
             >
               <List.Item.Meta
                 title={<Space>{displayName}{contact.selfContact === true ? <Tag>Self</Tag> : null}</Space>}
-                description={phones.length > 0 ? phones.join(', ') : 'No phone fields retained'}
+                description={phones.length > 0 ? phones.join(', ') : 'No numbers retained'}
               />
             </List.Item>
           );

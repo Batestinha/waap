@@ -175,7 +175,7 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; scopeId
         {row.kind === 'contacts' ? <Space direction="vertical">
           {(row.contacts ?? []).map((contact, contactIndex) => <Space key={contactIndex} wrap>
             <Input aria-label="Contact name" placeholder="Name" value={contact.name} onChange={event => patch(row.id, { contacts: replaceContact(row, contactIndex, { ...contact, name: event.target.value }) })} />
-            <Input aria-label="Contact phone" placeholder="Phone" value={contact.phone} onChange={event => patch(row.id, { contacts: replaceContact(row, contactIndex, { ...contact, phone: event.target.value }) })} />
+            <Input aria-label="Contact number" placeholder="Number" value={contact.phone} onChange={event => patch(row.id, { contacts: replaceContact(row, contactIndex, { ...contact, phone: event.target.value }) })} />
           </Space>)}
           <Button size="small" onClick={() => patch(row.id, { contacts: [...(row.contacts ?? []), { name: '', phone: '' }] })}>Add contact</Button>
         </Space> : null}

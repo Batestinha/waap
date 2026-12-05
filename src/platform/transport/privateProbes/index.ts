@@ -1065,7 +1065,7 @@ export async function runPrivateProbeInPage(
       default: 'An unknown error occupied while adding a participant',
       200: 'The participant was added successfully',
       403: 'The participant can be added by sending private invitation only',
-      404: 'The phone number is not registered on WhatsApp'
+      404: 'The number is not registered on WhatsApp'
     };
 
     for (const participantWid of requestedParticipantWids) {

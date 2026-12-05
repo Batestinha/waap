@@ -122,7 +122,7 @@ function RuntimeRow(props: { runtime: OperatorConsoleOverviewRuntime; reload: ()
       leading={<RowIcon tone={runtime.running ? 'neutral' : 'warning'}><Smartphone size={18} /></RowIcon>}
       title={runtime.whatsAppAccountLabel || runtime.label}
       subtitle={runtime.lastError ? <span className="m-text-critical">{runtime.lastError}</span>
-        : runtime.relinkRequired ? 'The phone needs to be linked again'
+        : runtime.relinkRequired ? 'The primary device needs to be linked again'
         : runtime.lastReadyAt ? `Last connected ${formatWhen(runtime.lastReadyAt)}`
         : !runtime.lifecycleActionsAvailable ? 'Started and stopped by the host release' : undefined}
       meta={<>

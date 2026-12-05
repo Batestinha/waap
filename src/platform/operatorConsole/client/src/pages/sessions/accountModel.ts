@@ -265,7 +265,7 @@ export function accountReadiness(account: WhatsAppAccountGroup, lastError?: stri
       ready: false,
       shortLabel: 'Logged out',
       message: 'WhatsApp logged this account\'s linked device out.',
-      description: `Selected session ${account.whatsAppSessionId} can't reconnect: restarting the bot won't help. Link the phone again.${lastError ? ` Last error: ${lastError}` : ''}`
+      description: `Selected session ${account.whatsAppSessionId} can't reconnect: restarting the bot won't help. Link the primary device again.${lastError ? ` Last error: ${lastError}` : ''}`
     };
   }
   if (operationalState === 'runtime_missing') {

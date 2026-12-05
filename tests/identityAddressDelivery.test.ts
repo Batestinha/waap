@@ -122,7 +122,7 @@ describe('IdentityAddressService delivery authority', () => {
 
     await expect(resolver.resolveGroupParticipantAddress('10000000000027@lid', 'baileys'))
       .rejects.toThrow(
-        'Authoritative phone address is unavailable for Baileys group participant 10000000000027@lid.'
+        'Authoritative number address is unavailable for Baileys group participant 10000000000027@lid.'
       );
   });
 

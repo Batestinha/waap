@@ -322,7 +322,7 @@ export class OperatorConsoleWhatsAppLinkService {
     }
     const accountPhoneNumber = account?.phoneNumber ?? null;
     if (accountPhoneNumber && input.phoneNumber !== accountPhoneNumber) {
-      throw new Error(`Pairing-code phone ${redactedPhone(input.phoneNumber)} does not match selected WhatsApp account ${redactedPhone(accountPhoneNumber)}.`);
+      throw new Error(`Pairing-code number ${redactedPhone(input.phoneNumber)} does not match selected WhatsApp account ${redactedPhone(accountPhoneNumber)}.`);
     }
     const phoneNumber = accountPhoneNumber ?? input.phoneNumber;
     if (await this.providerPairingAlreadyCompleted(sessionId, input.providerId)) {
@@ -623,7 +623,7 @@ export class OperatorConsoleWhatsAppLinkService {
       throw new Error('Primary provider relinking requires a previously linked WhatsApp identity.');
     }
     if (input.resetAuth && !accountPhoneNumber) {
-      throw new Error('Primary provider relinking requires a known WhatsApp account phone number.');
+      throw new Error('Primary provider relinking requires a known WhatsApp account number.');
     }
     const stoppedRuntimes = await this.stopSessionRuntimes(
       sessionId,
@@ -1730,7 +1730,7 @@ function normalizePairingCodeInput(rawInput: unknown): PairingCodeInput {
   const input = isRecord(rawInput) ? rawInput : {};
   const phoneNumber = normalizePhoneNumber(input.phoneNumber);
   if (!phoneNumber) {
-    throw new Error('Pairing phone number is required.');
+    throw new Error('The pairing number is required.');
   }
   const primaryProviderId = normalizePrimaryProviderId(input.primaryProviderId);
   const providerId = normalizePairingProviderId(input.providerId, primaryProviderId);
@@ -1939,7 +1939,7 @@ async function sessionProviderViews(
       canUnlink: Boolean(session.wid),
       ...(session.wid ? { userWid: session.wid } : {}),
       ...(whatsmeowLoggedOut ? {
-        message: `WhatsApp logged this linked device out (${whatsmeowLoggedOut}). Restarting the bot will not reconnect it: link the phone again.`
+        message: `WhatsApp logged this linked device out (${whatsmeowLoggedOut}). Restarting the bot will not reconnect it: link the primary device again.`
       } : {})
     })],
     ['baileys', providerView({

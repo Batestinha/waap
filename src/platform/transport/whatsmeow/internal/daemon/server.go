@@ -2956,7 +2956,7 @@ type whatsmeowDeviceLister interface {
 func resetMatchingWhatsmeowDevices(ctx context.Context, container whatsmeowDeviceLister, phoneNumber string) (int, error) {
 	normalizedPhone := digitsOnly(phoneNumber)
 	if normalizedPhone == "" {
-		return 0, errors.New("fresh auth reset requires the selected account phone number")
+		return 0, errors.New("fresh auth reset requires the selected account number")
 	}
 	devices, err := container.GetAllDevices(ctx)
 	if err != nil {

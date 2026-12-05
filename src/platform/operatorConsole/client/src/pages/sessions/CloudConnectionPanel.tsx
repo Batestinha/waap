@@ -172,7 +172,7 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
                 void act(async () => {
                   await api(base + '/verify', { method: 'POST', bodyJson: {} });
                   message.success(
-                    t('Meta verified the phone number.', 'A Meta verificou o número de telefone.')
+                    t('Meta verified the number.', 'A Meta verificou o número.')
                   );
                 })
               }
@@ -234,7 +234,7 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
           </Form.Item>
           <Form.Item
             name="phoneNumberId"
-            label={t('Phone number ID', 'ID do número de telefone')}
+            label={t('Number ID', 'ID do número')}
             rules={required}
           >
             <Input inputMode="numeric" />

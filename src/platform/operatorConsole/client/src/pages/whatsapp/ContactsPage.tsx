@@ -55,9 +55,9 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
       content: <Space direction="vertical" className="full-width">
         <Input aria-label="First name" placeholder="First name" defaultValue={firstName} onChange={event => { firstName = event.target.value; }} />
         <Input aria-label="Last name" placeholder="Last name" defaultValue={lastName} onChange={event => { lastName = event.target.value; }} />
-        <Select aria-label="Phone address book" placeholder="Choose where to save"
+        <Select aria-label="Primary device address book" placeholder="Choose where to save"
           defaultValue={syncToAddressBook === undefined ? undefined : syncToAddressBook ? 'phone' : 'whatsapp'}
-          options={[{ value: 'phone', label: 'Sync to phone address book' }, { value: 'whatsapp', label: 'Save in WhatsApp only' }]}
+          options={[{ value: 'phone', label: 'Sync to the primary device address book' }, { value: 'whatsapp', label: 'Save in WhatsApp only' }]}
           onChange={value => { syncToAddressBook = value === 'phone'; }} />
       </Space>,
       okText: 'Save',
