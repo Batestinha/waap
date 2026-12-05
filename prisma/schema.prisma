@@ -2020,6 +2020,11 @@ model WaMessageMention {
 }
 
 model FlowPrompt {
+  nativeBindingId              String?
+  nativeRecipientIdentityId    String?
+  nativeStanzaId               String?
+  nativeReplyJson              Json?
+  nativeReplyPending           Boolean             @default(false)
   id                           String              @id @default(cuid())
   commandConversationId        String?
   flowSessionId                String?
@@ -2056,6 +2061,8 @@ model FlowPrompt {
   messages                     FlowPromptMessage[]
   votes                        FlowPromptVote[]
 
+  @@unique([nativeBindingId, nativeRecipientIdentityId, nativeStanzaId], map: "FlowPrompt_native_parent_key")
+  @@index([nativeBindingId, nativeReplyPending, status], map: "FlowPrompt_native_pending_idx")
   @@index([flowSessionId, stepId, status])
   @@index([purpose, subjectId, status])
   @@index([status, expiresAt])

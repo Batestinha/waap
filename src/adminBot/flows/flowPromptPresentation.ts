@@ -1,6 +1,7 @@
-export type FlowPromptPresentationMode = 'poll' | 'text' | 'text_then_poll';
+export type FlowPromptPresentationMode = 'poll' | 'text' | 'text_then_poll' | 'buttons' | 'list' | 'inline-form' | 'carousel';
 
 export type FlowPromptPresentationReason =
+  | 'qualified_native'
   | 'private_preferred'
   | 'group_chat'
   | 'requested_text'

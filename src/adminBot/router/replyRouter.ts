@@ -17,6 +17,7 @@ import type { PluginManifest } from '../../platform/pluginRuntime/manifest';
 import type { PluginActionExecutor } from '../../platform/pluginRuntime/runtime/pluginActionExecutor';
 import type { TranslateFn } from '../../platform/i18n';
 import type { PrivateManagedTargetFlow } from './privateManagedTargetFlow';
+import { isStructuredFlowReply } from '../flows/nativeFlowPrompt';
 import { isAttachmentMessage } from './incomingInteractionRouter';
 
 export interface ActiveFlowLookup {
@@ -26,6 +27,7 @@ export interface ActiveFlowLookup {
     input: string,
     context?: FlowLookupContext | undefined
   ): Promise<void>;
+  observeNativeReply?(message: NormalizedMessage, transport: TransportAdapter): ReturnType<ActiveFlowLookup['observeQuotedReply']>;
   observeQuotedReply(input: {
     quotedMessageId: string;
     voterWid: string;
@@ -90,6 +92,11 @@ export async function routeReplyOrCommand(input: {
     return flowReplyTranslator;
   };
 
+  if (isStructuredFlowReply(message)) {
+    const prompt = await input.flowLookup?.observeNativeReply?.(message, input.transport);
+    if (prompt?.handled && prompt.locked) await input.flowLookup?.dispatchPromptLock(prompt.lock, input.transport);
+    return;
+  }
   if (message.replyTo) {
     const t = await resolveFlowReplyTranslator();
     const prompt = await input.flowLookup?.observeQuotedReply({

@@ -7,6 +7,8 @@ x-wa-bot-app: &wa-bot-app
   security_opt:
     - label=disable
   environment: &wa-bot-environment
+    WABP_NATIVE_FIXTURE_BINDINGS: ${WABP_NATIVE_FIXTURE_BINDINGS:-}
+    WABP_NATIVE_VERIFIED_OPERATIONS: ${WABP_NATIVE_VERIFIED_OPERATIONS:-}
     COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
     BOT_ENV_FILE: ${BOT_ENV_FILE:-}
     NODE_ENV: ${NODE_ENV:-production}

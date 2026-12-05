@@ -16,6 +16,9 @@ import {
   type PrismaClient
 } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import { formFieldPrompt, flowFormDraftSchema, flowFormFieldsSchema } from '../../../packages/plugin-sdk/src/flow-form';
+import { resolveFlowFormSubmission } from '../../../packages/plugin-sdk/src/flow-input';
+import { nativeFlowPrompt, type HostFlowPromptInput } from './nativeFlowPrompt';
 import { isDeepStrictEqual } from 'node:util';
 import { workflowDigest, type WorkflowActionResult, type WorkflowPrincipal } from '../../platform/workflows/contracts';
 import { PrismaWorkflowRunStore } from '../../platform/workflows/store';
@@ -212,12 +215,13 @@ export class FlowEngine {
       (flowSessionId) => this.translatorForPromptSession(flowSessionId),
       (prompt) => this.translatorForPromptSubject(prompt)
     );
+    this.prompts.onNativeLock = lock => { this.schedulePromptLockRetry(lock, this.transport, undefined); };
   }
 
   register(definition: FlowDefinition): void {
     this.definitions.set(definition.flowType, definition);
     for (const step of Object.values(definition.steps)) {
-      if (step.kind === 'choice') {
+      if (usesManagedPrompt(step)) {
         const purpose = flowStepPromptPurpose(definition.flowType, step.id);
         this.registeredFlowStepPurposes.add(purpose);
         this.registeredFlowStepPurposeOwners.set(purpose, definition.flowType);
@@ -393,6 +397,7 @@ export class FlowEngine {
       return;
     }
     this.transportReady = true;
+    void this.prompts.recoverNativeReplies(this.transport).catch(error => logger.warn({ error }, 'Unable to recover native flow replies'));
     this.transportReadyResolver?.();
     this.transportReadyResolver = undefined;
     this.scheduleActiveDefinitionRecovery(true);
@@ -899,7 +904,8 @@ export class FlowEngine {
       const step = flowStepForState(rawStep, state);
       if (step.kind === 'choice') continue;
       inputs.push({ id: session.id, type: 'session', purpose: session.flowType, stepId: step.id,
-        kind: step.kind, question: [step.promptForState?.(state) ?? step.prompt, flowNavigationHelp(step, state, definition.t)].filter(Boolean).join('\n\n'),
+        kind: step.kind, question: state.formDraft ? formFieldPrompt(state.formDraft, definition.t) : [step.promptForState?.(state) ?? step.prompt, flowNavigationHelp(step, state, definition.t)].filter(Boolean).join('\n\n'),
+        ...(state.formDraft ? { fields: state.formDraft.fields } : {}),
         options: [], minSelections: 1, maxSelections: 1, revision: workflowDigest(state) });
     }
     const pendingHandlers = await this.db.flowPrompt.count({ where: { status: FlowPromptStatus.LOCKED, deliveryRoute: 'assistant',
@@ -928,14 +934,14 @@ export class FlowEngine {
       if (!raw) throw new Error('Flow definition unavailable');
       const definition = await this.definitionForSession(session, raw);
       const step = definition.steps[state.currentStepId];
-      if (!step || !['text', 'confirmation'].includes(step.kind) || input.text === undefined) throw new Error('This step needs a supported human input');
+      if (!step || !['text', 'confirmation', 'form'].includes(step.kind) || input.text === undefined) throw new Error('This step needs a supported human input');
       const resolution = await resolveFlowStepInputForEngine(definition, state, input.text);
       await this.applyFlowResolution(session, definition, state, resolution);
       return { accepted: resolution.status !== 'error', ...('reply' in resolution ? { reply: resolution.reply } : {}) };
     });
   }
 
-  async promptChoice(input: FlowPromptPromptInput, transport: TransportAdapter = this.transport): Promise<FlowPromptPromptResult> {
+  async promptChoice(input: HostFlowPromptInput, transport: TransportAdapter = this.transport): Promise<FlowPromptPromptResult> {
     let owner = assistantFlowExecution.getStore();
     if (!owner && input.flowSessionId) {
       const session = await this.getSessionSnapshot(input.flowSessionId);
@@ -1049,6 +1055,10 @@ export class FlowEngine {
 
   enableChoiceHelp(help: FlowChoiceHelp): void {
     this.prompts.choiceHelp = help;
+  }
+
+  observeNativeReply(message: NormalizedMessage, transport: TransportAdapter = this.transport) {
+    return this.prompts.observeNativeReply(message, transport);
   }
 
   observeQuotedReply(input: {
@@ -2376,9 +2386,20 @@ export class FlowEngine {
       return false;
     }
     const step = flowStepForState(rawStep, state);
-    if (step.kind !== 'choice') {
-      return false;
+    if (lock.deliveryKey && currentStepPromptDelivery(state)?.deliveryKey !== lock.deliveryKey) return false;
+    if (step.kind === 'form') {
+      if (!lock.formAnswers || state.formDraft?.mode !== 'native') return false;
+      const resolved = resolveFlowFormSubmission(definition, state, step, lock.formAnswers);
+      if (resolved.status === 'error') return false;
+      await this.applyFlowResolution(session, definition, state, resolved);
+      return true;
     }
+    if (step.kind === 'confirmation' && step.confirmationMode === 'tap') {
+      if (lock.selectedOptions.length !== 1 || lock.selectedOptions[0]?.id !== 'confirm') return false;
+      await this.applyFlowResolution(session, definition, state, await resolveFlowStepInputForEngine(definition, state, 'CONFIRM'));
+      return true;
+    }
+    if (step.kind !== 'choice') return false;
 
     const navigation = lock.selectedOptions.find(option => option.control === 'skip' || option.control === 'keep');
     if (navigation) {
@@ -2415,6 +2436,10 @@ export class FlowEngine {
 
     const values: unknown[] = [];
     for (const selected of lock.selectedOptions) {
+      if (Object.hasOwn(selected, 'flowValue')) {
+        values.push(selected.flowValue);
+        continue;
+      }
       const optionIndex = businessFlowOptionIndex(selected.id);
       if (optionIndex === undefined || optionIndex >= (step.options?.length ?? 0)) {
         return false;
@@ -3121,7 +3146,7 @@ export class FlowEngine {
         || active.skipped > 0
         || active.discovered >= DEFAULT_ACTIVE_PROMPT_RECOVERY_LIMIT;
       for (const step of Object.values(definition.steps)) {
-        if (step.kind !== 'choice') {
+        if (!usesManagedPrompt(step)) {
           continue;
         }
         const purpose = flowStepPromptPurpose(flowType, step.id);
@@ -3417,7 +3442,7 @@ export class FlowEngine {
 
     this.dispatchingPromptSessions.add(session.id);
     try {
-      const dispatchingState = withPromptDeliveryStatus(state, 'dispatching', randomUUID());
+      let dispatchingState = withPromptDeliveryStatus(state, 'dispatching', randomUUID());
       if (step.kind !== 'choice' && step.promptMessageForState && !dispatchingState.promptDelivery!.resolvedMessage) {
         const message = await step.promptMessageForState(state);
         dispatchingState.promptDelivery!.resolvedMessage = resolvedTemplateMessageSchema.parse({ ...message,
@@ -3448,6 +3473,23 @@ export class FlowEngine {
         }
       }
 
+      const canUseNative = transport.sendNativePrompt && /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(session.chatId)
+        && !assistantFlowOwner(state.data) && !step.promptMessageForState && !step.promptSendOptionsForState && !step.mentionedWidsForState;
+      if (step.kind === 'confirmation' && step.confirmationMode === 'tap' && !dispatchingState.promptDelivery!.confirmationMode) {
+        const eligible = canUseNative && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'confirm' },
+          question: step.promptForState?.(state) ?? step.prompt, options: [{ id: 'confirm', number: 1, label: definition.t('core.flow.native.confirm') }], t: definition.t });
+        const next: FlowState = { ...dispatchingState, promptDelivery: { ...dispatchingState.promptDelivery!, confirmationMode: eligible ? 'tap' : 'typed' } };
+        if (!await this.compareAndSetFlowState(session.id, dispatchingState, next)) return { status: 'skipped' };
+        dispatchingState = next;
+      }
+      if (step.kind === 'form' && dispatchingState.formDraft?.stepId !== step.id) {
+        const fields = flowFormFieldsSchema.parse(step.fields);
+        const native = canUseNative && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'form', fields },
+            question: step.promptForState?.(state) ?? step.prompt, options: [], t: definition.t });
+        const next: FlowState = { ...dispatchingState, formDraft: { stepId: step.id, fields, cursor: 0, answers: {}, mode: native ? 'native' : 'text' } };
+        if (!await this.compareAndSetFlowState(session.id, dispatchingState, next)) return { status: 'skipped' };
+        dispatchingState = next;
+      }
       const outboundState = await this.ensureDirectStepPrefaceDelivered(
         session,
         step,
@@ -3590,7 +3632,9 @@ export class FlowEngine {
     step = flowStepForState(step, state);
     const frozenMessage = currentStepPromptDelivery(state)?.resolvedMessage;
     const message = frozenMessage ?? await step.promptMessageForState?.(state);
-    const prompt = message?.text ?? step.promptForState?.(state) ?? step.prompt;
+    const question = message?.text ?? step.promptForState?.(state) ?? step.prompt;
+    const draft = step.kind === 'form' ? state.formDraft : undefined;
+    const prompt = draft?.mode === 'text' ? [question, formFieldPrompt(draft, definition.t)].join('\n\n') : question;
     const mentionedWids = [...new Set([...(step.mentionedWidsForState?.(state) ?? []), ...(message?.mentionedWids ?? [])])];
     const stepSendOptions = step.promptSendOptionsForState?.(state);
     const promptSendOptions = message?.inlineMentions || message?.mentionAll || message?.groupMentions?.length ? { ...stepSendOptions,
@@ -3602,7 +3646,8 @@ export class FlowEngine {
     }
     const promptDelivery = currentStepPromptDelivery(state);
     const deliveryKey = promptDelivery?.deliveryKey;
-    if (step.kind === 'choice') {
+    const nativeConfirm = step.kind === 'confirmation' && promptDelivery?.confirmationMode === 'tap';
+    if (step.kind === 'choice' || nativeConfirm || draft?.mode === 'native') {
       const privateDeliveryFallback = flowPrivateDeliveryFallback(state);
       const questionSendOptions: SendTextOptions | undefined = promptSendOptions || deliveryKey
         ? {
@@ -3620,13 +3665,17 @@ export class FlowEngine {
           subjectType: 'FlowSession'
         }),
         subjectId: session.id,
-        question: [prompt, flowNavigationHelp(step, state, definition.t)].filter(Boolean).join('\n\n'),
-        ...(promptDelivery?.prefaceText ? { prefaceText: promptDelivery.prefaceText, prefaceMentions: promptDelivery.prefaceMentions } : {}),
-        options: flowPromptOptionsForStep(step, state, definition.t),
+        question: step.kind === 'choice' ? [prompt, flowNavigationHelp(step, state, definition.t)].filter(Boolean).join('\n\n') : prompt,
+        ...(nativeConfirm ? { nativeSpec: { kind: 'confirm' as const } } : {}),
+        ...(draft?.mode === 'native' ? { nativeSpec: { kind: 'form' as const, fields: draft.fields } } : {}),
+        ...(step.kind === 'choice' && promptDelivery?.prefaceText ? { prefaceText: promptDelivery.prefaceText, prefaceMentions: promptDelivery.prefaceMentions } : {}),
+        options: nativeConfirm ? [{ id: 'confirm', label: definition.t('core.flow.native.confirm') }]
+          : draft?.mode === 'native' ? [{ id: 'submit', label: definition.t('core.flow.native.submit') }]
+          : flowPromptOptionsForStep(step, state, definition.t),
         recipientWids: [session.chatId],
         ...(questionSendOptions ? { questionSendOptions } : {}),
         ...(mentionedWids.length ? { mentionedWids } : {}),
-        ...(privateDeliveryFallback ? { privateDeliveryFallback } : {}),
+        ...(step.kind === 'choice' && privateDeliveryFallback ? { privateDeliveryFallback } : {}),
         eligibleVoterIdentityIds: [session.identityId],
         selectionRule: (step.maxSelections ?? 1) > 1 ? PollSelectionRule.MULTIPLE : PollSelectionRule.SINGLE,
         minSelections: step.navigation?.skip && (step.maxSelections ?? 1) === 1 ? 1 : step.minSelections,
@@ -3654,7 +3703,7 @@ export class FlowEngine {
     };
     const sent = await transport.sendText(
       session.chatId,
-      frozenMessage?.text ?? renderStepPrompt({ ...step, prompt }, definition.t, canNavigateBack(state), state),
+      draft?.mode === 'text' ? prompt : frozenMessage?.text ?? renderStepPrompt({ ...step, prompt }, definition.t, canNavigateBack(state), state),
       promptDelivery?.prefaceText
         ? {
             ...(directPromptOptions ?? {}),
@@ -3844,6 +3893,7 @@ function parseFlowState(value: unknown): FlowState {
   return {
     currentStepId: String(state.currentStepId ?? ''),
     history: Array.isArray(state.history) ? state.history.map(String) : [],
+    ...(state.formDraft ? { formDraft: flowFormDraftSchema.parse(state.formDraft) } : {}),
     data: typeof state.data === 'object' && state.data !== null ? (state.data as Record<string, unknown>) : {},
     ...(navigationStack ? { navigationStack } : {}),
     ...(initialPromptDelivery ? { initialPromptDelivery } : {}),
@@ -3953,6 +4003,7 @@ function withPromptDeliveryStatus(
       status,
       ...(current.prefaceText ? { prefaceText: current.prefaceText,
         ...(current.prefaceMentions ? { prefaceMentions: current.prefaceMentions } : {}) } : {}),
+      ...(current.confirmationMode ? { confirmationMode: current.confirmationMode } : {}),
       ...(current.resolvedMessage ? { resolvedMessage: current.resolvedMessage } : {}),
       ...(current.prefaceDeliveredAt
         ? { prefaceDeliveredAt: current.prefaceDeliveredAt }
@@ -4057,6 +4108,7 @@ function parseFlowStepPromptDelivery(value: unknown): FlowStepPromptDelivery | u
     stepId: record.stepId,
     status: status as FlowStepPromptDelivery['status'],
     ...(record.prefaceMentions ? { prefaceMentions: templateMentionsSchema.parse(record.prefaceMentions) } : {}),
+    ...(record.confirmationMode === 'tap' || record.confirmationMode === 'typed' ? { confirmationMode: record.confirmationMode } : {}),
     ...(record.resolvedMessage ? { resolvedMessage: resolvedTemplateMessageSchema.parse(record.resolvedMessage) } : {}),
     ...(typeof record.prefaceText === 'string' && record.prefaceText.trim()
       ? { prefaceText: record.prefaceText }
@@ -4154,6 +4206,10 @@ function persistedPromptHasExactBackControl(options: unknown, lockedOptionIds: u
     && isBackControlOption(option);
 }
 
+function usesManagedPrompt(step: FlowStep): boolean {
+  return step.kind === 'choice' || step.kind === 'form' || (step.kind === 'confirmation' && step.confirmationMode === 'tap');
+}
+
 function flowPromptOptionsForStep(
   step: FlowStep,
   state: FlowState,
@@ -4161,7 +4217,7 @@ function flowPromptOptionsForStep(
 ) {
   const businessOptions = (step.options ?? []).map((option, index) => ({
     id: `option-${index + 1}`,
-    label: option.label,
+    label: option.label, flowValue: option.value,
     ...(option.description ? { description: option.description } : {}),
     ...(option.replyAliases?.length ? { replyAliases: option.replyAliases } : {}),
     ...(option.exclusive ? { exclusive: true as const } : {})

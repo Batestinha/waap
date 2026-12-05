@@ -3,6 +3,8 @@ import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/t
 import type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 export type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 import { formatDescribedFlowChoice } from './flowPromptText';
+import { parseSerializedWhatsAppMessageId } from '../../platform/transport/messageIds';
+import { nativeFlowPrompt, nativeFlowStanza, nativeReplySelection, savedFlowReply, type HostFlowPromptInput } from './nativeFlowPrompt';
 import { randomUUID } from 'node:crypto';
 import { CommandConversationService, commandConversationExecution } from '../router/commandConversation';
 import { silentlyExpires } from './promptLifecyclePolicy';
@@ -90,6 +92,9 @@ type FlowPromptMessageWithPoll = FlowPromptMessage & {
 };
 
 interface NormalizedFlowPromptPromptInput {
+  binding?: string | undefined;
+  nativeSpec?: HostFlowPromptInput['nativeSpec'];
+  resultPrompt: boolean;
   commandConversationId?: string | undefined;
   purpose: string;
   flowSessionId?: string | undefined;
@@ -219,7 +224,7 @@ export class FlowPromptManager {
     });
   }
 
-  async prompt(input: FlowPromptPromptInput, transport: TransportAdapter): Promise<FlowPromptPromptResult> {
+  async prompt(input: HostFlowPromptInput, transport: TransportAdapter): Promise<FlowPromptPromptResult> {
     const normalized = normalizePromptInput(input, this.fallbackT, this.runtimeBindingId);
     const expirationNoticeText = resolvedExpirationNoticeText(normalized, this.fallbackT);
     const deliveryKey = normalized.questionSendOptions?.idempotencyKey?.trim() || `flow-prompt:${randomUUID()}`;
@@ -242,7 +247,12 @@ export class FlowPromptManager {
       }
     }
     let flowPrompt: FlowPromptWithMessages;
-    if (normalized.flowSessionId) {
+    const previouslyPlanned = normalized.flowSessionId && await this.db.flowPrompt.findUnique({
+      where: { deliveryKey }, include: { messages: true }
+    });
+    if (previouslyPlanned) {
+      flowPrompt = previouslyPlanned;
+    } else if (normalized.flowSessionId) {
       const backControlSubject = normalized.visibleOptions.some((option) => option.control)
         ? parseRuntimeBoundPromptSubjectType(normalized.subjectType)
         : undefined;
@@ -384,6 +394,8 @@ export class FlowPromptManager {
             'delivery_unknown'
           );
         }
+        if (part.messageKind === 'native' && parseSerializedWhatsAppMessageId(sent.messageId)?.stanzaId !== flowPrompt.nativeStanzaId)
+          throw new TransportDeliveryError('Native prompt receipt does not match the reserved parent.', 'unknown', 'delivery_unknown');
         const persisted = await this.persistDeliveryReceipt(flowPrompt.id, part, {
           messageId: sent.messageId,
           deliveryChatId: sent.deliveryChatId ?? part.chatId
@@ -477,6 +489,10 @@ export class FlowPromptManager {
         deliveryFailedAt: null
       }
     });
+    if (completed.count && flowPrompt.nativeBindingId && this.onNativeLock)
+      await this.finishNativeReply(flowPrompt.id, transport).then(result => {
+        if (result.handled && result.locked) this.onNativeLock?.(result.lock);
+      });
     const orderedMessages = parts.map((part) => persistedByPart.get(part.key)).filter(isDefined);
     const messageIds = orderedMessages.map((message) => message.pollWaMsgId);
     const pollMessageIds = orderedMessages
@@ -565,6 +581,70 @@ export class FlowPromptManager {
         messageIds: delivery.messageIds
       }
     });
+  }
+
+  onNativeLock?: (lock: FlowPromptLock) => void;
+
+  async recoverNativeReplies(transport: TransportAdapter): Promise<void> {
+    if (!this.runtimeBindingId || !this.db.flowPrompt?.findMany) return;
+    for (;;) {
+      const rows = await this.db.flowPrompt.findMany({ where: {
+        nativeBindingId: this.runtimeBindingId, nativeReplyPending: true, status: FlowPromptStatus.OPEN
+      }, select: { id: true }, orderBy: { id: 'asc' }, take: 50 });
+      for (const row of rows) {
+        const result = await this.finishNativeReply(row.id, transport);
+        if (result.handled && result.locked) this.onNativeLock?.(result.lock);
+      }
+      if (rows.length < 50) return;
+    }
+  }
+
+  async observeNativeReply(incoming: NormalizedMessage, transport: TransportAdapter): Promise<FlowPromptObservationResult> {
+    const invalid = { handled: true, locked: false, reason: 'invalid_selection' } as const;
+    if (!this.runtimeBindingId || incoming.isHistoryMessage || incoming.isForwarded || incoming.fromMe ||
+        incoming.context !== 'private' || incoming.archive?.observationKind === 'update') return invalid;
+    const quoted = parseSerializedWhatsAppMessageId(incoming.replyTo?.messageId);
+    if (!quoted) return { handled: false };
+    const voter = await this.identityAddresses.resolveStableIdentity(incoming.senderWid);
+    const parent = await this.db.flowPrompt.findUnique({ where: {
+      nativeBindingId_nativeRecipientIdentityId_nativeStanzaId: {
+        nativeBindingId: this.runtimeBindingId, nativeRecipientIdentityId: voter.identityId, nativeStanzaId: quoted.stanzaId
+      }
+    }, include: { flowSession: true } });
+    if (!parent) return { handled: false };
+    if (parent.deliveryRoute !== 'primary' || !isEligibleVoterIdentity(parent, voter.identityId) ||
+      (parent.expiresAt && parent.expiresAt <= new Date())) return invalid;
+    const chat = await this.identityAddresses.resolveStableIdentity(incoming.chatId);
+    if (chat.identityId !== voter.identityId ||
+        (await this.identityAddresses.resolveStableIdentity(quoted.remoteChatId)).identityId !== chat.identityId) return invalid;
+    const session = parent.flowSession;
+    if (session) {
+      const state = session.stateJson as { currentStepId?: string; promptDelivery?: { deliveryKey?: string } };
+      if (session.status !== 'ACTIVE' || session.runtimeBindingId !== this.runtimeBindingId || session.identityId !== voter.identityId ||
+          state.currentStepId !== parent.stepId || state.promptDelivery?.deliveryKey !== parent.deliveryKey) return invalid;
+    }
+    const plan = parseFlowPromptDeliveryPlan(parent.deliveryPlanJson);
+    const part = plan?.primaryParts.find(p => p.messageKind === 'native');
+    if (!part || part.messageKind !== 'native' ||
+      (incoming.nativeContent?.kind === 'form-response' && incoming.nativeContent.parentId !== quoted.stanzaId)) return invalid;
+    const selection = nativeReplySelection(part.content, incoming);
+    if (!selection) return invalid;
+    const saved = await this.db.flowPrompt.updateMany({ where: {
+      id: parent.id, status: { in: ['PENDING_DELIVERY','OPEN'] }, nativeReplyJson: { equals: Prisma.DbNull }
+    }, data: { nativeReplyPending: true, nativeReplyJson: { ...selection, voterWid: voter.canonicalWid, voterIdentityId: voter.identityId } } });
+    if (!saved.count) return { handled: true, locked: false, reason: 'already_closed' };
+    return this.finishNativeReply(parent.id, transport);
+  }
+
+  private async finishNativeReply(id: string, transport: TransportAdapter): Promise<FlowPromptObservationResult> {
+    const prompt = await this.db.flowPrompt.findUnique({ where: { id } });
+    if (!prompt?.nativeReplyPending || prompt.status !== 'OPEN') return { handled: true, locked: false, reason: 'already_closed' };
+    const saved = savedFlowReply.parse(prompt.nativeReplyJson);
+    const option = readOptions(prompt).find(o => o.id === saved.optionId);
+    if (!option) throw new Error('Saved native reply has no matching prompt option.');
+    return this.consumeSelection({ flowPrompt: prompt, voterIdentityId: saved.voterIdentityId, voterWid: saved.voterWid,
+      selectedOptions: [option], rawSelection: { ids: [option.id], names: [option.label], numbers: [option.number] },
+      source: 'native', transport });
   }
 
   async observeVote(
@@ -1328,8 +1408,10 @@ export class FlowPromptManager {
     const selectedOptionIds = selectedOptions.map((option) => option.id);
     const selectedOptionLabels = selectedOptions.map((option) => option.label);
     const locked = await this.db.flowPrompt.updateMany({
-      where: { id: input.flowPrompt.id, status: FlowPromptStatus.OPEN },
+      where: { id: input.flowPrompt.id, status: FlowPromptStatus.OPEN,
+        ...(input.flowPrompt.nativeBindingId ? { nativeReplyPending: input.source === 'native' } : {}) },
       data: {
+        ...(input.source === 'native' ? { nativeReplyPending: false } : {}),
         status: FlowPromptStatus.LOCKED,
         lockedByIdentityId: input.voterIdentityId,
         lockedByWid: input.voterWid,
@@ -1445,7 +1527,7 @@ function assistantPromptInput(prompt: FlowPrompt): AssistantFlowInput {
 }
 
 function normalizePromptInput(
-  input: FlowPromptPromptInput,
+  input: HostFlowPromptInput,
   fallbackT: TranslateFn,
   runtimeBindingId?: string | undefined
 ): NormalizedFlowPromptPromptInput {
@@ -1488,6 +1570,9 @@ function normalizePromptInput(
 
   return {
     purpose,
+    binding: runtimeBindingId,
+    nativeSpec: input.nativeSpec,
+    resultPrompt: input.interactionRole === 'result',
     ...(input.commandConversationId ? { commandConversationId: input.commandConversationId } : {}),
     question,
     ...(prefaceText ? { prefaceText, prefaceMentions: input.prefaceMentions } : {}),
@@ -1537,7 +1622,10 @@ function pendingFlowPromptData(
   deliveryPlan: FlowPromptDeliveryPlan,
   expirationNoticeText: string | undefined
 ): Prisma.FlowPromptUncheckedCreateInput {
+  const part = deliveryPlan.primaryParts.find(p => p.messageKind === 'native');
   return {
+    ...(part ? { nativeBindingId: input.binding!, nativeRecipientIdentityId: input.eligibleVoterIdentityIds[0]!,
+      nativeStanzaId: nativeFlowStanza(part.chatId, part.idempotencyKey) } : {}),
     purpose: input.purpose,
     ...(input.commandConversationId ? { commandConversationId: input.commandConversationId } : {}),
     ...(input.flowSessionId ? { flowSessionId: input.flowSessionId } : {}),
@@ -1609,6 +1697,7 @@ function normalizeOptions(
       id,
       label,
       number: index + 1,
+      ...(typeof option === 'object' && option.flowValue !== undefined ? { flowValue: option.flowValue } : {}),
       ...(description ? { description } : {}),
       ...(replyAliases.length ? { replyAliases } : {}),
       ...(control ? { control } : {}),
@@ -1756,6 +1845,7 @@ function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOpt
       label?: unknown;
       description?: unknown;
       number?: unknown;
+      flowValue?: unknown;
       replyAliases?: unknown;
       isFreeText?: unknown;
       control?: unknown;
@@ -1773,6 +1863,7 @@ function readOptions(flowPrompt: Pick<FlowPrompt, 'optionsJson'>): FlowPromptOpt
       id: row.id,
       label: row.label,
       number,
+      ...(row.flowValue !== undefined ? { flowValue: row.flowValue } : {}),
       ...(typeof row.description === 'string' && row.description ? { description: row.description } : {}),
       ...(replyAliases.length ? { replyAliases } : {}),
       ...(row.isFreeText === true ? { isFreeText: true } : {}),
@@ -1831,8 +1922,17 @@ function resolveSelectedOptionsFromRaw(
 function parseFlowPromptReply(
   body: string,
   options: FlowPromptOption[],
-  flowPrompt: Pick<FlowPrompt, 'minSelections' | 'maxSelections'>
+  flowPrompt: Pick<FlowPrompt, 'minSelections' | 'maxSelections' | 'deliveryPlanJson'>
 ): ({ ok: true; selectedOptions: FlowPromptOption[] } | { ok: false; error: ChoiceReplyError }) {
+  const native = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson)?.primaryParts.find(part => part.messageKind === 'native');
+  if (native?.messageKind === 'native') {
+    if (native.content.fields) return { ok: false, error: { code: 'unrecognized' } };
+    if (native.content.confirmation) {
+      const confirm = options.find(option => option.id === 'confirm');
+      return body.trim() === 'CONFIRM' && confirm
+        ? { ok: true, selectedOptions: [confirm] } : { ok: false, error: { code: 'unrecognized' } };
+    }
+  }
   const freeTextOption = options.find((option) => option.isFreeText);
   const visibleOptions = options.filter((option) => !option.isFreeText);
   const label = body.trim();
@@ -1890,7 +1990,7 @@ function readNumberArray(value: unknown): number[] {
 }
 
 function buildLock(
-  flowPrompt: Pick<FlowPrompt, 'id' | 'purpose' | 'flowSessionId' | 'stepId' | 'subjectType' | 'subjectId' | 'selectionRule'> & { deliveryPlanJson?: unknown; commandConversationId?: string | null },
+  flowPrompt: Pick<FlowPrompt, 'id' | 'purpose' | 'flowSessionId' | 'stepId' | 'subjectType' | 'subjectId' | 'selectionRule'> & { deliveryPlanJson?: unknown; deliveryKey?: string | null; nativeReplyJson?: unknown; commandConversationId?: string | null },
   voterIdentityId: string,
   voterWid: string,
   selectedOptions: FlowPromptOption[]
@@ -1899,6 +1999,8 @@ function buildLock(
     flowPromptId: flowPrompt.id,
     ...(flowPrompt.commandConversationId ? { commandConversationId: flowPrompt.commandConversationId } : {}),
     ...(assistantFlowOwner(flowPrompt.deliveryPlanJson) ? { assistantWorkflow: assistantFlowOwner(flowPrompt.deliveryPlanJson) } : {}),
+    ...(flowPrompt.deliveryKey && flowPrompt.flowSessionId ? { deliveryKey: flowPrompt.deliveryKey } : {}),
+    ...(savedFlowReply.safeParse(flowPrompt.nativeReplyJson).data?.answers ? { formAnswers: savedFlowReply.parse(flowPrompt.nativeReplyJson).answers } : {}),
     purpose: flowPrompt.purpose,
     voterIdentityId,
     voterWid,
@@ -2005,6 +2107,23 @@ async function buildFlowPromptDeliveryPlan(
       }));
     }
 
+    const nativeEligible = transport.sendNativePrompt && input.presentation === 'auto' &&
+      /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(targetChatId) && input.recipientWids.length === 1 && input.eligibleVoterIdentityIds.length === 1 &&
+      !hasFreeText && !input.resultPrompt && input.selectionRule === PollSelectionRule.SINGLE &&
+      !input.mentionedWids.length && Object.keys(input.questionSendOptions ?? {}).every(k => ['idempotencyKey','requiredRemoteChatId'].includes(k));
+    const content = nativeEligible && nativeFlowPrompt({
+      binding: input.binding, spec: input.nativeSpec, question: input.question, options: input.visibleOptions, t: input.t
+    });
+    if (content) {
+      const mode = content.prompt.kind;
+      if (mode === 'published-form') throw new Error('Unsupported flow presentation.');
+      presentationDecisions[presentationDecisions.length - 1] = { recipientWid, mode, reason: 'qualified_native' };
+      primaryParts.push({ key: deliveryPartKey(deliveryKey, 'primary', recipientIndex, 'native'),
+        idempotencyKey: requirePartIdempotencyKey(deliveryKey, 'native'), chatId: targetChatId,
+        messageKind: 'native', content, questionAnchor: true });
+      continue;
+    }
+    if (input.nativeSpec) throw new Error('The saved native flow presentation is unavailable.');
     if (input.combineTextEntries && decision.mode === 'text') {
       primaryParts.push(...plannedTextParts({
         deliveryKey,
@@ -2143,7 +2262,7 @@ async function buildFlowPromptDeliveryPlan(
       ]
     : undefined;
   return {
-    version: 1,
+    version: primaryParts.some(p => p.messageKind === 'native') ? 2 : 1,
     presentationDecisions,
     maxOptionsPerPoll: input.maxOptionsPerPoll,
     scheduleReconciliation: input.scheduleReconciliation,
@@ -2210,6 +2329,10 @@ async function sendFlowPromptDeliveryPart(
 ) {
   if (part.messageKind === 'text') {
     return transport.sendText(part.chatId, part.text, sendTextOptionsForDeliveryPart(part));
+  }
+  if (part.messageKind === 'native') {
+    if (!transport.sendNativePrompt) throw new Error('The native flow transport is unavailable.');
+    return transport.sendNativePrompt(part.chatId, part.content.prompt, part.idempotencyKey);
   }
   return transport.sendPoll(part.chatId, part.question, part.options, {
     idempotencyKey: part.idempotencyKey,

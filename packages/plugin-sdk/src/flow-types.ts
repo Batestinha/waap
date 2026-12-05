@@ -3,6 +3,9 @@ import type { NormalizedMessage, SendTextOptions } from './transport';
 import type { TranslateFn } from './i18n';
 import type { CommandInteractionPolicy } from './command-interaction';
 
+import type { FlowFormDraft, FlowFormField } from './flow-form';
+export type { FlowFormAnswers, FlowFormField } from './flow-form';
+
 export type FlowContextRequirement = 'private' | 'group' | 'either';
 
 export type FlowStepKind =
@@ -12,7 +15,8 @@ export type FlowStepKind =
   | 'document'
   | 'image'
   | 'location'
-  | 'confirmation';
+  | 'confirmation'
+  | 'form';
 
 export interface FlowOption {
   label: string;
@@ -41,6 +45,8 @@ export interface FlowStepNavigation {
 export interface FlowStep {
   id: string;
   kind: FlowStepKind;
+  confirmationMode?: 'typed' | 'tap' | undefined;
+  fields?: FlowFormField[] | undefined;
   prompt: string;
   promptForState?: ((state: FlowState) => string) | undefined;
   /** Body prompts may resolve scoped mentions asynchronously; native poll titles remain text-only. */
@@ -139,6 +145,7 @@ export interface FlowNavigationCheckpoint {
 }
 
 export interface FlowState {
+  formDraft?: FlowFormDraft | undefined;
   currentStepId: string;
   history: string[];
   data: Record<string, unknown>;
@@ -169,6 +176,7 @@ export type FlowStepPromptDeliveryStatus =
   | 'delivered';
 
 export interface FlowStepPromptDelivery {
+  confirmationMode?: 'typed' | 'tap' | undefined;
   deliveryKey: string;
   stepId: string;
   status: FlowStepPromptDeliveryStatus;

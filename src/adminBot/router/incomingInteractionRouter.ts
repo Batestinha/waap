@@ -1,3 +1,4 @@
+import { isStructuredFlowReply } from '../flows/nativeFlowPrompt';
 import type { ActiveFlowLookup } from './replyRouter';
 import type { FlowPromptLock } from '../flows/flowEngine';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
@@ -11,7 +12,7 @@ export function isAttachmentMessage(message: NormalizedMessage): boolean {
 /** Attachments belong to media consumers, even when a menu is open or quoted. */
 export async function routeIncomingInteraction(input: {
   message: NormalizedMessage;
-  flowLookup: Pick<ActiveFlowLookup, 'observeQuotedReply' | 'observePlainReply'>;
+  flowLookup: Pick<ActiveFlowLookup, 'observeQuotedReply' | 'observePlainReply' | 'observeNativeReply'>;
   transport: TransportAdapter;
   /** The sender's translator, resolved only when the message reaches an open prompt. */
   resolveTranslator?: (() => Promise<TranslateFn | undefined>) | undefined;
@@ -19,6 +20,13 @@ export async function routeIncomingInteraction(input: {
   onUnclaimed(): Promise<void>;
 }): Promise<void> {
   const { message, flowLookup, transport } = input;
+  if (isStructuredFlowReply(message)) {
+    const observed = await flowLookup.observeNativeReply?.(message, transport);
+    if (observed?.handled) {
+      if (observed.locked) await input.dispatchPromptLock(observed.lock);
+    } else await input.onUnclaimed();
+    return;
+  }
   if (!isAttachmentMessage(message)) {
     const reply = { voterWid: message.senderWid, body: message.body, fromMe: message.fromMe, transport, incoming: message,
       ...(input.resolveTranslator ? { resolveT: input.resolveTranslator } : {}) };

@@ -336,7 +336,7 @@ const tokens = (value: string | undefined) =>
       .map((s) => s.trim())
       .filter(Boolean)
   );
-export function nativeOperationEnabled(binding: string, route: Definition['route'], id: string) {
+export function nativeOperationEnabled(binding: string, route: Definition['route'] | 'flow', id: string) {
   return (
     tokens(process.env.WABP_NATIVE_FIXTURE_BINDINGS).has(binding) ||
     tokens(process.env.WABP_NATIVE_VERIFIED_OPERATIONS).has(binding + '/' + route + '/' + id)
