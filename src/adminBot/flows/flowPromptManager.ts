@@ -4,7 +4,7 @@ import type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionI
 export type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 import { formatDescribedFlowChoice } from './flowPromptText';
 import { parseSerializedWhatsAppMessageId } from '../../platform/transport/messageIds';
-import { nativeFlowPrompt, nativeFlowStanza, nativeReplySelection, savedFlowReply, type HostFlowPromptInput } from './nativeFlowPrompt';
+import { nativeFlowPrompt, nativeFlowStanza, nativeRequestKey, nativeReplySelection, savedFlowReply, type HostFlowPromptInput } from './nativeFlowPrompt';
 import { randomUUID } from 'node:crypto';
 import { CommandConversationService, commandConversationExecution } from '../router/commandConversation';
 import { silentlyExpires } from './promptLifecyclePolicy';
@@ -602,7 +602,7 @@ export class FlowPromptManager {
   async observeNativeReply(incoming: NormalizedMessage, transport: TransportAdapter): Promise<FlowPromptObservationResult> {
     const invalid = { handled: true, locked: false, reason: 'invalid_selection' } as const;
     if (!this.runtimeBindingId || incoming.isHistoryMessage || incoming.isForwarded || incoming.fromMe ||
-        incoming.context !== 'private' || incoming.archive?.observationKind === 'update') return invalid;
+        incoming.archive?.observationKind === 'update') return invalid;
     const quoted = parseSerializedWhatsAppMessageId(incoming.replyTo?.messageId);
     if (!quoted) return { handled: false };
     const voter = await this.identityAddresses.resolveStableIdentity(incoming.senderWid);
@@ -614,9 +614,6 @@ export class FlowPromptManager {
     if (!parent) return { handled: false };
     if (parent.deliveryRoute !== 'primary' || !isEligibleVoterIdentity(parent, voter.identityId) ||
       (parent.expiresAt && parent.expiresAt <= new Date())) return invalid;
-    const chat = await this.identityAddresses.resolveStableIdentity(incoming.chatId);
-    if (chat.identityId !== voter.identityId ||
-        (await this.identityAddresses.resolveStableIdentity(quoted.remoteChatId)).identityId !== chat.identityId) return invalid;
     const session = parent.flowSession;
     if (session) {
       const state = session.stateJson as { currentStepId?: string; promptDelivery?: { deliveryKey?: string } };
@@ -627,6 +624,14 @@ export class FlowPromptManager {
     const part = plan?.primaryParts.find(p => p.messageKind === 'native');
     if (!part || part.messageKind !== 'native' ||
       (incoming.nativeContent?.kind === 'form-response' && incoming.nativeContent.parentId !== quoted.stanzaId)) return invalid;
+    if (incoming.context === 'group') {
+      if (part.content.prompt.kind !== 'carousel' || incoming.chatId !== part.chatId || quoted.remoteChatId !== part.chatId) return invalid;
+    } else {
+      if (incoming.context !== 'private' || part.chatId.endsWith('@g.us')) return invalid;
+      const chat = await this.identityAddresses.resolveStableIdentity(incoming.chatId);
+      if (chat.identityId !== voter.identityId ||
+        (await this.identityAddresses.resolveStableIdentity(quoted.remoteChatId)).identityId !== chat.identityId) return invalid;
+    }
     const selection = nativeReplySelection(part.content, incoming);
     if (!selection) return invalid;
     const saved = await this.db.flowPrompt.updateMany({ where: {
@@ -1625,7 +1630,7 @@ function pendingFlowPromptData(
   const part = deliveryPlan.primaryParts.find(p => p.messageKind === 'native');
   return {
     ...(part ? { nativeBindingId: input.binding!, nativeRecipientIdentityId: input.eligibleVoterIdentityIds[0]!,
-      nativeStanzaId: nativeFlowStanza(part.chatId, part.idempotencyKey) } : {}),
+      nativeStanzaId: nativeFlowStanza(part.idempotencyKey) } : {}),
     purpose: input.purpose,
     ...(input.commandConversationId ? { commandConversationId: input.commandConversationId } : {}),
     ...(input.flowSessionId ? { flowSessionId: input.flowSessionId } : {}),
@@ -2107,23 +2112,27 @@ async function buildFlowPromptDeliveryPlan(
       }));
     }
 
-    const nativeEligible = transport.sendNativePrompt && input.presentation === 'auto' &&
-      /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(targetChatId) && input.recipientWids.length === 1 && input.eligibleVoterIdentityIds.length === 1 &&
+    const carousel = input.nativeSpec?.kind === 'carousel';
+    const supportedTarget = /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(targetChatId) || (carousel && targetChatId.endsWith('@g.us'));
+    const nativeEligible = (carousel ? transport.sendNativeWebMessage : transport.sendNativePrompt) && input.presentation === 'auto' &&
+      supportedTarget && input.recipientWids.length === 1 && input.eligibleVoterIdentityIds.length === 1 &&
       !hasFreeText && !input.resultPrompt && input.selectionRule === PollSelectionRule.SINGLE &&
       !input.mentionedWids.length && Object.keys(input.questionSendOptions ?? {}).every(k => ['idempotencyKey','requiredRemoteChatId'].includes(k));
     const content = nativeEligible && nativeFlowPrompt({
       binding: input.binding, spec: input.nativeSpec, question: input.question, options: input.visibleOptions, t: input.t
     });
-    if (content) {
+    const renderable = content && (content.prompt.kind !== 'carousel' ||
+      await transport.canRenderNativeCarousel?.(targetChatId, content.prompt.cards.map(card => card.imageId)).catch(() => false));
+    if (content && renderable) {
       const mode = content.prompt.kind;
       if (mode === 'published-form') throw new Error('Unsupported flow presentation.');
       presentationDecisions[presentationDecisions.length - 1] = { recipientWid, mode, reason: 'qualified_native' };
       primaryParts.push({ key: deliveryPartKey(deliveryKey, 'primary', recipientIndex, 'native'),
-        idempotencyKey: requirePartIdempotencyKey(deliveryKey, 'native'), chatId: targetChatId,
+        idempotencyKey: nativeRequestKey(input.binding!, targetChatId, deliveryKey), chatId: targetChatId,
         messageKind: 'native', content, questionAnchor: true });
       continue;
     }
-    if (input.nativeSpec) throw new Error('The saved native flow presentation is unavailable.');
+    if (input.nativeSpec && !carousel) throw new Error('The saved native flow presentation is unavailable.');
     if (input.combineTextEntries && decision.mode === 'text') {
       primaryParts.push(...plannedTextParts({
         deliveryKey,
@@ -2331,6 +2340,10 @@ async function sendFlowPromptDeliveryPart(
     return transport.sendText(part.chatId, part.text, sendTextOptionsForDeliveryPart(part));
   }
   if (part.messageKind === 'native') {
+    if (part.content.prompt.kind === 'carousel') {
+      if (!transport.sendNativeWebMessage) throw new Error('The carousel transport is unavailable.');
+      return transport.sendNativeWebMessage(part.chatId, part.content.prompt, nativeFlowStanza(part.idempotencyKey));
+    }
     if (!transport.sendNativePrompt) throw new Error('The native flow transport is unavailable.');
     return transport.sendNativePrompt(part.chatId, part.content.prompt, part.idempotencyKey);
   }

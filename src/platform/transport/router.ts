@@ -59,6 +59,7 @@ const PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'deleteChat',
   'sendText',
   'sendNativeAlbumPart',
+  'canRenderNativeCarousel',
   'sendNativeWebMessage',
   'sendNativePrompt',
   'sendPoll',

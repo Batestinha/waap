@@ -4,6 +4,24 @@ const original = z.string().regex(/^(?:true|false)_[0-9-]+@(?:c\.us|g\.us|lid)_[
 const choice = z
   .object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), title: z.string().trim().min(1).max(80) })
   .strict();
+export const nativeCarouselSchema = z
+      .object({
+        kind: z.literal('carousel'),
+        body: z.string().trim().min(1).max(1024),
+        cards: z
+          .array(
+            z
+              .object({
+                imageId: original,
+                description: z.string().min(1).max(1024),
+                choices: z.array(choice).min(1).max(3)
+              })
+              .strict()
+          )
+          .min(2)
+          .max(10)
+      })
+      .strict();
 export const nativeWebMessageSchema = z
   .discriminatedUnion('kind', [
     z
@@ -25,24 +43,7 @@ export const nativeWebMessageSchema = z
         description: z.string().max(5000).optional()
       })
       .strict(),
-    z
-      .object({
-        kind: z.literal('carousel'),
-        body: z.string().trim().min(1).max(1024),
-        cards: z
-          .array(
-            z
-              .object({
-                imageId: original,
-                description: z.string().min(1).max(1024),
-                choices: z.array(choice).min(1).max(3)
-              })
-              .strict()
-          )
-          .min(2)
-          .max(10)
-      })
-      .strict()
+    nativeCarouselSchema
   ])
   .superRefine((op, ctx) => {
     if (op.kind === 'event.edit' && op.endsAt && Date.parse(op.endsAt) <= Date.parse(op.startsAt))

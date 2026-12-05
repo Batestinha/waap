@@ -16,6 +16,7 @@ import {
   type PrismaClient
 } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import { logger } from '../../platform/logging/logger';
 import { formFieldPrompt, flowFormDraftSchema, flowFormFieldsSchema } from '../../../packages/plugin-sdk/src/flow-form';
 import { resolveFlowFormSubmission } from '../../../packages/plugin-sdk/src/flow-input';
 import { nativeFlowPrompt, type HostFlowPromptInput } from './nativeFlowPrompt';
@@ -3666,6 +3667,7 @@ export class FlowEngine {
         }),
         subjectId: session.id,
         question: step.kind === 'choice' ? [prompt, flowNavigationHelp(step, state, definition.t)].filter(Boolean).join('\n\n') : prompt,
+        ...(step.kind === 'choice' && step.carousel ? { nativeSpec: { kind: 'carousel' as const, cards: step.carousel.cards } } : {}),
         ...(nativeConfirm ? { nativeSpec: { kind: 'confirm' as const } } : {}),
         ...(draft?.mode === 'native' ? { nativeSpec: { kind: 'form' as const, fields: draft.fields } } : {}),
         ...(step.kind === 'choice' && promptDelivery?.prefaceText ? { prefaceText: promptDelivery.prefaceText, prefaceMentions: promptDelivery.prefaceMentions } : {}),
@@ -4216,7 +4218,7 @@ function flowPromptOptionsForStep(
   t: TranslateFn
 ) {
   const businessOptions = (step.options ?? []).map((option, index) => ({
-    id: `option-${index + 1}`,
+    id: option.id ?? `option-${index + 1}`,
     label: option.label, flowValue: option.value,
     ...(option.description ? { description: option.description } : {}),
     ...(option.replyAliases?.length ? { replyAliases: option.replyAliases } : {}),

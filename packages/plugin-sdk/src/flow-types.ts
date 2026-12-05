@@ -19,6 +19,8 @@ export type FlowStepKind =
   | 'form';
 
 export interface FlowOption {
+  /** Stable option ID for an authored carousel. */
+  id?: string | undefined;
   label: string;
   description?: string | undefined;
   value: unknown;
@@ -46,6 +48,7 @@ export interface FlowStep {
   id: string;
   kind: FlowStepKind;
   confirmationMode?: 'typed' | 'tap' | undefined;
+  carousel?: { cards: Array<{ imageId: string; description: string; optionIds: string[] }> } | undefined;
   fields?: FlowFormField[] | undefined;
   prompt: string;
   promptForState?: ((state: FlowState) => string) | undefined;

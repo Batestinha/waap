@@ -152,7 +152,7 @@ const deliveryPlanSchema = z.object({
   fallbackParts: z.array(deliveryPartSchema).optional()
 }).strict().superRefine((plan, context) => {
   if (plan.version === 1 && plan.primaryParts.some(p => p.messageKind === 'native')) {
-    ctx.addIssue({ code: 'custom', message: 'Native prompt delivery requires plan version 2.' });
+    context.addIssue({ code: 'custom', message: 'Native prompt delivery requires plan version 2.' });
   }
   if (Boolean(plan.fallback) !== Boolean(plan.fallbackParts?.length)) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'FlowPrompt fallback metadata and parts must be defined together.' });

@@ -3,12 +3,15 @@ import { z } from 'zod';
 import { flowFormFieldsSchema, validateFlowForm, type FlowFormField } from '../../../packages/plugin-sdk/src/flow-form';
 import type { FlowPromptOption, FlowPromptPromptInput } from '../../../packages/plugin-sdk/src/flow-prompts';
 import type { TranslateFn } from '../../../packages/plugin-sdk/src/i18n';
+import { nativeCarouselSchema, nativeWebMessageSchema } from '../../platform/whatsappControls/nativeWebMessages';
+import type { FlowStep } from '../../../packages/plugin-sdk/src/flow-types';
 import { nativePromptSchema } from '../../platform/whatsappControls/nativePrompts';
 import { nativeOperationEnabled } from '../../platform/whatsappControls/nativeCapabilityCatalog';
 import type { NormalizedMessage } from '../../platform/transport/transportTypes';
 
 export type FlowPresentationSpec =
   | { kind: 'confirm' }
+  | { kind: 'carousel'; cards: NonNullable<FlowStep['carousel']>['cards'] }
   | { kind: 'form'; fields: FlowFormField[] };
 
 export interface HostFlowPromptInput extends FlowPromptPromptInput {
@@ -16,16 +19,19 @@ export interface HostFlowPromptInput extends FlowPromptPromptInput {
 }
 
 export const nativeFlowContent = z.object({
-  prompt: nativePromptSchema,
+  prompt: z.union([nativePromptSchema, nativeCarouselSchema]),
   optionIds: z.array(z.string()).min(1),
   fields: flowFormFieldsSchema.optional(),
   confirmation: z.boolean().optional()
 }).strict();
 export type NativeFlowContent = z.infer<typeof nativeFlowContent>;
 
-export function nativeFlowStanza(chatId: string, key: string): string {
-  // Same provider stanza as whatsmeow's idempotentSendRequestExtra.
-  return '3EB0' + createHash('sha256').update(chatId + '\0' + key.trim()).digest('hex').slice(0,18).toUpperCase();
+export function nativeFlowStanza(key: string): string {
+  return '3EB0' + createHash('sha256').update(key).digest('hex').slice(0, 18).toUpperCase();
+}
+
+export function nativeRequestKey(binding: string, chat: string, deliveryKey: string): string {
+  return 'flow-native-v1:' + createHash('sha256').update(JSON.stringify([binding, chat, deliveryKey])).digest('hex');
 }
 
 export function nativeFlowPrompt(input: {
@@ -34,6 +40,16 @@ export function nativeFlowPrompt(input: {
 }): NativeFlowContent | undefined {
   if (!input.binding || !input.question.trim()) return;
   const { spec, options, t } = input;
+  if (spec?.kind === 'carousel') {
+    if (!nativeOperationEnabled(input.binding, 'flow', 'carousel')) return;
+    const byId = new Map(options.map((option, i) => [option.id, { id: 'w' + (i + 1), title: option.label }]));
+    const allIds = spec.cards.flatMap(card => card.optionIds);
+    if (new Set(allIds).size !== options.length || allIds.length !== options.length || allIds.some(id => !byId.has(id))) return;
+    const parsed = nativeWebMessageSchema.safeParse({ kind: 'carousel', body: input.question,
+      cards: spec.cards.map(card => ({ imageId: card.imageId, description: card.description, choices: card.optionIds.map(id => byId.get(id)) })) });
+    if (parsed.success && parsed.data.kind === 'carousel') return { prompt: parsed.data, optionIds: options.map(o => o.id) };
+    return;
+  }
   const kind = spec?.kind === 'form' ? 'inline-form' : options.length <= 3 ? 'buttons' : 'list';
   if (!nativeOperationEnabled(input.binding, 'flow', kind)) return;
   const title = t('core.flow.native.choose');
@@ -65,11 +81,12 @@ export function nativeReplySelection(content: NativeFlowContent, incoming: Norma
   }
   const response = incoming.payload;
   if (response?.kind !== 'interactive_response' ||
-    response.response.controlType !== (content.prompt.kind === 'buttons' ? 'button' : 'list')) return;
+    response.response.controlType !== (content.prompt.kind === 'list' ? 'list' : 'button')) return;
   const wireId = response.response.selectedId;
-  const i = content.prompt.kind === 'buttons' || content.prompt.kind === 'list'
-    ? content.prompt.choices.findIndex(choice => choice.id === wireId) : -1;
-  const optionId = content.optionIds[i];
+  const offered = content.prompt.kind === 'carousel' ? content.prompt.cards.flatMap(card => card.choices)
+    : content.prompt.kind === 'list' || content.prompt.kind === 'buttons' ? content.prompt.choices : [];
+  if (!offered.some(choice => choice.id === wireId) || !wireId || !/^w[1-9]\d*$/.test(wireId)) return;
+  const optionId = content.optionIds[Number(wireId.slice(1)) - 1];
   return optionId ? { optionId } : undefined;
 }
 
