@@ -296,6 +296,7 @@ import { replayTargetChats } from './chatArchiveReplayTargets';
 import { cleanWhatsAppAccountDisplayName, formattedPhoneNumber } from '../../platform/whatsapp/accountService';
 import { createDeploymentIntegrations, prepareDeploymentIntegrations } from '../../platform/integrations/deploymentIntegrations';
 import { resolveArchiveAccess } from '../../platform/chatArchive/archiveAccessResolution';
+import { isWhatsappWebFeatureProviderNavigationRace } from './webFeatureProviderErrors';
 
 const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
 // Participant changes (join, leave, add, remove, promote, demote) refresh the affected group at once;
@@ -3819,14 +3820,6 @@ function describeRuntimeError(error: unknown): Record<string, unknown> {
     };
   }
   return { message: String(error) };
-}
-
-function isWhatsappWebFeatureProviderNavigationRace(error: unknown): boolean {
-  if (!(error instanceof Error)) {
-    return false;
-  }
-  return error.message.includes('Execution context was destroyed') &&
-    Boolean(error.stack?.includes('whatsapp-web.js/src/Client.js'));
 }
 
 const OPERATOR_CONSOLE_ACTOR_WID = 'operator-console@system';

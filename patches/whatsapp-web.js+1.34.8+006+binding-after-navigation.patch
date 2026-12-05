@@ -1,0 +1,23 @@
+diff --git a/node_modules/whatsapp-web.js/src/util/Puppeteer.js b/node_modules/whatsapp-web.js/src/util/Puppeteer.js
+index 54df700..1eeebc8 100644
+--- a/node_modules/whatsapp-web.js/src/util/Puppeteer.js
++++ b/node_modules/whatsapp-web.js/src/util/Puppeteer.js
+@@ -17,7 +17,17 @@ async function exposeFunctionIfAbsent(page, name, fn) {
+     if (exist) {
+         return;
+     }
+-    await page.exposeFunction(name, fn);
++    try {
++        await page.exposeFunction(name, fn);
++    } catch (error) {
++        // Puppeteer keeps an exposed binding across navigations and re-adds it to each new document. Right after a
++        // navigation (such as a logout) the page may not show it yet, so the check above misses it and Puppeteer
++        // refuses the duplicate. The binding exists, which is what this function promises.
++        if (String(error && error.message).includes(`window['${name}'] already exists`)) {
++            return;
++        }
++        throw error;
++    }
+ }
+ 
+ module.exports = { exposeFunctionIfAbsent };

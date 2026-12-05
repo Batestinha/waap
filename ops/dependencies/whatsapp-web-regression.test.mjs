@@ -10,6 +10,7 @@ const root = process.env.WABP_WEB_TEST_PACKAGE_ROOT ?? dirname(require.resolve('
 const Base = require(join(root, 'src/structures/Base.js'));
 const Contact = require(join(root, 'src/structures/Contact.js'));
 const utilsSource = readFileSync(join(root, 'src/util/Injected/Utils.js'), 'utf8');
+const { exposeFunctionIfAbsent } = require(join(root, 'src/util/Puppeteer.js'));
 
 test('address-book deletion converts the documented phone number to a valid WhatsApp ID', async () => {
   const source = readFileSync(join(root, 'src/Client.js'), 'utf8');
@@ -159,3 +160,18 @@ for (const action of ['block', 'unblock']) {
     assert.equal(mutations, 0);
   });
 }
+
+// After a logout the page navigates and whatsapp-web.js injects again. Puppeteer still holds the binding it re-adds to
+// each new document, so a second expose is refused; that refusal must not escape (it once exited the whole bot).
+test('exposing a binding that Puppeteer already holds after a navigation is not an error', async () => {
+  const page = (error) => ({
+    evaluate: async () => false,
+    exposeFunction: async () => { if (error) throw error; }
+  });
+  const held = new Error("Failed to add page binding with name onQRChangedEvent: window['onQRChangedEvent'] already exists!");
+  await exposeFunctionIfAbsent(page(held), 'onQRChangedEvent', () => {});
+  await exposeFunctionIfAbsent(page(undefined), 'onQRChangedEvent', () => {});
+  await assert.rejects(exposeFunctionIfAbsent(page(new Error('Target closed')), 'onQRChangedEvent', () => {}), /Target closed/);
+  const other = new Error("Failed to add page binding with name onAuthAppStateChangedEvent: window['onAuthAppStateChangedEvent'] already exists!");
+  await assert.rejects(exposeFunctionIfAbsent(page(other), 'onQRChangedEvent', () => {}), /onAuthAppStateChangedEvent/);
+});
