@@ -303,6 +303,13 @@ export function pluginPermissionActions(manifest: {
   return [...new Set([...(manifest.requiredPermissions ?? []), ...readActions])];
 }
 
+// Plugins see these errors through configFor, setConfig and enabledFor, and released plugins
+// match the text (Poll Assistant's cleanup treats it as "use defaults" for a scope this
+// account no longer holds). It is part of Core API 0.3: keep it, whatever the console says.
+function unknownPluginScope(scopeId: string): Error {
+  return new Error(`Unknown scope: ${scopeId}`);
+}
+
 export class PluginManager {
   private groupTimezoneResolver?: GroupTimezoneResolver;
 
@@ -2328,7 +2335,7 @@ export class PluginManager {
 
   private async assertScopeBelongsToInstance(scopeId: string): Promise<void> {
     if (!(await this.scopeBelongsToInstance(scopeId))) {
-      throw new Error(`Shared Settings entry not found: ${scopeId}`);
+      throw unknownPluginScope(scopeId);
     }
   }
 
@@ -2658,7 +2665,7 @@ export class PluginManager {
       visited.add(currentScopeId);
       const scope = await this.findScopeById(currentScopeId);
       if (!scope) {
-        throw new Error(`Shared Settings entry not found: ${currentScopeId}`);
+        throw unknownPluginScope(currentScopeId);
       }
       lineage.unshift(scope.id);
       currentScopeId = scope.parentScopeId;

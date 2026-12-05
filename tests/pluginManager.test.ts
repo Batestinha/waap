@@ -1106,6 +1106,16 @@ describe('PluginManager', () => {
     });
   });
 
+  it('keeps the Core API text for a scope this account does not hold', async () => {
+    const db = createDb({ scopes: { a: null }, pluginInstances: [] });
+    const manager = new PluginManager(db, TEST_PLUGIN_MANIFESTS);
+
+    // Released plugins match this exact message (Poll Assistant's ballot cleanup).
+    await expect(manager.resolveConfig('example.plugin', 'gone')).rejects.toThrow(/^Unknown scope: gone$/);
+    await expect(manager.configure('example.plugin', 'gone', {})).rejects.toThrow(/^Unknown scope: gone$/);
+    await expect(manager.setEnabled('example.plugin', 'gone', true)).rejects.toThrow(/^Unknown scope: gone$/);
+  });
+
   it('rejects cyclic scope trees', async () => {
     const db = createDb({
       scopes: {
