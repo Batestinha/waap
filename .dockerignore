@@ -22,6 +22,8 @@ tests
 !tests/fixtures/whatsapp-web-workspace-api.js
 !tests/wa/**
 !tests/identityAddressTestDouble.ts
+!tests/nativeCapabilityIntegration.test.ts
+!tests/nativeOperationReceipts.test.ts
 !tests/support/**
 !tests/whatsappAdapter.test.ts
 !tests/whatsappWeb*.test.ts
