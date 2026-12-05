@@ -1188,8 +1188,13 @@ export class OperatorConsoleOperationsService {
       const parent = await readFormParent(this.db,context.runtimeBindingId,body.chatId,body.content.parentMessageId);
       body.content.answers = checkedFormAnswers(parent.form, body.content.answers);
       dedupeKey = formSubmissionKey(context.runtimeBindingId, body.chatId, parent.parentId);
-      if (await existingFormReply(this.db,context.runtimeBindingId,body.chatId,parent.parentId))
+      const received=await existingFormReply(this.db,context.runtimeBindingId,body.chatId,parent.parentId);
+      if (received) {
+        let same=false;
+        try { same=isDeepStrictEqual(checkedFormAnswers(parent.form,received),body.content.answers); } catch { /* Older clients may use a different answer representation. */ }
+        if(!same) throw httpError(409,'This form already has a different answer.');
         return {status:'submitted'};
+      }
     }
     const payload = {kind:'operator-message' as const,content:body.content,operatorPrincipalId,requestId:body.requestId};
     const existing = await this.db.outboxMessage.findUnique({where:{dedupeKey}});
