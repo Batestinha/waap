@@ -282,7 +282,7 @@ describe('operator console archive hierarchy', () => {
     ], null);
 
     expect(rows.map((row) => [row.section, row.displayName, row.scoped, row.kind, row.ledgerMessageCount])).toEqual([
-      ['Scoped Conversations', 'Scoped Group', true, 'Group', 10],
+      ['Conversations covered by Shared Settings', 'Scoped Group', true, 'Group', 10],
       ['Unmanaged Group Chats', 'Unmanaged Group', false, 'Unmanaged group', 4],
       ['Private Messages', 'Alice', false, 'Private chat', 1]
     ]);

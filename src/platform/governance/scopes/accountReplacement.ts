@@ -203,7 +203,7 @@ export async function moveScopeJobs(input: {
   now?: Date | undefined;
 }): Promise<{ moved: number; skipped: number; dropped: Array<{ id: string | undefined; type: string }>; renumbered: Array<{ from: string; to: string | undefined }> }> {
   const plan = await planScopeJobs(input.source, input.scopeIds);
-  if (plan.active) throw new Error(`${plan.active} job(s) of the scope are running on the source; stop the source runtime first.`);
+  if (plan.active) throw new Error(`${plan.active} jobs for these Shared Settings are running on the source; stop the source runtime first.`);
   const now = (input.now ?? new Date()).getTime();
   const scopes = new Set(input.scopeIds);
   let moved = 0;
@@ -254,10 +254,10 @@ export async function removeScopeCopy(db: PrismaClient, input: { copyScopeId: st
     db.scope.findUniqueOrThrow({ where: { id: input.copyScopeId }, select: { id: true, whatsAppAccountId: true } }),
     db.scope.findUniqueOrThrow({ where: { id: input.intoScopeId }, select: { id: true, whatsAppAccountId: true } })
   ]);
-  if (copy.whatsAppAccountId !== into.whatsAppAccountId) throw new Error('Move the real scope to the copy\'s account first.');
+  if (copy.whatsAppAccountId !== into.whatsAppAccountId) throw new Error('Move the original Shared Settings entry to the copy\'s account first.');
   const copyGroups = await db.scopeGroup.findMany({ where: { scopeId: copy.id }, select: { groupId: true } });
   const covered = await db.scopeGroup.count({ where: { scopeId: into.id, groupId: { in: copyGroups.map((row) => row.groupId) } } });
-  if (covered < copyGroups.length) throw new Error(`${copyGroups.length - covered} group(s) of the copy are not in the real scope; attach them first.`);
+  if (covered < copyGroups.length) throw new Error(`${copyGroups.length - covered} groups in the copy are missing from the original Shared Settings; attach them first.`);
   await db.$transaction(async (tx) => {
     await tx.localePreference.deleteMany({ where: { subjectKind: 'SCOPE', subjectId: copy.id } });
     await tx.languagePackInstallation.deleteMany({ where: { scopeKind: 'SCOPE', scopeId: copy.id } });

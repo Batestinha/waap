@@ -836,7 +836,7 @@ export class PermissionManager {
       throw new Error('Only roles declared by an installed plugin can be delegated.');
     }
     if (!target || !await this.access.hasCurrentManagedGroupMembershipForIdentity({ identityId: target.id, scopeId, mode: 'effective_scope' })) {
-      throw new Error('Choose a current member of this scope.');
+      throw new Error('Choose a current member of these Shared Settings.');
     }
     const created = await runSerializablePermissionTransaction(this.db, async tx => {
       const role = await tx.role.findUniqueOrThrow({ where: { name: input.roleName } });
@@ -983,7 +983,7 @@ export class PermissionManager {
       where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId, kind: { not: ScopeKind.GLOBAL } },
       select: { id: true }
     });
-    if (!scope) throw new Error('Choose a group or community scope belonging to this bot.');
+    if (!scope) throw new Error('Choose Shared Settings for a group or community on this bot.');
     return scope.id;
   }
 

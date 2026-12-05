@@ -2024,6 +2024,21 @@ async function main(): Promise<void> {
     }
   };
 
+  const recordSelfMembership = async (event: NormalizedParticipantChangeEvent): Promise<void> => {
+    const joining = NEWCOMER_ACTIONS.has(event.action);
+    if (!currentBotIdentityId || !event.affectedWids.length || (!joining && event.action !== 'leave' && event.action !== 'remove')) return;
+    const matches = await identityAddresses.resolvePersistedStableIdentities(
+      [...event.affectedWids, ...(event.actorWid ? [event.actorWid] : [])], undefined, { skipConflicts: true }
+    );
+    const actor = matches.find(match => match.wid === event.actorWid)?.resolution.identityId;
+    const accountAffected = matches.some(match =>
+      event.affectedWids.includes(match.wid) && match.resolution.identityId === currentBotIdentityId
+    );
+    if (!accountAffected) return;
+    const departure = joining ? null : actor === currentBotIdentityId ? 'LEFT' : actor ? 'REMOVED' : 'UNKNOWN';
+    await groupManager.recordWhatsAppMembership(event.chatId, event.timestamp, departure);
+  };
+
   const syncParticipantChangeMembership = async (event: NormalizedParticipantChangeEvent): Promise<void> => {
     if (!GROUP_PARTICIPANT_SYNC_ACTIONS.has(event.action)) {
       return;
@@ -3661,6 +3676,9 @@ async function main(): Promise<void> {
         }
       },
       onParticipantChange: async (event) => {
+        await recordSelfMembership(event).catch(error => {
+          logger.warn({ eventId: event.id, error }, 'Could not record account group membership');
+        });
         await groupManager.ensureCommunityInheritanceForGroup(event.chatId, transport);
         await syncParticipantChangeMembership(event);
         await markGroupNewcomers(event);
@@ -4279,7 +4297,9 @@ function createRuntimeAdminActions(input: {
         }
         case 'group.leaveLive': {
           const parsed = runtimeActionSchemas.groupChat.parse(body);
+          const startedAt = new Date();
           await input.transport.leaveGroup(parsed.chatId);
+          await input.groups.recordWhatsAppMembership(parsed.chatId, startedAt, 'LEFT');
           await input.groups.markLeft(parsed.chatId);
           return { chatId: parsed.chatId, left: true };
         }

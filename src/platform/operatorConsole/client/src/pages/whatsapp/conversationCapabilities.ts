@@ -7,6 +7,7 @@ export interface ConversationCapabilities {
   messageKinds: string[];
   attachmentControls?: Array<{ key: string; label: string }>;
   chatActions: boolean;
+  chatControls?: Array<{ id: string; availability?: { enabled: boolean } }>;
   contactActions: boolean;
   messageActions?: string[];
   group?: { canDeleteMessages?: boolean };

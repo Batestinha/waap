@@ -1,12 +1,11 @@
 import { pluginSettingsPath } from '../../../../pluginSettingsLayout';
-import { PluginConfigEditor } from '../plugins/PluginConfigEditor';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Card, Checkbox, Drawer, Empty, Form, Input, InputNumber, List, Select, Space, Switch, Tabs, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { ArrowLeft, Copy, Eye, Pencil, Play, Plus, Puzzle, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
+import { Copy, Eye, Pencil, Play, Plus, Puzzle, RefreshCw, Settings, ShieldAlert, Trash2 } from 'lucide-react';
 import { DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, EntityRow, FactList, RailHeader, RailList, RowIcon, Section, SplitWorkspace, StatusLabel, useIsPhone } from '../../components/modern';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -18,7 +17,7 @@ import { StatusTag } from '../../components/StatusTag';
 import { EntityRail, EntityWorkspace, WorkbenchLayout } from '../../components/WorkbenchLayout';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, titleCase, type JsonRecord } from '../../components/value';
-import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
+import type { OperatorConsoleActionDescriptor } from '../../types';
 
 // The community kind is retired (12-01): a community is a GROUP_BUNDLE marked as a member collection.
 const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'STANDALONE_GROUP', 'GLOBAL'];
@@ -69,7 +68,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   }, [phone, selectedScopeId, scopeRows]);
 
   if (!runtimeBindingId) {
-    return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage its shared settings." />;
+    return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage its Shared Settings." />;
   }
 
   return (
@@ -80,10 +79,10 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
           railWidth={320}
           hasDetail={Boolean(phone && selectedScopeId)}
           rail={<>
-            <RailHeader title="Shared settings" actions={<Button type="primary" size="small" icon={<Plus size={15} />} onClick={() => setScopeActionDrawer('create')}>New</Button>}>
+            <RailHeader title="Shared Settings" actions={<Button type="primary" size="small" icon={<Plus size={15} />} onClick={() => setScopeActionDrawer('create')}>New</Button>}>
               <span className="m-section-description">Plugins, access, language and archive rules shared by a group of chats.</span>
             </RailHeader>
-            <RailList label="Shared settings">
+            <RailList label="Shared Settings">
               <AsyncBoundary state={tree}>
                 {(data) => (
                   <ScopeHierarchy
@@ -99,9 +98,9 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
           detail={selectedScope.id ? <>
             <DetailHeader
               onBack={phone ? () => setSelectedScopeId(null) : undefined}
-              backLabel="Back to shared settings"
+              backLabel="Back to Shared Settings"
               leading={<RowIcon><Settings size={18} /></RowIcon>}
-              title={scopeLabel(selectedScope) || 'Shared setting'}
+              title={scopeLabel(selectedScope) || 'Shared Settings entry'}
               subtitle={scopeKindLabel(selectedScope.kind)}
               actions={<Space size={4} wrap>
                 <Button icon={<Pencil size={15} />} disabled={!selectedScopeIsRenamable} onClick={() => setScopeActionDrawer('rename')} aria-label="Rename"><span className="m-label">Rename</span></Button>
@@ -123,11 +122,11 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                 )}
               </AsyncBoundary>
               {selectedScopeIsDeletable ? <DangerZone>
-                <DangerRow title="Delete this shared setting" description="Removes its plugin settings, roles, language and archive rules. Its groups stay in WhatsApp."
+                <DangerRow title="Delete these Shared Settings" description="Removes its plugin settings, roles, language and archive rules. Its groups stay in WhatsApp."
                   action={<Button danger icon={<Trash2 size={15} />} onClick={() => setScopeActionDrawer('delete')}>Delete</Button>} />
               </DangerZone> : null}
             </DetailBody>
-          </> : <EmptyState icon={<Settings size={22} />} title="Pick a shared setting" description="Each shared setting holds the plugins, access, language and archive rules for a set of chats." />}
+          </> : <EmptyState icon={<Settings size={22} />} title="Choose Shared Settings" description="Each Shared Settings entry holds the plugins, access, language and archive rules for a set of chats." />}
         />
       </div>
       <CreateScopeDrawer open={scopeActionDrawer === 'create'} onClose={() => setScopeActionDrawer(null)} runAction={actions.runAction} onCreated={setSelectedScopeId} />
@@ -176,7 +175,7 @@ function ScopeHierarchy(props: {
   }, [visibleKeySignature]);
 
   if (!props.roots.length) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No scopes" />;
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No Shared Settings entries" />;
   }
 
   return (
@@ -184,7 +183,7 @@ function ScopeHierarchy(props: {
       <Input.Search
         allowClear
         value={query}
-        placeholder="Find a shared setting"
+        placeholder="Find a Shared Settings entry"
         onChange={(event) => setQuery(event.target.value)}
       />
       {treeData.length ? (
@@ -204,7 +203,7 @@ function ScopeHierarchy(props: {
           }}
         />
       ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching scopes" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching Shared Settings entries" />
       )}
     </Space>
   );
@@ -218,14 +217,14 @@ function CreateScopeDrawer(props: {
 }): ReactElement {
   const [form] = Form.useForm();
   return (
-    <Drawer title="Create Scope" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+    <Drawer title="Create Shared Settings" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
       <Form layout="vertical" form={form} initialValues={{ kind: 'SINGLE_GROUP' }} onFinish={(values) => void props.runAction<{ scopeId?: unknown }>({
         actionId: 'group.newScope',
         body: values,
         confirm: true,
-        confirmTitle: 'Create scope',
-        confirmContent: `Create ${values.kind} scope "${values.name}"?`,
-        successMessage: 'Scope created.',
+        confirmTitle: 'Create Shared Settings',
+        confirmContent: `Create Shared Settings named “${values.name}”?`,
+        successMessage: 'Shared Settings created.',
         onSuccess: (result) => {
           const scopeId = stringValue(asRecord(result).scopeId);
           if (scopeId) {
@@ -235,9 +234,9 @@ function CreateScopeDrawer(props: {
           props.onClose();
         }
       })}>
-        <Form.Item name="kind" label="Kind" rules={[{ required: true }]}><Select options={SCOPE_KINDS.map((value) => ({ value, label: value }))} /></Form.Item>
+        <Form.Item name="kind" label="Kind" rules={[{ required: true }]}><Select options={SCOPE_KINDS.map((value) => ({ value, label: scopeKindLabel(value) }))} /></Form.Item>
         <Form.Item name="name" label="Name" rules={[{ required: true }]}><Input /></Form.Item>
-        <Button type="primary" htmlType="submit" icon={<Plus size={16} />}>Create scope</Button>
+        <Button type="primary" htmlType="submit" icon={<Plus size={16} />}>Create Shared Settings</Button>
       </Form>
     </Drawer>
   );
@@ -287,23 +286,23 @@ function RenameScopeDrawer(props: {
   }, [form, props.open, scopeId, scopeName]);
 
   return (
-    <Drawer title="Edit Scope Name" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+    <Drawer title="Rename Shared Settings" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
       {!canRename ? (
-        <Alert type="warning" showIcon message="Select a non-global scope before editing its name." />
+        <Alert type="warning" showIcon message="Choose an entry other than the account defaults to rename." />
       ) : (
         <Form<RenameScopeFormValues> layout="vertical" form={form} onFinish={(values) => void props.runAction({
           actionId: 'scope.rename',
           body: { scopeId, name: values.name },
-          successMessage: 'Scope name saved.',
+          successMessage: 'Shared Settings name saved.',
           onSuccess: () => {
             form.resetFields();
             props.onClose();
           }
         })}>
-          <Form.Item label="Scope ID">
+          <Form.Item label="Shared Settings ID">
             <Input value={scopeId} readOnly />
           </Form.Item>
-          <Form.Item name="name" label="Name" rules={[{ required: true, whitespace: true, message: 'Enter a scope name.' }]}>
+          <Form.Item name="name" label="Name" rules={[{ required: true, whitespace: true, message: 'Enter a name for these Shared Settings.' }]}>
             <Input autoFocus />
           </Form.Item>
           <Button
@@ -331,7 +330,7 @@ function DuplicateScopeDrawer(props: {
   const [form] = Form.useForm<DuplicateScopeFormValues>();
   const [options, setOptions] = useState(DEFAULT_DUPLICATE_SCOPE_OPTIONS);
   const sourceScopeId = stringValue(props.source.id);
-  const sourceName = stringValue(props.source.name, sourceScopeId || 'scope');
+  const sourceName = stringValue(props.source.name, sourceScopeId || 'Shared Settings');
   const sourceKind = stringValue(props.source.kind);
   const parentLabel = [
     stringValue(props.source.parentName),
@@ -363,9 +362,9 @@ function DuplicateScopeDrawer(props: {
         ...values
       },
       confirm: true,
-      confirmTitle: 'Duplicate scope',
+      confirmTitle: 'Duplicate Shared Settings',
       confirmContent: `Create "${values.name}" from ${scopeLabel(props.source)}? Selected copies: ${selectedSummary}.`,
-      successMessage: 'Scope duplicated.',
+      successMessage: 'Shared Settings duplicated.',
       onSuccess: (result) => {
         const createdScopeId = stringValue(asRecord(asRecord(result).scope).id);
         if (createdScopeId) {
@@ -378,7 +377,7 @@ function DuplicateScopeDrawer(props: {
   };
 
   return (
-    <Drawer title="Duplicate Scope" open={props.open} onClose={props.onClose} width={680} destroyOnClose>
+    <Drawer title="Duplicate Shared Settings" open={props.open} onClose={props.onClose} width={680} destroyOnClose>
       <Form<DuplicateScopeFormValues>
         layout="vertical"
         form={form}
@@ -392,7 +391,7 @@ function DuplicateScopeDrawer(props: {
         })}
         onFinish={submit}
       >
-        <Form.Item name="name" label="New name" rules={[{ required: true, whitespace: true, message: 'Enter a name for the copied scope.' }]}>
+        <Form.Item name="name" label="New name" rules={[{ required: true, whitespace: true, message: 'Enter a name for the copy.' }]}>
           <Input autoFocus />
         </Form.Item>
         <Form.Item label="Kind"><Input value={sourceKind} readOnly /></Form.Item>
@@ -400,13 +399,13 @@ function DuplicateScopeDrawer(props: {
 
         <Typography.Title level={5}>Configuration to copy</Typography.Title>
         <Form.Item name="copyPlugins" valuePropName="checked">
-          <Checkbox>Plugin enablement and scope configuration</Checkbox>
+          <Checkbox>Plugin enablement and configuration</Checkbox>
         </Form.Item>
         <Form.Item name="copyLanguage" valuePropName="checked">
           <Checkbox>Language-pack installations, locale and timezone</Checkbox>
         </Form.Item>
         <Form.Item name="copyArchivePolicy" valuePropName="checked">
-          <Checkbox>Scope-specific archive policy and explicit enrollment</Checkbox>
+          <Checkbox>Archive policy and explicit enrollment</Checkbox>
         </Form.Item>
         <Form.Item name="copyIdentityPluginConfig" valuePropName="checked">
           <Checkbox>Identity-specific plugin configuration</Checkbox>
@@ -423,7 +422,7 @@ function DuplicateScopeDrawer(props: {
             type="info"
             showIcon
             message="Identity-specific plugin settings will be copied"
-            description="Only configuration attributed directly to this source scope is copied."
+            description="Copies the original entry’s own configuration."
           />
         ) : null}
         {options.copyGroups ? (
@@ -431,7 +430,7 @@ function DuplicateScopeDrawer(props: {
             type="warning"
             showIcon
             message="Direct group attachments will be shared"
-            description="Groups are not cloned. The new scope will attach to the same directly linked groups; inherited community links are excluded."
+            description="The new entry links to the same directly linked groups."
           />
         ) : null}
         {options.copyAccess ? (
@@ -464,7 +463,7 @@ function DuplicateScopeDrawer(props: {
           icon={<Copy size={16} />}
           disabled={!sourceScopeId || sourceKind === 'GLOBAL'}
         >
-          Duplicate scope
+          Duplicate Shared Settings
         </Button>
       </Form>
     </Drawer>
@@ -492,7 +491,7 @@ function duplicateScopeSummary(
     { key: 'identity-plugin-config', label: 'Identity plugin configurations', count: asArray(scope.pluginIdentityConfigs).length, selected: options.copyIdentityPluginConfig },
     { key: 'language-packs', label: 'Language-pack installations', count: asArray(scope.languagePacks).length, selected: options.copyLanguage },
     { key: 'locale-preferences', label: 'Locale preferences', count: asArray(scope.localePreferences).length, selected: options.copyLanguage },
-    { key: 'archive-policy', label: 'Archive scope-policy entries', count: archivePolicyCount, selected: options.copyArchivePolicy },
+    { key: 'archive-policy', label: 'Archive policy entries', count: archivePolicyCount, selected: options.copyArchivePolicy },
     { key: 'archive-enrollment', label: 'Explicit archive enrollments', count: archiveEnrollmentCount, selected: options.copyArchivePolicy },
     { key: 'groups', label: 'Direct group attachments', count: directGroups.length, selected: options.copyGroups },
     { key: 'roles', label: 'Active role assignments', count: activeAssignments.length, selected: options.copyAccess },
@@ -523,7 +522,7 @@ function DeleteScopeDrawer(props: {
   const [form] = Form.useForm<DeleteScopeFormValues>();
   const scopeId = stringValue(props.scope.id);
   const scopeKind = stringValue(props.scope.kind);
-  const scopeName = stringValue(props.scope.name, scopeId || 'scope');
+  const scopeName = stringValue(props.scope.name, scopeId || 'Shared Settings');
   const confirmationText = stringValue(Form.useWatch('confirmationText', form));
   const canDelete = Boolean(scopeId && scopeKind !== 'GLOBAL');
   useEffect(() => {
@@ -533,14 +532,14 @@ function DeleteScopeDrawer(props: {
   }, [form, props.open, scopeId]);
 
   return (
-    <Drawer title="Delete this shared setting" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+    <Drawer title="Delete these Shared Settings" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
       {!canDelete ? (
-        <Alert type="warning" showIcon message="The main shared setting cannot be deleted." />
+        <Alert type="warning" showIcon message="The account defaults are required." />
       ) : (
         <Form<DeleteScopeFormValues> layout="vertical" form={form} onFinish={() => void props.runAction({
           actionId: 'scope.delete',
           body: { scopeId, confirm: true },
-          successMessage: 'Scope deleted.',
+          successMessage: 'Shared Settings deleted.',
           validateResult: validateScopeDeleteResult,
           onSuccess: () => {
             form.resetFields();
@@ -581,11 +580,11 @@ function validateScopeDeleteResult(result: unknown): string | null {
     return null;
   }
 
-  const scopeId = stringValue(record.scopeId, 'the selected scope');
+  const scopeId = stringValue(record.scopeId, 'the selected entry');
   const blockers = formatScopeDeleteBlockers(asRecord(record.blockers));
   return blockers
-    ? `Scope ${scopeId} was not deleted. Related scope data remains: ${blockers}.`
-    : `Scope ${scopeId} was not deleted.`;
+    ? `Shared Settings ${scopeId} could not be deleted. Related data remains: ${blockers}.`
+    : `Shared Settings ${scopeId} could not be deleted.`;
 }
 
 function formatScopeDeleteBlockers(blockers: JsonRecord): string {
@@ -608,7 +607,6 @@ function formatScopeDeleteBlockers(blockers: JsonRecord): string {
 }
 
 export function ScopeDetail(props: {
-  inlinePlugins?: boolean;
   scope: JsonRecord;
   actions: OperatorConsoleActionDescriptor[];
   runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
@@ -619,16 +617,15 @@ export function ScopeDetail(props: {
 }): ReactElement {
   const [params] = useSearchParams();
   const scopeId = stringValue(props.scope.id);
-  const linkedTab = params.get('scopeId') === scopeId && params.get('scopeTab') === 'ai' ? 'ai' : 'plugins';
+  const requestedTab = params.get('scopeTab');
+  const linkedTab = params.get('scopeId') === scopeId && (requestedTab === 'ai' || requestedTab === 'language' || requestedTab === 'archive')
+    ? requestedTab : 'plugins';
   const [activeDrawer, setActiveDrawer] = useState<ScopeConfigDrawer>(linkedTab);
   const pluginStore = useOptionalPageData<JsonRecord>(activeDrawer === 'plugins'
     ? withQueryParams('/api/v1/plugin-store/installed', { runtimeBindingId: props.runtimeBindingId })
     : null, props.refreshKey, props.onAuthLost);
   const language = useOptionalPageData<JsonRecord>(activeDrawer === 'language'
     ? withQueryParams('/api/v1/language-packs/control-panel', { runtimeBindingId: props.runtimeBindingId })
-    : null, props.refreshKey, props.onAuthLost);
-  const archivePolicy = useOptionalPageData<JsonRecord>(activeDrawer === 'archive'
-    ? withQueryParams('/api/v1/chat/archive-policy', { runtimeBindingId: props.runtimeBindingId })
     : null, props.refreshKey, props.onAuthLost);
   useEffect(() => {
     setActiveDrawer(linkedTab);
@@ -649,10 +646,12 @@ export function ScopeDetail(props: {
         <Typography.Text type="secondary">People in any of its groups count as its members: one welcome per person, member preferences, and groups added under it join it.</Typography.Text></span>
     </Space>}
     <Tabs activeKey={activeDrawer} onChange={key => setActiveDrawer(key as ScopeConfigDrawer)} items={[
-      { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel inline={props.inlinePlugins} scope={props.scope} pluginStore={asRecord(data)} actions={props.actions} runAction={props.runAction} refreshKey={props.refreshKey} runtimeBindingId={props.runtimeBindingId} onAuthLost={props.onAuthLost} onChanged={props.onChanged} />}</AsyncBoundary> },
+      { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel scope={props.scope} pluginStore={asRecord(data)} runtimeBindingId={props.runtimeBindingId} />}</AsyncBoundary> },
       { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
       { key:'ai', label:'AI', children:<ScopeAiLocalitySetting key={scopeId} scope={props.scope} runAction={props.runAction} /> },
-      { key:'archive', label:'Archive', children:<AsyncBoundary state={archivePolicy}>{data => <ScopeArchivePanel scope={props.scope} policy={asRecord(asRecord(data).policy ?? data)} runtimeBindingId={props.runtimeBindingId} onChanged={props.onChanged} />}</AsyncBoundary> }
+      { key:'archive', label:'Archive', children:<Button href={withQueryParams('/settings/archive', {
+        runtimeBindingId: props.runtimeBindingId, scopeId
+      })}>Open Archive policy</Button> }
     ]} />
   </Space>;
 }
@@ -662,7 +661,7 @@ function scopeKindLabel(kind: unknown): string {
   if (value === 'GLOBAL') return 'Everything';
   if (value === 'GROUP_LIKE') return 'Group';
   const text = value.replace(/_LIKE$/, '').replace(/_/g, ' ').toLowerCase();
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Shared setting';
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Shared Settings entry';
 }
 
 function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
@@ -675,70 +674,14 @@ function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
         { label: 'Plugins on', value: `${instances.filter(instance => instance.enabled === true).length} of ${instances.length}` },
         { label: 'People with a role', value: String(asArray(props.scope.roleAssignments).length) },
         { label: 'Language packs', value: String(asArray(props.scope.languagePacks).length) },
-        { label: 'Shared setting ID', value: null, copy: stringValue(props.scope.id), technical: true }
+        { label: 'Shared Settings ID', value: null, copy: stringValue(props.scope.id), technical: true }
       ]} />
     </div>
   );
 }
 
-function ScopeConfigMenu(props: {
-  scope: JsonRecord;
-  onOpen: (drawer: ScopeConfigDrawer) => void;
-}): ReactElement {
-  const instances = asArray(props.scope.pluginInstances).map(asRecord);
-  const enabledPlugins = instances.filter((instance) => instance.enabled === true).length;
-  const roleAssignments = asArray(props.scope.roleAssignments).length;
-  const locale = scopeCurrentLocale(props.scope, {});
-  const rows: Array<{ key: ScopeConfigDrawer; title: string; detail: string; tags: string[] }> = [
-    {
-      key: 'plugins',
-      title: 'Plugins',
-      detail: `${countLabel(instances.length, 'scope plugin')}, ${countLabel(enabledPlugins, 'enabled plugin')}.`,
-      tags: enabledPlugins ? ['enabled'] : ['none enabled']
-    },
-    {
-      key: 'roles',
-      title: 'Roles',
-      detail: `${countLabel(roleAssignments, 'role assignment')} on this scope.`,
-      tags: roleAssignments ? ['assigned'] : ['none']
-    },
-    {
-      key: 'language',
-      title: 'Language',
-      detail: locale ? `Current locale: ${locale}.` : 'No scope-specific locale is set.',
-      tags: locale ? [locale] : ['default']
-    },
-    {
-      key: 'archive',
-      title: 'Chat Archive',
-      detail: 'Open to review this scope’s archive policy.',
-      tags: ['on demand']
-    }
-  ];
-  return (
-    <section className="scope-config-menu">
-      <Typography.Title level={5}>Configuration</Typography.Title>
-      <div className="scope-config-grid">
-        {rows.map((row) => (
-          <article className="resource-list-item scope-config-row" key={row.key}>
-            <div className="scope-config-row-main">
-              <Typography.Text strong>{row.title}</Typography.Text>
-              <Typography.Text type="secondary">{row.detail}</Typography.Text>
-              <Space size={4} wrap className="tag-list">
-                {row.tags.map((tag) => <Tag key={tag}>{tag}</Tag>)}
-              </Space>
-            </div>
-            <Button icon={<Settings size={15} />} onClick={() => props.onOpen(row.key)}>Manage</Button>
-          </article>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function ScopePluginPanel(props: { inline?: boolean | undefined; scope: JsonRecord; pluginStore: JsonRecord; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; refreshKey: number; runtimeBindingId: string; onAuthLost: () => void; onChanged: () => void }): ReactElement {
+function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; runtimeBindingId: string }): ReactElement {
   const [query, setQuery] = useState('');
-  const [editingPlugin, setEditingPlugin] = useState<string | null>(null);
   const pluginRows = installedPlugins(props.pluginStore);
   const instances = asArray(props.scope.pluginInstances).map(asRecord);
   const scopeId = stringValue(props.scope.id);
@@ -752,10 +695,6 @@ function ScopePluginPanel(props: { inline?: boolean | undefined; scope: JsonReco
     : pluginRows;
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      {props.inline && editingPlugin ? <>
-        <Button icon={<ArrowLeft size={15} />} onClick={() => setEditingPlugin(null)}>All plugins</Button>
-        <InlineScopePluginSettings {...props} pluginId={editingPlugin} pluginName={stringValue(pluginRows.find(row => stringValue(row.pluginId) === editingPlugin)?.name)} scopeId={scopeId} />
-      </> : <>
       {pluginRows.length >= 8 ? (
         <Input.Search
           allowClear
@@ -775,28 +714,13 @@ function ScopePluginPanel(props: { inline?: boolean | undefined; scope: JsonReco
             <EntityRow key={pluginId || index} className="scope-plugin-row"
               leading={<RowIcon tone={enabled ? 'neutral' : 'warning'}><Puzzle size={17} /></RowIcon>}
               title={pluginName}
-              subtitle={stringValue(plugin.description, 'Settings and tools for this shared setting.')}
+              subtitle={stringValue(plugin.description, 'Settings and tools for these Shared Settings.')}
               meta={<StatusLabel tone={enabled ? 'ok' : 'neutral'}>{enabled ? 'On' : 'Off'}</StatusLabel>}
               trailing={<Space size={4} wrap>
-                <Switch size="small" checked={enabled} disabled={!scopeId || !pluginId} aria-label={`${pluginName} on or off`}
-                  onChange={(next) => void props.runAction(next
-                    ? { actionId: 'plugin.enable', body: { pluginId, scopeId }, confirm: true, confirmTitle: `Turn on ${pluginName}?`, confirmContent: `${pluginName} starts working in ${stringValue(props.scope.name, 'this shared setting')}.`, successMessage: `${pluginName} turned on.` }
-                    : { actionId: 'plugin.disable', body: { pluginId, scopeId }, confirm: true, confirmTitle: `Turn off ${pluginName}?`, confirmContent: `${pluginName} stops working in ${stringValue(props.scope.name, 'this shared setting')}. Its settings are kept.`, successMessage: `${pluginName} turned off.` })} />
                 {quotaRows.length ? <PluginQuotaUsageDrawer pluginId={pluginId} scopeId={scopeId} rows={quotaRows} /> : null}
-                {instance ? (
-                  props.inline ? <Button size="small" icon={<Settings size={14}/>} onClick={() => setEditingPlugin(pluginId)}>Settings</Button> : <PluginSettingsLink
-                    pluginId={pluginId}
-                    pluginName={pluginName}
-                    scopeId={scopeId}
-                    scopeName={stringValue(props.scope.name, scopeId)}
-                    actions={props.actions}
-                    runAction={props.runAction}
-                    runtimeBindingId={props.runtimeBindingId}
-                    refreshKey={props.refreshKey}
-                    onAuthLost={props.onAuthLost}
-                    onChanged={props.onChanged}
-                  />
-                ) : null}
+                <Button size="small" icon={<Settings size={14} />} disabled={!pluginId || !scopeId}
+                  href={withQueryParams(pluginSettingsPath(pluginId), { runtimeBindingId: props.runtimeBindingId, scopeId })}
+                >Settings</Button>
               </Space>}
             />
           );
@@ -804,15 +728,8 @@ function ScopePluginPanel(props: { inline?: boolean | undefined; scope: JsonReco
       </div>
       {!pluginRows.length ? <Typography.Text type="secondary">No downloaded plugins are available.</Typography.Text> : null}
       {pluginRows.length && !visiblePluginRows.length ? <Typography.Text type="secondary">No matching plugins.</Typography.Text> : null}
-      </>}
     </Space>
   );
-}
-
-function InlineScopePluginSettings(props: { pluginId: string; pluginName: string; scopeId: string; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; actions: OperatorConsoleActionDescriptor[] }): ReactElement {
-  const controls = useOptionalPageData<{ controls: ControlValueResponse[]; locale?: string }>(withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId }), props.refreshKey, props.onAuthLost);
-  const actions = useOperatorActionRunner(undefined, props.runtimeBindingId);
-  return <AsyncBoundary state={controls}>{data => <PluginConfigEditor key={`${props.pluginId}:${props.scopeId}`} {...props} communityLocale={data.locale ?? 'en'} controls={data.controls} runAction={actions.runAction} reloadControls={controls.reload} onChanged={() => {}} />}</AsyncBoundary>;
 }
 
 function PluginQuotaUsageDrawer(props: { pluginId: string; scopeId: string; rows: JsonRecord[] }): ReactElement {
@@ -868,30 +785,13 @@ function PluginQuotaUsageList(props: { scopeId: string; rows: JsonRecord[] }): R
   );
 }
 
-function PluginSettingsLink(props: {
-  pluginId: string;
-  pluginName: string;
-  scopeId: string;
-  scopeName: string;
-  actions: OperatorConsoleActionDescriptor[];
-  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
-  runtimeBindingId: string;
-  refreshKey: number;
-  onAuthLost: () => void;
-  onChanged: () => void;
-}): ReactElement {
-  const navigate = useNavigate();
-  return <Button size="small" icon={<Settings size={14} />} disabled={!props.pluginId || !props.scopeId}
-    onClick={() => navigate(withQueryParams(pluginSettingsPath(props.pluginId), { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId }))}>Settings</Button>;
-}
-
 function ScopeTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
   const [value, setValue] = useState<string | null>(stringValue(props.scope.configuredTimezone ?? props.scope.timezone) || null);
   const [resolution, setResolution] = useState(props.scope);
   const [saving, setSaving] = useState(false);
   const source = asRecord(resolution.timezoneSource);
   return <Space direction="vertical">
-    <Typography.Text>Scope timezone</Typography.Text>
+    <Typography.Text>Timezone</Typography.Text>
     <TimezoneInput value={value} disabled={saving} loading={saving} onChange={(timezone) => {
       const previous = value;
       setValue(timezone);
@@ -900,7 +800,7 @@ function ScopeTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<
         actionId: 'scope.timezone',
         body: { scopeId: stringValue(props.scope.id), timezone },
         refreshOnSuccess: false,
-        successMessage: 'Scope timezone saved.'
+        successMessage: 'Timezone saved.'
       }).then((result) => {
         if (result) setResolution(result);
         else setValue(previous);
@@ -943,10 +843,10 @@ function ScopeAiLocalitySetting(props: { scope: JsonRecord; runAction: ReturnTyp
         }}
       />
       <Typography.Text>Keep AI on local models</Typography.Text>
-      {inherited ? <Tag>Set by a parent scope</Tag> : null}
+      {inherited ? <Tag>Inherited from parent Shared Settings</Tag> : null}
     </Space>
     <Typography.Text type="secondary">
-      When on, no group content from this scope or its children goes to a cloud AI provider. Assistant conversations need a cloud
+      When on, no group content from this Shared Settings entry or its children goes to a cloud AI provider. Assistant conversations need a cloud
       account, so they stop here with the assistant&apos;s failure reply, and humour recognition does not escalate.
     </Typography.Text>
   </Space>;
@@ -964,7 +864,7 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
         value={currentLocale || undefined}
         style={{ minWidth: 280 }}
         options={choices.map((choice) => ({ value: choice.locale, label: choice.label }))}
-        onChange={(locale) => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'SCOPE', subjectId: scopeId, locale }, confirm: true, successMessage: 'Scope language saved.' })}
+        onChange={(locale) => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'SCOPE', subjectId: scopeId, locale }, confirm: true, successMessage: 'Language saved.' })}
       />
       <ScopeTimezoneSetting key={scopeId} scope={props.scope} runAction={props.runAction} />
       <ResourceList
@@ -980,7 +880,7 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
                 actionId: 'language.install',
                 body: { sourcePath: stringValue(pack.sourcePath), scope: { kind: 'SCOPE', subjectId: scopeId } },
                 confirm: true,
-                successMessage: 'Language pack installed for scope.'
+                successMessage: 'Language pack installed for these Shared Settings.'
               })}
             >
               Install
@@ -993,92 +893,8 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
   );
 }
 
-function ScopeArchivePanel(props: { scope: JsonRecord; policy: JsonRecord; runtimeBindingId: string; onChanged: () => void }): ReactElement {
-  const { message, modal } = App.useApp();
-  const scopeId = stringValue(props.scope.id);
-  const archiveAllGroupScopes = props.policy.archiveAllManagedGroups !== false;
-  const communityAccessAllScopes = props.policy.communityMemberAccess !== false;
-  const scopeIds = new Set(asArray(props.policy.scopeIds).map(String));
-  const included = archiveAllGroupScopes || scopeIds.has(scopeId);
-  const scopePolicy = asRecord(asRecord(props.policy.scopePolicies)[scopeId]);
-  const communityMemberAccess = communityAccessAllScopes || scopePolicy.communityMemberAccess === true;
-  const save = async (nextPolicy: JsonRecord) => {
-    try {
-      await api('/api/v1/chat/archive-policy', { method: 'POST', bodyJson: {
-        ...nextPolicy,
-        runtimeBindingId: props.runtimeBindingId
-      } });
-      message.success('Archive policy saved.');
-      props.onChanged();
-    } catch (error) {
-      message.error(errorMessage(error));
-    }
-  };
-  const saveScopeKey = (key: string, value: unknown) => {
-    const nextPolicy = { ...props.policy, scopePolicies: { ...asRecord(props.policy.scopePolicies), [scopeId]: { ...scopePolicy, [key]: value } } };
-    if (['includeCommands', 'includeBotMessages', 'communityMemberAccess'].includes(key)) {
-      const isAccessChange = key === 'communityMemberAccess';
-      modal.confirm({
-        title: isAccessChange
-          ? 'Change community member archive access'
-          : 'Change archive capture',
-        content: isAccessChange
-          ? 'This changes whether community members can read child-group archives for this scope when the global toggle is off.'
-          : 'This changes what content is captured into the archive.',
-        okButtonProps: { danger: true },
-        onOk: () => void save(nextPolicy)
-      });
-      return;
-    }
-    void save(nextPolicy);
-  };
-  const saveRetentionDays = (value: number | string | null) => {
-    const nextPolicy = { ...props.policy };
-    if (typeof value === 'number') nextPolicy.retentionDays = value;
-    else delete nextPolicy.retentionDays;
-    void save(nextPolicy);
-  };
-  return (
-    <Space direction="vertical" size="middle" className="full-width">
-      <Checkbox disabled={archiveAllGroupScopes} checked={included} onChange={(event) => {
-        const nextScopeIds = new Set(scopeIds);
-        if (event.target.checked) nextScopeIds.add(scopeId);
-        else nextScopeIds.delete(scopeId);
-        void save({ ...props.policy, scopeIds: [...nextScopeIds] });
-      }}>Archive this scope</Checkbox>
-      {archiveAllGroupScopes ? <Typography.Text type="secondary">Global toggle enabled: chat archiving is on for all group scopes.</Typography.Text> : null}
-      <Space direction="vertical" size={4}>
-        <InputNumber min={1} max={3650} value={typeof props.policy.retentionDays === 'number' ? props.policy.retentionDays : null} onChange={saveRetentionDays} addonAfter="retention days" />
-        <Typography.Text type="secondary">Leave blank for indefinite message/search retention. Large media keeps the separate bulky-media retention rule.</Typography.Text>
-      </Space>
-      <Checkbox disabled={communityAccessAllScopes} checked={communityMemberAccess} onChange={(event) => saveScopeKey('communityMemberAccess', event.target.checked)}>Community member archive access</Checkbox>
-      {communityAccessAllScopes ? <Typography.Text type="secondary">Global toggle enabled: community member access is on for all managed community scopes.</Typography.Text> : null}
-      <Checkbox checked={Boolean(scopePolicy.includeCommands)} onChange={(event) => saveScopeKey('includeCommands', event.target.checked)}>Include commands</Checkbox>
-      <Checkbox checked={Boolean(scopePolicy.includeBotMessages)} onChange={(event) => saveScopeKey('includeBotMessages', event.target.checked)}>Include bot messages</Checkbox>
-    </Space>
-  );
-}
-
 function countLabel(count: number, singular: string, plural?: string): string {
   return `${count} ${count === 1 ? singular : (plural ?? `${singular}s`)}`;
-}
-
-function scopeArchiveSummary(scope: JsonRecord, policy: JsonRecord): { detail: string; tags: string[] } {
-  const scopeId = stringValue(scope.id);
-  const archiveAllGroupScopes = policy.archiveAllManagedGroups !== false;
-  const scopeIds = new Set(asArray(policy.scopeIds).map(String));
-  const included = archiveAllGroupScopes || scopeIds.has(scopeId);
-  const scopePolicy = asRecord(asRecord(policy.scopePolicies)[scopeId]);
-  const retention = typeof policy.retentionDays === 'number' ? `${policy.retentionDays} day retention` : 'indefinite retention';
-  const tags = [
-    archiveAllGroupScopes ? 'global capture' : included ? 'included' : 'not included',
-    retention,
-    scopePolicy.includeCommands ? 'commands' : 'no commands'
-  ];
-  const detail = included
-    ? `Archive capture is on with ${retention}.`
-    : `Archive capture is off with ${retention}.`;
-  return { detail, tags };
 }
 
 function flattenScopeTreeRecords(nodes: unknown[]): JsonRecord[] {
@@ -1167,7 +983,7 @@ function ScopeHierarchyTitle(props: { scope: JsonRecord; selected: boolean }): R
   return (
     <div className={['scope-hierarchy-row', props.selected ? 'selected' : ''].filter(Boolean).join(' ')}>
       <div className="scope-hierarchy-row-main">
-        <Typography.Text strong>{stringValue(props.scope.name, scopeId || 'Scope')}</Typography.Text>
+        <Typography.Text strong>{stringValue(props.scope.name, scopeId || 'Shared Settings')}</Typography.Text>
         <Tag>{scopeKindLabel(props.scope.kind)}</Tag>
       </div>
       <Typography.Text type="secondary" className="scope-hierarchy-row-meta">{meta.join(' / ')}</Typography.Text>
@@ -1181,7 +997,7 @@ function scopeGroupCount(scope: JsonRecord): number {
 }
 
 function scopeLabel(scope: JsonRecord): string {
-  return [scope.name ?? scope.id ?? 'Scope', scope.kind, scope.id].filter(Boolean).map(String).join(' / ');
+  return [scope.name ?? scope.id ?? 'Shared Settings', scope.kind, scope.id].filter(Boolean).map(String).join(' / ');
 }
 
 function installedPlugins(store: JsonRecord): JsonRecord[] {
@@ -1246,12 +1062,12 @@ function providerLabel(provider: string): string {
 function quotaScopeLabel(row: JsonRecord, scopeId: string): string {
   const scopeKey = stringValue(row.scopeKey);
   if (!scopeKey || scopeKey === scopeId) {
-    return 'This scope';
+    return 'This Shared Settings entry';
   }
   if (scopeKey === '__global__') {
     return 'Account-wide';
   }
-  return `Scope ${scopeKey}`;
+  return `Shared Settings ${scopeKey}`;
 }
 
 function quotaUsageIdentityLabel(identity: JsonRecord): string {

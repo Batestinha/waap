@@ -10,7 +10,7 @@ export function TimezoneInput(props: {
   const options = useMemo(() => [...new Set(['UTC', ...Intl.supportedValuesOf('timeZone'), ...(props.value ? [props.value] : [])])]
     .sort().map((timezone) => ({ value: timezone, label: timezone.replaceAll('_', ' ') })), [props.value]);
   return <Select
-    aria-label="Scope timezone"
+    aria-label="Shared Settings time zone"
     showSearch
     allowClear
     optionFilterProp="label"

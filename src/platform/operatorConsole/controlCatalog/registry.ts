@@ -529,7 +529,7 @@ export class ControlCatalogService {
     if (!scopeId) {
       return this.valueResponse(descriptor, staticDefaultValue, 'default', {
         defaultValue: staticDefaultValue,
-        validationWarnings: ['Select a scope to read or write plugin config.']
+        validationWarnings: ['Choose Shared Settings to view or change plugin configuration.']
       });
     }
     await this.assertScopeBelongsToInstance(scopeId, runtime.whatsAppAccountId);
@@ -1067,7 +1067,7 @@ export class ControlCatalogService {
         return;
       }
     }
-    throw httpError(404, `Unknown scope: ${scopeId}`);
+    throw httpError(404, `Shared Settings entry not found: ${scopeId}`);
   }
 
   /** A default shown or stored for a scope starts in the scope's language when the plugin ships it. */

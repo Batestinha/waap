@@ -387,7 +387,7 @@ function PluginPackagePanel(props: { names: Map<string, string>; plugin: JsonRec
     title: props.plugin.removalPending === true ? 'Continue plugin removal' : 'Remove plugin',
     content: props.plugin.removalPending === true
       ? `Check whether ${pluginId} has drained and finalize its removal?`
-      : `Remove ${pluginId}${forceRemove ? ' and affected scopes/dependents' : ''}?`,
+      : `Remove ${pluginId}${forceRemove ? ' and disable it and its dependents in affected Shared Settings' : ''}?`,
     okButtonProps: { danger: true },
     onOk: () => run('/api/v1/plugins/remove', {
       pluginId,
@@ -443,7 +443,7 @@ function PluginPackagePanel(props: { names: Map<string, string>; plugin: JsonRec
             <Button onClick={() => void run('/api/v1/plugins/trust', { pluginId, trustLevel }, 'Plugin trust saved.')}>Set trust</Button>
           </Space>
           <Space wrap>
-            <Checkbox checked={forceRemove} onChange={(event) => setForceRemove(event.target.checked)}>Force remove affected scopes</Checkbox>
+            <Checkbox checked={forceRemove} onChange={(event) => setForceRemove(event.target.checked)}>Also disable this plugin and its dependents in Shared Settings</Checkbox>
             <Checkbox checked={purgeData} onChange={(event) => setPurgeData(event.target.checked)}>Purge data</Checkbox>
             <Button danger icon={<Trash2 size={15} />} onClick={remove}>Remove</Button>
           </Space>
@@ -543,7 +543,7 @@ function PluginHealthPanels(props: { plugin: JsonRecord; detail: Record<string, 
           <Descriptions.Item label="Installed"><StatusTag value={props.plugin.installed ? 'yes' : 'no'} /></Descriptions.Item>
           <Descriptions.Item label="Last verified">{stringValue(props.plugin.lastVerifiedAt, 'not recently verified')}</Descriptions.Item>
           <Descriptions.Item label="Runtime skipped"><StatusTag value={skipped.length ? 'yes' : 'no'} /></Descriptions.Item>
-          <Descriptions.Item label="Enabled scopes">{asArray(props.detail.enabledScopes).length}</Descriptions.Item>
+          <Descriptions.Item label="Shared Settings with this plugin enabled">{asArray(props.detail.enabledScopes).length}</Descriptions.Item>
           <Descriptions.Item label="Core API version">{stringValue(props.detail.coreApiVersion)}</Descriptions.Item>
         </Descriptions>
         <ResourceList rows={skipped} />

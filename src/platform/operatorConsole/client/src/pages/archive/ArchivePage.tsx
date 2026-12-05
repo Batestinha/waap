@@ -5,10 +5,10 @@ import '@topomare/archive-ui/styles.css';
 import { z } from 'zod';
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Card, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Modal, Select, Skeleton, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Card, Checkbox, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Modal, Select, Skeleton, Space, Statistic, Switch, Tag, Tabs, Tooltip, Typography } from 'antd';
 import { CheckSquare, ChevronLeft, Download, ExternalLink, Eye, History, MessageCircle, RefreshCw, Search, Settings, Trash2, UserRound, Users, X } from 'lucide-react';
 import { EmptyState, EntityRow, FilterBar, RowIcon, Section, StatusLabel, Toolbar, formatWhen, sentenceCase } from '../../components/modern';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
@@ -16,7 +16,7 @@ import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import { ResourceView } from '../../components/ResourceView';
 import { StringListInput, type StringListInputOption } from '../../components/SchemaForm';
 import { StatusTag } from '../../components/StatusTag';
-import { asArray, asRecord, formatCell, stringValue } from '../../components/value';
+import { asArray, asRecord, formatCell, stringValue, type JsonRecord } from '../../components/value';
 import type { ChatArchiveMessagePage, ChatArchiveState } from '../../types';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
 import {
@@ -162,6 +162,10 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
   return <>
     {management && <Space className="full-width" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
       <Button icon={<ChevronLeft size={16} />} onClick={() => {
+        if (options.management === true) {
+          navigate(withQueryParams('/whatsapp/archive', { runtimeBindingId }));
+          return;
+        }
         const params = new URLSearchParams(location.search); ['manage', 'tab', 'cursor', 'authorWid', 'pageSize'].forEach(key => params.delete(key)); onNavigate(params);
       }}>{text.back}</Button>
       <Select aria-label="Language / Idioma" value={language} onChange={setLanguage} options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} />
@@ -183,6 +187,8 @@ function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
   const [historyReplayRunning, setHistoryReplayRunning] = useState(false);
   const [chatSort, setChatSort] = useState<ArchiveChatSort>(DEFAULT_ARCHIVE_CHAT_SORT);
   const [chatQuery, setChatQuery] = useState('');
+  const [policyParams, setPolicyParams] = useSearchParams();
+  const scopeId = policyParams.get('scopeId');
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const archive = useOptionalPageData<ChatArchiveState>(
     runtimeBindingId ? withQueryParams('/api/v1/chat/archive', { runtimeBindingId }) : null,
@@ -196,6 +202,9 @@ function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
   );
   const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const rendererOptions = asRecord(props.page.rendererOptions);
+  const archiveView = stringValue(rendererOptions.archiveView);
+  const showPolicy = archiveView !== 'management';
+  const showManagement = archiveView !== 'policy';
   const exportApiPath = normalizeArchiveExportApiPath(rendererOptions.exportApiPath);
   const historyConversations = useMemo(
     () => archiveHistoryCandidates(archive.data?.historyCandidates, groupTree.data),
@@ -274,9 +283,24 @@ function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
         return (
           <div className="m-page m-page-narrow archive-policy-page">
             <ArchiveSummary data={data} onRefresh={() => { archive.reload(); groupTree.reload(); }} />
+            {showPolicy ? <>
             <ArchivePolicy policy={data.policy} runtimeBindingId={runtimeBindingId} onChanged={archive.reload}
-              scopes={asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed shared setting') }))} />
-            <ArchiveHistoryBackfillCard
+              scopes={asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed Shared Settings entry') }))} />
+            <Section title="Policy for Shared Settings">
+              <Select className="full-width" aria-label="Shared Settings entry" placeholder="Choose Shared Settings"
+                value={scopeId} showSearch optionFilterProp="label" options={asArray(scopes.data).map(asRecord).map(entry => ({
+                  value: stringValue(entry.id), label: stringValue(entry.name, 'Unnamed Shared Settings entry')
+                }))} onChange={id => {
+                  const next = new URLSearchParams(policyParams);
+                  next.set('scopeId', id);
+                  setPolicyParams(next);
+                }} />
+              {scopeId && asArray(scopes.data).some(entry => asRecord(entry).id === scopeId)
+                ? <ArchiveEntryPolicy key={scopeId} scopeId={scopeId} policy={asRecord(data.policy)}
+                  runtimeBindingId={runtimeBindingId} onChanged={archive.reload} /> : null}
+            </Section>
+            </> : null}
+            {showManagement ? <><ArchiveHistoryBackfillCard
               groups={historyConversations}
               loading={groupTree.loading}
               error={groupTree.error}
@@ -306,6 +330,7 @@ function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
                 searching={Boolean(query)}
               />
             </Section>
+            </> : null}
           </div>
         );
       }}
@@ -410,7 +435,7 @@ function ArchiveHistoryBackfillCard(props: {
           />
         </Space>
         <ArchiveHistorySelectionSection
-          title="Groups in shared settings"
+          title="Groups covered by Shared Settings"
           groups={scopedGroups}
           placeholder="Select groups"
           selectedChatIds={props.selectedChatIds}
@@ -418,7 +443,7 @@ function ArchiveHistoryBackfillCard(props: {
         />
         {unscopedManagedGroups.length > 0 ? (
           <ArchiveHistorySelectionSection
-            title="Managed groups without shared settings"
+            title="Managed groups without Shared Settings"
             groups={unscopedManagedGroups}
             placeholder="Select groups"
             selectedChatIds={props.selectedChatIds}
@@ -845,7 +870,7 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
   const { message } = App.useApp();
   const record = asRecord(props.policy);
   const scopeIds = asArray(record.scopeIds).map(String);
-  const scopeOptions = [...props.scopes, ...scopeIds.filter(id => !props.scopes.some(scope => scope.value === id)).map(id => ({ value: id, label: 'A shared setting that no longer exists' }))];
+  const scopeOptions = [...props.scopes, ...scopeIds.filter(id => !props.scopes.some(scope => scope.value === id)).map(id => ({ value: id, label: 'A Shared Settings entry that no longer exists' }))];
   return (
     <Section title="What the bot keeps" description="Which conversations the archive stores, who can read them, and for how long. Changes save straight away.">
       <Form
@@ -882,7 +907,7 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
         }}
       >
         <Form.Item className="schema-form-item schema-form-item-inline" name="archiveAllManagedGroups" label="Archive every managed group" valuePropName="checked"
-          extra="Keeps messages from every group the bot manages, even when a shared setting has archiving turned off.">
+          extra="Keeps messages from every group the bot manages, even when a Shared Settings entry has archiving turned off.">
           <Switch />
         </Form.Item>
         <Form.Item className="schema-form-item schema-form-item-inline" name="archivePrivateChats" label="Archive private chats" valuePropName="checked"
@@ -890,19 +915,69 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
           <Switch />
         </Form.Item>
         <Form.Item className="schema-form-item schema-form-item-inline" name="communityMemberAccess" label="Let community members read their groups" valuePropName="checked"
-          extra="Community members can read the archives of the community's groups, even where a shared setting turns this off.">
+          extra="Community members can read the archives of the community's groups, even where a Shared Settings entry turns this off.">
           <Switch />
         </Form.Item>
         <Form.Item className="schema-form-item schema-form-item-inline" name="retentionDays" label="Keep messages for"
           extra="Leave empty to keep messages forever. Large media follows its own, shorter rule.">
           <InputNumber min={1} max={3650} addonAfter="days" placeholder="Forever" />
         </Form.Item>
-        <Form.Item className="schema-form-item schema-form-item-inline" name="scopeIds" label="Also archive these shared settings"
-          extra="Groups in these shared settings are archived even when the switches above are off.">
+        <Form.Item className="schema-form-item schema-form-item-inline" name="scopeIds" label="Also archive these Shared Settings"
+          extra="Groups in these Shared Settings are archived even when the switches above are off.">
           <StringListInput mode="multiple" allowClear placeholder="None" options={scopeOptions} optionFilterProp="label" />
         </Form.Item>
       </Form>
     </Section>
+  );
+}
+
+function ArchiveEntryPolicy(props: { scopeId: string; policy: JsonRecord; runtimeBindingId: string; onChanged: () => void }): ReactElement {
+  const { message, modal } = App.useApp();
+  const { scopeId } = props;
+  const [saving, setSaving] = useState(false);
+  const communityAccessAllScopes = props.policy.communityMemberAccess !== false;
+  const scopePolicy = asRecord(asRecord(props.policy.scopePolicies)[scopeId]);
+  const communityMemberAccess = communityAccessAllScopes || scopePolicy.communityMemberAccess === true;
+  const save = async (nextPolicy: JsonRecord) => {
+    setSaving(true);
+    try {
+      await api('/api/v1/chat/archive-policy', { method: 'POST', bodyJson: {
+        ...nextPolicy,
+        runtimeBindingId: props.runtimeBindingId
+      } });
+      message.success('Archive policy saved.');
+      props.onChanged();
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const saveScopeKey = (key: string, value: unknown) => {
+    const nextPolicy = { ...props.policy, scopePolicies: { ...asRecord(props.policy.scopePolicies), [scopeId]: { ...scopePolicy, [key]: value } } };
+    if (['includeCommands', 'includeBotMessages', 'communityMemberAccess'].includes(key)) {
+      const isAccessChange = key === 'communityMemberAccess';
+      modal.confirm({
+        title: isAccessChange
+          ? 'Change community member archive access'
+          : 'Change archive capture',
+        content: isAccessChange
+          ? 'This changes whether community members can read child-group archives for this Shared Settings entry when account-wide access is off.'
+          : 'This changes what content is captured into the archive.',
+        okButtonProps: { danger: true },
+        onOk: () => save(nextPolicy)
+      });
+      return;
+    }
+    void save(nextPolicy);
+  };
+  return (
+    <Space direction="vertical" size="middle" className="full-width">
+      <Checkbox disabled={saving || communityAccessAllScopes} checked={communityMemberAccess} onChange={(event) => saveScopeKey('communityMemberAccess', event.target.checked)}>Community member archive access</Checkbox>
+      {communityAccessAllScopes ? <Typography.Text type="secondary">The account policy lets community members read their groups’ archives.</Typography.Text> : null}
+      <Checkbox disabled={saving} checked={Boolean(scopePolicy.includeCommands)} onChange={(event) => saveScopeKey('includeCommands', event.target.checked)}>Include commands</Checkbox>
+      <Checkbox disabled={saving} checked={Boolean(scopePolicy.includeBotMessages)} onChange={(event) => saveScopeKey('includeBotMessages', event.target.checked)}>Include bot messages</Checkbox>
+    </Space>
   );
 }
 

@@ -1,3 +1,6 @@
+import { useSearchParams } from 'react-router-dom';
+import { NativeOperationStatus } from '../groups/NativeOperationStatus';
+import { withQueryParams } from '../../api/client';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Segmented, Select, Skeleton, Typography } from 'antd';
@@ -26,7 +29,7 @@ export interface ActivityEvent {
 type View = 'console' | 'bot' | 'problems';
 
 /** `audit.recent` filters by action prefix; console changes are spread over these prefixes. */
-const CONSOLE_PREFIXES = ['operator_console.', 'scope.', 'plugin.installed', 'plugin.updated', 'plugin.uninstalled', 'plugin.sideloaded', 'plugin.config', 'chat.archive', 'identity.'];
+const CONSOLE_PREFIXES = ['operator_console.', 'scope.', 'plugin.installed', 'plugin.updated', 'plugin.uninstalled', 'plugin.sideloaded', 'plugin.config', 'chat.archive', 'identity.', 'whatsapp.native_control.'];
 const PER_PREFIX = 80;
 const ALL_LIMIT = 200;
 
@@ -47,10 +50,10 @@ const PHRASES: Array<[RegExp, string]> = [
   [/^operator_console\.assistant_account\.sign_in_started$/, 'started an assistant sign-in'],
   [/^operator_console\.runtime\.always_on_enabled$/, 'kept a bot always on'],
   [/^operator_console\.runtime\.always_on_disabled$/, 'stopped keeping a bot always on'],
-  [/^scope\.created$/, 'created a scope'],
-  [/^scope\.duplicated$/, 'duplicated a scope'],
-  [/^scope\.renamed$/, 'renamed a scope'],
-  [/^scope\.deleted$/, 'deleted a scope'],
+  [/^scope\.created$/, 'created a Shared Settings entry'],
+  [/^scope\.duplicated$/, 'duplicated a Shared Settings entry'],
+  [/^scope\.renamed$/, 'renamed a Shared Settings entry'],
+  [/^scope\.deleted$/, 'deleted a Shared Settings entry'],
   [/^plugin\.installed$/, 'installed a plugin'],
   [/^plugin\.updated$/, 'updated a plugin'],
   [/^plugin\.uninstalled$/, 'removed a plugin'],
@@ -71,7 +74,7 @@ const PHRASES: Array<[RegExp, string]> = [
   [/^assistant\.quota\.recorded$/, 'recorded assistant usage'],
   [/^assistant\.tool\.executed$/, 'used an assistant tool'],
   [/^assistant\.failed$/, 'the assistant failed'],
-  [/^group\.community\.auto_enrolled$/, 'started managing a community group'],
+  [/^group\.community\.auto_enrolled$/, 'recorded a community group'],
   [/^group\.authoritative_absence\.reconciled$/, 'noticed the bot left a group'],
   [/^chat\.archive/, 'changed archive settings'],
   [/^identity\./, 'linked a sign-in identity']
@@ -166,7 +169,10 @@ async function loadActivity(view: View): Promise<ActivityEvent[]> {
   return view === 'problems' ? rows.filter(row => isProblem(row.action)) : rows;
 }
 
-export function ActivityPage(_props: RoutedPageProps): ReactElement {
+export function ActivityPage(props: RoutedPageProps): ReactElement {
+  const [params, setParams] = useSearchParams();
+  const operationId = params.get('operationId');
+  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
   const [view, setView] = useState<View>('console');
   const [rows, setRows] = useState<ActivityEvent[] | null>(null);
   const [error, setError] = useState('');
@@ -193,11 +199,17 @@ export function ActivityPage(_props: RoutedPageProps): ReactElement {
       const who = activityActor(row);
       const context = activityContext(row);
       const items = byDay.get(label) ?? [];
+      const target = asRecord(row.targetJson);
+      const operation = row.action.startsWith('whatsapp.native_control.') ? stringValue(target.operationId) : '';
+      const binding = stringValue(target.runtimeBindingId);
       items.push(<EntityRow
         key={row.id}
         tone={toneFor(row) === 'neutral' ? undefined : toneFor(row)}
         leading={<RowIcon tone={toneFor(row)}>{iconFor(row)}</RowIcon>}
         title={<><span className="activity-actor">{who.kind === 'bot' ? <Bot size={13} /> : <UserRound size={13} />}{who.label}</span> {activityPhrase(row)}</>}
+        trailing={operation && binding ? <Button size="small" href={withQueryParams('/operations/activity', {
+          runtimeBindingId: binding, operationId: operation
+        })}>View operation</Button> : undefined}
         subtitle={context.length ? context.join(' · ') : undefined}
         meta={<time dateTime={row.createdAt} title={new Date(row.createdAt).toLocaleString()}>{formatWhen(row.createdAt)}</time>}
       />);
@@ -205,6 +217,12 @@ export function ActivityPage(_props: RoutedPageProps): ReactElement {
     }
     return [...byDay.entries()].map(([label, items]) => ({ label, items }));
   }, [visible]);
+  if (operationId && runtimeBindingId) return <div className="m-page m-page-narrow activity-page">
+    <Button onClick={() => {
+      const next = new URLSearchParams(params); next.delete('operationId'); setParams(next);
+    }}>Back to Activity</Button>
+    <NativeOperationStatus key={`${runtimeBindingId}:${operationId}`} runtimeBindingId={runtimeBindingId} operationId={operationId} />
+  </div>;
   return <div className="m-page m-page-narrow activity-page">
     <Toolbar
       start={<Segmented value={view} onChange={value => { setRows(null); setActor(undefined); setView(value as View); }} options={[
@@ -220,7 +238,7 @@ export function ActivityPage(_props: RoutedPageProps): ReactElement {
     {error ? <Alert type="error" showIcon message="Activity could not be loaded" description={error} /> : null}
     {rows === null ? <Skeleton active paragraph={{ rows: 8 }} />
       : groups.length ? <Timeline groups={groups} />
-      : <EmptyState icon={<History size={22} />} title={view === 'problems' ? 'No problems recorded recently' : 'No activity yet'} description={view === 'console' ? 'Changes made in this console appear here: settings, plugins, scopes, messages and WhatsApp Web sessions.' : 'Recent bot and plugin activity appears here.'} />}
+      : <EmptyState icon={<History size={22} />} title={view === 'problems' ? 'No problems recorded recently' : 'No activity yet'} description={view === 'console' ? 'Changes made in this console appear here: Shared Settings, plugins, messages and WhatsApp Web sessions.' : 'Recent bot and plugin activity appears here.'} />}
     {rows?.length ? <Typography.Text type="secondary" className="activity-footnote">
       {view === 'console' ? `Showing the latest ${Math.min(rows.length, ALL_LIMIT)} console changes.` : `Showing the latest ${rows.length} events${view === 'problems' ? ' that went wrong' : ''}.`}
     </Typography.Text> : null}

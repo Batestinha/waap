@@ -48,14 +48,10 @@ const PAGE_RENDERERS = {
   activity: (props) => <ActivityPage {...props} />
 } satisfies Record<OperatorConsolePageRenderer, OperatorPageRenderer>;
 
-/** The old Groups & communities page (with bulk controls) is gone; its address opens Chats. */
 function GroupsMovedToChats(props: RoutedPageProps): ReactElement {
   const location = useLocation();
   const chats = props.manifest.modules.flatMap(module => module.pages).find(page => page.id === 'chat-archive');
-  const params = new URLSearchParams(location.search);
-  const keep = new URLSearchParams();
-  for (const key of ['runtimeBindingId', 'chatId']) { const value = params.get(key); if (value) keep.set(key, value); }
-  return <Navigate replace to={`${chats?.path ?? '/whatsapp/archive'}${keep.size ? `?${keep}` : ''}`} />;
+  return <Navigate replace to={`${chats?.path ?? '/whatsapp/archive'}${location.search}`} />;
 }
 
 export function renderOperatorConsolePage(props: RoutedPageProps): ReactElement {

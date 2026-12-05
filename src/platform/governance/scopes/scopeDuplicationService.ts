@@ -62,21 +62,21 @@ interface ScopeDuplicationServiceDeps {
 
 export class ScopeDuplicationSourceNotFoundError extends Error {
   constructor(readonly sourceScopeId: string) {
-    super(`Unknown scope: ${sourceScopeId}`);
+    super(`Shared Settings entry not found: ${sourceScopeId}`);
     this.name = 'ScopeDuplicationSourceNotFoundError';
   }
 }
 
 export class ScopeDuplicationGlobalSourceError extends Error {
   constructor(readonly sourceScopeId: string) {
-    super('GLOBAL scopes cannot be duplicated.');
+    super('Bot-wide settings cannot be duplicated.');
     this.name = 'ScopeDuplicationGlobalSourceError';
   }
 }
 
 export class ScopeDuplicationRateLimitError extends Error {
   constructor(readonly retryAfterMs: number) {
-    super(`Scope duplication is rate-limited. Retry after ${retryAfterMs}ms.`);
+    super(`Duplicating Shared Settings is rate-limited. Retry after ${retryAfterMs}ms.`);
     this.name = 'ScopeDuplicationRateLimitError';
   }
 }
@@ -115,14 +115,14 @@ export class ScopeDuplicationService {
 
     const actorIdentityId = context.actorIdentityId.trim();
     if (!actorIdentityId) {
-      throw new Error('Scope duplication requires an authoritative actor identity id.');
+      throw new Error('Duplicating Shared Settings requires a verified operator identity.');
     }
     const actor = await this.db.waIdentity.findUnique({
       where: { id: actorIdentityId },
       select: { id: true }
     });
     if (!actor) {
-      throw new Error(`Scope duplication actor identity ${actorIdentityId} is unavailable.`);
+      throw new Error(`Operator identity ${actorIdentityId} is unavailable.`);
     }
 
     const rateLimit = await this.rateLimiter.attempt({
@@ -161,7 +161,7 @@ export class ScopeDuplicationService {
         select: { id: true }
       });
       if (!transactionActor) {
-        throw new Error(`Scope duplication actor identity ${actorIdentityId} disappeared during the transaction.`);
+        throw new Error(`Operator identity ${actorIdentityId} disappeared during the transaction.`);
       }
       const destination = await tx.scope.create({
         data: {

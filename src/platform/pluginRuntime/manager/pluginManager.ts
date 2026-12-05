@@ -2328,7 +2328,7 @@ export class PluginManager {
 
   private async assertScopeBelongsToInstance(scopeId: string): Promise<void> {
     if (!(await this.scopeBelongsToInstance(scopeId))) {
-      throw new Error(`Unknown scope: ${scopeId}`);
+      throw new Error(`Shared Settings entry not found: ${scopeId}`);
     }
   }
 
@@ -2395,7 +2395,7 @@ export class PluginManager {
         throw new Error(`Plugin ${pluginId} dependency ${dependency.pluginId} is not compatible or trusted.`);
       }
       if (!(await this.isEnabled(dependency.pluginId, scopeId))) {
-        throw new Error(`Plugin ${pluginId} dependency ${dependency.pluginId} must be enabled in the effective scope.`);
+        throw new Error(`Plugin ${pluginId} dependency ${dependency.pluginId} must be enabled in the Shared Settings that cover this conversation.`);
       }
     }
   }
@@ -2653,12 +2653,12 @@ export class PluginManager {
 
     while (currentScopeId) {
       if (visited.has(currentScopeId)) {
-        throw new Error(`Scope tree cycle detected at ${currentScopeId}`);
+        throw new Error(`Shared Settings hierarchy contains a cycle at ${currentScopeId}`);
       }
       visited.add(currentScopeId);
       const scope = await this.findScopeById(currentScopeId);
       if (!scope) {
-        throw new Error(`Unknown scope: ${currentScopeId}`);
+        throw new Error(`Shared Settings entry not found: ${currentScopeId}`);
       }
       lineage.unshift(scope.id);
       currentScopeId = scope.parentScopeId;

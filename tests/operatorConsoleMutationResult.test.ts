@@ -74,6 +74,6 @@ describe('operator console mutation result validation', () => {
         chatArchivePolicies: 1
       },
       deletedScopeIds: []
-    })).toBe('Scope scope-1 was not deleted. Related scope data remains: children=1, groups=2, role assignments=1, action rate limits=1, chat archive policies=1.');
+    })).toBe('Could not delete Shared Settings (scope-1). Related data remains: children=1, groups=2, role assignments=1, action rate limits=1, chat archive policies=1.');
   });
 });

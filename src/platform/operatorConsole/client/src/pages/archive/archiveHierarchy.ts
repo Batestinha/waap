@@ -1,4 +1,4 @@
-export type ArchiveGroupKind = 'Announcement' | 'Child group' | 'Group' | 'Orphan child' | 'Private chat' | 'Archived chat' | 'Unscoped group' | 'Unmanaged group';
+export type ArchiveGroupKind = 'Announcement' | 'Child group' | 'Group' | 'Orphan child' | 'Private chat' | 'Archived chat' | 'Group without Shared Settings' | 'Unmanaged group';
 
 export interface GroupTreeState {
   groups?: GroupSummary[] | undefined;
@@ -367,7 +367,7 @@ function historyCandidateKind(category: string, context: string, scoped: boolean
     return 'Unmanaged group';
   }
   if (!scoped) {
-    return 'Unscoped group';
+    return 'Group without Shared Settings';
   }
   return 'Group';
 }
@@ -380,9 +380,9 @@ function historyCandidateSection(category: string, context: string, scoped: bool
     return 'Unmanaged Group Chats';
   }
   if (!scoped) {
-    return 'Unscoped Managed Groups';
+    return 'Managed groups without Shared Settings';
   }
-  return 'Scoped Conversations';
+  return 'Conversations covered by Shared Settings';
 }
 
 function compareManagedArchiveGroups(left: ManagedArchiveGroup, right: ManagedArchiveGroup): number {

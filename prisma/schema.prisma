@@ -99,6 +99,12 @@ enum ScopeKind {
   SINGLE_GROUP
 }
 
+enum WhatsAppGroupDeparture {
+  LEFT
+  REMOVED
+  UNKNOWN
+}
+
 enum EnrollmentStatus {
   DISCOVERED
   ENROLLED
@@ -884,6 +890,8 @@ model GroupRegistry {
   chatId                 String
   displayName            String
   enrollmentStatus       EnrollmentStatus            @default(DISCOVERED)
+  whatsAppDeparture      WhatsAppGroupDeparture?
+  membershipObservedAt   DateTime?
   managementMode         ManagementMode              @default(OBSERVE)
   participantsSyncedAt   DateTime?
   participantSyncStatus  String?

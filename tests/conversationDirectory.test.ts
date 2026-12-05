@@ -59,14 +59,18 @@ describe('community and retired nesting', () => {
     expect(sections.at(-1)).toMatchObject({ entry: null, children: [{ id: 'old@g.us' }] });
     expect(conversationSections([items[2]!], items)[0]).toMatchObject({ entry: { title: 'Neighbours' }, retiredChildren: [{ id: 'past@g.us' }] });
   });
-  it('shows ignored and left groups only under Hidden', () => {
-    const ignored = entry('ignored@g.us', { kind: 'group', hidden: true });
-    const left = entry('left@g.us', { kind: 'group', retired: true });
-    const active = entry('active@g.us', { kind: 'group' });
-    const person = entry('ana@s.whatsapp.net');
-    expect([ignored, left, active, person].filter(item => conversationMatchesFilter(item, 'hidden')).map(item => item.id)).toEqual(['ignored@g.us', 'left@g.us']);
-    expect([ignored, left, active, person].filter(item => conversationMatchesFilter(item, 'all')).map(item => item.id)).toEqual(['left@g.us', 'active@g.us', 'ana@s.whatsapp.net']);
-    expect([ignored, active].filter(item => conversationMatchesFilter(item, 'standalone')).map(item => item.id)).toEqual(['active@g.us']);
-    expect([ignored, person].filter(item => conversationMatchesFilter(item, 'personal')).map(item => item.id)).toEqual(['ana@s.whatsapp.net']);
+  it('uses separate state filters even when membership and discovery records overlap', () => {
+    const rows = [
+      entry('ignored@g.us', { kind: 'group', ignored: true, retired: true, departure: 'removed' }),
+      entry('left@g.us', { kind: 'group', retired: true, departure: 'left' }),
+      entry('legacy@g.us', { kind: 'group', retired: true }),
+      entry('active@g.us', { kind: 'group' }), entry('ana@s.whatsapp.net')
+    ];
+    const ids = (filter: string) => rows.filter(row => conversationMatchesFilter(row, filter)).map(row => row.id);
+    expect(ids('ignored')).toEqual(['ignored@g.us']);
+    expect(ids('removed')).toEqual(['ignored@g.us']);
+    expect(ids('left')).toEqual(['left@g.us']);
+    expect(ids('unknown')).toEqual(['legacy@g.us']);
+    expect(ids('all')).toEqual(['left@g.us', 'legacy@g.us', 'active@g.us', 'ana@s.whatsapp.net']);
   });
 });

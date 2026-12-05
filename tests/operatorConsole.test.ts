@@ -238,7 +238,7 @@ describe('operator console', () => {
     const operationsTabs = manifest.modules.flatMap(module => module.pages)
       .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
       .sort((left, right) => left.order - right.order);
-    expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Activity', 'Diagnostics', 'Language packs', 'Statistics']);
+    expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Activity', 'Diagnostics', 'Language packs', 'Archive management', 'Statistics']);
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-overview',
       'operator-statistics',
@@ -249,6 +249,7 @@ describe('operator console', () => {
       'platform-language',
       'chat-archive',
       'archive-settings',
+      'archive-management',
       'language-packs',
       'whatsapp-accounts-providers',
       'group-control-traffic',
@@ -261,6 +262,25 @@ describe('operator console', () => {
       'access-administration',
       'plugin-catalog',
     ]);
+    const settingsPages = manifest.modules.flatMap(module => module.pages);
+    expect(settingsPages.find(page => page.id === 'scopes')).toMatchObject({
+      navLabel: 'Shared Settings', path: '/settings/shared-settings', routeAliases: [{ path: '/bot/scopes' }]
+    });
+    expect(settingsPages.find(page => page.id === 'groups')).toMatchObject({ renderer: 'groups', navHidden: true });
+    expect(settingsPages.find(page => page.id === 'chat-archive')).toMatchObject({
+      routeAliases: expect.arrayContaining([{ path: '/bot/people/groups' }]),
+      rendererOptions: { conversationPanels: expect.arrayContaining([
+        { id: 'scope', label: 'Shared Settings', targets: ['group', 'community'] }
+      ]) }
+    });
+    expect(settingsPages.find(page => page.id === 'archive-settings')).toMatchObject({ rendererOptions: { archiveView: 'policy' } });
+    expect(settingsPages.find(page => page.id === 'archive-management')).toMatchObject({
+      path: '/operations/archive', rendererOptions: { archiveView: 'management' }
+    });
+    const actionIds = manifest.modules.flatMap(module => (module.actions ?? []).map(action => action.id));
+    for (const removed of ['group.addGroup', 'group.mode', 'account.setKnownType', 'account.setAccessPlane', 'account.setScopedRole']) {
+      expect(actionIds).not.toContain(removed);
+    }
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-overview')).toMatchObject({
       title: 'Diagnostics',
       renderer: 'overview',
