@@ -38,13 +38,8 @@ export async function sendFlowOutput(input: {
     )) as { result?: { messageId: string } };
     if (!saved.result?.messageId) throw new Error('Flow output requires reconciliation.');
   };
-  if (output.kind === 'table') {
-    const text = output.rows.map((row) => row.join(' | ')).join('\n');
-    await part('table', text, () =>
-      transport.sendText(chatId, text, { idempotencyKey: key, requiredRemoteChatId: chatId })
-    );
-    return;
-  }
+  // Retired (Core API 0.3.67): a table reached WhatsApp only as plain text. Older plugins may still declare one.
+  if (output.kind === 'table') return;
   const store = input.stores?.forPlugin(owner);
   const send = transport.sendNativeAlbumPart?.bind(transport);
   if (!store || !send)

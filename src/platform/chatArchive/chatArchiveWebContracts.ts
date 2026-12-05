@@ -88,6 +88,7 @@ export const chatArchiveWebObjectViewSchema = z.discriminatedUnion('kind', [
     title: z.string().optional(),
     text: z.string().optional(),
     footer: z.string().optional(),
+    actionLabel: z.string().optional(),
     options: z.array(z.string())
   }).strict(),
   z.object({

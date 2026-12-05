@@ -321,9 +321,12 @@ describe('archive cards', () => {
       deferredMedia: true,
       messages: cards
     })).buffer.toString();
-    expect(html).toContain('Buttons');
-    expect(html).toContain('Yes');
-    expect(html).toContain('Soup');
+    // Prompts are drawn as WhatsApp draws them: the text, then one action row per reply button or a list opener.
+    expect(html).toContain('<div class="native-card-text">Pick one</div>');
+    expect(html).toMatch(/<div class="native-action"><svg[^>]*>.*?<\/svg><span>Yes<\/span><\/div>/);
+    expect(html).toContain('<div class="native-card-title">Menu</div>');
+    expect(html).toContain('<span>View options</span></summary>');
+    expect(html).toContain('<span>Soup</span>');
     expect(html).toContain('Group invite · Sunday walk');
     expect(html).toContain('Video call');
     expect(html).toContain('missed');
@@ -332,6 +335,56 @@ describe('archive cards', () => {
     expect(html).not.toContain('INVITECODE123');
     expect(html).not.toContain('15551212@s.whatsapp.net');
     expect(html).not.toContain('order-token-secret');
+  });
+
+  it('draws native lists, forms and replies like WhatsApp, closed on screen and open in print', async () => {
+    const listPayload = { version: 1, kind: 'prompt', prompt: { controlType: 'list', title: 'Dinner', text: 'Pick a dish', actionLabel: 'See dishes', options: ['Soup', 'Stew'] } } as const;
+    const form = {
+      kind: 'inline-form' as const,
+      title: 'Colours',
+      body: 'Pick colours',
+      footer: 'One minute',
+      fields: [
+        { id: 'one', label: 'Favourite', multiple: false, customAnswer: false, choices: [{ id: 'g', title: 'Green' }, { id: 'b', title: 'Blue' }] },
+        { id: 'many', label: 'Also fine', multiple: true, customAnswer: false, choices: [{ id: 'r', title: 'Red' }] }
+      ]
+    };
+    const replyPayload = { version: 1, kind: 'interactive_response', response: { controlType: 'buttons', selectedId: 'yes', selectedLabel: 'Yes please' } } as const;
+    const messages = [
+      row('Pick a dish', { waMsgId: 'list-1', messageType: 'list', payload: listPayload, objectView: buildChatArchiveObjectView({ messageType: 'list', payload: listPayload }) }),
+      row('Pick colours', { waMsgId: 'form-1', messageType: 'interactive', nativeContent: { kind: 'form-offer', prompt: form } }),
+      row('Yes please', { waMsgId: 'reply-1', messageType: 'interactive_response', payload: replyPayload, objectView: buildChatArchiveObjectView({ messageType: 'interactive_response', payload: replyPayload }) })
+    ];
+    expect(buildChatArchiveObjectView({ messageType: 'list', payload: listPayload })).toMatchObject({ kind: 'prompt', actionLabel: 'See dishes' });
+    let printed = '';
+    const service = new ChatArchiveExportService({} as never, {} as never, async (document) => {
+      printed = document;
+      return Buffer.from('%PDF-1.7');
+    });
+    const operatorMessageContexts = new Map([['search-Pick colours', { providerMessageId: 'form-1', senderName: 'Alice', fromMe: false }]]);
+    const html = (await service.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Native', format: 'html', presentation: 'embedded', deferredMedia: true, messages, operatorMessageContexts
+    })).buffer.toString();
+    await service.exportAuthorizedMessages({ chatId: 'group@g.us', chatTitle: 'Native', format: 'pdf', messages });
+    expect(html).toContain('<details class="native-card-actions native-sheet"><summary class="native-action">');
+    expect(html).toContain('<span>See dishes</span></summary><ul class="native-sheet-rows"><li><span class="native-radio" aria-hidden="true"></span><span>Soup</span></li>');
+    // The form row reads as WhatsApp's Submit and opens the questions: radio circles for one answer, boxes for several.
+    expect(html).toContain('<div class="native-card-title">Colours</div>');
+    expect(html).toContain('<div class="native-card-footer">One minute</div>');
+    expect(html).toContain('<span>Submit</span></summary>');
+    expect(html).toContain('<div class="native-sheet-label">Favourite</div>');
+    expect(html).toContain('<span class="native-check" aria-hidden="true"></span><span>Red</span>');
+    // In the console an incoming form keeps its Fill in form button; the Submit sheet is its fallback until the console connects.
+    expect(html).toContain('class="archive-form-open native-action"');
+    expect(html).toContain('<details class="native-card-actions native-sheet native-fill-fallback">');
+    // A reply shows its text without a separate response card.
+    expect(html).toContain('Yes please');
+    expect(html).toContain('Yes please');
+    expect(html).not.toContain('Buttons response');
+    // A printed archive cannot be clicked, so every list and form prints open, with no console button.
+    expect(printed).toContain('<details class="native-card-actions native-sheet" open><summary class="native-action">');
+    expect(printed).toContain('<span>Green</span>');
+    expect(printed).not.toContain('archive-form-open');
   });
 });
 

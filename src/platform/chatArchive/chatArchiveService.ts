@@ -4377,6 +4377,7 @@ function archiveSearchText(message: Pick<NormalizedMessage, 'body' | 'payload'>,
         payload.prompt.title,
         payload.prompt.text,
         payload.prompt.footer,
+        payload.prompt.actionLabel,
         ...payload.prompt.options
       ]);
     case 'group_invite':

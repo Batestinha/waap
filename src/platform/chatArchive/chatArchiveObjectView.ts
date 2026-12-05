@@ -128,6 +128,8 @@ export interface ChatArchivePromptView {
   title?: string | undefined;
   text?: string | undefined;
   footer?: string | undefined;
+  /** The text on a selection list's button. */
+  actionLabel?: string | undefined;
   options: string[];
 }
 

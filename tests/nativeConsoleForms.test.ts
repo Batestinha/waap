@@ -19,10 +19,13 @@ describe('the selected account’s paperclip', () => {
 
   it('offers every native action on any account, limited only by the account and its providers', () => {
     const menu = controls(true, methods);
-    for (const id of ['buttons', 'list', 'inline-form', 'text-table', 'album']) {
+    for (const id of ['buttons', 'list', 'inline-form', 'album']) {
       expect(menu.find(item => item.id === id)).toMatchObject({ enabled: true });
       expect(() => requireNativeOperation('message', id)).not.toThrow();
     }
+    // A table sent as text never looked like a table to the recipient, so it is no longer offered.
+    expect(menu.find(item => item.id === 'text-table')).toBeUndefined();
+    expect(() => requireNativeOperation('message', 'text-table')).toThrow('Unknown native operation');
     for (const id of ['event.rsvp', 'event.edit', 'carousel']) expect(() => requireNativeOperation('web', id)).not.toThrow();
     for (const id of ['privacy.set', 'timer.set', 'channel.create', 'status.audience.set']) expect(() => requireNativeOperation('account', id)).not.toThrow();
     expect(nativeCapabilityCatalog('en').filter(item => item.route !== 'cloud' && item.id !== 'published-form').every(item => item.enabled)).toBe(true);

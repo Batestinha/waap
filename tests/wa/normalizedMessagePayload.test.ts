@@ -56,6 +56,11 @@ describe('normalized message payload contract', () => {
       version: 1,
       kind: 'interactive_response',
       response: { controlType: 'button', selectedId: 'confirm', selectedLabel: 'Confirm' }
+    },
+    {
+      version: 1,
+      kind: 'prompt',
+      prompt: { controlType: 'list', title: 'Dinner', text: 'Pick a dish', actionLabel: 'See dishes', options: ['Soup'] }
     }
   ])('accepts canonical $kind payloads', (payload) => {
     expect(parseNormalizedMessagePayload(payload)).toEqual(payload);

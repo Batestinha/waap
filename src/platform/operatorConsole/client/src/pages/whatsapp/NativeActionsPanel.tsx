@@ -167,7 +167,7 @@ export function NativeActionsPanel(props: {
                   runtimeBindingId: props.runtimeBindingId,
                   requestId,
                   chatId: props.chatId,
-                  content: ['album', 'text-table'].includes(control.id)
+                  content: control.id === 'album'
                     ? action
                     : { kind: 'native-prompt', prompt: action }
                 }
