@@ -85,6 +85,7 @@ export async function sendFlowOutput(input: {
   }
   if (files.length !== output.mediaIds.length || files.some((file, i) => file.id !== output.mediaIds[i]))
     throw new Error('Staged album references changed.');
+  const videos = files.filter((file) => file.mimeType === 'video/mp4').length;
   await part(
     'parent',
     files.map((file) => file.sha256),
