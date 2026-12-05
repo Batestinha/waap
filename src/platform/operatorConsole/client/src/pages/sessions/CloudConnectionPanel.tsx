@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Alert, App, Button, Checkbox, Form, Input, Modal, Space, Typography} from 'antd';
 import {api,errorMessage} from '../../api/client';
 import {StringListInput} from '../../components/SchemaForm';
+import {NativeActionsPanel} from '../whatsapp/NativeActionsPanel';
 import {formLabel as t} from '../whatsapp/InlineFormEditor';
 
 type State={account:{appType:string};source:'server'|'console'|'none';revision:number;graphVersion?:string;wabaId?:string;phoneNumberId?:string;recipients?:string[];callbackPath:string;credentialsCheckedAt:string|null;webhookVerifiedAt:string|null;signedEventAt:string|null};
@@ -45,6 +46,7 @@ export function CloudConnectionPanel({binding,onChanged}:{binding:string;onChang
       {business && connected && <Button loading={busy} onClick={()=>void act(async()=>{await api(base+'/verify',{method:'POST',bodyJson:{}});message.success(t('Meta verified the phone number.','A Meta verificou o número de telefone.'));})}>{t('Test connection','Testar ligação')}</Button>}
       {state?.source==='console' && <Button danger disabled={busy} onClick={()=>modal.confirm({title:t('Disconnect Meta Cloud?','Desligar a Meta Cloud?'),okButtonProps:{danger:true},onOk:()=>act(async()=>{await api(base,{method:'DELETE',bodyJson:{revision:state.revision}});setHookToken('');})})}>{t('Disconnect','Desligar')}</Button>}
     </Space>
+    {business && connected && <NativeActionsPanel key={state.revision} runtimeBindingId={binding} cloudOnly/>}
     {error && !editing && <Alert type="error" message={error}/>}
     </Space>
     <Modal open={editing} title={t('Connect Meta Cloud','Ligar à Meta Cloud')} okText={t('Verify and save','Verificar e guardar')} confirmLoading={busy}
