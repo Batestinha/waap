@@ -132,7 +132,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     const openForm=(event:MessageEvent)=>{
       const frame=archiveHost.current?.querySelector('iframe');
       const data=event.data;
-      if(!frame || frame.contentWindow!==event.source || data?.channel!=='topomare.archive' || data.version!==1 || data.type!=='open-form' ||
+      if(!frame || frame.contentWindow!==event.source || data?.channel!=='wabp.forms' || data.version!==1 || data.type!=='open-form' ||
         typeof data.messageId!=='string' || !data.messageId || data.messageId.length>160) return;
       void Promise.resolve(loadMessageMenu(chatId,data.messageId)).then(menu=>{
         if(!active)return;
