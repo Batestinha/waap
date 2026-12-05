@@ -17,14 +17,14 @@ export async function routeIncomingInteraction(input: {
   /** The sender's translator, resolved only when the message reaches an open prompt. */
   resolveTranslator?: (() => Promise<TranslateFn | undefined>) | undefined;
   dispatchPromptLock(lock: FlowPromptLock): Promise<unknown>;
-  onUnclaimed(): Promise<void>;
+  onUnclaimed(kind: 'structured' | 'ordinary'): Promise<void>;
 }): Promise<void> {
   const { message, flowLookup, transport } = input;
   if (isStructuredFlowReply(message)) {
     const observed = await flowLookup.observeNativeReply?.(message, transport);
     if (observed?.handled) {
       if (observed.locked) await input.dispatchPromptLock(observed.lock);
-    } else await input.onUnclaimed();
+    } else await input.onUnclaimed('structured');
     return;
   }
   if (!isAttachmentMessage(message)) {
@@ -40,5 +40,5 @@ export async function routeIncomingInteraction(input: {
       return;
     }
   }
-  await input.onUnclaimed();
+  await input.onUnclaimed('ordinary');
 }

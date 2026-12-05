@@ -43,6 +43,17 @@ describe('incoming attachments while a finish prompt is open', () => {
   });
 });
 
+it('keeps an unmatched native control with a slash label out of ordinary command handling', async () => {
+  const ordinary = vi.fn(), structured = vi.fn();
+  const flowLookup = {observeNativeReply:vi.fn().mockResolvedValue({handled:false}),observePlainReply:vi.fn(),observeQuotedReply:vi.fn()};
+  const message={type:'chat',context:'private',hasMedia:false,body:'/cancel',payload:{version:1,kind:'interactive_response',response:{controlType:'template',selectedId:'unrelated'}}} as NormalizedMessage;
+  await routeIncomingInteraction({message,flowLookup,transport:new MockTransportAdapter(),dispatchPromptLock:vi.fn(),
+    onUnclaimed: async kind => {if(kind==='structured') structured();else ordinary();}});
+  expect(structured).toHaveBeenCalledOnce();
+  expect(ordinary).not.toHaveBeenCalled();
+  expect(flowLookup.observePlainReply).not.toHaveBeenCalled();
+});
+
 it('validates explicit multiple choices without changing single-choice messages', () => {
   expect(WorkspaceConnectorSessionInputV2Schema.parse({ kind: 'choices', choiceIds: ['person:1', 'person:2'] }).kind).toBe('choices');
   expect(WorkspaceConnectorSessionInputV2Schema.safeParse({ kind: 'choices', choiceIds: ['person:1', 'person:1'] }).success).toBe(false);

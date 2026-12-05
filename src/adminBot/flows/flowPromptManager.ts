@@ -630,7 +630,7 @@ export class FlowPromptManager {
     if (!this.runtimeBindingId || incoming.isHistoryMessage || incoming.isEditedAfterReceivedAsHistory || incoming.isForwarded || incoming.fromMe ||
         incoming.archive?.observationKind === 'update') return invalid;
     const quoted = parseSerializedWhatsAppMessageId(incoming.replyTo?.messageId);
-    if (!quoted) return { handled: false };
+    if (!quoted?.fromMe) return { handled: false };
     const voter = await this.identityAddresses.resolveStableIdentity(incoming.senderWid);
     const parent = await this.db.flowPrompt.findUnique({ where: {
       nativeBindingId_nativeRecipientIdentityId_nativeStanzaId: {

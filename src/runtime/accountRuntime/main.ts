@@ -3459,11 +3459,11 @@ async function main(): Promise<void> {
                 return i18n.translator(locale.locale, locale.languagePackScopes);
               },
               dispatchPromptLock: lock => dispatchFlowPromptLock(lock),
-              onUnclaimed: async () => {
+              onUnclaimed: async (kind) => {
             if (actorMessage.fromMe && !ownerSelfMessage) {
               return;
             }
-            const normalizedBody = actorMessage.body.trim().toLowerCase();
+            const normalizedBody = kind === 'ordinary' ? actorMessage.body.trim().toLowerCase() : '';
             if (
               actorMessage.context === 'private'
               && !(await identityAccess.mayReceivePrivateMessageForIdentity(
@@ -3494,10 +3494,10 @@ async function main(): Promise<void> {
               }
             }
 
-            if (await handleCancelCommand(actorMessage, actor)) {
+            if (kind === 'ordinary' && await handleCancelCommand(actorMessage, actor)) {
               return;
             }
-            if (['back', 'skip', 'keep'].includes(coreFlowControlCommand(actorMessage.body) ?? '')) {
+            if (['back', 'skip', 'keep'].includes(coreFlowControlCommand(normalizedBody) ?? '')) {
               const locale = await i18n.resolveLocale({
                 message: actorMessage,
                 actor
@@ -3524,7 +3524,7 @@ async function main(): Promise<void> {
               await pluginEventDispatcher.dispatchMessage({
                 message: actorMessage,
                 actorWid: actor.wid,
-                isCommandLike: !isAttachmentMessage(actorMessage) && actorMessage.body.trim().startsWith('/'),
+                isCommandLike: kind === 'ordinary' && !isAttachmentMessage(actorMessage) && normalizedBody.startsWith('/'),
                 mentionsBot: await messageMentionsCurrentBot(actorMessage),
                 isQuoteReplyToBot,
                 ...(currentBotIdentityId ? { botIdentityId: currentBotIdentityId } : {}),
@@ -3541,7 +3541,7 @@ async function main(): Promise<void> {
               await pluginEventDispatcher.dispatchMessage({
                 message: actorMessage,
                 actorWid: actor.wid,
-                isCommandLike: !isAttachmentMessage(actorMessage) && actorMessage.body.trim().startsWith('/'),
+                isCommandLike: kind === 'ordinary' && !isAttachmentMessage(actorMessage) && normalizedBody.startsWith('/'),
                 mentionsBot: await messageMentionsCurrentBot(actorMessage),
                 isQuoteReplyToBot,
                 ...(currentBotIdentityId ? { botIdentityId: currentBotIdentityId } : {}),
@@ -3549,6 +3549,7 @@ async function main(): Promise<void> {
               });
             }
 
+            if (kind === 'structured') return;
             await routeReplyOrCommand({
               message: actorMessage,
               actor,
