@@ -1024,9 +1024,6 @@ func (cli *Client) sendNodeAndGetData(ctx context.Context, node waBinary.Node) (
 	if !cli.isKeepAliveNode(&node) {
 		cli.sendLog.Debugf("%s", &node)
 	}
-	if err := waitForOutboundSlot(ctx); err != nil {
-		return nil, err
-	}
 	return payload, sock.SendFrame(ctx, payload)
 }
 

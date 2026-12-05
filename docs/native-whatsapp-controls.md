@@ -6,7 +6,7 @@ Use the selected WhatsApp account for privacy, profile, Channels and Cloud Flows
 
 The console defaults to disabling the new actions. Set `WABP_NATIVE_FIXTURE_BINDINGS` to a comma-separated list of dedicated runtime binding IDs for qualification. After checking a particular account and operation, `WABP_NATIVE_VERIFIED_OPERATIONS` enables individual `binding/route/operation` entries. For example, `demo/message/inline-form` enables the inline form on the `demo` runtime. Use the same values on console replicas. The linked providers remain whatsmeow, Baileys and WhatsApp Web. The public plugin SDK is unchanged.
 
-User-initiated operations share a three-second Redis clock. Multi-step socket requests, album uploads and Graph calls obtain fresh grants. Outbox requests and administrative commands use stable request IDs. After an ambiguous administrative dispatch, inspect the account or submission before authorizing a fresh request.
+Cloud Flow sends share the selected account's private-message limits with linked sends. When the account holds a send, the API returns HTTP 429 and a `Retry-After` header. Retry with the same request ID. Outbox requests and administrative commands use stable request IDs. After an ambiguous administrative dispatch, inspect the account or submission before authorizing a fresh request.
 
 ## Evidence by capability
 

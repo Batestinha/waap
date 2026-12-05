@@ -518,18 +518,7 @@ diff --git a/node_modules/@whiskeysockets/baileys/lib/Socket/socket.js b/node_mo
  import { BinaryInfo } from '../WAM/BinaryInfo.js';
  import { USyncQuery, USyncUser } from '../WAUSync/index.js';
  import { WebSocketClient } from './Client/index.js';
-@@ -71,7 +71,9 @@
-         });
-     };
-     /** send a binary node */
--    const sendNode = (frame) => {
-+    const sendNode = async (frame) => {
-+        const slot = config.wabpWaitForOperationSlot?.();
-+        if (slot) await slot;
-         if (logger.level === 'trace') {
-             logger.trace({ xml: binaryNodeToString(frame), msg: 'xml send' });
-         }
-@@ -593,9 +595,10 @@
+@@ -593,9 +593,10 @@
          }
          void end(new Boom(msg || 'Intentional Logout', { statusCode: DisconnectReason.loggedOut }));
      };
@@ -543,7 +532,7 @@ diff --git a/node_modules/@whiskeysockets/baileys/lib/Socket/socket.js b/node_mo
              throw new Error('Custom pairing code must be exactly 8 chars');
          }
          authState.creds.pairingCode = pairingCode;
-@@ -604,7 +607,7 @@
+@@ -604,7 +605,7 @@
              name: '~'
          };
          ev.emit('creds.update', authState.creds);
@@ -552,7 +541,7 @@ diff --git a/node_modules/@whiskeysockets/baileys/lib/Socket/socket.js b/node_mo
              tag: 'iq',
              attrs: {
                  to: S_WHATSAPP_NET,
-@@ -618,7 +621,7 @@
+@@ -618,7 +619,7 @@
                      attrs: {
                          jid: authState.creds.me.id,
                          stage: 'companion_hello',
@@ -561,7 +550,7 @@ diff --git a/node_modules/@whiskeysockets/baileys/lib/Socket/socket.js b/node_mo
                      },
                      content: [
                          {
-@@ -649,7 +652,14 @@
+@@ -649,7 +650,14 @@
                      ]
                  }
              ]
@@ -651,16 +640,7 @@ diff --git a/node_modules/@whiskeysockets/baileys/lib/Types/Socket.d.ts b/node_m
  import type { AuthenticationState, LIDMapping, SignalAuthState, TransactionCapabilityOptions } from './Auth.js';
  import type { GroupMetadata } from './GroupMetadata.js';
  import { type MediaConnInfo, type WAMessageKey } from './Message.js';
-@@ -31,6 +31,8 @@
-     recipientJid?: string;
- };
- export type SocketConfig = {
-+    /** WABP grants an outbound node a clock slot during a deliberate operator operation. */
-+    wabpWaitForOperationSlot?: () => Promise<void> | undefined;
-     /** the WS url to connect to WA */
-     waWebSocketUrl: string | URL;
-     /** Fails the connection if the socket times out in this interval */
-@@ -132,5 +135,20 @@
+@@ -132,5 +133,20 @@
      /** cached group metadata, use to prevent redundant requests to WA & speed up msg sending */
      cachedGroupMetadata: (jid: string) => Promise<GroupMetadata | undefined>;
      makeSignalRepository: (auth: SignalAuthState, logger: ILogger, pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>) => SignalRepositoryWithLIDStore;

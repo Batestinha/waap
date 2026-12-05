@@ -23,7 +23,8 @@ export async function executeNativeOnce(
   requestId: string,
   input: unknown,
   execute: () => Promise<unknown>,
-  receipt: (result: unknown) => Prisma.InputJsonValue = () => ({ requested: true })
+  receipt: (result: unknown) => Prisma.InputJsonValue = () => ({ requested: true }),
+  beforeDispatch?: () => Promise<void>
 ): Promise<unknown> {
   const id = 'native-intent-' + fingerprint([binding, requestId]);
   const digest = fingerprint(input);
@@ -45,7 +46,21 @@ export async function executeNativeOnce(
     if (digest !== saved.digest)
       throw Object.assign(new Error('Request ID already belongs to another operation.'), { statusCode: 409 });
     if (job.status === 'COMPLETED') return { operationId: id, result: saved.result, replay: true };
-    return { operationId: id, state: 'reconciliation_required' };
+    if (job.status !== 'PENDING') return { operationId: id, state: 'reconciliation_required' };
+    const retry = await db.jobRecord.updateMany({
+      where: { id, status: 'PENDING' },
+      data: { status: 'RUNNING', attempts: { increment: 1 } }
+    });
+    if (!retry.count) return { operationId: id, state: 'reconciliation_required' };
+  }
+  if (beforeDispatch) {
+    try {
+      await beforeDispatch();
+    } catch (error) {
+      // The external mutation has not started, so the same intent can retry its checks.
+      await db.jobRecord.update({ where: { id }, data: { status: 'PENDING' } });
+      throw error;
+    }
   }
   try {
     const result = await execute();

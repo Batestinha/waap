@@ -14,10 +14,12 @@ import {
 import { executeNativeOnce } from '../src/platform/operatorConsole/nativeOperationReceipt';
 import { registerCloudFlowRoutes } from '../src/platform/operatorConsole/cloudFlowRoutes';
 import { flowToken, type CloudFlowBinding } from '../src/platform/transport/cloudFlows';
-
-vi.mock('../src/platform/transport/nativeRequestPacer', () => ({
-  createNativeRequestPacer: () => ({ acquire: async () => {}, close: () => {} })
-}));
+import { PRIVATE_MESSAGE_SAFETY_SETTING_KEY } from '../src/platform/config/configModel';
+import {
+  DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
+  MemoryPrivateMessageSafetyStore,
+  PrivateMessageSafety
+} from '../src/platform/transport/privateMessageSafety';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -128,11 +130,12 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
     await writeFile(file, JSON.stringify([b]), { mode: 0o600 });
     vi.stubEnv('WABP_CLOUD_FLOWS_BINDINGS_FILE', file);
     vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS', bind);
-    vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:1');
+    const accountId = randomUUID();
+    const store = new MemoryPrivateMessageSafetyStore();
     const audit = vi.fn(async (_req: unknown, _event: unknown) => {});
     const server = () => {
       const s = Fastify();
-      registerCloudFlowRoutes(s, { fullAccess: (r) => r.headers.authorization === 'fixture', audit }, client);
+      registerCloudFlowRoutes(s, { fullAccess: (r) => r.headers.authorization === 'fixture', audit }, client, () => store);
       return s;
     };
     let app = server();
@@ -201,11 +204,29 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
       ]
     });
     try {
+      await client.whatsAppAccount.create({ data: { id: accountId } });
+      await client.whatsAppSession.create({ data: { id: bind, whatsAppAccountId: accountId, localAuthPath: 'fixture' } });
+      await client.runtimeBinding.create({ data: { id: bind, whatsAppAccountId: accountId, whatsAppSessionId: bind } });
+      const limit = await client.runtimeSetting.create({
+        data: { whatsAppAccountId: accountId, key: PRIVATE_MESSAGE_SAFETY_SETTING_KEY, valueJson: { privateMessagesPerHour: 1 } }
+      });
+      const linked = new PrivateMessageSafety({
+        accountId, store, policy: () => DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
+        isKnownContact: async () => true, now: () => Date.now() - 60_000
+      });
+      await linked.admit('10000000002@c.us');
       expect((await app.inject({ method: 'POST', url: path, payload })).statusCode).toBe(403);
-      expect((await app.inject({ method: 'POST', url: path, headers: auth, payload })).statusCode).toBe(200);
-      expect((await app.inject({ method: 'POST', url: path, headers: auth, payload })).json().replay).toBe(
-        true
-      );
+      const send = () => app.inject({ method: 'POST', url: path, headers: auth, payload });
+      const held = await send();
+      expect(held.statusCode).toBe(429);
+      expect(Number(held.headers['retry-after'])).toBeGreaterThan(0);
+      expect(sends).toBe(0);
+      expect(audit).not.toHaveBeenCalled();
+      await client.runtimeSetting.update({ where: { id: limit.id }, data: { valueJson: { privateMessagesPerHour: 2 } } });
+      const attempts = await Promise.all([send(), send()]);
+      expect(attempts.map(r => r.statusCode)).toEqual([200, 200]);
+      expect((await send()).json().replay).toBe(true);
+      expect(store.snapshot(accountId)?.privateSends).toHaveLength(2);
       expect(sends).toBe(1);
       expect(audit).toHaveBeenCalledTimes(1);
       expect(audit.mock.calls[0]?.[1]).toEqual({ runtimeBindingId: bind, requestId, operation: 'send' });
@@ -225,6 +246,7 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
       expect((await result()).json()).toEqual(saved);
     } finally {
       await app.close();
+      await client.whatsAppAccount.deleteMany({ where: { id: accountId } });
       await client.$disconnect();
       await rm(folder, { recursive: true, force: true });
     }

@@ -1,4 +1,3 @@
-import { runWithNativeOperationClock } from './nativeRequestPacer';
 import type {
   AddParticipantsWithHistoryResult,
   GroupControlReadOptions,
@@ -120,18 +119,10 @@ export interface TransportProviderBinding {
   eagerStart?: boolean | undefined;
 }
 
-// These operations only consult the runtime journal, local identity or archive state.
-const LOCAL_PROVIDER_METHODS = new Set<TransportMethodName>([
-  'getCurrentBotWid', 'getPollSendReceipt', 'releasePollSendReceipt', 'releasePollSendReceiptsByOwner',
-  'reactivatePollSendHistoryOwner', 'getPendingObjectStateUpdates', 'acknowledgeObjectStateUpdates',
-  'deleteArchiveShadows', 'pruneArchiveShadows'
-]);
-
 export interface TransportRouterOptions {
   groupControlGovernor: GroupControlGovernorRuntime;
   /** Account-wide limits on private messages, applied to every sender before any provider is called. */
   privateMessageSafety?: PrivateMessageSafety | undefined;
-  acquireNativeRequestSlot?: (() => Promise<void>) | undefined;
   closeNativeGroupMutationPacer?: (() => void) | undefined;
   mode?: TransportRuntimeMode | undefined;
   primaryProviderId?: TransportProviderId | undefined;
@@ -278,7 +269,6 @@ class TransportRouterCore {
   private readonly identityAddresses: TransportRouterOptions['identityAddresses'];
   private readonly groupControlGovernor: GroupControlGovernorRuntime;
   private readonly privateMessageSafety: PrivateMessageSafety | undefined;
-  private readonly acquireNativeRequestSlot: (() => Promise<void>) | undefined;
   private readonly closeNativeGroupMutationPacer: (() => void) | undefined;
   private startedProviders: TransportProviderBinding[] = [];
   private readonly startingProviders = new Map<TransportProviderBinding, Promise<void>>();
@@ -306,7 +296,6 @@ class TransportRouterCore {
     this.groupControlGovernor = options.groupControlGovernor;
     this.privateMessageSafety = options.privateMessageSafety;
     this.closeNativeGroupMutationPacer = options.closeNativeGroupMutationPacer;
-    this.acquireNativeRequestSlot = options.acquireNativeRequestSlot;
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -1134,10 +1123,7 @@ class TransportRouterCore {
       }
       const resolvedArgs = await this.resolveIdentityAddressArguments(provider, methodName, args);
       try {
-        const invoke = async () => await Reflect.apply(method, provider.adapter, resolvedArgs) as T;
-        if (passiveSnapshot || LOCAL_PROVIDER_METHODS.has(methodName) || !this.acquireNativeRequestSlot) return await invoke();
-        await this.acquireNativeRequestSlot();
-        return await runWithNativeOperationClock(this.acquireNativeRequestSlot, invoke);
+        return await Reflect.apply(method, provider.adapter, resolvedArgs) as T;
       } catch (error) {
         throw normalizeStructuredTransportRateLimitError(error, {
           providerId: provider.id,

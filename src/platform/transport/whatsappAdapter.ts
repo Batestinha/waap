@@ -195,7 +195,6 @@ interface WhatsappWebJsAdapterOptions {
   messageCacheLimit?: number | undefined;
   createClient?: ((config: AppConfig) => WhatsappClientLike) | undefined;
   nativeGroupMutationPacer?: NativeGroupMutationPacer | undefined;
-  acquireNativeRequestSlot?: (() => Promise<void>) | undefined;
 }
 
 interface WebClientStartAttempt {
@@ -233,7 +232,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private readonly createClient: (config: AppConfig) => WhatsappClientLike;
   private readonly prepareAddedGroupHistory: PrepareAddedGroupHistory | undefined;
   private readonly nativeGroupMutations: NativeGroupMutationPacer;
-  private readonly acquireNativeRequestSlot: (()=>Promise<void>) | undefined;
   private pairingCodeRequest: Promise<TransportPairingCode> | undefined;
   private lastPairingCodeRequestAt = 0;
   private readonly privateProbeState = new Map<string, PrivateProbeState>();
@@ -252,7 +250,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     options: WhatsappWebJsAdapterOptions = {}
   ) {
     this.prepareAddedGroupHistory = options.prepareAddedGroupHistory;
-    this.acquireNativeRequestSlot = options.acquireNativeRequestSlot;
     this.messageCacheLimit = normalizeMessageCacheLimit(options.messageCacheLimit);
     this.createClient = options.createClient ?? ((config) => createWhatsappClient(config) as WhatsappClientLike);
     this.nativeGroupMutations = options.nativeGroupMutationPacer ?? new NativeGroupMutationPacer();
@@ -1141,7 +1138,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const message=await client.getMessageById(op.messageId);
     if (!message || message.id.remote !== chatId || !['event_creation','scheduled_event_creation'].includes(String(message.type)))
       throw new Error('Choose an event message from this conversation.');
-    await this.acquireNativeRequestSlot?.();
     if (op.kind==='event.rsvp') {
       const codes={none:0,going:1,declined:2,maybe:3} as const;
       if (!await client.sendResponseToScheduledEvent(codes[op.response],op.messageId)) throw new Error('Event response was declined.');
@@ -1170,23 +1166,15 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const contact = await client.getContactById(wid);
     // Web contact.userid can remain a LID even when contact.id is normalized to PN.
     const phoneNumber = async () => {
-      if(contact.id.server !== 'c.us') await this.acquireNativeRequestSlot?.();
       const pn = contact.id.server === 'c.us' ? contact.id._serialized
         : (await client.getContactLidAndPhone([wid]))[0]?.pn;
       if (!pn || !/^\d+@(c\.us|s\.whatsapp\.net)$/.test(pn)) throw new Error('A verified phone number is required for address-book changes.');
       return pn.split('@')[0]!;
     };
-    await this.acquireNativeRequestSlot?.();
     switch(operation.kind) {
       case 'inspect': {
         const fields = ['about', 'commonGroups', 'profilePictureUrl'] as const;
-        const reads = [() => contact.getAbout(), () => contact.getCommonGroups(), () => contact.getProfilePicUrl()];
-        const details: PromiseSettledResult<unknown>[] = [];
-        for (const read of reads) {
-          if (details.length) await this.acquireNativeRequestSlot?.();
-          try { details.push({status:'fulfilled', value:await read()}); }
-          catch(reason) { details.push({status:'rejected', reason}); }
-        }
+        const details = await Promise.allSettled([contact.getAbout(), contact.getCommonGroups(), contact.getProfilePicUrl()]);
         const values = Object.fromEntries(details.map((result, index) => [fields[index], result.status === 'fulfilled' ? result.value : null]));
         return { name:contact.name || contact.pushname, number:contact.id.server === 'c.us' ? contact.id.user : undefined,
           saved:contact.isMyContact, blocked:contact.isBlocked, ...values,
@@ -1195,8 +1183,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       case 'common-groups': return await contact.getCommonGroups();
       case 'block': return { completed:await contact.block() };
       case 'unblock': return { completed:await contact.unblock() };
-      case 'remove': { const pn=await phoneNumber();await this.acquireNativeRequestSlot?.();await client.deleteAddressbookContact(pn);return {completed:true}; }
-      case 'save': { const pn=await phoneNumber();await this.acquireNativeRequestSlot?.();await client.saveOrEditAddressbookContact(pn, operation.name, '');return {completed:true}; }
+      case 'remove': await client.deleteAddressbookContact(await phoneNumber()); return { completed:true };
+      case 'save': await client.saveOrEditAddressbookContact(await phoneNumber(), operation.name, ''); return { completed:true };
     }
   }
 
@@ -1204,7 +1192,6 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     await this.waitForReady('operateChat');
     const client = this.requireClient() as unknown as OperatorWebClient;
     const chat = await client.getChatById(chatId);
-    await this.acquireNativeRequestSlot?.();
     switch(operation.kind) {
       case 'inspect': return { name:chat.name, archived:chat.archived, pinned:chat.pinned, muted:chat.isMuted, readOnly:chat.isReadOnly, unreadCount:chat.unreadCount, labels:await chat.getLabels() };
       case 'archive': await chat.archive(); break;
@@ -1231,12 +1218,10 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         const sent = await chat.sendMessage(new WebLocation(operation.latitude, operation.longitude, { ...(operation.name ? {name:operation.name} : {}), ...(operation.address ? {address:operation.address} : {}) }));
         return { providerMessageId:sent.id._serialized };
       }
-      case 'contacts': { let providerMessageId:string|undefined; for(const card of operation.vcards) { await this.acquireNativeRequestSlot?.(); const sent = await chat.sendMessage(card,{parseVCards:true}); providerMessageId=sent.id._serialized; } return {providerMessageId}; }
+      case 'contacts': { let providerMessageId:string|undefined; for(const card of operation.vcards) { const sent = await chat.sendMessage(card,{parseVCards:true}); providerMessageId=sent.id._serialized; } return {providerMessageId}; }
       case 'message': {
         const message = await client.getMessageById(operation.messageId);
-        await this.acquireNativeRequestSlot?.();
         if ((await message.getChat()).id._serialized !== chat.id._serialized) throw new Error('The message does not belong to this conversation.');
-        await this.acquireNativeRequestSlot?.();
         switch(operation.action) {
           case 'react': await message.react(operation.emoji); break;
           case 'forward': await message.forward(operation.destinationChatId); break;

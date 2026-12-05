@@ -73,12 +73,12 @@
       "reason": "Encode signed REMOVE mutations for saved contacts using the previous value MAC, backported from aryanchoudharypro/whatsmeow 5469ed5f57ec753581a90298fd578c09d5e64400 (MPL-2.0)."
     },
     {
-      "path": "patches/0013-request-clock-and-account-profile.patch",
-      "sha256": "dee05b9328107f2b6ffe725140d3752bd9b3702249e2b78892f875168eb2ceb6",
-      "reason": "Pace user-originated socket and media requests. Read own default timer and support account-scoped username lookups and mutations, based on the public profile coordinator in vinikjkkj/zapo 702fefc7de5cab0eedd43a24fbeb359caf6160ef (MIT)."
+      "path": "patches/0013-account-profile.patch",
+      "sha256": "315e3f816e1258ed50b272f2f117c6e228fe20835a3c4f7f6b561dab8f9d82d6",
+      "reason": "Read own default timer and support account-scoped username lookups and mutations, based on the public profile coordinator in vinikjkkj/zapo 702fefc7de5cab0eedd43a24fbeb359caf6160ef (MIT)."
     }
   ],
-  "vendoredTreeSha256": "d598e806397c3b579c378e015ee84d7188810caeecf380ce017b01bc2f40cf20",
+  "vendoredTreeSha256": "c89146aa74a99b357c57a02508bd2d2e03d422462b3903016a00bc8eeb811432",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"

@@ -24,8 +24,8 @@ const GROUP_READ = { lane: 'group_control', priority: 'read' } as const;
  */
 export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   operateContact: GROUP_MUTATION,
-  operateNativeAccount: BYPASS,
-  operateNativeWebAccount: BYPASS,
+  operateNativeAccount: GROUP_MUTATION,
+  operateNativeWebAccount: GROUP_MUTATION,
   canRenderNativeCarousel: BYPASS,
   sendNativeWebMessage: BYPASS,
   operateNativeContact: GROUP_MUTATION,

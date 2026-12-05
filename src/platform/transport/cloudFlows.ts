@@ -126,7 +126,6 @@ export async function callCloudFlow(
   b: CloudFlowBinding,
   a: CloudFlowAction,
   token: string,
-  acquire: () => Promise<void>,
   request: typeof fetch = fetch
 ): Promise<Record<string, unknown>> {
   let path: string;
@@ -225,7 +224,6 @@ export async function callCloudFlow(
       break;
     }
   }
-  await acquire();
   const response = await request('https://graph.facebook.com/' + b.graphVersion + '/' + path, {
     method: multipart || payload ? 'POST' : 'GET',
     headers: {

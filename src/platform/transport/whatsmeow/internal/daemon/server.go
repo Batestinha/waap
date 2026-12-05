@@ -137,10 +137,9 @@ var supportedMethods = []string{
 }
 
 type Config struct {
-	AcquireNativeSlot func(context.Context) error
-	Addr              string
-	StoreDialect      string
-	StoreDSN          string
+	Addr         string
+	StoreDialect string
+	StoreDSN     string
 }
 
 type StartOptions struct {
@@ -344,12 +343,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/groups/invite-code", s.handleGetGroupInviteCode)
 	mux.HandleFunc("POST /v1/groups/revoke-invite", s.handleRevokeGroupInvite)
 	mux.HandleFunc("POST /v1/groups/leave", s.handleLeaveGroup)
-	if s.config.AcquireNativeSlot == nil {
-		return mux
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mux.ServeHTTP(w, r.WithContext(whatsmeow.WithOutboundRequestClock(r.Context(), s.config.AcquireNativeSlot)))
-	})
+	return mux
 }
 
 func (s *Server) Close() {
