@@ -72,6 +72,7 @@ export function AccountsRail(props: { collapsed: boolean; showTooltips?: boolean
                   <span className="operator-account-connection">{connection}</span>
                   <span className="operator-account-tags">
                     <Tag className="operator-account-status" color={runtime ? running ? 'success' : 'error' : 'default'}>{status}</Tag>
+                    {account.appType && account.appType !== 'unknown' ? <Tag>{account.appType === 'business' ? 'Business' : navigator.language.startsWith('pt') ? 'Pessoal' : 'Personal'}</Tag> : null}
                     {crew ? <Tag className="operator-account-crew">{crew.role === 'employer' ? 'Employer' : 'Worker'}</Tag> : null}
                   </span>
                 </span> : <span className={`operator-account-dot ${runtime ? running ? 'is-running' : 'is-stopped' : ''}`} aria-label={status} />}

@@ -9,6 +9,7 @@ export interface WhatsAppAccountGroup {
   whatsAppAccountWid: string | null;
   whatsAppAccountPhoneNumber: string | null;
   whatsAppAccountFormattedPhoneNumber: string | null;
+  appType?: string | undefined;
   profilePictureUrl?: string | null;
   providerLinks: WhatsAppProviderLinkSummary[];
   whatsAppSessionId: string;
@@ -65,6 +66,7 @@ export function whatsAppAccountGroups(
         whatsAppAccountWid: account.wid,
         whatsAppAccountPhoneNumber: account.phoneNumber,
         whatsAppAccountFormattedPhoneNumber: account.formattedPhoneNumber,
+        appType:account.appType,
         profilePictureUrl: account.profilePictureUrl ?? null,
         providerLinks: account.providerLinks,
         whatsAppSessionId: selectedSession?.whatsAppSessionId ?? account.sessionIds[0] ?? account.whatsAppAccountId,

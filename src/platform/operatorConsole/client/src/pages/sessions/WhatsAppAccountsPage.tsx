@@ -1,3 +1,4 @@
+import {CloudConnectionPanel,appTypeLabel} from './CloudConnectionPanel';
 import { NativeActionsPanel } from '../whatsapp/NativeActionsPanel';
 import { SyncChatsAndContacts } from '../whatsapp/SyncChatsAndContacts';
 import { useAccountContext } from '../../app/AccountContext';
@@ -120,7 +121,7 @@ function AccountDetail(props: {
       backLabel="Back to accounts"
       leading={<AccountAvatar name={props.account.displayLabel} src={props.account.profilePictureUrl} size={40} />}
       title={props.account.displayLabel}
-      subtitle={<><StatusLabel tone={status.tone}>{status.label}</StatusLabel><span>{props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber ?? ''}</span></>}
+      subtitle={<><StatusLabel tone={status.tone}>{status.label}</StatusLabel><span>{appTypeLabel(props.account.appType)}</span><span>{props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber ?? ''}</span></>}
       tabs={props.tabs}
       activeTab={props.tab}
       onTab={(id) => props.onTab(id as AccountTab)}
@@ -131,7 +132,7 @@ function AccountDetail(props: {
         {runtime?.runtimeBindingId ? <SyncChatsAndContacts runtimeBindingId={runtime.runtimeBindingId} onSynced={props.onChanged} /> : null}
         {props.account.whatsAppAccountId ? <AccountRuntimePanel apiPath={props.runtimeApiPath} whatsAppAccountId={props.account.whatsAppAccountId}
           runtimeBindingId={runtime?.runtimeBindingId} refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} runtimeContext={props.routed.runtimeContext} /> : null}
-        {runtime?.runtimeBindingId ? <NativeActionsPanel runtimeBindingId={runtime.runtimeBindingId} /> : null}
+        {runtime?.runtimeBindingId ? <><CloudConnectionPanel key={runtime.runtimeBindingId} binding={runtime.runtimeBindingId} onChanged={props.onChanged}/><NativeActionsPanel runtimeBindingId={runtime.runtimeBindingId} /></> : null}
         <SessionWorkspace
           account={props.account}
           transportProviders={props.transportProviders}

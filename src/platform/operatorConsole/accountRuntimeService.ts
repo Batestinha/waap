@@ -2338,6 +2338,7 @@ export class OperatorConsoleAccountRuntimeService {
         wid: row.wid,
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
+        appType: row.verifiedAppPhone && row.verifiedAppPhone === (row.phoneNumber || row.wid?.split('@')[0] || '').replace(/\D/g,'') ? row.verifiedAppType ?? 'unknown' : 'unknown',
         phoneNumberVerifiedAt: dateString(row.phoneNumberVerifiedAt),
         lastReadyAt: dateString(row.lastReadyAt),
         providerLinks: row.providerLinks.map((link) => ({

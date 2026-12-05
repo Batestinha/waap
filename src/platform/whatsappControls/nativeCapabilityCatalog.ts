@@ -356,7 +356,7 @@ export function nativeCapabilityCatalog(binding: string, language: Lang, cloudCo
     enabled:
       d.available !== false &&
       (d.route !== 'cloud' || cloudConfigured) &&
-      nativeOperationEnabled(binding, d.route, d.id),
+      (d.route === 'cloud' ? cloudConfigured : nativeOperationEnabled(binding, d.route, d.id)),
     ...(d.route === 'cloud' && !cloudConfigured ? { requirement: 'cloud-binding' } : {})
   }));
 }
@@ -366,10 +366,10 @@ export function composerMethod(route: string, id: string) {
   if (id === 'album') return 'sendNativeAlbumPart';
   return 'sendNativePrompt';
 }
-export function requireNativeOperation(binding: string, route: Definition['route'], id: string) {
+export function requireNativeOperation(binding: string, route: Definition['route'], id: string, cloudConfigured = false) {
   if (
     !definitions.some((d) => d.id === id && d.route === route && d.available !== false) ||
-    !nativeOperationEnabled(binding, route, id)
+    !(route === 'cloud' && cloudConfigured) && !nativeOperationEnabled(binding, route, id)
   )
     throw Object.assign(new Error('This native operation has not been enabled for the selected account.'), {
       statusCode: 409

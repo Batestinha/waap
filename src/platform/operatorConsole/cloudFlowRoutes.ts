@@ -1,5 +1,7 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import {registerCloudBindingRoutes,recordCloudCallback,requireBusiness,type CloudAccess} from './cloudBindingRoutes';
+import {saveCloudWindows,requireFreeCloudDelivery} from '../transport/cloudFreeDelivery';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { RuntimeConfigService } from '../config/configModel';
@@ -19,7 +21,8 @@ import {
   flowRecordId,
   flowToken,
   matchesVerifyToken,
-  validSignature
+  validSignature,
+  verifyCloudPhone
 } from '../transport/cloudFlows';
 import { requireNativeOperation } from '../whatsappControls/nativeCapabilityCatalog';
 import { executeNativeOnce } from './nativeOperationReceipt';
@@ -35,16 +38,11 @@ const storedOrigin = z.object({
 
 export function registerCloudFlowRoutes(
   server: FastifyInstance,
-  access: {
-    fullAccess: (r: FastifyRequest) => boolean;
-    audit: (
-      r: FastifyRequest,
-      event: { runtimeBindingId: string; requestId: string; operation: string }
-    ) => Promise<void>;
-  },
+  access: CloudAccess,
   db: PrismaClient = prisma,
   createMessageStore: () => PrivateMessageSafetyStore = () => createRedisPrivateMessageSafetyStore(loadConfig().REDIS_URL)
 ) {
+  registerCloudBindingRoutes(server,access,db);
   let messageStore: PrivateMessageSafetyStore | undefined;
   server.addHook('onClose', async () => { await messageStore?.close(); });
   const base = '/api/v1/whatsapp-accounts/:runtimeBindingId/cloud-flows';
@@ -53,8 +51,9 @@ export function registerCloudFlowRoutes(
     reply.header('cache-control', 'no-store');
     const { runtimeBindingId } = params.parse(req.params);
     const { requestId, action } = requestBody.parse(req.body);
-    requireNativeOperation(runtimeBindingId, 'cloud', action.kind);
-    const b = await cloudFlowBinding(runtimeBindingId);
+    const b = await cloudFlowBinding(runtimeBindingId,db);
+    requireNativeOperation(runtimeBindingId,'cloud',action.kind,true);
+    const account=await requireBusiness(access,runtimeBindingId,false);
     const token = flowToken(b, requestId);
     if ('recipient' in action && !b.recipients.includes(action.recipient))
       return reply.code(403).send({ message: 'Recipient is outside the configured Cloud audience.' });
@@ -70,6 +69,8 @@ export function registerCloudFlowRoutes(
     const beforeDispatch = async () => {
       if ('flowId' in action) await inspectOwnedFlow(action.flowId);
       if (!('recipient' in action)) return;
+      await verifyCloudPhone(b,account.phone);
+      await requireFreeCloudDelivery(db,b,action);
       const { whatsAppAccountId } = await db.runtimeBinding.findUniqueOrThrow({
         where: { id: runtimeBindingId }, select: { whatsAppAccountId: true }
       });
@@ -138,7 +139,7 @@ export function registerCloudFlowRoutes(
       (_r, b, done) => done(null, b)
     );
     webhook.get(cloudFlowWebhookPath, async (req, reply) => {
-      const b = await cloudFlowBinding(params.parse(req.params).runtimeBindingId);
+      const b = await cloudFlowBinding(params.parse(req.params).runtimeBindingId,db);
       const q = z
         .object({
           'hub.mode': z.literal('subscribe'),
@@ -147,15 +148,22 @@ export function registerCloudFlowRoutes(
         })
         .parse(req.query);
       if (!matchesVerifyToken(q['hub.verify_token'], b.verifyToken)) return reply.code(403).send();
-      return reply.type('text/plain').send(q['hub.challenge']);
+      await recordCloudCallback(db,b,'challenge');
+      return reply.header('cache-control','no-store').type('text/plain').send(q['hub.challenge']);
     });
     webhook.post(cloudFlowWebhookPath, async (req, reply) => {
-      const b = await cloudFlowBinding(params.parse(req.params).runtimeBindingId);
+      const b = await cloudFlowBinding(params.parse(req.params).runtimeBindingId,db);
       if (
         !Buffer.isBuffer(req.body) ||
         !validSignature(b.appSecret, req.body, req.headers['x-hub-signature-256'])
       )
         return reply.code(403).send();
+      const scoped=z.object({object:z.literal('whatsapp_business_account'),entry:z.array(z.object({id:z.string(),changes:z.array(z.object({field:z.string(),value:z.unknown()}))}))}).safeParse(JSON.parse(req.body.toString('utf8')));
+      if(scoped.success && scoped.data.entry.some(entry=>entry.id===b.wabaId && entry.changes.some(change=>change.field==='messages' &&
+        z.object({metadata:z.object({phone_number_id:z.literal(b.phoneNumberId)})}).safeParse(change.value).success))) {
+        await recordCloudCallback(db,b,'event');
+        await saveCloudWindows(db,b,req.body);
+      }
       for (const completion of cloudCompletions(req.body, b)) {
         const record = await db.jobRecord.findUnique({
           where: { id: flowRecordId('origin', b.runtimeBindingId, completion.token) }

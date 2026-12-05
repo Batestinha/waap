@@ -192,7 +192,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/api/v1/whatsapp/native-capabilities', async (request,reply) => {
     if(!requireAuthenticatedPrincipal(authenticatedPrincipals,request).permissions.full) return reply.code(403).send();
     const {runtimeBindingId,language,chatId}=z.object({runtimeBindingId:z.string().min(1),chatId:z.string().min(1).optional(),language:z.enum(['en','pt']).default('en')}).parse(request.query);
-    const cloudConfigured=await cloudFlowBinding(runtimeBindingId).then(()=>true,()=>false);
+    const cloudConfigured=!chatId && await cloudFlowBinding(runtimeBindingId).then(async()=>(await deps.operations.verifiedAccountApp(runtimeBindingId)).appType==='business',()=>false);
     const controls=nativeCapabilityCatalog(runtimeBindingId,language,cloudConfigured);
     if (!chatId) return {controls};
     const caps=await deps.operations.operatorCapabilities({runtimeBindingId,chatId});
@@ -201,6 +201,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   registerCloudFlowRoutes(server, {
     fullAccess: req => requireAuthenticatedPrincipal(authenticatedPrincipals, req).permissions.full,
+    account:(id,refresh)=>deps.operations.verifiedAccountApp(id,refresh),
     audit: (req, event) => deps.operations.auditOperatorConsoleSystemAction('operator_console.cloud_flow.requested', {
       ...event, operatorPrincipalId: requireAuthenticatedPrincipal(authenticatedPrincipals, req).operatorId
     })

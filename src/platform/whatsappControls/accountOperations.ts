@@ -20,6 +20,7 @@ export const privacyChoices = {
 
 export const nativeAccountOperation = z
   .discriminatedUnion('kind', [
+    z.object({kind:z.literal('account.type')}).strict(),
     z.object({ kind: z.literal('privacy.read') }).strict(),
     z
       .object({

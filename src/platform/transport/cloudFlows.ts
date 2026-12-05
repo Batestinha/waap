@@ -1,10 +1,14 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import type { PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma';
+import { SecretStore } from '../security/secretStore';
+import { loadConfig } from '../config/runtimeConfig';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 
 const id = z.string().regex(/^\d{1,32}$/);
 const phone = z.string().regex(/^\d{6,15}$/);
-const bindingSchema = z
+export const bindingSchema = z
   .object({
     runtimeBindingId: z.string().min(1),
     wabaId: id,
@@ -18,22 +22,57 @@ const bindingSchema = z
   .strict();
 export type CloudFlowBinding = z.infer<typeof bindingSchema>;
 
-export async function cloudFlowBinding(runtimeBindingId: string): Promise<CloudFlowBinding> {
+export async function configuredCloudFile(): Promise<CloudFlowBinding[]> {
   const file = process.env.WABP_CLOUD_FLOWS_BINDINGS_FILE;
-  if (!file)
-    throw Object.assign(new Error('Meta Cloud Flows are not configured for this account.'), {
-      statusCode: 503
-    });
-  const entries = z.array(bindingSchema).parse(JSON.parse(await readFile(file, 'utf8')));
-  const matches = entries.filter((b) => b.runtimeBindingId === runtimeBindingId);
-  if (
-    matches.length !== 1 ||
-    entries.some(
-      (b) => b.runtimeBindingId !== runtimeBindingId && b.phoneNumberId === matches[0]?.phoneNumberId
-    )
-  )
-    throw Object.assign(new Error('A unique Cloud phone binding is required.'), { statusCode: 409 });
-  return matches[0]!;
+  if (!file) return [];
+  let entries: CloudFlowBinding[];
+  try { entries=z.array(bindingSchema).parse(JSON.parse(await readFile(file,'utf8'))); }
+  catch { throw Object.assign(new Error('The server-managed Cloud configuration is invalid.'),{statusCode:503}); }
+  if(new Set(entries.map(b=>b.runtimeBindingId)).size!==entries.length || new Set(entries.map(b=>b.phoneNumberId)).size!==entries.length)
+    throw Object.assign(new Error('Each server-managed Cloud phone needs a unique binding.'),{statusCode:409});
+  return entries;
+}
+
+export async function cloudFlowBinding(runtimeBindingId:string, db:PrismaClient=prisma):Promise<CloudFlowBinding> {
+  const entries=await configuredCloudFile();
+  const file=entries.find(b=>b.runtimeBindingId===runtimeBindingId);
+  const saved=await db.whatsAppCloudBinding.findFirst({where:{OR:[{runtimeBindingId},...(file?[{phoneNumberId:file.phoneNumberId}]:[])]}});
+  if(file && !saved) return file;
+  if(!file && saved && !entries.some(b=>b.phoneNumberId===saved.phoneNumberId)) {
+    const secrets=new SecretStore(loadConfig());
+    return bindingSchema.parse(JSON.parse(secrets.decryptSecret(saved.encryptedBinding)));
+  }
+  if(!saved && !file) throw Object.assign(new Error('Meta Cloud is not connected.'),{statusCode:404});
+  throw Object.assign(new Error('A unique Cloud phone binding is required.'),{statusCode:409});
+}
+
+export async function graphRead(b:Pick<CloudFlowBinding,'graphVersion'|'accessToken'>, path:string) {
+  const response=await fetch('https://graph.facebook.com/'+b.graphVersion+'/'+path,{method:'GET',redirect:'error',
+    headers:{authorization:'Bearer '+b.accessToken},signal:AbortSignal.timeout(12000)});
+  if(!response.ok) throw Object.assign(new Error('Meta could not verify the connection (HTTP '+response.status+').'),{statusCode:422});
+  return await response.json() as Record<string,unknown>;
+}
+
+export async function verifyCloudPhone(b:CloudFlowBinding, expectedPhone:string) {
+  let after:string|undefined;
+  const seen=new Set<string>();
+  for(let page=0;page<100;page++) {
+    const params=new URLSearchParams({fields:'id,display_phone_number',limit:'100',...(after?{after}:{})});
+    const result=await graphRead(b,b.wabaId+'/phone_numbers?'+params);
+    const parsed=z.object({data:z.array(z.object({id,display_phone_number:z.string()})),paging:z.object({
+      next:z.string().optional(),cursors:z.object({after:z.string().max(4096).optional()}).optional()
+    }).optional()}).safeParse(result);
+    if(!parsed.success) break;
+    const match=parsed.data.data.find(p=>p.id===b.phoneNumberId);
+    if(match) {
+      if(match.display_phone_number.replace(/\D/g,'')===expectedPhone) return;
+      break;
+    }
+    after=parsed.data.paging?.cursors?.after;
+    if(!parsed.data.paging?.next || !after || seen.has(after)) break;
+    seen.add(after);
+  }
+  throw Object.assign(new Error('The Business Account ID and phone number ID must belong to this WhatsApp number.'),{statusCode:422});
 }
 
 const templateName = z.string().regex(/^[a-z0-9_]{1,512}$/);
