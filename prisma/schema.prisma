@@ -1682,7 +1682,44 @@ model CommandConversation {
   @@index([createdAt])
 }
 
+model FlowNativeEvent {
+  id String @id @default(cuid())
+  binding String
+  owner String
+  scopeId String
+  eventKey String
+  chatId String
+  requestId String
+  messageId String?
+  stanzaId String?
+  cancelled Boolean @default(false)
+  responses FlowNativeRsvp[]
+  @@unique([binding, owner, scopeId, eventKey])
+  @@unique([binding, chatId, stanzaId])
+}
+model FlowNativeRsvp {
+  eventId String
+  participantId String
+  sourceId String
+  occurredAt DateTime
+  response String
+  guests Int?
+  event FlowNativeEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  @@id([eventId, participantId])
+}
+
+model FlowCompletionDelivery {
+  flowSessionId String @id
+  runtimeBindingId String
+  payloadJson Json
+  completedAt DateTime?
+  session FlowSession @relation(fields: [flowSessionId], references: [id], onDelete: Cascade)
+  @@index([runtimeBindingId, completedAt, flowSessionId], map: "FlowCompletionDelivery_runtime_pending")
+}
+
 model FlowSession {
+  ownerPluginId String?
+  completionDelivery FlowCompletionDelivery?
   id                     String            @id @default(cuid())
   runtimeBindingId       String
   externalIdempotencyKey String?
@@ -1979,6 +2016,7 @@ model WaMessageSearchDocument {
   timestamp           DateTime
   messageType         String
   bodyText            String
+  nativeContentJson   Json?
   searchText          String
   bodyLength          Int
   language            String?
@@ -2022,6 +2060,11 @@ model WaMessageMention {
 }
 
 model FlowPrompt {
+  nativeBindingId              String?
+  nativeRecipientIdentityId    String?
+  nativeStanzaId               String?
+  nativeReplyJson              Json?
+  nativeReplyPending           Boolean             @default(false)
   id                           String              @id @default(cuid())
   commandConversationId        String?
   flowSessionId                String?
@@ -2058,6 +2101,8 @@ model FlowPrompt {
   messages                     FlowPromptMessage[]
   votes                        FlowPromptVote[]
 
+  @@unique([nativeBindingId, nativeRecipientIdentityId, nativeStanzaId], map: "FlowPrompt_native_parent_key")
+  @@index([nativeBindingId, nativeReplyPending, status], map: "FlowPrompt_native_pending_idx")
   @@index([flowSessionId, stepId, status])
   @@index([purpose, subjectId, status])
   @@index([status, expiresAt])

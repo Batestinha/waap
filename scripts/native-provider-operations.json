@@ -1,0 +1,536 @@
+{
+  "message.send.text": [
+    "SendText",
+    "SendTextMessage",
+    "chat.sendTextMessage",
+    "Send plain text",
+    "Send a text message",
+    "Send text message",
+    "sendMessage(text)"
+  ],
+  "message.send.media": [
+    "sendMedia",
+    "sendFileMessage",
+    "Send media",
+    "Send media message"
+  ],
+  "message.send.image": [
+    "sendImage",
+    "sendImageMessage",
+    "Send image message",
+    "Send image",
+    "sendMessage(image)"
+  ],
+  "message.send.document": [
+    "sendDocument",
+    "Send document message",
+    "sendMessage(document)"
+  ],
+  "message.send.video": [
+    "sendVideo",
+    "sendVideoMessage",
+    "Send video message",
+    "sendMessage(video)"
+  ],
+  "message.send.audio": [
+    "sendAudio",
+    "Send audio message",
+    "sendMessage(audio)"
+  ],
+  "message.send.sticker": [
+    "sendSticker",
+    "sendStickerMessage",
+    "Send sticker message",
+    "sendMessage(sticker)"
+  ],
+  "message.send.location": [
+    "sendLocation",
+    "sendLocationMessage",
+    "Send location message",
+    "sendMessage(location)"
+  ],
+  "message.send.contact": [
+    "sendContact",
+    "sendContactVcardMessage",
+    "Send contact message",
+    "sendMessage(contacts)"
+  ],
+  "message.send.poll": [
+    "BuildPollCreation",
+    "sendPoll",
+    "sendPollMessage",
+    "Polls.create",
+    "Send poll",
+    "sendMessage(poll)"
+  ],
+  "message.poll.vote": [
+    "BuildPollVote",
+    "sendPollVote",
+    "voteInPoll",
+    "Polls.vote",
+    "Vote in poll"
+  ],
+  "message.send.buttons": [
+    "Button.send",
+    "ButtonV2.send",
+    "SendButtons",
+    "buildButtons",
+    "sendButtonsMessage",
+    "Send interactive buttons",
+    "Send buttons"
+  ],
+  "message.send.list": [
+    "SendList",
+    "buildList",
+    "sendListMessage",
+    "Send list message",
+    "Send interactive list"
+  ],
+  "message.send.carousel": [
+    "Carousel.send",
+    "sendCarouselMessage",
+    "handleCarousel",
+    "Send carousel"
+  ],
+  "message.send.album": [
+    "handleAlbum",
+    "sendAlbumMessage",
+    "Send album",
+    "sendMessage(album)"
+  ],
+  "message.send.form.published": [
+    "buildNativeForm",
+    "Send native form",
+    "Send WhatsApp native form"
+  ],
+  "message.rich.compose.source": [
+    "AIRich.send",
+    "handleAiRich",
+    "sendAiRich",
+    "Build rich AI response"
+  ],
+  "message.send.event": [
+    "createEvent",
+    "sendScheduledEvent",
+    "sendEventMessage",
+    "Events.create",
+    "handleEvent",
+    "Send event",
+    "sendMessage(event)"
+  ],
+  "message.event.rsvp": [
+    "sendResponseToScheduledEvent",
+    "sendEventResponse",
+    "Events.respond",
+    "Respond to event"
+  ],
+  "message.event.edit": [
+    "editScheduledEvent",
+    "editEvent",
+    "Events.edit"
+  ],
+  "message.delete": [
+    "RevokeMessage",
+    "BuildRevoke",
+    "Message.delete",
+    "deleteMessage",
+    "revokeMessage",
+    "Revoke a message"
+  ],
+  "message.edit": [
+    "BuildEdit",
+    "Message.edit",
+    "editMessage",
+    "Edit a message"
+  ],
+  "message.forward": [
+    "Message.forward",
+    "forwardMessages",
+    "forwardMessage",
+    "Forward message"
+  ],
+  "message.react": [
+    "BuildReaction",
+    "sendReaction",
+    "Message.react",
+    "sendReactionToMessage",
+    "React to a message"
+  ],
+  "message.read": [
+    "MarkRead",
+    "readMessages",
+    "sendSeen",
+    "Mark message as read"
+  ],
+  "message.pin": [
+    "pinMessage",
+    "Message.pin",
+    "Pin a message"
+  ],
+  "message.unpin": [
+    "unpinMessage",
+    "Message.unpin",
+    "Unpin a message"
+  ],
+  "message.star": [
+    "starMessage",
+    "Message.star",
+    "Star a message"
+  ],
+  "media.download": [
+    "DownloadAny",
+    "DownloadMedia",
+    "Message.downloadMedia",
+    "Download media"
+  ],
+  "media.upload": [
+    "uploadMedia",
+    "uploadToServer",
+    "Media.upload"
+  ],
+  "chat.archive": [
+    "archiveChat",
+    "Chat.archive",
+    "Archive chat"
+  ],
+  "chat.unarchive": [
+    "unarchiveChat",
+    "Chat.unarchive",
+    "Unarchive chat"
+  ],
+  "chat.mute": [
+    "muteChat",
+    "Chat.mute",
+    "Mute chat"
+  ],
+  "chat.unmute": [
+    "unmuteChat",
+    "Chat.unmute",
+    "Unmute chat"
+  ],
+  "chat.pin": [
+    "pinChat",
+    "Chat.pin",
+    "Pin chat"
+  ],
+  "chat.unpin": [
+    "unpinChat",
+    "Chat.unpin",
+    "Unpin chat"
+  ],
+  "chat.clear": [
+    "clearMessages",
+    "Chat.clearMessages",
+    "Clear chat"
+  ],
+  "chat.disappearing": [
+    "setDisappearingTimer",
+    "setEphemeral",
+    "Set disappearing timer"
+  ],
+  "contact.block": [
+    "blockUser",
+    "Contact.block",
+    "blockContact",
+    "Block contact"
+  ],
+  "contact.unblock": [
+    "unblockUser",
+    "Contact.unblock",
+    "unblockContact",
+    "Unblock contact"
+  ],
+  "contact.blocklist": [
+    "GetBlocklist",
+    "getBlockedContacts",
+    "fetchBlocklist",
+    "Get blocked contacts"
+  ],
+  "contact.profile": [
+    "GetUserInfo",
+    "getContactById",
+    "contact.get",
+    "Get contact info"
+  ],
+  "contact.photo": [
+    "GetProfilePictureInfo",
+    "getProfilePicUrl",
+    "profilePictureUrl",
+    "Get profile picture"
+  ],
+  "contact.business": [
+    "GetBusinessProfile",
+    "getBusinessProfile",
+    "Get business profile"
+  ],
+  "group.create": [
+    "CreateGroup",
+    "groupCreate",
+    "Groups.create",
+    "Create group"
+  ],
+  "group.info": [
+    "GetGroupInfo",
+    "groupMetadata",
+    "group.getMetadata",
+    "Groups.get_metadata",
+    "Get group info"
+  ],
+  "group.join": [
+    "JoinGroupWithLink",
+    "groupAcceptInvite",
+    "joinGroupViaLink",
+    "Groups.join_with_link"
+  ],
+  "group.leave": [
+    "LeaveGroup",
+    "groupLeave",
+    "GroupChat.leave",
+    "Groups.leave"
+  ],
+  "group.members.add": [
+    "GroupChat.addParticipants",
+    "addParticipants",
+    "Groups.add_members"
+  ],
+  "group.members.remove": [
+    "GroupChat.removeParticipants",
+    "removeParticipants",
+    "Groups.remove_members"
+  ],
+  "group.subject.set": [
+    "SetGroupName",
+    "groupUpdateSubject",
+    "GroupChat.setSubject",
+    "Groups.set_name"
+  ],
+  "group.description.set": [
+    "SetGroupDescription",
+    "groupUpdateDescription",
+    "GroupChat.setDescription",
+    "Groups.set_description"
+  ],
+  "group.invite.read": [
+    "GetGroupInviteLink",
+    "groupInviteCode",
+    "getGroupInviteLink",
+    "GroupChat.getInviteCode"
+  ],
+  "group.invite.revoke": [
+    "groupRevokeInvite",
+    "GroupChat.revokeInvite",
+    "revokeGroupInviteLink"
+  ],
+  "community.create": [
+    "CreateCommunity",
+    "communityCreate",
+    "Community.create",
+    "createCommunity"
+  ],
+  "community.memberships.list": [
+    "GetSubGroups",
+    "communityFetchLinkedGroups",
+    "listSubGroups",
+    "Community.list_subgroups"
+  ],
+  "community.link": [
+    "LinkGroup",
+    "linkSubGroups",
+    "communityLinkGroup",
+    "Community.link_subgroups",
+    "Community.link_subgroups_with_options"
+  ],
+  "community.unlink": [
+    "UnlinkGroup",
+    "unlinkSubGroups",
+    "communityUnlinkGroup",
+    "Community.unlink_subgroups"
+  ],
+  "privacy.read": [
+    "TryFetchPrivacySettings",
+    "GetPrivacySettings",
+    "fetchPrivacySettings",
+    "Get privacy settings"
+  ],
+  "privacy.field.set": [
+    "SetPrivacySetting",
+    "Set privacy setting"
+  ],
+  "privacy.receipts.set": [
+    "updateReadReceiptsPrivacy",
+    "setReadReceipts"
+  ],
+  "privacy.lastSeen.set": [
+    "updateLastSeenPrivacy",
+    "setLastSeen"
+  ],
+  "privacy.online.set": [
+    "updateOnlinePrivacy",
+    "setOnline"
+  ],
+  "account.defaultTimer.set": [
+    "SetDefaultDisappearingTimer",
+    "updateDefaultDisappearingMode",
+    "setDisappearingMode",
+    "setDefaultDisappearingMode"
+  ],
+  "account.defaultTimer.read": [
+    "getDisappearingMode",
+    "getDefaultDisappearingTimer"
+  ],
+  "account.qr.readRotate": [
+    "GetContactQRLink",
+    "getContactQrLink",
+    "Get contact QR code"
+  ],
+  "account.qr.resolve": [
+    "ResolveContactQRLink",
+    "resolveContactQr",
+    "Resolve contact QR code"
+  ],
+  "account.username.self": [
+    "getOwnUsername",
+    "Get own username"
+  ],
+  "account.username.available": [
+    "checkUsernameAvailability",
+    "Check username availability"
+  ],
+  "account.username.set": [
+    "setUsername",
+    "claimUsername",
+    "Set username"
+  ],
+  "account.username.remove": [
+    "deleteUsername",
+    "removeUsername",
+    "Delete username"
+  ],
+  "account.username.resolve": [
+    "resolveUsername",
+    "Resolve username"
+  ],
+  "account.about.legacy.set": [
+    "setMyStatus",
+    "updateProfileStatus",
+    "profile.setStatus",
+    "Client.setStatus"
+  ],
+  "account.about.modern.set": [
+    "SetStatusMessage",
+    "setTextStatus"
+  ],
+  "status.audience.read": [
+    "GetStatusPrivacy",
+    "getStatusPrivacySettings",
+    "Get status privacy"
+  ],
+  "status.audience.write": [
+    "status.setPrivacy",
+    "privacy.setStatus",
+    "setStatusPrivacy",
+    "Update status privacy"
+  ],
+  "channel.create": [
+    "CreateNewsletter",
+    "newsletterCreate",
+    "Newsletter.create",
+    "Client.createChannel",
+    "Create channel"
+  ],
+  "channel.delete": [
+    "newsletterDelete",
+    "Newsletter.delete",
+    "Client.deleteChannel",
+    "deleteNewsletter",
+    "Delete channel"
+  ],
+  "channel.info": [
+    "GetNewsletterInfo",
+    "newsletterMetadata",
+    "Newsletter.get_metadata",
+    "getChannelById",
+    "Get newsletter"
+  ],
+  "channel.info.byInvite": [
+    "GetNewsletterInfoWithInvite",
+    "getChannelByInviteCode",
+    "getNewsletterInfoByInvite"
+  ],
+  "channel.list": [
+    "GetSubscribedNewsletters",
+    "Newsletter.list_subscribed",
+    "getSubscribedNewsletters",
+    "listChannels"
+  ],
+  "channel.follow": [
+    "FollowNewsletter",
+    "newsletterFollow",
+    "Newsletter.join",
+    "subscribeToChannel",
+    "Follow channel"
+  ],
+  "channel.unfollow": [
+    "UnfollowNewsletter",
+    "newsletterUnfollow",
+    "Newsletter.leave",
+    "unsubscribeFromChannel",
+    "Unfollow channel"
+  ],
+  "channel.react": [
+    "NewsletterSendReaction",
+    "newsletterReactMessage",
+    "Newsletter.react",
+    "React to channel message"
+  ],
+  "channel.posts": [
+    "GetNewsletterMessages",
+    "newsletterFetchMessages",
+    "Newsletter.get_messages"
+  ],
+  "channel.mute": [
+    "NewsletterToggleMute",
+    "newsletterMute",
+    "Newsletter.mute"
+  ],
+  "channel.owner.transfer": [
+    "newsletterChangeOwner",
+    "Newsletter.change_owner",
+    "transferChannelOwnership"
+  ],
+  "channel.admin.demote": [
+    "newsletterDemote",
+    "Newsletter.demote_admin",
+    "demoteChannelAdmin"
+  ],
+  "account.presence": [
+    "SendPresence",
+    "sendPresenceUpdate",
+    "sendPresenceAvailable"
+  ],
+  "chat.presence": [
+    "SendChatPresence",
+    "sendStateTyping",
+    "startTyping"
+  ],
+  "account.profile.name": [
+    "setDisplayName",
+    "updateProfileName",
+    "profile.setMyName"
+  ],
+  "catalog.read": [
+    "getCatalog",
+    "business.getCatalog",
+    "Get catalog"
+  ],
+  "connection.pair": [
+    "PairPhone",
+    "requestPairingCode",
+    "genLinkDeviceCodeForPhoneNumber"
+  ],
+  "connection.logout": [
+    "Logout",
+    "disconnectLogout",
+    "Log out session"
+  ]
+}

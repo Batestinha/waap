@@ -1,3 +1,4 @@
+import { nativeContentSchema, type NativeContent } from '../whatsappControls/nativeContent';
 import { publicMessageText } from './chatArchiveMessagePreview';
 import type { ArchivedStickerMessage } from './archivedStickerSend';
 import { ChatArchiveSkipReason, ChatArchiveScopePolicy, ChatArchivePolicy, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
@@ -328,6 +329,7 @@ export interface ChatArchiveSearchResult {
   archiveSourceEventId?: string | null | undefined;
   archiveDetectedObjectTypes?: string[] | undefined;
   bodyText: string;
+  nativeContent?: NativeContent;
   payload?: NormalizedMessagePayload | undefined;
   mentions: ChatArchiveMention[];
   replyTo?: ChatArchiveReply | undefined;
@@ -946,6 +948,10 @@ export class ChatArchiveService {
     const mentions = normalizedArchiveMentions(message.mentions);
     const incomingArchive = archiveMetadataForMessage(message, bodyText);
     const editMutation = archiveMessageEditMutation(message);
+    const parsedNative = nativeContentSchema.safeParse(message.nativeContent);
+    // A replay can omit a known projection. An explicit edit replaces it.
+    const nativeContentJson = parsedNative.success ? parsedNative.data : editMutation ? Prisma.DbNull : undefined;
+    const nativeData = nativeContentJson === undefined ? {} : { nativeContentJson };
     const mediaPlans = message.reaction || !isVisibleArchiveDisposition(incomingArchive.disposition)
       ? null
       : await this.prepareMediaArchive(message, options.downloadMedia);
@@ -1254,6 +1260,7 @@ export class ChatArchiveService {
             bodyText: mergedBodyText,
             searchText: mergedSearchText,
             bodyLength: Array.from(mergedBodyText).length,
+            ...nativeData,
             ...(options.language ? { language: options.language } : {}),
             ...(expiresAt ? { expiresAt } : {})
           },
@@ -1267,6 +1274,7 @@ export class ChatArchiveService {
             bodyText: mergedBodyText,
             searchText: mergedSearchText,
             bodyLength: Array.from(mergedBodyText).length,
+            ...nativeData,
             language: options.language ?? existingMessage?.searchDocument?.language ?? null,
             expiresAt: expiresAt ?? existingMessage?.searchDocument?.expiresAt ?? null,
             redactedAt: null,
@@ -2525,6 +2533,7 @@ export class ChatArchiveService {
             bodyText: '',
             searchText: '',
             bodyLength: 0,
+            nativeContentJson: Prisma.DbNull,
             redactedAt
           }
         })
@@ -2640,6 +2649,7 @@ export class ChatArchiveService {
             bodyText: '',
             searchText: '',
             bodyLength: 0,
+            nativeContentJson: Prisma.DbNull,
             redactedAt: now
           }
         });
@@ -3993,6 +4003,7 @@ function archiveMessagePageRowSelect() {
     paginationTimestamp: true,
     messageType: true,
     bodyText: true,
+    nativeContentJson: true,
     bodyLength: true,
     chat: {
       select: {
@@ -4036,6 +4047,7 @@ function archiveMessagePageRowSelect() {
 }
 
 function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
+  const native=nativeContentSchema.safeParse(row.nativeContentJson);
   const parsedPayload = normalizedMessagePayloadSchema.safeParse(row.message.payloadJson);
   const payload = parsedPayload.success ? parsedPayload.data as NormalizedMessagePayload : undefined;
   const media = (row.message.media ?? []).map(toMediaSummary);
@@ -4061,6 +4073,7 @@ function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
     ...(row.message.archiveSourceEventId ? { archiveSourceEventId: row.message.archiveSourceEventId } : {}),
     ...(archiveDetectedObjectTypes.length > 0 ? { archiveDetectedObjectTypes } : {}),
     bodyText: row.bodyText,
+    ...(native.success ? {nativeContent:native.data} : {}),
     mentions: row.mentions.map((mention) => ({
       wid: mention.mentionedWid,
       token: mention.token,

@@ -27,6 +27,8 @@ const FORMATS:Array<{format:ComposerFormat;label:string;icon:ReactElement}> = [
 ];
 const LABELS:Record<string,string> = {text:'Text',media:'Photo, video or audio',document:'Document',sticker:'Sticker', 'sticker-pack':'Sticker pack',poll:'Poll',event:'Event',location:'Location',contacts:'Contact cards'};
 
+import { NativeActionsPanel } from './NativeActionsPanel';
+
 export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string;onQueued?:()=>void;compact?:boolean;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void}):ReactElement {
   const {message} = App.useApp();
   const key = `${props.runtimeBindingId}:${props.chatId}`;
@@ -193,6 +195,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   return <Card className={`message-composer${props.compact ? " compact-composer" : ""}`} title={props.compact ? undefined : `Message ${props.label ?? props.chatId}`}>
     <Space direction="vertical" className="full-width" size="middle">
       {!props.compact ? <Typography.Text type="secondary">Send as the selected WhatsApp account.</Typography.Text> : null}
+      <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()}/>
       {capabilityAlert}
       {failure ? <Alert showIcon type="error" message={failure} /> : null}
       {capability && !capability.canSend ? <Alert showIcon type="warning" message="This account cannot send to this conversation." /> : null}

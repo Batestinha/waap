@@ -249,6 +249,9 @@ interface PendingRpcMessagesResponse {
   reviewCount: number;
 }
 
+import { nativeContentSchema } from '../whatsappControls/nativeContent';
+import { encodeNativePrompt, type NativePrompt } from '../whatsappControls/nativePrompts';
+
 interface RpcNormalizedMessage extends Omit<NormalizedMessage, 'timestamp' | 'reaction'> {
   timestamp: string;
   reaction?: Omit<NonNullable<NormalizedMessage['reaction']>, 'senderTimestamp'> & {
@@ -1215,6 +1218,19 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   operateNativeContact(wid: string, kind: 'inspect' | 'block' | 'unblock' | 'remove'): Promise<Record<string, unknown>> {
     return this.request('POST', '/v1/contacts/settings', { wid, kind });
+  }
+
+  sendNativeAlbumPart(chatId:string,requestId:string,part:Parameters<NonNullable<TransportAdapter['sendNativeAlbumPart']>>[2]):Promise<OutboundSendResult> {
+    const data=part.kind==='parent'?part:{kind:part.kind,index:part.index,filename:part.filename,mimeType:part.mimeType,dataBase64:part.buffer.toString('base64')};
+    return this.request('POST','/v1/send/album-part',{chatId,requestId,...data},90_000,true);
+  }
+
+  sendNativePrompt(chatId: string, prompt: NativePrompt, requestId: string): Promise<OutboundSendResult> {
+    return this.request('POST','/v1/send/native-prompt',{chatId,idempotencyKey:requestId,...encodeNativePrompt(prompt)});
+  }
+
+  operateNativeAccount(operation: import('../whatsappControls/accountOperations').NativeAccountOperation): Promise<unknown> {
+    return this.request('POST', '/v1/account/native', operation);
   }
 
   operateNativeChatSettings(chatId: string, operation: NativeChatSettingsOperation): Promise<unknown> {
@@ -2724,7 +2740,8 @@ async function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 
 function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: string): NormalizedMessage {
   const chatId = message.chatId || fallbackChatId;
-  const { reaction, payload, archive, fromPrimaryPhone, ...rpcFields } = message;
+  const { reaction, payload, archive, nativeContent, fromPrimaryPhone, ...rpcFields } = message;
+  const parsedNative = nativeContentSchema.safeParse(nativeContent);
   const messageWithoutReaction = rpcFields as Omit<
     NormalizedMessage,
     'timestamp' | 'reaction' | 'payload' | 'archive'
@@ -2738,6 +2755,7 @@ function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: stri
   const normalized: NormalizedMessage = {
     ...messageWithoutReaction,
     ...(fromPrimaryPhone === true && message.fromMe && chatId.endsWith('@g.us') && { fromPrimaryPhone: true }),
+    ...(parsedNative.success ? {nativeContent:parsedNative.data} : {}),
     chatId,
     timestamp: new Date(message.timestamp),
     context: message.context === 'group' || chatId.endsWith('@g.us') ? 'group' : 'private',

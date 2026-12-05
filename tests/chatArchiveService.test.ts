@@ -1,4 +1,4 @@
-import { EnrollmentStatus } from '@prisma/client';
+import { EnrollmentStatus, Prisma } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ChatArchiveService,
@@ -306,6 +306,7 @@ describe('ChatArchiveService', () => {
     });
     expect(searchDocumentUpsert?.update).not.toHaveProperty('firstArchivedAt');
     expect(searchDocumentUpsert?.update).not.toHaveProperty('paginationTimestamp');
+    expect(searchDocumentUpsert?.update).not.toHaveProperty('nativeContentJson');
   });
 
   it('records an exact live edit as a forward-only archive event and replaces searchable text', async () => {
@@ -376,7 +377,7 @@ describe('ChatArchiveService', () => {
       update: {}
     });
     expect(tx.waMessageSearchDocument.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      update: expect.objectContaining({ bodyText: 'after edit', searchText: 'after edit' })
+      update: expect.objectContaining({ bodyText: 'after edit', searchText: 'after edit', nativeContentJson: Prisma.DbNull })
     }));
   });
 
@@ -3763,6 +3764,7 @@ describe('ChatArchiveService', () => {
         bodyText: '',
         searchText: '',
         bodyLength: 0,
+        nativeContentJson: Prisma.DbNull,
         redactedAt: new Date('2026-06-12T11:00:00.000Z')
       }
     });
@@ -3779,6 +3781,7 @@ describe('ChatArchiveService', () => {
         bodyText: '',
         searchText: '',
         bodyLength: 0,
+        nativeContentJson: Prisma.DbNull,
         redactedAt: new Date('2026-06-12T12:00:00.000Z')
       }
     });

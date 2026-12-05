@@ -55,6 +55,10 @@ const CONTROL_READ_CACHE_MAX_ENTRIES = 16;
 type OperatorConsoleControlQuery = z.infer<typeof operatorConsoleControlQuerySchema>;
 type OperatorConsoleControlValue = Awaited<ReturnType<ControlCatalogService['controlValue']>>;
 
+import { cloudFlowBinding } from '../transport/cloudFlows';
+import { nativeCapabilityCatalog } from '../whatsappControls/nativeCapabilityCatalog';
+import { registerCloudFlowRoutes, cloudFlowWebhookPath } from './cloudFlowRoutes';
+
 export interface OperatorConsoleServerDeps {
   config: OperatorConsoleConfig;
   auth: OperatorConsoleAuthProvider;
@@ -95,6 +99,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     if (!requestOrigin) {
       return reply.code(400).send({ error: 'Untrusted request host.' });
     }
+    if (request.routeOptions.url === cloudFlowWebhookPath && (request.method === 'POST' || request.method === 'GET')) return;
     const brokerRoute = deps.auth.browserAuthRoute(request);
     assertTrustedOrigin(request, requestOrigin, {
       allowCrossSiteNavigation:
@@ -179,6 +184,29 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.patch(personalityEndpoint, request => deps.operations.assistantPersonality.update(personalityContext(request),
     request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
 
+  server.get('/api/v1/providers/native-coverage',(request,reply)=>{
+    if(!requireAuthenticatedPrincipal(authenticatedPrincipals,request).permissions.full)return reply.code(403).send();
+    const inventory=JSON.parse(readFileSync(path.join(deps.config.repoRoot,'ops/native-provider-inventory.json'),'utf8'));
+    return {ranking:inventory.ranking,trios:inventory.trios,retained:inventory.retained};
+  });
+  server.get('/api/v1/whatsapp/native-capabilities', async (request,reply) => {
+    if(!requireAuthenticatedPrincipal(authenticatedPrincipals,request).permissions.full) return reply.code(403).send();
+    const {runtimeBindingId,language}=z.object({runtimeBindingId:z.string().min(1),language:z.enum(['en','pt']).default('en')}).parse(request.query);
+    const cloudConfigured=await cloudFlowBinding(runtimeBindingId).then(()=>true,()=>false);
+    return {controls:nativeCapabilityCatalog(runtimeBindingId,language,cloudConfigured)};
+  });
+  registerCloudFlowRoutes(server, {
+    fullAccess: req => requireAuthenticatedPrincipal(authenticatedPrincipals, req).permissions.full,
+    audit: (req, event) => deps.operations.auditOperatorConsoleSystemAction('operator_console.cloud_flow.requested', {
+      ...event, operatorPrincipalId: requireAuthenticatedPrincipal(authenticatedPrincipals, req).operatorId
+    })
+  });
+  server.post('/api/v1/whatsapp/account-operations', async (request, reply) => {
+    const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
+    if (!principal.permissions.full) return reply.code(403).send({error:'Account operator access is required.'});
+    reply.header('cache-control','no-store');
+    return deps.operations.operatorNativeAccount(request.body, principal.operatorId);
+  });
   server.post('/api/v1/whatsapp/group-join',request => deps.operations.operatorJoinGroup(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.get('/api/v1/whatsapp/capabilities', request => deps.operations.operatorCapabilities(request.query));
   server.get('/api/v1/whatsapp/message-menu',request=>deps.operations.operatorMessageMenu(request.query));

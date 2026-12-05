@@ -1,8 +1,12 @@
-import type { ChatMessageFetchOptions, NormalizedMessage, TransportAdapter as PluginTransportAdapter, TransportProviderRuntimeId } from '../../../packages/plugin-sdk/src/transport';
+import type { OutboundSendResult, ChatMessageFetchOptions, NormalizedMessage as PluginNormalizedMessage, TransportAdapter as PluginTransportAdapter, TransportProviderRuntimeId } from '../../../packages/plugin-sdk/src/transport';
 import type { SendGroupHistoryBundleOptions, SendGroupHistoryBundleResult } from './groupHistoryBundle';
 
 export * from '../../../packages/plugin-sdk/src/transport';
 export type { SendGroupHistoryBundleOptions, SendGroupHistoryBundleResult, SendGroupHistoryBundleSkipReason } from './groupHistoryBundle';
+
+export interface NormalizedMessage extends PluginNormalizedMessage {
+  nativeContent?: import('../whatsappControls/nativeContent').NativeContent | undefined;
+}
 
 export type NativeChatSettingsOperation =
   | { kind: 'inspect' | 'unmute' | 'chat-favorites' | 'chat-lists' }
@@ -30,6 +34,14 @@ export interface TransportAdapter extends PluginTransportAdapter {
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions & { requiredProviderId?: TransportProviderRuntimeId }): Promise<NormalizedMessage[]>;
   /** Returns false only if this device lacks the original poll, before sending a vote. */
   voteInPoll?(chatId: string, messageId: string, options: string[], maximumSelections: number): Promise<boolean>;
+  operateNativeWebAccount?(operation: import('../whatsappControls/accountOperations').NativeAccountOperation): Promise<unknown>;
+  canRenderNativeCarousel?(chatId: string, imageIds: string[]): Promise<boolean>;
+  sendNativeWebMessage?(chatId: string, operation: import('../whatsappControls/nativeWebMessages').NativeWebMessage, stanzaId?: string): Promise<OutboundSendResult>;
+  sendNativeAlbumPart?(chatId:string, requestId:string, part:
+    {kind:'parent'; images:number; videos:number} |
+    {kind:'item'; index:number; filename:string; mimeType:string; buffer:Buffer}):Promise<OutboundSendResult>;
+  sendNativePrompt?(chatId: string, prompt: import('../whatsappControls/nativePrompts').NativePrompt, requestId: string): Promise<OutboundSendResult>;
+  operateNativeAccount?(operation: import('../whatsappControls/accountOperations').NativeAccountOperation): Promise<unknown>;
   operateNativeContact?(wid: string, kind: 'inspect' | 'block' | 'unblock' | 'remove'): Promise<Record<string, unknown>>;
   operateNativeChatSettings?(chatId: string, operation: NativeChatSettingsOperation): Promise<unknown>;
   getBusinessCatalog?(wid: string, cursor?: string): Promise<unknown>;

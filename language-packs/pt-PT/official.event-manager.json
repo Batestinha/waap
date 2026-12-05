@@ -1,4 +1,9 @@
 {
+  "official.event-manager.flow.review": "Preparar um evento do WhatsApp para {title}?",
+  "official.event-manager.flow.reviewButton": "Rever evento do WhatsApp",
+  "official.event-manager.flow.usage": "No grupo do evento, usa /event native seguido do ID do evento guardado.",
+  "official.event-manager.event.create.title": "Criar um evento do WhatsApp",
+  "official.event-manager.event.create.description": "Associa um evento do Gestor de Eventos a um evento nativo no grupo aprovado.",
   "official.event-manager.assistant.read.events": "Consulta os próximos eventos da comunidade ou os eventos entre duas datas locais. Usa a primeira página dos próximos eventos para encontrar o evento seguinte.",
   "official.event-manager.assistant.read.upcomingPosts": "Lista as votações de presença que fecham em breve nesta conversa e as previsões do tempo que este grupo do evento vai receber, com as respetivas horas.",
   "official.event-manager.cancel.cancelled": "Cancelamento do evento cancelado.",

@@ -938,8 +938,8 @@ describe('FlowEngine active-step prompt delivery recovery', () => {
     expect(promptChoice).toHaveBeenCalledWith(expect.objectContaining({
       questionSendOptions: { idempotencyKey: deliveryKey },
       options: expect.arrayContaining([
-        { id: 'option-1', label: 'Option 1' },
-        { id: 'option-13', label: 'Option 13' }
+        expect.objectContaining({ id: 'option-1', label: 'Option 1' }),
+        expect.objectContaining({ id: 'option-13', label: 'Option 13' })
       ])
     }), transport);
     expect('deleteMany' in fixture.db.flowPrompt).toBe(false);

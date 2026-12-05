@@ -158,6 +158,8 @@ type Server struct {
 	favoriteStickers       map[string]*waSyncAction.StickerAction
 	favoriteStickersLoaded bool
 
+	connectionContext context.Context
+	cancelConnections context.CancelFunc
 	sensitiveMessages sensitiveMessageRegistry
 	config            Config
 	broker            *Broker
@@ -229,7 +231,10 @@ type journalMessage struct {
 }
 
 func NewServer(config Config) *Server {
+	lifetime, cancel := context.WithCancel(context.Background())
 	return &Server{
+		connectionContext:    lifetime,
+		cancelConnections:    cancel,
 		config:               config,
 		broker:               NewBroker(),
 		messages:             map[string][]journalMessage{},
@@ -293,6 +298,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/contact-aliases", s.handleContactAliases)
 	mux.HandleFunc("GET /v1/is-known-contact", s.handleIsKnownContact)
 	mux.HandleFunc("POST /v1/contacts/save", s.handleSaveContact)
+	mux.HandleFunc("POST /v1/send/album-part", s.handleNativeAlbumPart)
+	mux.HandleFunc("POST /v1/send/native-prompt", s.handleNativePrompt)
+	mux.HandleFunc("POST /v1/account/native", s.handleNativeAccount)
 	mux.HandleFunc("POST /v1/contacts/settings", s.handleNativeContactSettings)
 	mux.HandleFunc("POST /v1/chats/settings", s.handleNativeChatSettings)
 	mux.HandleFunc("POST /v1/groups/settings/workflow", s.handleNativeGroupWorkflow)
@@ -339,6 +347,9 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) Close() {
+	if s.cancelConnections != nil {
+		s.cancelConnections()
+	}
 	s.mu.Lock()
 	client := s.client
 	container := s.container
@@ -2727,7 +2738,7 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 			if err := s.prepareQRChannel(client); err != nil {
 				return err
 			}
-			if err := client.ConnectContext(ctx); err != nil && !errors.Is(err, whatsmeow.ErrAlreadyConnected) {
+			if err := client.Connect(); err != nil && !errors.Is(err, whatsmeow.ErrAlreadyConnected) {
 				return fmt.Errorf("connect whatsmeow client: %w", err)
 			}
 			return nil
@@ -2783,6 +2794,8 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		}
 	}
 	client := whatsmeow.NewClient(device, waLog.Stdout("Whatsmeow", "WARN", false))
+	// The socket read loop must outlive the HTTP request that links or reconnects the companion.
+	client.BackgroundEventCtx = s.connectionContext
 	client.EmitAppStateEventsOnFullSync = true
 	s.favoriteStickerLoadMu.Lock()
 	s.favoriteStickerMu.Lock()
@@ -2999,7 +3012,7 @@ func (s *Server) RequestPairingCode(ctx context.Context, phoneNumber string, sho
 	if !errors.Is(err, whatsmeow.ErrNotConnected) {
 		return code, err
 	}
-	if err := client.ConnectContext(ctx); err != nil && !errors.Is(err, whatsmeow.ErrAlreadyConnected) {
+	if err := client.Connect(); err != nil && !errors.Is(err, whatsmeow.ErrAlreadyConnected) {
 		return "", fmt.Errorf("reconnect whatsmeow client before pairing: %w", err)
 	}
 	if err := waitForWhatsmeowClientConnected(ctx, client, pairingCodeConnectTimeout); err != nil {
@@ -4914,6 +4927,21 @@ func normalizeMessageWithTargetResolver(
 			}
 		}
 	}
+	native, nativeBody := nativeMessageContent(event.Message, 0)
+	if native == nil {
+		native, nativeBody = nativeMessageContent(event.RawMessage, 0)
+	}
+	if native != nil {
+		if native.Kind == "rich-table" && (event.Info.MsgBotInfo.EditType == types.EditTypeFirst || event.Info.MsgBotInfo.EditType == types.EditTypeInner) {
+			native = nil
+		} else {
+			messageType = native.Kind
+			body = nativeBody
+			if native.Kind == "rich-table" && event.Info.MsgBotInfo.EditTargetID != "" {
+				messageID = serializeMessageID(event.Info.IsFromMe, chatID, event.Info.MsgBotInfo.EditTargetID, senderWid)
+			}
+		}
+	}
 	context := "private"
 	if event.Info.IsGroup || strings.HasSuffix(chatID, "@g.us") {
 		context = "group"
@@ -4933,6 +4961,7 @@ func normalizeMessageWithTargetResolver(
 		Type:              messageType,
 		Body:              body,
 		Payload:           payload,
+		NativeContent:     native,
 		HasMedia:          media != nil || messageType == "sticker_pack" || messageHasInlineCardJPEG(event.Message) || messageHasInlineCardJPEG(event.RawMessage) || messageHasInlineCardJPEG(event.SourceWebMsg.GetMessage()),
 		Media:             media,
 		Links:             extractMessageLinks(body),
@@ -5382,6 +5411,9 @@ func normalizedInteractiveResponsePayload(message *waE2E.Message) *rpc.Normalize
 			return payload
 		}
 	}
+	if reply := nativeChoiceReply(message.GetInteractiveResponseMessage()); reply != nil {
+		return reply
+	}
 	if response := message.GetButtonsResponseMessage(); response != nil {
 		return &rpc.NormalizedInteractiveResponsePayload{
 			ControlType:   "button",
@@ -5500,6 +5532,9 @@ func messageBody(message *waE2E.Message) string {
 	if pack := message.GetStickerPackMessage(); pack != nil {
 		return strings.TrimSpace(pack.GetCaption())
 	}
+	if reply := message.GetInteractiveResponseMessage(); reply != nil {
+		return strings.TrimSpace(reply.GetBody().GetText())
+	}
 	if response := message.GetButtonsResponseMessage(); response != nil {
 		return firstNonEmpty(response.GetSelectedDisplayText(), response.GetSelectedButtonID())
 	}
@@ -5591,6 +5626,8 @@ func messageTypeForMessage(message *waE2E.Message) string {
 		return "poll_creation"
 	case message.GetEventMessage() != nil:
 		return "scheduled_event_creation"
+	case message.GetInteractiveResponseMessage() != nil:
+		return "interactive_response"
 	case message.GetButtonsResponseMessage() != nil:
 		return "buttons_response"
 	case message.GetListResponseMessage() != nil:
@@ -5834,6 +5871,9 @@ func messageContextInfo(message *waE2E.Message) *waE2E.ContextInfo {
 		return response.GetContextInfo()
 	}
 	if response := message.GetTemplateButtonReplyMessage(); response != nil {
+		return response.GetContextInfo()
+	}
+	if response := message.GetInteractiveResponseMessage(); response != nil {
 		return response.GetContextInfo()
 	}
 	if bundle := message.GetMessageHistoryBundle(); bundle != nil {

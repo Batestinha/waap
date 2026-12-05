@@ -7,6 +7,8 @@ type PollSelectionRule = 'SINGLE' | 'MULTIPLE';
 export type FlowPromptOptionInput = string | {
   id: string;
   label: string;
+  /** Domain value offered when this step was rendered. */
+  flowValue?: unknown;
   /** Detail shown below the title in numbered text and alongside it in polls. */
   description?: string | undefined;
   replyAliases?: string[] | undefined;
@@ -16,6 +18,7 @@ export type FlowPromptOptionInput = string | {
 };
 
 export interface FlowPromptOption {
+  flowValue?: unknown;
   id: string;
   label: string;
   /** Detail shown below the title in numbered text and alongside it in polls. */
@@ -86,6 +89,8 @@ export type FlowPromptExpirationResult =
   | { status: 'missing'; flowPromptId: string };
 
 export interface FlowPromptLock {
+  deliveryKey?: string | undefined;
+  formAnswers?: import('./flow-form').FlowFormAnswers | undefined;
   commandConversationId?: string | undefined;
   assistantWorkflow?: AssistantFlowOwner | undefined;
   flowPromptId: string;

@@ -54,6 +54,7 @@ import type { PluginDatabaseRegistry } from './pluginDatabase';
 import { PluginScopeResolver, type ResolvedPluginScope } from './pluginScopeResolver';
 import type { PluginChatArchiveExportInput, PluginPermissionExplanation, PluginRuntimeContext } from './pluginRuntimeContext';
 import type { MessageAttachmentStore } from '../../delivery/messageAttachmentStore';
+import { scopedFlowEngine } from '../../../adminBot/flows/pluginFlowOwner';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
 import type { PluginCommandExecutionInput, PluginCommandExecutionResult, PluginCommandPreflight } from './pluginCommandExecution';
@@ -1245,7 +1246,7 @@ export class PluginEventDispatcher {
           ));
         }
       } : {}),
-      ...(this.deps.flowEngine ? { flowEngine: this.deps.flowEngine } : {}),
+      ...(this.deps.flowEngine ? { flowEngine: scopedFlowEngine(this.deps.flowEngine, pluginId) } : {}),
       ...(pluginId === 'official.nl-assistant' && this.deps.executeCommand ? { executeCommand: this.deps.executeCommand } : {}),
       ...(pluginId === 'official.nl-assistant' && this.deps.preflightCommand ? { preflightCommand: this.deps.preflightCommand } : {}),
       ...(this.deps.commandInventory ? { commandInventory: this.deps.commandInventory } : {}),

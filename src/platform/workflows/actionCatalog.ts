@@ -1,3 +1,4 @@
+import { nativeOperationEnabled } from '../whatsappControls/nativeCapabilityCatalog';
 import type { PluginManifest } from '../pluginRuntime/manifest';
 import { assertWorkflowBindings } from './schemaValidation';
 import { LEGACY_PROVIDERS, hostContractProvider, workflowCallerContract } from '../pluginRuntime/hostContracts';
@@ -9,6 +10,7 @@ import {
 } from './contracts';
 
 export interface WorkflowActionCatalogDeps {
+  native?: import('./nativeActions').NativeWorkflowActions | undefined;
   manifests(): PluginManifest[];
   enabled(pluginId: string, scopeId: string): Promise<boolean>;
   assistantIntegrationEnabled?(pluginId: string, scopeId: string): Promise<boolean>;
@@ -22,15 +24,20 @@ export class WorkflowActionUnavailableError extends Error {}
 export class WorkflowActionCatalog {
   constructor(private readonly deps: WorkflowActionCatalogDeps) {}
 
+  isOwnerEnabled(owner: string, scopeId: string) { return this.deps.enabled(owner, scopeId); }
+
   async list(principal: WorkflowPrincipal): Promise<AvailableWorkflowAction[]> {
     const available: AvailableWorkflowAction[] = [];
     for (const manifest of this.deps.manifests()) {
+      if (principal.source === 'flow_completion' && principal.ownerPluginId !== manifest.pluginId) continue;
       if (!await this.deps.enabled(manifest.pluginId, principal.scopeId)) continue;
       if (principal.source === 'assistant' && this.deps.assistantIntegrationEnabled
           && !await this.deps.assistantIntegrationEnabled(manifest.pluginId, principal.scopeId)) continue;
       for (const declaration of manifest.workflowActions ?? []) {
         const action = workflowActionDeclarationSchema.parse(declaration);
         if (!action.sources.includes(principal.source)) continue;
+        if (action.nativeOperation && (!action.requiredPermissions.length ||
+          !nativeOperationEnabled(principal.runtimeBindingId, 'flow', action.nativeOperation))) continue;
         try {
           await this.deps.authorize(principal, manifest.pluginId, action.requiredPermissions, action.requiredBotCapabilities);
           available.push({ ...action, pluginId: manifest.pluginId });
@@ -73,12 +80,34 @@ export class WorkflowActionCatalog {
   private async call(principal: WorkflowPrincipal, actionId: string, version: number, method: keyof WorkflowActionDeclaration['methods'], input: unknown): Promise<unknown> {
     const action = (await this.list(principal)).find((candidate) => candidate.actionId === actionId && candidate.version === version);
     if (!action) throw new WorkflowActionUnavailableError(`Workflow action is unavailable or unauthorized: ${actionId}@${version}`);
+    if (action.nativeOperation) {
+      if (!this.deps.native || principal.source !== 'flow_completion') throw new WorkflowActionUnavailableError('Native workflow operations are unavailable.');
+      let request = input;
+      if (action.nativeEventSource && action.nativeOperation === 'event.create' && method !== 'inspect') {
+        const source = action.nativeEventSource;
+        const service = this.deps.manifests().find(m => m.pluginId === action.pluginId)?.services?.find(s => s.serviceId === source.serviceId);
+        if (!service?.methods.some(m => m.name === source.method && m.access === 'read')) throw new WorkflowActionUnavailableError('Missing event source.');
+        const args = input as { input: Record<string, unknown> };
+        const current = await this.deps.services.forPlugin(action.pluginId).call<Record<string, unknown>>({
+          ...source, scopeId: principal.scopeId, actorIdentityId: principal.actorIdentityId,
+          groupId:principal.groupId, groupWid:principal.groupWid, input:{eventKey:args.input.eventKey}
+        });
+        if (typeof current.eventKey !== 'string' || current.eventKey !== args.input.eventKey) throw new WorkflowActionUnavailableError('Associated event changed.');
+        request = {...args, input:current};
+      }
+      return this.deps.native.call(principal,action,method,request,this.deps.authorize);
+    }
     // Neutral host: the run acts as the plugin declaring the workflow-caller contract for its source.
     // Until a plugin declares it, the caller is the plugin that always played the part (loaded or not, as before).
-    const legacy = LEGACY_PROVIDERS.workflowCaller[principal.source];
-    const caller = hostContractProvider(this.deps.manifests(), workflowCallerContract(principal.source), legacy)?.pluginId
-      ?? legacy[0]!.pluginId;
-    return this.deps.services.forPlugin(caller).call({
+    let caller: string;
+    if (principal.source === 'flow_completion') {
+      if (action.pluginId !== principal.ownerPluginId) throw new WorkflowActionUnavailableError('Flow action owner changed.');
+      caller = action.pluginId;
+    } else {
+      const legacy = LEGACY_PROVIDERS.workflowCaller[principal.source];
+      caller = hostContractProvider(this.deps.manifests(), workflowCallerContract(principal.source), legacy)?.pluginId ?? legacy[0]!.pluginId;
+    }
+    const result = await this.deps.services.forPlugin(caller).call({
       serviceId: action.serviceId,
       method: action.methods[method],
       scopeId: principal.scopeId,
@@ -87,6 +116,11 @@ export class WorkflowActionCatalog {
       ...(principal.groupWid ? { groupWid: principal.groupWid } : {}),
       input
     });
+    if (action.nativeEventMirror && this.deps.native && (method === 'execute' || method === 'inspect')) {
+      const id = (input as { operationId: string }).operationId;
+      return this.deps.native.mirror(principal,action,workflowActionResultSchema.parse(result),id);
+    }
+    return result;
   }
 }
 

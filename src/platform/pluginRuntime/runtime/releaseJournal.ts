@@ -44,4 +44,3 @@ export function journalEvidence(journal: ReleaseJournal, before: PluginReleaseCh
   const url = through === revision && version ? base + '/releases/tag/v' + encodeURIComponent(version) : base + '/commit/' + through;
   return { component, version: version || revision.slice(0, 12), url, notes: notes.join('\n'), checkpoint: { since: before.since, revision: through } };
 }
-

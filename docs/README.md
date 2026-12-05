@@ -28,6 +28,7 @@ the console, signing in, backups, updating and how the parts fit together.
 | [Plugin SDK](../packages/plugin-sdk/README.md) | `@wabs/plugin-sdk`, module by module. |
 | [Command audiences and conversations](plugin-command-interactions.md) | `interactionPolicy`: where a command's questions and results go. |
 | [Integration command interactions](integration-command-interactions.md) | How Integration Manager applies declared interactions. |
+| [Native WhatsApp inputs in guided flows](native-flow-engine.md) | Choice menus, inline forms, media, completion actions and Pixel verification. |
 | [Confirmed assistant tasks](confirmed-workflows.md) | How the AI Assistant confirms actions, and poll consequences. |
 | [Scope and resource clocks](plugins/scope-clock.md) | Time zones per scope and per resource. |
 | [Reporting upcoming posts](plugins/upcoming-posts.md) | How plugins tell the assistant what the bot will post. |
@@ -38,6 +39,7 @@ the console, signing in, backups, updating and how the parts fit together.
 | Document | What it covers |
 | --- | --- |
 | [Control catalog](operator-console-control-catalog.md) | Controls, runtime planes, APIs, and the vocabulary plugins use to draw their settings and panels. |
+| [Native WhatsApp controls](native-whatsapp-controls.md) | Account qualification, protocol evidence, Cloud Flows and provider coverage. |
 | [Compact WhatsApp Web](whatsapp-web-compact.md) | The console's floating WhatsApp Web window. |
 | [Browser soak](operator-console-browser-soak.md) | Driving the built console in Chromium for longer checks. |
 | [Phone UI tests](phone-ui-testing.md) | Repeatable tests on a real Android phone over ADB. |

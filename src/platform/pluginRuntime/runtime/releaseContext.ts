@@ -130,4 +130,3 @@ export function scopedReleaseContext(manager: Pick<PluginManager, 'listManifests
     return evidence;
   } };
 }
-

@@ -725,8 +725,22 @@ type NormalizedMessageArchiveMutation struct {
 	OccurredAt string `json:"occurredAt"`
 }
 
+type NativeTableRow struct {
+	Header bool     `json:"is_header"`
+	Cells  []string `json:"cells"`
+}
+
+type NativeMessageContent struct {
+	Kind     string             `json:"kind"`
+	Form     string             `json:"form,omitempty"`
+	ParentID string             `json:"parentId,omitempty"`
+	Answers  map[string]any     `json:"answers,omitzero"`
+	Tables   [][]NativeTableRow `json:"tables,omitempty"`
+}
+
 type NormalizedMessage struct {
 	FromPrimaryPhone  bool                              `json:"fromPrimaryPhone,omitempty"`
+	NativeContent     *NativeMessageContent             `json:"nativeContent,omitempty"`
 	ID                string                            `json:"id"`
 	ChatID            string                            `json:"chatId"`
 	AuthorWID         string                            `json:"authorWid"`

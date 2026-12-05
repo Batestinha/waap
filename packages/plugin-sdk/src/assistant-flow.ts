@@ -28,6 +28,7 @@ export interface AssistantFlowInput {
   purpose: string;
   stepId?: string | undefined;
   kind: string;
+  fields?: import('./flow-form').FlowFormField[] | undefined;
   question: string;
   options: { id: string; label: string; freeText?: boolean | undefined }[];
   minSelections: number;

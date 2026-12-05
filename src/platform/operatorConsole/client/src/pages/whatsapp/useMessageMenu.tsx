@@ -1,3 +1,5 @@
+import { NativeContentView } from './NativeContentView';
+import type { NativeContent } from '../../../../../whatsappControls/nativeContent';
 import { conversationCapabilities } from './conversationCapabilities';
 import { useCallback, useRef } from 'react';
 import { App, Input, Select, Space } from 'antd';
@@ -6,7 +8,7 @@ import { asArray, asRecord, formatCell } from '../../components/value';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import type { ConversationEntry } from './conversationDirectory';
 export interface ReplySelection { messageId:string; sourceChatId:string; targetChatId:string; author:string; text:string }
-interface Menu { text:string; actions:Array<{id:string;label:string;danger?:boolean}>; message:{providerMessageId:string;chatId:string;sender?:string;senderName:string;text:string} }
+interface Menu { nativeContent?:NativeContent;text:string; actions:Array<{id:string;label:string;danger?:boolean}>; message:{providerMessageId:string;chatId:string;sender?:string;senderName:string;text:string} }
 export function useMessageMenu(props:{runtimeBindingId:string;entries:ConversationEntry[];open:(chatId:string,label?:string)=>void;reply:(reply:ReplySelection)=>void;changed:()=>void}):MessageMenuLoader {
   const {modal,message}=App.useApp();
   const current=useRef(props);current.current=props;
@@ -14,7 +16,11 @@ export function useMessageMenu(props:{runtimeBindingId:string;entries:Conversati
     const props=current.current;
     let data:Menu;
     if(context){
-      const caps=await conversationCapabilities(props.runtimeBindingId,chatId);const actions:Menu['actions']=[];
+      const [caps, detail] = await Promise.all([
+        conversationCapabilities(props.runtimeBindingId,chatId),
+        api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id})).catch(()=>undefined)
+      ]);
+      const actions:Menu['actions']=[];
       if(caps.canSend)actions.push({id:'reply',label:'Reply'});
       if(context.sender&&!context.fromMe&&chatId.endsWith('@g.us'))actions.push({id:'reply-private',label:'Reply privately'},{id:'message-user',label:`Message ${context.senderName}`});
       if(caps.chatActions)actions.push({id:'react',label:'React'},{id:'forward',label:'Forward'});
@@ -28,7 +34,8 @@ export function useMessageMenu(props:{runtimeBindingId:string;entries:Conversati
         ...(context.fromMe ? [{ id: 'edit', label: 'Edit message' }, { id: 'info', label: 'Delivery information' }] : [])
       ];
       actions.push(...extraActions.filter(action => caps.messageActions?.includes(`message:${action.id}`)));
-      data={text:context.text,actions,message:{...context,chatId}};
+      if(detail?.nativeContent) actions.push({id:'native-content',label:'View structured reply'});
+      data={text:context.text,actions,message:{...context,chatId},...(detail?.nativeContent?{nativeContent:detail.nativeContent}:{})};
     }else data=await api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu',{runtimeBindingId:props.runtimeBindingId,chatId,messageId:id}));
     const run=async(action:string,value:Record<string,unknown>={})=>{
       try {
@@ -50,6 +57,9 @@ export function useMessageMenu(props:{runtimeBindingId:string;entries:Conversati
       if(action.id==='message-user'){if(data.message.sender)props.open(data.message.sender,data.message.senderName);return;}
       if(action.id==='react') {let emoji='';const dialog=modal.confirm({title:'React to message',content:<Space wrap>{['👍','❤️','😂','😮','😢','🙏'].map(value=><button className="message-reaction-choice" key={value} aria-label={`React ${value}`} onClick={()=>{void run('react',{emoji:value}).then(()=>dialog.destroy()).catch(()=>{});}}>{value}</button>)}<Input aria-label="Custom reaction" placeholder="Or enter an emoji" onChange={event=>{emoji=event.target.value;}} maxLength={32}/></Space>,onOk:()=>{if(!emoji)throw new Error('Choose a reaction.');return run('react',{emoji});}});return;}
       if(action.id==='forward'){let destination='';modal.confirm({title:'Forward message',content:<Select style={{width:'100%'}} showSearch optionFilterProp="label" aria-label="Forward destination" placeholder="Choose a conversation" options={props.entries.filter(entry=>entry.kind!=='community').map(entry=>({value:entry.id,label:entry.title}))} onChange={value=>{destination=value;}}/>,onOk:()=>{if(!destination)throw new Error('Choose a conversation.');return run('forward',{destinationChatId:destination});}});return;}
+      if(action.id==='native-content' && data.nativeContent) {
+        modal.info({title:action.label,content:<NativeContentView content={data.nativeContent}/>});return;
+      }
       if(action.id==='pin-message'){let durationSeconds=86400;modal.confirm({title:'Pin message',content:<Select aria-label="Pin duration" defaultValue={86400} options={[{value:86400,label:'24 hours'},{value:604800,label:'7 days'},{value:2592000,label:'30 days'}]} onChange={value=>{durationSeconds=value;}}/>,onOk:()=>run('pin-message',{durationSeconds})});return;}
       if (action.id === 'edit') {
         let text = data.text;

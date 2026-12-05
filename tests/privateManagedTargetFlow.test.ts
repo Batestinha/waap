@@ -265,7 +265,7 @@ describe('PrivateManagedTargetFlow', () => {
     const flowSessionFindUnique = vi.fn();
     const flowSessionUpdate = vi.fn();
     const flowPromptFindMany = vi.fn(async ({ where }: {
-      where: { purpose?: string; status?: string };
+      where: { purpose?: string; status?: string; nativeBindingId?: string; nativeReplyPending?: boolean };
     }) => prompts.filter((prompt) => (
       (!where.purpose || prompt.purpose === where.purpose)
       && (!where.status || prompt.status === where.status)
@@ -298,9 +298,15 @@ describe('PrivateManagedTargetFlow', () => {
     expect(flowSessionFindMany.mock.calls.every(([input]) => (
       input.where.flowType === PRIVATE_MANAGED_TARGET_FLOW_TYPE
     ))).toBe(true);
-    expect(flowPromptFindMany.mock.calls.every(([input]) => (
-      input.where.purpose === `flow.${PRIVATE_MANAGED_TARGET_FLOW_TYPE}.target`
-    ))).toBe(true);
+    // Startup can also restore pending native replies and typed completion approvals.
+    // None of those readers may match a legacy terminal lock.
+    for (const [{ where }] of flowPromptFindMany.mock.calls) {
+      if (where.nativeBindingId === 'runtime-1' && where.nativeReplyPending) {
+        expect(where.status).toBe('OPEN');
+      } else {
+        expect([`flow.${PRIVATE_MANAGED_TARGET_FLOW_TYPE}.target`, 'core.flow.completion.approval.v1']).toContain(where.purpose);
+      }
+    }
     expect(flowSessionFindUnique).not.toHaveBeenCalled();
     expect(flowSessionUpdate).not.toHaveBeenCalled();
     expect(flowPromptUpdateMany).not.toHaveBeenCalled();
