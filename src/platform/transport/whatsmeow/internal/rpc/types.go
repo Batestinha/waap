@@ -726,6 +726,7 @@ type NormalizedMessageArchiveMutation struct {
 }
 
 type NormalizedMessage struct {
+	FromPrimaryPhone  bool                              `json:"fromPrimaryPhone,omitempty"`
 	ID                string                            `json:"id"`
 	ChatID            string                            `json:"chatId"`
 	AuthorWID         string                            `json:"authorWid"`

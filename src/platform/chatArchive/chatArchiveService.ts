@@ -1082,6 +1082,7 @@ export class ChatArchiveService {
             waMsgId: message.id,
             chatId: message.chatId,
             authorWid: mergedAuthorWid,
+            ...(message.fromPrimaryPhone === true && message.fromMe && { fromPrimaryPhone: true }),
             fromMe: message.fromMe,
             timestamp: mergedTimestamp,
             messageType: mergedMessageType,
@@ -1099,6 +1100,7 @@ export class ChatArchiveService {
           update: {
             chatId: existingMessage?.chatId || message.chatId,
             authorWid: mergedAuthorWid,
+            ...(message.fromPrimaryPhone === true && message.fromMe && { fromPrimaryPhone: true }),
             fromMe: existingMessage?.fromMe ?? message.fromMe,
             timestamp: mergedTimestamp,
             messageType: mergedMessageType,

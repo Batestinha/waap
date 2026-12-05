@@ -1175,7 +1175,21 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         const message = await client.getMessageById(operation.messageId);
         if ((await message.getChat()).id._serialized !== chat.id._serialized) throw new Error('The message does not belong to this conversation.');
         switch(operation.action) {
-          case 'react': await message.react(operation.emoji); break;
+          case 'react': {
+            // The console needs the outgoing reaction's provider ID, including when a
+            // different device originally sent the text. A cached copy predates react().
+            const ownReaction = async () => {
+              const current = await message.reload();
+              const groups = await current?.getReactions();
+              return groups?.flatMap(group => group.senders).find(sender =>
+                sender.id?.fromMe && sender.reaction === operation.emoji &&
+                equivalentWhatsAppMessageIds(sender.msgId?._serialized, message.id._serialized))?.id._serialized;
+            };
+            const before = await ownReaction().catch(() => undefined);
+            await message.react(operation.emoji);
+            const after = operation.emoji && await ownReaction().catch(() => undefined);
+            return { completed: true, ...(after && after !== before && { reactionMessageId: after }) };
+          }
           case 'forward': await message.forward(operation.destinationChatId); break;
           case 'keep':
           case 'unkeep':

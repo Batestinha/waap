@@ -137,6 +137,7 @@ export class PolicyEngine {
               scopeId: input.scopeId,
               scope: { whatsAppAccountId: this.whatsAppAccountId },
               revokedAt: null,
+              AND: [{ OR: [{ role: { humanOnly: false } }, { identity: { whatsAppAccount: null } }] }],
               OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
             },
             include: {
@@ -161,6 +162,7 @@ export class PolicyEngine {
                   scopeId: input.scopeId,
                   scope: { whatsAppAccountId: this.whatsAppAccountId },
                   revokedAt: null,
+                  AND: [{ OR: [{ role: { humanOnly: false } }, { identity: { whatsAppAccount: null } }] }],
                   OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
                 },
                 include: { role: true }

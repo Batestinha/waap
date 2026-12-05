@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { parseSerializedWhatsAppMessageId, whatsAppMessageIdAliases } from '../transport/messageIds';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
 import { personalityArchiveTextTypes, personalityHumanAuthors } from './personalitySources';
-import { eligibleSemanticHumourText, explicitHumourObjection, humourSignals, isHumourBoundary, isLaughingReply, laughterEmoji } from './palhacoteCore';
+import { eligibleSemanticHumourText, explicitHumourObjection, humourSignals, isHumourBoundary, isLaughingReply, laughterEmoji, taughtHumourPractices } from './palhacoteCore';
 
 type Tx = Prisma.TransactionClient;
 type Location = { runtimeBindingId: string; chatId: string };
@@ -29,7 +29,7 @@ async function visibleTexts(tx: Tx, location: Location, ids: string[], since: Da
       message: { ...location, waMsgId: { in: ids }, archiveDisposition: 'user_content',
         messageType: { in: personalityArchiveTextTypes }, objectStateEvents: { none: { eventKind: 'MESSAGE_EDIT' } } } },
     select: { id: true, fromMe: true, timestamp: true, authorWid: true,
-      message: { select: { waMsgId: true, fromMe: true, reply: { select: { targetWaMsgId: true, targetAuthorWid: true } } } } }
+      message: { select: { waMsgId: true, fromMe: true, fromPrimaryPhone: true, operatorReactionId: true, reply: { select: { targetWaMsgId: true, targetAuthorWid: true } } } } }
   }) : [];
   const suppression = new SensitiveMessageSuppressionService(tx, location.runtimeBindingId);
   const hidden = await suppression.suppressedProviderIds(rows.flatMap(r => [r.message.waMsgId, ...(r.message.reply ? [r.message.reply.targetWaMsgId] : [])]));
@@ -41,7 +41,7 @@ async function visibleTexts(tx: Tx, location: Location, ids: string[], since: Da
   const byId = new Map(bodies.map(d => [d.id, d.bodyText]));
   return visible.flatMap(r => {
     const text = byId.get(r.id);
-    return text ? [{ id: r.message.waMsgId, fromMe: r.fromMe, authorWid: r.authorWid, at: r.timestamp, reply: r.message.reply, text }] : [];
+    return text ? [{ id: r.message.waMsgId, fromPrimaryPhone: r.message.fromPrimaryPhone, operatorReactionId: r.message.operatorReactionId, fromMe: r.fromMe, authorWid: r.authorWid, at: r.timestamp, reply: r.message.reply, text }] : [];
   });
 }
 type Document = Awaited<ReturnType<typeof visibleTexts>>[number];
@@ -88,6 +88,37 @@ async function audienceResponses(tx: Tx, location: Location, targets: Document[]
   return reactions;
 }
 
+// Resolve both halves independently. The operator can send on one device and mark on another.
+async function manualJokeMarker(tx: Tx, location: Location, target: Document, now: Date) {
+  if (!target.fromMe || !eligibleSemanticHumourText(target.text)) return;
+  const keys = aliases(target.id, location.chatId, target.authorWid, true);
+  if (!target.fromPrimaryPhone) {
+    const receipt = await tx.outboxMessage.findFirst({ where: { ...location, status: 'SENT', operatorPrincipalId: { not: null },
+      providerMessageId: { in: keys }, AND: [
+        { payloadJson: { path: ['kind'], equals: 'operator-message' } },
+        { payloadJson: { path: ['content','kind'], equals: 'text' } }
+      ] }, select: { id: true } });
+    if (!receipt) return;
+  }
+  // Query the latest self reaction including removals and replacements. Filtering by
+  // emoji or device in this query would resurrect a superseded demonstration.
+  const current = await tx.waMessageReaction.findFirst({
+    where: { runtimeBindingId: location.runtimeBindingId, targetWaMsgId: { in: keys }, reactedAt: { gte: target.at, lte: now },
+      message: { ...location, fromMe: true } }, orderBy: [{ reactedAt: 'desc' }, { removed: 'desc' }, { id: 'desc' }],
+    select: { emoji: true, removed: true, reactedAt: true, message: { select: { waMsgId: true, fromPrimaryPhone: true,
+      messageType: true, archiveDisposition: true, searchDocument: { select: { redactedAt: true, expiresAt: true } },
+      objectStateEvents: { where: { eventKind: 'MESSAGE_EDIT' }, take: 1, select: { id: true } } } } }
+  });
+  if (!current || current.removed || !laughterEmoji.test(current.emoji)) return;
+  const msg = current.message;
+  if (msg.messageType !== 'reaction' || !['semantic_system', 'user_content'].includes(msg.archiveDisposition) ||
+      msg.objectStateEvents.length || msg.searchDocument?.redactedAt || (msg.searchDocument?.expiresAt && msg.searchDocument.expiresAt <= now)) return;
+  if (!msg.fromPrimaryPhone && (!target.operatorReactionId ||
+      !aliases(target.operatorReactionId, location.chatId, undefined, true).includes(parseSerializedWhatsAppMessageId(msg.waMsgId)?.stanzaId ?? msg.waMsgId))) return;
+  const hidden = await new SensitiveMessageSuppressionService(tx, location.runtimeBindingId).suppressedProviderIds([msg.waMsgId]);
+  if (!isSuppressedArchiveMessageId(msg.waMsgId, hidden)) return { id: msg.waMsgId, emoji: current.emoji, at: current.reactedAt };
+}
+
 function positiveHumour(signals: ReturnType<typeof humourSignals>) {
   return signals.some(signal => !isHumourBoundary(signal.practice));
 }
@@ -96,8 +127,17 @@ function positiveHumour(signals: ReturnType<typeof humourSignals>) {
 export async function semanticHumourExchange(tx: Tx, location: Location, targetId: string, since: Date, now: Date) {
   if (!location.chatId.endsWith('@g.us')) return;
   const [target] = await visibleTexts(tx, location, [targetId], since, now);
-  if (!target || target.fromMe || !target.authorWid || !eligibleSemanticHumourText(target.text) ||
-      positiveHumour(humourSignals(target.text))) return;
+  if (!target || !eligibleSemanticHumourText(target.text)) return;
+  if (target.fromMe) {
+    const marker = await manualJokeMarker(tx, location, target, now);
+    if (!marker) return;
+    const setup = target.reply && byAlias(await visibleTexts(tx, location,
+      aliases(target.reply.targetWaMsgId, location.chatId, target.reply.targetAuthorWid), since, now), location.chatId)(target.reply.targetWaMsgId);
+    if (target.reply && (!setup || setup.at > target.at || !eligibleSemanticHumourText(setup.text))) return;
+    return { remark: target.text, setup: setup?.text, member: 'operator:' + location.runtimeBindingId, at: target.at,
+      operatorTaught: true, sourceIds: [target.id, marker.id, ...(setup ? [setup.id] : [])] };
+  }
+  if (!target.authorWid || positiveHumour(humourSignals(target.text))) return;
   const setup = target.reply && byAlias(await visibleTexts(tx, location,
     aliases(target.reply.targetWaMsgId, location.chatId, target.reply.targetAuthorWid), since, now), location.chatId)(target.reply.targetWaMsgId);
   if (target.reply && (!setup || setup.fromMe || !setup.authorWid || setup.at > target.at || !eligibleSemanticHumourText(setup.text))) return;
@@ -131,7 +171,7 @@ export async function semanticHumourExchange(tx: Tx, location: Location, targetI
       replyTexts.some(reply => isAudienceMember(reply.authorWid) &&
         positiveHumour(humourSignals(reply.text, target.text, setup?.text, false, true)))) return;
   return {
-    remark: target.text, setup: setup?.text, member: author, at: target.at,
+    remark: target.text, setup: setup?.text, member: author, at: target.at, operatorTaught: false,
     sourceIds: [...new Set([target.id, ...(setup ? [setup.id] : []), ...audience.map(response => response.sourceId)])]
   };
 }
@@ -147,9 +187,9 @@ export async function humourEvents(tx: Tx, location: Location, scopeId: string, 
   const group = await tx.waChat.findUnique({ where: { runtimeBindingId_chatId: location }, select: { context: true } });
   if (group?.context !== 'GROUP') return [];
   const rows = await tx.waMessage.findMany({
-    where: { ...location, waMsgId: { in: ids }, fromMe: false, timestamp: { gte: since, lte: now },
+    where: { ...location, waMsgId: { in: ids }, OR: [{ fromMe: false }, { fromMe: true, messageType: 'reaction' }], timestamp: { gte: since, lte: now },
       archiveDisposition: { in: ['user_content','semantic_system'] }, objectStateEvents: { none: { eventKind: 'MESSAGE_EDIT' } } },
-    select: { waMsgId: true, timestamp: true, messageType: true,
+    select: { waMsgId: true, fromMe: true, timestamp: true, messageType: true,
       reaction: { select: { runtimeBindingId: true, emoji: true, removed: true, targetWaMsgId: true, reactorWid: true, reactedAt: true } },
       searchDocument: { select: { redactedAt: true, expiresAt: true, runtimeBindingId: true, chatId: true } } }
   });
@@ -168,7 +208,7 @@ export async function humourEvents(tx: Tx, location: Location, scopeId: string, 
     select: { providerMessageId: true } }) : [];
   const verified = new Set(receipts.flatMap(d => aliases(d.providerMessageId, location.chatId)));
   const feedbackTargets = [...sources.flatMap(d => d.reply && isLaughingReply(d.text) ? [d.reply.targetWaMsgId] : []),
-    ...rows.flatMap(r => r.reaction && !r.reaction.removed && laughterEmoji.test(r.reaction.emoji) ? [r.reaction.targetWaMsgId] : [])];
+    ...rows.flatMap(r => !r.fromMe && r.reaction && !r.reaction.removed && laughterEmoji.test(r.reaction.emoji) ? [r.reaction.targetWaMsgId] : [])];
   const candidates = new Set(feedbackTargets.map(targetFor));
   const responses = await audienceResponses(tx, location, targets.filter(t => candidates.has(t)), since, now);
   const wids = [...sources, ...targets, ...setups].flatMap(d => d.authorWid ?? []).concat(rows.flatMap(r => r.reaction?.reactorWid ?? []), responses.map(r => r.wid));
@@ -188,6 +228,30 @@ export async function humourEvents(tx: Tx, location: Location, scopeId: string, 
   for (const row of rows) {
     const doc = sourceDocs.get(row.waMsgId), rx = row.reaction, sd = row.searchDocument;
     if (rx && (row.messageType !== 'reaction' || rx.runtimeBindingId !== location.runtimeBindingId)) continue;
+    if (row.fromMe) {
+      if (!rx) continue;
+      const origin = parseSerializedWhatsAppMessageId(rx.targetWaMsgId)?.stanzaId ?? rx.targetWaMsgId;
+      const family = hash([location.chatId, 'operator-demonstration', origin]).slice(0,32);
+      const event: HumourEvent = { family, sourceId: row.waMsgId, excerpt: rx.emoji, reaction: true, votes: [] };
+      const target = targetFor(rx.targetWaMsgId);
+      const marker = target && await manualJokeMarker(tx, location, target, now);
+      // A stale alias can be in this page alone. Always replace its family with the current mark.
+      if (target && marker) {
+        const setup = target.reply && setupFor(target.reply.targetWaMsgId);
+        if (!target.reply || (setup && setup.at <= target.at && eligibleSemanticHumourText(setup.text))) {
+          event.sourceId = marker.id;
+          event.excerpt = marker.emoji;
+          event.targetText = target.text;
+          if (setup) event.setupText = setup.text;
+          event.votes = taughtHumourPractices(target.text, setup?.text).map(practice => ({
+            practice, member: 'operator:' + location.runtimeBindingId, at: target.at
+          }));
+          if (semantic && event.votes.length) event.semanticTarget = { id: target.id, at: target.at };
+        }
+      }
+      events.push(event);
+      continue;
+    }
     const actor = humans.get(rx?.reactorWid ?? doc?.authorWid ?? '');
     if (!actor || (!rx && !doc)) continue;
     const targetId = rx?.targetWaMsgId ?? doc?.reply?.targetWaMsgId;
@@ -227,7 +291,7 @@ export async function humourEvents(tx: Tx, location: Location, scopeId: string, 
 export async function humourArchivePage(tx: Tx, location: Location, scopeId: string, since: Date, cursor: Cursor | undefined, now: Date, semantic = false) {
   const position = cursor && new Date(cursor.time);
   const rows = await tx.waMessage.findMany({
-    where: { ...location, fromMe: false, messageType: { in: [...personalityArchiveTextTypes,'reaction'] },
+    where: { ...location, AND: [{ OR: [{ fromMe: false }, { messageType: 'reaction' }] }], messageType: { in: [...personalityArchiveTextTypes,'reaction'] },
       timestamp: { gte: position ?? since, lte: now },
       ...(position && cursor ? { OR: [{ timestamp: { gt: position } }, { timestamp: position, id: { gt: cursor.id } }] } : {}) },
     orderBy: [{ timestamp: 'asc' }, { id: 'asc' }], take: 120, select: { id: true, waMsgId: true, timestamp: true }

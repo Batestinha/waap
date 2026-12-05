@@ -97,6 +97,16 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 		return messageIngestResult{action: messageIngestIgnore}
 	}
 	projection := s.projectMessageObservation(event, origin == messageObservationHistory)
+	// Only the live, decrypted group envelope preserves the originating device address.
+	if origin == messageObservationLive && projection.decodeClass == messageDecodeComplete &&
+		event.Info.IsFromMe && event.Info.Chat.Server == types.GroupServer && !event.Info.Sender.IsEmpty() && event.Info.Sender.Device == 0 {
+		for _, own := range s.currentBotAliasJIDs() {
+			if event.Info.Sender == own.ToNonAD() {
+				projection.message.FromPrimaryPhone = true
+				break
+			}
+		}
+	}
 	if projection.sourceEventID == "" || projection.message.ID == "" || projection.message.ChatID == "" {
 		return messageIngestResult{action: messageIngestIgnore}
 	}
@@ -181,6 +191,11 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 		state.bestMutationAt = mutationAt
 		state.bestMessageKind = messageKind
 		state.hasBest = true
+	}
+	// A historical copy of the same message may have populated the journal first.
+	if projection.message.FromPrimaryPhone {
+		candidate.FromPrimaryPhone = true
+		state.bestMessage.FromPrimaryPhone = true
 	}
 	state.pending = false
 

@@ -322,6 +322,7 @@ export interface PluginExternalActionRegistrationContext
   extends Omit<PluginServiceRegistrationContext, 'platform'> {
   contacts?: import('../../../packages/plugin-sdk/src/contacts').PluginContactCapabilities | undefined;
   operator?: import('../../../packages/plugin-sdk/src/operator-actions').PluginOperatorCapabilities | undefined;
+  releaseContext?: import('../../../packages/plugin-sdk/src/ai').PluginReleaseContext | undefined;
   commandContext?: (() => Omit<PluginCommandContext, 'router'>) | undefined;
   runtimeContext?: (() => import('./runtime/pluginRuntimeContext').PluginRuntimeContext) | undefined;
   sendText?: NonNullable<import('../../../packages/plugin-sdk/src/managed-group-plugin').ManagedGroupCapabilities['sendText']>;

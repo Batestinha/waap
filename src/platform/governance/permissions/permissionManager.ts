@@ -744,12 +744,12 @@ export class PermissionManager {
   async listRoles(locale = 'en'): Promise<Array<{
     name: string; description: string; builtIn: boolean; label: string;
     ownerPluginId?: string; ownerPluginName?: string; labelKey?: string; descriptionKey?: string;
-    administrator: boolean;
+    administrator: boolean; humanOnly: boolean;
     permissions: string[];
   }>> {
     const [roles, installations, packs] = await Promise.all([
       this.db.role.findMany({
-        select: { name: true, description: true, builtIn: true,
+        select: { name: true, description: true, builtIn: true, humanOnly: true,
           permissions: { where: { effect: PermissionEffect.ALLOW }, select: { permission: { select: { action: true } } } } },
         orderBy: { name: 'asc' }
       }),
@@ -793,6 +793,7 @@ export class PermissionManager {
         label: declaration ? translated.get(String(declaration.labelKey)) ?? String(defaults[String(declaration.labelKey)] ?? humanize(key)) : humanize(role.name),
         // A plugin role declares itself administrative (Core API 0.3.47; Group Administration 1.5.3 onwards).
         administrator: declaration.administrator === true,
+        humanOnly: role.humanOnly,
         ...(declaration ? { ownerPluginId: pluginId,
           ownerPluginName: typeof record?.name === 'string' ? record.name : pluginId,
           labelKey: String(declaration.labelKey), descriptionKey: String(declaration.descriptionKey) } : {}),
@@ -840,6 +841,9 @@ export class PermissionManager {
     }
     const created = await runSerializablePermissionTransaction(this.db, async tx => {
       const role = await tx.role.findUniqueOrThrow({ where: { name: input.roleName } });
+      if (role.humanOnly && await tx.whatsAppAccount.findUnique({ where: { identityId: target.id }, select: { id: true } })) {
+        throw new Error('Choose a person for this role. This identity belongs to a bot account.');
+      }
       const grant = { identityId: target.id, roleId: role.id, scopeId };
       const existing = await tx.roleAssignment.findFirst({ where: {
         ...grant, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]

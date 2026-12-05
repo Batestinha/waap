@@ -2837,7 +2837,7 @@ export class PluginManager {
     const desired = new Set(roles.map((role) => `${prefix}${role.key}`));
     const existing = await db.role.findMany({
       where: { name: { startsWith: prefix }, builtIn: false },
-      select: { id: true, name: true, description: true, builtIn: true,
+      select: { id: true, name: true, description: true, builtIn: true, humanOnly: true,
         permissions: { select: { id: true, permissionId: true, effect: true } } }
     });
     const existingByName = new Map(existing.map((role) => [role.name, role]));
@@ -2848,8 +2848,9 @@ export class PluginManager {
       }
       const previous = existingByName.get(name);
       const description = messages[role.descriptionKey] ?? previous?.description ?? role.descriptionKey;
-      const record = previous && previous.description === description ? previous : await db.role.upsert({
-        where: { name }, create: { name, description, builtIn: false }, update: { description }
+      const humanOnly = role.humanOnly === true;
+      const record = previous && previous.description === description && previous.humanOnly === humanOnly ? previous : await db.role.upsert({
+        where: { name }, create: { name, description, builtIn: false, humanOnly }, update: { description, humanOnly }
       });
       if (record.builtIn) throw new Error(`Role ${name} collides with a built-in role`);
       const grants = await db.permission.findMany({

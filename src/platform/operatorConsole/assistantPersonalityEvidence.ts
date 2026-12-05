@@ -70,7 +70,7 @@ async function visibleSources(tx: Prisma.TransactionClient, binding: string, ref
       if (!event.votes.some(vote => vote.practice === practice)) continue;
       const excerpt = personalityExcerpt(event.excerpt, practice);
       const relatedExcerpt = event.targetText && personalityExcerpt(event.targetText, practice);
-      const setupExcerpt = practice.startsWith('humour|timing|') && event.setupText && personalityExcerpt(event.setupText, practice);
+      const setupExcerpt = (practice.startsWith('humour|timing|') || practice.startsWith('humour|operator|')) && event.setupText && personalityExcerpt(event.setupText, practice);
       sources.set(JSON.stringify([chatId, event.sourceId]), { group: groups.get(chatId)!, kind: event.reaction ? 'reaction' : 'message',
         ...(excerpt && { excerpt }), ...(relatedExcerpt && { relatedExcerpt }), ...(setupExcerpt && { setupExcerpt }), ...(event.sharedLaughter && { sharedLaughter: true }) });
     }
@@ -157,13 +157,12 @@ export async function personalityEvidencePage(tx: Prisma.TransactionClient, bind
     for (const candidate of candidates) {
       const group = state.groups.find(group => group.id === candidate.chatId);
       const result = cachedHumourResult.safeParse(candidate.result);
-      if (!group || !state.conversationLearning || !result.success || result.data.verdict !== 'humour' ||
-          !result.data.practices.includes(practice)) continue;
+      if (!group || !state.conversationLearning || !result.success || result.data.verdict !== 'humour') continue;
       const exchange = await semanticHumourExchange(tx, { chatId: candidate.chatId, runtimeBindingId: binding },
         candidate.targetId, new Date(0), new Date());
-      if (!exchange) continue;
+      if (!exchange || !result.data.practices.some(key => (exchange.operatorTaught ? 'humour|operator|' + key.split('|')[2] : key) === practice)) continue;
       const excerpt = personalityExcerpt(exchange.remark, practice);
-      sources.set(JSON.stringify([candidate.chatId, candidate.targetId]), { kind: 'message', group: group.label, sharedLaughter: true,
+      sources.set(JSON.stringify([candidate.chatId, candidate.targetId]), { kind: 'message', group: group.label, ...(!exchange.operatorTaught && { sharedLaughter: true }),
         ...(excerpt && { excerpt }) });
     }
   }

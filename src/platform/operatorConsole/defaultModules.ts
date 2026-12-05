@@ -729,10 +729,11 @@ function accessPermissionsModule(): OperatorConsoleModule {
     ],
     register(server, deps) {
       server.get('/api/v1/permissions', async (request) => {
-        const query = request.query as { filter?: string | undefined; scopeId?: string | undefined; runtimeBindingId?: string | undefined; locale?: string | undefined };
+        const query = request.query as { filter?: string | undefined; scopeId?: string | undefined; runtimeBindingId?: string | undefined; locale?: string | undefined; rolePluginId?: string };
         return deps.operations.permissionsView({
           runtimeBindingId: runtimeBindingQuerySchema.parse(query).runtimeBindingId,
           ...(query.filter ? { filter: query.filter } : {}),
+          ...(query.rolePluginId ? { rolePluginId: query.rolePluginId } : {}),
           ...(query.scopeId ? { scopeId: query.scopeId } : {}),
           ...(query.locale ? { locale: query.locale } : {})
         });

@@ -3003,6 +3003,7 @@ export class OperatorConsoleOperationsService {
   async permissionsView(input: unknown = {}) {
     const parsed = selectedRuntimeSchema.extend({
       filter: z.string().optional(),
+      rolePluginId: z.string().trim().min(1).optional(),
       scopeId: z.string().trim().min(1).optional(),
       locale: z.string().trim().min(2).max(20).optional()
     }).parse(input ?? {});
@@ -3020,7 +3021,9 @@ export class OperatorConsoleOperationsService {
       permissions.listOverrides(parsedFilter),
       permissions.listPermissionCatalog()
     ]);
+    const pluginRoles = roles.filter(role => role.ownerPluginId === parsed.rolePluginId);
     const scopeAccess = parsed.scopeId ? await scopePermissionInventory(this.db, {
+      peopleOnly: Boolean(parsed.rolePluginId && pluginRoles.length && pluginRoles.every(role => role.humanOnly)),
       scopeId: parsed.scopeId,
       whatsAppAccountId: context.whatsAppAccountId,
       runtimeBindingId: context.runtimeBindingId

@@ -5,6 +5,7 @@ import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeReso
 /** The permission editor must enumerate membership independently of existing grants or contacts. */
 export async function scopePermissionInventory(db: PrismaClient, input: {
   scopeId: string;
+  peopleOnly?: boolean;
   whatsAppAccountId: string;
   runtimeBindingId: string;
 }) {
@@ -18,7 +19,7 @@ export async function scopePermissionInventory(db: PrismaClient, input: {
   const [overrides, assignments, roster, session, plugins, groups] = await Promise.all([
     db.permissionOverride.findMany({ where: { scopeId }, select: { identityId: true } }),
     db.roleAssignment.findMany({
-      where: { scopeId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+      where: { scopeId, revokedAt: null, AND: [{ OR: [{ role: { humanOnly: false } }, { identity: { whatsAppAccount: null } }] }], OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
       include: { role: { include: { permissions: { include: { permission: true } } } } }
     }),
     db.identityAccessRecord.findMany({
@@ -56,7 +57,7 @@ export async function scopePermissionInventory(db: PrismaClient, input: {
     memberships.set(identityId, byGroup);
   }
   const identities = await db.waIdentity.findMany({
-    where: { id: { in: [...new Set([...memberships.keys(), ...overrides.map(x => x.identityId), ...assignments.map(x => x.identityId)])] } },
+    where: { ...(input.peopleOnly && { whatsAppAccount: null }), id: { in: [...new Set([...memberships.keys(), ...overrides.map(x => x.identityId), ...assignments.map(x => x.identityId)])] } },
     include: {
       subowners: { where: { whatsAppAccountId }, select: { status: true }, take: 1 }
     }

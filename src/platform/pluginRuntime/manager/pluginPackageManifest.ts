@@ -233,7 +233,8 @@ export const pluginRoleDeclarationSchema: z.ZodType<PluginRoleDeclaration> = z.o
   labelKey: z.string().trim().min(1),
   descriptionKey: z.string().trim().min(1),
   permissions: z.array(z.string().trim().min(1)).min(1),
-  administrator: z.boolean().optional()
+  administrator: z.boolean().optional(),
+  humanOnly: z.boolean().optional()
 }).strict();
 
 export const pluginServiceMethodSchema = z.object({

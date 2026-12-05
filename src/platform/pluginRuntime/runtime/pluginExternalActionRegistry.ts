@@ -1,3 +1,4 @@
+import { withScopeClockContext } from '../../governance/scopes/scopeClockContext';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { PluginManifest } from '../manifest';
@@ -106,14 +107,14 @@ export class PluginExternalActionRegistry {
 
       const controller = new AbortController();
       const output = await this.withTimeout(
-        () => Promise.resolve(record.registration.handler(parsedInput, {
+        () => withScopeClockContext({ scopeId }, () => Promise.resolve(record.registration.handler(parsedInput, {
           pluginId: record.pluginId,
           actionId,
           access: record.declaration.access,
           scope: record.declaration.scope,
           ...(scopeId ? { scopeId } : {}),
           signal: controller.signal
-        })),
+        }))),
         record.declaration.timeoutMs ?? this.deps.defaultTimeoutMs ?? 10_000,
         actionId,
         controller
