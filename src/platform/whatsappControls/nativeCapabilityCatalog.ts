@@ -378,11 +378,13 @@ export function composerCapabilities(
   language: Lang
 ) {
   const local = (en: string, pt: string) => language === 'pt' ? pt : en;
-  return controls.filter(control => control.location === 'composer' &&
-    (!chatId.endsWith('@g.us') || !['inline-form', 'published-form'].includes(control.id))
-  ).map(control => {
+  const group = chatId.endsWith('@g.us');
+  return controls.filter(control => control.location === 'composer' && !(group && control.id === 'published-form')).map(control => {
+    const privateForm = group && control.id === 'inline-form';
     let unavailableReason: string | undefined;
-    if (!control.enabled) {
+    if (privateForm) {
+      unavailableReason = local('Open a private chat with the recipient to send a form.', 'Abre uma conversa privada com o destinatário para enviar um formulário.');
+    } else if (!control.enabled) {
       unavailableReason = control.id === 'published-form'
         ? local('Requires a verified WhatsApp Business account and the ID of an existing published form.', 'Requer uma conta WhatsApp Business verificada e o ID de um formulário já publicado.')
         : local('This action has not been enabled for this account.', 'Esta ação ainda não foi ativada para esta conta.');
@@ -393,7 +395,7 @@ export function composerCapabilities(
         ? local('Connect WhatsApp Web and enable this action under Transport Providers.', 'Liga o WhatsApp Web e ativa esta ação em Fornecedores de transporte.')
         : local('No connected provider has this sending method enabled.', 'Nenhum fornecedor ligado tem este método de envio ativo.');
     }
-    return { ...control, enabled: !unavailableReason, ...(unavailableReason ? { unavailableReason } : {}) };
+    return { ...control, enabled: !unavailableReason, ...(privateForm ? { requirement: 'private-chat' } : {}), ...(unavailableReason ? { unavailableReason } : {}) };
   });
 }
 

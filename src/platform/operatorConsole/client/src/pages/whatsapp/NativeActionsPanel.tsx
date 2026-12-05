@@ -257,7 +257,8 @@ export function NativeActionsPanel(props: {
     return <><Dropdown trigger={['click']} menu={{
       items: [...attachments.items, ...controls.map(c => ({
         key: key(c),
-        label: c.id === 'inline-form' ? label('Form', 'Formulário') : c.label,
+        label: c.requirement === 'private-chat' ? label('Form · Private chats only', 'Formulário · Só em conversas privadas')
+          : c.id === 'inline-form' ? label('Form', 'Formulário') : c.label,
         disabled: !c.enabled,
         ...(c.unavailableReason ? { title: c.unavailableReason } : {})
       }))],

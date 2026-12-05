@@ -17,6 +17,18 @@ export interface ConversationEntry {
   aliases?: string[] | undefined;
 }
 
+/** Legacy retirements have an enrollment decision but no WhatsApp event explaining the departure. */
+export function groupDeparture(group: {
+  enrollmentStatus: string;
+  whatsAppDeparture?: 'LEFT' | 'REMOVED' | 'UNKNOWN' | undefined;
+  membershipObservedAt?: string | undefined;
+}): ConversationEntry['departure'] {
+  if (group.whatsAppDeparture === 'LEFT') return 'left';
+  if (group.whatsAppDeparture === 'REMOVED') return 'removed';
+  if (group.whatsAppDeparture === 'UNKNOWN' || (!group.membershipObservedAt && group.enrollmentStatus === 'LEFT')) return 'unknown';
+  return undefined;
+}
+
 /** A chat title for people: WhatsApp addresses become phone numbers or a plain placeholder. */
 export function readableChatTitle(title: string, id: string): string {
   const text = title.trim();

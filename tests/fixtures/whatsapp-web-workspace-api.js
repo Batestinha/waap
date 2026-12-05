@@ -39,8 +39,22 @@ window.fetch = async (url, opts) => {
         }
         return Response.json({ targets: fixture.compatibilityTargets || [] });
     }
-    if (path === '/api/v1/accounts')
-        return new Response(JSON.stringify({ accounts: [{ whatsAppAccountId: 'fixture', displayName: 'Example account', phoneNumber: '000000000', wid: 'fixture', formattedPhoneNumber: '+000 000 000', sessionIds: ['fixture'], providerLinks: [] }], runtimes: [{runtimeBindingId:'fixture',whatsAppAccountId:'fixture',whatsAppSessionId:'fixture',whatsAppSessionState:'READY',whatsAppSessionWid:'fixture',whatsAppSessionLastReadyAt:null,settings:{waPrimaryTransportProvider:'whatsmeow'},bot:{running:true}}], sessions: [], transportProviders: [], launcher: {} }), { status: 200 });
+    if (path === '/api/v1/whatsapp-accounts/fixture/cloud-binding')
+        return Response.json({ account: { appType: 'personal' }, source: 'none', revision: 0, callbackPath: '/webhooks/whatsapp/flows/fixture' });
+    if (path === '/api/v1/whatsapp/native-capabilities')
+        return Response.json({ controls: [] });
+    if (path === '/api/v1/accounts') {
+        const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAD0lEQVR4nGNgyPREIGQOAEYiBZHhm6FNAAAAAElFTkSuQmCC';
+        const accounts = [['fixture', 'Example account', 'personal'], ['fixture-worker', 'Example worker', 'unknown']].map(([id, name, appType]) => ({
+            whatsAppAccountId: id, displayName: name, appType, profilePictureUrl: picture, phoneNumber: '000000000',
+            wid: id, formattedPhoneNumber: '+000 000 000', sessionIds: [id], providerLinks: []
+        }));
+        const runtimes = accounts.map(({ whatsAppAccountId: id }) => ({
+            runtimeBindingId: id, whatsAppAccountId: id, whatsAppSessionId: id, whatsAppSessionState: 'READY',
+            whatsAppSessionWid: id, whatsAppSessionLastReadyAt: null, settings: { waPrimaryTransportProvider: 'whatsmeow' }, bot: { running: true }
+        }));
+        return Response.json({ accounts, runtimes, sessions: [], transportProviders: [], launcher: {} });
+    }
     if (path.includes('/notifications'))
         return new Response(JSON.stringify({ unread: 0, active: 0, actionable: 0, notifications: [] }), { status: 200 });
     if (path === '/api/v1/container-runtime')

@@ -80,7 +80,7 @@ export function OperatorLayout(props: {
   </>;
   return <Layout className="operator-shell">
     {!isMobile ? <>
-      {machineRead ? null : <Sider width={256} collapsedWidth={76} collapsed={accountsCollapsed} className="operator-sider operator-accounts-sider">
+      {machineRead ? null : <Sider width="clamp(256px, 18vw, 304px)" collapsedWidth={76} collapsed={accountsCollapsed} className="operator-sider operator-accounts-sider">
         <div className="operator-brand"><WabpMark size={30} />{!accountsCollapsed ? <Typography.Text strong>{props.manifest.product.name}</Typography.Text> : null}</div>
         {accountRail(accountsCollapsed)}
       </Sider>}

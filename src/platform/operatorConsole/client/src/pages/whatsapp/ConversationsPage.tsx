@@ -15,9 +15,10 @@ import { CommunitySuggestions } from './CommunitySuggestions';
 import { ConversationSettings } from './ConversationSettings';
 import { MessageComposer } from './MessageComposer';
 import { SyncChatsAndContacts } from './SyncChatsAndContacts';
-import { conversationMatchesFilter, conversationSections, conversationDirectory, readableChatTitle, type ConversationEntry } from './conversationDirectory';
+import { conversationMatchesFilter, conversationSections, conversationDirectory, groupDeparture, readableChatTitle, type ConversationEntry } from './conversationDirectory';
 
-interface ArchiveChats { items: Array<{ id: string; title: string; kind: 'group' | 'personal'; messageCount: number; lastMessage?: LastMessagePreview; avatarDataUrl?: string; community?: { id:string; avatarDataUrl?:string }; lastMessageAt: string | null; retired: boolean }>; pageInfo: { hasNextPage: boolean; nextCursor: string | null } }
+interface ArchiveChat { id: string; title: string; kind: 'group' | 'personal'; messageCount: number; lastMessage?: LastMessagePreview; avatarDataUrl?: string; community?: { id:string; avatarDataUrl?:string }; lastMessageAt: string | null; retired: boolean }
+interface ArchiveChats { items: ArchiveChat[]; groupSummaries: ArchiveChat[]; pageInfo: { hasNextPage: boolean; nextCursor: string | null } }
 
 export function ConversationsPage(props: RoutedPageProps) {
   const { message, modal } = App.useApp();
@@ -41,7 +42,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const options = asRecord(props.page.rendererOptions);
   const contacts = useOptionalPageData<{ rows: JsonRecord[] }>(runtimeBindingId ? withQueryParams('/api/v1/whatsapp/contacts', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const groups = useOptionalPageData<GroupTreeState>(runtimeBindingId ? withQueryParams('/api/v1/groups/tree', { runtimeBindingId, includeInactive: true }) : null, props.refreshKey, props.onAuthLost);
-  const history = useOptionalPageData<ArchiveChats>(runtimeBindingId ? withQueryParams('/api/v1/chat/archive/chats', { runtimeBindingId, perspective: 'account', query: search || undefined, pageSize: 100, cursor: cursor || undefined }) : null, props.refreshKey, props.onAuthLost);
+  const history = useOptionalPageData<ArchiveChats>(runtimeBindingId ? withQueryParams('/api/v1/chat/archive/chats', { runtimeBindingId, perspective: 'account', includeGroupSummaries: true, query: search || undefined, pageSize: 100, cursor: cursor || undefined }) : null, props.refreshKey, props.onAuthLost);
   const scopeList = useOptionalPageData<JsonRecord[]>(runtimeBindingId && (panel === 'scope' || dialog) ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const scopeOptions = asArray(scopeList.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, stringValue(scope.id)), kind: stringValue(scope.kind) }));
   const nativeCatalog = useOptionalPageData<{ controls: Parameters<typeof GroupDetailWorkspace>[0]['nativeCatalogControls'] }>(runtimeBindingId && panel === 'whatsapp' && chatId.endsWith('@g.us') ? withQueryParams('/api/v1/whatsapp/native-controls', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
@@ -70,18 +71,23 @@ export function ConversationsPage(props: RoutedPageProps) {
   }, [query]);
 
   const entries = useMemo(() => {
-    const archived: ConversationEntry[] = [...earlierChats, ...(history.data?.items ?? [])].map(chat => ({ ...chat, searchText: `${chat.title} ${chat.id}` }));
+    const pageRows = [...earlierChats, ...(history.data?.items ?? [])];
+    const archived: ConversationEntry[] = [...(history.data?.groupSummaries ?? []), ...pageRows].map(chat => ({
+      ...chat, ...(chat.community ? { parentId: chat.community.id } : {}), searchText: `${chat.title} ${chat.id}`
+    }));
+    const photos = new Map<string, string>();
+    for (const row of pageRows) {
+      if (row.avatarDataUrl) photos.set(row.id, row.avatarDataUrl);
+      if (row.community?.avatarDataUrl) photos.set(row.community.id, row.community.avatarDataUrl);
+    }
+    const groupNames = new Map(groups.data?.groups.map(group => [group.chatId, group.displayName]));
     const people: ConversationEntry[] = (contacts.data?.rows ?? []).filter(row => !stringValue(row.wid).endsWith('@g.us')).map(row => ({ id: stringValue(row.chatId, stringValue(row.wid)), aliases: asArray(row.aliases).filter((value): value is string => typeof value === 'string'), title: stringValue(row.displayName, stringValue(row.phoneNumber, stringValue(row.wid))), kind: 'personal', messageCount: 0, lastMessageAt: null, searchText: [row.displayName, row.phoneNumber, row.wid, row.lid].join(' ') }));
     const physical: ConversationEntry[] = (groups.data?.groups ?? []).filter(group => group.chatId.endsWith('@g.us')).map(group => {
       const parentId = group.communityMetadata?.linkedParentChatId;
-      const parentName = groups.data?.groups.find(parent => parent.chatId === parentId)?.displayName;
-      const archived = [...earlierChats, ...(history.data?.items ?? [])];
-      const avatarDataUrl = archived.find(chat => chat.id === group.chatId)?.avatarDataUrl ?? archived.find(chat => chat.community?.id === group.chatId)?.community?.avatarDataUrl;
-      const departure = group.whatsAppDeparture === 'LEFT' ? 'left'
-        : group.whatsAppDeparture === 'REMOVED' ? 'removed'
-        : group.whatsAppDeparture === 'UNKNOWN' ||
-          (!group.membershipObservedAt && group.enrollmentStatus === 'LEFT' && group.latestCapability?.botIsMember !== true) ? 'unknown' : undefined;
-      return { departure, avatarDataUrl, id: group.chatId, title: group.displayName || group.chatId, kind: group.communityMetadata?.isCommunity ? 'community' : 'group', parentId, parentName, retired: departure !== undefined, ignored: group.enrollmentStatus === 'IGNORED', messageCount: 0, lastMessageAt: null, searchText: `${group.displayName} ${group.chatId} ${parentName ?? ''}` };
+      const parentName = parentId ? groupNames.get(parentId) : undefined;
+      const avatarDataUrl = photos.get(group.chatId);
+      const departure = groupDeparture(group);
+      return { departure, avatarDataUrl, id: group.chatId, title: group.displayName || group.chatId, kind: group.communityMetadata?.isCommunity ? 'community' : 'group', ...(parentId ? { parentId, parentName } : {}), retired: departure !== undefined, ignored: group.enrollmentStatus === 'IGNORED', messageCount: 0, lastMessageAt: null, searchText: `${group.displayName} ${group.chatId} ${parentName ?? ''}` };
     });
     const opened:ConversationEntry[]=Object.entries(openedContacts).map(([id,title])=>({id,title,kind:id.endsWith('@g.us') ? 'group' : 'personal',messageCount:0,lastMessageAt:null,searchText:`${title} ${id}`}));
     return conversationDirectory([archived, people, physical, opened]);
@@ -149,11 +155,11 @@ export function ConversationsPage(props: RoutedPageProps) {
   const communityChildren = groups.data?.communities.find(node => node.community.chatId === chatId);
   const registeredChildren = communityChildren ? [...communityChildren.announcementGroups, ...communityChildren.childGroups] : [];
   const liveChildren = communityDirectory.data?.linkedGroups;
-  const children = liveChildren ?? registeredChildren.filter(group => group.enrollmentStatus !== 'LEFT');
+  const children = liveChildren ?? registeredChildren.filter(group => !groupDeparture(group));
   const renderChild = (group: { chatId: string; displayName: string; isCommunityAnnounce?: boolean; isGeneralSubgroup?: boolean }, linked = false) => {
     const registered = registeredChildren.find(child => child.chatId === group.chatId);
     const showJoin = linked && !group.isCommunityAnnounce &&
-      (!registered || registered.enrollmentStatus === 'LEFT' || registered.latestCapability?.botIsMember === false);
+      (!registered || groupDeparture(registered) || registered.latestCapability?.botIsMember === false);
     return <List.Item actions={showJoin ? [
       <Button key="join" size="small" onClick={() => modal.confirm({
         title: 'Join ' + group.displayName + '?',
@@ -176,7 +182,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const renderGroupDirectory = (linked: typeof liveChildren, includeSuggestions: boolean) => {
     const current = linked ?? children;
     const ids = new Set(current.map(child => child.chatId));
-    const retired = registeredChildren.filter(child => !ids.has(child.chatId) && child.enrollmentStatus === 'LEFT');
+    const retired = registeredChildren.filter(child => !ids.has(child.chatId) && groupDeparture(child));
     return <>
       <List<(typeof current)[number]> loading={panel === 'chat' && communityDirectory.loading} dataSource={current}
         renderItem={child => renderChild(child, linked !== undefined)} />
@@ -200,7 +206,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const filters = asArray(options.conversationFilters).map(asRecord);
   const renderConversation = (entry: ConversationEntry) => <button type="button" className={`conversation-row${entry.id === chatId ? ' selected' : ''}`} key={entry.id} aria-current={entry.id === chatId ? 'true' : undefined} onClick={() => select(entry.id)}>
           <ConversationAvatar size={42} src={entry.avatarDataUrl} kind={entry.kind} label={readableChatTitle(entry.title, entry.id)}/>
-          <span className="conversation-row-copy"><span className="conversation-row-heading"><strong>{readableChatTitle(entry.title, entry.id)}</strong></span>{entry.kind === 'community' ? <span className="conversation-row-context">Community</span> : <ConversationPreview count={entry.messageCount} lastMessage={entry.lastMessage} lastMessageAt={entry.lastMessageAt} />}</span>
+          <span className="conversation-row-copy"><span className="conversation-row-heading"><strong>{readableChatTitle(entry.title, entry.id)}</strong></span>{entry.kind === 'community' ? <span className="conversation-row-context">Community</span> : (entry.messageCount || history.data?.groupSummaries) ? <ConversationPreview count={entry.messageCount} lastMessage={entry.lastMessage} lastMessageAt={entry.lastMessageAt} /> : null}</span>
         </button>;
 
   return <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`} initialWidth={310} storageKey="wabp-conversation-list-width">
