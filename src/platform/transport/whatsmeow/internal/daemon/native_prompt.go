@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"go.mau.fi/whatsmeow"
 	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -123,16 +124,24 @@ func (s *Server) handleNativePrompt(w http.ResponseWriter, r *http.Request) {
 		writeSendError(w, err)
 		return
 	}
-	// Linked devices may omit the sender's own echo. Feed the acknowledged
-	// private message into the same deduplicating archive path as a socket echo.
-	if (request.Variant == "form_message" || request.Variant == "inline_form_response") && receipt.ID != "" && !receipt.Timestamp.IsZero() {
-		sender := receipt.Sender
-		if sender.IsEmpty() && client.Store.ID != nil {
-			sender = *client.Store.ID
-		}
-		s.observeWhatsAppMessage(&events.Message{Info: types.MessageInfo{
-			MessageSource: types.MessageSource{Chat: chat, Sender: sender, IsFromMe: true}, ID: receipt.ID, Timestamp: receipt.Timestamp,
-		}, Message: message})
-	}
+	s.observeAcceptedNativePrompt(chat, receipt, message)
 	writeJSON(w, 200, s.outboundSendResponse(chat, receipt))
+}
+
+// observeAcceptedNativePrompt archives an acknowledged prompt of any variant.
+// WhatsApp does not echo a device's own send back to that device, so without
+// this the archive would never see buttons, lists or forms the bot sent. It
+// uses the same deduplicating archive path as a socket echo.
+func (s *Server) observeAcceptedNativePrompt(chat types.JID, receipt whatsmeow.SendResponse, message *waE2E.Message) {
+	if message == nil || receipt.ID == "" || receipt.Timestamp.IsZero() {
+		return
+	}
+	sender := receipt.Sender
+	if sender.IsEmpty() {
+		sender, _ = parseJID(s.currentBotWid())
+	}
+	s.observeWhatsAppMessage(&events.Message{Info: types.MessageInfo{
+		MessageSource: types.MessageSource{Chat: chat, Sender: sender, IsFromMe: true, IsGroup: chat.Server == types.GroupServer},
+		ID:            receipt.ID, Timestamp: receipt.Timestamp,
+	}, Message: message})
 }

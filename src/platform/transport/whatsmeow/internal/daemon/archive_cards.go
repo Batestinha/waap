@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"os"
 	"strconv"
@@ -309,7 +310,7 @@ func archiveCardPayload(message *waE2E.Message) *rpc.NormalizedMessagePayload {
 		}
 	}
 	if interactive := message.GetInteractiveMessage(); interactive != nil {
-		return promptPayload("interactive", strings.TrimSpace(interactive.GetHeader().GetTitle()), strings.TrimSpace(interactive.GetBody().GetText()), strings.TrimSpace(interactive.GetFooter().GetText()), interactiveLabels(interactive))
+		return promptPayload(interactiveControlType(interactive), strings.TrimSpace(interactive.GetHeader().GetTitle()), strings.TrimSpace(interactive.GetBody().GetText()), strings.TrimSpace(interactive.GetFooter().GetText()), interactiveLabels(interactive))
 	}
 	if invite := message.GetGroupInviteMessage(); invite != nil {
 		payload := &rpc.NormalizedGroupInvitePayload{
@@ -471,6 +472,28 @@ func listLabels(list *waE2E.ListMessage) []string {
 	return labels
 }
 
+// interactiveControlType names a native message by what the recipient sees:
+// reply buttons, a selection list, or another interactive card.
+func interactiveControlType(interactive *waE2E.InteractiveMessage) string {
+	buttons := interactive.GetNativeFlowMessage().GetButtons()
+	if len(buttons) == 0 {
+		return "interactive"
+	}
+	quickReplies := 0
+	for _, button := range buttons {
+		switch button.GetName() {
+		case "single_select":
+			return "list"
+		case "quick_reply":
+			quickReplies++
+		}
+	}
+	if quickReplies == len(buttons) {
+		return "buttons"
+	}
+	return "interactive"
+}
+
 func interactiveLabels(interactive *waE2E.InteractiveMessage) []string {
 	native := interactive.GetNativeFlowMessage()
 	if native == nil {
@@ -478,6 +501,33 @@ func interactiveLabels(interactive *waE2E.InteractiveMessage) []string {
 	}
 	labels := make([]string, 0, len(native.GetButtons()))
 	for _, button := range native.GetButtons() {
+		// A choice shows its own text: a reply button's display text, or every row of a selection list.
+		var params struct {
+			DisplayText string `json:"display_text"`
+			Sections    []struct {
+				Rows []struct {
+					Title string `json:"title"`
+				} `json:"rows"`
+			} `json:"sections"`
+		}
+		if json.Unmarshal([]byte(button.GetButtonParamsJSON()), &params) == nil {
+			if label := strings.TrimSpace(params.DisplayText); label != "" {
+				labels = append(labels, label)
+				continue
+			}
+			rows := 0
+			for _, section := range params.Sections {
+				for _, row := range section.Rows {
+					if label := strings.TrimSpace(row.Title); label != "" {
+						labels = append(labels, label)
+						rows++
+					}
+				}
+			}
+			if rows > 0 {
+				continue
+			}
+		}
 		if label := strings.TrimSpace(button.GetName()); label != "" {
 			labels = append(labels, label)
 		}
