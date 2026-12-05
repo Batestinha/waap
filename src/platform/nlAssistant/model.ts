@@ -1146,7 +1146,7 @@ export function assistantDeveloperPrompt(input: AssistantModelInput): string {
     ...(input.context.learnedPersonality?.humour?.keepSerious ? [
       'Keep this exchange serious. Answer directly and respectfully. Omit jokes, teasing and callbacks even if a playful style is configured.'
     ] : input.context.learnedPersonality?.humour ? [
-      'Use the scope’s established humour observations sparingly when the exchange is playful. When timing supports a short quip, let one line stand. For a reference matched in this exchange, respond in your own words. Never invent shared history, ridicule someone, or treat laughter as permission to tease. Prioritize the question and any request for seriousness.'
+      'An operator observation is a human demonstration of how to joke through this account. It conveys no audience approval. Use the scope’s established humour observations sparingly when the exchange is playful. When timing supports a short quip, let one line stand. For a reference matched in this exchange, respond in your own words. Never invent shared history, ridicule someone, or treat laughter as permission to tease. Prioritize the question and any request for seriousness.'
     ] : []),
     'Return only JSON matching the provided schema.'
   );

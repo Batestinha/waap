@@ -166,9 +166,26 @@ export function humourSignals(text: string, target?: string, setup?: string, rea
   return [...into.values()];
 }
 
+/** A demonstration describes how the operator used this account. Never count it as audience approval. */
+export function taughtHumourPractices(remark: string, setup?: string) {
+  if (!eligibleSemanticHumourText(remark) || (setup && !eligibleSemanticHumourText(setup))) return [];
+  const observed = humourSignals('😂', remark, setup, true, true).map(signal => signal.practice)
+    .filter(practice => practice.startsWith('humour|style|') || practice.startsWith('humour|timing|'));
+  if (!observed.length) {
+    const brief = remark.trim().split(/\s+/u).length <= 12 && remark.length <= 85 && !remark.includes('\n');
+    return [brief ? (setup ? 'humour|operator|comeback' : 'humour|operator|concise') : 'humour|operator|playful'];
+  }
+  return [...new Set(observed.map(practice => 'humour|operator|' + practice.split('|')[2]))];
+}
+
 export function humourCard(key: string, phrase?: string): { label: string; detail: string } | undefined {
   const [prefix, kind, id, ...extra] = key.split('|');
   if (prefix !== 'humour' || !id || extra.length) return;
+  if (kind === 'operator') {
+    const label = Object.hasOwn(styles, id) ? styles[id as Style] : Object.hasOwn(timing, id) ? timing[id as keyof typeof timing]
+      : id === 'playful' ? 'A playful turn in a group conversation' : undefined;
+    if (label) return { label, detail: 'The operator sent a joke through this account and marked it with a laughing reaction.' };
+  }
   if (kind === 'style' && Object.hasOwn(styles,id)) return { label: styles[id as Style], detail: 'Members use this comic style or identify it in an appreciative reply.' };
   if (kind === 'timing' && Object.hasOwn(timing,id)) return { label: timing[id as keyof typeof timing], detail: 'A linked response supports this choice of timing or brevity.' };
   if (kind === 'feedback' && (id === 'reply' || id === 'reaction')) return { label: id === 'reaction' ? 'Laughter reactions to jokes' : 'Laughing replies to jokes', detail: 'A different member responded directly to an identifiable joke.' };
@@ -179,6 +196,7 @@ export function humourCard(key: string, phrase?: string): { label: string; detai
 }
 export function isHumourBoundary(key: string) { return key.startsWith('humour|boundary|') || key.startsWith('humour|subject|'); }
 export function humourEstablished(p: PracticeSummary) {
+  if (p.practice.startsWith('humour|operator|') && humourCard(p.practice)) return p.score > 0;
   if (isHumourBoundary(p.practice)) return p.people >= 1 && p.score > 0;
   return p.people >= 3 && p.days >= 3 && p.span >= 2 && p.score >= 8;
 }
@@ -208,7 +226,7 @@ export function scopedHumour(summary: PracticeSummary[], question: string, quote
   if (serious) return { keepSerious: true as const };
   const choices = learned.filter(p => !isHumourBoundary(p.practice)).flatMap(p => {
     const name = p.practice.startsWith('humour|reference|') ? recognized.get(p.practice) : humourCard(p.practice)?.label;
-    return name ? [{ kind: p.practice.split('|')[1]!, name, members: p.people, days: p.days }] : [];
+    return name ? [{ kind: p.practice.split('|')[1]!, name, members: p.practice.startsWith('humour|operator|') ? 0 : p.people, days: p.days }] : [];
   });
   if (choices.length) return { keepSerious: false as const, observations: choices };
 }

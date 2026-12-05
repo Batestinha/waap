@@ -4,7 +4,7 @@ import type { AppConfig } from '../config/runtimeConfig';
 import { logger } from '../logging/logger';
 import { classifyAssistantFailure, PrismaAssistantAccountRouteStore } from './accounts';
 import type { AssistantQuotaConfig } from './config';
-import { scopedHumour } from './palhacoteCore';
+import { scopedHumour, taughtHumourPractices } from './palhacoteCore';
 import { conversationSetting, readConversationSetting } from './personalityArchiveLearning';
 import { semanticHumourExchange } from './palhacoteCoreArchive';
 import {
@@ -44,7 +44,7 @@ function quota(daily: number, monthly: number): AssistantQuotaConfig {
 }
 
 function promptData(exchanges: SemanticExchange[]) {
-  return JSON.stringify(exchanges.map(({ remark, setup }, index) => ({ id: 'e' + (index + 1), remark, setup })));
+  return JSON.stringify(exchanges.map(({ remark, setup, operatorTaught }, index) => ({ ...(operatorTaught && { operatorTaught }), id: 'e' + (index + 1), remark, setup })));
 }
 
 function fits(exchanges: Exchange[], limit: number) {
@@ -353,7 +353,9 @@ export class AssistantSemanticHumourWorker {
               ...(outcome.outputTokens && { outputTokens: { increment: outcome.outputTokens } }) }),
             ...(fresh && row.sourceIds.join('\0') !== fresh.exchange.sourceIds.join('\0') && { sourceIds: fresh.exchange.sourceIds }) }
         });
-        const observation = result?.verdict === 'humour' && fresh ? { ...fresh.exchange, practices: result.practices } : undefined;
+        const observation = result?.verdict === 'humour' && fresh ? { ...fresh.exchange, practices: fresh.exchange.operatorTaught
+          ? result.practices.map(practice => 'humour|operator|' + practice.split('|')[2])
+            .filter(practice => !taughtHumourPractices(fresh.exchange.remark, fresh.exchange.setup).includes(practice)) : result.practices } : undefined;
         for (const practice of await setSemanticHumourEvidence(tx, row, observation)) affected.add(practice);
       }
       if (affected.size) await refreshPersonalitySummary(tx, target.profileId, practiceSummary(scope.profile.summary), [...affected]);

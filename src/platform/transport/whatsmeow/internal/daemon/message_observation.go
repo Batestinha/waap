@@ -92,11 +92,27 @@ type messageIngestResult struct {
 	revision      string
 }
 
+// A decrypted live group envelope identifies the sender device. The outbox and
+// history projections normalize the same account address and cannot prove manual origin.
+func primaryPhoneObservation(event *events.Message, origin messageObservationOrigin, decoded messageDecodeClass, ownAliases func() []types.JID) bool {
+	if origin != messageObservationLive || decoded != messageDecodeComplete || !event.Info.IsFromMe ||
+		event.Info.Chat.Server != types.GroupServer || event.Info.Sender.IsEmpty() || event.Info.Sender.Device != 0 {
+		return false
+	}
+	for _, own := range ownAliases() {
+		if event.Info.Sender == own.ToNonAD() {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) ingestMessageObservation(event *events.Message, origin messageObservationOrigin) messageIngestResult {
 	if s.sensitiveObservationExcluded(event) {
 		return messageIngestResult{action: messageIngestIgnore}
 	}
 	projection := s.projectMessageObservation(event, origin == messageObservationHistory)
+	projection.message.FromPrimaryPhone = primaryPhoneObservation(event, origin, projection.decodeClass, s.currentBotAliasJIDs)
 	if projection.sourceEventID == "" || projection.message.ID == "" || projection.message.ChatID == "" {
 		return messageIngestResult{action: messageIngestIgnore}
 	}
@@ -181,6 +197,11 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 		state.bestMutationAt = mutationAt
 		state.bestMessageKind = messageKind
 		state.hasBest = true
+	}
+	// A historical copy of the same message may have populated the journal first.
+	if projection.message.FromPrimaryPhone {
+		candidate.FromPrimaryPhone = true
+		state.bestMessage.FromPrimaryPhone = true
 	}
 	state.pending = false
 
@@ -680,6 +701,9 @@ func (s *Server) upsertJournalMessageLocked(
 			continue
 		}
 		if entry.sourceEventID == sourceEventID && entry.revision == revision {
+			if message.FromPrimaryPhone {
+				existing[idx].message.FromPrimaryPhone = true
+			}
 			if origin == messageObservationLive && !entry.liveEmitted {
 				return true, entry.everLiveEmitted
 			}

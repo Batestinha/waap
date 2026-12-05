@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import {
@@ -26,36 +26,40 @@ import type { WorkflowProgram } from '../../../../workflows/contracts';
  * returns a console-view.v1 document; this host component draws it. Actions only call the
  * panel's own declared endpoints, and the view reloads after each one.
  */
+const ReadPanel = createContext<(params: Record<string, string>) => void>(() => undefined);
+
 export function GenericConsoleView(props: OperatorControlBuilderProps): ReactElement {
   const endpoints = props.control.descriptor.ui.builderEndpoints ?? {};
   const context = useMemo(() => ({
     scopeId: stringValue(props.context.scopeId),
     runtimeBindingId: stringValue(props.context.runtimeBindingId)
   }), [props.context.scopeId, props.context.runtimeBindingId]);
+  const [query, setQuery] = useState<Record<string, string>>({});
   const statePath = endpoints.state && context.scopeId
-    ? withQueryParams(consoleViewActionUrl(endpoints.state, context), { runtimeBindingId: context.runtimeBindingId })
+    ? withQueryParams(consoleViewActionUrl(endpoints.state, context), { ...query, runtimeBindingId: context.runtimeBindingId })
     : null;
   const state = useOptionalPageData<unknown>(statePath, props.refreshKey, props.onAuthLost);
-  return <Card size="small" title={props.control.descriptor.label}
+  return <ReadPanel.Provider value={setQuery}><Card size="small" title={props.control.descriptor.label}
     extra={<Button size="small" aria-label="Refresh" icon={<RefreshCw size={14} />} onClick={state.reload}>Refresh</Button>}>
     <AsyncBoundary state={state}>{(raw) => {
       const parsed = parseConsoleView(raw, Object.keys(endpoints));
       if (!parsed.ok) return <Alert type="error" showIcon message="This panel sent a view the console cannot show" description={parsed.reason} />;
       return <ConsoleViewBody view={parsed.view} endpoints={endpoints} context={context} onDone={() => { state.reload(); props.onChanged(); }} />;
     }}</AsyncBoundary>
-  </Card>;
+  </Card></ReadPanel.Provider>;
 }
 
 function ConsoleViewBody(props: { view: ConsoleView; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
   return <Space direction="vertical" size="middle" className="full-width">
     {props.view.title ? <Typography.Title level={5}>{props.view.title}</Typography.Title> : null}
-    {props.view.blocks.map((block, index) => <ViewBlock key={index} block={block} {...props} />)}
+    {props.view.blocks.map((block, index) => <ViewBlock key={block.type === 'form' ? 'form-' + block.id : index} block={block} {...props} />)}
   </Space>;
 }
 
 function ViewBlock(props: { block: ConsoleViewBlock; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement | null {
   const { block } = props;
   switch (block.type) {
+    case 'link': return <Typography.Link href={block.href} target="_blank" rel="noopener noreferrer">{block.text}</Typography.Link>;
     case 'heading': return <Typography.Title level={5} style={{ margin: 0 }}>{block.text}</Typography.Title>;
     case 'text': { const type = textType(block.tone); return <Typography.Paragraph {...(type ? { type } : {})} style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{block.text}</Typography.Paragraph>; }
     case 'alert': return <Alert type={block.tone} showIcon message={block.title} {...(block.text ? { description: block.text } : {})} />;
@@ -125,7 +129,9 @@ function ViewTable(props: { block: Extract<ConsoleViewBlock, { type: 'table' }>;
 function ViewForm(props: { block: Extract<ConsoleViewBlock, { type: 'form' }>; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
   const [form] = Form.useForm();
   const initial = useMemo(() => Object.fromEntries(props.block.fields.map((field) => [field.key, field.value ?? (field.kind === 'switch' ? false : undefined)])), [props.block]);
-  useEffect(() => { form.setFieldsValue(initial); }, [form, initial]);
+  // Reloads after an unrelated action can return the same saved draft while the operator is typing.
+  const source = JSON.stringify(initial);
+  useEffect(() => { form.setFieldsValue(JSON.parse(source)); }, [form, source]);
   const run = useViewAction(props);
   return <Form form={form} layout="vertical" initialValues={initial}
     onFinish={(values: Record<string, unknown>) => void run(props.block.submit, values)}>
@@ -204,9 +210,18 @@ function ViewActionDialog(props: { action: ConsoleViewAction; fields: ConsoleVie
 
 function useViewAction(props: { endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }) {
   const { message } = App.useApp();
+  const readPanel = useContext(ReadPanel);
   /** True when the action ran; failures are shown, not thrown. */
   return async (action: ConsoleViewAction, values: Record<string, unknown> = {}): Promise<boolean> => {
     try {
+      if (action.endpoint === 'state') {
+        const params: Record<string, string> = {};
+        for (const [key, value] of Object.entries({ ...action.body, ...values })) {
+          if (key !== 'scopeId' && key !== 'runtimeBindingId' && (typeof value === 'string' || typeof value === 'number')) params[key] = String(value);
+        }
+        readPanel(params);
+        return true;
+      }
       const template = props.endpoints[action.endpoint];
       if (!template) throw new Error('This action is not one of the panel\'s endpoints.');
       const url = withQueryParams(consoleViewActionUrl(template, props.context, action.params), { runtimeBindingId: props.context.runtimeBindingId });

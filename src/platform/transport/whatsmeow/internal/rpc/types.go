@@ -739,6 +739,7 @@ type NativeMessageContent struct {
 }
 
 type NormalizedMessage struct {
+	FromPrimaryPhone  bool                              `json:"fromPrimaryPhone,omitempty"`
 	NativeContent     *NativeMessageContent             `json:"nativeContent,omitempty"`
 	ID                string                            `json:"id"`
 	ChatID            string                            `json:"chatId"`

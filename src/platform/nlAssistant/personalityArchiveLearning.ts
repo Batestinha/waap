@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from '../chatArchive/sensitiveMessageSuppression';
 import { logger } from '../logging/logger';
 import { conversationPractices, conversationStickerPractice, isNewVoicePractice } from './personalityConversation';
-import { humourArchivePage, changedHumourPage, recordHumourEvents } from './palhacoteCoreArchive';
+import { humourArchivePage, changedHumourPage, humourEvents, recordHumourEvents } from './palhacoteCoreArchive';
 import { readSemanticHumourPolicy, semanticHumourSince, type SemanticHumourPolicy } from './palhacoteCoreSemanticConfig';
 import { enqueueHumourCandidates } from './palhacoteCoreSemanticStore';
 import type { AssistantSemanticHumourWorker, SemanticHumourTarget } from './palhacoteCoreSemanticWorker';
@@ -22,6 +22,7 @@ const learningSchema = z.object({
   cursors: z.record(z.string(), cursorSchema),
   humourRevision: z.literal(2).optional(),
   humourCursors: z.record(z.string(), cursorSchema).optional(),
+  taughtReview: z.object({ after: z.string(), due: z.string().datetime() }).optional(),
   humourUpdates: cursorSchema.extend({ pending: z.object({ group: z.string(), targets: z.array(z.string()),
     reply: z.string().nullable(), reaction: z.string().nullable() }).optional() }).optional(),
   voiceReplayThrough: z.record(z.string(), cursorSchema).optional(),
@@ -200,6 +201,19 @@ export class AssistantArchiveLearner {
       const humourSeen = learning.humourRevision === 2 ? learning.humourCursors ?? {} : {};
       const updates = learning.humourUpdates ?? { time: now.toISOString(), id: '' };
       const changed = await changedHumourPage(tx, this.binding, groupIds, learning.scopeId, since, updates, now, Boolean(semantic));
+      // Expiry, hard deletion or a newly suppressed source need not emit a chat event.
+      // Reopen only stored operator marks, in bounded pages even when the chat is quiet.
+      const reviewDue = !learning.taughtReview || Date.parse(learning.taughtReview.due) <= +now;
+      const reviewed = reviewDue && groupIds.length ? await tx.assistantScopeEvidence.findMany({
+        where: { profileId: profile.id, semanticCandidateId: null, practice: { startsWith: 'humour|operator|' },
+          sourceChatId: { in: groupIds }, sourceKey: { gt: learning.taughtReview?.after ?? '' } },
+        orderBy: { sourceKey: 'asc' }, take: 13, select: { sourceChatId: true, sourceMessageId: true, sourceKey: true }
+      }) : [];
+      const reviewRows = reviewed.slice(0,12);
+      const reviewMark = reviewDue && (reviewed.length || learning.taughtReview?.after) ? {
+        after: reviewed.length > 12 ? reviewRows.at(-1)!.sourceKey : '',
+        due: new Date(+now + (reviewed.length > 12 ? 5000 : 15 * 60_000)).toISOString()
+      } : undefined;
       const semanticSince = semantic && semanticHumourSince(semantic, since);
       const historyUntil = semantic?.config.historyDays ? new Date(semantic.enabledAt) : undefined;
       const backfillKey = historyUntil && semantic ? semantic.enabledAt + '/' + semantic.config.historyDays : undefined;
@@ -219,7 +233,7 @@ export class AssistantArchiveLearner {
           : undefined;
         const historyPage = history ? await humourArchivePage(tx, { runtimeBindingId: this.binding, chatId: group },
           learning.scopeId, history.from, history.cursor ?? undefined, history.to, true) : undefined;
-        if (!page && !humour && !changed && !history) continue;
+        if (!page && !humour && !changed && !history && !reviewMark) continue;
         const [locked] = await tx.$queryRaw<{ summary: Prisma.JsonValue }[]>`SELECT summary FROM "AssistantScopePersonality"
           WHERE id = ${profile.id} AND generation = ${profile.generation} AND mode <> 'PAUSED' FOR UPDATE`;
         if (!locked || this.ownIdentity() !== identity) return false;
@@ -229,13 +243,18 @@ export class AssistantArchiveLearner {
         if (page) cursors[group] = page.cursor;
         const humourCursors = Object.fromEntries(Object.entries(humourSeen).filter(([id]) => groupIds.includes(id)));
         if (humour) humourCursors[group] = humour.cursor;
-        const valueJson = { ...learning, scanned: learning.scanned + (page?.scanned ?? 0), cursors, voiceReplayThrough,
+        const valueJson = { ...learning, ...(reviewMark && { taughtReview: reviewMark }), scanned: learning.scanned + (page?.scanned ?? 0), cursors, voiceReplayThrough,
           humourRevision: 2, humourCursors, humourUpdates: changed?.cursor ?? updates,
           ...(history && backfill && { semanticBackfill: { ...backfill, pages: backfill.pages + 1,
             cursors: { ...backfill.cursors, [group]: historyPage?.cursor ?? null } } }) };
         const moved = await tx.runtimeSetting.updateMany({ where: { id: setting.id, updatedAt: row.updatedAt }, data: { valueJson } });
         if (!moved.count) return false;
         const affected = page?.observations.length ? await recordConversationPage(tx, profile.id, page.observations) : [];
+        for (const chatId of new Set(reviewRows.flatMap(row => row.sourceChatId ?? []))) {
+          const ids = [...new Set(reviewRows.filter(row => row.sourceChatId === chatId).flatMap(row => row.sourceMessageId ?? []))];
+          const events = await humourEvents(tx, { runtimeBindingId: this.binding, chatId }, learning.scopeId, ids, since, now);
+          affected.push(...await recordHumourEvents(tx, profile.id, chatId, events, ids));
+        }
         if (humour) affected.push(...await recordHumourEvents(tx, profile.id, group, humour.events, []));
         if (changed) affected.push(...await recordHumourEvents(tx, profile.id, changed.group, changed.events, changed.ids));
         if (semantic && semanticSince) {

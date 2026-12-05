@@ -82,6 +82,7 @@ export class MessageLedger {
         waMsgId: message.id,
         chatId: message.chatId,
         authorWid: message.authorWid,
+        ...(message.fromPrimaryPhone === true && message.fromMe && { fromPrimaryPhone: true }),
         fromMe: message.fromMe,
         timestamp: message.timestamp,
         messageType: message.type,
@@ -99,6 +100,7 @@ export class MessageLedger {
       update: {
         chatId: message.chatId,
         authorWid: message.authorWid,
+        ...(message.fromPrimaryPhone === true && message.fromMe && { fromPrimaryPhone: true }),
         fromMe: message.fromMe,
         timestamp: message.timestamp,
         messageType: message.body || message.hasMedia || !existing ? message.type : existing.messageType,

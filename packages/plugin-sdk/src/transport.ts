@@ -1185,6 +1185,8 @@ export interface NormalizedMessage {
   senderWid: string;
   senderDisplayName?: string | undefined;
   fromMe: boolean;
+  /** A live authenticated self-message from the WhatsApp account's primary phone. */
+  fromPrimaryPhone?: boolean | undefined;
   timestamp: Date;
   type: string;
   body: string;

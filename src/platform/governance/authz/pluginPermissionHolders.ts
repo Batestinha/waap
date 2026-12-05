@@ -54,6 +54,7 @@ export function createPluginPermissionHolders(deps: PluginPermissionHoldersDeps)
           where: {
             ...inScope,
             revokedAt: null,
+            AND: [{ OR: [{ role: { humanOnly: false } }, { identity: { whatsAppAccount: null } }] }],
             OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
             role: { permissions: { some: { permissionId: row.id, effect: PermissionEffect.ALLOW } } }
           },

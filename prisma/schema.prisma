@@ -1602,6 +1602,7 @@ model Role {
   name        String           @unique
   description String
   builtIn     Boolean          @default(false)
+  humanOnly   Boolean          @default(false)
   permissions RolePermission[]
   assignments RoleAssignment[]
 }
@@ -1766,6 +1767,8 @@ model WaMessage {
   chatId                     String
   authorWid                  String?
   fromMe                     Boolean                  @default(false)
+  fromPrimaryPhone           Boolean                  @default(false)
+  operatorReactionId         String?
   timestamp                  DateTime
   messageType                String
   archiveDisposition         String                   @default("user_content")

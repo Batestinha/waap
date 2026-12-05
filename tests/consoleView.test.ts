@@ -2,6 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { CONSOLE_VIEW_LIMITS, consoleViewActionNotice, consoleViewActionUrl, parseConsoleView } from '../packages/plugin-sdk/src/console-view';
 import { cellText, tableFits, TIME_24H } from '../src/platform/operatorConsole/client/src/builders/GenericConsoleView';
 
+it('renders release references only as absolute HTTPS links without credentials', () => {
+  function link(href: string) {
+    return parseConsoleView({ kind: 'console-view.v1', title: 'Sources', blocks: [{ type: 'link', text: 'Release notes', href }] }, []);
+  }
+  expect(link('https://github.com/example/project/releases/tag/v1').ok).toBe(true);
+  for (const href of ['javascript:alert(1)', '/releases', 'http://example.test', 'https://name:secret@example.test']) {
+    expect(link(href).ok).toBe(false);
+  }
+});
+
 const endpoints = ['state', 'terminate', 'save'];
 const view = {
   kind: 'console-view.v1', title: 'Events',

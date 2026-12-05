@@ -25,6 +25,7 @@ export interface PluginSubgroupLinkProbeInput {
 }
 
 export interface ManagedGroupExternalActionContext<Configuration = unknown> extends ManagedGroupRuntimeContext<Configuration> {
+  releaseContext?: import('./ai').PluginReleaseContext | undefined;
   commandContext?: (() => ManagedGroupOperationContext<Configuration>) | undefined;
   runtimeContext?: (() => ManagedGroupRuntimeContext<Configuration>) | undefined;
   probeCommunitySubgroupLink?: ((input: PluginSubgroupLinkProbeInput) => Promise<CommunitySubgroupLinkProbe>) | undefined;

@@ -25,6 +25,34 @@ func newMessageObservationTestServer() *Server {
 	return server
 }
 
+func TestPrimaryPhoneObservationRequiresLiveOwnPrimaryGroupEnvelope(t *testing.T) {
+	event := groupObservationEvent("example", "text", &waE2E.Message{Conversation: proto.String("a joke")})
+	event.Info.IsFromMe = true
+	own := event.Info.Sender
+	own.Device = 42
+	aliases := func() []types.JID { return []types.JID{own} }
+	check := func(expect bool, origin messageObservationOrigin, decode messageDecodeClass) {
+		t.Helper()
+		if got := primaryPhoneObservation(event, origin, decode, aliases); got != expect {
+			t.Fatalf("primary phone %v; want %v", got, expect)
+		}
+	}
+	check(true, messageObservationLive, messageDecodeComplete)
+	check(false, messageObservationHistory, messageDecodeComplete)
+	check(false, messageObservationOutbound, messageDecodeComplete)
+	check(false, messageObservationLive, messageDecodeIncomplete)
+	event.Info.Sender.Device = 42
+	check(false, messageObservationLive, messageDecodeComplete)
+	event.Info.Sender = types.NewJID("another", types.HiddenUserServer)
+	check(false, messageObservationLive, messageDecodeComplete)
+	event.Info.Sender = own.ToNonAD()
+	event.Info.IsFromMe = false
+	check(false, messageObservationLive, messageDecodeComplete)
+	event.Info.IsFromMe = true
+	event.Info.Chat = own.ToNonAD()
+	check(false, messageObservationLive, messageDecodeComplete)
+}
+
 func TestMessageEmissionFallsBackWhenDurableInboxFails(t *testing.T) {
 	server := newMessageObservationTestServer()
 	subscriberID, events := server.broker.Subscribe()

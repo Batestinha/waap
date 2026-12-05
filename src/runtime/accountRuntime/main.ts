@@ -174,6 +174,7 @@ import { groupLiveDetail } from './groupLiveDetail';
 import { createPluginCommunityOperations } from '../../platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
 import { PluginEventDispatcher } from '../../platform/pluginRuntime/runtime/pluginEventDispatcher';
+import { scopedReleaseContext } from '../../platform/pluginRuntime/runtime/releaseContext';
 import { PluginExternalActionRegistry } from '../../platform/pluginRuntime/runtime/pluginExternalActionRegistry';
 import { PluginServiceRegistry } from '../../platform/pluginRuntime/runtime/pluginServiceRegistry';
 import { workflowAuthorizer } from '../../platform/workflows/authorization';
@@ -2981,6 +2982,7 @@ async function main(): Promise<void> {
     const shared = pluginServiceRegistrationContextFor(plugin);
     return {
       ...shared,
+      releaseContext: scopedReleaseContext(pluginManager, prisma, process.env.WABP_RELEASE_SOURCE_COMMIT),
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
       runtimeBindingId: config.RUNTIME_BINDING_ID,
       flowEngine: scopedFlowEngine(flowEngine, plugin.manifest.pluginId),
@@ -4120,6 +4122,19 @@ function createRuntimeAdminActions(input: {
           if(operation.kind === 'message') {
             const archived = await input.db.waMessage.findFirst({where:{runtimeBindingId:input.config.RUNTIME_BINDING_ID,chatId,waMsgId:operation.messageId}});
             if(!archived) throw new Error('Select a message recorded in this conversation.');
+            if (operation.action === 'react') {
+              const result = await operateOperatorChat(input.transport, chatId, operation as ChatOperation);
+              if (archived.fromMe && chatId.endsWith('@g.us')) {
+                const receipt = z.object({ reactionMessageId: z.string().min(1) }).safeParse(result);
+                // Only an authenticated console operation with an exact new provider receipt
+                // can mark an observation from a companion as manually sent.
+                const reactionId = receipt.success ? receipt.data.reactionMessageId : null;
+                if (reactionId || !operation.emoji || !['😂', '🤣'].includes(operation.emoji.replace(/\uFE0F/gu, ''))) {
+                  await input.db.waMessage.update({ where: { id: archived.id }, data: { operatorReactionId: reactionId, processedAt: new Date() } });
+                }
+              }
+              return result;
+            }
             if(operation.action === 'vote') return operateOperatorChat(input.transport, chatId, {
               kind: 'message', action: 'vote', messageId: operation.messageId, options: operation.options ?? []
             }, archived.payloadJson);
