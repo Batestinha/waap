@@ -25,6 +25,7 @@ export interface ChatArchiveTranscript {
 }
 
 export interface ChatArchiveTranscriptMessage {
+  nativeContent?: import('../whatsappControls/nativeContent').NativeContent;
   /** Presentation-only annotation for a single-match search export. */
   archiveSearchMatch?: boolean | undefined;
   id: string;
@@ -345,6 +346,7 @@ function transcriptMessage(
     type: message.messageType,
     typeLabel: chatArchiveMessageTypeLabel(message.messageType),
     text: displayMentions(message.bodyText, message.mentions),
+    ...(message.nativeContent ? {nativeContent:message.nativeContent}:{}),
     ...(message.replyTo
       ? {
           reply: {

@@ -1,0 +1,103 @@
+package daemon
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+
+	waBinary "go.mau.fi/whatsmeow/binary"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/encoding/protojson"
+)
+
+func nativePromptMessage(variant string, data json.RawMessage) (*waE2E.Message, []waBinary.Node, error) {
+	switch variant {
+	case "buttons":
+		buttons := &waE2E.ButtonsMessage{}
+		if err := protojson.Unmarshal(data, buttons); err != nil {
+			return nil, nil, err
+		}
+		if len(buttons.GetButtons()) < 1 || len(buttons.GetButtons()) > 3 {
+			return nil, nil, fmt.Errorf("expected one to three buttons")
+		}
+		return &waE2E.Message{DocumentWithCaptionMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{ButtonsMessage: buttons}}}, nil, nil
+	case "list":
+		list := &waE2E.ListMessage{}
+		if err := protojson.Unmarshal(data, list); err != nil {
+			return nil, nil, err
+		}
+		if len(list.GetSections()) == 0 {
+			return nil, nil, fmt.Errorf("list sections required")
+		}
+		return &waE2E.Message{ListMessage: list}, []waBinary.Node{{Tag: "biz", Content: []waBinary.Node{{Tag: "list", Attrs: waBinary.Attrs{"type": "product_list", "v": "2"}}}}}, nil
+	case "form_message", "galaxy_message", "mixed":
+		interactive := &waE2E.InteractiveMessage{}
+		if err := protojson.Unmarshal(data, interactive); err != nil {
+			return nil, nil, err
+		}
+		buttons := interactive.GetNativeFlowMessage().GetButtons()
+		if len(buttons) == 0 || len(buttons) > 3 {
+			return nil, nil, fmt.Errorf("invalid native prompt")
+		}
+		for _, button := range buttons {
+			name := button.GetName()
+			if variant == "mixed" && name != "quick_reply" && name != "single_select" || variant != "mixed" && name != variant {
+				return nil, nil, fmt.Errorf("unexpected button type")
+			}
+		}
+		attrs := waBinary.Attrs{"name": variant}
+		if variant == "mixed" {
+			attrs["v"] = "9"
+		}
+		addon := waBinary.Node{Tag: "biz", Content: []waBinary.Node{{Tag: "interactive", Attrs: waBinary.Attrs{"type": "native_flow", "v": "1"},
+			Content: []waBinary.Node{{Tag: "native_flow", Attrs: attrs}}}}}
+		return &waE2E.Message{InteractiveMessage: interactive}, []waBinary.Node{addon}, nil
+	default:
+		return nil, nil, fmt.Errorf("unsupported native prompt variant")
+	}
+}
+
+func (s *Server) handleNativePrompt(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		ChatID         string          `json:"chatId"`
+		IdempotencyKey string          `json:"idempotencyKey"`
+		Variant        string          `json:"variant"`
+		Content        json.RawMessage `json:"content"`
+	}
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, 400, "Invalid native prompt")
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	if len(request.Content) > 128*1024 || request.IdempotencyKey == "" || (chat.Server != types.DefaultUserServer && chat.Server != types.HiddenUserServer && chat.Server != types.GroupServer) {
+		writeError(w, 400, "Invalid prompt destination or content")
+		return
+	}
+	if chat.Server == types.GroupServer && (request.Variant == "form_message" || request.Variant == "galaxy_message") {
+		writeError(w, 400, "A private form recipient is required")
+		return
+	}
+	message, nodes, err := nativePromptMessage(request.Variant, request.Content)
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	extra, err := idempotentSendRequestExtra(chat, request.IdempotencyKey)
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	if len(nodes) > 0 {
+		extra.AdditionalNodes = &nodes
+	}
+	receipt, err := s.mutateTextSend(r.Context(), client, chat, message, extra)
+	if err != nil {
+		writeSendError(w, err)
+		return
+	}
+	writeJSON(w, 200, s.outboundSendResponse(chat, receipt))
+}

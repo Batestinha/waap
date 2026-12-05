@@ -104,6 +104,7 @@ COPY package.json package-lock.json .npmrc ./
 COPY vendor ./vendor
 COPY patches ./patches
 COPY ops/dependencies ./ops/dependencies
+COPY ops/native-provider-inventory.json ./ops/native-provider-inventory.json
 COPY packages/plugin-module-loader ./packages/plugin-module-loader
 RUN npm ci
 

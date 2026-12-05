@@ -89,6 +89,39 @@ async function mutate(page: PrivateProbePage, input: WebMutation): Promise<strin
 }
 
 export const whatsappWebLibrary = {
+  async nativeAccount(page: PrivateProbePage, operation: import('../whatsappControls/accountOperations').NativeAccountOperation) {
+    await ready(page);
+    return page.evaluate(async (op: typeof operation) => {
+      const account = WPP.whatsapp.functions;
+      if (op.kind === 'about.legacySet') {
+        if (!await WPP.profile.setMyStatus(op.text)) throw new Error('Legacy About update was declined.');
+        return {requested:true};
+      }
+      if (op.kind === 'status.audience.saved') {
+        const mode = await account.getStatusPrivacySetting();
+        return {savedMode:mode,effectiveAudienceVerified:false};
+      }
+      if (op.kind === 'status.audience.set') {
+        const list = op.contacts.map(id => WPP.whatsapp.WidFactory.createWid(id));
+        await account.setStatusPrivacyConfig({setting:op.mode,list});
+        return {requestedMode:op.mode,effectiveAudienceVerified:false};
+      }
+      throw new Error('Unsupported Web account operation.');
+    }, operation);
+  },
+  async carousel(page: PrivateProbePage, chatId:string, operation: Extract<import('../whatsappControls/nativeWebMessages').NativeWebMessage,{kind:'carousel'}>) {
+    await ready(page);
+    return page.evaluate(async (chat:string, op:typeof operation) => {
+      const cards = op.cards.map(card => {
+        const image=WPP.whatsapp.MsgStore.get(WPP.whatsapp.MsgKey.fromString(card.imageId));
+        if (!image || image.id.remote.toString()!==chat || image.type!=='image')
+          throw new Error('Choose a loaded image message from this conversation.');
+        return {image,description:card.description,buttons:card.choices.map(b=>({id:b.id,text:b.title}))};
+      });
+      const result=await WPP.chat.sendCarouselMessage(chat,{body:op.body,cards});
+      return {messageId:result.id};
+    },chatId,operation);
+  },
   async pairingCode(page: PrivateProbePage, phone: string, notify: boolean, timeoutMs: number): Promise<string> {
     await ready(page, timeoutMs, true);
     const code = await mutate(page, { kind: 'pair', phone, notify });

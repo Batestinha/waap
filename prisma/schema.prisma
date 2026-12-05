@@ -1976,6 +1976,7 @@ model WaMessageSearchDocument {
   timestamp           DateTime
   messageType         String
   bodyText            String
+  nativeContentJson   Json?
   searchText          String
   bodyLength          Int
   language            String?

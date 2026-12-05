@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import { ProviderCoverage } from './ProviderCoverage';
 import { useEffect, useMemo, useState } from 'react';
 import { App, Alert, Button, Empty, Input, InputNumber, List, Select, Space, Switch, Typography } from 'antd';
 import { Plus, RefreshCw, Search, Settings } from 'lucide-react';
@@ -61,6 +62,7 @@ export function ProviderCatalogPanel(props: RoutedPageProps): ReactElement {
             const selectedAccount = accountData.accounts.find((account) => account.whatsAppAccountId === selectedAccountId) ?? null;
             return (
               <WorkspaceStack>
+                <ProviderCoverage {...props}/>
                 <WorkbenchLayout
                   rail={(
                     <EntityRail
