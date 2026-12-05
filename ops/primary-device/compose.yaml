@@ -44,13 +44,8 @@ services:
       - { type: volume, source: ipc, target: /run/wabp-primary-device, volume: { nocopy: true } }
 volumes:
   state: { name: topomare-wabp-primary-device-state-v1 }
-  ipc:
-    name: topomare-wabp-primary-device-ipc-v1
-    driver: local
-    driver_opts:
-      type: tmpfs
-      device: tmpfs
-      o: "size=1m,uid=62003,gid=62003,mode=0700,nosuid,nodev,noexec"
+  # Created by the WABP release (docker-compose.yml, primary-device-ipc). This service only attaches.
+  ipc: { external: true, name: whatsapp-bot-platform_primary-device-ipc }
 networks:
   # The network the runtime already uses; it routes to the Waydroid bridge. A new one is not
   # available: this host's Docker address pools are exhausted.

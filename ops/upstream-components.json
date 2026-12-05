@@ -9,6 +9,10 @@
       "patterns": ["\\bWAWeb[A-Z][A-Za-z]+", "\\bwindow\\.(?:Store|require)\\b", "\\bsource\\.(?:Store|require)\\b"]
     },
     "whatsapp-protocol": { "kind": "live", "title": "WhatsApp's servers and multi-device protocol" },
+    "whatsapp-android": {
+      "kind": "pinned",
+      "title": "WhatsApp for Android on the Waydroid primary device (screens and ids of the installed APK)"
+    },
     "chromium": { "kind": "pinned", "title": "Chromium, driven through Puppeteer", "packages": ["puppeteer"] },
     "whatsapp-web.js": { "kind": "pinned", "title": "whatsapp-web.js", "packages": ["whatsapp-web.js"] },
     "wa-js": { "kind": "pinned", "title": "WPPConnect WA-JS", "packages": ["@wppconnect/wa-js"] },
@@ -85,6 +89,17 @@
       "repairSuites": [
         "viewer contracts", "compact layout", "touch", "files and clipboard", "workspace", "Back navigation", "keyboard"
       ]
+    },
+    {
+      "id": "primary-device",
+      "title": "The accounts' primary device: WhatsApp for Android driven over adb",
+      "upstreams": ["whatsapp-android", "whatsapp-protocol"],
+      "paths": ["ops/primary-device/**", "packages/primary-device/**", "packages/primary-device-protocol/**", "src/platform/primaryDevice/**"],
+      "contract": "packages/primary-device-protocol (protocol 1 over primary-device.sock); PrimaryDeviceClient. The sidecar acts only on the account it is named for and proves it on the device first.",
+      "offlineSuites": [],
+      "liveTests": [],
+      "release": "sidecar",
+      "rollback": "Reactivate the previous sidecar image; without it the console shows pairing codes for a person to enter, as before."
     },
     {
       "id": "private-probes",

@@ -273,6 +273,9 @@ services:
       WABP_WEB_ENGINE: ${WABP_WEB_ENGINE:-}
       WABP_WEB_TURN_KEY_ID: ${WABP_WEB_TURN_KEY_ID:-}
       WABP_WEB_TURN_TOKEN_FILE: ${WABP_WEB_TURN_HOST_FILE:+/run/secrets/wabp-web-turn-token}
+      # The primary-device sidecar (ops/primary-device), e.g. /run/wabp-primary-device/primary-device.sock.
+      # Empty: no primary device; pairing codes are entered by hand.
+      WABP_PRIMARY_DEVICE_SOCKET: ${WABP_PRIMARY_DEVICE_SOCKET:-}
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
       BOT_ENV_FILE: ${BOT_ENV_FILE:-}
       NODE_ENV: ${NODE_ENV:-production}
@@ -363,6 +366,7 @@ services:
       - "${WABP_ARCHIVE_PUBLISH_IP:-127.0.0.1}:${WABP_ARCHIVE_PORT:-3101}:${WABP_ARCHIVE_PORT:-3101}"
     volumes:
       - whatsapp-web-ipc:/run/wabp-web
+      - primary-device-ipc:/run/wabp-primary-device
       - whatsapp-auth:/app/data/wwebjs_auth
       - baileys-auth:/app/data/baileys_auth
       - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web
@@ -460,6 +464,13 @@ volumes:
       type: tmpfs
       device: tmpfs
       o: "size=256m,uid=62003,gid=62003,mode=0700,nosuid,nodev,noexec"
+  # The primary-device sidecar's socket. Only the console mounts it; the sidecar attaches to it.
+  primary-device-ipc:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,uid=62003,gid=62003,mode=0700,nosuid,nodev,noexec"
   postgres-data:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_postgres-data
   redis-data:
