@@ -1178,7 +1178,6 @@ export class OperatorConsoleOperationsService {
         expiresAt:{gt:new Date()},sizeBytes:{gt:0,lte:8*1024*1024},mimeType:{in:['image/jpeg','image/png','video/mp4']}}});
       if(available!==body.content.attachmentIds.length) throw httpError(400,'Use available JPEG, PNG or MP4 attachments up to 8 MiB each.');
     }
-    if(body.content.kind==='text-table') requireNativeOperation('message','text-table');
     if(body.content.kind==='native-web-message') requireNativeOperation('web',body.content.operation.kind);
     if(body.content.kind==='native-prompt') {
       const account = body.content.prompt.kind === 'published-form' ? await this.verifiedAccountApp(body.runtimeBindingId) : {};
@@ -1187,7 +1186,7 @@ export class OperatorConsoleOperationsService {
     }
     const context = await this.runtimeContextFromBody(body);
     const native = body.content.kind === 'native-prompt' ? body.content.prompt.kind : body.content.kind;
-    if (['native-prompt','native-form-response','native-web-message','text-table','album'].includes(body.content.kind)) {
+    if (['native-prompt','native-form-response','native-web-message','album'].includes(body.content.kind)) {
       const caps = await this.operatorCapabilities({runtimeBindingId:context.runtimeBindingId,chatId:body.chatId});
       if (!caps.canSend || !caps.nativeMethods.includes(composerMethod(body.content.kind === 'native-web-message' ? 'web':'message',native)))
         throw httpError(409,'This conversation has no available provider for this message.');

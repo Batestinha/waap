@@ -232,9 +232,6 @@ add(
   { messageId: string },
   { dangerous: true }
 );
-add('composer', 'message', 'platform', 'text-table', ['Table as text', 'Tabela em texto'], {
-  rows: array(obj({ cells: array(string) }))
-});
 add('composer', 'message', 'fixture', 'album', ['Media album', 'Álbum de multimédia']);
 add('composer', 'web', 'fixture', 'carousel', ['Image carousel', 'Carrossel de imagens'], {
   body: string,
@@ -356,7 +353,6 @@ export function nativeCapabilityCatalog(language: Lang, account: NativeAccountCa
 }
 export function composerMethod(route: string, id: string) {
   if (route === 'web') return 'sendNativeWebMessage';
-  if (id === 'text-table') return 'sendText';
   if (id === 'album') return 'sendNativeAlbumPart';
   return 'sendNativePrompt';
 }

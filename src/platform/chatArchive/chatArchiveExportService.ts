@@ -1545,6 +1545,29 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .archive-form-open { display:none; cursor:pointer; padding:6px 12px; color:inherit; border:1px solid currentColor; border-radius:6px; background:transparent; }
     .archive-hosted-controls .archive-form-open { display:block; }
     .native-form ul { margin:.25rem 0 .6rem; padding-inline-start:1.4rem; }
+    .native-card { min-width: min(240px, 100%); white-space: normal; }
+    .native-card-title { font-weight: 700; }
+    .native-card-text { white-space: pre-wrap; margin-top: 2px; }
+    .native-card-footer { margin-top: 4px; color: var(--muted); font-size: 12px; }
+    .native-card-actions { margin: 8px -8px 0; border-top: 1px solid var(--line); }
+    .archive-hosted-controls .native-card-actions { margin-inline: -6px; }
+    .native-action { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 9px 12px; color: #21c063; font: inherit; font-weight: 600; text-align: center; list-style: none; border: 0; border-top: 1px solid var(--line); background: transparent; }
+    .native-card-actions > .native-action:first-child, summary.native-action { border-top: 0; }
+    summary.native-action, button.native-action { cursor: pointer; }
+    summary.native-action::-webkit-details-marker { display: none; }
+    .native-action-muted { color: var(--muted); font-weight: 400; }
+    .native-icon { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .native-sheet[open] > summary.native-action { border-bottom: 1px solid var(--line); }
+    .native-sheet-label { padding: 8px 12px 0; font-weight: 700; }
+    .native-sheet-rows { margin: 0; padding: 4px 12px 8px; list-style: none; }
+    .native-sheet-rows li { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+    .native-radio, .native-check { width: 16px; height: 16px; flex: 0 0 auto; border: 2px solid var(--muted); border-radius: 50%; }
+    .native-check { border-radius: 3px; }
+    .native-status { padding: 6px 4px 0; color: var(--muted); font-size: 12px; text-align: center; }
+    .native-fill { display: none; }
+    .archive-hosted-controls .native-fill { display: block; }
+    .archive-hosted-controls .native-fill-fallback { display: none; }
+    .archive-hosted-controls .archive-form-open.native-action { display: flex; border-radius: 0; }
     .archive-hosted-controls .message-menu-button { display:block; }
     .message:hover .message-menu-button,.message-menu-button:focus-visible { opacity:1; }
     .archive-hosted-controls .message { padding: 6px; }
@@ -1958,6 +1981,24 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     .quote .object-card { width: 100%; margin-top: 6px; white-space: normal; }
     .object-title { font-weight: 700; margin-bottom: 4px; }
     .object-option { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; border-top: 1px solid #30493f; }
+    .native-card { min-width: 200pt; white-space: normal; }
+    .native-card-title { font-weight: 700; }
+    .native-card-text { white-space: pre-wrap; margin-top: 2px; }
+    .native-card-footer { margin-top: 3px; color: #a1b8ab; font-size: 9pt; }
+    .native-card-actions { margin: 6px -8px 0; border-top: 1px solid #30493f; }
+    .native-action { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 8px; color: #21c063; font-weight: 600; text-align: center; list-style: none; border-top: 1px solid #30493f; }
+    .native-card-actions > .native-action:first-child, summary.native-action { border-top: 0; }
+    summary.native-action::-webkit-details-marker { display: none; }
+    .native-action-muted { color: #a1b8ab; font-weight: 400; }
+    .native-icon { width: 12pt; height: 12pt; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .native-sheet[open] > summary.native-action { border-bottom: 1px solid #30493f; }
+    .native-sheet-label { padding: 5px 8px 0; font-weight: 700; }
+    .native-sheet-rows { margin: 0; padding: 2px 8px 5px; list-style: none; }
+    .native-sheet-rows li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+    .native-radio, .native-check { width: 9pt; height: 9pt; flex: 0 0 auto; border: 1.5pt solid #a1b8ab; border-radius: 50%; }
+    .native-check { border-radius: 2pt; }
+    .native-status { padding: 4px 2px 0; color: #a1b8ab; font-size: 9pt; text-align: center; }
+    .native-fill { display: none; }
     .sticker-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
     .sticker-grid figure { width: 72px; margin: 0; }
     .sticker-grid img { width: 72px; height: 72px; object-fit: contain; }
@@ -2022,23 +2063,54 @@ function renderHtmlMessage(
 
 import { formAnswerRows } from '../whatsappControls/nativeContent';
 
-function renderNativeForm(message:ChatArchiveTranscriptMessage, pt:boolean, hosted:boolean):string | undefined {
+// Native prompts are drawn as WhatsApp draws them: the card's title, text and footer, then one action row per
+// reply button, or one row that opens a selection list or a form. A list or form sheet opens on click; a PDF prints it open.
+const NATIVE_REPLY_ICON='<svg class="native-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
+const NATIVE_LIST_ICON='<svg class="native-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></svg>';
+const NATIVE_FORM_ICON='<svg class="native-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>';
+
+function nativeCardHead(title:string|undefined, text:string|undefined, footer:string|undefined):string {
+  return (title?'<div class="native-card-title">'+escapeHtml(title)+'</div>':'')
+    +(text?'<div class="native-card-text">'+whatsAppTextHtml(text)+'</div>':'')
+    +(footer?'<div class="native-card-footer">'+escapeHtml(footer)+'</div>':'');
+}
+
+function nativeSheet(icon:string, label:string, sheet:string, print:boolean, extraClass=''):string {
+  return '<details class="native-card-actions native-sheet'+extraClass+'"'+(print?' open':'')+'><summary class="native-action">'+icon+'<span>'+escapeHtml(label)+'</span></summary>'+sheet+'</details>';
+}
+
+function nativeSheetRows(options:string[], multiple=false):string {
+  return '<ul class="native-sheet-rows">'+options.map(o=>'<li><span class="native-'+(multiple?'check':'radio')+'" aria-hidden="true"></span><span>'+escapeHtml(o)+'</span></li>').join('')+'</ul>';
+}
+
+function renderNativeForm(message:ChatArchiveTranscriptMessage, pt:boolean, hosted:boolean, print=false):string | undefined {
   const content=message.nativeContent;
   if(content?.kind==='form-offer') {
     const form=content.prompt;
-    const questions=form.fields.map(f=>'<div class="form-question"><strong>'+escapeHtml(f.label)+'</strong><ul>'+f.choices.map(c=>'<li>'+escapeHtml(c.title)+'</li>').join('')+'</ul></div>').join('');
+    const questions=form.fields.map(f=>'<div class="native-sheet-question"><div class="native-sheet-label">'+escapeHtml(f.label)+'</div>'+nativeSheetRows(f.choices.map(c=>c.title),f.multiple)+'</div>').join('');
     const state=message.formState;
     const status=state==='submitted'?(pt?'Resposta enviada':'Answer submitted'):state==='queued'?(pt?'Resposta em fila':'Answer queued'):state==='failed'?(pt?'Falha no envio':'Delivery failed'):'';
-    const action=status?'<small>'+status+'</small>':hosted && message.direction==='incoming'?'<button type="button" class="archive-form-open">'+(pt?'Preencher formulário':'Fill in form')+'</button>':'';
-    return '<section class="native-form"><strong>'+escapeHtml(form.title)+'</strong><p>'+whatsAppTextHtml(form.body)+'</p>'+questions+(form.footer?'<small>'+escapeHtml(form.footer)+'</small>':'')+action+'</section>';
+    // In the console an operator answers an incoming form from its own dialog; elsewhere the row opens the questions.
+    const fill=!status && hosted && message.direction==='incoming'
+      ?'<div class="native-card-actions native-fill"><button type="button" class="archive-form-open native-action">'+NATIVE_FORM_ICON+'<span>'+(pt?'Preencher formulário':'Fill in form')+'</span></button></div>':'';
+    return '<section class="native-card">'+nativeCardHead(form.title,form.body,form.footer)
+      +fill+nativeSheet(NATIVE_FORM_ICON,pt?'Enviar':'Submit',questions,print,fill?' native-fill-fallback':'')
+      +(status?'<div class="native-status">'+escapeHtml(status)+'</div>':'')+'</section>';
   }
   if(content?.kind==='rich-table') return content.tables.map(rows=>'<table><tbody>'+rows.map(row=>'<tr>'+row.cells.map(cell=>row.is_header?'<th scope="col">'+escapeHtml(cell)+'</th>':'<td>'+escapeHtml(cell)+'</td>').join('')+'</tr>').join('')+'</tbody></table>').join('');
   if(content?.kind==='form-response')
     return '<dl class="native-form">'+formAnswerRows(content).map(row=>'<dt>'+escapeHtml(row.label)+'</dt><dd>'+escapeHtml(row.value)+'</dd>').join('')+'</dl>';
   const view=message.objectView;
-  if(view?.kind==='prompt' && view.options.includes('form_message'))
-    return '<section class="native-form"><strong>'+escapeHtml(view.title??'')+'</strong><p>'+whatsAppTextHtml(view.text||message.text)+'</p><small>'+(pt?'Detalhes do formulário indisponíveis':'Form details unavailable')+'</small></section>';
-  return undefined;
+  if(view?.kind!=='prompt') return undefined;
+  const text=view.text||(view.title?undefined:message.text)||undefined;
+  const head=nativeCardHead(view.title,text,view.footer);
+  if(view.options.includes('form_message'))
+    return '<section class="native-card">'+head+'<div class="native-card-actions"><div class="native-action native-action-muted">'+NATIVE_FORM_ICON+'<span>'+(pt?'Detalhes do formulário indisponíveis':'Form details unavailable')+'</span></div></div></section>';
+  if(view.controlType==='list')
+    return '<section class="native-card">'+head+nativeSheet(NATIVE_LIST_ICON,view.actionLabel||(pt?'Ver opções':'View options'),nativeSheetRows(view.options),print)+'</section>';
+  const icon=view.controlType==='buttons'||view.controlType==='template'?NATIVE_REPLY_ICON:'';
+  const actions=view.options.length?'<div class="native-card-actions">'+view.options.map(o=>'<div class="native-action">'+icon+'<span>'+escapeHtml(o)+'</span></div>').join('')+'</div>':'';
+  return '<section class="native-card">'+head+actions+'</section>';
 }
 
 function renderHtmlMessageBody(
@@ -2055,7 +2127,7 @@ function renderHtmlMessageBody(
     : message.media.length === 0
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
-  if (!form && message.objectView) {
+  if (!form && message.objectView && !(message.objectView.kind === 'interactive_response' && message.text)) {
     blocks.push(renderObjectViewHtml(message, 'defer', { locale, hosted: Boolean(linkedMediaUrlForId), offerStickerSend }));
   }
   const claimed = claimedArchiveMediaIds(message.objectView);
@@ -2092,13 +2164,13 @@ function renderPdfMessage(
 }
 
 function renderPdfMessageBody(message: ChatArchiveTranscriptMessage, embeddedMedia: Map<string, EmbeddedArchiveMedia>, locale?:ArchiveLocale): string {
-  const form=renderNativeForm(message,locale==='pt-PT',false);
+  const form=renderNativeForm(message,locale==='pt-PT',false,true);
   const blocks = form ? [form] : message.text
     ? [`<div class="message-text">${whatsAppTextHtml(message.text)}</div>`]
     : message.media.length === 0
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
-  if (!form && message.objectView) {
+  if (!form && message.objectView && !(message.objectView.kind === 'interactive_response' && message.text)) {
     blocks.push(renderObjectViewHtml(message, 'omit'));
   }
   for (const media of mediaForMessage(message)) {

@@ -857,6 +857,7 @@ export const normalizedMessagePayloadSchema = z.discriminatedUnion('kind', [
       title: optionalPayloadTextSchema,
       text: optionalPayloadTextSchema,
       footer: optionalPayloadTextSchema,
+      actionLabel: optionalPayloadTextSchema,
       options: z.array(z.string().trim().min(1))
     }).strict()
   }).strict(),

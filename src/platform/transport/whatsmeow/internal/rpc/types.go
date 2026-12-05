@@ -630,6 +630,7 @@ type NormalizedPromptPayload struct {
 	Title       string   `json:"title,omitempty"`
 	Text        string   `json:"text,omitempty"`
 	Footer      string   `json:"footer,omitempty"`
+	ActionLabel string   `json:"actionLabel,omitempty"`
 	Options     []string `json:"options"`
 }
 

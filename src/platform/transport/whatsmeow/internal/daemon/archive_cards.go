@@ -302,7 +302,9 @@ func archiveCardPayload(message *waE2E.Message) *rpc.NormalizedMessagePayload {
 		return promptPayload("buttons", strings.TrimSpace(buttons.GetText()), strings.TrimSpace(buttons.GetContentText()), strings.TrimSpace(buttons.GetFooterText()), buttonLabels(buttons))
 	}
 	if list := message.GetListMessage(); list != nil {
-		return promptPayload("list", strings.TrimSpace(list.GetTitle()), strings.TrimSpace(list.GetDescription()), strings.TrimSpace(list.GetFooterText()), listLabels(list))
+		payload := promptPayload("list", strings.TrimSpace(list.GetTitle()), strings.TrimSpace(list.GetDescription()), strings.TrimSpace(list.GetFooterText()), listLabels(list))
+		payload.Prompt.ActionLabel = strings.TrimSpace(list.GetButtonText())
+		return payload
 	}
 	if template := message.GetTemplateMessage(); template != nil {
 		if payload := templatePayload(template); payload != nil {
@@ -310,7 +312,9 @@ func archiveCardPayload(message *waE2E.Message) *rpc.NormalizedMessagePayload {
 		}
 	}
 	if interactive := message.GetInteractiveMessage(); interactive != nil {
-		return promptPayload(interactiveControlType(interactive), strings.TrimSpace(interactive.GetHeader().GetTitle()), strings.TrimSpace(interactive.GetBody().GetText()), strings.TrimSpace(interactive.GetFooter().GetText()), interactiveLabels(interactive))
+		payload := promptPayload(interactiveControlType(interactive), strings.TrimSpace(interactive.GetHeader().GetTitle()), strings.TrimSpace(interactive.GetBody().GetText()), strings.TrimSpace(interactive.GetFooter().GetText()), interactiveLabels(interactive))
+		payload.Prompt.ActionLabel = interactiveListLabel(interactive)
+		return payload
 	}
 	if invite := message.GetGroupInviteMessage(); invite != nil {
 		payload := &rpc.NormalizedGroupInvitePayload{
@@ -494,6 +498,22 @@ func interactiveControlType(interactive *waE2E.InteractiveMessage) string {
 	return "interactive"
 }
 
+// interactiveListLabel is the text on a selection list's button, which opens its rows.
+func interactiveListLabel(interactive *waE2E.InteractiveMessage) string {
+	for _, button := range interactive.GetNativeFlowMessage().GetButtons() {
+		if button.GetName() != "single_select" {
+			continue
+		}
+		var params struct {
+			Title string `json:"title"`
+		}
+		if json.Unmarshal([]byte(button.GetButtonParamsJSON()), &params) == nil {
+			return strings.TrimSpace(params.Title)
+		}
+	}
+	return ""
+}
+
 func interactiveLabels(interactive *waE2E.InteractiveMessage) []string {
 	native := interactive.GetNativeFlowMessage()
 	if native == nil {
@@ -504,6 +524,7 @@ func interactiveLabels(interactive *waE2E.InteractiveMessage) []string {
 		// A choice shows its own text: a reply button's display text, or every row of a selection list.
 		var params struct {
 			DisplayText string `json:"display_text"`
+			FlowCTA     string `json:"flow_cta"`
 			Sections    []struct {
 				Rows []struct {
 					Title string `json:"title"`
@@ -511,7 +532,7 @@ func interactiveLabels(interactive *waE2E.InteractiveMessage) []string {
 			} `json:"sections"`
 		}
 		if json.Unmarshal([]byte(button.GetButtonParamsJSON()), &params) == nil {
-			if label := strings.TrimSpace(params.DisplayText); label != "" {
+			if label := strings.TrimSpace(firstNonEmpty(params.DisplayText, params.FlowCTA)); label != "" {
 				labels = append(labels, label)
 				continue
 			}
