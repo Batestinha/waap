@@ -345,6 +345,7 @@ export interface WhatsAppAccountSummary {
   wid: string | null;
   createdAt: string;
   updatedAt: string;
+  appType?: string | undefined;
   phoneNumberVerifiedAt: string | null;
   lastReadyAt: string | null;
   providerLinks: WhatsAppProviderLinkSummary[];

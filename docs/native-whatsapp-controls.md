@@ -4,7 +4,7 @@ Open the paperclip in **WhatsApp → Chats** on the selected account. **Form** o
 
 ## Account rollout
 
-The paperclip offers reply buttons, selection lists, inline forms, text tables and media albums through linked providers. Image carousels require WhatsApp Web. Each control checks the selected account’s provider methods and the chat’s send permission. A disabled item explains its requirement. **Table as text** sends ordinary WhatsApp text. A **Published Business-app form** requires a published form ID and an account qualified to send it.
+The paperclip offers reply buttons, selection lists, inline forms, text tables and media albums through linked providers. Image carousels require WhatsApp Web. Each control checks the selected account’s provider methods and the chat’s send permission. A disabled item explains its requirement. **Table as text** sends ordinary WhatsApp text. A **Published Business-app form** requires a verified Business account and the ID of an already published form. It uses the linked provider and needs no fixture flag or Meta Cloud binding.
 
 For other account-specific operations, set `WABP_NATIVE_VERIFIED_OPERATIONS` to a comma-separated list of verified `binding/route/operation` entries. Use `WABP_NATIVE_FIXTURE_BINDINGS` for dedicated qualification accounts and apply the same values to console replicas.
 

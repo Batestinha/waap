@@ -25,6 +25,7 @@ export function NativeActionsPanel(props: {
   runtimeBindingId: string;
   chatId?: string;
   onQueued?: () => void;
+  cloudOnly?: boolean;
   attachments?: {items:Array<{key:string;label:string}>;choose:(id:string)=>void;disabled:boolean};
   event?: {action:string;messageId:string};
 }) {
@@ -61,7 +62,7 @@ export function NativeActionsPanel(props: {
       .then((v) => {
         if (!active) return;
         const applicable = v.controls.filter(c => props.event ? c.id === props.event.action
-          : props.chatId ? c.location === 'composer' && !c.id.startsWith('event.') : c.location !== 'composer');
+          : props.chatId ? c.location === 'composer' && !c.id.startsWith('event.') : props.cloudOnly ? c.location === 'cloud' : c.location !== 'composer' && c.location !== 'cloud');
         setControls(applicable);
         if (props.event && applicable[0]) selectControl(applicable[0]);
       })
@@ -71,7 +72,7 @@ export function NativeActionsPanel(props: {
     return () => {
       active = false;
     };
-  }, [scope, pt, props.runtimeBindingId, props.chatId, props.event?.action, props.event?.messageId]);
+  }, [scope, pt, props.runtimeBindingId, props.chatId, props.event?.action, props.event?.messageId, props.cloudOnly]);
   const key = (c: Control) => c.route + '/' + c.id;
   const control = controls.find((c) => key(c) === selected);
   const change = (value: unknown) => {
@@ -203,6 +204,10 @@ export function NativeActionsPanel(props: {
               )}
               {control?.enabled && (
                 <>
+                  {control.id === 'published-form' && <Typography.Paragraph>
+                    {label('Enter the ID of a form you have already published. To write new questions in this chat, choose Form.',
+                      'Introduz o ID de um formulário que já publicaste. Para escrever novas perguntas nesta conversa, escolhe Formulário.')}
+                  </Typography.Paragraph>}
                   {control.id === 'inline-form' ? <InlineFormEditor form={draft as unknown as InlineForm} onChange={change} disabled={busy}/> : Object.keys(control.schema.properties ?? {}).length > 0 && (
                     <SchemaValueInput
                       schema={props.event ? {...control.schema,properties:Object.fromEntries(Object.entries(control.schema.properties??{}).filter(([k])=>k!=='messageId'))} : control.schema}
@@ -260,7 +265,7 @@ export function NativeActionsPanel(props: {
     }}><Button type="text" aria-label={label('Attach','Anexar')} icon={<Paperclip size={22}/>} disabled={attachments.disabled}/></Dropdown>
     <Modal open={Boolean(control)} title={control?.label} footer={null} onCancel={()=>{if(!busy)setSelected('');}}>{editor}</Modal></>;
   }
-  return <Collapse items={[{key:'native',label:props.chatId ? label('Interactive messages','Mensagens interativas') : label('WhatsApp account, Channels and Flows','Conta WhatsApp, canais e Flows'),
+  return <Collapse items={[{key:'native',label:props.chatId ? label('Interactive messages','Mensagens interativas') : props.cloudOnly ? label('Meta Cloud Flows and templates','Flows e modelos da Meta Cloud') : label('WhatsApp account and Channels','Conta WhatsApp e canais'),
     children:<Space direction="vertical" className="full-width">
               <Select
                 showSearch

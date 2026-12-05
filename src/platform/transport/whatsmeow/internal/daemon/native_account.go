@@ -64,6 +64,21 @@ func (s *Server) handleNativeAccount(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) nativeAccount(ctx context.Context, client *whatsmeow.Client, op nativeAccountRequest) (any, error) {
 	switch op.Kind {
+	case "account.type":
+		if client.Store.ID == nil {
+			return nil, fmt.Errorf("unpaired account")
+		}
+		kind := "unknown"
+		switch strings.ToLower(client.Store.Platform) {
+		case "smb_android", "smb_ios", "smba", "smbi":
+			kind = "business"
+		case "android", "iphone", "ios":
+			kind = "personal"
+		}
+		if client.Store.BusinessName != "" {
+			kind = "business"
+		}
+		return map[string]string{"appType": kind, "phone": client.Store.ID.User}, nil
 	case "privacy.read":
 		return client.TryFetchPrivacySettings(ctx, true)
 	case "privacy.set":

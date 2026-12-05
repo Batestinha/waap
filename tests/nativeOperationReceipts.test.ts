@@ -133,10 +133,10 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
     vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS', bind);
     const accountId = randomUUID();
     const store = new MemoryPrivateMessageSafetyStore();
-    const audit = vi.fn(async (_req: unknown, _event: unknown) => {});
+    const audit = vi.fn(async (_event: unknown) => {});
     const server = () => {
       const s = Fastify();
-      registerCloudFlowRoutes(s, { fullAccess: (r) => r.headers.authorization === 'fixture', audit }, client, () => store);
+      registerCloudFlowRoutes(s, { fullAccess: (r) => r.headers.authorization === 'fixture', account:async()=>({appType:'business',phone:'10000000999',verifiedAt:new Date()}), auditFor:()=>audit }, client, () => store);
       return s;
     };
     let app = server();
@@ -145,6 +145,8 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
     const auth = { authorization: 'fixture' };
     let sends = 0;
     vi.stubGlobal('fetch', async (u: string, opts: RequestInit) => {
+      if (u.includes('/phone_numbers?')) return Response.json({data:[{id:b.phoneNumberId,display_phone_number:'+10000000999'}]});
+      if (u.includes('service_pricing_policy')) return Response.json({id:b.wabaId,service_pricing_policy:'PAID_EXEMPT'});
       if (opts.method === 'GET') return Response.json({ whatsapp_business_account: { id: b.wabaId } });
       sends++;
       return Response.json({ messages: [{ id: 'fixture-parent' }] });
@@ -208,6 +210,10 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
       await client.whatsAppAccount.create({ data: { id: accountId } });
       await client.whatsAppSession.create({ data: { id: bind, whatsAppAccountId: accountId, localAuthPath: 'fixture' } });
       await client.runtimeBinding.create({ data: { id: bind, whatsAppAccountId: accountId, whatsAppSessionId: bind } });
+      const inbound={object:'whatsapp_business_account',entry:[{id:b.wabaId,changes:[{field:'messages',value:{
+        metadata:{phone_number_id:b.phoneNumberId},messages:[{type:'text',from:b.recipients[0],timestamp:String(Math.floor(Date.now()/1000))}]
+      }}]}]};
+      expect((await post(inbound)).statusCode).toBe(200);
       const limit = await client.runtimeSetting.create({
         data: { whatsAppAccountId: accountId, key: PRIVATE_MESSAGE_SAFETY_SETTING_KEY, valueJson: { privateMessagesPerHour: 1 } }
       });
@@ -230,7 +236,7 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
       expect(store.snapshot(accountId)?.privateSends).toHaveLength(2);
       expect(sends).toBe(1);
       expect(audit).toHaveBeenCalledTimes(1);
-      expect(audit.mock.calls[0]?.[1]).toEqual({ runtimeBindingId: bind, requestId, operation: 'send' });
+      expect(audit.mock.calls[0]?.[0]).toEqual({ runtimeBindingId: bind, requestId, operation: 'send' });
       expect((await post(reply(b.recipients[0]!, 'fixture-parent'), 'invalid')).statusCode).toBe(403);
       await post(reply('10000000002', 'fixture-parent'));
       await post(reply(b.recipients[0]!, 'wrong'));

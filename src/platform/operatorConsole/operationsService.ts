@@ -1136,6 +1136,25 @@ export class OperatorConsoleOperationsService {
     }
   }
 
+  async verifiedAccountApp(runtimeBindingId:string, refresh=false) {
+    const {account}=await this.db.runtimeBinding.findUniqueOrThrow({where:{id:runtimeBindingId},select:{
+      account:{select:{id:true,phoneNumber:true,wid:true,verifiedAppType:true,verifiedAppPhone:true,appTypeVerifiedAt:true}}
+    }});
+    const phone=(account.phoneNumber || account.wid?.split('@')[0] || '').replace(/[^0-9]/g,'');
+    const cached=account.verifiedAppPhone===phone && account.appTypeVerifiedAt && ['business','personal'].includes(account.verifiedAppType??'');
+    if (!refresh && cached) return {appType:account.verifiedAppType!,phone,verifiedAt:account.appTypeVerifiedAt};
+    const unknown={appType:'unknown',phone,verifiedAt:null};
+    const result=await this.executeRuntimeBridgeActionForBinding('operator.nativeAccount',{kind:'account.type'},runtimeBindingId,{requireWhatsappReady:true}).catch(()=>undefined);
+    const evidence=z.object({appType:z.enum(['personal','business']),phone:z.string().regex(/^[0-9]{6,15}$/)}).safeParse(result);
+    if(!evidence.success || evidence.data.phone!==phone) {
+      if(refresh && cached) await this.db.whatsAppAccount.update({where:{id:account.id},data:{verifiedAppType:null,verifiedAppPhone:null,appTypeVerifiedAt:null}});
+      return unknown;
+    }
+    const verifiedAt=new Date();
+    await this.db.whatsAppAccount.update({where:{id:account.id},data:{verifiedAppType:evidence.data.appType,verifiedAppPhone:phone,appTypeVerifiedAt:verifiedAt}});
+    return {appType:evidence.data.appType, phone,verifiedAt};
+  }
+
   async operatorNativeAccount(input: unknown, principalId: string) {
     const body = z.object({runtimeBindingId:z.string().min(1), requestId:z.string().uuid(),
       operation:nativeAccountOperation}).strict().parse(input);
@@ -1163,7 +1182,8 @@ export class OperatorConsoleOperationsService {
     if(body.content.kind==='text-table') requireNativeOperation(body.runtimeBindingId,'message','text-table');
     if(body.content.kind==='native-web-message') requireNativeOperation(body.runtimeBindingId,'web',body.content.operation.kind);
     if(body.content.kind==='native-prompt') {
-      requireNativeOperation(body.runtimeBindingId,'message',body.content.prompt.kind);
+      const account = body.content.prompt.kind === 'published-form' ? await this.verifiedAccountApp(body.runtimeBindingId) : {};
+      requireNativeOperation(body.runtimeBindingId, 'message', body.content.prompt.kind, account);
       if(body.chatId.endsWith('@g.us') && ['inline-form','published-form'].includes(body.content.prompt.kind)) throw httpError(400,'A private form recipient is required.');
     }
     const context = await this.runtimeContextFromBody(body);

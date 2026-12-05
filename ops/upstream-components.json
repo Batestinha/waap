@@ -48,7 +48,7 @@
     },
     {
       "id": "meta-cloud-flows", "title": "Official WhatsApp Cloud Flows",
-      "upstreams": ["meta-cloud-flows"], "paths": ["src/platform/transport/cloudFlows.ts"],
+      "upstreams": ["meta-cloud-flows"], "paths": ["src/platform/transport/cloudFlows.ts", "src/platform/transport/cloudFreeDelivery.ts", "src/platform/operatorConsole/cloudBindingRoutes.ts"],
       "contract": "Pinned Graph version, fixture-bound Flow lifecycle and signed completion callback.",
       "offlineSuites": ["native Cloud Flow contract"], "liveTests": [], "release": "core",
       "rollback": "Disable the account Cloud binding and retain operation receipts."

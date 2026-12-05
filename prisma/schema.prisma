@@ -292,6 +292,9 @@ model WhatsAppAccount {
   createdAt                 DateTime                           @default(now())
   updatedAt                 DateTime                           @updatedAt
   phoneNumberVerifiedAt     DateTime?
+  verifiedAppType           String?
+  verifiedAppPhone          String?
+  appTypeVerifiedAt         DateTime?
   firstSeenAt               DateTime?
   lastReadyAt               DateTime?
   sessions                  WhatsAppSession[]
@@ -423,6 +426,8 @@ model RuntimeBinding {
   envFile                    String?                            @unique
   appPort                    Int?
   appBaseUrl                 String?
+  cloudBinding               WhatsAppCloudBinding?
+  cloudWindows               WhatsAppCloudWindow[]
   autoRecoverEnabled         Boolean                            @default(false)
   desiredRunning             Boolean                            @default(false)
   createdAt                  DateTime                           @default(now())
@@ -452,6 +457,31 @@ model RuntimeBinding {
   @@index([whatsAppAccountId])
   @@index([whatsAppSessionId])
   @@index([updatedAt])
+}
+
+model WhatsAppCloudWindow {
+  runtimeBindingId String
+  phoneNumberId    String
+  wabaId           String
+  recipientHash    String
+  serviceUntil     DateTime?
+  freeUntil        DateTime?
+  binding RuntimeBinding @relation(fields:[runtimeBindingId],references:[id],onDelete:Cascade)
+
+  @@id([runtimeBindingId,phoneNumberId,wabaId,recipientHash], map:"WhatsAppCloudWindow_pkey")
+}
+
+model WhatsAppCloudBinding {
+  runtimeBindingId     String @id
+  phoneNumberId        String @unique
+  wabaId               String
+  displayPhone         String
+  encryptedBinding     String
+  revision             Int @default(1)
+  credentialsCheckedAt DateTime
+  webhookVerifiedAt    DateTime?
+  signedEventAt        DateTime?
+  binding              RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
 }
 
 model RuntimeBindingConfig {
