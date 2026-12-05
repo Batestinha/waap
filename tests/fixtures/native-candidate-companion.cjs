@@ -1,8 +1,8 @@
 // A companion readback for the isolated release-image smoke. Both participants
 // are fictional; the candidate's account runtime, console, archive and DB are real.
 const { createServer } = require('node:http');
-const owner = '12025550178@c.us';
-const chat = '12025550129@c.us';
+const owner = '12025550178@s.whatsapp.net';
+const chat = '12025550129@s.whatsapp.net';
 const parent = 'NATIVEFIXTUREPARENT';
 const replyId = 'false_' + chat + '_NATIVEFIXTUREREPLY';
 const reply = {

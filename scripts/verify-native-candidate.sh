@@ -72,8 +72,9 @@ const { PrismaClient }=require('@prisma/client'); const db=new PrismaClient();
   await db.whatsAppAccount.create({data:{id:'native-candidate-account',displayName:'Fixture',phoneNumber:'12025550178'}});
   await db.whatsAppSession.create({data:{id:'native-candidate-session',whatsAppAccountId:'native-candidate-account',localAuthPath:'data/wwebjs_auth/fixture'}});
   await db.runtimeBinding.create({data:{id:'native-candidate',whatsAppAccountId:'native-candidate-account',whatsAppSessionId:'native-candidate-session'}});
-  for (const wid of ['12025550129@c.us','12025550178@c.us']) {
-    await db.waIdentity.create({data:{wid,aliases:{create:{wid,source:'candidate-fixture'}}}});
+  for (const number of ['12025550129','12025550178']) {
+    const aliases = ['c.us','s.whatsapp.net'].map(domain => ({wid:number+'@'+domain,source:'candidate-fixture'}));
+    await db.waIdentity.create({data:{wid:aliases[0].wid,aliases:{create:aliases}}});
   }
 })().finally(()=>db.$disconnect());
 JS
@@ -94,7 +95,7 @@ const assert = require('node:assert/strict');
 const {PrismaClient}=require('@prisma/client');
 const db=new PrismaClient();
 (async()=>{
-  const rows=await db.waMessageSearchDocument.findMany({where:{runtimeBindingId:'native-candidate',chatId:'12025550129@c.us'}});
+  const rows=await db.waMessageSearchDocument.findMany({where:{runtimeBindingId:'native-candidate',chatId:'12025550129@s.whatsapp.net'}});
   assert.equal(rows.length,1);
   assert.deepEqual(rows[0].nativeContentJson,{kind:'form-response',form:'form_message',parentId:'NATIVEFIXTUREPARENT',answers:{choice:'blue'}});
   console.log('The rebuilt account runtime replayed the form twice and retained one structured reply with the expected parent.');
