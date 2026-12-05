@@ -2,6 +2,15 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '../db/prisma';
+import { RuntimeConfigService } from '../config/configModel';
+import { loadConfig } from '../config/runtimeConfig';
+import {
+  archivedPrivateContactLookup,
+  createRedisPrivateMessageSafetyStore,
+  isPrivateMessageHeldError,
+  PrivateMessageSafety,
+  type PrivateMessageSafetyStore
+} from '../transport/privateMessageSafety';
 import {
   callCloudFlow,
   cloudCompletions,
@@ -12,7 +21,6 @@ import {
   matchesVerifyToken,
   validSignature
 } from '../transport/cloudFlows';
-import { createNativeRequestPacer } from '../transport/nativeRequestPacer';
 import { requireNativeOperation } from '../whatsappControls/nativeCapabilityCatalog';
 import { executeNativeOnce } from './nativeOperationReceipt';
 
@@ -34,17 +42,11 @@ export function registerCloudFlowRoutes(
       event: { runtimeBindingId: string; requestId: string; operation: string }
     ) => Promise<void>;
   },
-  db: Pick<PrismaClient, 'jobRecord'> = prisma
+  db: PrismaClient = prisma,
+  createMessageStore: () => PrivateMessageSafetyStore = () => createRedisPrivateMessageSafetyStore(loadConfig().REDIS_URL)
 ) {
-  let pacer: ReturnType<typeof createNativeRequestPacer> | undefined;
-  const acquire = () => {
-    if (!process.env.REDIS_URL) throw new Error('The shared native request clock is unavailable.');
-    pacer ??= createNativeRequestPacer(process.env.REDIS_URL);
-    return pacer.acquire();
-  };
-  server.addHook('onClose', async () => {
-    pacer?.close();
-  });
+  let messageStore: PrivateMessageSafetyStore | undefined;
+  server.addHook('onClose', async () => { await messageStore?.close(); });
   const base = '/api/v1/whatsapp-accounts/:runtimeBindingId/cloud-flows';
   server.post(base, { bodyLimit: 1024 * 1024 }, async (req, reply) => {
     if (!access.fullAccess(req)) return reply.code(403).send();
@@ -56,24 +58,47 @@ export function registerCloudFlowRoutes(
     const token = flowToken(b, requestId);
     if ('recipient' in action && !b.recipients.includes(action.recipient))
       return reply.code(403).send({ message: 'Recipient is outside the configured Cloud audience.' });
-    const perform = async () => {
-      if (action.kind !== 'list' && action.kind !== 'inspect')
-        await access.audit(req, { runtimeBindingId, requestId, operation: action.kind });
-      if ('flowId' in action) {
-        const info = await callCloudFlow(b, { kind: 'inspect', flowId: action.flowId }, token, acquire);
-        if ((info.whatsapp_business_account as { id?: string } | undefined)?.id !== b.wabaId)
-          throw Object.assign(new Error('The Flow does not belong to this Business account.'), {
-            statusCode: 403
-          });
-        if (action.kind === 'inspect') return info;
+    const inspectOwnedFlow = async (flowId: string) => {
+      const info = await callCloudFlow(b, { kind: 'inspect', flowId }, token);
+      if ((info.whatsapp_business_account as { id?: string } | undefined)?.id !== b.wabaId)
+        throw Object.assign(new Error('The Flow does not belong to this Business account.'), { statusCode: 403 });
+      return info;
+    };
+    if (action.kind === 'inspect') return inspectOwnedFlow(action.flowId);
+    if (action.kind === 'list') return callCloudFlow(b, action, token);
+
+    const beforeDispatch = async () => {
+      if ('flowId' in action) await inspectOwnedFlow(action.flowId);
+      if (!('recipient' in action)) return;
+      const { whatsAppAccountId } = await db.runtimeBinding.findUniqueOrThrow({
+        where: { id: runtimeBindingId }, select: { whatsAppAccountId: true }
+      });
+      const config = new RuntimeConfigService(db, whatsAppAccountId, runtimeBindingId);
+      const safety = new PrivateMessageSafety({
+        accountId: whatsAppAccountId,
+        store: messageStore ??= createMessageStore(),
+        policy: () => config.privateMessageSafetyPolicy(),
+        isKnownContact: archivedPrivateContactLookup(db, runtimeBindingId)
+      });
+      try {
+        await safety.admit(`${action.recipient}@c.us`);
+      } catch (error) {
+        if (isPrivateMessageHeldError(error)) {
+          reply.header('retry-after', Math.max(1, Math.ceil((error.retryAt.getTime() - Date.now()) / 1000)));
+          throw Object.assign(error, { statusCode: 429 });
+        }
+        throw error;
       }
+    };
+    const perform = async () => {
+      await access.audit(req, { runtimeBindingId, requestId, operation: action.kind });
       if ('recipient' in action) {
         const origin = { requestId, recipient: action.recipient };
         const id = flowRecordId('origin', runtimeBindingId, token);
         await db.jobRecord.create({
           data: { id, type: 'whatsapp.cloud.flow.origin.v1', status: 'RUNNING', payloadJson: origin }
         });
-        const sent = await callCloudFlow(b, action, token, acquire);
+        const sent = await callCloudFlow(b, action, token);
         const messageId = z
           .object({ messages: z.array(z.object({ id: z.string().min(1) })).min(1) })
           .parse(sent).messages[0]!.id;
@@ -83,16 +108,16 @@ export function registerCloudFlowRoutes(
         });
         return { messageId };
       }
-      return callCloudFlow(b, action, token, acquire);
+      return callCloudFlow(b, action, token);
     };
-    if (action.kind === 'inspect' || action.kind === 'list') return perform();
     return executeNativeOnce(
       db,
       runtimeBindingId,
       requestId,
       { cloudFlow: action },
       perform,
-      (r) => JSON.parse(JSON.stringify(r)) as Prisma.InputJsonValue
+      (r) => JSON.parse(JSON.stringify(r)) as Prisma.InputJsonValue,
+      beforeDispatch
     );
   });
   server.get(base + '/submissions/:requestId', async (req, reply) => {

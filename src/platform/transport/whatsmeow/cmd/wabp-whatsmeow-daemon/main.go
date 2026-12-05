@@ -29,16 +29,10 @@ func main() {
 	}
 	cancelVersion()
 
-	clock, closeClock, clockErr := daemon.CreateNativeClock(os.Getenv("REDIS_URL"))
-	if clockErr != nil {
-		log.Fatal("invalid native request clock configuration")
-	}
-	defer closeClock()
 	config := daemon.Config{
-		AcquireNativeSlot: clock,
-		Addr:              envDefault("WABP_WHATSMEOW_ADDR", "127.0.0.1:32145"),
-		StoreDialect:      envDefault("WABP_WHATSMEOW_STORE_DIALECT", "postgres"),
-		StoreDSN:          storeDSNFromEnv(),
+		Addr:         envDefault("WABP_WHATSMEOW_ADDR", "127.0.0.1:32145"),
+		StoreDialect: envDefault("WABP_WHATSMEOW_STORE_DIALECT", "postgres"),
+		StoreDSN:     storeDSNFromEnv(),
 	}
 	app := daemon.NewServer(config)
 	defer app.Close()

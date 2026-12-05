@@ -6,13 +6,7 @@ toolchain go1.26.11
 
 require (
 	github.com/lib/pq v1.12.3
-	github.com/redis/go-redis/v9 v9.24.1
 	go.mau.fi/whatsmeow v0.0.0-20261116172437-19d61352436f
-)
-
-require (
-	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	go.uber.org/atomic v1.12.0 // indirect
 )
 
 require (
