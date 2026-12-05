@@ -1,9 +1,12 @@
 package daemon
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -73,6 +76,9 @@ func (s *Server) handleNativePrompt(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if chat.Server == types.LegacyUserServer {
+		chat.Server = types.DefaultUserServer
+	}
 	if len(request.Content) > 128*1024 || request.IdempotencyKey == "" || (chat.Server != types.DefaultUserServer && chat.Server != types.HiddenUserServer && chat.Server != types.GroupServer) {
 		writeError(w, 400, "Invalid prompt destination or content")
 		return
@@ -90,6 +96,12 @@ func (s *Server) handleNativePrompt(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return
+	}
+	// Private routing can translate a PN to its LID. A reserved flow intent
+	// already includes the binding and destination and must retain its parent.
+	if strings.HasPrefix(request.IdempotencyKey, "flow-native-v1:") {
+		sum := sha256.Sum256([]byte(request.IdempotencyKey))
+		extra.ID = "3EB0" + strings.ToUpper(hex.EncodeToString(sum[:9]))
 	}
 	if len(nodes) > 0 {
 		extra.AdditionalNodes = &nodes

@@ -21,7 +21,13 @@ start() {
 start pg --mount "type=bind,source=$PWD/prisma/migrations,target=/fixture-migrations,readonly" -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD=fixture -e POSTGRES_DB=native_fixture \
   docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
 start redis docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
-for i in {1..45}; do docker exec "$network-pg" pg_isready -U fixture >/dev/null 2>&1 && break; sleep 1; done
+# The image starts a temporary Unix-socket-only server while it creates the database.
+# TCP becomes ready after the final server has taken over.
+for i in {1..45}; do
+  if docker exec "$network-pg" pg_isready -h 127.0.0.1 -U fixture -d native_fixture >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+docker exec "$network-pg" pg_isready -h 127.0.0.1 -U fixture -d native_fixture >/dev/null
 common=(-e 'DATABASE_URL=postgresql://fixture:fixture@pg:5432/native_fixture?sslmode=disable' -e REDIS_URL=redis://redis:6379
   -e SECRET_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000
   -e WABS_DISABLED=true -e BOT_INTERNAL_ADMIN_TOKEN=isolated-native-runner-token -e WABP_NATIVE_FIXTURE_BINDINGS=native-candidate
@@ -72,6 +78,20 @@ const { PrismaClient }=require('@prisma/client'); const db=new PrismaClient();
   await db.whatsAppAccount.create({data:{id:'native-candidate-account',displayName:'Fixture',phoneNumber:'12025550178'}});
   await db.whatsAppSession.create({data:{id:'native-candidate-session',whatsAppAccountId:'native-candidate-account',localAuthPath:'data/wwebjs_auth/fixture'}});
   await db.runtimeBinding.create({data:{id:'native-candidate',whatsAppAccountId:'native-candidate-account',whatsAppSessionId:'native-candidate-session'}});
+  // Seed the previous account's installed pack before starting the rebuilt runtime.
+  const {I18nService} = require('./dist/src/platform/i18n/i18nService');
+  const {MessageCatalogService} = require('./dist/src/platform/i18n/messageCatalogs');
+  const account='native-candidate-account';
+  await new I18nService({db,whatsAppAccountId:account}).installFromDirectory('/app/language-packs/pt-PT');
+  const pack=await db.languagePackInstallation.findFirstOrThrow({where:{whatsAppAccountId:account,locale:'pt-PT'}});
+  const previous=structuredClone(pack.sourceCatalogsJson);
+  delete previous.core['flow.form.multiple'];
+  const edited=structuredClone(previous);
+  edited.core['flow.startHelp']='Ajuda da comunidade de teste.';
+  await db.languagePackInstallation.update({where:{id:pack.id},data:{catalogsJson:edited,sourceCatalogsJson:previous}});
+  await new MessageCatalogService(db,account).initialize('core',{
+    en:{'core.flow.startHelp':'Old fixture start help.'},'pt-PT':{'core.flow.startHelp':edited.core['flow.startHelp']}
+  });
   for (const number of ['12025550129','12025550178']) {
     const aliases = ['c.us','s.whatsapp.net'].map(domain => ({wid:number+'@'+domain,source:'candidate-fixture'}));
     await db.waIdentity.create({data:{wid:aliases[0].wid,aliases:{create:aliases}}});
@@ -86,6 +106,7 @@ done
 start bot "${common[@]}" -e WA_WHATSMEOW_DAEMON_URL=http://companion:32145 -e WHATSAPP_ACCOUNT_ID=native-candidate-account -e WHATSAPP_SESSION_ID=native-candidate-session \
   -e RUNTIME_BINDING_ID=native-candidate "$image" node dist/src/runtime/accountRuntime/main.js
 ready bot 3000
+docker exec -i "$network-bot" node < tests/fixtures/native-flow-candidate.cjs
 for pass in 1 2; do
   docker exec "$network-bot" ./node_modules/.bin/tsx scripts/replay-chat-archive.ts --chat 12025550129@c.us --limit 4 --json |
     jq -e 'if .chatCount == 1 and .totals.fetched == 1 and .totals.archived == 1 then true else error("Unexpected archive result " + tostring) end'

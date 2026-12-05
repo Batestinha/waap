@@ -53,6 +53,8 @@ import { LocalPluginMediaStore } from '../pluginRuntime/runtime/pluginMediaStore
 import { withPromotionPolicy } from '../pluginRuntime/runtime/promotionPolicy';
 import { PluginScopeResolver } from '../pluginRuntime/runtime/pluginScopeResolver';
 import { FlowEngine } from '../../adminBot/flows/flowEngine';
+import { NativeWorkflowActions } from '../workflows/nativeActions';
+import { scopedFlowEngine } from '../../adminBot/flows/pluginFlowOwner';
 import { commandConversationTransport } from '../../adminBot/router/commandConversationTransport';
 import { GroupManager } from '../governance/groups/groupManager';
 import { ContactCacheService } from '../governance/authz/contactCache';
@@ -250,7 +252,11 @@ async function main(): Promise<void> {
     logger,
     explainPermission: explainPluginPermission
   });
+  flowEngine.flowMediaStores = pluginMediaStore;
   flowEngine.configureWorkflowActions({
+    native: new NativeWorkflowActions({ db: prisma, transport, identities: identityAddresses,
+      translatorFor: (actor, scope) => i18n.translatorForIdentity(actor, scope),
+      configFor: async (id, scope) => (await pluginManager.resolveConfig(id, scope)).config }),
     manifests: () => pluginRuntime.plugins.map((plugin) => plugin.manifest),
     enabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
     services: pluginServiceRegistry,
@@ -293,7 +299,7 @@ async function main(): Promise<void> {
       pluginId,
       manifest: plugin.manifest,
       config: pluginDeploymentConfig(config, pluginId, plugin.manifest),
-      flowEngine,
+      flowEngine: scopedFlowEngine(flowEngine, pluginId),
       logger: logger.child({ pluginId }),
       audit: new PrismaAuditLogger(prisma),
       dataStore: new PrismaPluginDataStore(pluginId, prisma, {

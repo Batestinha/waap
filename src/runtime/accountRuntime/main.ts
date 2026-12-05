@@ -215,6 +215,8 @@ import { ASSISTANT_AMBIENT_OWN_MESSAGES_MAX } from '../../platform/nlAssistant/a
 import { LocalPluginMediaStore } from '../../platform/pluginRuntime/runtime/pluginMediaStore';
 import { PrismaPluginDataStore } from '../../platform/pluginRuntime/manager/pluginDataStore';
 import type { PluginGroupDismantleSource } from '../../platform/pluginRuntime/types';
+import { NativeWorkflowActions, observeFlowEventRsvp } from '../../platform/workflows/nativeActions';
+import { scopedFlowEngine } from '../../adminBot/flows/pluginFlowOwner';
 import { FlowEngine, type FlowPromptLock } from '../../adminBot/flows/flowEngine';
 import { ContactCacheService } from '../../platform/governance/authz/contactCache';
 import { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
@@ -1094,7 +1096,11 @@ async function main(): Promise<void> {
     },
     identityAddresses
   );
+  flowEngine.flowMediaStores = pluginMediaStore;
   flowEngine.configureWorkflowActions({
+    native: new NativeWorkflowActions({ db: prisma, transport, identities: identityAddresses,
+      translatorFor: (actor, scope) => i18n.translatorForIdentity(actor, scope),
+      configFor: async (id, scope) => (await pluginManager.resolveConfig(id, scope)).config }),
     manifests: () => loadedPluginManifests,
     enabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
     assistantIntegrationEnabled,
@@ -2760,7 +2766,7 @@ async function main(): Promise<void> {
       router,
       permissions: permissionManager,
       config: pluginDeploymentConfig(config, pluginId, plugin.manifest),
-      flowEngine,
+      flowEngine: scopedFlowEngine(flowEngine, pluginId),
       queue,
       ai: pluginAi(plugin.manifest, i18n, config, pluginManager),
       i18n: pluginLanguageService(i18n, pluginId, config, pluginManager),
@@ -2895,7 +2901,7 @@ async function main(): Promise<void> {
       pluginId,
       manifest: plugin.manifest,
       config: pluginDeploymentConfig(config, pluginId, plugin.manifest),
-      flowEngine,
+      flowEngine: scopedFlowEngine(flowEngine, pluginId),
       logger: logger.child({ pluginId }),
       audit: new PrismaAuditLogger(prisma),
       dataStore,
@@ -2977,7 +2983,7 @@ async function main(): Promise<void> {
       ...shared,
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
       runtimeBindingId: config.RUNTIME_BINDING_ID,
-      flowEngine,
+      flowEngine: scopedFlowEngine(flowEngine, plugin.manifest.pluginId),
       operator: createPluginOperatorCapabilities({ db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID,
         manifest: plugin.manifest, scopeResolver: pluginScopeResolver, archive: chatArchiveExporter,
         archivePolicy: () => runtimeConfig.chatArchivePolicy(config), canReadArchive,
@@ -3453,11 +3459,11 @@ async function main(): Promise<void> {
                 return i18n.translator(locale.locale, locale.languagePackScopes);
               },
               dispatchPromptLock: lock => dispatchFlowPromptLock(lock),
-              onUnclaimed: async () => {
+              onUnclaimed: async (kind) => {
             if (actorMessage.fromMe && !ownerSelfMessage) {
               return;
             }
-            const normalizedBody = actorMessage.body.trim().toLowerCase();
+            const normalizedBody = kind === 'ordinary' ? actorMessage.body.trim().toLowerCase() : '';
             if (
               actorMessage.context === 'private'
               && !(await identityAccess.mayReceivePrivateMessageForIdentity(
@@ -3488,10 +3494,10 @@ async function main(): Promise<void> {
               }
             }
 
-            if (await handleCancelCommand(actorMessage, actor)) {
+            if (kind === 'ordinary' && await handleCancelCommand(actorMessage, actor)) {
               return;
             }
-            if (['back', 'skip', 'keep'].includes(coreFlowControlCommand(actorMessage.body) ?? '')) {
+            if (['back', 'skip', 'keep'].includes(coreFlowControlCommand(normalizedBody) ?? '')) {
               const locale = await i18n.resolveLocale({
                 message: actorMessage,
                 actor
@@ -3518,7 +3524,7 @@ async function main(): Promise<void> {
               await pluginEventDispatcher.dispatchMessage({
                 message: actorMessage,
                 actorWid: actor.wid,
-                isCommandLike: !isAttachmentMessage(actorMessage) && actorMessage.body.trim().startsWith('/'),
+                isCommandLike: kind === 'ordinary' && !isAttachmentMessage(actorMessage) && normalizedBody.startsWith('/'),
                 mentionsBot: await messageMentionsCurrentBot(actorMessage),
                 isQuoteReplyToBot,
                 ...(currentBotIdentityId ? { botIdentityId: currentBotIdentityId } : {}),
@@ -3535,7 +3541,7 @@ async function main(): Promise<void> {
               await pluginEventDispatcher.dispatchMessage({
                 message: actorMessage,
                 actorWid: actor.wid,
-                isCommandLike: !isAttachmentMessage(actorMessage) && actorMessage.body.trim().startsWith('/'),
+                isCommandLike: kind === 'ordinary' && !isAttachmentMessage(actorMessage) && normalizedBody.startsWith('/'),
                 mentionsBot: await messageMentionsCurrentBot(actorMessage),
                 isQuoteReplyToBot,
                 ...(currentBotIdentityId ? { botIdentityId: currentBotIdentityId } : {}),
@@ -3543,6 +3549,7 @@ async function main(): Promise<void> {
               });
             }
 
+            if (kind === 'structured') return;
             await routeReplyOrCommand({
               message: actorMessage,
               actor,
@@ -3666,6 +3673,7 @@ async function main(): Promise<void> {
           }, 'Skipped account WhatsApp object state update');
           return;
         }
+        await observeFlowEventRsvp(prisma, config.RUNTIME_BINDING_ID, identityAddresses, update);
         const archiveResult = await chatArchive.archiveTransportObjectStateUpdate(update).catch((error) => {
           logger.warn({
             error,

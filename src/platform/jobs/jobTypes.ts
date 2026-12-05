@@ -1,5 +1,6 @@
 export const JOB_TYPES = [
   'flowSession.expire',
+  'flowSession.complete',
   'flowPrompt.expire',
   'flowPrompt.reconcile',
   'workflow.reconcile',
@@ -14,6 +15,7 @@ export type JobType = (typeof JOB_TYPES)[number];
 
 export interface BotJobPayloads {
   'flowSession.expire': { flowSessionId: string };
+  'flowSession.complete': { flowSessionId: string };
   'flowPrompt.expire': { flowPromptId: string };
   'flowPrompt.reconcile': { flowPromptId: string };
   'workflow.reconcile': { runId: string; expectRevision?: number | undefined };

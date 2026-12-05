@@ -10,6 +10,13 @@ function fingerprint(input: unknown): string {
   return createHash('sha256').update(serialized).digest('hex');
 }
 
+export async function readNativeOperation(db: Pick<PrismaClient, 'jobRecord'>, binding: string, requestId: string) {
+  const job = await db.jobRecord.findUnique({ where: { id: 'native-intent-' + fingerprint([binding, requestId]) } });
+  if (!job) return undefined;
+  const payload = job.payloadJson as { result?: unknown };
+  return { complete: job.status === 'COMPLETED', result: payload.result };
+}
+
 export async function executeNativeOnce(
   db: Pick<PrismaClient, 'jobRecord'>,
   binding: string,

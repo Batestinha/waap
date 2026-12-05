@@ -26,6 +26,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   operateContact: GROUP_MUTATION,
   operateNativeAccount: GROUP_MUTATION,
   operateNativeWebAccount: GROUP_MUTATION,
+  canRenderNativeCarousel: BYPASS,
   sendNativeWebMessage: BYPASS,
   operateNativeContact: GROUP_MUTATION,
   operateNativeChatSettings: GROUP_MUTATION,

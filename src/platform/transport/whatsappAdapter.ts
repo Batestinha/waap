@@ -1127,9 +1127,13 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     return {requested:true};
   }
 
-  async sendNativeWebMessage(chatId:string, op:import('../whatsappControls/nativeWebMessages').NativeWebMessage):Promise<OutboundSendResult> {
+  async canRenderNativeCarousel(chatId: string, imageIds: string[]): Promise<boolean> {
+    await this.waitForReady('canRenderNativeCarousel');
+    return whatsappWebLibrary.carouselImagesAvailable(this.requireLibraryPage(), chatId, imageIds);
+  }
+  async sendNativeWebMessage(chatId:string, op:import('../whatsappControls/nativeWebMessages').NativeWebMessage, stanzaId?: string):Promise<OutboundSendResult> {
     await this.waitForReady('sendNativeWebMessage');
-    if(op.kind==='carousel') return whatsappWebLibrary.carousel(this.requireLibraryPage(),chatId,op);
+    if(op.kind==='carousel') return whatsappWebLibrary.carousel(this.requireLibraryPage(),chatId,op,stanzaId);
     const client=this.requireClient() as unknown as OperatorWebClient;
     const message=await client.getMessageById(op.messageId);
     if (!message || message.id.remote !== chatId || !['event_creation','scheduled_event_creation'].includes(String(message.type)))

@@ -35,7 +35,8 @@ export interface TransportAdapter extends PluginTransportAdapter {
   /** Returns false only if this device lacks the original poll, before sending a vote. */
   voteInPoll?(chatId: string, messageId: string, options: string[], maximumSelections: number): Promise<boolean>;
   operateNativeWebAccount?(operation: import('../whatsappControls/accountOperations').NativeAccountOperation): Promise<unknown>;
-  sendNativeWebMessage?(chatId: string, operation: import('../whatsappControls/nativeWebMessages').NativeWebMessage): Promise<OutboundSendResult>;
+  canRenderNativeCarousel?(chatId: string, imageIds: string[]): Promise<boolean>;
+  sendNativeWebMessage?(chatId: string, operation: import('../whatsappControls/nativeWebMessages').NativeWebMessage, stanzaId?: string): Promise<OutboundSendResult>;
   sendNativeAlbumPart?(chatId:string, requestId:string, part:
     {kind:'parent'; images:number; videos:number} |
     {kind:'item'; index:number; filename:string; mimeType:string; buffer:Buffer}):Promise<OutboundSendResult>;

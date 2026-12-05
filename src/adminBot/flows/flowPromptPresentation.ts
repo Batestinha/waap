@@ -1,6 +1,10 @@
-export type FlowPromptPresentationMode = 'poll' | 'text' | 'text_then_poll';
+export type FlowPromptPresentationMode = 'poll' | 'text' | 'text_then_poll' | 'buttons' | 'list' | 'inline-form' | 'carousel';
 
 export type FlowPromptPresentationReason =
+  | 'qualified_native'
+  | 'native_unqualified'
+  | 'native_content_limits'
+  | 'carousel_unavailable'
   | 'private_preferred'
   | 'group_chat'
   | 'requested_text'

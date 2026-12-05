@@ -8,7 +8,7 @@ export type TransportMethodName = {
 
 const WHATSMEOW_SETTINGS_METHODS = ['sendNativeAlbumPart', 'sendNativePrompt', 'operateNativeAccount', 'operateNativeContact', 'operateNativeChatSettings', 'operateNativeGroupSettings'] as const;
 
-const WEB_NATIVE_OPERATIONS = ['operateNativeWebAccount','sendNativeWebMessage'] as const;
+const WEB_NATIVE_OPERATIONS = ['operateNativeWebAccount','canRenderNativeCarousel','sendNativeWebMessage'] as const;
 
 export const TRANSPORT_METHOD_NAMES = [
   ...WEB_NATIVE_OPERATIONS,

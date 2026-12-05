@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
-export const workflowSourceSchema = z.enum(['assistant', 'poll_outcome']);
+export const workflowSourceSchema = z.enum(['assistant', 'poll_outcome', 'flow_completion']);
 export type WorkflowSource = z.infer<typeof workflowSourceSchema>;
 const id = z.string().trim().min(1).max(200);
 const path = z.array(z.string().min(1).max(200).refine(
@@ -10,6 +10,8 @@ const path = z.array(z.string().min(1).max(200).refine(
 )).max(20);
 const jsonRecord = z.record(z.unknown());
 
+export const nativeWorkflowOperations = ['event.create', 'event.edit', 'event.cancel', 'channel.post', 'subgroup.create', 'subgroup.link'] as const;
+export type NativeWorkflowOperation = typeof nativeWorkflowOperations[number];
 /** Declarative metadata only. Handlers remain in the provider's typed services. */
 export const workflowActionDeclarationSchema = z.object({
   actionId: id.regex(/^[a-z][a-z0-9-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)+$/),
@@ -18,6 +20,10 @@ export const workflowActionDeclarationSchema = z.object({
   descriptionKey: id,
   sources: z.array(workflowSourceSchema).min(1),
   serviceId: id,
+  nativeOperation: z.enum(nativeWorkflowOperations).optional(),
+  /** Owning plugin's read method for the current authorized event schedule and destination. */
+  nativeEventSource: z.object({ serviceId: id, method: id }).strict().optional(),
+  nativeEventMirror: z.enum(['edit','cancel']).optional(),
   methods: z.object({ describe: id, prepare: id, execute: id, inspect: id }).strict(),
   inputSchema: jsonRecord,
   outputSchema: jsonRecord,
@@ -25,6 +31,27 @@ export const workflowActionDeclarationSchema = z.object({
   requiredBotCapabilities: z.array(id).default([])
 }).strict();
 export type WorkflowActionDeclaration = z.infer<typeof workflowActionDeclarationSchema>;
+
+/** Declares a host-provided action in the owning plugin's manifest. Inputs are revalidated at preparation and execution. */
+export function nativeWorkflowAction(pluginId: string, operation: NativeWorkflowOperation, permission: string): WorkflowActionDeclaration {
+  const shape: Record<string, unknown> = {}, required: string[] = [];
+  const field = (name: string, type = 'string', mandatory = true) => { shape[name] = { type }; if (mandatory) required.push(name); };
+  if (operation === 'channel.post') field('text');
+  else if (operation.startsWith('event.')) {
+    field('eventKey');
+    if (operation !== 'event.cancel') {
+      field('title'); field('startsAt'); field('endsAt', 'string', false); field('location','string',false);
+      field('description','string',false);
+    }
+  } else { field(operation === 'subgroup.create' ? 'title' : 'childGroupId'); field('hidden', 'boolean'); }
+  const actionId = pluginId + '.' + operation;
+  return { actionId, version: 1, titleKey: actionId + '.title', descriptionKey: actionId + '.description',
+    sources: ['flow_completion'], serviceId: 'host.flow-native.v1', nativeOperation: operation,
+    methods: { describe: 'describe', prepare: 'prepare', execute: 'execute', inspect: 'inspect' },
+    inputSchema: { type: 'object', additionalProperties: false, properties: shape, required },
+    outputSchema: { type: 'object', properties: { messageId: {type:'string'}, chatId:{type:'string'},eventKey:{type:'string'} } },
+    requiredPermissions: [permission], requiredBotCapabilities: operation === 'channel.post' ? [] : ['botIsAdmin'] };
+}
 
 export const workflowBindingSchema = z.object({
   inputPath: path.min(1),
@@ -122,6 +149,8 @@ export interface WorkflowPrincipal {
   actorIdentityId: string;
   chatId: string;
   source: WorkflowSource;
+  /** Original plugin recorded on the flow session by its host. */
+  ownerPluginId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
 }

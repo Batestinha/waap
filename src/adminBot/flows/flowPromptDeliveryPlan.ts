@@ -9,7 +9,8 @@ import type {
 import { WHATSAPP_POLL_MAX_OPTIONS } from '../../platform/transport/pollContract';
 import type { FlowPromptPresentationDecision } from './flowPromptPresentation';
 
-export const FLOW_PROMPT_DELIVERY_PLAN_VERSION = 1;
+import { nativeFlowContent, type NativeFlowContent } from './nativeFlowPrompt';
+export const FLOW_PROMPT_DELIVERY_PLAN_VERSION = 2;
 
 export type FlowPromptDeliveryRoute = 'primary' | 'fallback';
 
@@ -47,10 +48,14 @@ export interface FlowPromptPollDeliveryPart extends FlowPromptDeliveryPartBase {
   allowMultipleAnswers: false;
 }
 
-export type FlowPromptDeliveryPart = FlowPromptTextDeliveryPart | FlowPromptPollDeliveryPart;
+export interface FlowPromptNativeDeliveryPart extends FlowPromptDeliveryPartBase {
+  messageKind: 'native';
+  content: NativeFlowContent;
+}
+export type FlowPromptDeliveryPart = FlowPromptTextDeliveryPart | FlowPromptPollDeliveryPart | FlowPromptNativeDeliveryPart;
 
 export interface FlowPromptDeliveryPlan {
-  version: typeof FLOW_PROMPT_DELIVERY_PLAN_VERSION;
+  version: 1 | typeof FLOW_PROMPT_DELIVERY_PLAN_VERSION;
   presentationDecisions: FlowPromptPresentationDecision[];
   maxOptionsPerPoll: number;
   scheduleReconciliation: boolean;
@@ -99,6 +104,7 @@ const partBaseSchema = {
 };
 
 const deliveryPartSchema = z.discriminatedUnion('messageKind', [
+  z.object({ ...partBaseSchema, messageKind: z.literal('native'), content: nativeFlowContent }).strict(),
   z.object({
     ...partBaseSchema,
     messageKind: z.literal('text'),
@@ -123,8 +129,9 @@ const fallbackSchema = z.object({
 
 const presentationDecisionSchema = z.object({
   recipientWid: z.string().min(1),
-  mode: z.enum(['poll', 'text', 'text_then_poll']),
+  mode: z.enum(['poll', 'text', 'text_then_poll', 'buttons', 'list', 'inline-form', 'carousel']),
   reason: z.enum([
+    'qualified_native', 'native_unqualified', 'native_content_limits', 'carousel_unavailable',
     'private_preferred',
     'group_chat',
     'requested_text',
@@ -136,7 +143,7 @@ const presentationDecisionSchema = z.object({
 }).strict();
 
 const deliveryPlanSchema = z.object({
-  version: z.literal(FLOW_PROMPT_DELIVERY_PLAN_VERSION),
+  version: z.union([z.literal(1), z.literal(FLOW_PROMPT_DELIVERY_PLAN_VERSION)]),
   presentationDecisions: z.array(presentationDecisionSchema),
   maxOptionsPerPoll: z.number().int().positive(),
   scheduleReconciliation: z.boolean(),
@@ -144,6 +151,9 @@ const deliveryPlanSchema = z.object({
   fallback: fallbackSchema.optional(),
   fallbackParts: z.array(deliveryPartSchema).optional()
 }).strict().superRefine((plan, context) => {
+  if (plan.version === 1 && plan.primaryParts.some(p => p.messageKind === 'native')) {
+    context.addIssue({ code: 'custom', message: 'Native prompt delivery requires plan version 2.' });
+  }
   if (Boolean(plan.fallback) !== Boolean(plan.fallbackParts?.length)) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'FlowPrompt fallback metadata and parts must be defined together.' });
   }

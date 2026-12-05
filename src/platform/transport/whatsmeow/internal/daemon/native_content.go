@@ -88,7 +88,7 @@ func nativeMessageContent(m *waE2E.Message, depth int) (*rpc.NativeMessageConten
 				if flow.GetName() == "galaxy_message" {
 					answers = publishedFormAnswers(values)
 				}
-				if len(answers) == 0 {
+				if len(answers) == 0 && flow.GetName() == "galaxy_message" {
 					return nil, ""
 				}
 				keys := make([]string, 0, len(answers))

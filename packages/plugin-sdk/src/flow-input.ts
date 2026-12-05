@@ -1,4 +1,5 @@
 import type { FlowDefinition, FlowState, FlowStep, FlowInputResolution, FlowNavigationCheckpoint, FlowSavedAnswer } from './flow-types';
+import { answerFlowFormField, validateFlowForm, type FlowFormAnswers } from './flow-form';
 import type { TranslateFn } from './i18n';
 import type { NormalizedMessage } from './transport';
 import { matchesChoiceReplyAlias, parseChoiceReply, renderChoiceReplyError } from './choice-parser';
@@ -89,6 +90,10 @@ export function resolveFlowStepInput(
     return { status: 'cancelled', state, reply: definition.t('core.flow.cancelled') };
   }
   if (isFlowBackCommand(lowered)) {
+    const draft = state.formDraft;
+    if (step.kind === 'form' && draft?.stepId === step.id && draft.mode === 'text' && draft.cursor > 0) {
+      return { status: 'continue', nextStep: step, state: { ...state, formDraft: { ...draft, cursor: draft.cursor - 1 } } };
+    }
     return { status: 'back', state };
   }
 
@@ -99,6 +104,16 @@ export function resolveFlowStepInput(
     return { status: 'error', state, reply: definition.t('core.flow.groupOnly') };
   }
 
+  if (step.kind === 'form') {
+    const draft = state.formDraft;
+    if (draft?.stepId !== step.id || draft.mode !== 'text')
+      return { status: 'error', state, reply: definition.t('core.flow.form.invalid') };
+    const answers = answerFlowFormField(draft, normalized);
+    if (!answers) return { status: 'error', state, reply: definition.t('core.flow.form.invalid') };
+    if (draft.cursor + 1 >= draft.fields.length)
+      return resolveFlowFormSubmission(definition, state, step, answers);
+    return { status: 'continue', nextStep: step, state: { ...state, formDraft: { ...draft, cursor: draft.cursor + 1, answers } } };
+  }
   const navigation = flowNavigationInput(definition, step, normalized);
   if (navigation) return resolveNavigationInput(definition, state, step, normalized, navigation, message, asyncStepResolution);
 
@@ -198,6 +213,7 @@ export async function resolveFlowStepInputForEngine(
     || isFlowBackCommand(lowered)
     || step.kind === 'choice'
     || step.kind === 'confirmation'
+    || step.kind === 'form'
     || (step.privateOnly && message?.context === 'group')
     || (step.groupOnly && message?.context === 'private')
     || (step.skipOnSymbolInput && isSymbolOnlyFlowInput(normalized))
@@ -234,6 +250,15 @@ export function resolveChoiceControlInput(
     return { status: 'back', state };
   }
   return undefined;
+}
+
+export function resolveFlowFormSubmission(
+  definition: FlowDefinition, state: FlowState, step: FlowStep, raw: FlowFormAnswers
+): FlowInputResolution {
+  const fields = state.formDraft?.fields ?? step.fields;
+  const answers = fields && validateFlowForm(fields, raw);
+  if (!answers) return { status: 'error', state, reply: definition.t('core.flow.form.invalid') };
+  return recordStepAndAdvance(definition, state, step, answers);
 }
 
 export function recordStepAndAdvance(
