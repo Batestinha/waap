@@ -1116,7 +1116,7 @@ describe('PluginManager', () => {
     });
     const manager = new PluginManager(db, TEST_PLUGIN_MANIFESTS);
 
-    await expect(manager.resolveConfig('example.plugin', 'a')).rejects.toThrow('Scope tree cycle detected at a');
+    await expect(manager.resolveConfig('example.plugin', 'a')).rejects.toThrow('Shared Settings hierarchy contains a cycle at a');
   });
 });
 

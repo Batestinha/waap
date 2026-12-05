@@ -97,18 +97,18 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const sections = asArray(options.settingsSections).map(asRecord).map(section => ({ id: stringValue(section.id, stringValue(section.title).toLowerCase().replace(/[^a-z0-9]+/g, '-')), title: stringValue(section.title), controlIds: asArray(section.controlIds).map(String) }));
   const plugin = asArray(asRecord(store.data).plugins).map(asRecord).find(row => stringValue(row.pluginId) === pluginId);
   const scopeOptions = [...(allowAccountDefault ? [{ value: '', label: 'Bot defaults · all chats' }] : []),
-    ...scopeRows.map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed shared setting') }))];
+    ...scopeRows.map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed Shared Settings entry') }))];
   const pluginNames = new Map(asArray(asRecord(store.data).plugins).map(asRecord).map(row => [stringValue(row.pluginId), stringValue(row.name, stringValue(row.pluginId))]));
   const settings = <div className="m-page">
     {!runtimeBindingId ? <Alert type="info" showIcon message="Choose a bot at the top of the page." /> : <>
       <div className="plugin-config-scope m-setting-rows">
-        <SettingRow label="Settings for" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a shared setting changes them.' : 'Each shared setting keeps its own plugin settings.'}>
+        <SettingRow label="Settings for" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a Shared Settings entry overrides them.' : 'Each Shared Settings entry keeps its own plugin settings.'}>
           <Select aria-label="Community or group" showSearch optionFilterProp="label" value={scopeId || (allowAccountDefault ? '' : undefined)}
             placeholder="Choose Shared Settings" options={scopeOptions}
             onChange={value => choose({ runtimeBindingId, scopeId: value ?? '' })} />
         </SettingRow>
       </div>
-      {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="That shared setting belongs to another bot. Choose one of this bot's." /> : null}
+      {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="That Shared Settings entry belongs to another bot. Choose one of this bot's entries." /> : null}
       {selectedSettings.data && scopeId ? <SettingRow label="Plugin enabled">
         <Switch aria-label="Plugin enabled" checked={instance?.enabled === true}
           onChange={enabled => void lifecycle.runAction({
@@ -122,7 +122,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
         pluginId={pluginId} pluginName={props.page.title} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
         onChanged={() => {}} controls={data.controls} reloadControls={controls.reload} />}</AsyncBoundary>
-        : !scopeId ? <EmptyState icon={<Package size={22} />} title="Choose where these settings apply" description="Plugins are set up separately for each shared setting, so each community can work its own way." /> : null}
+        : !scopeId ? <EmptyState icon={<Package size={22} />} title="Choose where these settings apply" description="Plugins are set up separately for each Shared Settings entry, so each community can work its own way." /> : null}
     </>}
   </div>;
   return <div className="m-page plugin-config-page">

@@ -890,7 +890,7 @@ function scopesModule(): OperatorConsoleModule {
       pages: [{
         id: 'scopes',
         title: 'Shared Settings',
-        navLabel: 'Scopes',
+        navLabel: 'Shared Settings',
         description: 'Settings shared across named groups of conversations.',
         path: '/bot/scopes',
         apiPath: '/api/v1/scopes/list',
@@ -1048,7 +1048,7 @@ function pluginsModule(): OperatorConsoleModule {
           if (key in body && body[key] !== value) throw Object.assign(new Error(`${key} differs between the query and the body.`), { statusCode: 400 });
         }
         const fields: Record<string, unknown> = { ...query, ...body };
-        if ('scopeId' in fields && fields.scopeId !== scopeId) throw Object.assign(new Error('The scope is given by the path.'), { statusCode: 400 });
+        if ('scopeId' in fields && fields.scopeId !== scopeId) throw Object.assign(new Error('Use the Shared Settings ID from the request path.'), { statusCode: 400 });
         const { runtimeBindingId } = runtimeBindingQuerySchema.parse(fields);
         return { pluginId, operation, payload: { ...fields, scopeId, runtimeBindingId }, runtime: { runtimeBindingId } };
       };

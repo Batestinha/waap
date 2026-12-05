@@ -69,7 +69,7 @@ export function createPluginConsoleArchive(input: PluginConsoleArchiveDependenci
     async exportChatSet(request) {
       const groups = await coveredGroups(request.scopeId);
       if (!groups.some(group => group.chatId === request.chatId)) {
-        throw Object.assign(new Error(`Managed group ${request.chatId} is not covered by scope ${request.scopeId}.`), { statusCode: 404 });
+        throw Object.assign(new Error(`Managed group ${request.chatId} is not covered by Shared Settings ${request.scopeId}.`), { statusCode: 404 });
       }
       if (request.maxBytes !== undefined && (!Number.isSafeInteger(request.maxBytes) || request.maxBytes <= 0)) {
         throw Object.assign(new Error('Archive size limit must be a positive integer.'), { statusCode: 400 });

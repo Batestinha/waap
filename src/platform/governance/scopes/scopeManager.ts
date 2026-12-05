@@ -497,7 +497,7 @@ export interface ScopeRenameResult {
 
 export class ScopeRenameGlobalScopeError extends Error {
   constructor(scopeId: string) {
-    super(`Cannot rename GLOBAL scope: ${scopeId}`);
+    super(`Cannot rename bot-wide settings: ${scopeId}`);
     this.name = 'ScopeRenameGlobalScopeError';
   }
 }
@@ -788,7 +788,7 @@ export class ScopeManager {
   async renameScope(scopeId: string, name: string): Promise<ScopeRenameResult | null> {
     const nextName = name.trim();
     if (!nextName) {
-      throw new Error('Scope name is required.');
+      throw new Error('Enter a name for the Shared Settings entry.');
     }
 
     const scope = await this.db.scope.findFirst({

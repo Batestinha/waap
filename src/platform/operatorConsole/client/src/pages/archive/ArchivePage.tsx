@@ -285,7 +285,7 @@ function ArchiveManagementPage(props: RoutedPageProps): ReactElement {
             <ArchiveSummary data={data} onRefresh={() => { archive.reload(); groupTree.reload(); }} />
             {showPolicy ? <>
             <ArchivePolicy policy={data.policy} runtimeBindingId={runtimeBindingId} onChanged={archive.reload}
-              scopes={asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed shared setting') }))} />
+              scopes={asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed Shared Settings entry') }))} />
             <Section title="Policy for Shared Settings">
               <Select className="full-width" aria-label="Shared Settings entry" placeholder="Choose Shared Settings"
                 value={scopeId} showSearch optionFilterProp="label" options={asArray(scopes.data).map(asRecord).map(entry => ({
@@ -435,7 +435,7 @@ function ArchiveHistoryBackfillCard(props: {
           />
         </Space>
         <ArchiveHistorySelectionSection
-          title="Groups in shared settings"
+          title="Groups covered by Shared Settings"
           groups={scopedGroups}
           placeholder="Select groups"
           selectedChatIds={props.selectedChatIds}
@@ -443,7 +443,7 @@ function ArchiveHistoryBackfillCard(props: {
         />
         {unscopedManagedGroups.length > 0 ? (
           <ArchiveHistorySelectionSection
-            title="Managed groups without shared settings"
+            title="Managed groups without Shared Settings"
             groups={unscopedManagedGroups}
             placeholder="Select groups"
             selectedChatIds={props.selectedChatIds}
@@ -870,7 +870,7 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
   const { message } = App.useApp();
   const record = asRecord(props.policy);
   const scopeIds = asArray(record.scopeIds).map(String);
-  const scopeOptions = [...props.scopes, ...scopeIds.filter(id => !props.scopes.some(scope => scope.value === id)).map(id => ({ value: id, label: 'A shared setting that no longer exists' }))];
+  const scopeOptions = [...props.scopes, ...scopeIds.filter(id => !props.scopes.some(scope => scope.value === id)).map(id => ({ value: id, label: 'A Shared Settings entry that no longer exists' }))];
   return (
     <Section title="What the bot keeps" description="Which conversations the archive stores, who can read them, and for how long. Changes save straight away.">
       <Form
@@ -907,7 +907,7 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
         }}
       >
         <Form.Item className="schema-form-item schema-form-item-inline" name="archiveAllManagedGroups" label="Archive every managed group" valuePropName="checked"
-          extra="Keeps messages from every group the bot manages, even when a shared setting has archiving turned off.">
+          extra="Keeps messages from every group the bot manages, even when a Shared Settings entry has archiving turned off.">
           <Switch />
         </Form.Item>
         <Form.Item className="schema-form-item schema-form-item-inline" name="archivePrivateChats" label="Archive private chats" valuePropName="checked"
@@ -915,7 +915,7 @@ function ArchivePolicy(props: { policy: unknown; runtimeBindingId: string; onCha
           <Switch />
         </Form.Item>
         <Form.Item className="schema-form-item schema-form-item-inline" name="communityMemberAccess" label="Let community members read their groups" valuePropName="checked"
-          extra="Community members can read the archives of the community's groups, even where a shared setting turns this off.">
+          extra="Community members can read the archives of the community's groups, even where a Shared Settings entry turns this off.">
           <Switch />
         </Form.Item>
         <Form.Item className="schema-form-item schema-form-item-inline" name="retentionDays" label="Keep messages for"

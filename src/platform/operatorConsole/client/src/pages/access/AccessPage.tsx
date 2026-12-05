@@ -47,7 +47,7 @@ export function AccessPage(props: RoutedPageProps): ReactElement {
       {data => <ReadOnlyRoles roles={asArray(data.roles).map(asRecord)} />}
     </AsyncBoundary>;
   }
-  const scopeOptions: ScopeOption[] = asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed shared setting') }));
+  const scopeOptions: ScopeOption[] = asArray(scopes.data).map(asRecord).map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed Shared Settings entry') }));
 
   return (
     <>
@@ -137,7 +137,7 @@ function AccessOverview(props: { data: Record<string, unknown>; subowners: unkno
   const assignments = asArray(props.data.assignments).map(asRecord);
   const overrides = asArray(props.data.overrides).map(asRecord);
   return <>
-    <DetailHeader leading={<RowIcon><ShieldCheck size={18} /></RowIcon>} title="Bot access" subtitle="Who can manage the bot, and what they may do in each shared setting." />
+    <DetailHeader leading={<RowIcon><ShieldCheck size={18} /></RowIcon>} title="Bot access" subtitle="Who can manage the bot, and what they may do in each Shared Settings entry." />
     <DetailBody>
       <Section title="Subowners" description="People who can manage this bot like an owner. Make someone a subowner from their page.">
         {props.subowners.length ? <div className="m-list">{props.subowners.map((row, index) => {
@@ -176,7 +176,7 @@ function PersonDetail(props: {
   const [overrideForm] = Form.useForm();
   const [checkForm] = Form.useForm();
   const confirmFor = (title: string, content: string) => ({ confirm: true, confirmTitle: title, confirmContent: content });
-  const scopeLabel = (id: unknown) => props.scopes.find(scope => scope.value === id)?.label ?? (id ? 'A shared setting' : 'Everywhere');
+  const scopeLabel = (id: unknown) => props.scopes.find(scope => scope.value === id)?.label ?? (id ? 'A Shared Settings entry' : 'Everywhere');
   const override = async (actionId: 'permission.allow' | 'permission.deny' | 'permission.clearOverride') => {
     const values = await overrideForm.validateFields();
     const verb = actionId === 'permission.allow' ? 'Always allow' : actionId === 'permission.deny' ? 'Never allow' : 'Remove the exception for';

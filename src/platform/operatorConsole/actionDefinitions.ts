@@ -457,7 +457,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'group.participants.promote',
     title: 'Promote participant to admin',
-    description: 'The selected bot makes one participant of its group an admin. Policy: only bots are admins of scoped groups.',
+    description: 'The selected bot makes one participant a WhatsApp admin. Community policy may reserve WhatsApp admin for the bots.',
     domain: 'groups',
     commands: [],
     mutation: 'durable',
@@ -615,7 +615,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
 
   action({
     id: 'scope.list',
-    title: 'List scopes',
+    title: 'List Shared Settings',
     description: 'List Shared Settings entries.',
     domain: 'scopes',
     commands: [],
@@ -625,7 +625,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'scope.dump',
-    title: 'Dump scopes',
+    title: 'View Shared Settings details',
     description: 'Read the details of Shared Settings entries.',
     domain: 'scopes',
     commands: [],
@@ -832,7 +832,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'permission.reconcileAllows',
     title: 'Reconcile allowed identities',
-    description: 'Atomically replace the explicit allow overrides for one permission and scope.',
+    description: 'Replace the explicit allow overrides for one permission in these Shared Settings.',
     domain: 'permissions',
     commands: [],
     mutation: 'durable',
@@ -940,8 +940,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     ['language.list', '/language list', 'Read installed language packs.', 'none'],
     ['language.validate', '/language validate', 'Validate a language pack directory.', 'none'],
     ['language.install', '/language install', 'Install a language pack from a server path.', 'durable'],
-    ['language.enable', '/language enable', 'Enable a locale for a language-pack scope.', 'durable'],
-    ['language.disable', '/language disable', 'Disable a locale for a language-pack scope.', 'durable'],
+    ['language.enable', '/language enable', 'Enable a locale for a language-pack target.', 'durable'],
+    ['language.disable', '/language disable', 'Disable a locale for a language-pack target.', 'durable'],
     ['language.uninstall', '/language uninstall', 'Uninstall a language pack locale.', 'durable'],
     ['language.set', '/language set', 'Set a locale preference.', 'durable'],
     ['language.revision.retry', '/language revision retry', 'Retry a language pack revision.', 'durable'],
@@ -978,7 +978,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'official.sticker-thief.reimportArchive',
     title: 'Re-import stickers from archive',
-    description: 'List the scope\'s chat archive again now and collect any stickers that were missed; stickers already collected are skipped.',
+    description: 'Collect any missed stickers from the archives covered by these Shared Settings.',
     domain: 'official-plugin-settings',
     commands: [],
     mutation: 'durable',
@@ -1047,11 +1047,11 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     ['plugin.installSource', '/plugin install-source', 'Install a plugin from an explicit source.', 'plugin.install'],
     ['plugin.update', '/plugin update', 'Update a plugin package.', 'plugin.update'],
     ['plugin.remove', '/plugin remove', 'Remove a plugin package; purge plugin data only when explicitly requested.', 'plugin.remove'],
-    ['plugin.enable', '/plugin enable', 'Enable a plugin for a scope.', 'plugin.enable'],
-    ['plugin.disable', '/plugin disable', 'Disable a plugin for a scope.', 'plugin.enable'],
-    ['plugin.config', '/plugin config', 'Configure a plugin for a scope.', 'plugin.configure'],
+    ['plugin.enable', '/plugin enable', 'Enable a plugin in Shared Settings.', 'plugin.enable'],
+    ['plugin.disable', '/plugin disable', 'Disable a plugin in Shared Settings.', 'plugin.enable'],
+    ['plugin.config', '/plugin config', 'Configure a plugin in Shared Settings.', 'plugin.configure'],
     ['plugin.configUnset', '/plugin config-unset', 'Unset a plugin config key.', 'plugin.configure'],
-    ['plugin.configReset', '/plugin config-reset', 'Reset plugin scope config.', 'plugin.configure'],
+    ['plugin.configReset', '/plugin config-reset', 'Reset a plugin’s Shared Settings configuration.', 'plugin.configure'],
     ['plugin.verify', '/plugin verify', 'Verify a plugin package.', 'plugin.trust'],
     ['plugin.trust', '/plugin trust', 'Set plugin trust level.', 'plugin.trust']
   ] as const).map(([id, command, description, permission]) => action({

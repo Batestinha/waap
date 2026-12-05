@@ -124,15 +124,15 @@ export async function planScopeAccountTransfer(db: Db, input: {
   hostRoles?: ((bindingId: string) => Promise<ScopeTransferHostRoles | undefined>) | undefined;
 }): Promise<ScopeTransferPlan> {
   const scope = await db.scope.findUnique({ where: { id: input.scopeId }, select: { id: true, name: true, whatsAppAccountId: true } });
-  if (!scope) throw new Error(`Unknown scope: ${input.scopeId}`);
+  if (!scope) throw new Error(`Shared Settings entry not found: ${input.scopeId}`);
   const sourceBinding = await db.runtimeBinding.findUnique({ where: { whatsAppAccountId: scope.whatsAppAccountId }, select: { id: true } });
-  if (!sourceBinding) throw new Error(`The scope's account ${scope.whatsAppAccountId} has no runtime binding.`);
+  if (!sourceBinding) throw new Error(`This Shared Settings entry belongs to account ${scope.whatsAppAccountId}, which has no runtime binding.`);
   const from = await endpointFor(db, sourceBinding.id);
   const to = await endpointFor(db, input.toBindingId);
   const blockers: string[] = [];
   const notes: string[] = [];
-  if (from.bindingId === to.bindingId) blockers.push('The scope already belongs to the target account.');
-  if (from.desiredRunning) blockers.push(`Stop the source runtime ${from.bindingId} first: its bot must not act on the scope while it moves.`);
+  if (from.bindingId === to.bindingId) blockers.push('This Shared Settings entry already belongs to the target account.');
+  if (from.desiredRunning) blockers.push(`Stop the source runtime ${from.bindingId} first: its bot must stop using these Shared Settings while they move.`);
   if (!to.botIdentityId) blockers.push(`The target account ${to.accountId} has no linked bot identity.`);
   if (input.hostRoles && from.bindingId !== to.bindingId) {
     const roles = await input.hostRoles(from.bindingId).catch(() => undefined);
@@ -140,10 +140,10 @@ export async function planScopeAccountTransfer(db: Db, input: {
       notes.push(`The source's host roles could not be read; check its archive website and login-code sender settings before applying.`);
     } else {
       if (roles.chatArchiveScopeIds.includes(scope.id)) {
-        blockers.push(`The source bot's members' archive website serves this scope (its archive website scope list): move the website role to the target first, or the source bot cannot start after the move.`);
+        blockers.push(`The source bot’s member archive site serves these Shared Settings. Move the website role to the target first so the source bot can start after the move.`);
       }
       if (roles.registrationSender && await isRegistrationScope(db, scope.id)) {
-        blockers.push(`The source bot is the login-code and registration sender and this scope is one of its registration scopes: move the platform roles (login-code sender, workspace connector, registration provisioner) to the target first, or login codes and registration stop.`);
+        blockers.push(`The source bot handles login codes and registration for these Shared Settings. Move the login-code sender, Workspace connector and registration provisioner roles to the target first to keep both services working.`);
       }
     }
   }
@@ -158,7 +158,7 @@ export async function planScopeAccountTransfer(db: Db, input: {
     orderBy: { id: 'asc' }
   });
   const foreign = links.filter((link) => link.group.runtimeBindingId !== from.bindingId);
-  if (foreign.length) blockers.push(`${foreign.length} group link(s) of the scope are not on the source binding.`);
+  if (foreign.length) blockers.push(`${foreign.length} group links in these Shared Settings are outside the source runtime.`);
   const chatIds = links.map((link) => link.group.chatId);
   const targets = await db.groupRegistry.findMany({
     where: { runtimeBindingId: to.bindingId, chatId: { in: chatIds } },
@@ -189,7 +189,7 @@ export async function planScopeAccountTransfer(db: Db, input: {
   const notAdmin = groups.filter((group) => group.enrollmentStatus === 'ENROLLED' && group.targetAdmin !== true);
   if (notAdmin.length) notes.push(`The target bot is not a known admin of ${notAdmin.length} managed group(s): ${notAdmin.map((group) => group.displayName).join(', ')}. Their links move; the bot acts there once it is admin.`);
   const targetScopeLinks = await db.scopeGroup.count({ where: { scopeId: scope.id, group: { runtimeBindingId: to.bindingId } } });
-  if (targetScopeLinks) blockers.push(`The scope already has ${targetScopeLinks} group link(s) on the target binding.`);
+  if (targetScopeLinks) blockers.push(`These Shared Settings already have ${targetScopeLinks} group link(s) on the target binding.`);
 
   const rootGroupIds = links.filter((link) => link.directlyAttached).map((link) => link.group.id);
   const grants = await db.topologyCoverageGrant.findMany({
@@ -216,8 +216,8 @@ export async function planScopeAccountTransfer(db: Db, input: {
   const legacyDerived = links.filter((link) => link.inheritedFromCommunityGroup && !link.derivedByPluginId).length;
   if (legacyDerived) blockers.push(`${legacyDerived} inherited link(s) were derived by the host, not a plugin: convert the source's topology coverage to its plugin first.`);
   const outboxInFlight = await db.outboxMessage.count({ where: { runtimeBindingId: from.bindingId, chatId: { in: chatIds }, status: { in: ['PENDING', 'RETRYING'] } } });
-  if (outboxInFlight) blockers.push(`${outboxInFlight} outgoing message(s) to the scope's chats are still pending on the source; let them finish or cancel them first.`);
-  notes.push('After apply, start the target runtime before opening the scope in the console: the console routes scope pages and plugin operations through the owning account.');
+  if (outboxInFlight) blockers.push(`${outboxInFlight} outgoing messages to chats covered by these Shared Settings are pending on the source. Let them finish or cancel them first.`);
+  notes.push('After the move, start the target runtime before opening these Shared Settings in the console. The console sends page and plugin requests through the bot that owns the entry.');
   notes.push("WhatsApp sees the target bot as a new sender. Its private-message guard starts empty: someone who runs a command becomes a requester for a few hours and only waits behind the hourly new-chat budget, but unsolicited private messages (newcomer welcomes, private reminders, nudges) to people who never wrote to the target bot are capped as first contacts per day. Contacts are not copied: that would bypass the guard.");
   notes.push("Plugin jobs and plugin databases move in their own steps (jobs: stop the source first; databases: each plugin's onScopeTransfer).");
 
@@ -240,9 +240,9 @@ export async function planScopeAccountTransfer(db: Db, input: {
     db.workflowRun.count({ where: { ...sourceScoped, status: { notIn: ['completed', 'failed', 'cancelled'] } } }),
     db.waChatArchiveScopeLink.count({ where: { runtimeBindingId: from.bindingId, scopeId: scope.id, validUntil: null } })
   ]);
-  if (localeSource && localeTarget) blockers.push('Both accounts have a language preference for the scope.');
-  if (personality > 1) blockers.push('The scope has more than one assistant personality.');
-  if (personality && targetPersonality) notes.push("The target bot already has an assistant personality for the scope; the source's is left as it is.");
+  if (localeSource && localeTarget) blockers.push('Both accounts have a language preference for these Shared Settings.');
+  if (personality > 1) blockers.push('These Shared Settings have more than one assistant personality.');
+  if (personality && targetPersonality) notes.push("The target bot already has an assistant personality for these Shared Settings. The source personality stays with the source bot.");
 
   const body = {
     schemaVersion: 1 as const,
@@ -283,7 +283,7 @@ export async function applyScopeAccountTransfer(db: Db, input: {
   hostRoles?: ((bindingId: string) => Promise<ScopeTransferHostRoles | undefined>) | undefined;
 }): Promise<ScopeTransferReceipt> {
   const plan = await planScopeAccountTransfer(db, input);
-  if (plan.fingerprint !== input.fingerprint) throw new Error('The scope changed since the plan was made. Plan again and review it.');
+  if (plan.fingerprint !== input.fingerprint) throw new Error('The Shared Settings changed after this transfer was planned. Generate a new plan and review it.');
   if (plan.blockers.length) throw new Error(`Refusing to transfer: ${plan.blockers.join(' ')}`);
   const now = input.now ?? new Date();
   const to = await endpointFor(db, input.toBindingId);
@@ -414,7 +414,7 @@ export async function rollbackScopeAccountTransfer(db: Db, input: { transferId: 
     if (record.status !== 'applied' || !record.receiptJson) throw new Error(`Transfer ${record.id} is ${record.status}; only an applied transfer can be rolled back.`);
     const receipt = record.receiptJson as unknown as ScopeTransferReceipt;
     const scope = await tx.scope.findUniqueOrThrow({ where: { id: record.scopeId }, select: { whatsAppAccountId: true } });
-    if (scope.whatsAppAccountId !== record.toAccountId) throw new Error('The scope no longer belongs to the transfer target.');
+    if (scope.whatsAppAccountId !== record.toAccountId) throw new Error('The Shared Settings entry no longer belongs to the transfer target.');
     const fromBinding = await tx.runtimeBinding.findUniqueOrThrow({ where: { id: record.fromBindingId }, select: { account: { select: { identityId: true } } } });
 
     await tx.scope.update({ where: { id: record.scopeId }, data: { whatsAppAccountId: record.fromAccountId } });

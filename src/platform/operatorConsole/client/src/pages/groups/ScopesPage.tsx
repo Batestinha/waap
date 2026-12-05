@@ -126,7 +126,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                   action={<Button danger icon={<Trash2 size={15} />} onClick={() => setScopeActionDrawer('delete')}>Delete</Button>} />
               </DangerZone> : null}
             </DetailBody>
-          </> : <EmptyState icon={<Settings size={22} />} title="Pick a shared setting" description="Each shared setting holds the plugins, access, language and archive rules for a set of chats." />}
+          </> : <EmptyState icon={<Settings size={22} />} title="Choose Shared Settings" description="Each Shared Settings entry holds the plugins, access, language and archive rules for a set of chats." />}
         />
       </div>
       <CreateScopeDrawer open={scopeActionDrawer === 'create'} onClose={() => setScopeActionDrawer(null)} runAction={actions.runAction} onCreated={setSelectedScopeId} />
@@ -183,7 +183,7 @@ function ScopeHierarchy(props: {
       <Input.Search
         allowClear
         value={query}
-        placeholder="Find a shared setting"
+        placeholder="Find a Shared Settings entry"
         onChange={(event) => setQuery(event.target.value)}
       />
       {treeData.length ? (
@@ -293,7 +293,7 @@ function RenameScopeDrawer(props: {
         <Form<RenameScopeFormValues> layout="vertical" form={form} onFinish={(values) => void props.runAction({
           actionId: 'scope.rename',
           body: { scopeId, name: values.name },
-          successMessage: 'Scope name saved.',
+          successMessage: 'Shared Settings name saved.',
           onSuccess: () => {
             form.resetFields();
             props.onClose();
@@ -364,7 +364,7 @@ function DuplicateScopeDrawer(props: {
       confirm: true,
       confirmTitle: 'Duplicate Shared Settings',
       confirmContent: `Create "${values.name}" from ${scopeLabel(props.source)}? Selected copies: ${selectedSummary}.`,
-      successMessage: 'Scope duplicated.',
+      successMessage: 'Shared Settings duplicated.',
       onSuccess: (result) => {
         const createdScopeId = stringValue(asRecord(asRecord(result).scope).id);
         if (createdScopeId) {
@@ -714,7 +714,7 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
             <EntityRow key={pluginId || index} className="scope-plugin-row"
               leading={<RowIcon tone={enabled ? 'neutral' : 'warning'}><Puzzle size={17} /></RowIcon>}
               title={pluginName}
-              subtitle={stringValue(plugin.description, 'Settings and tools for this shared setting.')}
+              subtitle={stringValue(plugin.description, 'Settings and tools for these Shared Settings.')}
               meta={<StatusLabel tone={enabled ? 'ok' : 'neutral'}>{enabled ? 'On' : 'Off'}</StatusLabel>}
               trailing={<Space size={4} wrap>
                 {quotaRows.length ? <PluginQuotaUsageDrawer pluginId={pluginId} scopeId={scopeId} rows={quotaRows} /> : null}

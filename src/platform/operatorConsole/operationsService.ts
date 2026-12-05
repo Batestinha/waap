@@ -1825,7 +1825,7 @@ export class OperatorConsoleOperationsService {
       select: { configJson: true, scope: { select: { whatsAppAccountId: true } } }
     });
     if (!instance || instance.scope.whatsAppAccountId !== context.whatsAppAccountId) {
-      throw httpError(404, 'AI Assistant is not configured in the selected scope.');
+      throw httpError(404, 'AI Assistant is not configured in these Shared Settings.');
     }
     const updated = withAssistantAcknowledgement(instance.configJson, input.text, input.delaySeconds);
     const actorIdentityId = await this.ensureOperatorConsoleMachineActorIdentityId();
@@ -2228,14 +2228,14 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.scopeTimezone.parse(body);
         const context = await this.runtimeContextFromBody(input);
         const result = await this.scopeManagerForRuntime(context).setTimezone(input.scopeId, input.timezone);
-        if (!result) throw httpError(404, `Unknown scope: ${input.scopeId}`);
+        if (!result) throw httpError(404, `Shared Settings entry not found: ${input.scopeId}`);
         return result;
       }
       case 'scope.aiLocality': {
         const input = actionSchemas.scopeAiLocality.parse(body);
         const context = await this.runtimeContextFromBody(input);
         const result = await this.scopeManagerForRuntime(context).setAiLocality(input.scopeId, input.locality);
-        if (!result) throw httpError(404, `Unknown scope: ${input.scopeId}`);
+        if (!result) throw httpError(404, `Shared Settings entry not found: ${input.scopeId}`);
         return result;
       }
       case 'scope.rename': {
@@ -2244,7 +2244,7 @@ export class OperatorConsoleOperationsService {
         try {
           const result = await this.scopeManagerForRuntime(context).renameScope(input.scopeId, input.name);
           if (!result) {
-            throw httpError(404, `Unknown scope: ${input.scopeId}`);
+            throw httpError(404, `Shared Settings entry not found: ${input.scopeId}`);
           }
           return result;
         } catch (error) {
@@ -2259,10 +2259,10 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.scopeMemberCollection.parse(body);
         try {
           const result = await this.scopeManagerForRuntime(context).setMemberCollection(input.scopeId, input.memberCollection);
-          if (!result) throw httpError(404, `Unknown scope: ${input.scopeId}`);
+          if (!result) throw httpError(404, `Shared Settings entry not found: ${input.scopeId}`);
           return result;
         } catch (error) {
-          if (error instanceof ScopeRenameGlobalScopeError) throw httpError(400, 'The global scope is not a member collection.');
+          if (error instanceof ScopeRenameGlobalScopeError) throw httpError(400, 'Bot-wide settings do not have a contact list.');
           throw error;
         }
       }
@@ -2685,7 +2685,7 @@ export class OperatorConsoleOperationsService {
       select: { id: true }
     });
     if (!scope) {
-      throw httpError(404, `Unknown scope: ${scopeId}`);
+      throw httpError(404, `Shared Settings entry not found: ${scopeId}`);
     }
   }
 
@@ -4605,7 +4605,7 @@ function permissionActionResultOrThrow<T extends { ok: boolean }>(result: T): T 
     case 'unknown-permission':
       throw httpError(404, `Unknown permission action: ${failure.action ?? 'unknown'}.`);
     case 'scope-not-found':
-      throw httpError(404, `Unknown scope: ${failure.scopeId ?? 'global'}.`);
+      throw httpError(404, `Shared Settings entry not found: ${failure.scopeId ?? 'global'}.`);
     case 'principal-not-found':
       throw httpError(404, `Unknown identity: ${failure.targetWid ?? 'unknown'}.`);
     case 'identity-not-found':

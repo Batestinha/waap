@@ -58,7 +58,7 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
   if (!path) return <Empty description="Choose a linked account to view statistics." />;
   return <div className="statistics-page">
     <Space wrap>
-      <Select aria-label="Statistics scope" value={view==='crew'?'crew/'+crew:view}
+      <Select aria-label="Accounts included in statistics" value={view==='crew'?'crew/'+crew:view}
         options={[{value:'account',label:'Selected account'},...(state.data?.canAggregate ? [
           ...state.data.crews.map(c=>({value:'crew/'+c.id,label:c.label+' · Crew'})),{value:'all',label:'All accounts'}] : [])]}
         onChange={v=>filter({statsView:v.startsWith('crew/')?'crew':v,crew:v.startsWith('crew/')?v.slice(5):''})} />
