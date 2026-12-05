@@ -3,8 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { registerGroupCommands } from '../src/adminBot/commands/groupCommands';
 import {
   GroupManager,
-  type GroupInspectionSummary,
-  type GroupListResult
+  type GroupInspectionSummary
 } from '../src/platform/governance/groups/groupManager';
 import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { parseCommand } from '../src/adminBot/router/commandParser';
@@ -44,27 +43,25 @@ describe('group inspection commands', () => {
       accessPlanes: []
     }, testTranslator()).join('\n');
 
-    expect(adminHelp).toContain('/gm list [status|scopeId] - List groups.');
     expect(adminHelp).toContain('/gm status [chatId] - Show group status.');
     expect(adminHelp).toContain('/gm ignored - List ignored groups.');
-    expect(contactHelp).not.toContain('/gm list');
     expect(contactHelp).not.toContain('/gm status');
     expect(contactHelp).not.toContain('/gm ignored');
   });
 
   it('does not execute inspection handlers when central authorization denies access', async () => {
-    const listGroups = vi.fn(async (): Promise<GroupListResult> => ({ ok: true, groups: [] }));
+    const getGroupStatus = vi.fn(async () => null);
     const router = new CommandRouter({
       authorize: async () => ({ allowed: false, reason: 'denied' }),
       enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
     } as never);
-    registerGroupCommands(router, { listGroups } as unknown as GroupManager);
+    registerGroupCommands(router, { getGroupStatus } as unknown as GroupManager);
 
-    await expect(route(router, '/gm list', privateMessage())).resolves.toMatchObject({
+    await expect(route(router, `/gm status ${GROUP_CHAT_ID}`, privateMessage())).resolves.toMatchObject({
       handled: true,
       response: { kind: 'text', text: 'denied' }
     });
-    expect(listGroups).not.toHaveBeenCalled();
+    expect(getGroupStatus).not.toHaveBeenCalled();
   });
 
   it('deletes vanished WhatsApp groups from the management registry', async () => {
@@ -125,64 +122,6 @@ describe('group inspection commands', () => {
       }
     });
     expect(db.groupRegistry.delete).toHaveBeenCalledWith({ where: { id: 'group-1' } });
-  });
-
-  it('lists groups, passes filters, handles unknown filters, and truncates output', async () => {
-    const listGroups = vi.fn(async (): Promise<GroupListResult> => ({
-      ok: true,
-      groups: [
-        groupSummary({
-          displayName: 'Ops Group',
-          enrollmentStatus: EnrollmentStatus.ENROLLED,
-          managementMode: ManagementMode.MANAGE,
-          scopes: [{ id: 'scope-1', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE, directlyAttached: true }]
-        })
-      ]
-    }));
-    const router = groupRouter({ listGroups });
-
-    await expect(route(router, '/gm list', privateMessage())).resolves.toMatchObject({
-      response: {
-        kind: 'text',
-        text: 'Ops Group (120363427548927966@g.us) status=ENROLLED managed=yes ignored=no community=unknown scopes=Ops(scope-1, kind=GROUP_BUNDLE) updated=2026-06-10T01:00:00.000Z'
-      }
-    });
-    expect(listGroups).toHaveBeenLastCalledWith(undefined);
-
-    await route(router, '/gm list enrolled', privateMessage());
-    expect(listGroups).toHaveBeenLastCalledWith('enrolled');
-
-    await route(router, '/gm list scope-1', privateMessage());
-    expect(listGroups).toHaveBeenLastCalledWith('scope-1');
-
-    listGroups.mockResolvedValueOnce({ ok: false, filter: 'missing', statuses: ['DISCOVERED', 'ENROLLED', 'IGNORED', 'LEFT'] });
-    await expect(route(router, '/gm list missing', privateMessage())).resolves.toMatchObject({
-      response: {
-        kind: 'text',
-        text: 'Unknown group filter: missing. Use one of DISCOVERED|ENROLLED|IGNORED|LEFT or an existing scopeId.'
-      }
-    });
-
-    listGroups.mockResolvedValueOnce({ ok: true, groups: [] });
-    await expect(route(router, '/gm list', privateMessage())).resolves.toMatchObject({
-      response: { kind: 'text', text: 'No known groups found.' }
-    });
-
-    listGroups.mockResolvedValueOnce({
-      ok: true,
-      groups: Array.from({ length: 81 }, (_, index) =>
-        groupSummary({
-          chatId: `120363427548927${index.toString().padStart(3, '0')}@g.us`,
-          displayName: `Group ${index.toString().padStart(3, '0')}`
-        })
-      )
-    });
-    const result = await route(router, '/gm list', privateMessage());
-    if (result.response?.kind !== 'text' || typeof result.response.text !== 'string') {
-      throw new Error('expected text response');
-    }
-    expect(result.response.text).toContain('Output truncated after 80 line(s).');
-    expect(result.response.text.split('\n')).toHaveLength(81);
   });
 
   it('shows current group status, explicit status, private usage, and not-found responses', async () => {
@@ -265,63 +204,6 @@ describe('group inspection commands', () => {
     listIgnoredGroups.mockResolvedValueOnce([]);
     await expect(route(router, '/gm ignored', privateMessage())).resolves.toMatchObject({
       response: { kind: 'text', text: 'No ignored groups found.' }
-    });
-  });
-
-  it('shows and mutates community inheritance policy', async () => {
-    const getCommunityInheritancePolicy = vi.fn(async () => ({
-      kind: 'ok' as const,
-      policy: {
-        communityChatId: GROUP_CHAT_ID,
-        communityName: 'Ops Community',
-        enabled: true,
-        inheritedScopes: [{ id: 'scope-community', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE }],
-        updatedAt: new Date('2026-06-10T04:00:00.000Z')
-      }
-    }));
-    const setCommunityInheritanceEnabled = vi.fn(async () => ({
-      kind: 'updated' as const,
-      policy: {
-        communityChatId: GROUP_CHAT_ID,
-        communityName: 'Ops Community',
-        enabled: false,
-        inheritedScopes: [{ id: 'scope-community', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE }],
-        updatedAt: new Date('2026-06-10T05:00:00.000Z')
-      }
-    }));
-    const router = groupRouter({
-      getCommunityInheritancePolicy,
-      setCommunityInheritanceEnabled
-    });
-
-    await expect(route(router, `/gm community-policy ${GROUP_CHAT_ID}`, privateMessage())).resolves.toMatchObject({
-      response: {
-        kind: 'text',
-        text: 'community=Ops Community(120363427548927966@g.us) inheritance=on scopes=Ops(scope-community) updated=2026-06-10T04:00:00.000Z'
-      }
-    });
-
-    await expect(route(router, `/gm community-inherit ${GROUP_CHAT_ID} off`, privateMessage())).resolves.toMatchObject({
-      response: {
-        kind: 'text',
-        text: 'Updated community inheritance policy: community=Ops Community(120363427548927966@g.us) inheritance=off scopes=Ops(scope-community) updated=2026-06-10T05:00:00.000Z'
-      }
-    });
-    expect(setCommunityInheritanceEnabled).toHaveBeenLastCalledWith(GROUP_CHAT_ID, false, 'admin@c.us', expect.any(MockTransportAdapter));
-
-  });
-
-  it('validates community inheritance command inputs and mutation failures', async () => {
-    const router = groupRouter({
-      getCommunityInheritancePolicy: vi.fn(async () => ({ kind: 'not-found' as const, chatId: GROUP_CHAT_ID })),
-      setCommunityInheritanceEnabled: vi.fn()
-    });
-
-    await expect(route(router, '/gm community-policy', privateMessage())).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Usage: /gm community-policy chatId' }
-    });
-    await expect(route(router, `/gm community-inherit ${GROUP_CHAT_ID} maybe`, privateMessage())).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Usage: /gm community-inherit chatId on|off' }
     });
   });
 
@@ -1678,16 +1560,6 @@ function groupRouter(overrides: Partial<GroupManager>): CommandRouter {
     enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never);
   registerGroupCommands(router, {
-    discover: vi.fn(async () => []),
-    addCurrentGroup: vi.fn(),
-    syncCurrentGroupMembers: vi.fn(),
-    newScope: vi.fn(),
-    attach: vi.fn(),
-    detach: vi.fn(),
-    setMode: vi.fn(),
-    health: vi.fn(),
-    markLeft: vi.fn(),
-    listGroups: vi.fn(async (): Promise<GroupListResult> => ({ ok: true, groups: [] })),
     getGroupStatus: vi.fn(async () => null),
     listIgnoredGroups: vi.fn(async () => []),
     ...overrides
@@ -1841,13 +1713,6 @@ function testTranslator(): TranslateFn {
     'core.help.noneAvailable': 'Help\nNo commands are available for your current access plane.',
     'core.help.dangerousSuffix': ' [dangerous]',
     'core.help.family.groupManagement': 'Group management',
-    'core.help.description.groupList': 'List groups.',
-    'core.help.description.groupDiscover': 'Discover groups.',
-    'core.help.description.groupAdd': 'Add group.',
-    'core.help.description.groupNewScope': 'New scope.',
-    'core.help.description.groupAttach': 'Attach group.',
-    'core.help.description.groupDetach': 'Detach group.',
-    'core.help.description.groupMode': 'Set mode.',
     'core.help.description.groupStatus': 'Show group status.',
     'core.help.description.groupHealth': 'Health.',
     'core.help.description.groupLeave': 'Leave.',

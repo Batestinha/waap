@@ -210,7 +210,6 @@ const CORE_HELP_HIERARCHY: Readonly<Record<string, { featureId: string; topicId:
   'core.help.family.access': { featureId: 'access-control', topicId: 'accounts' },
   'core.help.family.permissions': { featureId: 'access-control', topicId: 'permissions' },
   'core.help.family.groupManagement': { featureId: 'managed-groups', topicId: 'groups' },
-  'core.help.family.scopes': { featureId: 'managed-groups', topicId: 'scopes' },
   'core.help.family.audit': { featureId: 'audit', topicId: 'audit' },
   'core.help.family.ops': { featureId: 'operations', topicId: 'runtime-operations' },
   'core.help.family.chatArchive': { featureId: 'chat-archive', topicId: 'chat-archive' },

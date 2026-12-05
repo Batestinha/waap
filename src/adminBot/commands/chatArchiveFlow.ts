@@ -56,17 +56,13 @@ const contentValueSchema = z.object({
   chatIds: z.array(z.string().min(1)).min(1),
   content: z.enum(['full', 'snippet', 'both']).optional()
 }).strict();
+// Older sessions may carry fields for the retired subscription menu.
 const flowCopySchema = z.object({
   webLabel: z.string().optional(),
-  deliveryLabel: z.string().optional(),
   sendLabel: z.string().optional(),
-  onLabel: z.string().optional(),
-  offLabel: z.string().optional(),
   recipientPrompt: z.string().optional(),
   unavailable: z.string().optional(),
   sendDone: z.string().optional(),
-  prefOn: z.string().optional(),
-  prefOff: z.string().optional(),
   chooseGroupPrompt: z.string().optional(),
   contentPrompt: z.string().optional(),
   multipleMatches: z.string().optional(),
@@ -97,13 +93,11 @@ const flowCopySchema = z.object({
   sent: z.string().trim().min(1),
   partial: z.string().trim().min(1),
   failed: z.string().trim().min(1)
-}).strict();
+});
 const pendingArchiveFlowSchema = z.object({
   version: z.literal(2),
   actorWid: z.string().trim().min(1),
   actorId: z.string().optional(),
-  memberScopeIds: z.array(z.string()).optional(),
-  memberScopeOwners: z.record(z.string()).optional(),
   webChats: z.record(z.array(z.string())).optional(),
   operatorSend: z.boolean().optional(),
   operatorSendScopes: z.array(z.string()).optional(),
@@ -117,7 +111,7 @@ const pendingArchiveFlowSchema = z.object({
   searchShortcut: z.boolean().optional(),
   selectOneChat: z.boolean().optional(),
   copy: flowCopySchema
-}).strict();
+});
 
 type PendingArchiveFlow = z.infer<typeof pendingArchiveFlowSchema>;
 
@@ -198,14 +192,12 @@ export async function startChatArchiveFlow(
   if (!actor) {
     throw new Error('Chat archive flow requires an authoritative message actor.');
   }
-  const memberScopes = await services.options?.memberScopes(actor.identityAddress.identityId).catch(() => []) ?? [];
   const pending = pendingArchiveFlowSchema.parse({
     version: 2,
     actorWid: actor.wid,
     ...(services.options ? {
       actorId: actor.identityAddress.identityId, invocationId: input.context.message.id,
       displayName: actor.identityAddress.displayName ?? undefined,
-      memberScopeOwners: Object.fromEntries(memberScopes.flatMap(scope => [scope.id, ...(scope.sourceScopeIds ?? [])].map(id => [id, scope.id]))),
       operatorSendScopes: (await Promise.all(input.scopeChoices.map(async ({ scopeId }) =>
         scopeId !== CHAT_ARCHIVE_OTHER_SCOPE_ID && await services.options!.canSend(actor.identityAddress.identityId, scopeId).catch(() => false)
           ? scopeId : undefined))).filter((scopeId): scopeId is string => Boolean(scopeId)),
@@ -328,14 +320,8 @@ export function chatArchiveFlowDefinition(
         },
         minSelections: 1,
         maxSelections: 1,
-        nextStepIdByValue: { download: FORMAT_STEP_ID, search: QUERY_STEP_ID, delivery: 'delivery', send: 'recipient' },
+        nextStepIdByValue: { download: FORMAT_STEP_ID, search: QUERY_STEP_ID, send: 'recipient' },
         privateOnly: true
-      },
-      delivery: {
-        id: 'delivery', kind: 'choice', prompt: fallback.deliveryLabel,
-        promptForState: state => copyForState(state, fallback).deliveryLabel,
-        optionsForState: state => [{ label: copyForState(state, fallback).onLabel, value: 'on' }, { label: copyForState(state, fallback).offLabel, value: 'off' }],
-        minSelections: 1, maxSelections: 1, privateOnly: true
       },
       recipient: {
         id: 'recipient', kind: 'text', nextStepId: 'send-confirm', prompt: fallback.recipientPrompt, privateOnly: true,
@@ -578,17 +564,16 @@ async function completeChatArchiveFlow(
   const choice = singleScope(snapshot.state);
   const chat = selectedCandidates.length === 1 ? selectedCandidates[0]?.chatId : undefined;
   const options = services.options;
-  if (pending?.actorId && ['web', 'delivery', 'send'].includes(action ?? '')) {
+  if (action === 'delivery') {
+    await services.flowEngine.acknowledgePromptLock(lock.flowPromptId);
+    return true;
+  }
+  if (pending?.actorId && (action === 'web' || action === 'send')) {
     const copy = copyForState(snapshot.state, archiveFlowCopy(defaultCoreT));
     let text = copy.unavailable;
     if (choice && options) {
       if (action === 'web' && chat) {
         text = await options.webLink(choice, chat, pending.actorWid, pending.actorId, 'menu') ?? text;
-      } else if (action === 'delivery') {
-        const owner = pending.memberScopeOwners?.[choice] ?? choice;
-        const current = (await options.memberScopes(pending.actorId)).find(scope => scope.id === owner && (choice === owner || scope.sourceScopeIds?.includes(choice)));
-        const value = selectedStrings(snapshot.state.data.delivery)[0];
-        if (current && (value === 'on' || value === 'off')) text = await options.preference(owner, pending.actorId, value === 'on') ? copy.prefOn : copy.prefOff;
       } else if (action === 'send' && selectedStrings(snapshot.state.data['send-confirm'])[0] === 'confirm' && chat?.endsWith('@g.us') && await options.canSend(pending.actorId, choice)
         && typeof snapshot.state.data.recipient === 'string') {
         text = await options.send(choice, chat, snapshot.state.data.recipient, snapshot.id) ? copy.sendDone : text;
@@ -805,7 +790,6 @@ function integrationChoices(state: FlowState, copy: ReturnType<typeof archiveFlo
   const oneGroup = chats.length === 1 && chats[0]!.endsWith('@g.us');
   return [
     ...(oneGroup && pending.webChats?.[scope]?.includes(chats[0]!) ? [{ label: copy.webLabel, value: 'web' }] : []),
-    ...(pending.memberScopeOwners?.[scope] || pending.memberScopeIds?.includes(scope) ? [{ label: copy.deliveryLabel, value: 'delivery' }] : []),
     ...(oneGroup && (pending.operatorSendScopes?.includes(scope) ?? pending.operatorSend) ? [{ label: copy.sendLabel, value: 'send' }] : [])
   ];
 }
@@ -829,15 +813,10 @@ function selectedStrings(value: unknown): string[] {
 function archiveFlowCopy(t: TranslateFn) {
   return {
     webLabel: t('core.archive.webLabel'),
-    deliveryLabel: t('core.archive.deliveryLabel'),
     sendLabel: t('core.archive.sendLabel'),
-    onLabel: t('core.archive.onLabel'),
-    offLabel: t('core.archive.offLabel'),
     recipientPrompt: t('core.archive.recipientPrompt'),
     unavailable: t('core.archive.unavailable'),
     sendDone: t('core.archive.sendDone'),
-    prefOn: t('core.archive.prefOn'),
-    prefOff: t('core.archive.prefOff'),
     chooseGroupPrompt: t('core.archive.flow.chooseGroupPrompt'),
     contentPrompt: t('core.archive.flow.contentPrompt'),
     multipleMatches: t('core.archive.flow.multipleMatches'),

@@ -202,14 +202,14 @@ Legacy host-process control is no longer supported. Host scripts are Compose wra
 - `/am me`, `/am inspect`, `/am sources`, `/am explain`, `/am list`, `/am refresh`, `/am refresh-contacts`
 - `/om new-owner`, `/om accept`, `/om refuse`, `/om block`, `/om unblock`, `/om list`, `/om revoke`
 - `/so list`, `/so revoke`, `/so audit`
-- `/gm list`, `/gm discover`, `/gm add-group`, `/gm new-scope`, `/gm attach`, `/gm detach`, `/gm mode`, `/gm status`, `/gm health`, `/gm leave`, `/gm restore`, `/gm ignore`, `/gm unignore`, `/gm ignored`, `/gm community-policy`, `/gm community-inherit`
-- `/scope list`, `/scope dump`, `/scope tree`, `/scope delete`
+- `/gm status`, `/gm health`, `/gm leave`, `/gm restore`, `/gm ignore`, `/gm unignore`, `/gm ignored`
 - `/audit recent`, `/audit search`, `/audit show`
 - `/ops outbox`, `/ops outbox-show`, `/ops outbox-retry`
 - `/chatarchive`
-- `/plugin list`, `/plugin wabs`, `/plugin install`, `/plugin install-source`, `/plugin enable`, `/plugin update`, `/plugin disable`, `/plugin remove`, `/plugin removal-abandon`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, `/plugin status`, `/plugin verify`, `/plugin trust`, `/plugin reload`, `/plugin test`, `/plugin explain`
+- `/subscriptions`
+- `/plugin list`, `/plugin wabs`, `/plugin install`, `/plugin install-source`, `/plugin enable`, `/plugin update`, `/plugin disable`, `/plugin remove`, `/plugin removal-abandon`, `/plugin config`, `/plugin config-unset`, `/plugin config-reset`, `/plugin status`, `/plugin verify`, `/plugin trust`, `/plugin reload`, `/plugin explain`
 - `/language list`, `/language install`, `/language validate`, `/language enable`, `/language disable`, `/language uninstall`, `/language set`, `/language reload`, `/language status`
-- `/pm roles`, `/pm grant`, `/pm revoke`, `/pm allow`, `/pm deny`, `/pm clear-override`, `/pm assignments`, `/pm overrides`, `/pm effective`, `/pm matrix`, `/pm who-can`, `/pm why`, `/pm simulate`
+- `/pm roles`, `/pm assignments`, `/pm overrides`, `/pm effective`, `/pm matrix`, `/pm who-can`, `/pm why`, `/pm simulate`
 <!-- runtime-command-list:end -->
 
 `/help` may be invoked by any known account in private chat or from a managed group. The bot continues the help conversation privately and normally returns one compact, localized feature index. Root, feature, and topic pages are replyable WhatsApp choices: vote in the poll when one is available, or reply to the numbered fallback with the local choice number. Quoted and unquoted private numeric replies both continue within the selected managed scope, while explicit paths such as `/help --page 2`, `/help community-admin`, `/help community-admin members`, and `/help community-admin remove` remain available. These paths move from feature to topic to exact usage, requirements, confirmation notes, and examples; `/help /admin remove` is an equivalent leaf lookup. Help keeps the whole list on one page whenever the numbered text fits the message budget. Each title is bold, with its description underneath and a blank line between entries. Longer lists page at entry boundaries. A leaf contains one action and at most three examples. The catalog resolves inherited plugin enablement and filters every node by invocation surface, access plane, principal, current group membership, effective permission, member-access configuration, and live bot capabilities. Features with no visible child are omitted, and danger/confirmation labels appear only where they help make a decision.
@@ -238,9 +238,9 @@ Completed uploads made through Piwigo's Admin or Community WebUI are also eligib
 
 Piwigo workflow state is stored transactionally in an account-scoped, plugin-owned SQLite database. There is no runtime legacy import or link/OTP compatibility path. The destructive schema-011 subject cutover is owned by the offline identity-cutover tool: it requires the reviewed schema-010 capture manifest and receipts, rejects active Gallery flows, prompts, plugin-data records, Redis jobs, and SQLite work, rehearses the exact migration, and applies only an explicitly reviewed plan. Normal bot startup never applies that operator migration. Upload recovery reuses one durable v4 remote idempotency key and proceeds only after the exact subject-bound release preflight succeeds, with staged documents retained through bounded backoff retries. WABP authenticates outbound Gallery calls with its Topomare OIDC service identity; the configured WABP and Piwigo provider namespaces pin both sides of the exchange. Piwigo-to-bot callbacks use the plugin's declared, schema-validated external actions; all require an installed plugin, and scope actions additionally require that plugin to be enabled for the requested scope.
 
-`/gm list`, `/gm status`, `/gm ignored`, `/scope list`, `/scope dump`, `/scope tree`, `/pm assignments`, `/pm overrides`, and `/pm effective` are read-only bot-admin inspection commands for group, scope, and RBAC state. `/scope dump` without arguments dumps all scope state; `/scope dump scopeId` narrows the dump to one scope. `/scope delete` is a guarded durable delete path that requires explicit confirmation and removes related scope data as part of the delete.
+`/gm status`, `/gm ignored`, `/pm assignments`, `/pm overrides`, and `/pm effective` are read-only bot-admin inspection commands. Use the Shared Settings console to inspect and manage Shared Settings.
 
-`/gm mode` and `/gm health` accept an explicit group chat id or `--group chatId`, while still falling back to the current group in group chat. `/gm restore`, `/gm ignore`, and `/gm unignore` are dangerous bot-admin group state commands. Restore changes persisted management state only; it does not rejoin WhatsApp groups, use invite links, or refresh live participant state. Ignored groups do not store reasons in the current schema.
+`/gm health` and `/gm leave` accept an explicit group chat id and fall back to the current group in group chat. `/gm health` also accepts `--group chatId`. `/gm leave`, `/gm restore`, `/gm ignore`, and `/gm unignore` are dangerous bot-admin commands that update WABP's local group registry. WhatsApp membership stays the same. The registry does not store a reason for ignoring a group.
 
 `/ops outbox` and `/ops outbox-show` are private, bounded, sanitized read-only operations commands for persisted outbox state.
 
@@ -254,7 +254,7 @@ For development, run `npm run test:fixtures` after installing dependencies. The 
 
 Existing bundled or local-catalog installations require the coordinated in-place adoption procedure before activating an image without the old payloads. Preserve plugin IDs, scope instances, raw configuration, database and session volumes, delivery receipts, and language customizations. Installing fresh defaults or uninstalling the old plugin is not an adoption procedure. Historical Gallery-to-Workspace cutover files are retained unchanged under `ops/historical/gallery-workspace-cutover` for use with their matching earlier release.
 
-`/pm grant`, `/pm revoke`, and `/pm who-can` accept an explicit scope id or `--scope scopeId`; `/pm why` and `/pm simulate` accept `--scope scopeId`. `/pm allow`, `/pm deny`, and `/pm clear-override` are dangerous bot-admin commands that create or remove explicit permission overrides.
+`/pm who-can` accepts an explicit Shared Settings ID or `--scope scopeId`. `/pm why` and `/pm simulate` accept `--scope scopeId`. Delegate Mod in Admin Assistant. Use the console permission controls to edit permission overrides.
 
 `/audit recent`, `/audit search`, and `/audit show` are private, bounded, sanitized audit inspection commands. Bulk export stays operator-only through `docker compose run --rm operator-console npm run audit:export`, which writes redacted output locally by default and does not expose audit history over WhatsApp.
 
@@ -361,13 +361,13 @@ Subowners can also run `/so list`, `/so revoke`, and `/so audit`. Self-revocatio
 
 ## Groups And Scopes
 
-Groups are modeled as logical scopes, not as hard dependencies on WhatsApp Communities. Scope kinds are `GLOBAL`, `GROUP_BUNDLE`, `STANDALONE_GROUP` and `SINGLE_GROUP`. A scope marked as a **member collection** (`Scope.memberCollection`, the "Member collection" switch in Shared settings) is one whose people count as members: one welcome per person, member preferences, and the collections a community's inheritance covers. It replaced the former `COMMUNITY_LIKE` kind (Core API 0.3.46).
+Groups are modeled as logical scopes, not as hard dependencies on WhatsApp Communities. Scope kinds are `GLOBAL`, `GROUP_BUNDLE`, `STANDALONE_GROUP` and `SINGLE_GROUP`. A scope marked as a **member collection** (`Scope.memberCollection`, the "Member collection" switch in Shared Settings) is one whose people count as members: one welcome per person, member preferences, and the collections a community's inheritance covers. It replaced the former `COMMUNITY_LIKE` kind (Core API 0.3.46).
 
-Use `/gm discover` to cache adapter-known groups, `/gm add-group [chatId]` from a group or private bot-admin chat to enroll it, `/gm leave [chatId]` to mark a group left, `/gm health` to snapshot bot capabilities, and `/gm mode OBSERVE|ASSIST|MANAGE` to set management posture.
+Use the operator console to view group inventory, create Shared Settings, and manage which Shared Settings cover a conversation. Use `/gm status` for persisted group details and `/gm health` to check live bot capabilities.
 
 When the transport exposes WhatsApp Community metadata, discovery and enrollment persist the observed linked parent, community, and announce flags for inspection. Community metadata also drives automatic management when inheritance is enabled for a mapped community.
 
-Community inheritance is controlled per community. Attach one or more member-collection scopes to the community with `/gm attach`, use `/gm community-inherit chatId on|off` to toggle inheritance, and use `/gm community-policy chatId` to inspect the current policy. When enabled, discovered or newly observed child groups linked to that community are automatically enrolled, inherit the community's directly attached member-collection scopes, and are initialized with the community group's management mode unless they were explicitly ignored or marked left. Inherited links retain their provenance: disabling inheritance or detaching a scope from the community removes inherited-only child links while preserving scopes attached directly to a child. Group command authorization prioritizes inherited community scopes, and plugin config and enablement inherit through the effective scope lineage while child-specific config can still override inherited config values.
+Community Governor controls inheritance per community. Attach one or more member collections to the community in Shared Settings, then use the Governor controls to view or change its inheritance policy. When enabled, discovered or newly observed child groups linked to that community are automatically enrolled, inherit the community's directly attached member-collection scopes, and are initialized with the community group's management mode unless they were explicitly ignored or marked left. Inherited links retain their provenance: disabling inheritance or detaching a scope from the community removes inherited-only child links while preserving scopes attached directly to a child. Group command authorization prioritizes inherited community scopes, and plugin config and enablement inherit through the effective scope lineage while child-specific config can still override inherited config values.
 
 Bot-wide runtime policy flags that are not scope- or community-specific can live in the durable `BotSetting` table as JSON values.
 
@@ -397,7 +397,7 @@ Plugin package env controls:
 - `PLUGIN_ALLOW_LOCAL_DEV`: allows directory installs and local-dev runtime loading.
 - `PLUGIN_MAX_PACKAGE_BYTES`: maximum remote package archive size in bytes. Defaults to 52428800.
 
-Members can manage **Archive Courier** newcomer files in the private `/chatarchive` menu or with `/chatarchive delivery [on|off]`. Choices are per member and community, and start on wherever Courier is enabled. The same menu offers a website link when **Chat Archive** allows access and an explicit file send for bot administrators. Each send checks the recipient’s current access to the selected chat. WABP continues to provide archive search and downloads independently.
+Members can open `/subscriptions` and select **Automatic group history** to manage Archive Courier newcomer files for their community. The setting starts on wherever Courier is enabled.
 
 **Bot News** posts each edition of the news about the bot once in the community's updates group (or the announcement group when there is none); `/updates` replies with the updates group's link, and leaving that group is unsubscribing. There is no private subscription. Scope administrators write and publish editions from the plugin's Bot news panel. Bot News was part of **Onboarding & Updates** up to 0.7.2: Onboarding 0.8.0 hands each scope's updates group, editions and draft over once, read-only, the first time Bot News works there. With **Onboarding**'s welcome gate on, newcomers are let into a welcome group, welcomed there and removed after a few minutes.
 
@@ -411,7 +411,7 @@ During a choice prompt, ask a question about the step to get an explanation and 
 
 The AI Assistant requires requester confirmation of changes, then continues its owned commands and menus. Plugin authors register ordinary commands once. The optional shared command input contract supplies syntax, schema and a read-only preview. Polls can attach multiple declared plugin actions, with result conditions, option mappings, dependencies and an explicit automatic-or-confirmed application policy. Inspect, review, retry or cancel remaining actions with `/poll actions <poll ID> [status|review|retry|cancel]`. The existing creation preset builder includes these settings. See [confirmed workflows](confirmed-workflows.md) for behavior and plugin integration.
 
-RBAC roles include `subowner`, `scope_admin`, `trusted_member`, `member`, and `guest`. `/pm why` explains why an action is allowed or denied, including plugin state, permissions, bot capability, and role hierarchy.
+Member and Admin follow WhatsApp membership and administrator status. Admin Assistant delegates Mod. Bot ownership and subownership are installation access records. `/pm why` explains why an action is allowed or denied, including plugin state, permissions, bot capability, and role hierarchy.
 
 ### Assistant identity and its own activity
 

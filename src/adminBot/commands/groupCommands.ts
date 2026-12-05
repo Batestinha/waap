@@ -1,12 +1,8 @@
-import { ScopeKind } from '@prisma/client';
 import { z } from 'zod';
 import type { CommandContext, CommandRouter } from '../router/commandRouter';
 import type { CommandTargetSpec } from '../router/commandMetadata';
 import type { TranslateFn } from '../../platform/i18n';
 import type {
-  CommunityInheritancePolicyMutationResult,
-  CommunityInheritancePolicyResult,
-  CommunityInheritancePolicySummary,
   GroupInspectionSummary,
   GroupManager,
   GroupScopeSummary,
@@ -47,124 +43,6 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
     mutation: 'durable' as const,
     dangerous: true
   };
-
-  router.register('gm', 'list', {
-    ...inspectAdmin,
-    help: {
-      familyKey: 'core.help.family.groupManagement',
-      familyOrder: 50,
-      order: 5,
-      usage: '/gm list [status|scopeId]',
-      descriptionKey: 'core.help.description.groupList'
-    }
-  }, async ({ command, t }) => {
-    const result = await groups.listGroups(command.args[0]);
-    if (!result.ok) {
-      return {
-        handled: true,
-        text: t('core.group.unknownListFilter', {
-          filter: result.filter,
-          statuses: result.statuses.join('|')
-        }), messageSlot: { key: 'core.group.unknownListFilter' }
-      };
-    }
-    return {
-      handled: true,
-      text: formatGroupRows(result.groups, t('core.group.noKnownGroups'), t)
-    };
-  });
-
-  router.register('gm', 'discover', {
-    ...admin,
-    mutation: 'cache',
-    help: {
-      familyKey: 'core.help.family.groupManagement',
-      familyOrder: 50,
-      order: 10,
-      usage: '/gm discover',
-      descriptionKey: 'core.help.description.groupDiscover'
-    }
-  }, async ({ transport, t }) => {
-    const discovered = await groups.discover(transport);
-    return {
-      handled: true,
-      text: discovered.length > 0 ? discovered.map((group) => `${group.displayName} (${group.chatId})`).join('\n') : t('core.group.noDiscovered')
-    };
-  });
-
-  router.register('gm', 'new-scope', {
-    ...admin,
-    mutation: 'durable',
-    dangerous: true,
-    help: {
-      familyKey: 'core.help.family.groupManagement',
-      familyOrder: 50,
-      order: 30,
-      usage: '/gm new-scope KIND Name',
-      descriptionKey: 'core.help.description.groupNewScope'
-    }
-  }, async ({ message, command, t }) => {
-    // MEMBER_COLLECTION: a group bundle whose people are its members (what the retired community kind meant).
-    const requested = command.args[0];
-    const memberCollection = requested === 'MEMBER_COLLECTION';
-    const kind = (memberCollection ? ScopeKind.GROUP_BUNDLE : requested) as ScopeKind | undefined;
-    const name = command.args.slice(1).join(' ');
-    if (!kind || !Object.values(ScopeKind).includes(kind) || !name) {
-      return { handled: true, text: t('core.group.usageNewScope', { kinds: [...Object.values(ScopeKind), 'MEMBER_COLLECTION'].join('|') }), messageSlot: { key: 'core.group.usageNewScope' } };
-    }
-    const scopeId = await groups.newScope(message.senderWid, kind, name, { memberCollection });
-    return { handled: true, text: t('core.group.scopeCreated', { scopeId }), messageSlot: { key: 'core.group.scopeCreated' } };
-  });
-
-  router.register('gm', 'attach', {
-    ...admin,
-    mutation: 'durable',
-    dangerous: true,
-    help: {
-      familyKey: 'core.help.family.groupManagement',
-      familyOrder: 50,
-      order: 40,
-      usage: '/gm attach scopeId [chatId]',
-      descriptionKey: 'core.help.description.groupAttach'
-    }
-  }, async ({ command, message, scopeId, transport, t }) => {
-    const targetScopeId = command.args[0] ?? scopeId;
-    const target = resolveTargetGroupChatId(command.args[1], message.context, message.chatId);
-    if (!targetScopeId) {
-      return { handled: true, text: t('core.group.usageAttach'), messageSlot: { key: 'core.group.usageAttach' } };
-    }
-    if (!target.ok) {
-      return {
-        handled: true,
-        text: target.reason === 'group-required' ? t('core.group.usageAttach') : t('core.group.invalidGroupChatId')
-      };
-    }
-    await groups.attach(targetScopeId, target.chatId);
-    await groups.syncGroupCommunityMetadata(target.chatId, transport);
-    await groups.syncCurrentGroupMembers(target.chatId, transport);
-    return { handled: true, text: t('core.group.attached', { chatId: target.chatId, scopeId: targetScopeId }), messageSlot: { key: 'core.group.attached' } };
-  });
-
-  router.register('gm', 'detach', {
-    ...admin,
-    mutation: 'durable',
-    dangerous: true,
-    help: {
-      familyKey: 'core.help.family.groupManagement',
-      familyOrder: 50,
-      order: 50,
-      usage: '/gm detach scopeId [chatId]',
-      descriptionKey: 'core.help.description.groupDetach'
-    }
-  }, async ({ command, message, scopeId, t }) => {
-    const targetScopeId = command.args[0] ?? scopeId;
-    const chatId = command.args[1] ?? message.chatId;
-    if (!targetScopeId) {
-      return { handled: true, text: t('core.group.usageDetach'), messageSlot: { key: 'core.group.usageDetach' } };
-    }
-    const count = await groups.detach(targetScopeId, chatId);
-    return { handled: true, text: t('core.group.detached', { count }), messageSlot: { key: 'core.group.detached' } };
-  });
 
   router.register('gm', 'status', {
     ...inspectAdmin,
@@ -327,61 +205,6 @@ export function registerGroupCommands(router: CommandRouter, groups: GroupManage
       text: formatIgnoredRows(ignoredGroups, t)
     };
   });
-
-  router.register('gm', 'community-policy', {
-    ...inspectAdmin,
-    help: {
-      familyKey: 'core.help.family.groupManagement',
-      familyOrder: 50,
-      order: 92,
-      usage: '/gm community-policy chatId',
-      descriptionKey: 'core.help.description.groupCommunityPolicy'
-    }
-  }, async ({ command, t }) => {
-    const chatId = command.args[0];
-    if (!chatId) {
-      return { handled: true, text: t('core.group.usageCommunityPolicy'), messageSlot: { key: 'core.group.usageCommunityPolicy' } };
-    }
-    const target = parseExplicitGroupChatId(chatId);
-    if (!target.ok) {
-      return { handled: true, text: t('core.group.invalidGroupChatId'), messageSlot: { key: 'core.group.invalidGroupChatId' } };
-    }
-    return {
-      handled: true,
-      text: formatCommunityPolicyResult(await groups.getCommunityInheritancePolicy(target.chatId), t)
-    };
-  });
-
-  router.register('gm', 'community-inherit', {
-    ...mutationAdmin,
-    interaction: 'private_same_chat',
-    auditAction: 'group.community.inheritance.set',
-    help: {
-      familyKey: 'core.help.family.groupManagement',
-      familyOrder: 50,
-      order: 94,
-      usage: '/gm community-inherit chatId on|off',
-      descriptionKey: 'core.help.description.groupCommunityInherit'
-    }
-  }, async ({ command, message, transport, t }) => {
-    const chatId = command.args[0];
-    const enabled = parseOnOff(command.args[1]);
-    if (!chatId || enabled === undefined) {
-      return { handled: true, text: t('core.group.usageCommunityInherit'), messageSlot: { key: 'core.group.usageCommunityInherit' } };
-    }
-    const target = parseExplicitGroupChatId(chatId);
-    if (!target.ok) {
-      return { handled: true, text: t('core.group.invalidGroupChatId'), messageSlot: { key: 'core.group.invalidGroupChatId' } };
-    }
-    return {
-      handled: true,
-      text: formatCommunityPolicyMutation(
-        await groups.setCommunityInheritanceEnabled(target.chatId, enabled, message.senderWid, transport),
-        t
-      )
-    };
-  });
-
 }
 
 type TargetGroupChatId =
@@ -418,35 +241,6 @@ function parseExplicitGroupChatId(chatId: string): TargetGroupChatId {
     return { ok: false, reason: 'invalid-chat-id' };
   }
   return { ok: true, chatId: parsed.data };
-}
-
-function parseOnOff(input: string | undefined): boolean | undefined {
-  switch (input?.toLowerCase()) {
-    case 'on':
-    case 'true':
-    case 'enabled':
-      return true;
-    case 'off':
-    case 'false':
-    case 'disabled':
-      return false;
-    default:
-      return undefined;
-  }
-}
-
-function formatGroupRows(groups: GroupInspectionSummary[], emptyText: string, t: TranslateFn): string {
-  if (groups.length === 0) {
-    return emptyText;
-  }
-  const rows = groups.map(formatGroupRow);
-  if (rows.length <= MAX_GROUP_INSPECTION_LINES) {
-    return rows.join('\n');
-  }
-  return [
-    ...rows.slice(0, MAX_GROUP_INSPECTION_LINES),
-    t('core.group.outputTruncated', { limit: MAX_GROUP_INSPECTION_LINES })
-  ].join('\n');
 }
 
 function formatIgnoredRows(groups: GroupInspectionSummary[], t: TranslateFn): string {
@@ -537,39 +331,6 @@ function formatGroupStateMutation(
     case 'unignore':
       return t('core.group.unignored', values);
   }
-}
-
-function formatCommunityPolicyResult(result: CommunityInheritancePolicyResult, t: TranslateFn): string {
-  if (result.kind === 'not-found') {
-    return t('core.group.notFound', { chatId: result.chatId });
-  }
-  return formatCommunityPolicy(result.policy);
-}
-
-function formatCommunityPolicyMutation(
-  result: CommunityInheritancePolicyMutationResult,
-  t: TranslateFn
-): string {
-  switch (result.kind) {
-    case 'not-found':
-      return t('core.group.notFound', { chatId: result.chatId });
-    case 'updated':
-      return t('core.group.communityPolicyUpdated', {
-        policy: formatCommunityPolicy(result.policy)
-      });
-  }
-}
-
-function formatCommunityPolicy(policy: CommunityInheritancePolicySummary): string {
-  const scopes = policy.inheritedScopes.length
-    ? policy.inheritedScopes.map((scope) => `${scope.name}(${scope.id})`).join(',')
-    : 'none';
-  return [
-    `community=${policy.communityName}(${policy.communityChatId})`,
-    `inheritance=${policy.enabled ? 'on' : 'off'}`,
-    `scopes=${scopes}`,
-    policy.updatedAt ? `updated=${policy.updatedAt.toISOString()}` : undefined
-  ].filter(Boolean).join(' ');
 }
 
 function formatScopesInline(scopes: GroupScopeSummary[]): string {

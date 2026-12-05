@@ -143,7 +143,6 @@ import {
 } from '../../platform/governance/groups/groupDismantleRunner';
 import { registerGroupCommands } from '../../adminBot/commands/groupCommands';
 import { ScopeManager } from '../../platform/governance/scopes/scopeManager';
-import { registerScopeCommands } from '../../adminBot/commands/scopeCommands';
 import { AuditService, registerAuditCommands } from '../../platform/audit';
 import { OpsService, registerOpsCommands } from '../../platform/operations';
 import { PluginManager } from '../../platform/pluginRuntime/manager/pluginManager';
@@ -3159,7 +3158,6 @@ async function main(): Promise<void> {
   registerAccountCommands(router, accountManager);
   registerPermissionCommands(router, permissionManager);
   registerGroupCommands(router, groupManager);
-  registerScopeCommands(router, scopeManager);
   registerAuditCommands(router, auditService);
   registerOpsCommands(router, opsService, outbox);
   const memberSubscriptions = new MemberSubscriptions({ plugins: pluginManager, services: pluginServiceRegistry,
@@ -3168,8 +3166,7 @@ async function main(): Promise<void> {
     memberScope: (scopeId, id) => pluginScopeResolver.memberScopeFor(scopeId, s => pluginManager.isEnabled(id, s)) });
   registerSubscriptions(router, memberSubscriptions, input => helpNavigationPrompt.start(input));
   registerChatArchiveCommands(router, {
-    options: archiveCourier({ memberSubscriptions, targets: privateManagedTargetResolver, plugins: pluginManager, actions: pluginExternalActionRegistry,
-      memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(historyCourierId(loadedPlugins.map((plugin) => plugin.manifest)) ?? '', id)),
+    options: archiveCourier({ plugins: pluginManager, actions: pluginExternalActionRegistry,
       isBotAdmin: identityId => identityAccess.hasPlaneForIdentity({ identityId, plane: 'bot_admin' }),
       explainAccess: input => pluginPolicy.explainIdentity(input),
       webChats: async (id, choices) => {

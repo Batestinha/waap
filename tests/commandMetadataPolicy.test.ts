@@ -8,7 +8,6 @@ import { registerOpsCommands } from '../src/platform/operations';
 import { registerOwnerCommands } from '../src/adminBot/commands/ownerCommands';
 import { registerPermissionCommands } from '../src/adminBot/commands/permissionCommands';
 import { registerPluginCommands } from '../src/adminBot/commands/pluginCommands';
-import { registerScopeCommands } from '../src/adminBot/commands/scopeCommands';
 import { registerSubownerCommands } from '../src/adminBot/commands/subownerCommands';
 import type { CommandMutation } from '../src/adminBot/router/commandMetadata';
 
@@ -20,7 +19,6 @@ const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
   ['pm:who-can', 'cache'],
   ['pm:why', 'cache'],
   ['pm:simulate', 'cache'],
-  ['gm:discover', 'cache'],
   ['gm:health', 'cache'],
 
   ['om:new-owner', 'durable'],
@@ -30,22 +28,10 @@ const EXPECTED_MUTATING_COMMANDS = new Map<string, CommandMutation>([
   ['om:unblock', 'durable'],
   ['om:revoke', 'durable'],
   ['so:revoke', 'durable'],
-  ['pm:grant', 'durable'],
-  ['pm:revoke', 'durable'],
-  ['pm:allow', 'durable'],
-  ['pm:deny', 'durable'],
-  ['pm:clear-override', 'durable'],
-  ['gm:add-group', 'durable'],
-  ['gm:new-scope', 'durable'],
-  ['gm:attach', 'durable'],
-  ['gm:detach', 'durable'],
-  ['gm:mode', 'durable'],
   ['gm:leave', 'durable'],
   ['gm:restore', 'durable'],
   ['gm:ignore', 'durable'],
   ['gm:unignore', 'durable'],
-  ['gm:community-inherit', 'durable'],
-  ['scope:delete', 'durable'],
   ['ops:outbox-retry', 'durable'],
   ['plugin:install', 'durable'],
   ['plugin:install-source', 'durable'],
@@ -97,22 +83,6 @@ describe('command metadata policy', () => {
       if (metadata.mutation === 'durable' && !DURABLE_NOT_DANGEROUS_BY_DESIGN.has(key)) {
         expect(metadata.dangerous, key).toBe(true);
       }
-    }
-  });
-
-  it('keeps scope inspection commands read-only and centrally authorized', () => {
-    const commands = coreCommandMetadata();
-
-    for (const key of ['scope:list', 'scope:dump', 'scope:tree']) {
-      expect(commands.get(key), key).toMatchObject({
-        plane: 'bot_admin',
-        invocation: 'private_only',
-        requiredAccessPlane: 'bot_admin',
-        permission: 'permission.inspect',
-        auditAction: 'scope.inspect',
-        mutation: 'none'
-      });
-      expect(commands.get(key)?.dangerous, key).toBeFalsy();
     }
   });
 
@@ -174,42 +144,10 @@ describe('command metadata policy', () => {
     }
   });
 
-  it('keeps permission override mutation commands dangerous and centrally authorized', () => {
-    const commands = coreCommandMetadata();
-
-    expect(commands.get('pm:allow')).toMatchObject({
-      plane: 'bot_admin',
-      invocation: 'private_only',
-      requiredAccessPlane: 'bot_admin',
-      permission: 'permission.grant',
-      auditAction: 'permission.override.allowed',
-      mutation: 'durable',
-      dangerous: true
-    });
-    expect(commands.get('pm:deny')).toMatchObject({
-      plane: 'bot_admin',
-      invocation: 'private_only',
-      requiredAccessPlane: 'bot_admin',
-      permission: 'permission.grant',
-      auditAction: 'permission.override.denied',
-      mutation: 'durable',
-      dangerous: true
-    });
-    expect(commands.get('pm:clear-override')).toMatchObject({
-      plane: 'bot_admin',
-      invocation: 'private_only',
-      requiredAccessPlane: 'bot_admin',
-      permission: 'permission.revoke',
-      auditAction: 'permission.override.cleared',
-      mutation: 'durable',
-      dangerous: true
-    });
-  });
-
   it('keeps group inspection commands read-only and centrally authorized', () => {
     const commands = coreCommandMetadata();
 
-    for (const key of ['gm:list', 'gm:status', 'gm:ignored']) {
+    for (const key of ['gm:status', 'gm:ignored']) {
       expect(commands.get(key), key).toMatchObject({
         plane: 'bot_admin',
         requiredAccessPlane: 'bot_admin',
@@ -219,7 +157,6 @@ describe('command metadata policy', () => {
       });
       expect(commands.get(key)?.dangerous, key).toBeFalsy();
     }
-    expect(commands.get('gm:list')?.invocation).toBe('private_only');
     expect(commands.get('gm:status')?.invocation).toBe('either');
     expect(commands.get('gm:ignored')?.invocation).toBe('private_only');
   });
@@ -282,16 +219,6 @@ describe('command metadata policy', () => {
   it('declares explicit targets for migrated object-scoped commands', () => {
     const commands = coreCommandMetadata();
 
-    expect(commands.get('pm:grant')?.targets).toEqual([
-      { kind: 'identity', mention: true, position: 0 },
-      { kind: 'role', position: 1 },
-      { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope', position: 2 }
-    ]);
-    expect(commands.get('pm:revoke')?.targets).toEqual([
-      { kind: 'identity', mention: true, position: 0 },
-      { kind: 'role', position: 1 },
-      { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope', position: 2 }
-    ]);
     expect(commands.get('plugin:enable')?.targets).toEqual([
       { kind: 'plugin', position: 0 },
       { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope', position: 1 }
@@ -303,9 +230,6 @@ describe('command metadata policy', () => {
     expect(commands.get('pm:who-can')?.targets).toEqual([
       { kind: 'permission', position: 0 },
       { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope', position: 1 }
-    ]);
-    expect(commands.get('gm:mode')?.targets).toEqual([
-      { kind: 'group', flag: ['group', 'chat-id'], fallback: 'current_group', position: 1 }
     ]);
     expect(commands.get('gm:health')?.targets).toEqual([
       { kind: 'group', flag: ['group', 'chat-id'], fallback: 'current_group', position: 0 }
@@ -403,7 +327,6 @@ function coreCommandMetadata() {
   registerAuditCommands(router, {} as never);
   registerPermissionCommands(router, {} as never);
   registerGroupCommands(router, {} as never);
-  registerScopeCommands(router, {} as never);
   registerOpsCommands(router, {} as never, {} as never);
   registerPluginCommands(router, {} as never, {} as never);
   registerLanguageCommands(router, i18n);

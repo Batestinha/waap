@@ -76,7 +76,6 @@ import {
   ScopeDuplicationService,
   ScopeDuplicationSourceNotFoundError
 } from '../governance/scopes/scopeDuplicationService';
-import { registerScopeCommands } from '../../adminBot/commands/scopeCommands';
 import { AuditService, registerAuditCommands } from '../audit';
 import { OpsService, registerOpsCommands } from '../operations';
 import { OutboxService } from '../outbox/outboxService';
@@ -146,7 +145,6 @@ import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
 import { ScopeTransferConsole } from './scopeTransferConsole';
 import { CrewRegistry, CREW_DUTIES, type CrewDuty } from '../governance/crews/crewRegistry';
-import { validatePluginManifest } from '../pluginRuntime/manifest';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { OperatorConsoleProviderMethodService } from './providerMethodService';
 import { topomareOperatorConsoleOwner } from './auth';
@@ -2520,19 +2518,6 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.pluginReload.parse(body);
         return (await this.pluginStore.createPluginManager(context)).reload(input.pluginId);
       }
-      case 'plugin.test': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.pluginId.parse(body);
-        const manifest = (await this.pluginStore.createPluginManager(context))
-          .listManifests()
-          .find((candidate) => candidate.pluginId === input.pluginId);
-        if (!manifest) {
-          return { ok: false, reason: 'unknown-plugin', pluginId: input.pluginId };
-        }
-        validatePluginManifest(manifest);
-        manifest.configSchema.parse({});
-        return { ok: true, pluginId: input.pluginId, version: manifest.version };
-      }
       case 'plugin.explain': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.pluginId.parse(body);
@@ -3684,7 +3669,6 @@ export class OperatorConsoleOperationsService {
     registerAccountCommands(router, new AccountManager(this.db, context.whatsAppAccountId, context.runtimeBindingId));
     registerPermissionCommands(router, permissionManager);
     registerGroupCommands(router, new GroupManager(this.db, new PrismaAuditLogger(this.db), context.whatsAppAccountId, context.runtimeBindingId));
-    registerScopeCommands(router, new ScopeManager(this.db, context.whatsAppAccountId));
     registerAuditCommands(router, new AuditService(this.db));
     registerOpsCommands(
       router,

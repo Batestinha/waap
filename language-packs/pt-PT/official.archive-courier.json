@@ -3,13 +3,13 @@
   "official.archive-courier.help.delivery.instruction": "Esta funcionalidade tenta os formatos configurados de forma independente e pela ordem definida. Se um ficheiro exceder o limite fixo de entrega de 100 MiB, as mensagens mais antigas são omitidas até o histórico mais recente caber. Um formato só é omitido se nem o conteúdo mais recente couber ou se a preparação falhar.",
   "official.archive-courier.help.delivery.summary": "Exporta automaticamente mensagens retidas depois de um membro entrar, ser adicionado ou aprovado.",
   "official.archive-courier.help.delivery.title": "Entregar histórico do grupo",
-  "official.archive-courier.help.feature.summary": "Use /chatarchive delivery para ativar ou desativar a receção automática do histórico de uma comunidade. Os administradores também podem enviar o arquivo de um grupo a quem tenha acesso.",
+  "official.archive-courier.help.feature.summary": "Abre /subscriptions e escolhe Histórico automático do grupo para ativares ou desativares o envio de ficheiros a novos membros da comunidade. Os administradores podem enviar o arquivo de um grupo a quem tenha acesso.",
   "official.archive-courier.help.feature.title": "Mensageiro do Arquivo",
   "official.archive-courier.introText": "Aqui esta o historico arquivado deste grupo.",
   "official.archive-courier.omittedFormatsNotice": "Alguns formatos de arquivo pedidos foram omitidos porque não puderam ser preparados ou excederam o limite de entrega: {formats}.",
   "official.archive-courier.subscription.off": "Desativado",
   "official.archive-courier.subscription.on": "Ativo",
   "official.archive-courier.subscription.title": "Histórico automático do grupo",
-  "official.archive-courier.subscriptionHint": "Para alterares o envio automático do histórico, usa /chatarchive delivery off ou /chatarchive delivery on.",
+  "official.archive-courier.subscriptionHint": "Para alterares o envio automático do histórico, abre /subscriptions e escolhe Histórico automático do grupo.",
   "official.archive-courier.bundleHoldsAll": "Todo o histórico de {group} até agora está nas mensagens recentes que o WhatsApp partilhou contigo quando entraste."
 }
