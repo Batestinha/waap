@@ -940,8 +940,6 @@ export class ChatArchiveService {
   ): Promise<ChatArchiveWriteResult> {
     if (!await this.sensitiveMessages.sanitize(message)) return skipped(message, 'redacted-message');
     const bodyText = archiveBodyText(message);
-    const parsedNative = nativeContentSchema.safeParse('nativeContent' in message ? message.nativeContent : undefined);
-    const nativeData = parsedNative.success ? {nativeContentJson:parsedNative.data} : {};
     const searchText = archiveSearchText(message, bodyText);
 
     const expiresAt = options.expiresAt ?? resolveExpiresAt(message.timestamp, options.retentionDays);
@@ -950,6 +948,10 @@ export class ChatArchiveService {
     const mentions = normalizedArchiveMentions(message.mentions);
     const incomingArchive = archiveMetadataForMessage(message, bodyText);
     const editMutation = archiveMessageEditMutation(message);
+    const parsedNative = nativeContentSchema.safeParse(message.nativeContent);
+    // A replay can omit a known projection. An explicit edit replaces it.
+    const nativeContentJson = parsedNative.success ? parsedNative.data : editMutation ? Prisma.DbNull : undefined;
+    const nativeData = nativeContentJson === undefined ? {} : { nativeContentJson };
     const mediaPlans = message.reaction || !isVisibleArchiveDisposition(incomingArchive.disposition)
       ? null
       : await this.prepareMediaArchive(message, options.downloadMedia);
