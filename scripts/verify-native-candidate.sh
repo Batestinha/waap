@@ -22,7 +22,7 @@ start pg --mount "type=bind,source=$PWD/prisma/migrations,target=/fixture-migrat
   docker.io/library/postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
 start redis docker.io/library/redis@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
 for i in {1..45}; do docker exec "$network-pg" pg_isready -U fixture >/dev/null 2>&1 && break; sleep 1; done
-common=(-e DATABASE_URL=postgresql://fixture:fixture@pg:5432/native_fixture -e REDIS_URL=redis://redis:6379
+common=(-e 'DATABASE_URL=postgresql://fixture:fixture@pg:5432/native_fixture?sslmode=disable' -e REDIS_URL=redis://redis:6379
   -e SECRET_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000
   -e WABS_DISABLED=true -e BOT_INTERNAL_ADMIN_TOKEN=isolated-native-runner-token -e WABP_NATIVE_FIXTURE_BINDINGS=native-candidate
   -e TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_SECRET_FILE= -e PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE=
@@ -69,12 +69,34 @@ JS
 docker exec -i "$network-console" node <<'JS'
 const { PrismaClient }=require('@prisma/client'); const db=new PrismaClient();
 (async()=>{
-  await db.whatsAppAccount.create({data:{id:'native-candidate-account',displayName:'Fixture'}});
+  await db.whatsAppAccount.create({data:{id:'native-candidate-account',displayName:'Fixture',phoneNumber:'12025550178'}});
   await db.whatsAppSession.create({data:{id:'native-candidate-session',whatsAppAccountId:'native-candidate-account',localAuthPath:'data/wwebjs_auth/fixture'}});
   await db.runtimeBinding.create({data:{id:'native-candidate',whatsAppAccountId:'native-candidate-account',whatsAppSessionId:'native-candidate-session'}});
+  for (const wid of ['12025550129@c.us','12025550178@c.us']) {
+    await db.waIdentity.create({data:{wid,aliases:{create:{wid,source:'candidate-fixture'}}}});
+  }
 })().finally(()=>db.$disconnect());
 JS
-start bot "${common[@]}" -e WHATSAPP_ACCOUNT_ID=native-candidate-account -e WHATSAPP_SESSION_ID=native-candidate-session \
+start companion --mount "type=bind,source=$PWD/tests/fixtures/native-candidate-companion.cjs,target=/native-fixture.cjs,readonly" "$image" node /native-fixture.cjs
+for i in {1..20}; do
+  docker exec "$network-companion" node -e "fetch('http://127.0.0.1:32145/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" && break
+  sleep 1
+done
+start bot "${common[@]}" -e WA_WHATSMEOW_DAEMON_URL=http://companion:32145 -e WHATSAPP_ACCOUNT_ID=native-candidate-account -e WHATSAPP_SESSION_ID=native-candidate-session \
   -e RUNTIME_BINDING_ID=native-candidate "$image" node dist/src/runtime/accountRuntime/main.js
 ready bot 3000
-docker exec "$network-bot" ./node_modules/.bin/tsx scripts/replay-chat-archive.ts --mode policy --limit 1 --json
+for pass in 1 2; do
+  docker exec "$network-bot" ./node_modules/.bin/tsx scripts/replay-chat-archive.ts --chat 12025550129@c.us --limit 4 --json |
+    jq -e 'if .chatCount == 1 and .totals.fetched == 1 and .totals.archived == 1 then true else error("Unexpected archive result " + tostring) end'
+done
+docker exec -i "$network-console" node <<'JS'
+const assert = require('node:assert/strict');
+const {PrismaClient}=require('@prisma/client');
+const db=new PrismaClient();
+(async()=>{
+  const rows=await db.waMessageSearchDocument.findMany({where:{runtimeBindingId:'native-candidate',chatId:'12025550129@c.us'}});
+  assert.equal(rows.length,1);
+  assert.deepEqual(rows[0].nativeContentJson,{kind:'form-response',form:'form_message',parentId:'NATIVEFIXTUREPARENT',answers:{choice:'blue'}});
+  console.log('The rebuilt account runtime replayed the form twice and retained one structured reply with the expected parent.');
+})().finally(()=>db.$disconnect());
+JS

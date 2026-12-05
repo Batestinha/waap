@@ -7,6 +7,10 @@ on:
         description: Verify the native operator controls and runtime in an isolated network
         type: boolean
         default: false
+      existing_digest:
+        description: Run only the isolated smoke against an existing WABP candidate digest
+        type: string
+        required: false
   push:
     branches: [feat/template-conditions-mentions]
 
@@ -14,11 +18,34 @@ permissions:
   contents: read
 
 concurrency:
-  group: wabp-candidate-image-${{ github.ref }}
+  group: wabp-candidate-image-${{ github.ref }}-${{ inputs.existing_digest || 'build' }}
   cancel-in-progress: false
 
 jobs:
+  verify-existing:
+    if: github.event_name == 'workflow_dispatch' && inputs.existing_digest != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Exercise the existing immutable candidate
+        env:
+          IMAGE_DIGEST: ${{ inputs.existing_digest }}
+        run: |
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          bash scripts/verify-native-candidate.sh "ghcr.io/batestinha/wabp@${IMAGE_DIGEST}"
   image:
+    if: github.event_name != 'workflow_dispatch' || inputs.existing_digest == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
