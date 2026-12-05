@@ -10,6 +10,8 @@ import type { PluginRuntimeHooks } from './hooks';
 import type { PluginCancellationRegistration } from './cancellations';
 import type { PluginServiceRegistration } from './services';
 import type { AssistantTool } from './assistant-tools';
+import type { PluginWhatsAppAdministration } from './whatsapp-administration';
+export type { PluginWhatsAppAdministration, WhatsAppAdministrationOperation, WhatsAppAdministrationResult } from './whatsapp-administration';
 import type { ChatArchivePolicy } from './archive-policy';
 import type { PluginChatArchiveExportInput, ChatArchiveExportDocument, ChatArchiveExportDocumentSet } from './chat-archive';
 import type { CommunitySuggestionTargetInput, CommunitySuggestionTarget, PluginGroupDismantleResult, PluginCommunityOperations } from './managed-group-operations';
@@ -108,6 +110,8 @@ export interface ManagedGroupCapabilities {
 }
 export interface ManagedGroupCommandContext<Configuration = unknown> extends DurablePluginCommandContext<Configuration>, ManagedGroupCapabilities {
   logger?: PluginLogger | undefined;
+  /** Core API 0.3.64. WhatsApp group and community administration for an authorized command. */
+  whatsappAdministration?: PluginWhatsAppAdministration | undefined;
 }
 export type ManagedGroupOperationContext<Configuration = unknown> = Omit<ManagedGroupCommandContext<Configuration>, 'router'>;
 export interface ManagedGroupRuntimeContext<Configuration = unknown> extends DurablePluginRuntimeContext<Configuration>, ManagedGroupCapabilities {

@@ -166,6 +166,9 @@ import {
   nativeControlByRuntimeActionId,
   parseNativeControlValue
 } from '../../platform/whatsappControls/nativeControls';
+import {
+  attachExistingCommunityGroup, decideCommunityGroupSuggestion, operateGroupAdministration, pluginWhatsAppAdministration
+} from '../../platform/whatsappControls/groupAdministration';
 import { groupLiveDetail } from './groupLiveDetail';
 import { createPluginCommunityOperations } from '../../platform/pluginRuntime/runtime/pluginCommunityOperations';
 import { createPluginDatabaseRegistry } from '../../platform/pluginRuntime/runtime/pluginDatabase';
@@ -2752,6 +2755,16 @@ async function main(): Promise<void> {
       mediaStore: pluginMediaStore.forPlugin(pluginId),
       ...(databases ? { databases } : {}),
       services: pluginServiceRegistry.forPlugin(pluginId),
+      whatsappAdministration: pluginWhatsAppAdministration({
+        transport,
+        groups: groupManager,
+        hasArchivedMessage: (chatId, messageId) => hasRuntimeArchivedMessage(prisma, config.RUNTIME_BINDING_ID, chatId, messageId),
+        authorize: async ({ scopeId }, groupWid) =>
+          await pluginManager.isEnabled(pluginId, scopeId) && pluginScopeResolver.coversGroup(scopeId, undefined, groupWid),
+        canAttachChild: async (scopeId, actorIdentityId, childGroupWid) =>
+          await pluginScopeResolver.coversGroup(scopeId, undefined, childGroupWid) ||
+          await ownerManager.getOwnerIdentityId() === actorIdentityId
+      }),
       ...hostPollsFor(plugin),
       identityAccess: new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
       clockFor: (scopeId: string, context?: ScopeClockContext) => pluginManager.clockFor(scopeId, context),
@@ -3987,8 +4000,10 @@ function createRuntimeAdminActions(input: {
         case 'operator.chat': {
           const {chatId,operation} = z.object({chatId:operatorChatIdSchema,operation:chatOperationSchema}).parse(body);
           if (operation.kind === 'past-members') {
-            if (!input.transport.operateNativeGroupSettings) throw httpError(501, 'Past members are unavailable.');
-            return input.transport.operateNativeGroupSettings(runtimeGroupChatIdSchema.parse(chatId), { kind: operation.kind });
+            return operateGroupAdministration({
+              transport: input.transport,
+              hasArchivedMessage: (groupId, messageId) => hasRuntimeArchivedMessage(input.db, input.config.RUNTIME_BINDING_ID, groupId, messageId)
+            }, runtimeGroupChatIdSchema.parse(chatId), { kind: operation.kind });
           }
           if (operation.kind === 'chat-favorites' || operation.kind === 'chat-lists' || operation.kind === 'set-chat-favorite' ||
               operation.kind === 'set-chat-list-member' || operation.kind === 'create-chat-list' ||
@@ -4038,13 +4053,8 @@ function createRuntimeAdminActions(input: {
             if (operation.kind === 'subgroup-suggestions') return input.transport.listCommunityGroupSuggestions(chatId, hint);
             const childGroupJid = runtimeGroupChatIdSchema.parse(operation.groupId);
             const creatorJid = operation.creatorId;
-            if (operation.kind === 'reject-subgroup-suggestion') {
-              return input.transport.rejectCommunityGroupSuggestion({ communityJid: chatId, childGroupJid, creatorJid }, hint);
-            }
-            if (!input.transport.operateCommunitySuggestions) throw httpError(501, 'Subgroup suggestion approval is unavailable.');
-            const result = await input.transport.operateCommunitySuggestions(chatId, hint, { kind: 'approve', childGroupJid, creatorJid });
-            const metadata = await input.groups.syncGroupCommunityMetadata(childGroupJid, input.transport);
-            return { ...objectValue(result), linked: metadata?.linkedParentChatId === chatId };
+            return decideCommunityGroupSuggestion(input, { communityJid: chatId, childGroupJid, creatorJid }, hint,
+              operation.kind === 'reject-subgroup-suggestion' ? 'reject' : 'approve');
           }
           if (operation.kind === 'join-subgroup') {
             if (!input.transport.operateNativeGroupSettings) throw httpError(501, 'Joining linked groups is unavailable.');
@@ -4344,10 +4354,7 @@ function createRuntimeAdminActions(input: {
             groups: input.groups,
             identities: input.identityAddresses,
             currentBotIdentityId: input.currentBotIdentityId,
-            hasArchivedMessage: async (chatId, messageId) => Boolean(await input.db.waMessage.findFirst({
-              where: { runtimeBindingId: input.config.RUNTIME_BINDING_ID, chatId, waMsgId: messageId },
-              select: { waMsgId: true }
-            })),
+            hasArchivedMessage: (chatId, messageId) => hasRuntimeArchivedMessage(input.db, input.config.RUNTIME_BINDING_ID, chatId, messageId),
             runGroupDismantle: input.runGroupDismantle,
             runCommunityDismantle: input.runCommunityDismantle
           });
@@ -4559,6 +4566,13 @@ async function boundOwnerIdentityId(owners: OwnerManager): Promise<string> {
   return ownerIdentityId;
 }
 
+async function hasRuntimeArchivedMessage(db: Pick<PrismaClient, 'waMessage'>, runtimeBindingId: string, chatId: string, waMsgId: string): Promise<boolean> {
+  return Boolean(await db.waMessage.findFirst({
+    where: { runtimeBindingId, chatId, waMsgId },
+    select: { waMsgId: true }
+  }));
+}
+
 async function executeNativeControlMutation(
   actionId: string,
   body: unknown,
@@ -4652,20 +4666,9 @@ async function executeNativeControlMutation(
     }
     case 'native.community.group.attach': {
       const childChatId = runtimeGroupChatIdSchema.parse(objectValue(value).childChatId);
-      const child = await deps.transport.getGroupMetadataSnapshot(childChatId, { requiredProviderId: 'whatsmeow' });
-      if (child.chatId === parsed.chatId || child.source === 'not-found' || child.isCommunity || child.linkedParent) {
-        throw httpError(409, 'Choose a standalone WhatsApp group.');
-      }
-      const role = await deps.transport.getGroupCapabilities(childChatId);
-      if (!role.botIsAdmin) throw httpError(409, 'The account must be an admin of the group to attach it.');
       const hidden = objectValue(value).visibility === 'hidden';
-      await deps.transport.linkCommunityGroup(childChatId, parsed.chatId, [], [], { hidden });
-      const metadata = await deps.groups.syncGroupCommunityMetadata(childChatId, deps.transport);
-      const visibilityConfirmed = !hidden || metadata?.isHidden === true;
-      return {
-        chatId: parsed.chatId, controlId: descriptor.id, childChatId, linked: true, metadata,
-        status: visibilityConfirmed ? 'succeeded' : 'partial'
-      };
+      const readback = await attachExistingCommunityGroup(deps, parsed.chatId, childChatId, hidden);
+      return { chatId: parsed.chatId, controlId: descriptor.id, childChatId, linked: true, ...readback };
     }
     case 'native.community.group.unlink': {
       const parentCommunityChatId = runtimeGroupChatIdSchema.parse(stringValue(objectValue(value).parentCommunityChatId));
@@ -4857,19 +4860,13 @@ async function executeNativeControlMutation(
       await deps.transport.setGroupDisappearingMessages(parsed.chatId, disappearingDurationSeconds(stringValue(value)));
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     case 'native.group.advancedChatPrivacy.set':
-      if (!deps.transport.operateNativeGroupSettings) throw httpError(501, 'Advanced Chat Privacy is unavailable.');
-      await deps.transport.operateNativeGroupSettings(parsed.chatId, { kind: 'advanced-chat-privacy', enabled: value === true });
+      await operateGroupAdministration(deps, parsed.chatId, { kind: 'advanced-chat-privacy', enabled: value === true });
       return { chatId: parsed.chatId, controlId: descriptor.id, updated: true };
     case 'native.group.adminReports.list':
-      if (!deps.transport.operateNativeGroupSettings) throw httpError(501, 'Group admin reports are unavailable.');
-      return deps.transport.operateNativeGroupSettings(parsed.chatId, { kind: 'reports' });
+      return operateGroupAdministration(deps, parsed.chatId, { kind: 'reports' });
     case 'native.group.adminReports.submit': {
-      if (!deps.transport.operateNativeGroupSettings) throw httpError(501, 'Group admin reports are unavailable.');
       const messageId = stringValue(objectValue(value).messageId);
-      if (!messageId || !await deps.hasArchivedMessage(parsed.chatId, messageId)) {
-        throw httpError(400, 'Select an archived message from this conversation.');
-      }
-      await deps.transport.operateNativeGroupSettings(parsed.chatId, { kind: 'report', messageId });
+      await operateGroupAdministration(deps, parsed.chatId, { kind: 'report', messageId });
       return { chatId: parsed.chatId, controlId: descriptor.id, reported: true };
     }
 
