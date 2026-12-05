@@ -11,6 +11,7 @@ import (
 	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -121,6 +122,17 @@ func (s *Server) handleNativePrompt(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeSendError(w, err)
 		return
+	}
+	// Linked devices may omit the sender's own echo. Feed the acknowledged
+	// private message into the same deduplicating archive path as a socket echo.
+	if (request.Variant == "form_message" || request.Variant == "inline_form_response") && receipt.ID != "" && !receipt.Timestamp.IsZero() {
+		sender := receipt.Sender
+		if sender.IsEmpty() && client.Store.ID != nil {
+			sender = *client.Store.ID
+		}
+		s.observeWhatsAppMessage(&events.Message{Info: types.MessageInfo{
+			MessageSource: types.MessageSource{Chat: chat, Sender: sender, IsFromMe: true}, ID: receipt.ID, Timestamp: receipt.Timestamp,
+		}, Message: message})
 	}
 	writeJSON(w, 200, s.outboundSendResponse(chat, receipt))
 }
