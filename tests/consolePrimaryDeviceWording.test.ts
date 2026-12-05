@@ -7,10 +7,11 @@ import { describe, expect, it } from 'vitest';
 // uses can live on any primary device. Everything the console can show is checked: JSX text, and strings
 // or template parts that read as prose (a space in them, or a capital first letter). Lower-case single
 // words such as the 'phone' layout key or `phoneNumber` fields are identifiers, and comments are skipped.
-const ROOT = 'src/platform/operatorConsole';
+// The compatibility monitor's journeys and issues are shown on a console page too.
+const ROOTS = ['src/platform/operatorConsole', 'src/platform/webCompatibility'];
 const PHONE = /\b(phones?|smartphones?|telem[oó]ve(l|is)|telefones?)\b/i;
 
-function consoleSourceFiles(dir = ROOT): string[] {
+function consoleSourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = path.join(dir, name);
     if (statSync(full).isDirectory()) return consoleSourceFiles(full);
@@ -41,7 +42,7 @@ function phoneWording(file: string, text = readFileSync(file, 'utf8')): string[]
 
 describe('console wording', () => {
   it('says primary device, never phone', () => {
-    const files = consoleSourceFiles();
+    const files = ROOTS.flatMap((root) => consoleSourceFiles(root));
     expect(files.length).toBeGreaterThan(100);
     expect(files.flatMap((file) => phoneWording(file))).toEqual([]);
   });

@@ -185,7 +185,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     await expect(service.startSessionLink(
       'session-a',
       { whatsAppAccountId: 'account-a', resetAuth: true }
-    )).rejects.toThrow('requires a known WhatsApp account phone number');
+    )).rejects.toThrow('requires a known WhatsApp account number');
 
     expect(vi.mocked(fork)).not.toHaveBeenCalled();
   });

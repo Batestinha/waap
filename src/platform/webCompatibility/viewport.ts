@@ -83,7 +83,7 @@ export async function checkLinkedViewport(input: {
     await page.goto('https://web.whatsapp.com/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
     matched = await verifyIdentity(45_000);
     if (!matched) return result('unavailable', 'Open WhatsApp Web for the test account and verify its linked identity.');
-    stage = 'phone chat list';
+    stage = 'mobile chat list';
     const ready = await page.waitForFunction(() => {
       const side = document.querySelector('[data-wabp-part="side"]')?.getBoundingClientRect();
       return document.documentElement.dataset.wabpCompact === 'ready' && side && Math.abs(side.width - innerWidth) <= 2;
