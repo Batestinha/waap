@@ -10,7 +10,6 @@ type Definition = {
   schema: Record<string, Field>;
   route: 'account' | 'message' | 'cloud' | 'web';
   dangerous?: boolean;
-  available?: false;
   evidence: 'fixture' | 'source' | 'platform';
 };
 type Lang = 'en' | 'pt';
@@ -35,7 +34,7 @@ function add(
   id: string,
   label: Label,
   schema: Record<string, Field> = {},
-  extra: Partial<Pick<Definition, 'dangerous' | 'available'>> = {}
+  extra: Partial<Pick<Definition, 'dangerous'>> = {}
 ) {
   definitions.push({ id, location, route, evidence, label, schema, ...extra });
 }
@@ -329,29 +328,19 @@ function translated(properties: Record<string, Field>, index: 0 | 1): Record<str
     Object.entries(properties).map(([k, f]) => [k, { ...local(f), label: fieldLabels[k]?.[index] ?? k }])
   );
 }
-const tokens = (value: string | undefined) =>
-  new Set(
-    (value ?? '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-  );
-const linkedComposerMessages = new Set(['buttons', 'list', 'inline-form', 'text-table', 'album']);
-
 type NativeAccountCapabilities = { appType?: string; cloudConfigured?: boolean };
 
-export function nativeOperationEnabled(binding: string, route: Definition['route'] | 'flow', id: string, account: NativeAccountCapabilities = {}) {
+/**
+ * Every native operation is always on: there is no per-account opt-in (user, 12-05). Only what the account
+ * itself can do limits a route. A published form needs a WhatsApp Business account, and a Cloud operation
+ * needs a configured Cloud number. Whether a connected provider offers the method is checked where it sends.
+ */
+export function nativeOperationEnabled(route: Definition['route'], id: string, account: NativeAccountCapabilities = {}) {
   if (route === 'message' && id === 'published-form') return account.appType === 'business';
   if (route === 'cloud') return account.cloudConfigured === true;
-  return (
-    (route === 'message' && linkedComposerMessages.has(id)) ||
-    (route === 'web' && id === 'carousel') ||
-    (route === 'flow' && id === 'inline-form') ||
-    tokens(process.env.WABP_NATIVE_FIXTURE_BINDINGS).has(binding) ||
-    tokens(process.env.WABP_NATIVE_VERIFIED_OPERATIONS).has(binding + '/' + route + '/' + id)
-  );
+  return true;
 }
-export function nativeCapabilityCatalog(binding: string, language: Lang, account: NativeAccountCapabilities = {}) {
+export function nativeCapabilityCatalog(language: Lang, account: NativeAccountCapabilities = {}) {
   const idx = language === 'pt' ? 1 : 0;
   return definitions.map((d) => ({
     id: d.id,
@@ -361,7 +350,7 @@ export function nativeCapabilityCatalog(binding: string, language: Lang, account
     schema: obj(translated(d.schema, idx)),
     dangerous: d.dangerous ?? false,
     evidence: d.evidence,
-    enabled: d.available !== false && nativeOperationEnabled(binding, d.route, d.id, account),
+    enabled: nativeOperationEnabled(d.route, d.id, account),
     ...(d.route === 'cloud' && !account.cloudConfigured ? { requirement: 'cloud-binding' } : {})
   }));
 }
@@ -385,9 +374,8 @@ export function composerCapabilities(
     if (privateForm) {
       unavailableReason = local('Open a private chat with the recipient to send a form.', 'Abre uma conversa privada com o destinatário para enviar um formulário.');
     } else if (!control.enabled) {
-      unavailableReason = control.id === 'published-form'
-        ? local('Requires a verified WhatsApp Business account and the ID of an existing published form.', 'Requer uma conta WhatsApp Business verificada e o ID de um formulário já publicado.')
-        : local('This action has not been enabled for this account.', 'Esta ação ainda não foi ativada para esta conta.');
+      // Only a published form can be unavailable here: it needs a WhatsApp Business account.
+      unavailableReason = local('Requires a verified WhatsApp Business account and the ID of an existing published form.', 'Requer uma conta WhatsApp Business verificada e o ID de um formulário já publicado.');
     } else if (!caps.canSend) {
       unavailableReason = local('This account cannot currently send to this chat.', 'Neste momento, esta conta não pode enviar mensagens para esta conversa.');
     } else if (!caps.nativeMethods.includes(composerMethod(control.route, control.id))) {
@@ -399,14 +387,13 @@ export function composerCapabilities(
   });
 }
 
-export function requireNativeOperation(binding: string, route: Definition['route'], id: string, account: NativeAccountCapabilities = {}) {
-  if (
-    !definitions.some((d) => d.id === id && d.route === route && d.available !== false) ||
-    !nativeOperationEnabled(binding, route, id, account)
-  )
-    throw Object.assign(new Error(id === 'published-form' && route === 'message'
-      ? 'A verified WhatsApp Business account is required to send a published form.'
-      : 'This native operation has not been enabled for the selected account.'), {
+export function requireNativeOperation(route: Definition['route'], id: string, account: NativeAccountCapabilities = {}) {
+  if (!definitions.some((d) => d.id === id && d.route === route))
+    throw Object.assign(new Error('Unknown native operation.'), { statusCode: 400 });
+  if (!nativeOperationEnabled(route, id, account))
+    throw Object.assign(new Error(route === 'cloud'
+      ? 'A configured WhatsApp Cloud number is required for this operation.'
+      : 'A verified WhatsApp Business account is required to send a published form.'), {
       statusCode: 409
     });
 }

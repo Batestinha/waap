@@ -1,4 +1,3 @@
-import { nativeOperationEnabled } from '../whatsappControls/nativeCapabilityCatalog';
 import type { PluginManifest } from '../pluginRuntime/manifest';
 import { assertWorkflowBindings } from './schemaValidation';
 import { LEGACY_PROVIDERS, hostContractProvider, workflowCallerContract } from '../pluginRuntime/hostContracts';
@@ -36,8 +35,7 @@ export class WorkflowActionCatalog {
       for (const declaration of manifest.workflowActions ?? []) {
         const action = workflowActionDeclarationSchema.parse(declaration);
         if (!action.sources.includes(principal.source)) continue;
-        if (action.nativeOperation && (!action.requiredPermissions.length ||
-          !nativeOperationEnabled(principal.runtimeBindingId, 'flow', action.nativeOperation))) continue;
+        if (action.nativeOperation && !action.requiredPermissions.length) continue;
         try {
           await this.deps.authorize(principal, manifest.pluginId, action.requiredPermissions, action.requiredBotCapabilities);
           available.push({ ...action, pluginId: manifest.pluginId });

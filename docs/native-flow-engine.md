@@ -1,17 +1,17 @@
 # Native WhatsApp inputs in guided flows
 
-WABP core API 0.3.65 and plugin SDK 0.3.76 add native presentations to the existing flow engine. Each runtime binding qualifies operations independently. An existing plugin can use native choice menus without a new plugin release.
+WABP core API 0.3.65 and plugin SDK 0.3.76 add native presentations to the existing flow engine. Every account uses them, and there is no per-account setting. An existing plugin can use native choice menus without a new plugin release.
 
-## Enabling presentations
+## When native controls are used
 
-Set `WABP_NATIVE_VERIFIED_OPERATIONS` to comma-separated entries such as `my-binding/flow/buttons,my-binding/flow/list`. Add `my-business-binding/flow/inline-form` after verifying that sender. The operator console passes these settings to managed account runtimes. `WABP_NATIVE_FIXTURE_BINDINGS` enables the experimental operations for explicitly named fixture bindings. Native sends follow the selected account's message pacing settings.
+Native controls are always on. The engine sends one whenever the chat, the question and a connected provider allow it, and otherwise uses the paths in the table below. Native sends follow the selected account's message pacing settings.
 
 | Author's intent | Delivery |
 |---|---|
 | One private choice | Buttons for one to three visible options, a list for four to ten. Back, Keep and Skip count toward those totals. Other sizes and unsupported content follow the existing presentation policy. |
 | Free text, multiple selections, group menus, explicit text or actual polls | The engine uses its existing input and delivery paths. |
-| Formal confirmation | The user types `CONFIRM`. Set `confirmationMode: 'tap'` on an individual confirmation step to enable its single confirmation button on a qualified binding. |
-| Form | A Business sender with the inline-form operation can send a native ChoicePicker. Other flows ask for the same fields in order. |
+| Formal confirmation | The user types `CONFIRM`. Set `confirmationMode: 'tap'` on an individual confirmation step to send a single confirmation button instead. |
+| Form | The recipient gets a native ChoicePicker form. If no connected provider can send it, the flow asks for the same fields in order. |
 | Visual choice | Add `step.carousel.cards` with the source `imageId`, description and offered `optionIds`. Give the corresponding options stable `id` values. The linked Web provider must resolve the images in the destination chat. When preflight fails the ordinary choice menu runs. |
 
 A choice menu freezes its offered IDs, original values and destination before dispatch. The engine correlates the response to the runtime binding, sender, chat, parent stanza and current step delivery. Android may return a template-button response for a native quick reply. Late taps from a prior visit and archive replay cannot advance the flow. An uncertain send holds the existing prompt for reconciliation using its original parent or a validated recipient reply.
@@ -51,7 +51,7 @@ A plugin can return `{ actionId, version, input }` from `completionAction(state)
 | Admin Assistant | From an enrolled group, `/admin channel-post` prepares text for the Channel authorized in that scope’s `flowChannelId`. Publication requires the actor’s send permission and the bot’s current Channel publishing rights. |
 | Admin Assistant | From the parent community, `/admin subgroup-create` and `/admin subgroup-link` collect the subgroup and its visibility. Linking requires the enrolled child in the same scope. The operation reads back membership and visibility. |
 
-Enable the matching `flow/event.create`, `flow/event.edit`, `flow/event.cancel`, `flow/channel.post`, `flow/subgroup.create` or `flow/subgroup.link` on each qualified binding. Removing the entries disables new native sends. Readers for delivered controls and persisted version-one text and poll plans stay available. Account privacy, QR codes, usernames, disappearing defaults, Status audiences and About are managed by the account controls.
+These actions are available on every account. Each one still checks the actor's rights and the bot's current rights when it runs. Readers for delivered controls and persisted version-one text and poll plans stay available. Account privacy, QR codes, usernames, disappearing defaults, Status audiences and About are managed by the account controls.
 
 ## Pixel 7a fixture, 5 December 2026
 

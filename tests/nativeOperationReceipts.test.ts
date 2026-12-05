@@ -51,13 +51,11 @@ describe('native operation contracts', () => {
     ).toBe(false);
   });
   it('keeps Cloud, Web and socket controls independently scoped', () => {
-    vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS', 'fixture');
-    vi.stubEnv('WABP_NATIVE_VERIFIED_OPERATIONS', 'ordinary/message/list');
-    expect(() => requireNativeOperation('ordinary', 'message', 'list')).not.toThrow();
-    expect(() => requireNativeOperation('ordinary', 'message', 'inline-form')).not.toThrow();
-    expect(() => requireNativeOperation('ordinary', 'message', 'published-form')).toThrow();
-    expect(() => requireNativeOperation('ordinary', 'cloud', 'list')).toThrow();
-    expect(nativeCapabilityCatalog('fixture', 'pt').find((c) => c.id === 'event.cancel')?.dangerous).toBe(
+    expect(() => requireNativeOperation('message', 'list')).not.toThrow();
+    expect(() => requireNativeOperation('message', 'inline-form')).not.toThrow();
+    expect(() => requireNativeOperation('message', 'published-form')).toThrow();
+    expect(() => requireNativeOperation('cloud', 'list')).toThrow();
+    expect(nativeCapabilityCatalog('pt').find((c) => c.id === 'event.cancel')?.dangerous).toBe(
       true
     );
     expect(
@@ -130,7 +128,6 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
     };
     await writeFile(file, JSON.stringify([b]), { mode: 0o600 });
     vi.stubEnv('WABP_CLOUD_FLOWS_BINDINGS_FILE', file);
-    vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS', bind);
     const accountId = randomUUID();
     const store = new MemoryPrivateMessageSafetyStore();
     const audit = vi.fn(async (_event: unknown) => {});

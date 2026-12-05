@@ -115,7 +115,6 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
       return { ...node, prepared: await catalog.prepare(p, node) };
     }
     beforeAll(async () => {
-      vi.stubEnv('WABP_NATIVE_FIXTURE_BINDINGS', binding);
       await db.whatsAppAccount.create({ data: { id: binding, displayName: binding } });
       await db.whatsAppSession.create({
         data: { id: binding, whatsAppAccountId: binding, localAuthPath: binding }

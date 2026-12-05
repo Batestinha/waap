@@ -1501,6 +1501,11 @@ dt {
   min-width: 0;
 }
 
+/* A field in a stretched grid row keeps its label and input together at the top. */
+.schema-object-grid > .events-field {
+  align-content: start;
+}
+
 .guided-builder-section,
 .events-row-section {
   padding-top: 4px;

@@ -330,7 +330,8 @@ export function SchemaValueInput(props: {
         placeholder="Unset"
         showSearch={options.length > 8}
         optionFilterProp="label"
-        style={{ minWidth: 260, width: '100%', maxWidth: 480 }}
+        // Never wider than its column: a narrow grid cell must not push the select into its neighbour.
+        style={{ minWidth: 'min(260px, 100%)', width: '100%', maxWidth: 480 }}
         options={options.map((option) => ({ value: option.value, label: option.label }))}
         onChange={(value) => {
           props.onChange(value);
