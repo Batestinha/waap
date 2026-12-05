@@ -60,6 +60,7 @@ import type {
 } from './runtime/pluginRuntimeContext';
 
 export interface PluginCommandContext {
+  whatsappAdministration?: import('../../../packages/plugin-sdk/src/whatsapp-administration').PluginWhatsAppAdministration | undefined;
   ai?: import('../../../packages/plugin-sdk/src/ai').PluginAi | undefined;
   assistantPersonality?: import('../nlAssistant/personalityStore').AssistantPersonalityStore | undefined;
   polls?: import('../../../packages/plugin-sdk/src/host-polls').HostPolls | undefined;
