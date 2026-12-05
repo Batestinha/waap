@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Button, Checkbox, Input, Select, Space } from 'antd';
 import type { InlineForm } from '../../../../../whatsappControls/nativeContent';
 
@@ -29,10 +30,10 @@ export function InlineFormEditor({form,onChange,disabled}:{form:InlineForm;onCha
 }
 
 export function FormAnswerFields({form,onChange}:{form:InlineForm;onChange:(answers:Record<string,string|string[]>)=>void}) {
-  const answers: Record<string,string|string[]> = {};
+  const answers = useRef<Record<string,string|string[]>>({}).current;
   return <div className="inline-form-fields"><p>{form.body}</p>{form.fields.map(f=><label key={f.id}>{f.label}
     <Select aria-label={f.label} className="full-width" allowClear
-      mode={f.customAnswer ? 'tags' : f.multiple ? 'multiple' : undefined}
+      {...(f.customAnswer ? {mode:'tags' as const} : f.multiple ? {mode:'multiple' as const} : {})}
       maxCount={f.multiple ? 10 : 1}
       options={f.choices.map(c=>({value:c.id,label:c.title}))} optionFilterProp="label"
       onChange={(v:string|string[]|undefined)=>{if(v===undefined || v.length===0) delete answers[f.id];
