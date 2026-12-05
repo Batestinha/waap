@@ -14,8 +14,8 @@
   },
   "official.admin-assistant": {
     "version": "1.15.0",
-    "packageSha256": "5143489d472534fa7bc4210cded3f7572b7a1ccf5270df7e0eb91e440038310b",
-    "sourceCommit": "28bf6f5b2052bb4698c334331e85b8e582d6fa3d",
+    "packageSha256": "5400cb63c61e57188b56fce837933aae87a6ac7076f65b2a4c539abd10307968",
+    "sourceCommit": "411b66eaaeb94a7582683b3cb847f37faa67991e",
     "messages": {
       "official.admin-assistant.actions.botTargetProtected": "Refusing to demote, remove, or otherwise destructively target the WhatsApp session.",
       "official.admin-assistant.actions.confirmRequired": "Add --confirm to run this high-risk action.",
@@ -272,7 +272,7 @@
       "official.admin-assistant.report.resolved": "Report #{id}: {action} done.{dry}",
       "official.admin-assistant.report.thanksModerators": "Thanks, the moderators have been told privately.",
       "official.admin-assistant.report.unknown": "There is no open report #{id}.",
-      "official.admin-assistant.role.group.description": "Moderate members and manage group information in this scope.",
+      "official.admin-assistant.role.group.description": "Moderate members and manage group information in these Shared Settings.",
       "official.admin-assistant.role.group.label": "Mod",
       "official.admin-assistant.rule.flood": "too many messages at once",
       "official.admin-assistant.rule.forwarded": "no forwarded chain messages",
