@@ -21,9 +21,15 @@ export class NativeRequestPacer {
 
   async acquire(): Promise<void> {
     for (;;) {
-      const remaining = await this.redis.eval(TAKE, 1, 'wabp:native-request-clock:v1', NATIVE_REQUEST_INTERVAL_MS);
+      const remaining = await this.redis.eval(
+        TAKE,
+        1,
+        'wabp:native-request-clock:v1',
+        NATIVE_REQUEST_INTERVAL_MS
+      );
       if (remaining === 0) return;
-      if (typeof remaining !== 'number' || remaining < 1) throw new Error('Invalid native request clock response.');
+      if (typeof remaining !== 'number' || remaining < 1)
+        throw new Error('Invalid native request clock response.');
       await this.wait(remaining);
     }
   }
@@ -31,8 +37,11 @@ export class NativeRequestPacer {
 
 export function createNativeRequestPacer(redisUrl: string) {
   const redis = new Redis(redisUrl, {
-    lazyConnect: true, maxRetriesPerRequest: 0, autoResendUnfulfilledCommands: false,
-    commandTimeout: 4500, connectTimeout: 4000
+    lazyConnect: true,
+    maxRetriesPerRequest: 0,
+    autoResendUnfulfilledCommands: false,
+    commandTimeout: 4500,
+    connectTimeout: 4000
   });
   // Callers receive command errors. A disconnected clock cannot authorize a dispatch.
   redis.on('error', () => {});

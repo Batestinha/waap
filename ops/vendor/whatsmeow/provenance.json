@@ -71,9 +71,14 @@
       "path": "patches/0012-signed-contact-removal.patch",
       "sha256": "7ed54f60fa091a79e64f048e8bf63ccac7e5276fb6a4cc0dec9b4c9a99ed64ce",
       "reason": "Encode signed REMOVE mutations for saved contacts using the previous value MAC, backported from aryanchoudharypro/whatsmeow 5469ed5f57ec753581a90298fd578c09d5e64400 (MPL-2.0)."
+    },
+    {
+      "path": "patches/0013-request-clock-and-account-profile.patch",
+      "sha256": "dee05b9328107f2b6ffe725140d3752bd9b3702249e2b78892f875168eb2ceb6",
+      "reason": "Pace user-originated socket and media requests. Read own default timer and support account-scoped username lookups and mutations, based on the public profile coordinator in vinikjkkj/zapo 702fefc7de5cab0eedd43a24fbeb359caf6160ef (MIT)."
     }
   ],
-  "vendoredTreeSha256": "d270ca84c1b4715c584fc90a9e6e2b5eef23d6ad90d8bb7d51c5c6def5c6c6c0",
+  "vendoredTreeSha256": "d598e806397c3b579c378e015ee84d7188810caeecf380ce017b01bc2f40cf20",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"

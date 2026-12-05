@@ -102,6 +102,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     nativeGroupMutationPacer: featureNativeGroupMutations
   });
   const web: WhatsappWebJsAdapter = new WhatsappWebJsAdapter(config, {
+    acquireNativeRequestSlot:nativeRequestPacer.acquire,
     nativeGroupMutationPacer: featureNativeGroupMutations,
     prepareAddedGroupHistory: async (accountWid) => {
       const share = await baileys.prepareAddedGroupHistory(accountWid);

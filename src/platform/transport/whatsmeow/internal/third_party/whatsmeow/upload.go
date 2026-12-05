@@ -291,6 +291,9 @@ func (cli *Client) rawUpload(ctx context.Context, dataToUpload io.Reader, upload
 		req.Header.Set("User-Agent", userAgent)
 	}
 
+	if err := waitForOutboundSlot(ctx); err != nil {
+		return err
+	}
 	httpResp, err := cli.mediaHTTP.Do(req)
 	if err != nil {
 		err = fmt.Errorf("failed to execute request: %w", err)
@@ -349,6 +352,9 @@ func (cli *Client) DeleteMedia(ctx context.Context, appInfo MediaType, directPat
 		req.Header.Set("Companion_User_Secret", cli.Store.CompanionMetaNonce)
 	}
 
+	if err = waitForOutboundSlot(ctx); err != nil {
+		return err
+	}
 	httpResp, err := cli.mediaHTTP.Do(req)
 	if err != nil {
 		err = fmt.Errorf("failed to execute request: %w", err)

@@ -5,7 +5,8 @@
     "chat.sendTextMessage",
     "Send plain text",
     "Send a text message",
-    "Send text message"
+    "Send text message",
+    "sendMessage(text)"
   ],
   "message.send.media": [
     "sendMedia",
@@ -17,42 +18,50 @@
     "sendImage",
     "sendImageMessage",
     "Send image message",
-    "Send image"
+    "Send image",
+    "sendMessage(image)"
   ],
   "message.send.document": [
     "sendDocument",
-    "Send document message"
+    "Send document message",
+    "sendMessage(document)"
   ],
   "message.send.video": [
     "sendVideo",
     "sendVideoMessage",
-    "Send video message"
+    "Send video message",
+    "sendMessage(video)"
   ],
   "message.send.audio": [
     "sendAudio",
-    "Send audio message"
+    "Send audio message",
+    "sendMessage(audio)"
   ],
   "message.send.sticker": [
     "sendSticker",
     "sendStickerMessage",
-    "Send sticker message"
+    "Send sticker message",
+    "sendMessage(sticker)"
   ],
   "message.send.location": [
     "sendLocation",
     "sendLocationMessage",
-    "Send location message"
+    "Send location message",
+    "sendMessage(location)"
   ],
   "message.send.contact": [
     "sendContact",
     "sendContactVcardMessage",
-    "Send contact message"
+    "Send contact message",
+    "sendMessage(contacts)"
   ],
   "message.send.poll": [
     "BuildPollCreation",
     "sendPoll",
     "sendPollMessage",
     "Polls.create",
-    "Send poll"
+    "Send poll",
+    "sendMessage(poll)"
   ],
   "message.poll.vote": [
     "BuildPollVote",
@@ -83,7 +92,8 @@
   "message.send.album": [
     "handleAlbum",
     "sendAlbumMessage",
-    "Send album"
+    "Send album",
+    "sendMessage(album)"
   ],
   "message.send.form.published": [
     "buildNativeForm",
@@ -101,7 +111,8 @@
     "sendEventMessage",
     "Events.create",
     "handleEvent",
-    "Send event"
+    "Send event",
+    "sendMessage(event)"
   ],
   "message.event.rsvp": [
     "sendResponseToScheduledEvent",

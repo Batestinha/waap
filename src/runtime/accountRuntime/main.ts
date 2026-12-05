@@ -1,4 +1,4 @@
-import { nativeAccountOperation } from '../../platform/whatsappControls/accountOperations';
+import { nativeAccountOperation, isWebNativeAccountOperation } from '../../platform/whatsappControls/accountOperations';
 import { prepareLanguageRevision, scheduleLanguageRevisions } from '../../platform/i18n/languagePackRevisions';
 import { AssistantCommandDiscovery } from '../../platform/nlAssistant/discoveryCache';
 import { knownGroupSettingsStore } from '../../platform/pluginRuntime/runtime/groupSettingsInEffect';
@@ -3979,6 +3979,10 @@ function createRuntimeAdminActions(input: {
         }
         case 'operator.nativeAccount': {
           const operation = nativeAccountOperation.parse(body);
+          if (isWebNativeAccountOperation(operation)) {
+            if (!input.transport.operateNativeWebAccount) throw httpError(501, 'A linked Web provider is required.');
+            return input.transport.operateNativeWebAccount(operation);
+          }
           if (!input.transport.operateNativeAccount) throw httpError(501, 'Native account operations are unavailable.');
           return input.transport.operateNativeAccount(operation);
         }

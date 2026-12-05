@@ -221,7 +221,7 @@ export function isPrivateMessageHeldError(error: unknown): error is PrivateMessa
       && (error as { retryAt?: unknown }).retryAt instanceof Date);
 }
 
-const PRIVATE_SEND_METHODS = new Set(['sendNativePrompt', 'sendText', 'sendPoll', 'sendMedia', 'sendDocument', 'sendStickerPack', 'sendScheduledEvent']);
+const PRIVATE_SEND_METHODS = new Set(['sendNativeAlbumPart','sendNativeWebMessage','sendNativePrompt', 'sendText', 'sendPoll', 'sendMedia', 'sendDocument', 'sendStickerPack', 'sendScheduledEvent']);
 
 /**
  * Message operations that count against the group-message budget wherever they happen: they are messages to

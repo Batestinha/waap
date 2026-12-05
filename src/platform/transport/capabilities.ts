@@ -6,9 +6,12 @@ export type TransportMethodName = {
   [K in keyof TransportAdapter]-?: NonNullable<TransportAdapter[K]> extends (...args: never[]) => unknown ? K : never;
 }[keyof TransportAdapter] & string;
 
-const WHATSMEOW_SETTINGS_METHODS = ['sendNativePrompt', 'operateNativeAccount', 'operateNativeContact', 'operateNativeChatSettings', 'operateNativeGroupSettings'] as const;
+const WHATSMEOW_SETTINGS_METHODS = ['sendNativeAlbumPart', 'sendNativePrompt', 'operateNativeAccount', 'operateNativeContact', 'operateNativeChatSettings', 'operateNativeGroupSettings'] as const;
+
+const WEB_NATIVE_OPERATIONS = ['operateNativeWebAccount','sendNativeWebMessage'] as const;
 
 export const TRANSPORT_METHOD_NAMES = [
+  ...WEB_NATIVE_OPERATIONS,
   'getBusinessCatalog',
   'operateCommunitySuggestions',
   ...WHATSMEOW_SETTINGS_METHODS,
@@ -148,6 +151,7 @@ void TRANSPORT_METHOD_CLASSIFICATION_IS_EXHAUSTIVE;
 void TRANSPORT_METHOD_CLASSIFICATION_HAS_NO_OVERLAP;
 
 export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
+  ...WEB_NATIVE_OPERATIONS,
   'getBusinessCatalog',
   'operateCommunitySuggestions',
   ...WHATSMEOW_SETTINGS_METHODS,
@@ -183,6 +187,7 @@ export const TRANSPORT_LIFECYCLE_METHOD_NAMES = [
 ] as const satisfies readonly TransportMethodName[];
 
 export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
+  ...WEB_NATIVE_OPERATIONS,
   'operateContact', 'operateChat',
   'start',
   'stop',

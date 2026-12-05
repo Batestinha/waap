@@ -55,6 +55,7 @@ const CONTROL_READ_CACHE_MAX_ENTRIES = 16;
 type OperatorConsoleControlQuery = z.infer<typeof operatorConsoleControlQuerySchema>;
 type OperatorConsoleControlValue = Awaited<ReturnType<ControlCatalogService['controlValue']>>;
 
+import { nativeCapabilityCatalog } from '../whatsappControls/nativeCapabilityCatalog';
 import { registerCloudFlowRoutes, cloudFlowWebhookPath } from './cloudFlowRoutes';
 
 export interface OperatorConsoleServerDeps {
@@ -182,6 +183,16 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.patch(personalityEndpoint, request => deps.operations.assistantPersonality.update(personalityContext(request),
     request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
 
+  server.get('/api/v1/providers/native-coverage',(request,reply)=>{
+    if(!requireAuthenticatedPrincipal(authenticatedPrincipals,request).permissions.full)return reply.code(403).send();
+    const inventory=JSON.parse(readFileSync(path.join(deps.config.repoRoot,'ops/native-provider-inventory.json'),'utf8'));
+    return {ranking:inventory.ranking,trios:inventory.trios};
+  });
+  server.get('/api/v1/whatsapp/native-capabilities', (request,reply) => {
+    if(!requireAuthenticatedPrincipal(authenticatedPrincipals,request).permissions.full) return reply.code(403).send();
+    const {runtimeBindingId,language}=z.object({runtimeBindingId:z.string().min(1),language:z.enum(['en','pt']).default('en')}).parse(request.query);
+    return {controls:nativeCapabilityCatalog(runtimeBindingId,language)};
+  });
   registerCloudFlowRoutes(server, req => requireAuthenticatedPrincipal(authenticatedPrincipals, req).permissions.full);
   server.post('/api/v1/whatsapp/account-operations', async (request, reply) => {
     const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);

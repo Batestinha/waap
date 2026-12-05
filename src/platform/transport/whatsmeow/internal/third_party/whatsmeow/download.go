@@ -371,6 +371,9 @@ func (cli *Client) doMediaDownloadRequest(ctx context.Context, url string) (*htt
 	if userAgent := cli.getUserAgent(); userAgent != "" {
 		req.Header.Set("User-Agent", cli.getUserAgent())
 	}
+	if err := waitForOutboundSlot(ctx); err != nil {
+		return nil, err
+	}
 	resp, err := cli.mediaHTTP.Do(req)
 	if err != nil {
 		return nil, err

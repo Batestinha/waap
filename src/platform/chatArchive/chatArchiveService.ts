@@ -1,4 +1,4 @@
-import { nativeContentSchema } from '../whatsappControls/nativeContent';
+import { nativeContentSchema, type NativeContent } from '../whatsappControls/nativeContent';
 import { publicMessageText } from './chatArchiveMessagePreview';
 import type { ArchivedStickerMessage } from './archivedStickerSend';
 import { ChatArchiveSkipReason, ChatArchiveScopePolicy, ChatArchivePolicy, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
@@ -329,6 +329,7 @@ export interface ChatArchiveSearchResult {
   archiveSourceEventId?: string | null | undefined;
   archiveDetectedObjectTypes?: string[] | undefined;
   bodyText: string;
+  nativeContent?: NativeContent;
   payload?: NormalizedMessagePayload | undefined;
   mentions: ChatArchiveMention[];
   replyTo?: ChatArchiveReply | undefined;
@@ -3998,6 +3999,7 @@ function archiveMessagePageRowSelect() {
     paginationTimestamp: true,
     messageType: true,
     bodyText: true,
+    nativeContentJson: true,
     bodyLength: true,
     chat: {
       select: {
@@ -4041,6 +4043,7 @@ function archiveMessagePageRowSelect() {
 }
 
 function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
+  const native=nativeContentSchema.safeParse(row.nativeContentJson);
   const parsedPayload = normalizedMessagePayloadSchema.safeParse(row.message.payloadJson);
   const payload = parsedPayload.success ? parsedPayload.data as NormalizedMessagePayload : undefined;
   const media = (row.message.media ?? []).map(toMediaSummary);
@@ -4066,6 +4069,7 @@ function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
     ...(row.message.archiveSourceEventId ? { archiveSourceEventId: row.message.archiveSourceEventId } : {}),
     ...(archiveDetectedObjectTypes.length > 0 ? { archiveDetectedObjectTypes } : {}),
     bodyText: row.bodyText,
+    ...(native.success ? {nativeContent:native.data} : {}),
     mentions: row.mentions.map((mention) => ({
       wid: mention.mentionedWid,
       token: mention.token,

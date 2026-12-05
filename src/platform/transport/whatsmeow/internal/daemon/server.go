@@ -137,9 +137,10 @@ var supportedMethods = []string{
 }
 
 type Config struct {
-	Addr         string
-	StoreDialect string
-	StoreDSN     string
+	AcquireNativeSlot func(context.Context) error
+	Addr              string
+	StoreDialect      string
+	StoreDSN          string
 }
 
 type StartOptions struct {
@@ -158,6 +159,8 @@ type Server struct {
 	favoriteStickers       map[string]*waSyncAction.StickerAction
 	favoriteStickersLoaded bool
 
+	connectionContext context.Context
+	cancelConnections context.CancelFunc
 	sensitiveMessages sensitiveMessageRegistry
 	config            Config
 	broker            *Broker
@@ -229,7 +232,10 @@ type journalMessage struct {
 }
 
 func NewServer(config Config) *Server {
+	lifetime, cancel := context.WithCancel(context.Background())
 	return &Server{
+		connectionContext:    lifetime,
+		cancelConnections:    cancel,
 		config:               config,
 		broker:               NewBroker(),
 		messages:             map[string][]journalMessage{},
@@ -293,6 +299,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/contact-aliases", s.handleContactAliases)
 	mux.HandleFunc("GET /v1/is-known-contact", s.handleIsKnownContact)
 	mux.HandleFunc("POST /v1/contacts/save", s.handleSaveContact)
+	mux.HandleFunc("POST /v1/send/album-part", s.handleNativeAlbumPart)
 	mux.HandleFunc("POST /v1/send/native-prompt", s.handleNativePrompt)
 	mux.HandleFunc("POST /v1/account/native", s.handleNativeAccount)
 	mux.HandleFunc("POST /v1/contacts/settings", s.handleNativeContactSettings)
@@ -337,10 +344,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/groups/invite-code", s.handleGetGroupInviteCode)
 	mux.HandleFunc("POST /v1/groups/revoke-invite", s.handleRevokeGroupInvite)
 	mux.HandleFunc("POST /v1/groups/leave", s.handleLeaveGroup)
-	return mux
+	if s.config.AcquireNativeSlot == nil {
+		return mux
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r.WithContext(whatsmeow.WithOutboundRequestClock(r.Context(), s.config.AcquireNativeSlot)))
+	})
 }
 
 func (s *Server) Close() {
+	if s.cancelConnections != nil {
+		s.cancelConnections()
+	}
 	s.mu.Lock()
 	client := s.client
 	container := s.container
@@ -2729,7 +2744,7 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 			if err := s.prepareQRChannel(client); err != nil {
 				return err
 			}
-			if err := client.ConnectContext(ctx); err != nil && !errors.Is(err, whatsmeow.ErrAlreadyConnected) {
+			if err := client.Connect(); err != nil && !errors.Is(err, whatsmeow.ErrAlreadyConnected) {
 				return fmt.Errorf("connect whatsmeow client: %w", err)
 			}
 			return nil
@@ -2785,6 +2800,8 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 		}
 	}
 	client := whatsmeow.NewClient(device, waLog.Stdout("Whatsmeow", "WARN", false))
+	// The socket read loop must outlive the HTTP request that links or reconnects the companion.
+	client.BackgroundEventCtx = s.connectionContext
 	client.EmitAppStateEventsOnFullSync = true
 	s.favoriteStickerLoadMu.Lock()
 	s.favoriteStickerMu.Lock()
@@ -3001,7 +3018,7 @@ func (s *Server) RequestPairingCode(ctx context.Context, phoneNumber string, sho
 	if !errors.Is(err, whatsmeow.ErrNotConnected) {
 		return code, err
 	}
-	if err := client.ConnectContext(ctx); err != nil && !errors.Is(err, whatsmeow.ErrAlreadyConnected) {
+	if err := client.Connect(); err != nil && !errors.Is(err, whatsmeow.ErrAlreadyConnected) {
 		return "", fmt.Errorf("reconnect whatsmeow client before pairing: %w", err)
 	}
 	if err := waitForWhatsmeowClientConnected(ctx, client, pairingCodeConnectTimeout); err != nil {

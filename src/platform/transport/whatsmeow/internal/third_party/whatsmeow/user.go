@@ -967,6 +967,10 @@ func (cli *Client) usync(ctx context.Context, jids []types.JID, mode, context st
 			return nil, fmt.Errorf("unknown user server '%s'", jid.Server)
 		}
 	}
+	return cli.usyncNodes(ctx, mode, context, query, userList)
+}
+
+func (cli *Client) usyncNodes(ctx context.Context, mode, context string, query, userList []waBinary.Node) (*waBinary.Node, error) {
 	resp, err := cli.sendIQ(ctx, infoQuery{
 		Namespace: "usync",
 		Type:      "get",

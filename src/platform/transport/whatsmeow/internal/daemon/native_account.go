@@ -23,6 +23,8 @@ type nativeAccountRequest struct {
 	Text        string `json:"text"`
 	Emoji       string `json:"emoji"`
 	Code        string `json:"code"`
+	Username    string `json:"username"`
+	Key         string `json:"key"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Channel     string `json:"channel"`
@@ -67,9 +69,24 @@ func (s *Server) nativeAccount(ctx context.Context, client *whatsmeow.Client, op
 		return nil, err
 	case "qr.read", "qr.rotate":
 		url, err := client.GetContactQRLink(ctx, op.Kind == "qr.rotate")
-		return map[string]string{"url": url}, err
+		return map[string]string{"url": whatsmeow.ContactQRLinkPrefix + url}, err
 	case "qr.resolve":
 		return client.ResolveContactQRLink(ctx, op.Code)
+	case "timer.read":
+		seconds, err := client.GetOwnDefaultTimer(ctx)
+		return map[string]int{"seconds": seconds}, err
+	case "username.check":
+		available, err := client.CheckUsernameAvailability(ctx, op.Username)
+		return map[string]bool{"available": available}, err
+	case "username.resolve":
+		return client.ResolveNativeUsername(ctx, op.Username, op.Key)
+	case "username.claim":
+		if op.Username == "" {
+			return nil, fmt.Errorf("a username is required")
+		}
+		return nil, client.SetOwnUsername(ctx, op.Username)
+	case "username.release":
+		return nil, client.SetOwnUsername(ctx, "")
 	case "timer.set":
 		switch op.Seconds {
 		case 0, 86400, 604800, 7776000:

@@ -57,6 +57,8 @@ const PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'operateContact', 'operateChat', 'operateNativeContact', 'operateNativeChatSettings', 'getBusinessCatalog',
   'deleteChat',
   'sendText',
+  'sendNativeAlbumPart',
+  'sendNativeWebMessage',
   'sendNativePrompt',
   'sendPoll',
   'sendMedia',

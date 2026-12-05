@@ -195,6 +195,7 @@ interface WhatsappWebJsAdapterOptions {
   messageCacheLimit?: number | undefined;
   createClient?: ((config: AppConfig) => WhatsappClientLike) | undefined;
   nativeGroupMutationPacer?: NativeGroupMutationPacer | undefined;
+  acquireNativeRequestSlot?: (() => Promise<void>) | undefined;
 }
 
 interface WebClientStartAttempt {
@@ -232,6 +233,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private readonly createClient: (config: AppConfig) => WhatsappClientLike;
   private readonly prepareAddedGroupHistory: PrepareAddedGroupHistory | undefined;
   private readonly nativeGroupMutations: NativeGroupMutationPacer;
+  private readonly acquireNativeRequestSlot: (()=>Promise<void>) | undefined;
   private pairingCodeRequest: Promise<TransportPairingCode> | undefined;
   private lastPairingCodeRequestAt = 0;
   private readonly privateProbeState = new Map<string, PrivateProbeState>();
@@ -250,6 +252,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     options: WhatsappWebJsAdapterOptions = {}
   ) {
     this.prepareAddedGroupHistory = options.prepareAddedGroupHistory;
+    this.acquireNativeRequestSlot = options.acquireNativeRequestSlot;
     this.messageCacheLimit = normalizeMessageCacheLimit(options.messageCacheLimit);
     this.createClient = options.createClient ?? ((config) => createWhatsappClient(config) as WhatsappClientLike);
     this.nativeGroupMutations = options.nativeGroupMutationPacer ?? new NativeGroupMutationPacer();
@@ -1110,6 +1113,51 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     _joinedSubgroupHintJid: string
   ): Promise<CommunityGroupSuggestionRejectionResult> {
     return Promise.reject(new Error('rejectCommunityGroupSuggestion is owned by baileys.'));
+  }
+
+  async operateNativeWebAccount(op: import('../whatsappControls/accountOperations').NativeAccountOperation) {
+    await this.waitForReady('operateNativeWebAccount');
+    const client=this.requireClient() as unknown as OperatorWebClient;
+    let accepted:boolean;
+    switch(op.kind) {
+      case 'channel.delete': accepted=await client.deleteChannel(op.channel); break;
+      case 'channel.inviteAdmin': accepted=await client.sendChannelAdminInvite(op.contact,op.channel); break;
+      case 'channel.revokeAdminInvite': accepted=await client.revokeChannelAdminInvite(op.channel,op.contact); break;
+      case 'channel.demoteAdmin': accepted=await client.demoteChannelAdmin(op.channel,op.contact); break;
+      default: return whatsappWebLibrary.nativeAccount(this.requireLibraryPage(),op);
+    }
+    if(!accepted) throw new Error('The Channel operation was declined.');
+    return {requested:true};
+  }
+
+  async sendNativeWebMessage(chatId:string, op:import('../whatsappControls/nativeWebMessages').NativeWebMessage):Promise<OutboundSendResult> {
+    await this.waitForReady('sendNativeWebMessage');
+    if(op.kind==='carousel') return whatsappWebLibrary.carousel(this.requireLibraryPage(),chatId,op);
+    const client=this.requireClient() as unknown as OperatorWebClient;
+    const message=await client.getMessageById(op.messageId);
+    if (!message || message.id.remote !== chatId || !['event_creation','scheduled_event_creation'].includes(String(message.type)))
+      throw new Error('Choose an event message from this conversation.');
+    await this.acquireNativeRequestSlot?.();
+    if (op.kind==='event.rsvp') {
+      const codes={none:0,going:1,declined:2,maybe:3} as const;
+      if (!await client.sendResponseToScheduledEvent(codes[op.response],op.messageId)) throw new Error('Event response was declined.');
+      return {messageId:message.id._serialized};
+    }
+    if(!message.fromMe) throw new Error('Only the event creator can edit it.');
+    const data=message.rawData as {eventName?:string;eventStartTime?:number;eventEndTime?:number;eventDescription?:string;eventLocation?:{name?:string};isEventCanceled?:boolean};
+    if(data.isEventCanceled) throw new Error('The event is already canceled.');
+    const cancel=op.kind==='event.cancel';
+    if(cancel && (!data.eventName || !data.eventStartTime))throw new Error('Original event details are unavailable.');
+    const event=new WebScheduledEvent(cancel?data.eventName!:op.title,cancel?new Date(data.eventStartTime!*1000):new Date(op.startsAt),{
+      messageSecret:undefined,isEventCanceled:cancel,
+      ...((cancel?data.eventEndTime:op.endsAt)?{endTime:cancel?new Date(data.eventEndTime!*1000):new Date(op.endsAt!)}:{}),
+      ...((cancel?data.eventDescription:op.description)?{description:(cancel?data.eventDescription:op.description)!}:{}),
+      ...((cancel?data.eventLocation?.name:op.location)?{location:(cancel?data.eventLocation?.name:op.location)!}:{})
+    });
+    // The pinned declaration names the DOM Event; its implementation accepts ScheduledEvent.
+    const edited=await message.editScheduledEvent(event as unknown as Parameters<typeof message.editScheduledEvent>[0]);
+    if(!edited) throw new Error('The event change was declined.');
+    return {messageId:edited.id._serialized};
   }
 
   async operateContact(wid: string, operation: ContactOperation): Promise<unknown> {

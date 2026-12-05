@@ -9,6 +9,7 @@ import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymen
 import { cleanupOperatorAttachments } from './operatorAttachmentStore';
 import { operatorGroupJoinSchema } from './whatsappOperations';
 import { isDeepStrictEqual } from 'node:util';
+import { requireNativeOperation } from '../whatsappControls/nativeCapabilityCatalog';
 import { nativeAccountOperation, nativeAccountReadOperations } from '../whatsappControls/accountOperations';
 import { executeNativeOnce } from './nativeOperationReceipt';
 import { operatorSendSchema, operatorChatIdSchema, operatorTargetSchema, chatOperationSchema, contactOperationSchema } from './whatsappOperations';
@@ -972,7 +973,8 @@ export class OperatorConsoleOperationsService {
     if(capabilities.chatActions)actions.push({id:'react',label:'React'},{id:'forward',label:'Forward'},{id:'star',label:'Star'},{id:'delete-local',label:'Delete for me',danger:true});
     if(capabilities.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
     if(capabilities.messageActions?.includes('message:delete-everyone')&&(detail.fromMe || capabilities.group?.canDeleteMessages))actions.push({id:'delete-everyone',label:'Delete for everyone',danger:true});
-    return {text:detail.bodyText,actions,message:{id:detail.searchDocumentId,providerMessageId:detail.waMsgId,chatId:body.chatId,sender,senderName,text:detail.bodyText,fromMe:detail.fromMe}};
+    if(detail.nativeContent) actions.push({id:'native-content',label:'View structured reply'});
+    return {text:detail.bodyText,actions,nativeContent:detail.nativeContent,message:{id:detail.searchDocumentId,providerMessageId:detail.waMsgId,chatId:body.chatId,sender,senderName,text:detail.bodyText,fromMe:detail.fromMe}};
   }
 
   private async linkedIdentityIds(operatorPrincipalId: string): Promise<string[]> {
@@ -1110,6 +1112,7 @@ export class OperatorConsoleOperationsService {
     const body = z.object({runtimeBindingId:z.string().min(1), requestId:z.string().uuid(),
       operation:nativeAccountOperation}).strict().parse(input);
     const context = await this.runtimeContextFromBody(body);
+    requireNativeOperation(context.runtimeBindingId,'account',body.operation.kind);
     const perform = () => this.executeRuntimeBridgeActionForBinding('operator.nativeAccount', body.operation,
       context.runtimeBindingId, {requireWhatsappReady:true});
     if (nativeAccountReadOperations.has(body.operation.kind)) return {result:await perform()};
@@ -1123,6 +1126,17 @@ export class OperatorConsoleOperationsService {
 
   async operatorSend(input:unknown,operatorPrincipalId:string) {
     const body = operatorSendSchema.parse(input);
+    if(body.content.kind==='album') {
+      requireNativeOperation(body.runtimeBindingId,'message','album');
+      const available=await this.db.operatorConsoleAttachment.count({where:{runtimeBindingId:body.runtimeBindingId,id:{in:body.content.attachmentIds},
+        expiresAt:{gt:new Date()},sizeBytes:{gt:0,lte:8*1024*1024},mimeType:{in:['image/jpeg','image/png','video/mp4']}}});
+      if(available!==body.content.attachmentIds.length) throw httpError(400,'Use available JPEG, PNG or MP4 attachments up to 8 MiB each.');
+    }
+    if(body.content.kind==='native-web-message') requireNativeOperation(body.runtimeBindingId,'web',body.content.operation.kind);
+    if(body.content.kind==='native-prompt') {
+      requireNativeOperation(body.runtimeBindingId,'message',body.content.prompt.kind);
+      if(body.chatId.endsWith('@g.us') && ['inline-form','published-form'].includes(body.content.prompt.kind)) throw httpError(400,'A private form recipient is required.');
+    }
     const context = await this.runtimeContextFromBody(body);
     await this.executeRuntimeBridgeActionForBinding('operator.canSend',{chatId:body.chatId},context.runtimeBindingId,{requireWhatsappReady:true});
     if('attachmentId' in body.content && !await this.db.operatorConsoleAttachment.findFirst({where:{id:body.content.attachmentId,runtimeBindingId:context.runtimeBindingId,sizeBytes:{gt:0},expiresAt:{gt:new Date()}}})) throw httpError(404,'Attachment expired or belongs to another account.');

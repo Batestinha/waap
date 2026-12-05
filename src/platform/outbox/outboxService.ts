@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { crewReservedPrivateSend, isPrivateMessageHeldError, type PrivateMessageHeldError } from '../transport/privateMessageSafety';
 import { isTransportGroupNotFoundError } from '../transport/transportErrors';
 import { CrewPrivateDelivery, type CrewReservationMarker, type CrewRoute } from '../governance/crews/crewPrivateDelivery';
+import { executeNativeOnce } from '../operatorConsole/nativeOperationReceipt';
 import type { OperatorContent } from '../operatorConsole/whatsappOperations';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -640,6 +641,42 @@ export class OutboxService {
       const content = payload.content;
       const options = { idempotencyKey:`console:${row.runtimeBindingId}:${payload.requestId}`, ...(content.kind === 'text' || 'quotedMessageId' in content ? {quotedMessageId:content.quotedMessageId} : {}) };
       if (content.kind === 'text') return transport.sendText(row.chatId, content.text, {...options,mentionedWids:content.mentionedWids,mentionAll:content.mentionAll});
+      if(content.kind==='album') {
+        const send=transport.sendNativeAlbumPart?.bind(transport);
+        if(!send) throw new Error('Album sending is unavailable.');
+        const records=await this.db.operatorConsoleAttachment.findMany({where:{runtimeBindingId:row.runtimeBindingId,id:{in:content.attachmentIds},expiresAt:{gt:new Date()}}});
+        const files=content.attachmentIds.map(id=>{
+          const file=records.find(item=>item.id===id);
+          if(!file || file.sizeBytes>8*1024*1024 || !['image/jpeg','image/png','video/mp4'].includes(file.mimeType))throw new Error('Album media is unavailable.');
+          return file;
+        });
+        // Validate every member before publishing the parent. Reread one item at a time to bound memory.
+        const read=async(file:typeof files[number])=>{
+          const bytes=await readFile(file.path);
+          if(bytes.length!==file.sizeBytes || createHash('sha256').update(bytes).digest('hex')!==file.sha256)throw new Error('Album attachment content changed.');
+          return bytes;
+        };
+        for(const file of files)await read(file);
+        const part=async(key:string,identity:unknown,run:()=>Promise<OutboundSendResult>)=>{
+          const saved=await executeNativeOnce(this.db,row.runtimeBindingId,payload.requestId+'/album/'+key,{chatId:row.chatId,identity},async()=>{
+            const receipt=await run();
+            if(!receipt.messageId)throw new Error('The album part needs reconciliation.');
+            return {messageId:receipt.messageId};
+          },result=>({messageId:(result as {messageId:string}).messageId})) as {result?:{messageId:string}};
+          if(!saved.result?.messageId)throw new Error('The album part needs reconciliation.');
+          return saved.result;
+        };
+        const videos=files.filter(f=>f.mimeType==='video/mp4').length;
+        const parent=await part('parent',content.attachmentIds,()=>send(row.chatId,payload.requestId,{kind:'parent',images:files.length-videos,videos}));
+        for(const [index,file] of files.entries()) {
+          await part(String(index),file.sha256,async()=>send(row.chatId,payload.requestId,{kind:'item',index,filename:file.filename,mimeType:file.mimeType,buffer:await read(file)}));
+        }
+        return parent;
+      }
+      if(content.kind==='native-web-message') {
+        if(!transport.sendNativeWebMessage) throw new Error('The Web provider is unavailable for this message.');
+        return transport.sendNativeWebMessage(row.chatId,content.operation);
+      }
       if(content.kind==='native-prompt') {
         if(!transport.sendNativePrompt) throw new Error('Native prompts are unavailable on this account.');
         return transport.sendNativePrompt(row.chatId,content.prompt,options.idempotencyKey);

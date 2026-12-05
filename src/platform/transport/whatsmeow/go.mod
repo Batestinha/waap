@@ -6,7 +6,13 @@ toolchain go1.26.11
 
 require (
 	github.com/lib/pq v1.12.3
+	github.com/redis/go-redis/v9 v9.24.1
 	go.mau.fi/whatsmeow v0.0.0-20261116172437-19d61352436f
+)
+
+require (
+	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	go.uber.org/atomic v1.12.0 // indirect
 )
 
 require (
@@ -22,7 +28,7 @@ require (
 	github.com/rs/zerolog v1.35.1 // indirect
 	github.com/vektah/gqlparser/v2 v2.5.64 // indirect
 	go.mau.fi/libsignal v0.2.3 // indirect
-	go.mau.fi/util v0.11.1 // indirect
+	go.mau.fi/util v0.11.1
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/exp v0.0.0-20261201173642-769317750722 // indirect
 	golang.org/x/image v0.48.0

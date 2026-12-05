@@ -75,7 +75,11 @@ def collect(root, repo):
     elif repo=='wppconnect-team/wa-js':
         for directory in sorted((base/'src').iterdir()):
             if directory.name in ('whatsapp','loader','assert','util','config','gtag','enums'):continue
+            index=directory/'functions/index.ts'
+            if not index.exists():continue
+            exports=index.read_text()
             for path in sorted(directory.glob('functions/*.ts')):
+                if path.stem=='index' or not re.search(r"from ['\"]\./"+re.escape(path.stem)+r"['\"]",exports):continue
                 match_files([path],r'^export (?:async )?function (\w+)\b',directory.name+'.')
     elif repo=='rafaelsantana6/zapo-rest':
         path=base/'openapi.json'
@@ -128,6 +132,16 @@ def collect(root, repo):
                 if re.match(r'^(?:\t|    )}',line):break
                 m=re.match(r'^(?:\t\t|        )(\w+)\s*(?:[:,]|$)',line)
                 if m:add(path,no,m[1])
+    # A single sendMessage entry selects distinct wire operations. Retain the
+    # discriminator's exact source location as well as the generic entry point.
+    if repo=='WhiskeySockets/Baileys':
+        message_types=base/'src/Types/Message.ts'
+        content=lines(message_types)
+        start=next(i for i,s in enumerate(content) if 'export type AnyMediaMessageContent' in s)
+        end=next(i for i,s in enumerate(content) if 'export type AnyMessageContent' in s)
+        for i in range(start,end):
+            m=re.search(r'(?:^\s*|\{\s*)(text|image|video|document|audio|sticker|poll|event|album|contacts|location):\s',content[i])
+            if m:add(message_types,i+1,'sendMessage('+m[1]+')')
     if not records: raise ValueError(f'No public operations found for {repo}')
     return dict(sorted(records.items()))
 
@@ -152,6 +166,7 @@ def run(root,output):
     for f,ops in sorted(sets.items()):
         others=set.union(*(s for k,s in sets.items() if k!=f))
         ranked.append({'provider':f,'publicEntries':sum(len(v['symbols']) for v in sources.values() if v['family']==f),
+                       'unmappedEntries':sum(1 for v in sources.values() if v['family']==f for symbol in v['symbols'].values() if len(symbol)==2),
                        'reviewedOperations':len(ops),'exclusiveReviewed':sorted(ops-others)})
     trios=[]
     for trio in itertools.combinations(sorted(sets),3):
