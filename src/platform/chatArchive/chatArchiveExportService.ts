@@ -2032,6 +2032,7 @@ function renderNativeForm(message:ChatArchiveTranscriptMessage, pt:boolean, host
     const action=status?'<small>'+status+'</small>':hosted && message.direction==='incoming'?'<button type="button" class="archive-form-open">'+(pt?'Preencher formulário':'Fill in form')+'</button>':'';
     return '<section class="native-form"><strong>'+escapeHtml(form.title)+'</strong><p>'+whatsAppTextHtml(form.body)+'</p>'+questions+(form.footer?'<small>'+escapeHtml(form.footer)+'</small>':'')+action+'</section>';
   }
+  if(content?.kind==='rich-table') return content.tables.map(rows=>'<table><tbody>'+rows.map(row=>'<tr>'+row.cells.map(cell=>row.is_header?'<th scope="col">'+escapeHtml(cell)+'</th>':'<td>'+escapeHtml(cell)+'</td>').join('')+'</tr>').join('')+'</tbody></table>').join('');
   if(content?.kind==='form-response')
     return '<dl class="native-form">'+formAnswerRows(content).map(row=>'<dt>'+escapeHtml(row.label)+'</dt><dd>'+escapeHtml(row.value)+'</dd>').join('')+'</dl>';
   const view=message.objectView;
