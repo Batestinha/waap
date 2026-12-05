@@ -20,6 +20,36 @@ export const newInlineForm = (): InlineForm => ({
   fields: [question()]
 });
 
+// Component keys stay stable while typing. The sent form uses human-readable
+// field and choice IDs so a bot sees, for example, { cor: 'verde' }.
+export function authoredInlineForm(form: InlineForm): InlineForm {
+  const name = (text: string, fallback: string, used: Set<string>) => {
+    const base =
+      text
+        .normalize('NFKD')
+        .replace(/\p{Diacritic}/gu, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 120) || fallback;
+    let id = base;
+    for (let n = 2; used.has(id); n++) id = base + '_' + n;
+    used.add(id);
+    return id;
+  };
+  const fields = new Set(['form', '__proto__', 'constructor', 'prototype']);
+  return {
+    ...form,
+    fields: form.fields.map((field) => {
+      const choices = new Set<string>();
+      return {
+        ...field,
+        id: name(field.label, field.id, fields),
+        choices: field.choices.map((c) => ({ ...c, id: name(c.title, c.id, choices) }))
+      };
+    })
+  };
+}
 export function InlineFormEditor({
   form,
   onChange,

@@ -4,7 +4,7 @@ import { api, errorMessage } from '../../api/client';
 import type { ControlSchemaMetadata } from '../../types';
 import { SchemaValueInput, defaultForSchema } from '../../components/SchemaForm';
 import { Paperclip } from 'lucide-react';
-import { newInlineForm, InlineFormEditor } from './InlineFormEditor';
+import { authoredInlineForm, newInlineForm, InlineFormEditor } from './InlineFormEditor';
 import { nativePromptSchema } from '../../../../../whatsappControls/nativePrompts';
 import type { InlineForm } from '../../../../../whatsappControls/nativeContent';
 import { ResourceView } from '../../components/ResourceView';
@@ -141,7 +141,7 @@ export function NativeActionsPanel(props: {
         }
         data.attachmentIds = [...albumUploads.current];
       }
-      const action = { ...data, kind: control.id };
+      const action = control.id === 'inline-form' ? authoredInlineForm(draft as unknown as InlineForm) : { ...data, kind: control.id };
       if (control.id === 'inline-form' && !nativePromptSchema.safeParse(action).success)
         throw new Error(label('Enter a title, instructions, and text for every question and option.', 'Preenche o título, as instruções, as perguntas e as opções.'));
       const route =
