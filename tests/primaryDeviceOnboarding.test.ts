@@ -19,7 +19,8 @@ interface Fake {
 }
 
 /** `workspace`: the console workspace linker exists; `refused`: the device does not enter its code; `hang`: it waits for the abort. */
-function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refused' | 'hang'; moveFails?: boolean } = {}): Fake {
+/** `lostAccount`: the account's old session exists, unbound from it, and only its provider links still name it. */
+function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refused' | 'hang'; moveFails?: boolean; lostAccount?: boolean } = {}): Fake {
   const f = {
     calls: [] as string[],
     audits: [] as string[],
@@ -43,8 +44,13 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
   const service = new PrimaryDeviceOnboardingService({
     db: {
       whatsAppSession: {
-        findFirst: async () => (session ? { id: session, whatsAppAccountId: 'account-1' } : null),
-        findUnique: async () => ({ whatsAppAccountId: 'account-1', account: { phoneNumber: `+${DIGITS}` } })
+        findFirst: async () => (session && !options.lostAccount ? { id: session, whatsAppAccountId: 'account-1' } : null),
+        findUnique: async () => (options.lostAccount
+          ? { id: 'session-old', whatsAppAccountId: null, account: null }
+          : { whatsAppAccountId: 'account-1', account: { phoneNumber: `+${DIGITS}` } })
+      },
+      whatsAppProviderLink: {
+        findFirst: async () => (options.lostAccount ? { whatsAppSessionId: 'session-old', whatsAppAccountId: 'account-1' } : null)
       },
       runtimeBinding: {
         findMany: async (query: { where: { whatsAppSessionId: string } }) =>
@@ -322,6 +328,20 @@ describe('PrimaryDeviceOnboardingService', () => {
     f.calls.length = 0;
     await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'Test bot' })).id, finished);
     expect(f.calls).toEqual(['start .env.old-bot', 'workspace session-old', 'device enters 8-char code']);
+  });
+
+  it('relinks every bot provider of a session that lost its account, on that session, and keeps the workspace', async () => {
+    // A runtime started without usable primary credentials fell back to a QR code and unbound the session; its provider
+    // links still say linked and still name it.
+    const f = fake({ existingSession: true, workspace: 'linked', lostAccount: true });
+    f.providers.whatsmeow = { linked: true, canUnlink: true };
+    f.providers.baileys = { linked: true, canUnlink: true };
+    const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'Test bot' })).id, finished);
+    expect(view).toMatchObject({ state: 'done', whatsAppSessionId: 'session-old', whatsAppAccountId: 'account-1' });
+    expect(view.providers.map((p) => p.state)).toEqual(['linked', 'linked', 'linked']);
+    expect(f.calls).toEqual(['code whatsmeow on session-old reset', 'code baileys on session-old', 'start .env.old-bot',
+      'workspace session-old', 'device enters 8-char code']);
+    expect(f.calls.some((call) => call.startsWith('new session'))).toBe(false);
   });
 
   it('refuses a move the device cannot make', async () => {
