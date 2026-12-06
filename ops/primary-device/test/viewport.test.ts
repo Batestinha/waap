@@ -279,9 +279,10 @@ test('viewport: the size a viewer asks for goes on the device while shown, at th
   const adb = {
     ensureConnected: async () => 'device' as const,
     // Android's density is read and reset, never set: a density change racing a size change crashed Android.
+    // An earlier sidecar left 320 over Android's own 180.
     shellOk: async (args: string[]) => {
       assert.deepEqual(args.slice(0, 2), ['wm', 'density']);
-      if (args.length === 2) return 'Physical density: 180\n';
+      if (args.length === 2) return `Physical density: 180\n${densities.length === 0 ? 'Override density: 320\n' : ''}`;
       assert.deepEqual(args.slice(2), ['reset'], 'no density is ever set');
       densities.push('own');
       return '';
@@ -302,6 +303,7 @@ test('viewport: the size a viewer asks for goes on the device while shown, at th
     // Connecting puts the display back as it starts, in case a previous run left it resized.
     await until('the start-up restore', () => bridge.resizes.length === 1);
     assert.deepEqual(bridge.resizes, ['720x1600']);
+    assert.deepEqual(densities, ['own'], 'the density left over Android\'s own goes once, before the size');
     assert.equal((await call(socket, 'GET', '/viewport')).json.resizable, true);
 
     const opened = await call(socket, 'POST', '/viewport/sessions', { number: NUMBER });
@@ -334,6 +336,7 @@ test('viewport: the size a viewer asks for goes on the device while shown, at th
     // The viewer closes: the display goes back to its own size and density.
     assert.deepEqual((await call(socket, 'DELETE', `/viewport/sessions/${id}`)).json.state, 'closed');
     await until('restored', () => display() === '720x1600@own', 3_000, display);
+    assert.deepEqual(densities, ['own'], 'Android\'s density was reset once and never set');
     assert.equal((await call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 1280, height: 900, density: 160 })).status, 404);
   } finally {
     relay.stop();

@@ -151,13 +151,14 @@ export class PrimaryDeviceService {
     this.stepGuard = guard;
   }
 
-  /** Android's display density, for the viewport: never changed, only read and reset (DeviceDisplay). */
+  /** Android's display density, for the viewport: never set, only read and reset (DeviceDisplay). */
   readonly displayDensity: DisplayDensity = {
-    own: async () => {
+    read: async () => {
       const said = await this.adb.shellOk(['wm', 'density'], { timeoutMs: 15_000 });
       const physical = /Physical density: (\d+)/.exec(said);
       if (!physical) throw new Error(`wm density said: ${said.trim().slice(0, 80)}`);
-      return Number(physical[1]);
+      const override = /Override density: (\d+)/.exec(said);
+      return { own: Number(physical[1]), override: override ? Number(override[1]) : null };
     },
     reset: async () => {
       await this.adb.shellOk(['wm', 'density', 'reset'], { timeoutMs: 15_000 });

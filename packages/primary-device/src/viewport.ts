@@ -31,6 +31,11 @@ export const RESIZE_STATUS = { done: 0, unsupported: 1, failed: 2 } as const;
 const RESIZE_ANSWER_MS = 5_000;
 /** Android's relayout after the display goes back to its own size, before a step reads the screen. */
 const DISPLAY_SETTLE_MS = 1_000;
+/**
+ * After a density another run left is reset: SystemUI recreates its navigation bar, which a display
+ * change must not overlap (it crashed Android live, 12-06). Five times the size settle, so 0 in tests.
+ */
+const DENSITY_SETTLE_FACTOR = 5;
 const RECORD = { touch: 1, touchFrame: 2, key: 3, selection: 4, release: 5 } as const;
 const TOUCH = { down: 0, move: 1, up: 2 } as const;
 const MAX_BRIDGE_MESSAGE = 8 * 1024 * 1024;
@@ -278,11 +283,11 @@ export class ViewportBridge {
 /** A display size and the density Android lays out at; null density is Android's own. */
 export interface DisplaySpec { width: number; height: number; density: number | null }
 
-/** Android's display density, as the viewport needs it. */
+/** Android's display density, as the viewport needs it: read, and reset, never set. */
 export interface DisplayDensity {
-  /** Android's own density (the physical one `wm density` reports). */
-  own(): Promise<number>;
-  /** Drops a density set on Android before (`wm density reset`). */
+  /** What `wm density` reports: Android's own (physical) density, and one set over it, if any. */
+  read(): Promise<{ own: number; override: number | null }>;
+  /** Drops a density set over Android's own (`wm density reset`). */
   reset(): Promise<void>;
 }
 
@@ -308,15 +313,13 @@ export function displayAtDensity(display: { width: number; height: number; densi
  * "bad array lengths") and then system_server (Task.updateSurfaceSize during onDisplayChanged): Android
  * restarted its framework and came back without a network until Waydroid's session was restarted. Size
  * changes alone, at Android's own density, held through every size tried. So a viewer's display is
- * applied as its size in dp at Android's own density (displayAtDensity), and a density another run left
- * is reset once, on its own and settled, before the display changes size.
+ * applied as its size in dp at Android's own density (displayAtDensity). Before the display first changes
+ * size, a density an earlier sidecar left over Android's own is reset, on its own, and Android settles.
  */
 export class DeviceDisplay {
   private chain: Promise<unknown> = Promise.resolve();
-  /** Android's own density, once read. */
+  /** Android's own density, once read with no density left over it. */
   private ownDensity: number | null = null;
-  /** True once a density another run may have left is reset. */
-  private densityReset = false;
   /** On the device: a viewer's display, 'own' (its own size and density), or null when not known. */
   applied: DisplaySpec | 'own' | null = null;
 
@@ -332,7 +335,9 @@ export class DeviceDisplay {
     return this.enqueue(async () => {
       const was = this.applied;
       this.applied = null;
-      await this.resetDensityOnce();
+      // The device's steps need the own size even when Android cannot be asked about its density now;
+      // a size change with no density change near it is safe.
+      await this.ownDensityOnce().catch(() => undefined);
       await this.resize(this.size.width, this.size.height);
       this.applied = 'own';
       // Android lays its apps out again; the step that follows reads the screen.
@@ -344,8 +349,7 @@ export class DeviceDisplay {
   fit(display: DisplaySpec): Promise<void> {
     return this.enqueue(async () => {
       this.applied = null;
-      await this.resetDensityOnce();
-      const own = this.ownDensity ??= await this.density.own();
+      const own = await this.ownDensityOnce();
       const size = display.density === null ? display : displayAtDensity({ ...display, density: display.density }, own);
       await this.resize(size.width, size.height);
       this.applied = display;
@@ -363,12 +367,16 @@ export class DeviceDisplay {
     return run;
   }
 
-  /** A density an earlier sidecar set goes, on its own: Android settles before the size changes. */
-  private async resetDensityOnce(): Promise<void> {
-    if (this.densityReset) return;
-    await this.density.reset();
-    this.densityReset = true;
-    await sleep(this.settleMs);
+  /** Android's own density; a density an earlier sidecar left over it goes first, and Android settles. */
+  private async ownDensityOnce(): Promise<number> {
+    if (this.ownDensity !== null) return this.ownDensity;
+    const { own, override } = await this.density.read();
+    if (override !== null && override !== own) {
+      await this.density.reset();
+      await sleep(this.settleMs * DENSITY_SETTLE_FACTOR);
+    }
+    this.ownDensity = own;
+    return own;
   }
 
   private async resize(width: number, height: number): Promise<void> {
