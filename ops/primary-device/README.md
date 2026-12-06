@@ -72,6 +72,12 @@ through `app_process`) against compile-only stubs, and dexes it with D8 from a p
 
 ## Install
 
+**The console release comes first.** A WABP release whose console sets `WABP_PRIMARY_DEVICE_SOCKET`
+(production pins `/run/wabp-primary-device/primary-device.sock`) creates the
+`whatsapp-bot-platform_primary-device-ipc` tmpfs volume that `compose.yaml` attaches to. Until the
+sidecar runs there, number-only onboarding fails with a clear message, relinks wait, and linking by
+hand works as before.
+
 1. **Host layer** (`host/`), as root:
    - Copy `wabpdevice.slice`, `wabp-primary-compositor.service` and
      `wabp-primary-session.service` to `/etc/systemd/system/`.

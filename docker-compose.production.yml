@@ -221,6 +221,9 @@ services:
       WABP_LIFECYCLE_BROKER_SOCKET: /run/topomare/wabp/lifecycle.sock
       WABP_COORDINATED_RELEASE_DIGEST: ${WABP_COORDINATED_RELEASE_DIGEST:?WABP_COORDINATED_RELEASE_DIGEST is required}
       WABP_LIFECYCLE_BROKER_TIMEOUT_MS: ${WABP_LIFECYCLE_BROKER_TIMEOUT_MS:-1200000}
+      # The primary-device sidecar (ops/primary-device) listens here. Until it runs, number-only
+      # onboarding fails with a clear message and relinks wait; manual linking is unaffected.
+      WABP_PRIMARY_DEVICE_SOCKET: /run/wabp-primary-device/primary-device.sock
       START_ON_OPERATOR_CONSOLE_BOOT: "false"
       # The host source is selected by PIWIGO_WABP_CONFIG_DIR during Compose
       # interpolation, but the production process must use the fixed mounted
@@ -230,6 +233,7 @@ services:
       BOT_INTERNAL_ADMIN_TOKEN_FILE: /run/piwigo-wabp/wabp-bot-admin-token.txt
     volumes: !override
       - { type: volume, source: whatsapp-web-ipc, target: /run/wabp-web, volume: { nocopy: true } }
+      - { type: volume, source: primary-device-ipc, target: /run/wabp-primary-device, volume: { nocopy: true } }
       - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
       - { type: volume, source: baileys-auth, target: /app/data/baileys_auth, volume: { nocopy: true } }
       - { type: volume, source: operator-console-whatsapp-web, target: /app/data/operator-console-whatsapp-web, volume: { nocopy: true } }

@@ -1365,6 +1365,15 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
     ]
     if len(bind_mounts) != 1 or len(broker_mounts) != 1:
         fail("Rendered release operator-console may bind only the exact lifecycle broker socket.")
+    primary_device_socket = operator_environment.get("WABP_PRIMARY_DEVICE_SOCKET", "")
+    if primary_device_socket not in ("", "/run/wabp-primary-device/primary-device.sock"):
+        fail("Rendered release operator-console may use only the fixed primary-device socket.")
+    if primary_device_socket and not any(
+        isinstance(volume, dict) and volume.get("type") == "volume"
+        and volume.get("source") == "primary-device-ipc" and volume.get("target") == "/run/wabp-primary-device"
+        for volume in operator_volume_items
+    ):
+        fail("Rendered release operator-console needs its private primary-device volume for the primary-device socket.")
     operator_serialized = canonical_json_bytes(operator_console).decode("utf-8").lower()
     if "docker.sock" in operator_serialized:
         fail("Rendered release operator-console contains a Docker runtime socket reference.")
