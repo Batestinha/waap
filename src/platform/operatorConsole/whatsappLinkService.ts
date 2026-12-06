@@ -418,7 +418,8 @@ export class OperatorConsoleWhatsAppLinkService {
     }
     await this.setState(sessionId, WhatsAppSessionState.UNLINKING, { lastError: null });
     const child = this.spawnLinker(sessionId, 'unlink', {
-      primaryProviderId: DEFAULT_PRIMARY_PROVIDER_ID
+      primaryProviderId: DEFAULT_PRIMARY_PROVIDER_ID,
+      pairingPhoneNumber: await this.unlinkAccountNumber(sessionId, session.whatsAppAccountId)
     });
     const managed: ManagedSessionLink = {
       sessionId,
@@ -469,7 +470,8 @@ export class OperatorConsoleWhatsAppLinkService {
     }
     await this.setState(sessionId, WhatsAppSessionState.UNLINKING, { lastError: null });
     const child = this.spawnLinker(sessionId, 'unlink', {
-      primaryProviderId: DEFAULT_PRIMARY_PROVIDER_ID
+      primaryProviderId: DEFAULT_PRIMARY_PROVIDER_ID,
+      pairingPhoneNumber: await this.unlinkAccountNumber(sessionId, session.whatsAppAccountId)
     });
     const managed: ManagedSessionLink = {
       sessionId,
@@ -517,7 +519,8 @@ export class OperatorConsoleWhatsAppLinkService {
     await this.setState(sessionId, WhatsAppSessionState.UNLINKING, { lastError: null });
     const child = this.spawnLinker(sessionId, 'unlink', {
       providerId: input.providerId,
-      primaryProviderId: input.primaryProviderId
+      primaryProviderId: input.primaryProviderId,
+      pairingPhoneNumber: await this.unlinkAccountNumber(sessionId, session.whatsAppAccountId)
     });
     const managed: ManagedSessionLink = {
       sessionId,
@@ -810,6 +813,23 @@ export class OperatorConsoleWhatsAppLinkService {
     await this.appendLog(sessionId, 'Stopped active WhatsApp linker before forgetting session.');
     await this.waitForExit(managed.child, 5000);
     this.managed.delete(sessionId);
+  }
+
+  /**
+   * The number of the account whose credentials an unlinker opens. The whatsmeow store holds every bot's device, and a
+   * linker without the number cannot tell them apart (12-06: "multiple saved whatsmeow devices match"). A session that
+   * lost its account still names it in its provider links.
+   */
+  private async unlinkAccountNumber(sessionId: string, whatsAppAccountId: string | null): Promise<string | undefined> {
+    const accountId = whatsAppAccountId ?? (await this.db.whatsAppProviderLink.findMany({
+      where: { whatsAppSessionId: sessionId },
+      orderBy: { updatedAt: 'desc' },
+      select: { whatsAppAccountId: true },
+      take: 1
+    }))[0]?.whatsAppAccountId;
+    if (!accountId) return undefined;
+    const account = await this.db.whatsAppAccount.findUnique({ where: { id: accountId }, select: { phoneNumber: true } });
+    return account?.phoneNumber || undefined;
   }
 
   private spawnLinker(sessionId: string, mode: 'link' | 'unlink', options: {

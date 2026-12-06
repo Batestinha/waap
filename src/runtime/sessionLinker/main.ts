@@ -176,7 +176,9 @@ process.once('SIGTERM', () => {
 
 void main().catch((error) => {
   send({ type: 'error', message: errorMessage(error) });
-  process.exitCode = 1;
+  // A failed start leaves the transport's daemon and event stream holding the process open, and the console counts a
+  // live linker as linking: an operator's next step would wait out its whole timeout (12-06). Exit as a one-shot.
+  void shutdown(1);
 });
 
 async function handleParentMessage(message: ParentMessage): Promise<void> {
