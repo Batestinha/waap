@@ -1771,6 +1771,39 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(baileysAuthHasRegisteredCredentials(authPath)).toBe(true);
   });
 
+  it("gives an unlinker its account's number, also when the session lost its account", async () => {
+    // The whatsmeow store holds every bot's device: without the number the linker cannot pick one (12-06).
+    const unlinkerEnv = async (lostAccount: boolean) => {
+      vi.mocked(fork).mockClear();
+      const child = Object.assign(new EventEmitter(), { send: vi.fn(), exitCode: null, signalCode: null });
+      vi.mocked(fork).mockReturnValueOnce(child as never);
+      const db = linkDbFixture({ whatsAppAccountId: 'account-a', accountPhoneNumber: '351111111111' });
+      if (lostAccount) {
+        Object.assign(db.rows.get('session-a')!, { whatsAppAccountId: null, account: null });
+        db.providerLinks.set('account-a:baileys', {
+          whatsAppAccountId: 'account-a',
+          whatsAppSessionId: 'session-a',
+          providerId: 'baileys',
+          role: 'feature',
+          status: WhatsAppProviderLinkStatus.LINKED,
+          linkedWid: '351111111111@c.us',
+          lastError: null
+        });
+      }
+      const profiles = { runningRuntimesForSession: vi.fn(async () => []), stopBot: vi.fn(async () => undefined) };
+      const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+      await service.unlinkProvider('session-a', { providerId: 'baileys', confirm: true });
+      return (vi.mocked(fork).mock.calls[0]?.[2] as { env?: Record<string, string> } | undefined)?.env;
+    };
+    for (const lostAccount of [false, true]) {
+      expect(await unlinkerEnv(lostAccount)).toMatchObject({
+        SESSION_LINKER_MODE: 'unlink',
+        SESSION_LINKER_PROVIDER_ID: 'baileys',
+        WA_PAIRING_PHONE_NUMBER: '351111111111'
+      });
+    }
+  });
+
   it('unlinks only the requested Baileys provider without clearing the account WID', async () => {
     vi.mocked(fork).mockClear();
     const child = new EventEmitter() as EventEmitter & {
