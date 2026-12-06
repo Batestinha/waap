@@ -13,7 +13,8 @@ import { Inventory } from '../../../packages/primary-device/src/inventory';
 import { classify, ownNodes } from '../../../packages/primary-device/src/screens';
 import { createPrimaryDeviceServer, listen } from '../../../packages/primary-device/src/server';
 import { PrimaryDeviceService } from '../../../packages/primary-device/src/service';
-import { Ui, type UiNode } from '../../../packages/primary-device/src/ui';
+import { APPS, Ui, type UiNode } from '../../../packages/primary-device/src/ui';
+import { LINKED_DEVICE_NAMES, WhatsAppJourneys } from '../../../packages/primary-device/src/whatsapp';
 import type { Adb } from '../../../packages/primary-device/src/adb';
 
 // Tests run bundled from dist/, always from ops/primary-device.
@@ -214,6 +215,48 @@ test("Business's linking: progress while logging in, then the device name, then 
   const list = classify([w4b('header_text', '1 of 4 devices linked.'), w4b('link_device_button', 'Link a device', { clickable: true }),
     w4b('name', 'Bot platform'), w4b('status', 'Last active today at 10:58')]);
   assert.deepEqual(list, { kind: 'linked-devices', devices: [{ name: 'Bot platform', status: 'Last active today at 10:58' }] });
+});
+
+test("Business's device name: a name another linked device has is numbered until Save accepts one", async () => {
+  // Business keeps Save disabled for a name the account's other devices have (12-06); a click on it does nothing.
+  const taken = new Set(['Bot platform', 'Bot platform 2']);
+  let field = 'For example: Jack (Sales)';
+  const saved: string[] = [];
+  const save = 'com.whatsapp.w4b:id/save_device_name_btn';
+  const nodes = (): UiNode[] => [
+    node('', field, { id: '', pkg: 'com.whatsapp.w4b', editable: true, clickable: true }),
+    node(save, 'Save', { pkg: 'com.whatsapp.w4b', clickable: true, enabled: !taken.has(field) })
+  ];
+  const ui = {
+    act: async (_pkg: string, kind: string, value: string, action: string, stdin?: string) => {
+      if (action === 'set') {
+        assert.equal(kind, 'text');
+        assert.equal(value, field, 'the field is found by the text it shows now');
+        field = stdin ?? '';
+        return 'done';
+      }
+      assert.equal(value, save);
+      if (taken.has(field)) return 'refused';
+      saved.push(field);
+      return 'done';
+    },
+    actOk: async (...args: [string, string, string, string, string?]) => {
+      assert.equal(await ui.act(...args), 'done');
+    },
+    waitFor: async <T>(probe: (all: UiNode[]) => T | null | undefined): Promise<T> => {
+      const value = probe(nodes());
+      if (value === null || value === undefined) throw new Error('timed out');
+      return value;
+    }
+  };
+  const journeys = new WhatsAppJourneys(ui as unknown as Ui, undefined, undefined, APPS.business);
+  assert.equal(await journeys.nameLinkedDevice(field), 'Bot platform 3');
+  assert.deepEqual(saved, ['Bot platform 3']);
+
+  for (const name of LINKED_DEVICE_NAMES) taken.add(name);
+  field = 'For example: Jack (Sales)';
+  await assert.rejects(journeys.nameLinkedDevice(field), /accepts none of the device names/);
+  assert.deepEqual(saved, ['Bot platform 3'], 'nothing more was saved');
 });
 
 test("a multi-account app's logged-out account asks to be removed, naming its number", () => {

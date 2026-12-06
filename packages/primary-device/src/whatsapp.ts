@@ -15,6 +15,11 @@ export class JourneyError extends Error {
 
 /** The name Business asks for a newly linked device; it shows only to the account's own team. */
 export const LINKED_DEVICE_NAME = 'Bot platform';
+/**
+ * Business keeps Save disabled while another linked device of the account has the name (12-06), and one account links
+ * up to three bot devices: the next ones are numbered. Business links at most four devices.
+ */
+export const LINKED_DEVICE_NAMES = [LINKED_DEVICE_NAME, ...[2, 3, 4].map((n) => `${LINKED_DEVICE_NAME} ${n}`)];
 
 type Kind = Screen['kind'];
 type ScreenOf<K extends Kind> = Extract<Screen, { kind: K }>;
@@ -352,8 +357,7 @@ export class WhatsAppJourneys {
     let done = await this.expect(['linked-devices', 'dialog', 'device-name'], 90_000, 'WhatsApp to finish linking');
     if (done.kind === 'device-name') {
       if (!done.fieldText) throw new JourneyError('The device name field cannot be found.');
-      await this.ui.actOk(this.app.pkg, 'text', done.fieldText, 'set', LINKED_DEVICE_NAME);
-      await this.clickItem('id', this.app.ids + 'save_device_name_btn');
+      await this.nameLinkedDevice(done.fieldText);
       done = await this.expect(['linked-devices', 'dialog'], 15_000, 'the linked devices list after naming the device');
     }
     if (done.kind === 'dialog') {
@@ -362,6 +366,26 @@ export class WhatsAppJourneys {
     const count = done.devices.length;
     await this.ui.key('KEYCODE_BACK');
     return { linkedDevices: count };
+  }
+
+  /**
+   * On Business's device-name screen, whose field shows `fieldText`: gives the first of `LINKED_DEVICE_NAMES` that
+   * WhatsApp accepts and saves it. A click on the disabled Save does nothing, so the button's state decides.
+   */
+  async nameLinkedDevice(fieldText: string): Promise<string> {
+    const save = this.app.ids + 'save_device_name_btn';
+    let current = fieldText;
+    for (const name of LINKED_DEVICE_NAMES) {
+      await this.ui.actOk(this.app.pkg, 'text', current, 'set', name);
+      current = name;
+      const accepted = await this.ui.waitFor((nodes) => nodes.some((n) => n.id === save && n.enabled) || null, 2_000, 'Save to accept the name')
+        .catch(() => false);
+      if (accepted) {
+        await this.clickItem('id', save);
+        return name;
+      }
+    }
+    throw new JourneyError(`WhatsApp accepts none of the device names ${LINKED_DEVICE_NAMES.join(', ')}: every one is taken.`);
   }
 
   // ---- Registration -------------------------------------------------------------------
