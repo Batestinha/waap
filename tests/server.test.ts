@@ -331,8 +331,8 @@ function whatsmeowTransportStatus(ready: boolean) {
 function config(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
     NODE_ENV: 'test',
-    WABP_ARCHIVE_PUBLIC_URL: undefined,
-    WABP_DEFAULT_SEARXNG_URL: undefined,
+    WABP_ARCHIVE_PUBLIC_URL: '',
+    WABP_DEFAULT_SEARXNG_URL: '',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
     REDIS_URL: 'redis://localhost:6379',
     WHATSAPP_SESSION_ID: 'test-account',
