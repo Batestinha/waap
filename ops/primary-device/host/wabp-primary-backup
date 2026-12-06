@@ -91,13 +91,12 @@ def sidecar_get(path):
         return response.status, None
 
 
-def controlled(value):
-    """True when any session in a viewport answer has control: an operator is working the device."""
-    if isinstance(value, dict):
-        return value.get('control') is True or any(controlled(v) for v in value.values())
-    if isinstance(value, list):
-        return any(controlled(v) for v in value)
-    return False
+def controlled(answer):
+    """True when an operator holds control through the console's viewport: GET /viewport answers {available, width,
+    height, input, resizable, session}, with session null or {id, slot, state, control, detail}. Only session.control
+    means that; other fields may be added (the status schema is not strict)."""
+    session = answer.get('session') if isinstance(answer, dict) else None
+    return isinstance(session, dict) and session.get('control') is True
 
 
 def in_use():
