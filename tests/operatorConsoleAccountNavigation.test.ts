@@ -57,7 +57,7 @@ describe('account navigation', () => {
     expect(whatsAppAccountGroups(rows, [], sessions).map(row => row.id)).toEqual(['linked']);
   });
   it('keeps accounts with an active link or configured runtime before their identity is known', () => {
-    const rows = ['linking', 'configured'].map(id => ({ whatsAppAccountId: id, displayName: id, wid: null, sessionIds: [], providerLinks: [] })) as WhatsAppAccountSummary[];
+    const rows = ['linking', 'configured'].map(id => ({ whatsAppAccountId: id, displayName: id, wid: null, sessionIds: [], providerLinks: [] })) as unknown as WhatsAppAccountSummary[];
     const sessions = [{ whatsAppSessionId: 'new-link', whatsAppAccountId: 'linking', whatsAppSessionState: 'PAIRING_CODE_WAITING' }] as WhatsAppSessionSummary[];
     const runtime = { ...account('configured', 'runtime-new').runtimes[0]!, whatsAppAccountId: 'configured' } as AccountRuntimeState;
     expect(whatsAppAccountGroups(rows, [runtime], sessions).map(row => row.id)).toEqual(['configured', 'linking']);
