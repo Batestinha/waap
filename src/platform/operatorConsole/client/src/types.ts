@@ -645,6 +645,8 @@ export interface WhatsAppWebStatus {
   deviceControl?: boolean;
   /** Why this window waits instead of opening; it opens when a window is free. */
   placementNotice?: string | null;
+  /** Why the console moved this viewer from Primary to Secondary by itself (a device step took the device). */
+  movedNotice?: string | null;
   /** Where the operator may open the account now, and which place the console recommends. */
   choices?: { primary: NativeUiChoice; secondary: NativeUiChoice };
   /** Why this operator may watch but not act: another operator acts on Primary. */

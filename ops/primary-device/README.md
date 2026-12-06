@@ -122,8 +122,9 @@ hand works as before.
      wabp-primary-backup-copy.timer`.
    - Nightly, the snapshot check archives `data` with Android stopped (about 30 s; linked devices keep running)
      to `/var/lib/wabp-primary-backups`, when a registration or a move has happened since the newest snapshot, or
-     weekly. It waits, for up to 90 min, while the sidecar is stopped or busy, an operator controls the device, or
-     the host is under I/O pressure. It keeps the newest 2.
+     weekly. It waits, for up to 90 min, while the sidecar is stopped or runs a step of its own, or the host is
+     under I/O pressure. An operator on the console's Primary does not hold it up: the console moves them to
+     WhatsApp Web when the sidecar stops. It keeps the newest 2.
    - The copy unit then copies them to the backup disk inside the host's HDD window, checks each SHA-256, and
      keeps the newest 8. Its destination and window are set in the unit.
    - Take one by hand after a registration you want covered at once: `systemctl start wabp-primary-backup`
@@ -166,9 +167,14 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
     is relayed.
   - While another device step runs (`busy`), frames stop. The account is proved again before
     they resume.
-  - Control holds the device, so the sidecar's own steps wait. It lapses after 3 minutes without
-    input. When it ends after any input, the account is proved again, because whoever controlled
-    could have switched accounts or apps.
+  - Control holds the device. It lapses after 3 minutes without input. When it ends after any
+    input, the account is proved again, because whoever controlled could have switched accounts or
+    apps.
+  - The sidecar's own steps come first (user 12-06). A step that needs the device while someone
+    controls it ends that control at once (`control-ended preempted` in the journal) and runs; a
+    control request while a step waits is refused. `GET /hello` says who holds the device
+    (`holder`). The console moves the session's viewers to Secondary (WhatsApp Web) and refuses
+    Primary until the step ends.
   - Text a US keyboard types goes as keys, other text through the clipboard. A wheel notch is a
     short swipe that stops before lifting, so Android does not fling. Keys that would leave
     WhatsApp or sleep the device (Meta, Home page, Search, Power) are dropped.

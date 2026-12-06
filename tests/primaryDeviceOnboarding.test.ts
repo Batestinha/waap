@@ -55,6 +55,13 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
       whatsAppProviderLink: {
         findFirst: async () => (options.lostAccount ? { whatsAppSessionId: 'session-old', whatsAppAccountId: 'account-1' } : null)
       },
+      whatsAppAccount: {
+        updateMany: async (query: { where: { verifiedAppPhone: string }; data: Record<string, null> }) => {
+          f.calls.push(`forget app type of ${query.where.verifiedAppPhone === DIGITS ? 'the number' : 'another number'}`);
+          expect(query.data).toEqual({ verifiedAppType: null, verifiedAppPhone: null, appTypeVerifiedAt: null });
+          return { count: 1 };
+        }
+      },
       runtimeBinding: {
         // The account's bot runs the old session, which lost its account.
         findFirst: async () => (options.orphanBound
@@ -309,7 +316,8 @@ describe('PrimaryDeviceOnboardingService', () => {
     const view = await until(f, started.id, finished);
     expect(view).toMatchObject({ state: 'done', moveTo: 'business', displayName: 'MAG bot' });
     expect(view.providers.map((p) => p.state)).toEqual(['linked', 'linked', 'linked']);
-    expect(f.calls).toEqual(['verify inventory', 'register MAG bot in business', 'code whatsmeow on session-old reset', 'code baileys on session-old',
+    // The console's verified app type is forgotten once the number is registered in Business, before any link.
+    expect(f.calls).toEqual(['verify inventory', 'register MAG bot in business', 'forget app type of the number', 'code whatsmeow on session-old reset', 'code baileys on session-old',
       'start .env.old-bot', 'workspace session-old (close open) (fresh profile)', 'device enters 8-char code']);
     expect(f.audits).toEqual(['operator_console.whatsapp.account.moved_app']);
     expect(f.service.holds(DIGITS)).toBe(false);

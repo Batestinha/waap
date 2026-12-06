@@ -69,9 +69,10 @@ describe('where an account\'s native UI may open', () => {
     expect(choices({ webWindows: [window('a', 1, true)] }).secondary).toMatchObject({ open: true, view: true, interact: true, reclaim: null });
   });
 
-  it('recommends Secondary while a device step holds the device, and Primary when Secondary is full', () => {
-    expect(choices({ deviceBusy: true }).recommended).toBe('web');
-    expect(choices({ deviceBusy: true, webWindows: [window('c', 1, true)] }).recommended).toBe('primary-device');
+  it('refuses Primary while a device step holds the device, even when Secondary is full (user 12-06)', () => {
+    expect(choices({ deviceBusy: true })).toMatchObject({ recommended: 'web', primary: { view: false, interact: false, reason: 'device-busy' } });
+    expect(choices({ deviceBusy: true, deviceWindow: window('a', 1, false) }).primary).toMatchObject({ open: true, view: false, reason: 'device-busy' });
+    expect(choices({ deviceBusy: true, webWindows: [window('c', 1, true)] }).recommended).toBe(null);
   });
 
   it('refuses Secondary for a device account whose workspace is not linked', () => {

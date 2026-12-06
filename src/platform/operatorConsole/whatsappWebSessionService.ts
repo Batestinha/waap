@@ -68,6 +68,8 @@ export interface WhatsAppWebStatus {
   deviceControl?: boolean;
   /** Why this viewer's window waits instead of opening; it opens when a window is free. */
   placementNotice?: string | null;
+  /** Why the console moved this viewer from Primary to Secondary by itself (a device step took the device). */
+  movedNotice?: string | null;
   /** Where the operator may open the account now, and which place the console recommends. */
   choices?: WhatsAppWebChoices;
   /** Why this viewer may watch but not act: another operator acts on Primary. */
@@ -120,6 +122,8 @@ interface Viewer {
   preference: DisplayPreference;
   /** Why the viewer waits. */
   waiting: string | null;
+  /** Why the console moved the viewer to Secondary by itself; cleared when the operator picks a place. */
+  moved?: string | null;
 }
 
 interface LastFrame {
@@ -238,6 +242,10 @@ interface Lane {
 
 const laneKey = (whatsAppSessionId: string, display: LaneDisplay) => `${display}:${whatsAppSessionId}`;
 
+/** What a viewer the console moved from Primary to Secondary is told. */
+const MOVED_FOR_STEP = 'A background step needs the primary device, so this window moved to Secondary (WhatsApp Web). Primary is available again when the step ends.';
+const MOVED_DEVICE_GONE = 'The primary device went offline (a backup or a restart), so this window moved to Secondary (WhatsApp Web).';
+
 /** How long Primary stays locked for other operators after its controller's last input: the device's own control lapse. */
 const CONTROL_LOCK_MS = 3 * 60_000;
 
@@ -274,6 +282,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private readonly lanes = new Map<string, Lane>();
   /** What the device and the database said about an account's places, briefly reused by statuses. */
   private readonly offers = new Map<string, { at: number; offer: Promise<AccountOffer> }>();
+  /** Primary windows whose viewers are moving to Secondary now. */
+  private readonly evacuating = new Set<string>();
   /** Waiting viewers whose retry is under way. */
   private readonly retrying = new WeakSet<Viewer>();
   /** Placements run one at a time, so two windows never both take the same free place. */
@@ -567,6 +577,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const viewer = this.viewers.get(input.viewerId);
     if (!viewer) throw Object.assign(new Error('Reconnect this WhatsApp viewer.'), { statusCode: 403 });
     const previous = this.laneOf(viewer);
+    viewer.moved = null;
     if (previous?.display === input.display) return this.viewerStatus(viewer);
     const controlled = previous?.controllerViewerId === viewer.viewerId;
     const opened = await this.openWindow({ whatsAppSessionId: viewer.whatsAppSessionId, preference: input.display, source: viewer.surface,
@@ -893,6 +904,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     let checking = false;
     const heartbeat = setInterval(() => {
       send('heartbeat', { at: new Date().toISOString() });
+      if (viewer.moved || (viewer.waiting && !viewer.display)) void this.recheckPlacement(viewer).catch(() => undefined);
       if (!reauthenticate || checking) return;
       checking = true;
       void reauthenticate().then(valid => { if (!valid && !closed) viewer.end(); }, () => { if (!closed) viewer.end(); })
@@ -1021,8 +1033,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const choices = displayChoices({
       whatsAppSessionId,
       deviceOffersAccount: offer.device.offers,
-      // The device shows its own window busy while a step runs; that busy is the window's, not a reason to look elsewhere.
-      deviceBusy: offer.device.busy && !holder,
+      // A device step holds the device: Primary is refused, and its window's viewers move to Secondary (user 12-06).
+      deviceBusy: offer.device.busy,
       deviceWindow: holder ? window(holder) : null,
       webUsable: offer.webUsable,
       webWindows: open('web').map(window),
@@ -1059,7 +1071,11 @@ export class OperatorConsoleWhatsAppWebSessionService {
       // Without input (the compositor runs without the Weston module) nobody could act on the device.
       if (!display?.available || !display.input) return none;
       const offers = slotHolding(inventory.slots, number)?.state === 'registered';
-      return { offers, busy: display.session?.state === 'busy' || hello?.busy === true, number: offers ? number : null };
+      // Busy means one of the device's own steps holds it, not a person in the viewport. Sidecars before 12-06 do not
+      // say who holds it: their session is busy only during a step, and without a session any holder is a step.
+      const holder = hello && 'holder' in hello ? hello.holder : undefined;
+      const busy = holder !== undefined ? holder === 'journey' : display.session ? display.session.state === 'busy' : hello?.busy === true;
+      return { offers, busy, number: offers ? number : null };
     } catch {
       return none;
     }
@@ -1112,6 +1128,25 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.retryWaiting();
   }
 
+  /**
+   * The console does not see a device step end: the Primary window closed when its viewers moved. So a viewer moved off
+   * Primary, or waiting for a window, asks again on its stream's heartbeat. A waiting viewer tries its place again; a
+   * moved one is told once Primary is offered again (the notice goes, the Primary button comes back).
+   */
+  private async recheckPlacement(viewer: Viewer): Promise<void> {
+    if (this.viewers.get(viewer.viewerId) !== viewer) return;
+    if (viewer.waiting && !viewer.display) {
+      this.retryWaiting();
+      return;
+    }
+    if (!viewer.moved) return;
+    const offer = await this.choicesFor(viewer.whatsAppSessionId, viewer.sessionKey || null, true).catch(() => null);
+    const reason = offer?.choices.primary.reason;
+    if (!offer || reason === 'device-busy' || reason === 'device-unavailable' || this.viewers.get(viewer.viewerId) !== viewer) return;
+    viewer.moved = null;
+    viewer.send('status', await this.viewerStatus(viewer));
+  }
+
   /** A window closed, failed or gave way: waiting viewers try again, taking only free places. */
   private retryWaiting(): void {
     for (const viewer of this.viewers.values()) {
@@ -1136,9 +1171,22 @@ export class OperatorConsoleWhatsAppWebSessionService {
           if (!this.media.hasDecodedDisplay(viewer.viewerId)) viewer.send('frame', frame);
         }
       },
-      failed: message => { if (current()) this.failLane(lane, message); },
+      failed: message => {
+        if (!current()) return;
+        // Failing the window drops its control; the operator who had it keeps it in Secondary.
+        const controller = lane.controllerViewerId;
+        this.failLane(lane, message);
+        if (lane.display === 'primary-device') void this.evacuatePrimary(lane, 'device-gone', controller);
+      },
       error: message => { if (current()) lane.lastError = message; },
-      changed: () => { if (current()) this.broadcastStatus(); },
+      changed: () => {
+        if (!current()) return;
+        this.broadcastStatus();
+        // The sidecar marks its session busy only while one of the device's own steps holds the device.
+        if (lane.engine instanceof PrimaryDeviceViewportEngine && lane.engine.status().deviceState === 'busy') {
+          void this.evacuatePrimary(lane, 'device-step');
+        }
+      },
       surfaceChanged: () => {
         if (!current()) return;
         lane.lastFrame = null;
@@ -1214,6 +1262,42 @@ export class OperatorConsoleWhatsAppWebSessionService {
     if (lane) this.leaveLane(lane, viewer, viewerId, 'viewer-disconnected');
     else void this.media.revoke(viewerId);
     this.broadcastStatus();
+  }
+
+  /**
+   * A device step took the primary device, or its service stopped answering. User 12-06: "these background jobs that
+   * need the waydroid ui should kick users into whatsapp web so they can run the ui themselves. the ui should remain
+   * unavalable for remoting while these run." Every viewer of the Primary window moves to the account's Secondary
+   * window, as switchDisplay moves one, control included, and Primary stays refused (device-busy, or
+   * device-unavailable while the device does not answer) until the step ends. A viewer whose Secondary cannot open
+   * stays where it is and sees Primary busy, as before.
+   */
+  private async evacuatePrimary(lane: Lane, why: 'device-step' | 'device-gone', controller = lane.controllerViewerId): Promise<void> {
+    if (lane.display !== 'primary-device' || this.evacuating.has(lane.key)) return;
+    this.evacuating.add(lane.key);
+    try {
+      this.offers.delete(lane.whatsAppSessionId);
+      for (const viewer of [...this.viewersOf(lane)]) {
+        if (this.viewers.get(viewer.viewerId) !== viewer) continue;
+        const controlled = controller === viewer.viewerId;
+        const opened = await this.openWindow({ whatsAppSessionId: viewer.whatsAppSessionId, preference: 'web', source: viewer.surface,
+          viewport: viewer.viewport, requester: viewer.sessionKey || null, viewer }).catch((error: unknown) => ({ refused: errorMessage(error) }));
+        if ('refused' in opened) continue;
+        viewer.moved = why === 'device-step' ? MOVED_FOR_STEP : MOVED_DEVICE_GONE;
+        await this.auditEvent('operator_console.whatsapp_web.display.switched', {
+          whatsAppSessionId: viewer.whatsAppSessionId, viewerId: viewer.viewerId, display: 'web', reason: why
+        });
+        if (opened.lane !== lane) this.leaveLane(lane, viewer, viewer.viewerId, why);
+        if (controlled && this.viewers.get(viewer.viewerId) === viewer) {
+          await this.setControl({ viewerId: viewer.viewerId, whatsAppSessionId: viewer.whatsAppSessionId, surface: viewer.surface, mode: 'interactive' })
+            .catch(() => undefined);
+        }
+        if (opened.lane.lastFrame) viewer.send('frame', opened.lane.lastFrame);
+      }
+    } finally {
+      this.evacuating.delete(lane.key);
+      this.broadcastStatus();
+    }
   }
 
   /** A viewer left a window (it disconnected or moved): it gives up control, and the window closes without viewers. */
@@ -1330,6 +1414,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       ...(engine instanceof PrimaryDeviceViewportEngine ? engine.status() : {}),
       ...(files ? { files } : {}),
       placementNotice: viewer?.waiting ?? null,
+      movedNotice: viewer?.moved ?? null,
       ...(choices ? { choices } : {}),
       controlLock: lane && viewer && lane.controllerViewerId !== viewer.viewerId && this.lockedFor(lane, requester)
         ? choiceRefusal('display-controlled', null) : null,

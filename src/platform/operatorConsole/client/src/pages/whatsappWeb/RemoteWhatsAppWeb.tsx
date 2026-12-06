@@ -421,6 +421,7 @@ export function RemoteWhatsAppWeb(props: {
       </div> : null}
       {deviceNotice ? <Alert className="whatsapp-web-alert" type="info" showIcon message={deviceNotice} /> : null}
       {status?.placementNotice ? <Alert className="whatsapp-web-alert" type="info" showIcon message={status.placementNotice} /> : null}
+      {status?.movedNotice && status.display === 'web' ? <Alert className="whatsapp-web-alert" type="info" showIcon message={status.movedNotice} /> : null}
       {status?.lastError ? <Alert className="whatsapp-web-alert" type="error" showIcon message={status.lastError} /> : null}
       {streamError ? <Alert className="whatsapp-web-alert" type="warning" showIcon message={streamError} /> : null}
       <div

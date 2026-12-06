@@ -356,6 +356,8 @@ export interface ViewportDevice {
   holdForViewport(waitMs: number, released: Promise<void>): Promise<void>;
   deviceHolder(): DeviceHolder | null;
   onDeviceHolder(listener: (holder: DeviceHolder | null) => void): () => void;
+  /** A journey needs the device while a person controls it here: `preempt` ends that control. */
+  onJourneyWaiting(preempt: () => void): () => void;
   /** Runs `guard` inside the device lock before every step but a person's control. */
   guardSteps(guard: () => Promise<void>): void;
   /** Android's display density (`wm density`); null is Android's own. */
@@ -407,6 +409,8 @@ export class Viewport {
   private inputChain: Promise<unknown> = Promise.resolve();
   private readonly display: DeviceDisplay;
   private bridgeUp = false;
+  /** A journey asked for the device while a person's control was being granted. */
+  private preemptPending = false;
 
   /** `display`: the size the device's own steps expect (the display's size when Weston starts). */
   constructor(
@@ -417,6 +421,7 @@ export class Viewport {
   ) {
     this.display = new DeviceDisplay(bridge, display, (density) => device.displayDensity(density), settleMs);
     device.onDeviceHolder((holder) => this.holderChanged(holder));
+    device.onJourneyWaiting(() => this.preempted());
     // The device's steps read and tap the display as it starts: put it back before each of them.
     device.guardSteps(() => this.display.canonical().catch((error: unknown) => {
       this.device.journal('viewport', 'display-restore-failed', (error as Error).message);
@@ -560,6 +565,18 @@ export class Viewport {
     this.write(session, encodeViewportMessage(VIEWPORT_MESSAGE.session, Buffer.from(JSON.stringify(this.view(session)))), true);
   }
 
+  /**
+   * One of the device's own steps needs it while a person controls it (user 12-06): control ends now, through
+   * release() like any other end, and the step runs. The console moves the session's viewers to WhatsApp Web and
+   * closes it; a session nobody closes shows its account again once the step lets go.
+   */
+  private preempted(): void {
+    const session = this.session;
+    if (session?.control) this.release(session, 'preempted', true);
+    // Control granted but not taken yet (control() resumes after the device hold): it gives the device back.
+    else this.preemptPending = true;
+  }
+
   /** Another step took the device: stop frames; show the account again once it lets go. */
   private holderChanged(holder: DeviceHolder | null): void {
     const session = this.session;
@@ -649,11 +666,17 @@ export class Viewport {
     if (!this.bridge.input) throw new ViewportError(503, 'no-input', 'Touches and keys do not reach the primary device (the Weston module is not loaded).');
     let release!: () => void;
     const released = new Promise<void>((resolve) => { release = resolve; });
+    this.preemptPending = false;
     try {
       await this.device.holdForViewport(CONTROL_WAIT_MS, released);
     } catch {
       release();
       throw new ViewportError(409, 'busy', 'The primary device is busy with another step; try again in a moment.');
+    }
+    if (this.preemptPending) {
+      this.preemptPending = false;
+      release();
+      throw new ViewportError(409, 'busy', 'A background step needs the primary device; try again when it ends.');
     }
     if (this.session !== session || session.state !== 'shown') {
       release();
