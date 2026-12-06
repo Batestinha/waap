@@ -1,0 +1,12 @@
+[Unit]
+Description=WABP primary device: copy Android data snapshots to the backup disk
+RequiresMountsFor=/srv/topomare-data
+
+[Service]
+Type=oneshot
+Environment=WABP_PRIMARY_BACKUP_DIR=/srv/topomare-data/backups/wabp-primary
+Environment="WABP_PRIMARY_BACKUP_WINDOW=/usr/bin/python3 -I /etc/topomare/storage-policy/hdd_window.py check"
+ExecStart=/usr/local/libexec/wabp-primary-backup copy
+TimeoutStartSec=1h
+Nice=10
+IOSchedulingClass=idle

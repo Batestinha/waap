@@ -1,0 +1,12 @@
+[Unit]
+Description=WABP primary device: snapshot Android's data after a registration or a move, or weekly
+# Stops the sidecar and Android for about 30 s; linked devices (the bots) keep running. Waits while the device is in use.
+After=wabp-primary-session.service topomare-wabp-primary-device.service
+
+[Service]
+Type=oneshot
+Environment=WABP_PRESSURE_STATE=/run/topomare/pressure-state.json
+ExecStart=/usr/local/libexec/wabp-primary-backup snapshot --if-changed
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=idle
