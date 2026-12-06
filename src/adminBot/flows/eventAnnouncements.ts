@@ -57,7 +57,7 @@ const announcementInput = z
   .object({
     scopeId: key,
     eventKey: key,
-    groupId: key,
+    groupWid: z.string().trim().min(6).max(200).regex(/@g\.us$/),
     card,
     extras: z.array(message).max(5).optional(),
     fallback: message.optional()
@@ -97,7 +97,7 @@ export class EventAnnouncements {
     const input = announcementInput.parse(raw);
     const group = await this.deps.db.groupRegistry.findFirst({
       where: {
-        id: input.groupId,
+        chatId: input.groupWid,
         runtimeBindingId: this.deps.runtimeBindingId,
         enrollmentStatus: 'ENROLLED',
         scopes: { some: { scopeId: input.scopeId } }

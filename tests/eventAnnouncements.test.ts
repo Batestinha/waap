@@ -50,7 +50,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
     enqueueSync: async (eventId, reason) => { queued.push(eventId + ':' + reason); }
   });
   const input = (eventKey: string, change: Partial<EventAnnouncementInput['card']> = {}): EventAnnouncementInput => ({
-    scopeId, eventKey, groupId: binding,
+    scopeId, eventKey, groupWid: chat,
     card: { name: 'Sintra climb', startsAt: '2026-12-12T09:00:00Z', endsAt: '2026-12-12T17:00:00Z', location: 'Pedra Amarela',
       call: 'voice', allowGuests: true, ...change },
     extras: [{ text: 'Organised by @Ana', mentionedWids: ['12025550100@c.us'] }, { text: 'Join the group: https://chat.whatsapp.com/x' }]
@@ -188,8 +188,8 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
   });
 
   it('refuses groups outside the scope and moving an announced event', async () => {
-    await expect(service.declare(owner, { ...input('elsewhere'), groupId: 'not-enrolled' })).rejects.toThrow(/enrolled group/);
-    await expect(service.declare(owner, { ...input('card'), groupId: binding + '-other' })).rejects.toThrow();
+    await expect(service.declare(owner, { ...input('elsewhere'), groupWid: '120363000000000099@g.us' })).rejects.toThrow(/enrolled group/);
+    await expect(service.declare(owner, { ...input('card'), groupWid: other })).rejects.toThrow();
     await expect(service.declare(owner, { ...input('bad', { endsAt: '2026-12-12T08:00:00Z' }) })).rejects.toThrow(/end after/);
     await expect(service.cancel(owner, scopeId, 'never')).rejects.toThrow(/never announced/);
   });

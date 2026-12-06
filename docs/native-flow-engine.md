@@ -75,7 +75,7 @@ A plugin says what announcing an event consists of; WABP decides how it appears 
 
 ```ts
 await context.flowEngine.announceEvent?.({
-  scopeId, eventKey: event.id, groupId,           // an enrolled group of the scope
+  scopeId, eventKey: event.id, groupWid,          // an enrolled group of the scope (…@g.us)
   card: { name, description, startsAt, endsAt, timezone, location,
           call: 'video', allowGuests: true },
   extras: [creatorMention, joinLink],             // only what the card can't show

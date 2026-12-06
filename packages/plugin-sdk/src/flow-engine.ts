@@ -155,8 +155,8 @@ export interface EventAnnouncementInput {
   scopeId: string;
   /** The plugin's own stable key for this event. */
   eventKey: string;
-  /** The enrolled group that announces it. An announced event stays in its group. */
-  groupId: string;
+  /** The WhatsApp ID (`…@g.us`) of the enrolled group that announces it. An announced event stays in its group. */
+  groupWid: string;
   card: EventAnnouncementCard;
   /** What the card can't show (links, mentions, answers). Sent once, after the card, as replies to it. */
   extras?: ResolvedTemplateMessage[] | undefined;
