@@ -143,11 +143,11 @@ func TestEventMessageValidatesAndCarriesEditableDetails(t *testing.T) {
 	}
 	tooEarly := int64(maxEventReminderOffsetSeconds + 1)
 	for name, request := range map[string]eventDetailsRequest{
-		"no title":      {StartsAt: "2026-12-20T09:00:00Z"},
-		"no start":      {Title: "Climb"},
-		"ends first":    {Title: "Climb", StartsAt: "2026-12-20T09:00:00Z", EndsAt: "2026-12-20T08:00:00Z"},
-		"reminder":      {Title: "Climb", StartsAt: "2026-12-20T09:00:00Z", ReminderOffsetSeconds: &tooEarly},
-		"unknown call":  {Title: "Climb", StartsAt: "2026-12-20T09:00:00Z", Call: proto.String("phone")},
+		"no title":     {StartsAt: "2026-12-20T09:00:00Z"},
+		"no start":     {Title: "Climb"},
+		"ends first":   {Title: "Climb", StartsAt: "2026-12-20T09:00:00Z", EndsAt: "2026-12-20T08:00:00Z"},
+		"reminder":     {Title: "Climb", StartsAt: "2026-12-20T09:00:00Z", ReminderOffsetSeconds: &tooEarly},
+		"unknown call": {Title: "Climb", StartsAt: "2026-12-20T09:00:00Z", Call: proto.String("phone")},
 	} {
 		if _, err := server.eventMessage(context.Background(), nil, request, nil); err == nil {
 			t.Fatalf("%s must be refused", name)
