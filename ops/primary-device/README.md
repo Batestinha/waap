@@ -115,6 +115,25 @@ hand works as before.
      (`sudo waydroid shell`), then restart the unit.
    - Each install has its own key, which you can revoke by removing its line.
 4. **Inventory:** `POST /inventory/verify` once, so the slots hold the device's accounts.
+5. **Backups.** Android's data directory holds every account's registration: losing it means registering
+   each number again by SMS.
+   - Copy `host/wabp-primary-backup` to `/usr/local/libexec/` (mode 0755), and the `wabp-primary-backup*.service`
+     and `.timer` units to `/etc/systemd/system/`. Then `systemctl enable --now wabp-primary-backup.timer
+     wabp-primary-backup-copy.timer`.
+   - Nightly, the snapshot check archives `data` with Android stopped (about 30 s; linked devices keep running)
+     to `/var/lib/wabp-primary-backups`, when a registration or a move has happened since the newest snapshot, or
+     weekly. It waits, for up to 90 min, while the sidecar is stopped or busy, an operator controls the device, or
+     the host is under I/O pressure. It keeps the newest 2.
+   - The copy unit then copies them to the backup disk inside the host's HDD window, checks each SHA-256, and
+     keeps the newest 8. Its destination and window are set in the unit.
+   - Take one by hand after a registration you want covered at once: `systemctl start wabp-primary-backup`
+     (without `--if-changed` from a shell: `wabp-primary-backup snapshot`). `--dry-run` shows what it would do.
+
+**Restore** (a lost or broken data directory): stop `topomare-wabp-primary-device`, `wabp-primary-session` and
+`waydroid-container`; move the old `data` aside; extract the newest snapshot as root with
+`zstd -dc <snapshot> | tar --xattrs --xattrs-include='*' --acls --numeric-owner -C /var/lib/wabp-primary/.local/share/waydroid -xpf -`;
+start the session and the sidecar again, then `POST /inventory/verify`. A snapshot from before a registration or a
+move holds that number's old registration: the account must be registered again.
 
 ## Pitfalls
 

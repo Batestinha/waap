@@ -1,0 +1,9 @@
+[Unit]
+Description=WABP primary device: nightly Android data snapshot check
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 Europe/Lisbon
+Persistent=false
+
+[Install]
+WantedBy=timers.target

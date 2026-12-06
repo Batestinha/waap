@@ -1,0 +1,10 @@
+[Unit]
+Description=WABP primary device: nightly copy of Android data snapshots to the backup disk
+
+[Timer]
+# Inside the host's HDD window (03:00-06:00 Europe/Lisbon), after the snapshot check and its retries.
+OnCalendar=*-*-* 04:30:00 Europe/Lisbon
+Persistent=false
+
+[Install]
+WantedBy=timers.target
