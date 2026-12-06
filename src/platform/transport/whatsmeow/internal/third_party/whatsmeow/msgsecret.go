@@ -514,3 +514,99 @@ func (cli *Client) EncryptReaction(ctx context.Context, rootMsgInfo *types.Messa
 		EncIV:            iv,
 	}, nil
 }
+
+// eventSecret returns an event's message secret and the sender it was stored for.
+// The stored sender is the event creator in the address namespace (phone number or LID)
+// that the event's own encryption used.
+func (cli *Client) eventSecret(ctx context.Context, eventInfo *types.MessageInfo) ([]byte, types.JID, error) {
+	if cli == nil {
+		return nil, types.EmptyJID, ErrClientIsNil
+	} else if eventInfo == nil || eventInfo.ID == "" || eventInfo.Chat.IsEmpty() {
+		return nil, types.EmptyJID, fmt.Errorf("event message info is incomplete")
+	}
+	secret, creator, err := cli.Store.MsgSecrets.GetMessageSecret(ctx, eventInfo.Chat, eventInfo.Sender, eventInfo.ID)
+	if err != nil {
+		return nil, types.EmptyJID, fmt.Errorf("failed to get event message secret: %w", err)
+	} else if secret == nil {
+		return nil, types.EmptyJID, ErrOriginalMessageSecretNotFound
+	}
+	if creator.IsEmpty() {
+		creator = eventInfo.Sender
+	}
+	return secret, creator.ToNonAD(), nil
+}
+
+// EncryptEventResponse encrypts an RSVP to an event under the event's message secret.
+// The responder address uses the creator's namespace: the account's LID for a LID creator,
+// its phone number otherwise.
+func (cli *Client) EncryptEventResponse(ctx context.Context, eventInfo *types.MessageInfo, response *waE2E.EventResponseMessage) (*waE2E.EncEventResponseMessage, error) {
+	_, creator, err := cli.eventSecret(ctx, eventInfo)
+	if err != nil {
+		return nil, err
+	}
+	plaintext, err := proto.Marshal(response)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal event response protobuf: %w", err)
+	}
+	responder := cli.getOwnID().ToNonAD()
+	if creator.Server == types.HiddenUserServer {
+		responder = cli.getOwnLID().ToNonAD()
+	}
+	ciphertext, iv, err := cli.encryptMsgSecret(ctx, responder, eventInfo.Chat, creator, eventInfo.ID, EncSecretEventResponse, plaintext)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encrypt event response: %w", err)
+	}
+	key := getKeyFromInfo(eventInfo)
+	if eventInfo.IsGroup {
+		key.Participant = new(creator.String())
+	}
+	return &waE2E.EncEventResponseMessage{
+		EventCreationMessageKey: key,
+		EncPayload:              ciphertext,
+		EncIV:                   iv,
+	}, nil
+}
+
+// BuildEventEdit builds a secret-encrypted edit (or cancellation) of an event this account created.
+// The encrypted payload is a message edit that carries the complete replacement event.
+func (cli *Client) BuildEventEdit(ctx context.Context, eventInfo *types.MessageInfo, event *waE2E.EventMessage) (*waE2E.Message, error) {
+	secret, creator, err := cli.eventSecret(ctx, eventInfo)
+	if err != nil {
+		return nil, err
+	}
+	ownPN, ownLID := cli.getOwnID().ToNonAD(), cli.getOwnLID().ToNonAD()
+	if creator.User != ownPN.User && (ownLID.IsEmpty() || creator.User != ownLID.User) {
+		return nil, fmt.Errorf("only the event creator can edit an event")
+	}
+	key := &waCommon.MessageKey{
+		RemoteJID: new(eventInfo.Chat.String()),
+		FromMe:    new(true),
+		ID:        new(eventInfo.ID),
+	}
+	if eventInfo.IsGroup {
+		key.Participant = new(creator.String())
+	}
+	inner := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+		Key:           key,
+		Type:          waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+		EditedMessage: &waE2E.Message{EventMessage: event},
+		TimestampMS:   new(time.Now().UnixMilli()),
+	}}
+	plaintext, err := proto.Marshal(inner)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal event edit protobuf: %w", err)
+	}
+	ciphertext, iv, err := cli.encryptMsgSecret(ctx, creator, eventInfo.Chat, creator, eventInfo.ID, EncSecretEventEdit, plaintext)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encrypt event edit: %w", err)
+	}
+	return &waE2E.Message{
+		SecretEncryptedMessage: &waE2E.SecretEncryptedMessage{
+			TargetMessageKey: key,
+			EncPayload:       ciphertext,
+			EncIV:            iv,
+			SecretEncType:    waE2E.SecretEncryptedMessage_EVENT_EDIT.Enum(),
+		},
+		MessageContextInfo: &waE2E.MessageContextInfo{MessageSecret: secret},
+	}, nil
+}

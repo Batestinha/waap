@@ -945,6 +945,9 @@ func getTypeFromMessage(msg *waE2E.Message) string {
 		return getTypeFromMessage(msg.DocumentWithCaptionMessage.Message)
 	case msg.ReactionMessage != nil, msg.EncReactionMessage != nil:
 		return "reaction"
+	case msg.EventMessage != nil, msg.EncEventResponseMessage != nil,
+		msg.GetSecretEncryptedMessage().GetSecretEncType() == waE2E.SecretEncryptedMessage_EVENT_EDIT:
+		return "event"
 	case msg.PollCreationMessage != nil, msg.PollUpdateMessage != nil:
 		return "poll"
 	case getMediaTypeFromMessage(msg) != "":
@@ -953,6 +956,30 @@ func getTypeFromMessage(msg *waE2E.Message) string {
 		return "text"
 	default:
 		return "text"
+	}
+}
+
+// eventStanzaType names the event operation in the stanza's meta node, as WhatsApp Web does.
+func eventStanzaType(msg *waE2E.Message) string {
+	for wrapped := true; wrapped && msg != nil; {
+		switch {
+		case msg.EphemeralMessage != nil:
+			msg = msg.EphemeralMessage.Message
+		case msg.ViewOnceMessage != nil:
+			msg = msg.ViewOnceMessage.Message
+		case msg.ViewOnceMessageV2 != nil:
+			msg = msg.ViewOnceMessageV2.Message
+		default:
+			wrapped = false
+		}
+	}
+	switch {
+	case msg.GetEncEventResponseMessage() != nil:
+		return "response"
+	case msg.GetSecretEncryptedMessage().GetSecretEncType() == waE2E.SecretEncryptedMessage_EVENT_EDIT:
+		return "edit"
+	default:
+		return "creation"
 	}
 }
 
@@ -1083,6 +1110,8 @@ func getEditAttribute(msg *waE2E.Message) types.EditAttribute {
 		return types.EditAttributeSenderRevoke
 	case msg.PinInChatMessage != nil:
 		return types.EditAttributePinInChat
+	case msg.GetSecretEncryptedMessage().GetSecretEncType() == waE2E.SecretEncryptedMessage_EVENT_EDIT:
+		return types.EditAttributeMessageEdit
 	}
 	return types.EditAttributeEmpty
 }
@@ -1162,6 +1191,14 @@ func (cli *Client) getMessageContent(
 			Tag: "meta",
 			Attrs: waBinary.Attrs{
 				"polltype": pollType,
+			},
+		})
+	}
+	if msgAttrs["type"] == "event" {
+		content = append(content, waBinary.Node{
+			Tag: "meta",
+			Attrs: waBinary.Attrs{
+				"event_type": eventStanzaType(message),
 			},
 		})
 	}

@@ -81,9 +81,14 @@
       "path": "patches/0014-inline-form-response.patch",
       "sha256": "ab91b4dfa35c94368acdf00fa930edb2925025cf7a521b5ab3c43aca52110bc1",
       "reason": "Classify private inline form replies as native flow responses on the encrypted message envelope."
+    },
+    {
+      "path": "patches/0015-event-messages.patch",
+      "sha256": "e45ba3fcf9c55996b82cbaa08e346ad4f5005f5f63e938f4a11193aaa56cab39",
+      "reason": "Send scheduled events as WhatsApp does: classify creation, response and edit stanzas with their event meta, mark event edits as edits, and encrypt RSVPs and creator edits under the event's message secret."
     }
   ],
-  "vendoredTreeSha256": "f7602fd9123dc46f6fa3546ea0df1cd99a296809dade69628f5ef03360099343",
+  "vendoredTreeSha256": "69df532fddc689efd9702d64cc7c954e9eb9e48aa81bf710abc1371f8394288f",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"
