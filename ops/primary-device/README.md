@@ -197,6 +197,17 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
     `wabp-primary-weston.sh` loads through `WESTON_MODULE_MAP` only when its Weston version
     matches. Otherwise the stock backend runs, the bridge says `resize: false`, `GET /viewport`
     says `resizable: false`, and the display keeps its size: the console shows it scaled.
+  - Weston's stock kiosk-shell cannot keep Waydroid's window right when the output changes size,
+    so the backend is not used without `host/viewport/weston-kiosk-shell/`'s patched
+    `kiosk-shell.so`, loaded the same way. Waydroid's main surface is a 1x1 background stretched
+    to the size it was first given, and Android draws in a subsurface. Stock kiosk-shell centres
+    the window by the bounding box of both, which still has the old size when the output resizes,
+    and centres again only when the main surface changes size, which it never does. Frames came
+    out offset and clipped. Weston also compares a new size with that main surface's size, so a
+    resize back to the first size (720x1600, before every step) never reached Waydroid. The patch
+    places the window by its geometry, which Waydroid sets to the new size at once, and sends the
+    size again with the xdg `resizing` state until the geometry fits. `waydroid-mimic.c` holds a
+    window the way Waydroid does, to check that without Android.
 - **Console** (`src/platform/operatorConsole/primaryDeviceViewportEngine.ts`) implements the
   viewer's engine interface. Mouse buttons become touches, a right click or a long touch becomes a
   long press, and the toolbar has Android's Back. WhatsApp Web's tools (files, the semantic tree,
@@ -250,15 +261,16 @@ account is on the device. Each account keeps its workspace as one of its four li
    (the tarball the host's package was built from), and run
    `SYSROOT=<dir> WESTON_SRC=<weston-14.0.2> host/viewport/build.sh`. It refuses another Weston
    version.
-2. Install `build/headless-backend.so` and `build/headless-backend.so.weston-version` to
-   `/usr/local/lib/wabp-primary/`, the rebuilt module and bridge as above, and
+2. Install `build/headless-backend.so`, `build/kiosk-shell.so` and their `.weston-version` files
+   to `/usr/local/lib/wabp-primary/`, the rebuilt module and bridge as above, and
    `host/wabp-primary-weston.sh` to `/usr/local/libexec/` (all root-owned, 0755 but the version
-   file 0644).
+   files 0644). Install both or neither: the backend without the shell garbles the frames.
 3. Copy the changed `wabp-primary-compositor.service` (it starts Weston through the wrapper),
    `daemon-reload`, and restart the compositor, the session and the bridge in an agreed window.
+   The compositor's journal names both modules from `/usr/local/lib/wabp-primary`;
    `weston.log` says `output resizable`; `GET /viewport` says `resizable: true`.
-4. Rollback: remove `headless-backend.so` (or its version file). The wrapper then starts the
-   stock backend at the next compositor restart.
+4. Rollback: move both version files aside. The wrapper then starts Weston's own backend and
+   shell at the next compositor restart.
 
 **Viewport pitfalls.**
 - **Rebuild the module on every Weston upgrade.** It uses libweston's private seat API and is
@@ -266,13 +278,11 @@ account is on the device. Each account keeps its workspace as one of its four li
   the bridge then reports `input: false` and the console keeps WhatsApp Web. The patched headless
   backend is pinned to one exact Weston version: after an upgrade the wrapper falls back to the
   stock backend (fixed size) until it is rebuilt from the new source.
-- **Resizing is off on strongsidecar (12-06).** Live, Android re-laid out on a resize (WhatsApp
-  switched to its two-pane layout at 1280x900, 160 dpi), but Waydroid's frames came out garbled:
-  layers offset and clipped, with black areas, still 4 s after the new size. After a few size and
-  density changes WhatsApp was no longer in front, so the next proof failed ("home"). The patched
-  backend is installed, but its version file is moved aside, so the wrapper runs the stock backend
-  and the display keeps 720x1600. Before turning it on again, find out whether Waydroid's
-  composer settles (or needs the app recreated) and keep the device's own steps away from it.
+- **The backend alone garbles the frames (12-06).** The first live try loaded the patched
+  backend with Weston's own kiosk-shell. Android re-laid out on a resize (WhatsApp went two-pane at
+  1280x900, 160 dpi), but the frames were offset and clipped, and the restore to 720x1600 never
+  reached Waydroid, so the next step ran at the viewer's size and failed. Both come from stock
+  kiosk-shell (see Resizing); the patched shell fixes them.
 - **Persisted Waydroid sizes win.** Waydroid's composer ignores a new size when
   `persist.waydroid.width` or `persist.waydroid.height` is set; keep `waydroid.cfg [properties]`
   free of them.
