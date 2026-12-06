@@ -749,6 +749,60 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(db.rows.get('session-a')?.logs).toContain('whatsmeow provider is already linked; skipped pairing-code request.');
   });
 
+  it('starts a linker for a primary provider that still looks linked when its credentials are to be replaced', async () => {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    // A number registered anew (moved to WhatsApp Business): its session keeps the WhatsApp ID and its primary link
+    // still says LINKED, because no runtime has seen the logout yet.
+    const db = linkDbFixture({
+      wid: '351111111111@c.us',
+      whatsAppAccountId: 'account-a',
+      accountPhoneNumber: '351111111111',
+      accountWid: '351111111111@c.us'
+    });
+    db.providerLinks.set('account-a:whatsmeow', {
+      whatsAppAccountId: 'account-a',
+      whatsAppSessionId: 'session-a',
+      providerId: 'whatsmeow',
+      role: 'primary',
+      status: WhatsAppProviderLinkStatus.LINKED,
+      linkedWid: '351111111111@c.us',
+      lastError: null
+    });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
+
+    const pending = service.requestPairingCode('session-a', { whatsAppAccountId: 'account-a', phoneNumber: '+351 111 111 111', resetAuth: true });
+    // A refusal before the linker starts would otherwise surface only as a missing send.
+    pending.catch(() => undefined);
+    await vi.waitFor(() => expect(child.send).toHaveBeenCalledOnce());
+    expect(vi.mocked(fork)).toHaveBeenCalledWith(expect.any(String), [], expect.objectContaining({
+      env: expect.objectContaining({ WA_WHATSMEOW_RESET_AUTH_ON_START: 'true', SESSION_LINKER_PROVIDER_ID: 'whatsmeow' })
+    }));
+    expect(db.rows.get('session-a')?.logs ?? '').not.toContain('skipped pairing-code request');
+    const sent = child.send.mock.calls[0]?.[0] as { requestId: string };
+    child.emit('message', {
+      type: 'pairingCode',
+      requestId: sent.requestId,
+      providerId: 'whatsmeow',
+      code: 'ABCD1234',
+      receivedAt: '2026-06-30T00:04:00.000Z',
+      expiresAt: '2026-06-30T00:07:00.000Z'
+    });
+    await expect(pending).resolves.toMatchObject({ session: { pairingCode: { code: 'ABCD1234' } } });
+  });
+
   it('repairs primary provider link status when pairing is requested for an already linked primary provider', async () => {
     vi.mocked(fork).mockClear();
     const db = linkDbFixture({

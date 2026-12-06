@@ -207,7 +207,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
    * for the link and opened again after. A verified link is recorded like one an operator made.
    */
   async linkWorkspace(sessionId: string, enterCode: (code: string) => Promise<void>, signal: AbortSignal,
-    options: { closeOpenWorkspace?: boolean } = {}): Promise<WorkspaceLinkResult> {
+    options: { closeOpenWorkspace?: boolean; freshProfile?: boolean } = {}): Promise<WorkspaceLinkResult> {
     if (this.compatibilityCheck?.sessionId === sessionId) {
       return { status: 'busy', detail: 'A compatibility check is using the workspace. Try again when it finishes.' };
     }
@@ -216,10 +216,17 @@ export class OperatorConsoleWhatsAppWebSessionService {
       return { status: 'busy', detail: 'The WhatsApp Web workspace is open. Close it, then link it again.' };
     }
     if (open) {
-      if ((await this.status({ whatsAppSessionId: sessionId })).identityStatus === 'matched') {
+      if (!options.freshProfile && (await this.status({ whatsAppSessionId: sessionId })).identityStatus === 'matched') {
         return { status: 'already-linked', detail: 'The open workspace is signed in to this account.' };
       }
       await this.stop({ whatsAppSessionId: sessionId }, 'primary-device-link');
+    }
+    if (options.freshProfile) {
+      // A login of the number's previous registration: WhatsApp Web may still draw its chats before it notices.
+      const profilePath = await this.profilePath(sessionId);
+      rmSync(profilePath, { recursive: true, force: true });
+      mkdirSync(profilePath, { recursive: true });
+      await this.auditEvent('operator_console.whatsapp_web.profile.cleared', { whatsAppSessionId: sessionId, reason: 'number-registered-anew' });
     }
     try {
       // The compatibility monitor must not start a journey on a profile sitting on its QR or mid-link.

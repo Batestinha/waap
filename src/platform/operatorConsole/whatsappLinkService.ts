@@ -308,7 +308,9 @@ export class OperatorConsoleWhatsAppLinkService {
     const input = normalizePairingCodeInput(rawInput);
     let managed = this.managed.get(sessionId);
     if (!managed) {
-      if (await this.pairingPrimaryProviderAlreadyLinked(sessionId, input.providerId, input.primaryProviderId)) {
+      // resetAuth replaces credentials WhatsApp no longer accepts (a number registered anew, e.g. moved to the other
+      // WhatsApp app): the session's saved WhatsApp ID still looks linked until a runtime sees the logout (12-06).
+      if (!input.resetAuth && await this.pairingPrimaryProviderAlreadyLinked(sessionId, input.providerId, input.primaryProviderId)) {
         await this.appendLog(sessionId, `${input.providerId} provider is already linked; skipped pairing-code request.`);
         return this.sessionState(sessionId);
       }

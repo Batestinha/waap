@@ -179,3 +179,61 @@ it('sends its private-probe code to a viewer that takes it, and counts results o
     check.mockRestore();
   }
 });
+
+/** A viewer double for `link`: hands out a link code, then answers `linked` at once, as the page logs in before the device is done. */
+async function linkingSidecar(seen: string[]) {
+  const files = mkdtempSync(path.join(tmpdir(), 'wabp-remote-engine-'));
+  roots.push(files);
+  const endpoint = path.join(files, 'engine.sock');
+  const server = net.createServer(socket => {
+    socket.setEncoding('utf8');
+    const reader = new MessageReader((message: any) => {
+      seen.push(message.command);
+      if (message.command === 'link') {
+        socket.write(encodeMessage({ event: 'linkCode', data: { code: 'ABCD1234' } }));
+        socket.write(encodeMessage({ id: message.id, result: { status: 'linked', detail: 'The workspace is linked to the account.' } }));
+        return;
+      }
+      socket.write(encodeMessage({ id: message.id, result: {} }));
+    });
+    socket.on('data', (chunk: string) => reader.push(chunk));
+  });
+  await new Promise<void>(resolve => server.listen(endpoint, resolve));
+  vi.mocked(runtimeRequest).mockImplementation(async (method: string) => method === 'POST'
+    ? { id: '6d0f4b1e-3c55-4f6f-9e4e-1a2b3c4d5e6f', endpoint, files, media: false, protocol: 2 } : {});
+  return server;
+}
+
+it('keeps a linked browser open until the primary device reports its side of the link', async () => {
+  const seen: string[] = [];
+  const server = await linkingSidecar(seen);
+  let finish!: () => void;
+  const options = { profile: '/profiles/a/operator-console-browser', phone: '351000000001', signal: new AbortController().signal,
+    matchesAccount: async () => true, enterCode: vi.fn(() => new Promise<void>(resolve => { finish = resolve; })) };
+  try {
+    const linking = RemoteWhatsAppWebEngine.link(options);
+    await vi.waitFor(() => expect(options.enterCode).toHaveBeenCalledWith('ABCD1234'));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    // Business keeps "Logging in…" until this device has synced: the browser must still be open.
+    expect(seen).not.toContain('close');
+    finish();
+    await expect(linking).resolves.toEqual({ status: 'linked', detail: 'The workspace is linked to the account.' });
+    await vi.waitFor(() => expect(seen).toContain('close'));
+  } finally {
+    server.close();
+  }
+});
+
+it('reports a link the primary device refused after the page logged in as failed', async () => {
+  const seen: string[] = [];
+  const server = await linkingSidecar(seen);
+  const options = { profile: '/profiles/a/operator-console-browser', phone: '351000000001', signal: new AbortController().signal,
+    matchesAccount: async () => true, enterCode: vi.fn(async () => { throw new Error("blocked: WhatsApp did not link the device: Couldn't link device"); }) };
+  try {
+    const result = await RemoteWhatsAppWebEngine.link(options);
+    expect(result.status).toBe('failed');
+    expect(result.detail).toMatch(/Couldn't link device/);
+  } finally {
+    server.close();
+  }
+});

@@ -125,6 +125,12 @@ export interface PrimaryDeviceOnboardingDeps {
 export class PrimaryDeviceOnboardingService {
   private readonly jobs = new Map<string, Job>();
   private readonly workspaceLinks = new Map<string, WorkspaceLinkView>();
+  /**
+   * Numbers a move had the device register anew whose links were not all made again (the move failed after asking
+   * the device to register): every saved link belongs to the ended registration, so a later connect replaces them
+   * as the move would have (12-06: TB1's connect after a failed move trusted links WhatsApp had logged out).
+   */
+  private readonly relinkAfterMove = new Set<string>();
   private readonly clock: PrimaryDeviceClock;
   private readonly timings: PrimaryDeviceLinkTimings & { registrationPollMs: number; workspaceLinkMs: number };
 
@@ -321,6 +327,7 @@ export class PrimaryDeviceOnboardingService {
       await this.linkWorkspace(job);
       this.abortIfCanceled(job);
       const failed = job.providers.filter((p) => p.state !== 'linked');
+      if (!failed.length) this.relinkAfterMove.delete(job.number);
       this.update(job, { state: 'done' });
       const what = job.moveTo ? `Moved ${job.displayName} to ${APP_NAMES[job.moveTo]}` : `Connected ${job.displayName}`;
       this.deps.log(`[primary-device] ${what} (session ${job.whatsAppSessionId ?? '?'}): ${job.providers.map((p) => `${p.providerId} ${p.state}`).join(', ')}.`);
@@ -366,6 +373,7 @@ export class PrimaryDeviceOnboardingService {
       registration = job.moveTo
         ? await this.deps.device.register(job.number, job.displayName, undefined, job.moveTo)
         : await this.deps.device.register(job.number, job.displayName, slot?.state === 'logged-out' ? slot.key : undefined);
+      if (job.moveTo) this.relinkAfterMove.add(job.number);
     } catch (error) {
       if (error instanceof PrimaryDeviceRequestError && error.status === 409) {
         throw new OnboardingError(409, job.moveTo ? `The primary device has no free ${APP_NAMES[job.moveTo]} slot.` : 'The primary device has no free WhatsApp slot for another account.');
@@ -456,9 +464,10 @@ export class PrimaryDeviceOnboardingService {
   private async linkWorkspace(job: Job): Promise<void> {
     if (!this.deps.workspace || !job.whatsAppSessionId) return;
     this.setProvider(job, CONSOLE_WORKSPACE_STEP, 'linking');
-    // After a move the open workspace shows the old, logged-out link: close it for the new one.
+    // After a move the workspace's saved login belongs to the ended registration: link it anew from a clear profile.
+    const replace = this.replacesLinks(job);
     const result = await linkWorkspaceThroughPrimaryDevice(this.deps.workspace, this.deps.device,
-      { sessionId: job.whatsAppSessionId, number: job.number, ...(job.moveTo ? { closeOpenWorkspace: true } : {}) },
+      { sessionId: job.whatsAppSessionId, number: job.number, ...(replace ? { closeOpenWorkspace: true, freshProfile: true } : {}) },
       AbortSignal.any([job.cancel.signal, AbortSignal.timeout(this.timings.workspaceLinkMs)]));
     this.setProvider(job, CONSOLE_WORKSPACE_STEP, result === 'linked' ? 'linked' : 'failed', result === 'linked' ? undefined : result);
   }
@@ -469,7 +478,8 @@ export class PrimaryDeviceOnboardingService {
       if (provider.providerId === CONSOLE_WORKSPACE_STEP) continue;
       const current = providerView(await this.deps.links.sessionState(sessionId), provider.providerId);
       // After a move every saved link belongs to the registration WhatsApp just ended, whatever it says.
-      if (current?.linked === true && !job.moveTo) {
+      const replace = this.replacesLinks(job);
+      if (current?.linked === true && !replace) {
         this.setProvider(job, provider.providerId, 'linked');
         continue;
       }
@@ -482,7 +492,7 @@ export class PrimaryDeviceOnboardingService {
         whatsAppAccountId: accountId,
         // An earlier link left credentials WhatsApp no longer accepts: start the primary clean.
         freshPrimary: existing && current?.canUnlink === true,
-        ...(job.moveTo ? { replace: true } : {})
+        ...(replace ? { replace: true } : {})
       }, this.clock, this.timings).catch((error) => `failed: ${redactedErrorMessage(error)}`);
       if (result === 'linked') {
         this.setProvider(job, provider.providerId, 'linked');
@@ -494,6 +504,11 @@ export class PrimaryDeviceOnboardingService {
         throw new OnboardingError(502, `Linking the account failed (${result}). Its Transport Providers tab can link it by hand.`);
       }
     }
+  }
+
+  /** Whether this job links every provider anew: a move, or a connect after a move that did not finish its links. */
+  private replacesLinks(job: Job): boolean {
+    return Boolean(job.moveTo) || this.relinkAfterMove.has(job.number);
   }
 
   private setProvider(job: Job, providerId: string, state: OnboardingProviderState, detail?: string): void {
