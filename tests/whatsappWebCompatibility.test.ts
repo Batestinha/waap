@@ -6,7 +6,6 @@ import { WhatsAppWebCompactAdapter } from '../src/platform/operatorConsole/whats
 import type { Browser, Page } from 'puppeteer';
 import { checkLocalizedDocument } from '../src/platform/webCompatibility/viewerLanguage';
 const quick = { settleMs: 0, readMs: 50, pollMs: 1 };
-import { getPrivateProbeHealthReport } from '../src/platform/transport/privateProbes';
 
 const signal = new AbortController().signal;
 const target = (sessionId: string) => ({ sessionId, label: sessionId });
@@ -155,16 +154,17 @@ describe('WABP WhatsApp Web compatibility checks', () => {
 
   it.each(['not-started', 'client-created'])('checks probes in the linked viewer when the runtime provider is %s', async provider => {
     const runners = checks();
-    const sample = await getPrivateProbeHealthReport({ sessionReadyState: 'ready' });
-    sample.whatsappWebBuild = secondBuild;
+    // The viewer's report of the monitored probe (no probe is active any more, so it is written out here).
+    const sample = health(secondBuild);
     for (const probe of sample.probes) probe.status = 'available';
     runners.probes.mockResolvedValue({ sessionReadyState: provider, probes: [] });
-    runners.viewport.mockResolvedValue({ build: secondBuild, status: 'unavailable', detail: 'Viewer is syncing', probeReport: sample });
+    runners.viewport.mockResolvedValue({ build: secondBuild, status: 'unavailable', detail: 'Viewer is syncing',
+      probeReport: sample as unknown as ViewportResult['probeReport'] });
     const state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal);
     expect(runners.viewport).toHaveBeenCalledWith('test', signal, true, undefined);
     expect(state.accounts[0]).toMatchObject({ probesBuild: secondBuild, probeSource: 'viewer', issues: { viewportSession: 'Viewer is syncing' } });
     expect(state.accounts[0]!.issues.probeSession).toBeUndefined();
-    expect(state.accounts[0]!.expectedProbes).toHaveLength(sample.probes.length);
+    expect(state.accounts[0]!.expectedProbes).toEqual(['group.historyBundle.check']);
 
     runners.probes.mockRejectedValue(new Error('Runtime unreachable'));
     makeLiveChecksDue(state);

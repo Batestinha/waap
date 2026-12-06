@@ -99,10 +99,11 @@ describe('WhatsApp Web compatibility monitor lease', () => {
       prepareCompatibilityRuntime: vi.fn(async () => undefined),
       restoreCompatibilityRuntime: vi.fn(async () => undefined)
     };
+    // The viewer check runs for every account (no private probe is monitored any more): it marks the check under way.
     let checked!: () => void;
-    const probing = new Promise<void>((resolve) => { checked = resolve; });
+    const checking = new Promise<void>((resolve) => { checked = resolve; });
     const monitor = new WhatsAppWebCompatibilityMonitor(db as never, {
-      probes: vi.fn(async () => { checked(); await new Promise(() => undefined); }), viewport: vi.fn(),
+      probes: vi.fn(), viewport: vi.fn(async () => { checked(); await new Promise(() => undefined); }),
       published: vi.fn(async () => '2.3000.1'), suites: vi.fn(async () => [])
     } as never, runtimes);
 
@@ -110,7 +111,7 @@ describe('WhatsApp Web compatibility monitor lease', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect((rows.get(LEASE_KEY) as { owner: string }).owner).toBe('killed-console');
     await vi.advanceTimersByTimeAsync(3 * 60_000);
-    await probing;
+    await checking;
     expect((rows.get(LEASE_KEY) as { owner: string }).owner).not.toBe('killed-console');
 
     const stopping = monitor.stop();

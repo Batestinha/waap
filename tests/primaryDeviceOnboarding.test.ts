@@ -213,7 +213,7 @@ describe('PrimaryDeviceOnboardingService', () => {
     const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
     expect(view.state).toBe('failed');
     expect(view.error).toContain('primary device refused (blocked)');
-    expect(view.providers.map((p) => p.state)).toEqual(['failed', 'waiting', 'waiting']);
+    expect(view.providers.map((p) => p.state)).toEqual(['failed', 'waiting']);
     expect(f.calls).toEqual(['new session whatsmeow', 'code whatsmeow on session-new', 'stop linker']);
   });
 });

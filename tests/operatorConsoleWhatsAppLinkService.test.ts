@@ -315,7 +315,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
 
     await expect(service.linkNewSession({
       primaryProviderId: 'whatsmeow',
-      phoneNumber: '+351 920 121 402'
+      phoneNumber: '+351 999 000 101'
     })).resolves.toMatchObject({
       session: { state: WhatsAppSessionState.STARTING, activeProviderId: 'whatsmeow' }
     });
@@ -567,7 +567,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
         lastError: null
       });
       expect(db.rows.get('session-a')?.logs).toContain(
-        'web became ready before its pairing-code request completed; no pairing code was needed.'
+        'baileys became ready before its pairing-code request completed; no pairing code was needed.'
       );
       expect(db.rows.get('session-a')?.logs).toContain(
         'Ignored obsolete pairing-code failure after its request had already completed.'
@@ -1810,7 +1810,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       lastError: null
     });
     expect(db.rows.get('session-a')?.logs).toContain(
-      'web secondary-provider linker failed without changing the primary session: late websocket failure'
+      'baileys secondary-provider linker failed without changing the primary session: late websocket failure'
     );
     expect(db.rows.get('session-a')?.logs).toContain('Preserved linked web provider status after linker failure');
   });

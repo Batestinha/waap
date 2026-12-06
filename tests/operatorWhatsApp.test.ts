@@ -100,10 +100,14 @@ describe('operator WhatsApp boundaries',() => {
     for(const page of original)expect(pages.find(candidate=>candidate.id === page.id)?.path).toBe(page.path);
     expect(pages.some(page=>page.navParentId)).toBe(false);
   });
-  it('distinguishes chat and message operations and discovers provider entity interfaces',() => {
-    const web=buildProviderMethodCatalog(process.cwd()).providers.find(provider=>provider.providerId === 'web')!;
-    for(const name of ['pinChat','archiveChat','Contact.block','Chat.archive','Message.react'])expect(web.methods.find(method=>method.upstreamMethod === name)?.platformMethods).toContain(name.includes('Contact') ? 'operateContact' : 'operateChat');
-    expect(web.methods.find(method=>method.upstreamMethod === 'pinChat')?.platformMethods).not.toContain('pinMessage');
-    expect(web.methods.find(method=>method.upstreamMethod === 'archiveChat')?.platformMethods).not.toContain('deleteChat');
+  it('maps the chat and contact operations to native socket calls, with no WhatsApp Web provider',() => {
+    const catalog=buildProviderMethodCatalog(process.cwd());
+    expect(catalog.providers.map(provider=>provider.providerId)).toEqual(['whatsmeow','baileys']);
+    const whatsmeow=catalog.providers.find(provider=>provider.providerId === 'whatsmeow')!;
+    const platformMethods=(name:string)=>whatsmeow.methods.find(method=>method.upstreamMethod === name)?.platformMethods;
+    for(const name of ['SendAppState','BuildReaction','SendChatPresence'])expect(platformMethods(name)).toContain('operateChat');
+    expect(platformMethods('GetJoinedGroups')).toContain('operateContact');
+    expect(platformMethods('SendChatPresence')).not.toContain('pinMessage');
+    expect(platformMethods('BuildEventEdit')).toEqual(['sendNativeWebMessage']);
   });
 });
