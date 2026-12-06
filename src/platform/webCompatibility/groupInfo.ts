@@ -1,6 +1,6 @@
 import type { Page } from 'puppeteer';
 import { browserViewportForDisplay } from '../operatorConsole/whatsappWebViewport';
-import { atCompactSizes, checkControl, compactSizes } from './panelControls';
+import { atCompactSizes, checkControl, closeWhatsNew, compactSizes } from './panelControls';
 
 /** Follow the native controls of the configured fixture chat. Record geometry only. */
 export async function checkGroupInfo(page: Page, groupName: string, setStage?: (name: string) => void): Promise<void> {
@@ -8,6 +8,7 @@ export async function checkGroupInfo(page: Page, groupName: string, setStage?: (
   // Search also lists individual matching messages with the same chat title.
   const row = '#pane-side [data-testid="cell-frame-container"] [data-testid="cell-frame-title"] ' + title;
   setStage?.('chat list search');
+  await closeWhatsNew(page);
   if (setStage || !await page.$(row)) {
     const searchBox = '#side input[type="text"], #side [contenteditable="true"][role="textbox"], #side [contenteditable="true"][role="searchbox"]';
     await page.locator(searchBox).fill(groupName);

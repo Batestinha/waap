@@ -1,5 +1,6 @@
 import type { ElementHandle, Page } from 'puppeteer';
 import { browserViewportForDisplay } from '../operatorConsole/whatsappWebViewport';
+import { saveViewerEvidence } from './viewerEvidence';
 
 export const compactSizes = [{ width: 390, height: 740 }, { width: 240, height: 340 }] as const;
 export const composer = '#main footer [contenteditable="true"][role="textbox"]';
@@ -45,4 +46,37 @@ export async function fits(page: Page, selector: string): Promise<void> {
 export async function waitForDismissal(page: Page, selector: string): Promise<void> {
   await page.waitForSelector(selector, { hidden: true });
   await checkControl(page, composer);
+}
+
+/**
+ * WhatsApp's "What's new on WhatsApp Web" notice opens over the chat list on a newly linked device and again after
+ * feature updates. On 12-06 it covered the chat list search on both relinked fixtures, so every journey failed there.
+ * It is informational: close it as an operator would, and keep a screenshot as a `notice` record.
+ * It is matched without its texts, which WhatsApp translates: the WhatsApp pictogram and a close icon in the popup's
+ * title. A real confirmation (log out, delete) has neither, so this never answers one.
+ */
+export async function closeWhatsNew(page: Page): Promise<boolean> {
+  const found = await page.evaluateHandle(() => {
+    for (const title of Array.from(document.querySelectorAll('[data-testid="confirm-popup"] [data-testid="popup-title"]'))) {
+      const icons = Array.from(title.querySelectorAll('svg title'), icon => icon.textContent);
+      if (!icons.includes('wds-picto-whatsapp-outline')) continue;
+      const close = Array.from(title.querySelectorAll('button')).find(button => button.querySelector('svg title')?.textContent === 'ic-close');
+      if (close) return close;
+    }
+    return null;
+  });
+  const button = found.asElement() as ElementHandle<Element> | null;
+  if (!button) {
+    await found.dispose();
+    return false;
+  }
+  try {
+    await saveViewerEvidence(page, 'notice', { notice: 'whats-new', action: 'closed' }).catch(() => undefined);
+    await button.click();
+  } finally {
+    await button.dispose();
+  }
+  await page.waitForFunction(() => !Array.from(document.querySelectorAll('[data-testid="confirm-popup"] [data-testid="popup-title"] svg title'))
+    .some(icon => icon.textContent === 'wds-picto-whatsapp-outline'), { timeout: 10_000 });
+  return true;
 }
