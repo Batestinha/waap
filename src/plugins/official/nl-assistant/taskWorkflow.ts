@@ -16,6 +16,10 @@ import type { NormalizedMessage } from '../../../platform/transport/transportTyp
 import { commandConversationExecution, commandConversationId } from '../../../adminBot/router/commandConversation';
 import { effectiveInteractionPolicy } from '../../../adminBot/router/commandMetadata';
 import type { CommandConversationContext, CommandInteractionPolicy } from '../../../../packages/plugin-sdk/src/command-interaction';
+import {
+  assistantClarifyFormAnswerText, assistantClarifyFormFields, assistantClarifyQuestionsFitForm, assistantClarifyQuestionsText,
+  type AssistantClarifyAsk, type AssistantClarifyFormField
+} from '../../../platform/nlAssistant/clarifyOptions';
 
 export const ASSISTANT_TASK_APPROVAL_PURPOSE = 'official.nl-assistant.task.confirm.v1';
 /** A group task's question that moved to the requester's private chat. */
@@ -68,6 +72,8 @@ interface Continuation {
   answeredFields?: Record<string, string[]> | undefined;
   preparationStartedAt?: string | undefined;
   clarificationAskedAt?: string | undefined;
+  /** The form a question was sent as, so its submitted answers read as the questions they answer. */
+  questionForm?: { flowPromptId: string; fields: AssistantClarifyFormField[] } | undefined;
   menuReplyMessageId?: string | undefined;
   /** Display name of the group a step acts in when the task was requested privately. */
   stepGroups?: Record<string, string> | undefined;
@@ -235,24 +241,70 @@ async function groupTaskConversation(engine: FlowEngine, context: AssistantToolC
  * question stays in the group, where the caller replies as before.
  */
 async function deliverPrivateTaskQuestion(engine: FlowEngine, context: AssistantToolContext, run: WorkflowRunRecord,
-  continuation: Continuation, conversation: CommandConversationContext, text: string, persist: () => Promise<void>): Promise<boolean> {
+  continuation: Continuation, conversation: CommandConversationContext | undefined, text: string, persist: () => Promise<void>,
+  ask: AssistantClarifyAsk = {}): Promise<boolean> {
   const deliveryKey = `${run.id}:question:${continuation.history.length}`;
-  const chatId = await engine.commandConversations.question(conversation, deliveryKey);
+  // A group task asks in the requester's private conversation; a private task asks in its own chat.
+  const chatId = conversation ? await engine.commandConversations.question(conversation, deliveryKey) : run.state.principal.chatId;
   if (chatId.endsWith('@g.us')) return false;
+  delete continuation.questionForm;
   // Saved first, so an answer arriving at once finds the task waiting for it.
   await persist();
-  const prompt = await engine.promptChoice({
-    commandConversationId: conversation.id, purpose: ASSISTANT_TASK_INPUT_PURPOSE,
-    subjectType: 'AssistantTask', subjectId: run.id, question: text, options: [], freeTextOption: { id: 'answer' },
-    recipientWids: [conversation.requesterChatId], eligibleVoterIdentityIds: [conversation.actorIdentityId],
-    announceLock: false, expirationNoticeText: false, expiresAt: new Date(Date.now() + PRIVATE_FOLLOW_UP_MS),
-    questionSendOptions: { idempotencyKey: deliveryKey },
+  const common = {
+    ...(conversation ? { commandConversationId: conversation.id } : {}), purpose: ASSISTANT_TASK_INPUT_PURPOSE,
+    subjectType: 'AssistantTask', subjectId: run.id,
+    // Anything typed is still an answer.
+    freeTextOption: { id: 'answer' },
+    recipientWids: [conversation?.requesterChatId ?? chatId],
+    eligibleVoterIdentityIds: [conversation?.actorIdentityId ?? run.state.principal.actorIdentityId],
+    announceLock: false, expirationNoticeText: false as const, expiresAt: new Date(Date.now() + PRIVATE_FOLLOW_UP_MS),
     ...(context.translate ? { t: context.translate } : {})
-  });
+  };
+  const questions = ask.questions ?? [];
+  let prompt: Awaited<ReturnType<FlowEngine['promptChoice']>> | undefined;
+  // Several questions with likely answers go as one form where the account allows forms; its answers come back together.
+  const fields = questions.length && assistantClarifyQuestionsFitForm(questions)
+    && (await engine.readNativeControlPolicy?.().catch(() => undefined))?.form !== false ? assistantClarifyFormFields(questions) : undefined;
+  if (fields) {
+    try {
+      prompt = await engine.promptChoice({
+        ...common, question: text, nativeSpec: { kind: 'form', fields },
+        options: [{ id: 'submit', label: context.translate?.('core.flow.native.submit') ?? 'Submit' }],
+        questionSendOptions: { idempotencyKey: `${deliveryKey}:form` }
+      });
+      continuation.questionForm = { flowPromptId: prompt.flowPromptId, fields };
+    } catch {
+      // The form cannot be shown here or WhatsApp refused it: the questions go as text, answered in one reply.
+      await engine.cancelPromptBySubject({ purpose: ASSISTANT_TASK_INPUT_PURPOSE, subjectId: run.id });
+    }
+  }
+  if (!prompt) {
+    const options = questions.length ? [] : ask.options ?? [];
+    const images = ask.optionImages?.length === options.length ? ask.optionImages : undefined;
+    prompt = await engine.promptChoice({
+      ...common,
+      question: questions.length ? `${text}\n\n${assistantClarifyQuestionsText(questions)}` : text,
+      // The model's likely answers. WABP picks buttons, a list or numbered text, or a carousel when each has an image
+      // it can show in this chat.
+      options: options.map((label, index) => ({ id: `option:${index + 1}`, label })),
+      ...(images && options.length ? { nativeSpec: { kind: 'carousel' as const, cards: options.map((label, index) => ({
+        imageId: images[index]!, description: label, optionIds: [`option:${index + 1}`]
+      })) } } : {}),
+      questionSendOptions: { idempotencyKey: deliveryKey }
+    });
+  }
   continuation.replyMessageIds = [...new Set([...(continuation.replyMessageIds ?? []), ...(prompt.messageIds ?? [])])].slice(-100);
   continuation.clarificationAskedAt = new Date().toISOString();
   await persist();
   return true;
+}
+
+function clarifyAsk(response: AssistantRunResult): AssistantClarifyAsk {
+  return {
+    ...(response.options ? { options: response.options } : {}),
+    ...(response.optionImages ? { optionImages: response.optionImages } : {}),
+    ...(response.questions ? { questions: response.questions } : {})
+  };
 }
 
 export function taskContinuation(run: WorkflowRunRecord): Continuation {
@@ -1011,9 +1063,17 @@ export async function runConfirmedAssistant(input: AssistantRunInput & {
     }
     if (response.kind === 'clarify' && !privateRun && response.text.trim() && run.status === 'awaiting_input') {
       const conversation = await groupTaskConversation(engine, context, run, continuation);
-      if (conversation && await deliverPrivateTaskQuestion(engine, context, run, continuation, conversation, response.text, persist)) {
+      if (conversation && await deliverPrivateTaskQuestion(engine, context, run, continuation, conversation, response.text, persist,
+        clarifyAsk(response))) {
         return { ...response, kind: 'tool_response_dispatched', text: '' };
       }
+    }
+    // A private question with likely answers is offered as a choice (or several as a form); the reply, tapped, submitted or
+    // typed, continues the task.
+    if (response.kind === 'clarify' && privateRun && (response.options?.length || response.questions?.length) && response.text.trim()
+      && run.status === 'awaiting_input'
+      && await deliverPrivateTaskQuestion(engine, context, run, continuation, undefined, response.text, persist, clarifyAsk(response))) {
+      return { ...response, kind: 'tool_response_dispatched', text: '' };
     }
     await persist();
     return response;
@@ -1066,8 +1126,9 @@ export function registerAssistantTaskApproval(engine: FlowEngine | undefined, re
  */
 export async function acceptPrivateTaskAnswer(engine: FlowEngine, lock: FlowPromptLock): Promise<boolean> {
   const selected = lock.selectedOptions[0];
-  const answer = selected?.isFreeText ? selected.label.trim() : '';
-  if (!lock.subjectId || lock.selectedOptions.length !== 1 || !answer) return false;
+  // A tapped likely answer is its label; a typed one is the text; a submitted form is read with its questions below.
+  const answer = selected ? selected.label.trim() : '';
+  if (!lock.subjectId || lock.selectedOptions.length !== 1 || (!answer && !lock.formAnswers)) return false;
   const store = engine.workflowRuns;
   const inputId = `assistant-input:${lock.flowPromptId}`;
   const owned = (run: WorkflowRunRecord | undefined): run is WorkflowRunRecord => Boolean(run
@@ -1092,7 +1153,10 @@ export async function acceptPrivateTaskAnswer(engine: FlowEngine, lock: FlowProm
     else if (owned(claimed) && claimed.status === 'awaiting_input') {
       const continuation = taskContinuation(claimed);
       const answeringApprovedMenu = Boolean(claimed.state.approvedDigest) && awaitingAssistantClarification(claimed);
-      continuation.userInputs = [...(continuation.userInputs ?? []), { messageId: inputId, text: answer }].slice(-128);
+      const form = lock.formAnswers && continuation.questionForm?.flowPromptId === lock.flowPromptId ? continuation.questionForm : undefined;
+      const text = form ? assistantClarifyFormAnswerText(form.fields, lock.formAnswers!) : answer;
+      if (form) delete continuation.questionForm;
+      continuation.userInputs = [...(continuation.userInputs ?? []), { messageId: inputId, text }].slice(-128);
       continuation.failureCount = 0;
       if (answeringApprovedMenu) {
         // An approved command stays bound to its original message; the answer only adds to it.

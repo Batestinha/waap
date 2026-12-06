@@ -7,6 +7,7 @@ import type { PluginAssistantMetadata, PluginManifest } from '../pluginRuntime/m
 import type { ControlDescriptor } from '../operatorConsole/controlCatalog/types';
 import { pluginConfigControls } from '../pluginRuntime/runtime/pluginConfigControls';
 import type { NormalizedMessage } from '../transport/transportTypes';
+import { liveMessageContent, type AssistantMessageContent } from './messageContent';
 import type { ResolvedLocale } from '../i18n/types';
 import type {
   PluginGroupCapabilities,
@@ -146,6 +147,8 @@ export interface AssistantQuotedMessageContext {
   type: string;
   text: string;
   hasMedia: boolean;
+  /** What the message shows besides its text: a poll and its votes, an event card, a form, contacts, media. */
+  content?: AssistantMessageContent | undefined;
   origin?: AssistantMessageOrigin | undefined;
   cause?: AssistantSendCause | undefined;
   source: 'chat_archive' | 'quoted_snapshot';
@@ -164,6 +167,7 @@ export interface AssistantConversationMessage {
   ageMinutes?: number | undefined;
   type: string;
   text: string;
+  content?: AssistantMessageContent | undefined;
   source: 'current_message' | 'transport' | 'assistant_thread_store' | 'ambient_context_store';
   origin?: AssistantMessageOrigin | undefined;
   cause?: AssistantSendCause | undefined;
@@ -228,6 +232,8 @@ export interface CommandHelpSummary {
 }
 
 export interface AssistantMessageSummary {
+  /** The message being answered, for a reply that reuses its media. */
+  waMsgId: string;
   context: NormalizedMessage['context'];
   chatId: string;
   senderWid: string;
@@ -235,6 +241,7 @@ export interface AssistantMessageSummary {
   type: string;
   hasMedia: boolean;
   mediaMimeType?: string | undefined;
+  content?: AssistantMessageContent | undefined;
   botIdentityId?: string | undefined;
   mentionsBot: boolean;
   isQuoteReplyToBot: boolean;
@@ -529,6 +536,7 @@ function summarizeMessage(
   isQuoteReplyToBot: boolean | undefined
 ): AssistantMessageSummary {
   return {
+    waMsgId: message.id,
     context: message.context,
     chatId: message.chatId,
     senderWid: message.senderWid,
@@ -536,6 +544,7 @@ function summarizeMessage(
     type: message.type,
     hasMedia: message.hasMedia,
     ...(message.mediaMimeType ? { mediaMimeType: message.mediaMimeType } : {}),
+    ...withContent(liveMessageContent(message)),
     ...(botIdentityId ? { botIdentityId } : {}),
     mentionsBot,
     isQuoteReplyToBot: Boolean(isQuoteReplyToBot),
@@ -823,4 +832,8 @@ function truncateForAssistant(value: string, maxCharacters: number): string {
   return characters.length <= maxCharacters
     ? normalized
     : `${characters.slice(0, Math.max(0, maxCharacters - 3)).join('')}...`;
+}
+
+function withContent(content: AssistantMessageContent | undefined): { content?: AssistantMessageContent } {
+  return content ? { content } : {};
 }

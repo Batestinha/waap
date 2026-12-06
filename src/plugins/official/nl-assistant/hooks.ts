@@ -147,6 +147,7 @@ export function createAssistantHooks(
           ...(context.resolveAssistantQuoteThread ? { resolveQuoteThread: context.resolveAssistantQuoteThread } : {}),
           ...(context.resolveAssistantAmbientConversation ? { resolveAmbientConversation: context.resolveAssistantAmbientConversation } : {}),
           ...(context.assistantSelfActivity ? { selfActivity: context.assistantSelfActivity } : {}),
+          ...(context.assistantReplyMedia ? { replyMedia: context.assistantReplyMedia } : {}),
           ...(context.rememberAssistantQuoteThreadMessage ? { rememberQuoteThreadMessage: context.rememberAssistantQuoteThreadMessage } : {}),
           ...(context.sendAssistantStatusText ? { sendStatusText: context.sendAssistantStatusText } : {}),
           resolveLocale: (localeInput) => context.i18n.resolveLocale(localeInput),
@@ -175,6 +176,7 @@ export function createAssistantHooks(
           quotedMessageId: event.message.id, requiredRemoteChatId: event.message.chatId,
           idempotencyKey: 'assistant:chart:' + event.message.id
         });
+        actions.push(...result.deliveryActions ?? []);
       }
       return actions;
     }

@@ -3,6 +3,10 @@ import type { AssistantConfig } from './config';
 import type { AssistantReasoningEffort } from './reasoningEffort';
 import type { AssistantModelContext } from './context';
 import { createAssistantModel, type AssistantModel } from './model';
+import {
+  assistantClarifyOptionImagesSchema, assistantClarifyOptionsSchema, assistantClarifyQuestionsSchema, type AssistantClarifyQuestion
+} from './clarifyOptions';
+import { assistantReplyDeliverySchema, type AssistantReplyDelivery } from './replyDelivery';
 import type {
   AssistantToolCall,
   AssistantToolDescriptor,
@@ -28,11 +32,19 @@ export const assistantModelTurnSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('final'),
     text: z.string().min(1).max(ASSISTANT_FINAL_TEXT_MAX_CHARACTERS),
-    chart: assistantReplyChartSchema.optional()
+    chart: assistantReplyChartSchema.optional(),
+    /** One native message sent after the text. */
+    delivery: assistantReplyDeliverySchema.optional()
   }).strict(),
   z.object({
     kind: z.literal('clarify'),
-    question: z.string().min(1).max(1000)
+    question: z.string().min(1).max(1000),
+    /** Likely answers; the person may still type their own. WABP shows them as buttons, a list or text. */
+    options: assistantClarifyOptionsSchema.optional(),
+    /** An image message from the conversation for each option, in order; WABP may show them as a carousel. */
+    optionImages: assistantClarifyOptionImagesSchema.optional(),
+    /** Several questions with likely answers asked at once; WABP may show them as one form. */
+    questions: assistantClarifyQuestionsSchema.optional()
   }).strict(),
   z.object({
     kind: z.literal('refusal'),
@@ -75,6 +87,14 @@ export interface AssistantRunResult {
   kind: 'final' | 'clarify' | 'refusal' | 'pending_approval' | 'tool_response_dispatched' | 'continuing' | 'stopped' | 'cancelled';
   text: string;
   chart?: AssistantReplyChart | undefined;
+  /** A clarifying question's likely answers. */
+  options?: string[] | undefined;
+  /** An image message for each likely answer, in order. */
+  optionImages?: string[] | undefined;
+  /** Several questions with likely answers, asked at once. */
+  questions?: AssistantClarifyQuestion[] | undefined;
+  /** A final reply's native message, sent after its text. */
+  delivery?: AssistantReplyDelivery | undefined;
   history: AssistantTurnHistoryEntry[];
 }
 
@@ -140,14 +160,19 @@ export async function runAssistant(input: AssistantRunInput): Promise<AssistantR
       if (turn.kind === 'final') {
         const text = applyReplyStyle(turn.text, input.question, style);
         const chart = style?.visuals === 'prefer' && !requestsPlainReply(input.question) ? turn.chart : undefined;
-        // Persist the ordinary text; a chart belongs only to the immediate reply.
+        // Persist the ordinary text; a chart or native message belongs only to the immediate reply.
         history.push({ turn: { kind: 'final', text }, results: [] });
-        return { kind: 'final', text, ...(chart ? { chart } : {}), history };
+        return { kind: 'final', text, ...(chart ? { chart } : {}), ...(turn.delivery ? { delivery: turn.delivery } : {}), history };
       }
       if (turn.kind === 'clarify') {
         const question = applyReplyStyle(turn.question, input.question, style);
-        history.push({ turn: { kind: 'clarify', question }, results: [] });
-        return { kind: 'clarify', text: question, history };
+        const asked = {
+          ...(turn.options ? { options: turn.options } : {}),
+          ...(turn.optionImages ? { optionImages: turn.optionImages } : {}),
+          ...(turn.questions ? { questions: turn.questions } : {})
+        };
+        history.push({ turn: { kind: 'clarify', question, ...asked }, results: [] });
+        return { kind: 'clarify', text: question, ...asked, history };
       }
       if (turn.kind === 'refusal') {
         history.push({ turn, results: [] });
@@ -214,9 +239,15 @@ export function parseAssistantModelTurn(input: unknown): AssistantModelTurn {
     switch (input.kind) {
       case 'final':
         const chart = parseAssistantReplyChart(input.chart);
-        return assistantModelTurnSchema.parse({ kind: 'final', text: input.text, ...(chart ? { chart } : {}) });
+        return assistantModelTurnSchema.parse({ kind: 'final', text: input.text, ...(chart ? { chart } : {}),
+          ...(input.delivery !== undefined ? { delivery: input.delivery } : {}) });
       case 'clarify':
-        return assistantModelTurnSchema.parse({ kind: 'clarify', question: input.question });
+        return assistantModelTurnSchema.parse({ kind: 'clarify', question: input.question,
+          ...(input.options !== undefined ? { options: input.options } : {}),
+          // Images that do not match the options one for one are dropped; the question still goes out.
+          ...(Array.isArray(input.optionImages) && Array.isArray(input.options) && input.optionImages.length === input.options.length
+            ? { optionImages: input.optionImages } : {}),
+          ...(input.questions !== undefined ? { questions: input.questions } : {}) });
       case 'refusal':
         return assistantModelTurnSchema.parse({ kind: 'refusal', reason: input.reason });
       case 'tool_calls':

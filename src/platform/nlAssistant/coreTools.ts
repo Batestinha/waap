@@ -10,6 +10,7 @@ import {
   jsonSchemaForZodObject
 } from './tools';
 import { throwIfAborted } from './cancellation';
+import type { AssistantReplyMediaSource } from './replyMedia';
 import type { AssistantConfig } from './config';
 import { createAssistantWebSearchTool, type AssistantWebSearchFn } from './webSearch';
 import {
@@ -63,6 +64,8 @@ export interface CreateCoreAssistantToolsOptions {
   webSearch?: AssistantWebSearchToolOptions | undefined;
   /** Enables assistant.activity.recent: what this bot account sent in the current chat. */
   selfActivity?: AssistantSelfActivityReader | undefined;
+  /** Enables assistant.stickers.favorites: the bot account's favourite stickers, for a sticker reply. */
+  replyMedia?: AssistantReplyMediaSource | undefined;
 }
 
 export function coreAssistantWebSearchOptions(config: Pick<AssistantConfig, 'web'>): Pick<CreateCoreAssistantToolsOptions, 'webSearch'> {
@@ -81,8 +84,35 @@ export function createCoreAssistantTools(options: CreateCoreAssistantToolsOption
     commandExecuteTool(),
     ...helpTools,
     ...(options.webSearch ? [createAssistantWebSearchTool(options.webSearch)] : []),
-    ...(options.selfActivity ? [activityRecentTool(options.selfActivity)] : [])
+    ...(options.selfActivity ? [activityRecentTool(options.selfActivity)] : []),
+    ...(options.replyMedia?.favoriteStickers ? [favoriteStickersTool(options.replyMedia)] : [])
   ];
+}
+
+export const ASSISTANT_STICKER_FAVORITES_TOOL = 'assistant.stickers.favorites';
+
+function favoriteStickersTool(source: AssistantReplyMediaSource): AssistantTool<Record<string, never>, z.infer<typeof linesOutputSchema>> {
+  return {
+    descriptor: {
+      name: ASSISTANT_STICKER_FAVORITES_TOOL,
+      description: 'List the stickers in this bot account\'s WhatsApp favourites: one line per sticker with its favoriteId and the emojis it is tagged with. Read it before sending a sticker or a sticker pack.',
+      inputSchema: emptyJsonSchema,
+      outputSchema: linesJsonSchema(),
+      mutation: 'none',
+      dangerous: false,
+      approval: 'never'
+    },
+    inputSchema: emptyObjectSchema,
+    outputSchema: linesOutputSchema,
+    async run(ctx) {
+      throwIfAborted(ctx.signal);
+      const stickers = await source.favoriteStickers!();
+      throwIfAborted(ctx.signal);
+      if (!stickers.length) return { content: { lines: ['There are no favourite stickers.'] } };
+      return { content: { lines: stickers.map((sticker) =>
+        `${sticker.id} ${sticker.emojis.join(' ') || '(no emoji tag)'}${sticker.animated ? ' animated' : ''}`) } };
+    }
+  };
 }
 
 function pluginsDescribeTool(): AssistantTool<z.infer<typeof queryInputSchema>, z.infer<typeof linesOutputSchema>> {

@@ -2,6 +2,7 @@ import type { NormalizedMessage } from '../transport/transportTypes';
 import type { BotSendOrigin, BotSendOriginStore } from '../delivery/sendOrigin';
 import type { ChatArchiveListMessagesInput, ChatArchiveSearchResult } from '../chatArchive/chatArchiveService';
 import type { AssistantQuotedMessageContext, AssistantSendCause } from './context';
+import { archivedMessageContent, assistantMessageContent, type AssistantMessageContent } from './messageContent';
 
 export const ASSISTANT_ACTIVITY_RECENT_TOOL = 'assistant.activity.recent';
 export const ASSISTANT_QUOTED_MESSAGE_MAX_CHARACTERS = 1000;
@@ -121,6 +122,7 @@ export function createAssistantSelfActivityReader(deps: AssistantSelfActivityRea
           type: archived.messageType,
           text: truncateActivityText(archived.bodyText, maxCharacters),
           hasMedia: archived.hasMedia,
+          ...withContent(archivedMessageContent(archived)),
           ...(origin ? { origin: { kind: origin.kind, ...(origin.pluginId ? { pluginId: origin.pluginId } : {}) } } : {}),
           ...(cause ? { cause } : {}),
           source: 'chat_archive'
@@ -138,6 +140,7 @@ export function createAssistantSelfActivityReader(deps: AssistantSelfActivityRea
         type: snapshot.type,
         text: truncateActivityText(snapshot.body, maxCharacters),
         hasMedia: snapshot.hasMedia,
+        ...withContent(assistantMessageContent({ type: snapshot.type, hasMedia: snapshot.hasMedia, media: snapshot.media })),
         ...(origin ? { origin: { kind: origin.kind, ...(origin.pluginId ? { pluginId: origin.pluginId } : {}) } } : {}),
         ...(cause ? { cause } : {}),
         source: 'quoted_snapshot'
@@ -244,4 +247,8 @@ export function truncateActivityText(text: string, maxCharacters: number): strin
 
 function ageMinutes(timestamp: Date, now: Date): number {
   return Math.max(0, Math.floor((now.getTime() - timestamp.getTime()) / 60_000));
+}
+
+function withContent(content: AssistantMessageContent | undefined): { content?: AssistantMessageContent } {
+  return content ? { content } : {};
 }

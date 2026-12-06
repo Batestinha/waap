@@ -1,6 +1,11 @@
 import type { WireEffort } from './modelCatalog';
 import type { AssistantModelTurn, AssistantTurnHistoryEntry } from './assistant';
 import { parseAssistantModelTurn } from './assistant';
+import {
+  ASSISTANT_CLARIFY_IMAGE_ID_MAX_CHARACTERS, ASSISTANT_CLARIFY_OPTION_MAX_CHARACTERS, ASSISTANT_CLARIFY_QUESTION_MAX_CHARACTERS,
+  assistantClarifyOptionImagesSchema, assistantClarifyOptionsSchema, assistantClarifyQuestionsSchema
+} from './clarifyOptions';
+import { ASSISTANT_REPLY_DELIVERY_JSON_MAX_CHARACTERS, ASSISTANT_REPLY_DELIVERY_PROMPT, parseAssistantReplyDelivery } from './replyDelivery';
 import type { AssistantConfig } from './config';
 import { ASSISTANT_REASONING_EFFORTS, reasoningEffortForTurn, type AssistantReasoningEffort, type AssistantReasoningMode } from './reasoningEffort';
 import type { AssistantContext, AssistantModelContext, AssistantPluginSummary } from './context';
@@ -1067,6 +1072,11 @@ export function assistantDeveloperPrompt(input: AssistantModelInput): string {
   const lines = [
     'You are this WhatsApp bot account in conversation. Every message the account sends is yours, including automatic posts, reminders, polls and replies from its enabled features; speak about them in the first person. Your conversation history does not include all of them, so a missing memory is not evidence that something did not happen.',
     'Answer and act only from the supplied JSON context, tool descriptors, and tool results.',
+    'When a clarifying question has a few likely answers, list them in options (2 to 10 short labels, at most 60 characters each); the person can still type their own, and WABP shows them as buttons or a list. Leave options null for open questions such as a name, a date or a description.',
+    'When each likely answer is an image message in context (its waMsgId), you may give those ids in optionImages, one per option and in the same order, and WABP may show the answers as a carousel of those images; otherwise leave optionImages null.',
+    'When you need several answers that each have a few likely choices, you may ask them together in questions (2 to 5, each with its question and 2 to 10 options); keep question as a short introduction, and WABP may show them as one form. Ask open questions one at a time instead, and leave questions null otherwise.',
+    ASSISTANT_REPLY_DELIVERY_PROMPT,
+    'A message\'s content, when present, is what it shows besides its text. content.object is a poll (each option with its votes, and who voted unless the poll hides voters), an event card (time, place, call link, guests, who is going), contacts, a location, a list or buttons offered or tapped, a sticker pack, a group invite, a product or order, or a call. content.form is a form with its questions and choices, or the answers someone submitted. content.table is a table. content.media describes a photo, video, voice note, document or sticker: you can read its kind, name, size and length, but you cannot see or hear it, so say so when asked what it shows. Answer questions about polls, events and forms from these values.',
     'context.workflowActions lists the declared business operations available here with their input schemas; it is the assistant.actions.list result, so do not call that tool again. Prefer these operations when they implement the requested outcome, including complete poll creation with optional consequences. Execute them through assistant.actions.execute steps in the confirmed task. Otherwise use the registered command preparation and menu continuation tools for any eligible command.',
     'When a question asks the requester to accept a change, name the change in that question, what it was and what it becomes: it may be the only message they read.',
     'For requests that change something, call assistant.task.propose as soon as the request and context determine every value, with a complete plain-language understanding and exact steps and field values for the requester to confirm. The proposal validates each step. Read-only commands can run directly. Use assistant.actions.describe or assistant.commands.prepare for missing facts, such as an event binding, location candidates or menu fields. Wait for confirmation before starting a mutating command or menu.',
@@ -1172,11 +1182,46 @@ function assistantHelpDeveloperPrompt(): string {
 const assistantTurnJsonSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['kind', 'text', 'question', 'reason', 'calls'],
+  required: ['kind', 'text', 'question', 'deliveryJson', 'options', 'optionImages', 'questions', 'reason', 'calls'],
   properties: {
     kind: { type: 'string', enum: ['final', 'clarify', 'refusal', 'tool_calls'] },
     text: nullableString(ASSISTANT_FINAL_TEXT_MAX_CHARACTERS),
     question: nullableString(1000),
+    deliveryJson: nullableString(ASSISTANT_REPLY_DELIVERY_JSON_MAX_CHARACTERS),
+    options: {
+      anyOf: [
+        { type: 'array', minItems: 2, maxItems: 10, items: { type: 'string', minLength: 1, maxLength: ASSISTANT_CLARIFY_OPTION_MAX_CHARACTERS } },
+        { type: 'null' }
+      ]
+    },
+    optionImages: {
+      anyOf: [
+        { type: 'array', minItems: 2, maxItems: 10, items: { type: 'string', minLength: 1, maxLength: ASSISTANT_CLARIFY_IMAGE_ID_MAX_CHARACTERS } },
+        { type: 'null' }
+      ]
+    },
+    questions: {
+      anyOf: [
+        {
+          type: 'array',
+          minItems: 2,
+          maxItems: 5,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['question', 'options'],
+            properties: {
+              question: { type: 'string', minLength: 1, maxLength: ASSISTANT_CLARIFY_QUESTION_MAX_CHARACTERS },
+              options: {
+                type: 'array', minItems: 2, maxItems: 10,
+                items: { type: 'string', minLength: 1, maxLength: ASSISTANT_CLARIFY_OPTION_MAX_CHARACTERS }
+              }
+            }
+          }
+        },
+        { type: 'null' }
+      ]
+    },
     reason: nullableString(2000),
     calls: {
       anyOf: [
@@ -1269,15 +1314,48 @@ function parseProviderAssistantTurn(provider: string, text: string): AssistantMo
   }
 }
 
+/** Options the model offers with a question; a malformed list leaves the question open rather than failing the turn. */
+function clarifyOptions(value: unknown): { options?: string[] } {
+  if (!Array.isArray(value)) return {};
+  const options = assistantClarifyOptionsSchema.safeParse(value.map((option) => typeof option === 'string' ? option.trim() : option));
+  return options.success ? { options: options.data } : {};
+}
+
+/** Images for the options, one for each; otherwise the options are offered without them. */
+function clarifyOptionImages(value: unknown, options: string[] | undefined): { optionImages?: string[] } {
+  if (!Array.isArray(value) || !options || value.length !== options.length) return {};
+  const images = assistantClarifyOptionImagesSchema.safeParse(value.map((id) => typeof id === 'string' ? id.trim() : id));
+  return images.success ? { optionImages: images.data } : {};
+}
+
+/** Questions asked together; a malformed set is dropped and the turn's own question still goes out. */
+function clarifyQuestions(value: unknown): { questions?: Array<{ question: string; options: string[] }> } {
+  if (!Array.isArray(value)) return {};
+  const questions = assistantClarifyQuestionsSchema.safeParse(value.map((entry) => isRecord(entry) ? {
+    question: typeof entry.question === 'string' ? whatsAppModelText(entry.question.trim()) : entry.question,
+    options: Array.isArray(entry.options) ? entry.options.map((option) => typeof option === 'string' ? option.trim() : option) : entry.options
+  } : entry));
+  return questions.success ? { questions: questions.data } : {};
+}
+
 function normalizeProviderAssistantTurn(value: unknown): unknown {
   if (!isRecord(value) || typeof value.kind !== 'string') {
     return value;
   }
   switch (value.kind) {
-    case 'final':
-      return { kind: 'final', text: whatsAppModelText(value.text), chart: parseAssistantReplyChart(value.chartJson) };
+    case 'final': {
+      const delivery = parseAssistantReplyDelivery(value.deliveryJson);
+      return { kind: 'final', text: whatsAppModelText(value.text), chart: parseAssistantReplyChart(value.chartJson),
+        ...(delivery ? { delivery } : {}) };
+    }
     case 'clarify':
-      return { kind: 'clarify', question: whatsAppModelText(value.question) };
+      return {
+        kind: 'clarify',
+        question: whatsAppModelText(value.question),
+        ...clarifyOptions(value.options),
+        ...clarifyOptionImages(value.optionImages, clarifyOptions(value.options).options),
+        ...clarifyQuestions(value.questions)
+      };
     case 'refusal':
       return { kind: 'refusal', reason: whatsAppModelText(value.reason) };
     case 'tool_calls':

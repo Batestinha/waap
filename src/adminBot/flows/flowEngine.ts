@@ -1117,6 +1117,11 @@ export class FlowEngine {
     return this.prompts.cancelBySubject(input);
   }
 
+  /** Which native control types the account's operator allows; a core caller passing its own presentation checks it. */
+  readNativeControlPolicy(): Promise<NativeControlPolicy> {
+    return this.prompts.readNativeControlPolicy();
+  }
+
   listActiveStandalonePrompts(input: { purpose: string; subjectType: string; identityId: string }): Promise<Array<{ id: string; subjectId: string | null }>> {
     return this.prompts.listActiveStandalonePrompts(input);
   }

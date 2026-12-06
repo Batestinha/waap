@@ -32,6 +32,12 @@ import { executeAssistantToolCall } from './execution';
 import { assistantMessages } from './messages';
 import { established, isMove, localTerm, type LearningMode } from '../../../platform/nlAssistant/personality';
 import { renderAssistantReplyChart } from '../../../platform/nlAssistant/replyChart';
+import {
+  AssistantReplyDeliveryError, assistantReplyDeliveryActions, sendAssistantReplyDelivery,
+  type AssistantReplyDeliveryInput, type AssistantReplyDeliveryTransport
+} from '../../../platform/nlAssistant/replyMedia';
+import type { TransportAdapter } from '../../../platform/transport/transportTypes';
+import type { TranslateFn } from '../../../platform/i18n';
 import { assistantReplyAudience, personalizeReply } from './personality';
 import { renderAssistantAcknowledgement } from './service';
 import type { TemplateMessageMentions } from '../../../platform/templates/conditionalTemplate';
@@ -198,6 +204,12 @@ export function registerAssistantCommands(
           if (visual) await sender.sendMedia(resultChatId, visual, {
             idempotencyKey: deliveryKey + ':chart', quotedMessageId: sent.messageId, requiredRemoteChatId: resultChatId
           }).catch(error => logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'Could not deliver assistant comparison chart'));
+        }
+        if (result.kind === 'final' && result.delivery && deliveredChat === resultChatId) {
+          await deliverAssistantReplyNatively(sender, {
+            delivery: result.delivery, chatId: resultChatId, mediaChatId: pending.chatId, answeredMessageId: pending.message.id,
+            quotedMessageId: pending.message.replyTo?.messageId, source: context.assistantReplyMedia, idempotencyKey: deliveryKey + ':native'
+          }, toolContext.translate);
         }
         const address = deliveredChat === pending.groupWid && pending.botIdentityId && store?.address(pending.scopeId, deliveredChat, pending.botIdentityId);
         if (store && address && 'ticket' in reply && reply.ticket) {
@@ -919,4 +931,18 @@ function quotaConfigAudit(operation: 'set' | 'clear', targetWid: string, quota?:
       ...(quota ? { quota } : {})
     }
   };
+}
+
+/** A queued pass sends its reply's native message after the text; if it cannot, it says so instead of leaving the text wrong. */
+async function deliverAssistantReplyNatively(
+  sender: AssistantReplyDeliveryTransport & Pick<TransportAdapter, 'sendText'>, input: AssistantReplyDeliveryInput,
+  translate: TranslateFn | undefined): Promise<void> {
+  try {
+    await sendAssistantReplyDelivery(sender, await assistantReplyDeliveryActions(input));
+  } catch (error) {
+    logger.warn({ errorName: error instanceof Error ? error.name : 'unknown', reason: error instanceof AssistantReplyDeliveryError ? error.reason : undefined,
+      kind: input.delivery.kind }, 'Could not deliver the assistant reply\'s native message');
+    const text = translate?.('official.nl-assistant.delivery.failed') ?? assistantMessages['official.nl-assistant.delivery.failed']!;
+    await sender.sendText(input.chatId, text, { idempotencyKey: input.idempotencyKey + ':failed' }).catch(() => undefined);
+  }
 }

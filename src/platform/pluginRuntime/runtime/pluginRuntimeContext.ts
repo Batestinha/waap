@@ -263,6 +263,7 @@ export interface PluginRuntimeContext {
     input: ResolveAssistantAmbientConversationInput
   ): Promise<AssistantAmbientConversationContext | undefined>;
   assistantSelfActivity?: AssistantSelfActivityReader | undefined;
+  assistantReplyMedia?: import('../../nlAssistant/replyMedia').AssistantReplyMediaSource | undefined;
   rememberAssistantQuoteThreadMessage?(input: {
     scopeId: string;
     message: NormalizedMessage;

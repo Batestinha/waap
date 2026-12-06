@@ -334,7 +334,7 @@ describe('reasoning effort', () => {
   it('makes Claude follow the reply format, without limits its structured outputs reject', async () => {
     const format = (await sentBody('anthropic', 'claude-sonnet-5-5', undefined)).output_config.format;
     expect(format.type).toBe('json_schema');
-    expect(format.schema.required).toEqual(['kind', 'text', 'question', 'reason', 'calls']);
+    expect(format.schema.required).toEqual(['kind', 'text', 'question', 'deliveryJson', 'options', 'optionImages', 'questions', 'reason', 'calls']);
     expect(format.schema.properties.kind.enum).toContain('final');
     expect(JSON.stringify(format.schema)).not.toMatch(/minLength|maxLength|minItems|maxItems/);
   });

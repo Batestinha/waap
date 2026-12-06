@@ -27,8 +27,9 @@ function fixture(chatId = 'group@g.us') {
   const enqueueWorkflowRun = vi.fn(async () => undefined);
   const acknowledgePromptLock = vi.fn(async () => undefined);
   const commandConversations = new CommandConversationService(commandConversationDatabase());
+  const cancelPromptBySubject = vi.fn(async () => 1);
   const engine = { workflowRuns: store, workflowRuntimeBindingId: 'runtime', promptChoice, enqueueWorkflowRun,
-    acknowledgePromptLock, commandConversations,
+    acknowledgePromptLock, commandConversations, cancelPromptBySubject,
     withAssistantWorkflow: async (_owner: unknown, execute: () => Promise<unknown>) => execute(),
     inspectAssistantWorkflow: vi.fn(async () => ({ inputs: [], sessions: [], pendingHandlers: 0 })) };
   const context = {
@@ -54,7 +55,7 @@ function fixture(chatId = 'group@g.us') {
     context.message = { ...context.message, id, body };
     return (await store.list())[0]!;
   };
-  return { store, engine, context, run, answer, promptChoice, enqueueWorkflowRun, acknowledgePromptLock, modelInputs };
+  return { store, engine, context, run, answer, promptChoice, enqueueWorkflowRun, acknowledgePromptLock, modelInputs, cancelPromptBySubject };
 }
 
 function lock(flowPromptId: string, subjectId: string, label: string, voterIdentityId = 'requester'): FlowPromptLock {
@@ -240,5 +241,75 @@ describe('assistant group task conversations', () => {
     expect(assistantInteractionPolicy(undefined, { ...brief, kind: 'immediate' }).kind).toBe('brief');
     // An unmigrated same-chat command keeps the exchange where it was invoked.
     expect(assistantInteractionPolicy(undefined, shared)).toEqual(shared);
+  });
+});
+
+describe('assistant questions with likely answers', () => {
+  it('asks several questions with likely answers as one form, and reads the submitted answers with their questions', async () => {
+    const f = fixture('requester@c.us');
+    const questions = [{ question: 'Which day?', options: ['Saturday', 'Sunday'] }, { question: 'Which crag?', options: ['Sintra', 'Cascais'] }];
+    expect(await f.run([{ kind: 'clarify', question: 'A few details:', questions }]))
+      .toMatchObject({ kind: 'tool_response_dispatched', text: '' });
+    const task = (await f.store.list())[0]!;
+    expect(f.promptChoice).toHaveBeenCalledTimes(1);
+    expect(f.promptChoice.mock.calls[0]![0]).toMatchObject({ purpose: ASSISTANT_TASK_INPUT_PURPOSE, subjectId: task.id, question: 'A few details:',
+      nativeSpec: { kind: 'form', fields: [{ id: 'q1', label: 'Which day?' }, { id: 'q2', label: 'Which crag?' }] },
+      options: [{ id: 'submit' }], freeTextOption: { id: 'answer' } });
+
+    const submitted = { ...lock('prompt-1', task.id, 'Submit'), selectedOptions: [{ id: 'submit', label: 'Submit', number: 1 }],
+      formAnswers: { q1: 'q1o1', q2: 'q2o2' } } as FlowPromptLock;
+    expect(await acceptPrivateTaskAnswer(f.engine as never, submitted)).toBe(true);
+    const continuation = taskContinuation((await f.store.get(task.id))!);
+    expect(continuation.userInputs?.at(-1)).toEqual({ messageId: 'assistant-input:prompt-1', text: 'Which day?: Saturday\nWhich crag?: Cascais' });
+    expect(continuation).not.toHaveProperty('questionForm');
+  });
+
+  it('asks the questions as text when the form cannot be shown', async () => {
+    const f = fixture('requester@c.us');
+    f.promptChoice.mockRejectedValueOnce(new Error('The saved native flow presentation is unavailable.'));
+    const questions = [{ question: 'Which day?', options: ['Saturday', 'Sunday'] }, { question: 'Which crag?', options: ['Sintra', 'Cascais'] }];
+    expect(await f.run([{ kind: 'clarify', question: 'A few details:', questions }]))
+      .toMatchObject({ kind: 'tool_response_dispatched', text: '' });
+    const task = (await f.store.list())[0]!;
+    expect(f.cancelPromptBySubject).toHaveBeenCalledWith({ purpose: ASSISTANT_TASK_INPUT_PURPOSE, subjectId: task.id });
+    const text = f.promptChoice.mock.calls[1]![0];
+    expect(text).toMatchObject({ question: 'A few details:\n\n1. Which day?\n• Saturday\n• Sunday\n\n2. Which crag?\n• Sintra\n• Cascais',
+      options: [], freeTextOption: { id: 'answer' } });
+    expect(text).not.toHaveProperty('nativeSpec');
+    expect(taskContinuation((await f.store.get(task.id))!)).not.toHaveProperty('questionForm');
+  });
+
+  it('offers likely answers with images as a carousel WABP may show', async () => {
+    const f = fixture('requester@c.us');
+    expect(await f.run([{ kind: 'clarify', question: 'Which photo?', options: ['Left', 'Right'],
+      optionImages: ['false_requester@c.us_A', 'false_requester@c.us_B'] }])).toMatchObject({ kind: 'tool_response_dispatched' });
+    expect(f.promptChoice.mock.calls[0]![0]).toMatchObject({ options: [{ id: 'option:1', label: 'Left' }, { id: 'option:2', label: 'Right' }],
+      nativeSpec: { kind: 'carousel', cards: [
+        { imageId: 'false_requester@c.us_A', description: 'Left', optionIds: ['option:1'] },
+        { imageId: 'false_requester@c.us_B', description: 'Right', optionIds: ['option:2'] }
+      ] } });
+  });
+
+  it('offers a private question’s likely answers as a choice, and a tapped one continues the task as its label', async () => {
+    const f = fixture('requester@c.us');
+    expect(await f.run([{ kind: 'clarify', question: 'Which crag?', options: ['Sintra', 'Cascais'] }]))
+      .toMatchObject({ kind: 'tool_response_dispatched', text: '' });
+    const task = (await f.store.list())[0]!;
+    expect(f.promptChoice.mock.calls[0]![0]).toMatchObject({ purpose: ASSISTANT_TASK_INPUT_PURPOSE, subjectId: task.id,
+      question: 'Which crag?', options: [{ id: 'option:1', label: 'Sintra' }, { id: 'option:2', label: 'Cascais' }],
+      freeTextOption: { id: 'answer' }, recipientWids: ['requester@c.us'], eligibleVoterIdentityIds: ['requester'] });
+    expect(f.promptChoice.mock.calls[0]![0]).not.toHaveProperty('commandConversationId');
+    expect((await f.store.get(task.id))!.status).toBe('awaiting_input');
+
+    const tapped = { ...lock('prompt-1', task.id, 'Cascais'), selectedOptions: [{ id: 'option:2', label: 'Cascais', number: 2 }] } as FlowPromptLock;
+    expect(await acceptPrivateTaskAnswer(f.engine as never, tapped)).toBe(true);
+    expect(taskContinuation((await f.store.get(task.id))!).userInputs?.at(-1)).toEqual({ messageId: 'assistant-input:prompt-1', text: 'Cascais' });
+  });
+
+  it('asks an open private question as text, as before', async () => {
+    const f = fixture('requester@c.us');
+    expect(await f.run([{ kind: 'clarify', question: 'What should the poll ask?' }]))
+      .toMatchObject({ kind: 'clarify', text: 'What should the poll ask?' });
+    expect(f.promptChoice).not.toHaveBeenCalled();
   });
 });

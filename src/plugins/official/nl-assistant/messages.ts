@@ -31,6 +31,7 @@ export const assistantMessages: MessageCatalog = {
   'official.nl-assistant.task.turnLimit': 'I used every step this task may take before it was finished, so I stopped it and closed anything it had started. Nothing else will change; ask me again if you still want it.',
   'official.nl-assistant.task.paused': 'The task is saved but is not finished. I need to resolve the remaining inputs or verify a pending operation before continuing.',
   'official.nl-assistant.task.continuation': 'Requester clarification or continuation',
+  'official.nl-assistant.delivery.failed': 'I could not send that here.',
   'official.nl-assistant.task.revise': 'Correct the proposal',
   'official.nl-assistant.task.revising': 'Got it, I will update the proposal.',
   'official.nl-assistant.task.confirmAliases': 'yes, y, ok, okay, confirm, confirmed, proceed, go ahead, 👍',
