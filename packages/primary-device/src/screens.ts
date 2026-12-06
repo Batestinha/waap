@@ -100,6 +100,8 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
 
   // "Logging in…" while a new linked device finishes its first sync: progress, not a screen of its own (12-06).
   if (visible.some((n) => n.id === W + 'progress_dialog_message' && /(…|\.\.\.)\s*$/.test(n.text.trim()))) return { kind: 'transition' };
+  // Switching to an account, or to the one "Add account" creates, shows a placeholder chat list first (12-06).
+  if (has('conversation_list_shimmer') || visible.some((n) => n.id.startsWith(W + 'account_switching_shimmer'))) return { kind: 'transition' };
 
   // The number form opens a "Continue with <number> / Enter different number" dialog with no alert title (12-06).
   if (visible.some((n) => n.id.startsWith(W + 'phone_number_prefill_hint'))) return { kind: 'number-hint' };

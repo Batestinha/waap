@@ -206,6 +206,13 @@ test('ban and logout texts are recognised and redacted', () => {
   assert.equal(classify([node('', 'Your phone number is no longer registered with WhatsApp on this phone.')]).kind, 'logged-out');
 });
 
+test("switching accounts (Add account included) shows a placeholder chat list: a transition, not a screen", () => {
+  // 12-06: TB1's move to WhatsApp stopped here as "an unknown screen" before the number form.
+  assert.equal(classify([node('conversation_list_shimmer'), node('account_switching_shimmer_item_name'),
+    node('account_switching_shimmer_item_message')]).kind, 'transition');
+  assert.equal(classify([node('account_switching_shimmer_item_profile_photo')]).kind, 'transition');
+});
+
 test("Business's linking: progress while logging in, then the device name, then its device list", () => {
   const w4b = (id: string, text = '', extra: Partial<UiNode> = {}) => node(id.includes(':') || id === '' ? id : `com.whatsapp.w4b:id/${id}`, text, { pkg: 'com.whatsapp.w4b', ...extra });
   assert.equal(classify([w4b('progress_dialog_spinner'), w4b('progress_dialog_message', 'Logging in…')]).kind, 'transition');

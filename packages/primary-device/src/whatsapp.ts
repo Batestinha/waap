@@ -397,15 +397,24 @@ export class WhatsAppJourneys {
   async startRegistration(androidUser: number, asSecondAccount: boolean, number: string): Promise<ScreenOf<'verify'> | ScreenOf<'verified'>> {
     const parts = splitCallingCode(number);
     if (!parts) throw new JourneyError('The number has no known country calling code.');
+    const fresh: Kind[] = ['eula', 'companion', 'phone-entry', 'other-app-found', 'number-hint'];
+    let first: Screen | null = asSecondAccount ? null : await this.open(androidUser);
     if (asSecondAccount) {
-      await this.toSettings(androidUser);
-      await this.clickItem('id', this.app.ids + 'settings_account_info');
-      await this.expect(['account-settings'], 10_000, 'account settings');
-      await this.clickItem('id', this.app.ids + 'add_account');
-      await this.expect(['account-switcher'], 10_000, 'the add-account sheet');
-      await this.clickItem('desc', 'Add WhatsApp account');
-    } else {
-      let first = await this.open(androidUser);
+      // An "Add account" that stopped before the number form (12-06) leaves the new account's registration in front of
+      // the registered account: continue it. That screen has no Settings to start from.
+      const now = await this.open(androidUser);
+      if ([...fresh, 'verify', 'confirm-number', 'verified'].includes(now.kind)) {
+        first = now;
+      } else {
+        await this.toSettings(androidUser);
+        await this.clickItem('id', this.app.ids + 'settings_account_info');
+        await this.expect(['account-settings'], 10_000, 'account settings');
+        await this.clickItem('id', this.app.ids + 'add_account');
+        await this.expect(['account-switcher'], 10_000, 'the add-account sheet');
+        await this.clickItem('desc', 'Add WhatsApp account');
+      }
+    }
+    if (first) {
       // A registration that failed or was canceled leaves its verification screen behind.
       for (let back = 0; back < 3 && (first.kind === 'verify' || first.kind === 'confirm-number'); back++) {
         await this.ui.key('KEYCODE_BACK');
@@ -414,7 +423,7 @@ export class WhatsAppJourneys {
       }
       // An earlier try that submitted the number may have left Business's "Verified" dialog: finishing proves the account.
       if (first.kind === 'verified') return first;
-      if (!['eula', 'companion', 'phone-entry', 'other-app-found', 'number-hint'].includes(first.kind)) {
+      if (!fresh.includes(first.kind)) {
         throw new JourneyError(`${this.app.label} of Android user ${androidUser} is not fresh (${describe(first)}).`);
       }
     }
