@@ -12,7 +12,7 @@ import { VIEWPORT_MESSAGE, ViewportStreamReader } from '../../../packages/primar
 import { Inventory } from '../../../packages/primary-device/src/inventory';
 import { createPrimaryDeviceServer, listen } from '../../../packages/primary-device/src/server';
 import { PrimaryDeviceService } from '../../../packages/primary-device/src/service';
-import { keyRecord, touchRecord, typedKeys, Viewport, ViewportBridge } from '../../../packages/primary-device/src/viewport';
+import { displayAtDensity, keyRecord, touchRecord, typedKeys, Viewport, ViewportBridge } from '../../../packages/primary-device/src/viewport';
 
 const NUMBER = '491511234567';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -264,7 +264,7 @@ test('viewport: shows the proved account, relays frames, holds the device while 
   }
 });
 
-test('viewport: the size a viewer asks for goes on the device while shown; device steps get the own size back', async () => {
+test('viewport: the size a viewer asks for goes on the device while shown, at the density Android has; device steps get the own size back', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pd-viewport-size-'));
   const bridge = new FakeBridge(join(dir, 'viewport.sock'), true);
   await bridge.listen();
@@ -278,7 +278,14 @@ test('viewport: the size a viewer asks for goes on the device while shown; devic
   };
   const adb = {
     ensureConnected: async () => 'device' as const,
-    shellOk: async (args: string[]) => { assert.deepEqual(args.slice(0, 2), ['wm', 'density']); densities.push(args[2] === 'reset' ? 'own' : args[2]!); return ''; }
+    // Android's density is read and reset, never set: a density change racing a size change crashed Android.
+    shellOk: async (args: string[]) => {
+      assert.deepEqual(args.slice(0, 2), ['wm', 'density']);
+      if (args.length === 2) return 'Physical density: 180\n';
+      assert.deepEqual(args.slice(2), ['reset'], 'no density is ever set');
+      densities.push('own');
+      return '';
+    }
   };
   const inventory = new Inventory(join(dir, 'inventory.json'), [0]);
   inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [{ name: 'Bot', digits: NUMBER }] });
@@ -305,12 +312,13 @@ test('viewport: the size a viewer asks for goes on the device while shown; devic
     assert.equal((await call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 2560, height: 1600, density: 160 })).status, 400, 'too many pixels');
     const fitted = await call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 1280, height: 900, density: 160 });
     assert.equal(fitted.status, 200);
-    await until('the size the viewer asked for', () => display() === '1280x900@160', 3_000, display);
+    // 1280x900 at 160 dpi is 1280x900 dp: 1440x1012 pixels at Android's 180.
+    await until('the size the viewer asked for', () => display() === '1440x1012@own', 3_000, display);
 
     // A device step gets the display's own size and density back before it runs, the viewer's after it.
     await service.linkedDevices(NUMBER);
     assert.equal(seen.at(-1), 'journey 720x1600@own');
-    await until('shown at the asked size again', () => viewport!.status().session?.state === 'shown' && display() === '1280x900@160', 3_000, display);
+    await until('shown at the asked size again', () => viewport!.status().session?.state === 'shown' && display() === '1440x1012@own', 3_000, display);
     assert.equal(seen.at(-1), 'present 720x1600@own', 'the proof after the step ran at the own size too');
 
     // Sizes asked for while busy wait for the account to be shown again; the latest wins.
@@ -318,10 +326,10 @@ test('viewport: the size a viewer asks for goes on the device while shown; devic
     await until('busy', () => viewport!.status().session?.state === 'busy');
     await call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 800, height: 1000, density: 320 });
     await call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 900, height: 1200, density: 320 });
-    assert.notEqual(display(), '900x1200@320');
+    assert.notEqual(display(), '506x674@own');
     await busyRun;
-    await until('the latest size', () => display() === '900x1200@320', 3_000, display);
-    assert.ok(!bridge.resizes.includes('800x1000'), 'a size replaced before it applied never reaches the host');
+    await until('the latest size', () => display() === '506x674@own', 3_000, display);
+    assert.ok(!bridge.resizes.includes('450x562'), 'a size replaced before it applied never reaches the host');
 
     // The viewer closes: the display goes back to its own size and density.
     assert.deepEqual((await call(socket, 'DELETE', `/viewport/sessions/${id}`)).json.state, 'closed');
@@ -334,4 +342,15 @@ test('viewport: the size a viewer asks for goes on the device while shown; devic
     bridge.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('viewport: a display asked for at another density keeps its size in dp at the density Android has, within the limits', () => {
+  // The console's two cases: one pixel per CSS pixel at 160 dpi, two at 320 dpi.
+  assert.deepEqual(displayAtDensity({ width: 1280, height: 900, density: 160 }, 180), { width: 1440, height: 1012 });
+  assert.deepEqual(displayAtDensity({ width: 780, height: 1688, density: 320 }, 180), { width: 438, height: 948 });
+  assert.deepEqual(displayAtDensity({ width: 720, height: 1600, density: 180 }, 180), { width: 720, height: 1600 });
+  // Past the pixel budget or the longest side it scales down whole; below the shortest side it stops.
+  assert.deepEqual(displayAtDensity({ width: 1920, height: 1200, density: 160 }, 180), { width: 1920, height: 1200 });
+  assert.deepEqual(displayAtDensity({ width: 2400, height: 600, density: 160 }, 180), { width: 2560, height: 640 });
+  assert.deepEqual(displayAtDensity({ width: 640, height: 640, density: 640 }, 180), { width: 320, height: 320 });
 });
