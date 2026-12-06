@@ -78,10 +78,11 @@ The viewer runs one Chromium per open WhatsApp Web window, plus one for a compat
 refused with "Every viewer browser is in use", and a profile already open with "Browser profile is
 in use".
 
-With a primary device that shows its display in the console, WhatsApp Web is the overflow. It
-takes the accounts whose window cannot use the display at that moment (see
-`ops/primary-device/README.md`), so a browser runs only while two accounts of the device are open
-at once. This viewer stays even when every account is on the device.
+With a primary device that shows its display in the console, this viewer is the Native UI's
+Secondary. It takes the windows that cannot use Primary, the device's display, at that moment:
+another account is on it, or another operator acts there (see `ops/primary-device/README.md`).
+So a browser runs only while Primary is taken. This viewer stays even when every account is on the
+device.
 
 **Memory.** One WhatsApp Web session filled the container's 2 GiB limit within a minute
 (strongsidecar, 12-06), mostly page cache. Measure before raising the caps, and raise `mem_limit`

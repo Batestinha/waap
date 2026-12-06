@@ -508,6 +508,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
       engine: unknown;
       viewers: Map<string, {
         viewerId: string;
+        display: 'primary-device' | 'web' | null;
         surface: 'page' | 'overlay';
         whatsAppSessionId: string;
         viewport: { width?: number | undefined; height?: number | undefined };
@@ -540,6 +541,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
       engine: unknown;
       viewers: Map<string, {
         viewerId: string;
+        display: 'primary-device' | 'web' | null;
         surface: 'page' | 'overlay';
         whatsAppSessionId: string;
         viewport: { width?: number | undefined; height?: number | undefined };
@@ -571,6 +573,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
       engine: unknown;
       viewers: Map<string, {
         viewerId: string;
+        display: 'primary-device' | 'web' | null;
         surface: 'page' | 'overlay';
         whatsAppSessionId: string;
         viewport: { width?: number | undefined; height?: number | undefined };
