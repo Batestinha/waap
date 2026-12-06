@@ -5035,7 +5035,7 @@ describe('operator console', () => {
       server.inject({ method: 'POST', url: `${base}/${id}/code`, headers, payload: { code: '123456' } }),
       server.inject({ method: 'POST', url: `${base}/${id}/pin`, headers, payload: { pin: '123456' } }),
       server.inject({ method: 'POST', url: `${base}/${id}/cancel`, headers, payload: {} }),
-      server.inject({ method: 'GET', url: base })
+      server.inject({ method: 'GET', url: base, headers: { host: 'wabp.topomare.de' } })
     ]);
     await server.close();
 
