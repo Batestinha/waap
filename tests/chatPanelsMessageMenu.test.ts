@@ -1,9 +1,9 @@
 import type { Browser, Page } from 'puppeteer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { messageMenu } from '../src/platform/webCompatibility/chatPanels';
+import { messageMenu, reopenChat } from '../src/platform/webCompatibility/chatPanels';
 
 // A small stand-in for WhatsApp's compact chat: Escape closes an open menu, and closes the chat when no menu is open.
-const fixture = (options: { menuClosesOnFocus?: boolean; chatClosesWhenNarrow?: boolean }) => `<!doctype html><html><body style="margin:0">
+const fixture = (options: { menuClosesOnFocus?: boolean }) => `<!doctype html><html><body style="margin:0">
 <div id="pane-side" style="position:fixed;inset:0;z-index:1;background:#eee">
   <div data-testid="cell-frame-container" style="position:absolute;top:10px;left:10px;width:200px;height:40px">
     <div data-testid="cell-frame-title"><span id="row" title="Fixture group" style="display:block;width:200px;height:40px">Fixture group</span></div>
@@ -48,10 +48,6 @@ const fixture = (options: { menuClosesOnFocus?: boolean; chatClosesWhenNarrow?: 
     if (menu) menu.remove();
     else { window.stats.escapesWithoutMenu++; document.getElementById('main')?.remove(); }
   });
-  let closedOnce = false;
-  addEventListener('resize', () => {
-    if (options.chatClosesWhenNarrow && !closedOnce && innerWidth < 300) { closedOnce = true; document.getElementById('main')?.remove(); }
-  });
   openChat();
 </script></body></html>`;
 
@@ -68,12 +64,14 @@ beforeAll(async () => {
 
 afterAll(async () => { await browser?.close(); });
 
-async function run(options: Parameters<typeof fixture>[0]): Promise<{ menus: number; escapesWithoutMenu: number; reopened: number; open: boolean }> {
+type Stats = { menus: number; escapesWithoutMenu: number; reopened: number; open: boolean };
+
+async function run(options: Parameters<typeof fixture>[0], step: (page: Page) => Promise<void> = messageMenu): Promise<Stats> {
   const page: Page = await browser.newPage();
   try {
     page.setDefaultTimeout(5_000);
     await page.setContent(fixture(options), { waitUntil: 'domcontentloaded' });
-    await messageMenu(page);
+    await step(page);
     return await page.evaluate(() => ({ ...(window as unknown as { stats: { menus: number; escapesWithoutMenu: number; reopened: number } }).stats,
       open: !!document.getElementById('main') }));
   } finally {
@@ -90,7 +88,11 @@ describe('message context menu stage', () => {
     expect(await run({ menuClosesOnFocus: true })).toEqual({ menus: 2, escapesWithoutMenu: 0, reopened: 0, open: true });
   }, 30_000);
 
-  it('opens the fixture chat again when it closed between sizes', async () => {
-    expect(await run({ chatClosesWhenNarrow: true })).toEqual({ menus: 2, escapesWithoutMenu: 0, reopened: 1, open: true });
+  it('opens the fixture chat again by its title when it closed, and leaves an open one alone', async () => {
+    expect(await run({}, page => reopenChat(page, 'Fixture group'))).toEqual({ menus: 0, escapesWithoutMenu: 0, reopened: 0, open: true });
+    expect(await run({}, async page => {
+      await page.evaluate(() => document.getElementById('main')?.remove());
+      await reopenChat(page, 'Fixture group');
+    })).toEqual({ menus: 0, escapesWithoutMenu: 0, reopened: 1, open: true });
   }, 30_000);
 });
