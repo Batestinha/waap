@@ -114,7 +114,8 @@ export class Inventory {
 
   /**
    * Records what one app of one Android user holds now. Known numbers keep their slot; a new
-   * number takes the first free index; a recorded number that is gone becomes `logged-out`.
+   * number takes the first free index; a recorded number that is gone becomes `logged-out`, or
+   * `free` when another slot here holds it registered (it moved: this app no longer has it).
    */
   recordApp(where: AppInstance, observed: { kind: 'accounts'; accounts: Array<{ name: string; digits: string }> } | { kind: 'fresh' } | { kind: 'state'; state: Slot['state'] }): void {
     const now = new Date().toISOString();
@@ -145,7 +146,11 @@ export class Inventory {
     }
     for (const slot of this.slots.filter(inApp)) {
       if (slot.state === 'registering') continue;
-      if (slot.number && !seen.has(slot.number)) this.update(slot.key, { state: 'logged-out', checkedAt: now });
+      if (slot.number && !seen.has(slot.number)) {
+        const moved = this.slots.some((s) => s.key !== slot.key && s.number === slot.number && s.state === 'registered');
+        this.update(slot.key, moved ? { number: null, profileName: null, state: 'free', checkedAt: now } : { state: 'logged-out', checkedAt: now });
+        continue;
+      }
       if (!slot.number) this.update(slot.key, { state: 'free', checkedAt: now });
     }
   }

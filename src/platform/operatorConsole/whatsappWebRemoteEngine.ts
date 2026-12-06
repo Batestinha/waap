@@ -26,6 +26,12 @@ const instanceSchema = z.object({ id: z.string().uuid(), endpoint: z.string(), f
 const CHECK_TIMEOUT_MS = 30 * 60 * 1000;
 /** Above the engine's own limits for a link: the page loading, the login with the code, the account check. */
 const LINK_TIMEOUT_MS = 7 * 60 * 1000;
+/**
+ * How long a linked browser stays open for the primary device to report its side of the link: WhatsApp keeps
+ * "Logging in…" until the new device has finished its first sync, and WhatsApp Business gives the link up ("Couldn't
+ * link device") when that device goes offline meanwhile (12-06). Above the primary-device client's link-code wait.
+ */
+export const LINK_DEVICE_REPORT_MS = 4 * 60 * 1000;
 const NO_HOST: EngineHost = {
   frame: () => undefined, failed: () => undefined, error: () => undefined, changed: () => undefined, surfaceChanged: () => undefined,
   clipboard: () => undefined, link: () => undefined, location: () => undefined, notification: () => undefined,
@@ -126,8 +132,10 @@ export class RemoteWhatsAppWebEngine implements WhatsAppWebEngine {
       void options.matchesAccount(wid).catch(() => false)
         .then(matches => engine.command('accountAnswer', { query, matches })).catch(() => undefined);
     };
+    /** The primary device entering the code; settles when it reports the link done or refused. */
+    const device: { entering: Promise<void> | null } = { entering: null };
     engine.linkCodes = ({ code }) => {
-      void options.enterCode(code).catch((error: unknown) => {
+      device.entering = options.enterCode(code).catch((error: unknown) => {
         refused = error instanceof Error ? error : new Error(String(error));
         void engine.close();
       });
@@ -136,7 +144,23 @@ export class RemoteWhatsAppWebEngine implements WhatsAppWebEngine {
     options.signal.addEventListener('abort', abort, { once: true });
     try {
       options.signal.throwIfAborted();
-      return await engine.command('link', { phone: options.phone }, LINK_TIMEOUT_MS);
+      const result = await engine.command('link', { phone: options.phone }, LINK_TIMEOUT_MS);
+      if (result.status === 'linked' && device.entering) {
+        // The page is logged in; the primary device may still be finishing its side. Closing now ends the link there.
+        let timer: NodeJS.Timeout | undefined;
+        const reported = await Promise.race([
+          device.entering.then(() => true),
+          new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), LINK_DEVICE_REPORT_MS);
+            options.signal.addEventListener('abort', () => resolve(false), { once: true });
+          })
+        ]).finally(() => clearTimeout(timer));
+        options.signal.throwIfAborted();
+        const failure = refused as Error | null;
+        if (failure) return { status: 'failed', detail: `The primary device did not finish the link: ${failure.message}`.slice(0, 1024) };
+        if (!reported) return { status: 'failed', detail: 'The primary device did not report the link in time.' };
+      }
+      return result;
     } catch (error) {
       throw refused ?? error;
     } finally {

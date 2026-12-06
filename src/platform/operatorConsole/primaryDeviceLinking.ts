@@ -104,8 +104,12 @@ export type WorkspaceLinker = (
   sessionId: string,
   enterCode: (code: string) => Promise<void>,
   signal: AbortSignal,
-  /** `closeOpenWorkspace`: an operator asked, so a workspace they have open (showing its QR) is closed for the link. */
-  options?: { closeOpenWorkspace?: boolean }
+  /**
+   * `closeOpenWorkspace`: an operator asked, so a workspace they have open (showing its QR) is closed for the link.
+   * `freshProfile`: the number was registered anew, so the saved profile's login is dead even where its page still
+   * shows the account for a moment: clear it and link with a code.
+   */
+  options?: { closeOpenWorkspace?: boolean; freshProfile?: boolean }
 ) => Promise<{ status: string; detail: string }>;
 
 /**
@@ -125,13 +129,13 @@ export const WORKSPACE_LINK_TIMEOUT_MS = 8 * 60_000;
 export async function linkWorkspaceThroughPrimaryDevice(
   workspace: WorkspaceLinker,
   device: Pick<PrimaryDeviceClient, 'linkCode'>,
-  input: { sessionId: string; number: string; closeOpenWorkspace?: boolean },
+  input: { sessionId: string; number: string; closeOpenWorkspace?: boolean; freshProfile?: boolean },
   signal: AbortSignal = AbortSignal.timeout(WORKSPACE_LINK_TIMEOUT_MS)
 ): Promise<string> {
   const result = await workspace(input.sessionId, async (code) => {
     const entered = await device.linkCode(input.number, code);
     if (entered.result !== 'entered') throw new Error(`the primary device did not enter the code (${entered.reason}: ${entered.message})`);
-  }, signal, input.closeOpenWorkspace ? { closeOpenWorkspace: true } : {}).catch((error: unknown) => ({ status: 'failed', detail: redactedErrorMessage(error) }));
+  }, signal, { ...(input.closeOpenWorkspace ? { closeOpenWorkspace: true } : {}), ...(input.freshProfile ? { freshProfile: true } : {}) }).catch((error: unknown) => ({ status: 'failed', detail: redactedErrorMessage(error) }));
   return result.status === 'linked' || result.status === 'already-linked' ? 'linked' : `${result.status}: ${result.detail}`;
 }
 

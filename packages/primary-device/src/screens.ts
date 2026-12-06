@@ -16,9 +16,20 @@ export type Screen =
   | { kind: 'dialog'; title: string; message: string; buttons: string[] }
   | { kind: 'banned'; message: string }
   | { kind: 'logged-out'; message: string }
+  /**
+   * A multi-account app whose active account WhatsApp logged out, e.g. after the number was registered in the other app:
+   * "Remove account from this device?" with Remove account / Log back in (12-06). `digits`: the number its message names.
+   */
+  | { kind: 'account-logged-out'; digits: string }
   | { kind: 'menu'; items: string[] }
   | { kind: 'eula'; addAccount: boolean }
   | { kind: 'companion' }
+  /** Registration found the other WhatsApp on this device and offers its number ("Use … for WhatsApp Business?"). */
+  | { kind: 'other-app-found' }
+  /** The number form's "Continue with" dialog, offering a number it found; Cancel leaves the form empty. */
+  | { kind: 'number-hint' }
+  /** "Verified: your number has been securely verified on this device": no code is needed; Continue goes on. */
+  | { kind: 'verified' }
   | { kind: 'phone-entry' }
   | { kind: 'verify'; channel: 'whatsapp-other-device' | 'sms' | 'voice' | 'unknown'; destination: string | null }
   | { kind: 'verifying' }
@@ -27,6 +38,12 @@ export type Screen =
   | { kind: 'profile-name' }
   /** Business only, after the code: the business name, and a category when `category` names its field. */
   | { kind: 'business-profile'; category: string | null }
+  /**
+   * A step of Business's profile setup after verification (12-06): `category` ticks Other Business, `hours` chooses
+   * Always open (a bot answers at any hour), `next` confirms, `skip` leaves the picture, address or description empty,
+   * `done` closes the preview. Each step ends with the button its action names.
+   */
+  | { kind: 'business-setup'; action: 'category' | 'hours' | 'next' | 'skip' | 'done' }
   /** A full screen that offers something optional (Business tools, a catalogue, a backup): `skip` is its way past. */
   | { kind: 'offer'; skip: string }
   | { kind: 'email' }
@@ -36,6 +53,11 @@ export type Screen =
   | { kind: 'account-switcher'; accounts: Array<{ name: string; digits: string }> }
   | { kind: 'profile'; name: string | null; phoneDigits: string | null }
   | { kind: 'linked-devices'; devices: Array<{ name: string; status: string }> }
+  /**
+   * Business, once a new linked device has logged in (12-06): it asks for the device's name ("Customers won't see it").
+   * `fieldText`: the text its field shows now (its hint while empty), which selects the field.
+   */
+  | { kind: 'device-name'; fieldText: string }
   | { kind: 'link-scanner' }
   | { kind: 'enter-link-code'; filled: string[] }
   | { kind: 'unknown'; summary: string };
@@ -43,6 +65,15 @@ export type Screen =
 const W = 'com.whatsapp:id/';
 const BUSINESS_IDS = 'com.whatsapp.w4b:id/';
 const SKIP_WORDS = ['Not now', 'Skip', 'Maybe later', 'Later', 'No thanks'];
+
+/**
+ * The nodes of one WhatsApp app and of the system (permission dialogs). Both apps share view ids once
+ * `sameIds` maps them, so without this a journey in one app would read the other app's screen as its own
+ * when that app is in front (12-06: Business closed by BACK showed WhatsApp's Settings underneath).
+ */
+export function ownNodes(nodes: UiNode[], pkg: string): UiNode[] {
+  return nodes.filter((n) => n.pkg === pkg || !n.pkg.startsWith('com.whatsapp'));
+}
 
 /** WhatsApp Business uses WhatsApp's view ids under its own package: read both the same way. */
 export function sameIds(nodes: UiNode[]): UiNode[] {
@@ -67,10 +98,21 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
     return { kind: 'transition' };
   }
 
-  // Overlays first: they sit above whatever screen is underneath.
-  const alertTitle = visible.find((n) => n.id === 'android:id/alertTitle');
+  // "Logging in…" while a new linked device finishes its first sync: progress, not a screen of its own (12-06).
+  if (visible.some((n) => n.id === W + 'progress_dialog_message' && /(…|\.\.\.)\s*$/.test(n.text.trim()))) return { kind: 'transition' };
+
+  // The number form opens a "Continue with <number> / Enter different number" dialog with no alert title (12-06).
+  if (visible.some((n) => n.id.startsWith(W + 'phone_number_prefill_hint'))) return { kind: 'number-hint' };
+
+  // Overlays first: they sit above whatever screen is underneath. WhatsApp titles its dialogs with
+  // android:id/alertTitle, Business with its own alertTitle id (12-06); the ROM alert is known by its message.
+  const alertTitle = visible.find((n) => n.id === 'android:id/alertTitle' || n.id === W + 'alertTitle');
   const alertMessage = visible.find((n) => n.id === 'android:id/message');
-  if (alertTitle && alertMessage && /custom ROM/i.test(alertMessage.text)) return { kind: 'rom-alert' };
+  if (alertMessage && /custom ROM/i.test(alertMessage.text)) return { kind: 'rom-alert' };
+  if (has('remove_account_button') && has('log_back_in_button')) {
+    const message = visible.find((n) => n.id === W + 'dialog_message')?.text ?? '';
+    return { kind: 'account-logged-out', digits: digitsOf(/\+?\d(?:[\W_]{0,3}\d){7,}/.exec(message)?.[0] ?? '') };
+  }
   if (visible.some((n) => /:id\/permission_allow_button$/.test(n.id))) return { kind: 'permission' };
   const sheet = visible.findIndex((n) => n.text.startsWith('Enter this verification code on your new phone'));
   if (sheet >= 0) {
@@ -78,6 +120,10 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
     return { kind: 'code-sheet', code: digits.length >= 6 ? digits.slice(0, 6).join('') : null };
   }
   if (has('confirm_phone_number_text_view')) return { kind: 'confirm-number' };
+  // Business verifies a number that WhatsApp on this device holds without any code (12-06).
+  if (has('secure_verification_image') || (has('continue_button') && visible.some((n) => n.id === W + 'dialog_title' && n.text === 'Verified'))) {
+    return { kind: 'verified' };
+  }
 
   const banned = text(/not allowed to use WhatsApp|can no longer use WhatsApp|account (has been|is) banned/i);
   if (banned) return { kind: 'banned', message: redactNumbers(banned.text).slice(0, 200) };
@@ -86,6 +132,8 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
 
   if (alertMessage) {
     const buttons = visible.filter((n) => /^android:id\/button[123]$/.test(n.id)).map((n) => n.text);
+    // A progress dialog ("Connecting…", "Please wait…") has no buttons: WhatsApp is working, it refused nothing (12-06).
+    if (!buttons.length && !alertTitle && /(…|\.\.\.)\s*$/.test(alertMessage.text.trim())) return { kind: 'transition' };
     return {
       kind: 'dialog',
       title: redactNumbers(alertTitle?.text ?? ''),
@@ -101,15 +149,26 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
   }
 
   if (has('eula_accept')) return { kind: 'eula', addAccount: visible.some((n) => n.text === 'Add an account') };
+  // Business, after its EULA, when WhatsApp on this device holds a number (12-06): it offers to move that account over
+  // with its chats. Moves leave the history where it is and register the number by code, so journeys take "Use a
+  // different number".
+  if (has('use_a_different_number')) return { kind: 'other-app-found' };
   if (has('registration_qr') || visible.some((n) => n.text === 'Link as companion device')) return { kind: 'companion' };
   if (has('registration_phone')) return { kind: 'phone-entry' };
   if (has('verify_sms_code_input')) return verifyScreen(visible);
   if (visible.some((n) => n.text === 'Verifying…' || n.text === 'Verifying...')) return { kind: 'verifying' };
   if (text(/two-step verification|enter your PIN/i) && visible.some((n) => n.editable)) return { kind: 'pin' };
   if (has('secondary_button') && visible.some((n) => n.text === 'Allow access')) return { kind: 'allow-access' };
+  // Business's profile setup after verification (Compose screens under RegisterName, 12-06).
+  const idStarts = (prefix: string) => visible.some((n) => n.id.startsWith(W + prefix));
+  if (idStarts('smb_profile_biz_category_creation')) return { kind: 'business-setup', action: 'category' };
+  if (has('biz_hours_always_open_option')) return { kind: 'business-setup', action: 'hours' };
+  if (idStarts('profile_creation_select_hours') && has('next_button')) return { kind: 'business-setup', action: 'next' };
+  if (has('done_button') && visible.some((n) => n.text === 'Preview your profile')) return { kind: 'business-setup', action: 'done' };
+  if (has('skip_button') && has('next_button')) return { kind: 'business-setup', action: 'skip' };
   const businessName = visible.find((n) => /business name/i.test(n.text) || /business name/i.test(n.desc));
   // Settings and the profile page of a registered Business show its name too, never as a form.
-  const registered = ['me_tab_profile_info_name', 'profile_settings_row_text', 'fab', 'conversations_row_contact_name'].some(has);
+  const registered = ['me_tab_profile_info_name', 'profile_info_name', 'profile_settings_row_text', 'fab', 'conversations_row_contact_name'].some(has);
   if (businessName && !registered && visible.some((n) => n.editable)) {
     const category = visible.find((n) => n.clickable && /categor/i.test(`${n.text} ${n.desc}`));
     return { kind: 'business-profile', category: category ? (category.text || category.desc) : null };
@@ -126,8 +185,13 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
   if (has('me_tab_profile_info_name')) {
     return { kind: 'settings', activeName: visible.find((n) => n.id === W + 'me_tab_profile_info_name')?.text ?? '' };
   }
+  // Business's settings head the list with a profile row of its own ids (2.26.48, 12-06).
+  if (has('profile_info_name') && has('settings_account_info')) {
+    return { kind: 'settings', activeName: visible.find((n) => n.id === W + 'profile_info_name')?.text ?? '' };
+  }
   if (has('add_account') || has('two_step_verification_preference')) return { kind: 'account-settings' };
   if (has('profile_settings_row_text')) return profileScreen(visible);
+  if (has('save_device_name_btn')) return { kind: 'device-name', fieldText: visible.find((n) => n.editable)?.text ?? '' };
   if (has('link_device_button')) return { kind: 'linked-devices', devices: linkedDevices(visible) };
   if (visible.some((n) => /^Enter 8-character code, 1 of 8$/.test(n.desc))) {
     const filled: string[] = [];

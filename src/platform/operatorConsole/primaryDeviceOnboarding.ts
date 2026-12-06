@@ -66,6 +66,8 @@ export interface OnboardingView {
 
 interface Job extends OnboardingView {
   number: string;
+  /** The account's session lost its account (and WhatsApp ID): its bot providers' saved links cannot be trusted. */
+  lostAccount?: boolean | undefined;
   registrationId?: string | undefined;
   /** A code or PIN handed to the device, still being checked by WhatsApp. */
   submitting?: Promise<void> | undefined;
@@ -103,7 +105,7 @@ export class OnboardingError extends Error {
 }
 
 export interface PrimaryDeviceOnboardingDeps {
-  db: Pick<PrismaClient, 'whatsAppSession' | 'runtimeBinding'>;
+  db: Pick<PrismaClient, 'whatsAppSession' | 'runtimeBinding' | 'whatsAppProviderLink'>;
   links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'linkNewSession'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'register' | 'registration' | 'submitCode' | 'submitPin' | 'cancelRegistration' | 'linkCode'>;
   /** Links the account's console WhatsApp Web workspace; without it onboarding links bot providers only. */
@@ -125,6 +127,12 @@ export interface PrimaryDeviceOnboardingDeps {
 export class PrimaryDeviceOnboardingService {
   private readonly jobs = new Map<string, Job>();
   private readonly workspaceLinks = new Map<string, WorkspaceLinkView>();
+  /**
+   * Numbers a move had the device register anew whose links were not all made again (the move failed after asking
+   * the device to register): every saved link belongs to the ended registration, so a later connect replaces them
+   * as the move would have (12-06: TB1's connect after a failed move trusted links WhatsApp had logged out).
+   */
+  private readonly relinkAfterMove = new Set<string>();
   private readonly clock: PrimaryDeviceClock;
   private readonly timings: PrimaryDeviceLinkTimings & { registrationPollMs: number; workspaceLinkMs: number };
 
@@ -321,6 +329,7 @@ export class PrimaryDeviceOnboardingService {
       await this.linkWorkspace(job);
       this.abortIfCanceled(job);
       const failed = job.providers.filter((p) => p.state !== 'linked');
+      if (!failed.length) this.relinkAfterMove.delete(job.number);
       this.update(job, { state: 'done' });
       const what = job.moveTo ? `Moved ${job.displayName} to ${APP_NAMES[job.moveTo]}` : `Connected ${job.displayName}`;
       this.deps.log(`[primary-device] ${what} (session ${job.whatsAppSessionId ?? '?'}): ${job.providers.map((p) => `${p.providerId} ${p.state}`).join(', ')}.`);
@@ -366,6 +375,7 @@ export class PrimaryDeviceOnboardingService {
       registration = job.moveTo
         ? await this.deps.device.register(job.number, job.displayName, undefined, job.moveTo)
         : await this.deps.device.register(job.number, job.displayName, slot?.state === 'logged-out' ? slot.key : undefined);
+      if (job.moveTo) this.relinkAfterMove.add(job.number);
     } catch (error) {
       if (error instanceof PrimaryDeviceRequestError && error.status === 409) {
         throw new OnboardingError(409, job.moveTo ? `The primary device has no free ${APP_NAMES[job.moveTo]} slot.` : 'The primary device has no free WhatsApp slot for another account.');
@@ -410,13 +420,10 @@ export class PrimaryDeviceOnboardingService {
 
   private async linkProviders(job: Job): Promise<void> {
     this.update(job, { state: 'linking', code: undefined, retryMessage: undefined });
-    const existing = await this.deps.db.whatsAppSession.findFirst({
-      where: { account: { phoneNumber: job.number } },
-      orderBy: { updatedAt: 'desc' },
-      select: { id: true, whatsAppAccountId: true }
-    });
+    const existing = await this.accountSession(job.number);
     let sessionId = existing?.id;
     let accountId = existing?.whatsAppAccountId ?? undefined;
+    if (existing?.lostAccount) job.lostAccount = true;
     if (!sessionId) {
       const started = await this.deps.links.linkNewSession({
         phoneNumber: job.number,
@@ -456,9 +463,10 @@ export class PrimaryDeviceOnboardingService {
   private async linkWorkspace(job: Job): Promise<void> {
     if (!this.deps.workspace || !job.whatsAppSessionId) return;
     this.setProvider(job, CONSOLE_WORKSPACE_STEP, 'linking');
-    // After a move the open workspace shows the old, logged-out link: close it for the new one.
+    // After a move the workspace's saved login belongs to the ended registration: link it anew from a clear profile.
+    const replace = this.replacesWorkspace(job);
     const result = await linkWorkspaceThroughPrimaryDevice(this.deps.workspace, this.deps.device,
-      { sessionId: job.whatsAppSessionId, number: job.number, ...(job.moveTo ? { closeOpenWorkspace: true } : {}) },
+      { sessionId: job.whatsAppSessionId, number: job.number, ...(replace ? { closeOpenWorkspace: true, freshProfile: true } : {}) },
       AbortSignal.any([job.cancel.signal, AbortSignal.timeout(this.timings.workspaceLinkMs)]));
     this.setProvider(job, CONSOLE_WORKSPACE_STEP, result === 'linked' ? 'linked' : 'failed', result === 'linked' ? undefined : result);
   }
@@ -469,7 +477,8 @@ export class PrimaryDeviceOnboardingService {
       if (provider.providerId === CONSOLE_WORKSPACE_STEP) continue;
       const current = providerView(await this.deps.links.sessionState(sessionId), provider.providerId);
       // After a move every saved link belongs to the registration WhatsApp just ended, whatever it says.
-      if (current?.linked === true && !job.moveTo) {
+      const replace = this.replacesLinks(job);
+      if (current?.linked === true && !replace) {
         this.setProvider(job, provider.providerId, 'linked');
         continue;
       }
@@ -482,7 +491,7 @@ export class PrimaryDeviceOnboardingService {
         whatsAppAccountId: accountId,
         // An earlier link left credentials WhatsApp no longer accepts: start the primary clean.
         freshPrimary: existing && current?.canUnlink === true,
-        ...(job.moveTo ? { replace: true } : {})
+        ...(replace ? { replace: true } : {})
       }, this.clock, this.timings).catch((error) => `failed: ${redactedErrorMessage(error)}`);
       if (result === 'linked') {
         this.setProvider(job, provider.providerId, 'linked');
@@ -494,6 +503,50 @@ export class PrimaryDeviceOnboardingService {
         throw new OnboardingError(502, `Linking the account failed (${result}). Its Transport Providers tab can link it by hand.`);
       }
     }
+  }
+
+  /**
+   * The account's session: the one bound to it, else the session its provider links name when that session lost its
+   * account since. A runtime that starts without usable primary credentials falls back to a QR code and unbinds its
+   * session (12-06: TB1's compatibility check). A new session would leave the account's bot and the console's
+   * fixtures on the old one, so the old one is linked again.
+   */
+  private async accountSession(number: string): Promise<{ id: string; whatsAppAccountId: string; lostAccount: boolean } | null> {
+    const bound = await this.deps.db.whatsAppSession.findFirst({
+      where: { account: { phoneNumber: number } },
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true, whatsAppAccountId: true }
+    });
+    if (bound?.whatsAppAccountId) return { id: bound.id, whatsAppAccountId: bound.whatsAppAccountId, lostAccount: false };
+    const link = await this.deps.db.whatsAppProviderLink.findFirst({
+      where: { account: { phoneNumber: number }, whatsAppSessionId: { not: null } },
+      orderBy: { updatedAt: 'desc' },
+      select: { whatsAppSessionId: true, whatsAppAccountId: true }
+    });
+    if (!link?.whatsAppSessionId) return null;
+    const session = await this.deps.db.whatsAppSession.findUnique({
+      where: { id: link.whatsAppSessionId },
+      select: { id: true, whatsAppAccountId: true }
+    });
+    // Only a session no account holds now: one another account took is not this account's to relink.
+    if (!session || session.whatsAppAccountId) return null;
+    return { id: session.id, whatsAppAccountId: link.whatsAppAccountId, lostAccount: true };
+  }
+
+  /**
+   * Whether this job links every bot provider anew: a move, a connect after a move that did not finish its links, or
+   * a session that lost its account (its primary credentials no longer work; the primary starts clean).
+   */
+  private replacesLinks(job: Job): boolean {
+    return this.replacesWorkspace(job) || Boolean(job.lostAccount);
+  }
+
+  /**
+   * Whether the console workspace links anew: only after the number was registered again. A session that lost its
+   * account keeps a workspace whose login still holds (the workspace checks its own identity before relinking).
+   */
+  private replacesWorkspace(job: Job): boolean {
+    return Boolean(job.moveTo) || this.relinkAfterMove.has(job.number);
   }
 
   private setProvider(job: Job, providerId: string, state: OnboardingProviderState, detail?: string): void {

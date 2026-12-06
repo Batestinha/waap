@@ -120,7 +120,23 @@ hand works as before.
 
 - **Never use `lxc.cgroup2.devices.deny` in the Waydroid config.** On 12-05 one `c 81:* rwm` line
   turned the device policy into deny-all, and Android did not boot.
-- **A fresh WhatsApp shows a "custom ROM" alert.** Journeys dismiss it with *Cancel*.
+- **A fresh WhatsApp shows a "custom ROM" alert.** Journeys dismiss it with its second button (*Cancel*;
+  *OK* in Business). Business titles it with its own `alertTitle` id, so the alert is known by its message.
+- **Both apps share view ids.** A journey reads only its own app's nodes, and starts the app again when BACK
+  closed it, so the other WhatsApp underneath is never taken for its screen.
+- **A move leaves a dead account in the app the number left.** WhatsApp keeps it in its account list and,
+  when it is the active one, shows "Remove account from this device?". Its *Remove account* starts an
+  activity after the home screen has closed, which Android 13 aborts as a background activity start
+  unless the app launched an activity within the last ~10 s ("Abort background activity starts" in
+  logcat; the dialog comes back). Journeys open the app afresh and click at once; a move removes the
+  account right after it finishes, and an inventory check removes one whose number another slot holds.
+- **A link finishes only while the new device stays online.** After the code, WhatsApp shows "Logging in…" until
+  the new device has finished its first sync (over a minute in Business); a device that goes offline meanwhile
+  leaves "Couldn't link device". The console must keep its link browser open until the device reports the link.
+  Business then asks for the device's name (`save_device_name_btn`); journeys name it `Bot platform`.
+- **Business's settings and profile differ.** Its settings head the list with `profile_info` /
+  `profile_info_name`, it has no Edit-profile menu item, and its business profile shows the number in
+  a `business_phone_number` row near the end (sometimes under a one-time "Not now" sheet).
 - **A full app has no "Add WhatsApp account" row.** Its account sheet is recognised by the Dismiss
   handle and the numbered account rows.
 - **A snapshot taken while WhatsApp animates shows key elements below the display.** The

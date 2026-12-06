@@ -89,10 +89,12 @@ export class Ui {
    */
   async act(pkg: string, kind: SelectorKind, value: string, action: 'inspect' | 'click' | 'set', stdin?: string): Promise<ActResult> {
     if (value.length > 200 || /[\n\r]/.test(value)) throw new UiError('Selector value is not usable.');
+    if (!/^(\*|[a-z][a-z0-9_]*(\.[a-z0-9_]+)+)$/.test(pkg)) throw new UiError('Package is not usable.');
     if (stdin !== undefined && (stdin.length > 64 || /[\n\r]/.test(stdin))) throw new UiError('Text for a field must be one short line.');
     const remote = await this.helper();
     const result = await this.adb.shell(
-      [`CLASSPATH=${remote}`, 'app_process', '/', HELPER_CLASS, 'act', pkg, kind, shellQuote(value), action],
+      // adb runs this through the device's shell: quoted, '*' (any package) is not a file glob (12-06).
+      [`CLASSPATH=${remote}`, 'app_process', '/', HELPER_CLASS, 'act', shellQuote(pkg), kind, shellQuote(value), action],
       { input: stdin === undefined ? '' : `${stdin}\n`, timeoutMs: 20_000 }
     );
     const parsed = parseHelperLine(result.stdout);
@@ -117,6 +119,11 @@ export class Ui {
     const [x1, y1, x2, y2] = node.bounds;
     if (x2 <= x1 || y2 <= y1) throw new UiError('Node has no area to tap.');
     await this.adb.shellOk(['input', 'tap', String(Math.floor((x1 + x2) / 2)), String(Math.floor((y1 + y2) / 2))]);
+  }
+
+  /** Scrolls the screen's content up by about half a display (a finger moving from y1 to y2). */
+  async swipe(x: number, y1: number, y2: number): Promise<void> {
+    await this.adb.shellOk(['input', 'swipe', String(x), String(y1), String(x), String(y2), '400']);
   }
 
   async startApp(androidUser: number, app: AppSpec = APPS.whatsapp): Promise<void> {

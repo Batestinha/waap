@@ -34,6 +34,9 @@ export class PrimaryDeviceUnavailableError extends Error {
 
 const MAX_RESPONSE = 256 * 1024;
 
+/** The longest a link-code request may take: the device's journey, WhatsApp's login of the new device, its name. */
+export const LINK_CODE_TIMEOUT_MS = 210_000;
+
 /**
  * The console's client for the primary-device sidecar (ops/primary-device). Numbers, codes and
  * PINs go only in request bodies. Device steps take tens of seconds (WhatsApp animates between
@@ -64,9 +67,14 @@ export class PrimaryDeviceClient {
     return this.request('POST', '/inventory/verify', inventorySchema, {}, 300_000);
   }
 
-  /** Types a provider's pairing code into the account of `number` on the primary device. */
+  /**
+   * Types a provider's pairing code into the account of `number` on the primary device.
+   * The device switches to the account, types the code and waits while WhatsApp logs the new device in (up to 90 s;
+   * WhatsApp Business also asks for its name, 12-06): longer than the default wait. Below the workspace link's
+   * wait for this report (LINK_DEVICE_REPORT_MS).
+   */
   linkCode(number: string, code: string): Promise<LinkCodeResult> {
-    return this.request('POST', '/link-code', linkCodeResultSchema, { number, code });
+    return this.request('POST', '/link-code', linkCodeResultSchema, { number, code }, LINK_CODE_TIMEOUT_MS);
   }
 
   linkedDevices(number: string): Promise<LinkedDevices> {

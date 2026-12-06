@@ -1,12 +1,20 @@
 import { splitCallingCode, digitsOf, type App } from '../../primary-device-protocol/src';
-import { classify, sameIds, type Display, type Screen } from './screens';
+import { classify, ownNodes, sameIds, type Display, type Screen } from './screens';
 import { APPS, onScreen, Ui, UiError, type AppSpec, type SelectorKind, type UiNode } from './ui';
 
 export class JourneyError extends Error {
-  constructor(message: string, readonly reason: 'identity' | 'blocked' | 'ui' | 'not-registered' | 'banned' | 'logged-out' = 'ui') {
+  constructor(
+    message: string,
+    readonly reason: 'identity' | 'blocked' | 'ui' | 'not-registered' | 'banned' | 'logged-out' | 'account-logged-out' = 'ui',
+    /** For `account-logged-out`: the number of the account the app logged out. */
+    readonly digits: string | null = null
+  ) {
     super(message);
   }
 }
+
+/** The name Business asks for a newly linked device; it shows only to the account's own team. */
+export const LINKED_DEVICE_NAME = 'Bot platform';
 
 type Kind = Screen['kind'];
 type ScreenOf<K extends Kind> = Extract<Screen, { kind: K }>;
@@ -60,14 +68,14 @@ export class WhatsAppJourneys {
   /** The current screen once WhatsApp has stopped animating. */
   async screen(timeoutMs = 10_000): Promise<{ screen: Screen; nodes: UiNode[] }> {
     return this.ui.waitFor((nodes) => {
-      const screen = classify(nodes, this.display);
+      const screen = classify(ownNodes(nodes, this.app.pkg), this.display);
       return screen.kind === 'transition' ? null : { screen, nodes };
     }, timeoutMs, 'WhatsApp to settle');
   }
 
   private async expect<K extends Kind>(kinds: K[], timeoutMs: number, what: string): Promise<ScreenOf<K>> {
     const found = await this.ui.waitFor((nodes) => {
-      const screen = classify(nodes, this.display);
+      const screen = classify(ownNodes(nodes, this.app.pkg), this.display);
       return (kinds as Kind[]).includes(screen.kind) ? screen : null;
     }, timeoutMs, what).catch(async (error: unknown) => {
       const now = await this.screen(3_000).catch(() => null);
@@ -127,6 +135,9 @@ export class WhatsAppJourneys {
           break;
         case 'eula':
         case 'companion':
+        case 'other-app-found':
+        case 'number-hint':
+        case 'verified':
         case 'phone-entry':
         case 'verify':
         case 'verifying':
@@ -140,11 +151,20 @@ export class WhatsAppJourneys {
           throw new JourneyError(screen.message, 'banned');
         case 'logged-out':
           throw new JourneyError(screen.message, 'logged-out');
+        case 'account-logged-out':
+          throw new JourneyError(`${this.app.label} of Android user ${androidUser} shows an account WhatsApp logged out.`, 'account-logged-out', screen.digits || null);
         case 'rom-alert':
           await this.ui.actOk('*', 'id', 'android:id/button2', 'click');
           break;
-        default:
+        default: {
+          // BACK from this app's first screen closes it and shows whatever is underneath: start it again.
+          const top = await this.ui.topActivity();
+          if (!top || top.user !== androidUser || !top.component.startsWith(`${this.app.pkg}/`)) {
+            screen = await this.open(androidUser);
+            continue;
+          }
           await this.ui.key('KEYCODE_BACK');
+        }
       }
       await this.ui.pause(900);
       screen = (await this.screen()).screen;
@@ -155,6 +175,7 @@ export class WhatsAppJourneys {
   /** The active account's profile name and phone digits (from its own profile page). */
   async activeProfile(androidUser: number): Promise<{ name: string | null; phoneDigits: string | null }> {
     await this.toSettings(androidUser);
+    if (this.app.app === 'business') return this.businessProfile();
     await this.clickItem('id', this.app.ids + 'menuitem_edit_profile');
     const profile = await this.expect(['profile'], 12_000, 'the profile page');
     await this.ui.key('KEYCODE_BACK');
@@ -162,8 +183,46 @@ export class WhatsAppJourneys {
     return { name: profile.name, phoneDigits: profile.phoneDigits };
   }
 
+  /**
+   * Business: its settings' profile row opens the business profile editor, which shows the number
+   * in a "business_phone_number" row near its end. One-time sheets over it close with Not now.
+   */
+  private async businessProfile(): Promise<{ name: string | null; phoneDigits: string | null }> {
+    await this.clickItem('id', this.app.ids + 'profile_info');
+    let name: string | null = null;
+    let phoneDigits: string | null = null;
+    for (let step = 0; step < 10 && !phoneDigits; step++) {
+      await this.ui.pause(1_200);
+      const own = ownNodes((await this.screen()).nodes, this.app.pkg);
+      const byId = (id: string) => own.find((n) => n.id === this.app.ids + id);
+      const later = byId('secondary_button');
+      if (later?.text === 'Not now' && byId('primary_button')) {
+        await this.clickItem('id', this.app.ids + 'secondary_button');
+        continue;
+      }
+      name = byId('profile_header_business_name')?.text || name;
+      const row = byId('business_phone_number');
+      if (row) {
+        const index = own.indexOf(row);
+        const text = own.slice(index + 1, index + 6).find((n) => n.id === this.app.ids + 'row_text')?.text ?? '';
+        phoneDigits = digitsOf(row.desc) || digitsOf(text) || null;
+        break;
+      }
+      await this.ui.swipe(Math.floor(this.display.width / 2), Math.floor(this.display.height * 0.8), Math.floor(this.display.height * 0.3));
+    }
+    if (!phoneDigits) throw new JourneyError('The business profile shows no phone number.');
+    await this.ui.key('KEYCODE_BACK');
+    await this.expect(['settings'], 10_000, 'settings after the business profile');
+    return { name, phoneDigits };
+  }
+
   /** The accounts WhatsApp of this user holds, from the account switcher. */
   async accounts(androidUser: number): Promise<Array<{ name: string; digits: string }>> {
+    if (this.app.app === 'business') {
+      // One account per Business slot so far: the active profile is the whole list.
+      const profile = await this.activeProfile(androidUser);
+      return profile.phoneDigits ? [{ name: profile.name ?? '', digits: profile.phoneDigits }] : [];
+    }
     await this.toSettings(androidUser);
     await this.clickItem('id', this.app.ids + 'me_tab_profile_info_name_area');
     const switcher = await this.expect(['account-switcher'], 10_000, 'the account switcher');
@@ -179,6 +238,8 @@ export class WhatsAppJourneys {
   async activate(androidUser: number, number: string): Promise<void> {
     const before = await this.activeProfile(androidUser);
     if (before.phoneDigits === number) return;
+    // Business slots hold one account each so far; its account switcher is not mapped.
+    if (this.app.app === 'business') throw new JourneyError(`${this.app.label} of Android user ${androidUser} holds another account.`, 'identity');
     await this.clickItem('id', this.app.ids + 'me_tab_profile_info_name_area');
     const switcher = await this.expect(['account-switcher'], 10_000, 'the account switcher');
     const row = switcher.accounts.find((a) => a.digits === number);
@@ -195,6 +256,45 @@ export class WhatsAppJourneys {
     const after = await this.activeProfile(androidUser);
     if (after.phoneDigits !== number) throw new JourneyError('Switching accounts did not make this number active.', 'identity');
     this.log(`Switched Android user ${androidUser} to another WhatsApp account.`);
+  }
+
+  /**
+   * Takes an account WhatsApp logged out (its number registered elsewhere, e.g. moved to the other app) out of this app,
+   * so the app can hold another: its "Remove account from this device?" dialog, Remove account. The dialog shows when
+   * that account is the active one, so another active account is switched away from first. Removing starts an activity
+   * Android lets an app start without a visible window only within ~10 s of its last activity launch (background
+   * activity start, 12-06: a later click is aborted and the dialog returns), so each attempt opens the app afresh and
+   * clicks at once. `absent`: the app does not hold the number.
+   */
+  async removeLoggedOutAccount(androidUser: number, number: string): Promise<'removed' | 'absent'> {
+    let removing = false;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const screen = await this.open(androidUser);
+      if (screen.kind === 'account-logged-out') {
+        if (screen.digits !== number) {
+          throw new JourneyError(`${this.app.label} of Android user ${androidUser} shows another account WhatsApp logged out.`, 'identity');
+        }
+        await this.clickItem('id', this.app.ids + 'remove_account_button');
+        removing = true;
+        await this.ui.pause(4_000);
+        continue;
+      }
+      // An app left with no account starts over at registration.
+      if (['eula', 'companion', 'phone-entry', 'other-app-found', 'number-hint'].includes(screen.kind)) return removing ? 'removed' : 'absent';
+      const accounts = await this.accounts(androidUser);
+      const row = accounts.find((a) => a.digits === number);
+      if (!row) return removing ? 'removed' : 'absent';
+      if (this.app.app === 'business' || accounts.filter((a) => a.name === row.name).length > 1) {
+        throw new JourneyError(`${this.app.label} of Android user ${androidUser} still lists the account; it cannot be switched to here.`, 'identity');
+      }
+      // Another account is active: switching to the logged-out one shows its dialog.
+      await this.toSettings(androidUser);
+      await this.clickItem('id', this.app.ids + 'me_tab_profile_info_name_area');
+      await this.expect(['account-switcher'], 10_000, 'the account switcher');
+      await this.clickItem('desc', row.name);
+      await this.ui.pause(4_000);
+    }
+    throw new JourneyError(`${this.app.label} of Android user ${androidUser} kept the logged-out account.`);
   }
 
   async linkedDevices(androidUser: number, number: string): Promise<Array<{ name: string; status: string }>> {
@@ -238,7 +338,7 @@ export class WhatsAppJourneys {
       if (i === 8) break;
       // WhatsApp moves focus between fields; confirm this one took before the next.
       await this.ui.waitFor((nodes) => {
-        const screen = classify(nodes, this.display);
+        const screen = classify(ownNodes(nodes, this.app.pkg), this.display);
         if (screen.kind !== 'enter-link-code') return null;
         const ok = screen.filled.slice(0, i).join('') === code.slice(0, i) && !screen.filled.slice(i).some(Boolean);
         return ok ? true : null;
@@ -246,7 +346,16 @@ export class WhatsAppJourneys {
         throw new JourneyError(`WhatsApp did not accept code position ${i}; stopped without retrying.`);
       });
     }
-    const done = await this.expect(['linked-devices', 'dialog'], 45_000, 'WhatsApp to finish linking');
+    // "Logging in…" lasts until the new device has finished its first sync (under 45 s in Business while that device
+    // stays online, 12-06; offline, Business gives up after ~2 min with "Couldn't link device"). Business then asks for
+    // a name. The console waits 150 s for the whole request, so this wait stays well below it.
+    let done = await this.expect(['linked-devices', 'dialog', 'device-name'], 90_000, 'WhatsApp to finish linking');
+    if (done.kind === 'device-name') {
+      if (!done.fieldText) throw new JourneyError('The device name field cannot be found.');
+      await this.ui.actOk(this.app.pkg, 'text', done.fieldText, 'set', LINKED_DEVICE_NAME);
+      await this.clickItem('id', this.app.ids + 'save_device_name_btn');
+      done = await this.expect(['linked-devices', 'dialog'], 15_000, 'the linked devices list after naming the device');
+    }
     if (done.kind === 'dialog') {
       throw new JourneyError(`WhatsApp did not link the device: ${done.title} ${done.message}`.trim(), 'blocked');
     }
@@ -261,7 +370,7 @@ export class WhatsAppJourneys {
    * Starts registering `number` in WhatsApp of `androidUser`: as its first account when the
    * app is fresh, or through "Add account" as its second. Ends on the verification screen.
    */
-  async startRegistration(androidUser: number, asSecondAccount: boolean, number: string): Promise<ScreenOf<'verify'>> {
+  async startRegistration(androidUser: number, asSecondAccount: boolean, number: string): Promise<ScreenOf<'verify'> | ScreenOf<'verified'>> {
     const parts = splitCallingCode(number);
     if (!parts) throw new JourneyError('The number has no known country calling code.');
     if (asSecondAccount) {
@@ -279,7 +388,9 @@ export class WhatsAppJourneys {
         await this.ui.pause(1_200);
         first = (await this.screen()).screen;
       }
-      if (!['eula', 'companion', 'phone-entry'].includes(first.kind)) {
+      // An earlier try that submitted the number may have left Business's "Verified" dialog: finishing proves the account.
+      if (first.kind === 'verified') return first;
+      if (!['eula', 'companion', 'phone-entry', 'other-app-found', 'number-hint'].includes(first.kind)) {
         throw new JourneyError(`${this.app.label} of Android user ${androidUser} is not fresh (${describe(first)}).`);
       }
     }
@@ -289,6 +400,8 @@ export class WhatsAppJourneys {
       if (screen.kind === 'rom-alert') await this.ui.actOk('*', 'id', 'android:id/button2', 'click');
       else if (screen.kind === 'eula') await this.clickItem('id', this.app.ids + 'eula_accept');
       else if (screen.kind === 'companion') await this.clickItem('desc', 'More options');
+      else if (screen.kind === 'other-app-found') await this.clickItem('id', this.app.ids + 'use_a_different_number');
+      else if (screen.kind === 'number-hint') await this.ui.actOk('*', 'id', 'android:id/button2', 'click');
       else if (screen.kind === 'menu' && screen.items.includes('Register new account')) {
         await this.clickItem('text', 'Register new account');
       } else if (screen.kind === 'permission') await this.clickPermission('allow');
@@ -307,14 +420,43 @@ export class WhatsAppJourneys {
     // A tap on Next does not always submit; the accessibility click does.
     await this.clickItem('id', this.app.ids + 'button_view');
     for (let step = 0; step < 4; step++) {
-      const next = await this.expect(['confirm-number', 'verify', 'dialog', 'banned'], 30_000, 'WhatsApp to ask for the code');
-      if (next.kind === 'verify') return next;
+      const next = await this.expect(['confirm-number', 'verify', 'verified', 'dialog', 'banned'], 30_000, 'WhatsApp to ask for the code');
+      if (next.kind === 'verify' || next.kind === 'verified') return next;
       if (next.kind === 'banned') throw new JourneyError(next.message, 'banned');
       if (next.kind === 'dialog') throw new JourneyError(`WhatsApp refused the number: ${next.title} ${next.message}`.trim(), 'blocked');
       await this.ui.actOk('*', 'id', 'android:id/button1', 'click');
       await this.ui.pause(2_000);
     }
     throw new JourneyError('WhatsApp did not reach the verification screen.');
+  }
+
+  /** One step of Business's profile setup (see the `business-setup` screen). */
+  private async businessSetupStep(action: 'category' | 'hours' | 'next' | 'skip' | 'done'): Promise<void> {
+    if (action === 'category') {
+      const { nodes } = await this.screen();
+      const other = nodes.find((n) => n.desc === 'Other Business' && n.checkable);
+      if (!other) throw new JourneyError('The business category step has no "Other Business" choice.');
+      if (!other.checked) await this.clickItem('desc', 'Other Business');
+      await this.ui.pause(600);
+    }
+    if (action === 'hours') {
+      await this.clickItem('id', this.app.ids + 'biz_hours_always_open_option');
+      await this.ui.pause(600);
+    }
+    const button = action === 'skip' ? 'skip_button' : action === 'done' ? 'done_button' : 'next_button';
+    await this.clickItem('id', this.app.ids + button);
+  }
+
+  /** After Business verified the number on this device without a code: Continue, then `pin` or `profile` as after a code. */
+  async continueVerified(): Promise<'pin' | 'profile'> {
+    await this.expect(['verified'], 10_000, 'the verified dialog');
+    await this.clickItem('id', this.app.ids + 'continue_button');
+    const next = await this.expect(['pin', 'allow-access', 'profile-name', 'business-profile', 'offer', 'permission', 'email', 'home', 'dialog', 'banned'],
+      60_000, 'WhatsApp to finish the verification');
+    if (next.kind === 'pin') return 'pin';
+    if (next.kind === 'banned') throw new JourneyError(next.message, 'banned');
+    if (next.kind === 'dialog') throw new JourneyError(`WhatsApp did not finish the verification: ${next.title} ${next.message}`.trim(), 'blocked');
+    return 'profile';
   }
 
   /** After the 6-digit code: `pin` when WhatsApp asks for the two-step PIN, else `profile`. */
@@ -343,7 +485,8 @@ export class WhatsAppJourneys {
 
   /** Permissions, profile name (Business: business name and category), email and offers: then the chat list. */
   async finishRegistration(profileName: string): Promise<void> {
-    for (let step = 0; step < 12; step++) {
+    // Business's profile setup alone takes about ten screens.
+    for (let step = 0; step < 20; step++) {
       const { screen } = await this.screen(30_000);
       switch (screen.kind) {
         case 'home':
@@ -364,6 +507,9 @@ export class WhatsAppJourneys {
           break;
         case 'offer':
           await this.clickItem('text', screen.skip);
+          break;
+        case 'business-setup':
+          await this.businessSetupStep(screen.action);
           break;
         case 'email':
           await this.clickItem('id', this.app.ids + 'register_email_skip');
@@ -427,6 +573,7 @@ export class WhatsAppJourneys {
 function failureReason(screen: Screen | null | undefined): JourneyError['reason'] {
   if (screen?.kind === 'banned') return 'banned';
   if (screen?.kind === 'logged-out') return 'logged-out';
+  if (screen?.kind === 'account-logged-out') return 'account-logged-out';
   return 'ui';
 }
 

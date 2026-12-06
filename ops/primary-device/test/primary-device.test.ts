@@ -10,10 +10,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { redactNumbers, splitCallingCode } from '../../../packages/primary-device-protocol/src';
 import { Inventory } from '../../../packages/primary-device/src/inventory';
-import { classify } from '../../../packages/primary-device/src/screens';
+import { classify, ownNodes } from '../../../packages/primary-device/src/screens';
 import { createPrimaryDeviceServer, listen } from '../../../packages/primary-device/src/server';
 import { PrimaryDeviceService } from '../../../packages/primary-device/src/service';
-import type { UiNode } from '../../../packages/primary-device/src/ui';
+import { Ui, type UiNode } from '../../../packages/primary-device/src/ui';
+import type { Adb } from '../../../packages/primary-device/src/adb';
 
 // Tests run bundled from dist/, always from ops/primary-device.
 const fixtures = join(process.cwd(), 'test', 'fixtures');
@@ -70,6 +71,98 @@ test('a key element below the display means WhatsApp is still animating', () => 
   assert.deepEqual(classify(sliding), { kind: 'transition' });
 });
 
+test('the helper gets "any package" quoted, so the device shell does not expand it', async () => {
+  const calls: string[][] = [];
+  const adb = {
+    push: async () => undefined,
+    shell: async (args: string[]) => { calls.push(args); return { stdout: '{"ok":true}\n', stderr: '', code: 0 }; }
+  } as unknown as Adb;
+  const ui = new Ui(adb, '/helper.jar', '/data/local/tmp/helper.jar', async () => undefined);
+  assert.equal(await ui.act('*', 'id', 'android:id/button2', 'click'), 'done');
+  const act = calls.at(-1)!;
+  assert.equal(act[act.indexOf('act') + 1], "'*'");
+  await assert.rejects(ui.act('com.whatsapp; reboot', 'id', 'x', 'click'), /Package is not usable/);
+  assert.equal(calls.length, 1);
+});
+
+test('the custom ROM alert is known by its message, in WhatsApp and in Business', () => {
+  // Business titles it with its own alertTitle id and offers OK / More info (12-06).
+  const business = [
+    node('com.whatsapp.w4b:id/alertTitle', 'Alert', { pkg: 'com.whatsapp.w4b' }),
+    node('android:id/message', 'You have a custom ROM installed. Custom ROMs can cause problems with WhatsApp and are unsupported.', { pkg: 'com.whatsapp.w4b' }),
+    node('android:id/button2', 'OK', { pkg: 'com.whatsapp.w4b', clickable: true }),
+    node('android:id/button1', 'More info', { pkg: 'com.whatsapp.w4b', clickable: true })
+  ];
+  assert.equal(classify(business).kind, 'rom-alert');
+  assert.equal(classify([node('android:id/message', 'This phone runs a custom ROM.')]).kind, 'rom-alert');
+  // Another dialog without a title is still a dialog.
+  assert.equal(classify([node('android:id/message', 'Something else.'), node('android:id/button1', 'OK')]).kind, 'dialog');
+});
+
+test('Business offering the number of WhatsApp on this device is a registration screen of its own', () => {
+  const w4b = (id: string, text: string, extra: Partial<UiNode> = {}) => node('com.whatsapp.w4b:id/' + id, text, { pkg: 'com.whatsapp.w4b', ...extra });
+  const offer = [
+    w4b('active_consumer_app_found_title', 'Use +000 00 000 0000 for WhatsApp Business?'),
+    w4b('active_consumer_app_found_subtitle', 'Your chat history and media will automatically be moved to WhatsApp Business.'),
+    w4b('use_consumer_app_info_button', 'Use +000 00 000 0000', { clickable: true, cls: 'android.widget.Button' }),
+    w4b('use_a_different_number', 'Use a different number', { clickable: true, cls: 'android.widget.Button' })
+  ];
+  assert.equal(classify(offer).kind, 'other-app-found');
+  const hint = [
+    w4b('phone_number_prefill_hint_text_view', 'Continue with'),
+    w4b('phone_number_prefill_hint_radio_group', ''),
+    node('', '+000 00 000 0000', { pkg: 'com.whatsapp.w4b', clickable: true, checkable: true, checked: true, cls: 'android.widget.RadioButton' }),
+    node('', 'Enter different number', { pkg: 'com.whatsapp.w4b', clickable: true, checkable: true, cls: 'android.widget.RadioButton' }),
+    node('android:id/button2', 'Cancel', { pkg: 'com.whatsapp.w4b', clickable: true }),
+    node('android:id/button1', 'Continue', { pkg: 'com.whatsapp.w4b', clickable: true })
+  ];
+  assert.equal(classify(hint).kind, 'number-hint');
+  // After Next: a progress dialog first (no buttons), then Business verifies the number on this device without a code.
+  assert.equal(classify([node('android:id/message', 'Connecting…', { pkg: 'com.whatsapp.w4b' })]).kind, 'transition');
+  assert.equal(classify([node('android:id/message', 'Something went wrong.', { pkg: 'com.whatsapp.w4b' })]).kind, 'dialog');
+  const verified = [
+    w4b('secure_verification_image', ''),
+    w4b('dialog_title', 'Verified'),
+    w4b('dialog_message', 'Your number has been securely verified on this device. Learn more'),
+    w4b('continue_button', 'Continue', { clickable: true, cls: 'android.widget.Button' })
+  ];
+  assert.equal(classify(verified).kind, 'verified');
+});
+
+test("Business's profile setup after verification is a series of known steps", () => {
+  const w4b = (id: string, text = '', extra: Partial<UiNode> = {}) => node(id ? 'com.whatsapp.w4b:id/' + id : '', text, { pkg: 'com.whatsapp.w4b', ...extra });
+  const next = w4b('next_button', '', { clickable: true, cls: 'android.view.View' });
+  const skip = w4b('skip_button', 'Skip', { clickable: true });
+  const kinds = [
+    [w4b('smb_profile_biz_category_creation_screen'), w4b('', 'Select your business category'),
+      w4b('', '', { desc: 'Other Business', checkable: true, clickable: true, cls: 'android.widget.CheckBox' }), next],
+    [w4b('', 'Add your business hours'), w4b('biz_hours_always_open_option', '', { clickable: true }), next],
+    [w4b('profile_creation_select_hours_screen'), w4b('', 'Sunday'), w4b('', 'Open 24 hours'), next],
+    [w4b('', 'Add a profile picture'), next, skip],
+    [w4b('profile_creation_address_screen'), w4b('', 'https://', { editable: true, cls: 'android.widget.EditText' }), next, skip],
+    [w4b('', 'Add a business description'), w4b('description_field', '', { editable: true, cls: 'android.widget.EditText' }), next, skip],
+    [w4b('', 'Preview your profile'), w4b('', 'Test Bot 1'), w4b('done_button', '', { clickable: true })]
+  ].map((nodes) => { const screen = classify(nodes); return screen.kind === 'business-setup' ? screen.action : screen.kind; });
+  assert.deepEqual(kinds, ['category', 'hours', 'next', 'skip', 'skip', 'skip', 'done']);
+  // The catalogue offer after it is an ordinary offer.
+  const catalog = classify([w4b('top_container_title', 'Create a catalog'), w4b('onboarding_accept_button', 'Get started', { clickable: true, cls: 'android.widget.Button' }),
+    w4b('onboarding_decline_button', 'Not now', { clickable: true, cls: 'android.widget.Button' })]);
+  assert.deepEqual(catalog, { kind: 'offer', skip: 'Not now' });
+  // Business's settings: its own profile row ids.
+  const settings = classify([w4b('profile_info', '', { clickable: true }), w4b('profile_info_name', 'Test Bot 1'),
+    w4b('settings_linked_devices_row', '', { clickable: true, desc: 'Linked devices,Use WhatsApp on other devices' }),
+    w4b('settings_account_info', '', { clickable: true, desc: 'Account,Security notifications, change number' })]);
+  assert.deepEqual(settings, { kind: 'settings', activeName: 'Test Bot 1' });
+});
+
+test('a journey reads only its own app: the other WhatsApp in front is not its screen', () => {
+  const consumerSettings = fixture('u10-settings').map((n) => ({ ...n, pkg: 'com.whatsapp' }));
+  assert.equal(classify(ownNodes(consumerSettings, 'com.whatsapp')).kind, 'settings');
+  assert.notEqual(classify(ownNodes(consumerSettings, 'com.whatsapp.w4b')).kind, 'settings');
+  const permission = node('com.android.permissioncontroller:id/permission_allow_button', 'Allow', { pkg: 'com.android.permissioncontroller' });
+  assert.deepEqual(ownNodes([...consumerSettings, permission], 'com.whatsapp.w4b'), [permission]);
+});
+
 test('overlays win over the screen beneath them', () => {
   const settings = fixture('u10-settings');
   const romAlert = [...settings, node('android:id/alertTitle', 'Warning'), node('android:id/message', 'This phone runs a custom ROM. WhatsApp may not work.')];
@@ -110,6 +203,29 @@ test('ban and logout texts are recognised and redacted', () => {
   assert.equal(banned.kind, 'banned');
   assert.ok(banned.kind === 'banned' && !/\d{4}/.test(banned.message));
   assert.equal(classify([node('', 'Your phone number is no longer registered with WhatsApp on this phone.')]).kind, 'logged-out');
+});
+
+test("Business's linking: progress while logging in, then the device name, then its device list", () => {
+  const w4b = (id: string, text = '', extra: Partial<UiNode> = {}) => node(id.includes(':') || id === '' ? id : `com.whatsapp.w4b:id/${id}`, text, { pkg: 'com.whatsapp.w4b', ...extra });
+  assert.equal(classify([w4b('progress_dialog_spinner'), w4b('progress_dialog_message', 'Logging in…')]).kind, 'transition');
+  const naming = classify([w4b('device_name_edit_text'), w4b('', 'For example: Jack (Sales)', { editable: true, clickable: true }),
+    w4b('textinput_counter', '0/50'), w4b('save_device_name_btn', 'Save', { clickable: true, enabled: false })]);
+  assert.deepEqual(naming, { kind: 'device-name', fieldText: 'For example: Jack (Sales)' });
+  const list = classify([w4b('header_text', '1 of 4 devices linked.'), w4b('link_device_button', 'Link a device', { clickable: true }),
+    w4b('name', 'Bot platform'), w4b('status', 'Last active today at 10:58')]);
+  assert.deepEqual(list, { kind: 'linked-devices', devices: [{ name: 'Bot platform', status: 'Last active today at 10:58' }] });
+});
+
+test("a multi-account app's logged-out account asks to be removed, naming its number", () => {
+  const dialog = classify([
+    node('dialog_title', 'Remove account from this device?'),
+    node('dialog_message', '\u202a+49 151 2345 6789\u202c has been logged out of WhatsApp on this device. This might be because you registered it on another phone.'),
+    node('remove_account_button', 'Remove account', { clickable: true }),
+    node('log_back_in_button', 'Log back in', { clickable: true })
+  ]);
+  assert.deepEqual(dialog, { kind: 'account-logged-out', digits: '4915123456789' });
+  const business = classify(['remove_account_button', 'log_back_in_button'].map((id) => node(`com.whatsapp.w4b:id/${id}`, '', { pkg: 'com.whatsapp.w4b' })));
+  assert.deepEqual(business, { kind: 'account-logged-out', digits: '' });
 });
 
 test('an unknown screen summary carries no number', () => {
@@ -170,11 +286,14 @@ test('inventory: WhatsApp Business slots come first, and a moved number is found
     assert.equal(inventory.freeSlot(undefined, 'whatsapp')?.key, 'u10a1');
     assert.equal(inventory.freeSlot('u0b2'), undefined, 'b2 needs a registered b1');
     assert.equal(inventory.otherRegistered({ key: 'u0b1', androidUser: 0, app: 'business' }), false, 'the other app does not count');
-    // The number moves to Business: registered there, logged out in WhatsApp.
+    // The number moves to Business: registered there; WhatsApp no longer lists it, so its slot there is free again.
     inventory.update('u0b1', { state: 'registered', number: '492222222222', profileName: 'Account B' });
     inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [{ name: 'Account A', digits: '491111111111' }] });
-    assert.equal(inventory.get('u0a2')?.state, 'logged-out');
+    assert.deepEqual([inventory.get('u0a2')?.state, inventory.get('u0a2')?.number], ['free', null]);
     assert.equal(inventory.holding('492222222222')?.key, 'u0b1');
+    // A number gone without being registered elsewhere here stays on record as logged out.
+    inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [] });
+    assert.deepEqual([inventory.get('u0a1')?.state, inventory.get('u0a1')?.number], ['logged-out', '491111111111']);
     assert.equal(inventory.get('u0b1')?.app, 'business');
     // A record from before Business loads as WhatsApp slots.
     const old = new Inventory(file, [0, 10]);
