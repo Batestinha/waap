@@ -350,6 +350,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     });
   });
   server.post('/api/v1/whatsapp-web/control', req => { requireViewer(req, req.body); return whatsappWeb.setControl(req.body); });
+  // An operator moves the account's window between the primary device's display and WhatsApp Web.
+  server.post('/api/v1/whatsapp-web/display', req => { requireViewer(req, req.body); return whatsappWeb.switchDisplay(req.body); });
   server.post('/api/v1/whatsapp-web/input', req => { requireViewer(req, req.body); return whatsappWeb.dispatchInput(req.body); });
   server.post('/api/v1/whatsapp-web/files', { bodyLimit: WHATSAPP_WEB_FILE_LIMIT }, req => {
     requireViewer(req, req.query); return whatsappWeb.uploadFile(req.query, req.body);

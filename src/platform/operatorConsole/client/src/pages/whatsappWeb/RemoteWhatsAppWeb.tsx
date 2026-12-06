@@ -2,7 +2,7 @@ import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert, App, Button, Dropdown, Input, Modal, Segmented, Spin, Tooltip, Typography } from 'antd';
-import { ArrowLeft, ChevronDown, Keyboard, Menu, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Globe, Keyboard, Menu, Eye, Lock, MonitorOff, MousePointer2, Smartphone, TriangleAlert } from 'lucide-react';
 import { setViewerCredential, viewerApi } from './viewerConnection';
 import { errorMessage, withQueryParams } from '../../api/client';
 import { remotePoint } from './remoteInput';
@@ -327,6 +327,17 @@ export function RemoteWhatsAppWeb(props: {
     : status?.deviceState === 'opening' || status?.deviceState === 'showing' ? 'Bringing this account to the front on the primary device and checking it.'
     : status?.deviceState === 'busy' ? status.deviceDetail ?? 'The primary device is running another step.'
     : null;
+  // The other place this account's window could open now: the device's display or WhatsApp Web.
+  const [switching, setSwitching] = useState(false);
+  const alternative = status?.running ? status.alternativeDisplay ?? null : null;
+  const switchLabel = alternative === 'web' ? 'Open in WhatsApp Web' : 'Show on the primary device';
+  const switchDisplay = () => {
+    if (!alternative) return;
+    setSwitching(true);
+    void viewerApi<WhatsAppWebStatus>(viewerId, '/api/v1/whatsapp-web/display', {
+      method: 'POST', bodyJson: { viewerId, display: alternative }
+    }).then(updateStatus).catch(error => message.error(errorMessage(error))).finally(() => setSwitching(false));
+  };
   const modeOptions = [
     { key: 'view_only', icon: <Eye size={15} />, label: 'View only', description: 'Watch without sending input' },
     { key: 'interactive', icon: <MousePointer2 size={15} />, label: 'Interact', description: 'Click and type in WhatsApp' },
@@ -335,6 +346,9 @@ export function RemoteWhatsAppWeb(props: {
   const currentMode = modeOptions.find(option => option.key === mode)!;
   const modeSwitch = (
     <div className="whatsapp-web-mode-group">
+      {alternative ? <Tooltip title={switchLabel}><Button type="text" size="small" loading={switching}
+        icon={alternative === 'web' ? <Globe size={16} /> : <Smartphone size={16} />} aria-label={switchLabel}
+        disabled={Boolean(status?.controllerViewerId) && !controlledHere} onClick={switchDisplay} /></Tooltip> : null}
       {onDevice ? <Tooltip title="Back on the primary device"><Button type="text" size="small" icon={<ArrowLeft size={16} />} aria-label="Back on the primary device" disabled={!canSendInput} onClick={() => sendInput({ kind: 'compactBack' })} /></Tooltip> : null}
       {status?.compactLayout === 'active' ? <>
         {status.navAvailable ? <Tooltip title="WhatsApp navigation"><Button type="text" size="small" icon={<Menu size={16} />} aria-label="WhatsApp navigation" disabled={!canSendInput} onClick={() => void sendInput({kind:'compactNav'})} /></Tooltip> : null}
@@ -401,6 +415,7 @@ export function RemoteWhatsAppWeb(props: {
         {!canSendInput ? <Typography.Text type="secondary">Take control of this window to open the panel.</Typography.Text> : null}
       </div> : null}
       {deviceNotice ? <Alert className="whatsapp-web-alert" type="info" showIcon message={deviceNotice} /> : null}
+      {status?.placementNotice ? <Alert className="whatsapp-web-alert" type="info" showIcon message={status.placementNotice} /> : null}
       {status?.lastError ? <Alert className="whatsapp-web-alert" type="error" showIcon message={status.lastError} /> : null}
       {streamError ? <Alert className="whatsapp-web-alert" type="warning" showIcon message={streamError} /> : null}
       <div
@@ -586,7 +601,8 @@ export function RemoteWhatsAppWeb(props: {
         ) : (
           <div className="whatsapp-web-frame-empty" role="status">
             {status?.state === 'stopped' || status?.state === 'failed' ? <MonitorOff size={28} /> : <Spin />}
-            <span>{onDevice
+            <span>{status?.placementNotice ? 'Waiting for a free window'
+              : onDevice
               ? status?.state === 'failed' ? 'The primary device display failed to open' : 'Waiting for the primary device display'
               : status?.state === 'stopped' ? 'WhatsApp Web is stopped' : status?.state === 'failed' ? 'WhatsApp Web failed to start' : status?.starting ? 'Starting WhatsApp Web' : 'Waiting for WhatsApp Web frame'}</span>
           </div>

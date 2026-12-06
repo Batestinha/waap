@@ -276,6 +276,9 @@ services:
       # The primary-device sidecar (ops/primary-device), e.g. /run/wabp-primary-device/primary-device.sock.
       # Empty: no primary device; pairing codes are entered by hand.
       WABP_PRIMARY_DEVICE_SOCKET: ${WABP_PRIMARY_DEVICE_SOCKET:-}
+      # WhatsApp Web windows open at once, beside the primary device's display. The viewer
+      # (WEB_VIEWER_MAX_BROWSERS) must allow one browser more, for a compatibility check.
+      WABP_WHATSAPP_WEB_WINDOWS: ${WABP_WHATSAPP_WEB_WINDOWS:-1}
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-whatsapp-bot-platform}
       BOT_ENV_FILE: ${BOT_ENV_FILE:-}
       NODE_ENV: ${NODE_ENV:-production}
