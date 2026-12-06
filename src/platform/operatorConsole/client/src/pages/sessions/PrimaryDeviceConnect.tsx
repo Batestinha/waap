@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, App, Button, Collapse, Input, Space, Typography } from 'antd';
-import { ExternalLink, Play, RefreshCw, Square } from 'lucide-react';
+import { ExternalLink, Play, Plus, Square } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { FactList, SettingRow, StatusLabel, type Tone } from '../../components/modern';
 
@@ -157,7 +157,7 @@ export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccou
           ? <Button type="primary" icon={<ExternalLink size={14} />} onClick={() => props.onOpenAccount(job.whatsAppSessionId!)}>Open account</Button>
           : null}
         {finished(job.state)
-          ? <Button icon={<RefreshCw size={14} />} onClick={() => { setJob(null); setSecret(''); }}>Connect another</Button>
+          ? <Button icon={<Plus size={14} />} onClick={() => { setJob(null); setSecret(''); }}>Connect another</Button>
           : null}
       </Space>
     </Space>
