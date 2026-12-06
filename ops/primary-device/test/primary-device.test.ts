@@ -117,6 +117,16 @@ test('Business offering the number of WhatsApp on this device is a registration 
     node('android:id/button1', 'Continue', { pkg: 'com.whatsapp.w4b', clickable: true })
   ];
   assert.equal(classify(hint).kind, 'number-hint');
+  // After Next: a progress dialog first (no buttons), then Business verifies the number on this device without a code.
+  assert.equal(classify([node('android:id/message', 'Connecting…', { pkg: 'com.whatsapp.w4b' })]).kind, 'transition');
+  assert.equal(classify([node('android:id/message', 'Something went wrong.', { pkg: 'com.whatsapp.w4b' })]).kind, 'dialog');
+  const verified = [
+    w4b('secure_verification_image', ''),
+    w4b('dialog_title', 'Verified'),
+    w4b('dialog_message', 'Your number has been securely verified on this device. Learn more'),
+    w4b('continue_button', 'Continue', { clickable: true, cls: 'android.widget.Button' })
+  ];
+  assert.equal(classify(verified).kind, 'verified');
 });
 
 test('a journey reads only its own app: the other WhatsApp in front is not its screen', () => {

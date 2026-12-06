@@ -23,6 +23,8 @@ export type Screen =
   | { kind: 'other-app-found' }
   /** The number form's "Continue with" dialog, offering a number it found; Cancel leaves the form empty. */
   | { kind: 'number-hint' }
+  /** "Verified: your number has been securely verified on this device": no code is needed; Continue goes on. */
+  | { kind: 'verified' }
   | { kind: 'phone-entry' }
   | { kind: 'verify'; channel: 'whatsapp-other-device' | 'sms' | 'voice' | 'unknown'; destination: string | null }
   | { kind: 'verifying' }
@@ -95,6 +97,10 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
     return { kind: 'code-sheet', code: digits.length >= 6 ? digits.slice(0, 6).join('') : null };
   }
   if (has('confirm_phone_number_text_view')) return { kind: 'confirm-number' };
+  // Business verifies a number that WhatsApp on this device holds without any code (12-06).
+  if (has('secure_verification_image') || (has('continue_button') && visible.some((n) => n.id === W + 'dialog_title' && n.text === 'Verified'))) {
+    return { kind: 'verified' };
+  }
 
   const banned = text(/not allowed to use WhatsApp|can no longer use WhatsApp|account (has been|is) banned/i);
   if (banned) return { kind: 'banned', message: redactNumbers(banned.text).slice(0, 200) };
@@ -103,6 +109,8 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
 
   if (alertMessage) {
     const buttons = visible.filter((n) => /^android:id\/button[123]$/.test(n.id)).map((n) => n.text);
+    // A progress dialog ("Connecting…", "Please wait…") has no buttons: WhatsApp is working, it refused nothing (12-06).
+    if (!buttons.length && !alertTitle && /(…|\.\.\.)\s*$/.test(alertMessage.text.trim())) return { kind: 'transition' };
     return {
       kind: 'dialog',
       title: redactNumbers(alertTitle?.text ?? ''),

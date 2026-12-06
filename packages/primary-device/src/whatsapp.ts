@@ -129,6 +129,7 @@ export class WhatsAppJourneys {
         case 'companion':
         case 'other-app-found':
         case 'number-hint':
+        case 'verified':
         case 'phone-entry':
         case 'verify':
         case 'verifying':
@@ -270,7 +271,7 @@ export class WhatsAppJourneys {
    * Starts registering `number` in WhatsApp of `androidUser`: as its first account when the
    * app is fresh, or through "Add account" as its second. Ends on the verification screen.
    */
-  async startRegistration(androidUser: number, asSecondAccount: boolean, number: string): Promise<ScreenOf<'verify'>> {
+  async startRegistration(androidUser: number, asSecondAccount: boolean, number: string): Promise<ScreenOf<'verify'> | ScreenOf<'verified'>> {
     const parts = splitCallingCode(number);
     if (!parts) throw new JourneyError('The number has no known country calling code.');
     if (asSecondAccount) {
@@ -288,6 +289,8 @@ export class WhatsAppJourneys {
         await this.ui.pause(1_200);
         first = (await this.screen()).screen;
       }
+      // An earlier try that submitted the number may have left Business's "Verified" dialog: finishing proves the account.
+      if (first.kind === 'verified') return first;
       if (!['eula', 'companion', 'phone-entry', 'other-app-found', 'number-hint'].includes(first.kind)) {
         throw new JourneyError(`${this.app.label} of Android user ${androidUser} is not fresh (${describe(first)}).`);
       }
@@ -318,14 +321,26 @@ export class WhatsAppJourneys {
     // A tap on Next does not always submit; the accessibility click does.
     await this.clickItem('id', this.app.ids + 'button_view');
     for (let step = 0; step < 4; step++) {
-      const next = await this.expect(['confirm-number', 'verify', 'dialog', 'banned'], 30_000, 'WhatsApp to ask for the code');
-      if (next.kind === 'verify') return next;
+      const next = await this.expect(['confirm-number', 'verify', 'verified', 'dialog', 'banned'], 30_000, 'WhatsApp to ask for the code');
+      if (next.kind === 'verify' || next.kind === 'verified') return next;
       if (next.kind === 'banned') throw new JourneyError(next.message, 'banned');
       if (next.kind === 'dialog') throw new JourneyError(`WhatsApp refused the number: ${next.title} ${next.message}`.trim(), 'blocked');
       await this.ui.actOk('*', 'id', 'android:id/button1', 'click');
       await this.ui.pause(2_000);
     }
     throw new JourneyError('WhatsApp did not reach the verification screen.');
+  }
+
+  /** After Business verified the number on this device without a code: Continue, then `pin` or `profile` as after a code. */
+  async continueVerified(): Promise<'pin' | 'profile'> {
+    await this.expect(['verified'], 10_000, 'the verified dialog');
+    await this.clickItem('id', this.app.ids + 'continue_button');
+    const next = await this.expect(['pin', 'allow-access', 'profile-name', 'business-profile', 'offer', 'permission', 'email', 'home', 'dialog', 'banned'],
+      60_000, 'WhatsApp to finish the verification');
+    if (next.kind === 'pin') return 'pin';
+    if (next.kind === 'banned') throw new JourneyError(next.message, 'banned');
+    if (next.kind === 'dialog') throw new JourneyError(`WhatsApp did not finish the verification: ${next.title} ${next.message}`.trim(), 'blocked');
+    return 'profile';
   }
 
   /** After the 6-digit code: `pin` when WhatsApp asks for the two-step PIN, else `profile`. */

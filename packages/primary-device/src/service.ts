@@ -272,12 +272,30 @@ export class PrimaryDeviceService {
     try {
       const verify = await this.device(5 * 60 * 1000,
         () => this.journeys.forApp(slot.app).startRegistration(slot.androidUser, this.inventory.otherRegistered(slot), job.number));
+      if (verify.kind === 'verified') {
+        await this.continueVerified(job, slot);
+        return;
+      }
       this.set(job, { state: 'code-required', channel: verify.channel, destination: verify.destination, expiresAt: Date.now() + CODE_WAIT_MS });
       this.journal('registration', 'code-required', `slot ${job.slot}, channel ${verify.channel}`);
       if (verify.channel === 'whatsapp-other-device' && job.sourceSlot) await this.readCodeAutomatically(job);
     } catch (error) {
       this.fail(job, (error as Error).message);
     }
+  }
+
+  /** Business verified the number on this device (WhatsApp here holds it): no code, straight on to the PIN or the profile. */
+  private async continueVerified(job: Job, slot: Slot): Promise<void> {
+    this.set(job, { state: 'finishing', automatic: true });
+    this.journal('registration', 'verified-on-device', `slot ${job.slot}`);
+    const journeys = this.journeys.forApp(slot.app);
+    const next = await this.device(LINK_LOCK_WAIT_MS, () => journeys.continueVerified());
+    if (next === 'pin') {
+      this.set(job, { state: 'pin-required', expiresAt: Date.now() + CODE_WAIT_MS });
+      this.journal('registration', 'pin-required', `slot ${job.slot}`);
+      return;
+    }
+    await this.finish(job, slot);
   }
 
   /** The number moves between slots here: read the code where WhatsApp shows it. */
