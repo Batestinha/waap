@@ -15,7 +15,7 @@ if (out)
         browser = await puppeteer.launch({ browser: firefox ? 'firefox' : 'chrome', headless: true, userDataDir: path.join(root, 'profile'), ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : firefox ? { executablePath: '/usr/bin/firefox' } : {}), args: firefox ? [] : ['--no-sandbox'] });
         const page = await browser.newPage(), errors = [], measurements = [];
         async function windowOption(label) {
-            await page.click('[aria-label="WhatsApp Web window options"]');
+            await page.click('[aria-label="Native UI window options"]');
             await page.locator('::-p-aria(' + label + ')').click();
         }
         async function interactionMode(label) {
@@ -69,7 +69,7 @@ if (out)
                     assert.equal(layout.tooltips, 0, 'closed touch drawer leaves no tooltip');
                     assert.ok(layout.header <= 88, 'mobile Connections header stays compact');
                 }
-                await page.locator('.m-panel-tabs [aria-label="WhatsApp Web"]').click();
+                await page.locator('.m-panel-tabs [aria-label="Native UI"]').click();
                 await page.waitForSelector('.whatsapp-web-section');
             }
             if (width === 1440) {
@@ -81,7 +81,7 @@ if (out)
                 await page.click('[aria-label="Collapse accounts"]');
                 await checkAccountRail(rail, true);
                 await page.click('[aria-label="Expand accounts"]');
-                const info = '[aria-label="WhatsApp Web session information"]';
+                const info = '[aria-label="Native UI information"]';
                 const toggle = '[role="switch"][aria-label="Use this account for live compatibility checks"]';
                 await page.click(info);
                 await page.locator(toggle).click();
@@ -92,7 +92,7 @@ if (out)
                 await page.click(info);
             }
             assert.equal(await page.$('.whatsapp-web-overlay-button'), null, 'no duplicate launcher on the dedicated tab');
-            await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Web').click());
+            await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open native UI').click());
             await page.waitForSelector('.whatsapp-web-frame');
             await page.waitForFunction(() => { const n = document.querySelector('.whatsapp-web-frame-shell'); return Math.abs(n.getBoundingClientRect().bottom - innerHeight) < 2; }, { timeout: 5000 }).catch(() => { });
             const m = await page.evaluate(() => { const r = document.querySelector('.whatsapp-web-frame-shell').getBoundingClientRect(); return { width: innerWidth, height: innerHeight, frame: { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom }, documentOverflow: [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight], scrollAreas: [...document.querySelectorAll('.operator-content,.m-split-detail,.m-detail-body')].map(n => ({ class: n.className, x: n.scrollWidth - n.clientWidth, y: n.scrollHeight - n.clientHeight })), headerHeight: document.querySelector('.account-settings-workspace .m-detail-header').getBoundingClientRect().height, headerContentOverlap: Math.max(0, document.querySelector('.operator-header-main .top-context').getBoundingClientRect().right - document.querySelector('.operator-header-actions').getBoundingClientRect().left), toolbarOverflow: document.querySelector('.whatsapp-web-workspace-toolbar').scrollWidth - document.querySelector('.whatsapp-web-workspace-toolbar').clientWidth }; });
@@ -168,9 +168,9 @@ if (out)
                 });
             }
         }
-        await page.click('[aria-label="Minimize WhatsApp Web overlay"]');
+        await page.click('[aria-label="Minimize native UI overlay"]');
         await page.waitForFunction(() => fixture.inputs.filter(n=>n.kind==='resize').at(-1)?.visible === false);
-        await page.click('[aria-label="Restore WhatsApp Web overlay"]');
+        await page.click('[aria-label="Restore native UI overlay"]');
         await page.waitForFunction(() => fixture.inputs.filter(n=>n.kind==='resize').at(-1)?.visible === true);
         await page.setViewport({width:1440,height:1000});
         if (!await page.$('.whatsapp-web-floating.layout-desktop')) await windowOption('Switch to desktop layout');
@@ -193,7 +193,7 @@ if (out)
         assert.equal(after.width,before.width+dx,'resize crosses underlying archive iframe');
         assert.equal(after.height,before.height+dy,'both resize axes reach the pointer');
         await page.$eval('#resize-iframe-fixture',n=>n.remove());
-        await page.click('[aria-label="Close WhatsApp Web overlay"]');
+        await page.click('[aria-label="Close native UI overlay"]');
         await page.click('a[href*="tab=web"]');
         await page.waitForSelector('.whatsapp-web-workspace');
         assert.equal(await page.$('.whatsapp-web-overlay-button'), null);
