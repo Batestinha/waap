@@ -132,6 +132,7 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
       attach(viewer: Viewer, preference: string, displace: boolean): Promise<void>;
       viewerStatus(viewer: Viewer): Promise<WhatsAppWebStatus>;
       detachViewer(viewerId: string): void;
+      recheckPlacement(viewer: Viewer): Promise<void>;
     };
     /** An operator opens an account's native UI, as a connected stream does: `auto` takes the recommended place. */
     const connect = async (account: string, login: string, display: 'auto' | 'primary-device' | 'web' = 'auto', viewerId = `${login}-${account}`) => {
@@ -144,7 +145,9 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     };
     const statusOf = (viewerId: string) => internals.viewerStatus(internals.viewers.get(viewerId)!);
     const leave = (viewerId: string) => internals.detachViewer(viewerId);
-    return { service, db, fake, chromium, connect, statusOf, leave };
+    /** What a viewer's stream heartbeat does for a moved or waiting viewer. */
+    const heartbeat = (viewerId: string) => internals.recheckPlacement(internals.viewers.get(viewerId)!);
+    return { service, db, fake, chromium, connect, statusOf, leave, heartbeat };
   }
 
   /** Lets the work a leaving viewer starts (closing its window, opening a waiting one) run. */
@@ -289,7 +292,7 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
   });
 
   it('moves Primary viewers to Secondary, control included, while a device step holds the device', async () => {
-    const { service, fake, chromium, connect, statusOf } = setup();
+    const { service, fake, chromium, connect, statusOf, heartbeat } = setup();
     expect(await connect('a', 'op1')).toMatchObject({ running: true, display: 'primary-device' });
     await connect('a', 'op3', 'primary-device');
     await service.setControl({ whatsAppSessionId: 'a', viewerId: 'op1-a', mode: 'interactive' });
@@ -306,11 +309,20 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     expect(b).toMatchObject({ running: false, placementNotice: expect.stringMatching(/background step/) });
     expect(fake.device.openViewport).toHaveBeenCalledTimes(1);
 
-    // The step ends: Primary is offered again, and the operators stay where they are until they pick it.
+    // While the step runs, the heartbeat changes nothing.
+    await heartbeat('op1-a');
+    expect(await statusOf('op1-a')).toMatchObject({ display: 'web', movedNotice: expect.stringMatching(/background step/) });
+
+    // The step ends. The console does not see it (the Primary window closed), so the viewers' heartbeat asks again:
+    // the moved operators stay in Secondary and are offered Primary, and the one who asked for Primary gets it.
     fake.step(false);
     await settle();
-    expect(await statusOf('op1-a')).toMatchObject({ display: 'web', choices: { primary: { view: true, interact: true } } });
-    expect(await service.switchDisplay({ viewerId: 'op1-a', display: 'primary-device' })).toMatchObject({ display: 'primary-device', movedNotice: null });
+    await heartbeat('op1-a');
+    expect(await statusOf('op1-a')).toMatchObject({ display: 'web', movedNotice: null, choices: { primary: { view: true, interact: true } } });
+    await heartbeat('op2-b');
+    await settle();
+    expect(await statusOf('op2-b')).toMatchObject({ running: true, display: 'primary-device', placementNotice: null });
+    expect(fake.device.openViewport).toHaveBeenCalledTimes(2);
     await service.shutdown();
   });
 

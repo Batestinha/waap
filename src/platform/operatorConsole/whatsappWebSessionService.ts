@@ -904,6 +904,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     let checking = false;
     const heartbeat = setInterval(() => {
       send('heartbeat', { at: new Date().toISOString() });
+      if (viewer.moved || (viewer.waiting && !viewer.display)) void this.recheckPlacement(viewer).catch(() => undefined);
       if (!reauthenticate || checking) return;
       checking = true;
       void reauthenticate().then(valid => { if (!valid && !closed) viewer.end(); }, () => { if (!closed) viewer.end(); })
@@ -1125,6 +1126,25 @@ export class OperatorConsoleWhatsAppWebSessionService {
     }
     this.broadcastStatus();
     this.retryWaiting();
+  }
+
+  /**
+   * The console does not see a device step end: the Primary window closed when its viewers moved. So a viewer moved off
+   * Primary, or waiting for a window, asks again on its stream's heartbeat. A waiting viewer tries its place again; a
+   * moved one is told once Primary is offered again (the notice goes, the Primary button comes back).
+   */
+  private async recheckPlacement(viewer: Viewer): Promise<void> {
+    if (this.viewers.get(viewer.viewerId) !== viewer) return;
+    if (viewer.waiting && !viewer.display) {
+      this.retryWaiting();
+      return;
+    }
+    if (!viewer.moved) return;
+    const offer = await this.choicesFor(viewer.whatsAppSessionId, viewer.sessionKey || null, true).catch(() => null);
+    const reason = offer?.choices.primary.reason;
+    if (!offer || reason === 'device-busy' || reason === 'device-unavailable' || this.viewers.get(viewer.viewerId) !== viewer) return;
+    viewer.moved = null;
+    viewer.send('status', await this.viewerStatus(viewer));
   }
 
   /** A window closed, failed or gave way: waiting viewers try again, taking only free places. */
