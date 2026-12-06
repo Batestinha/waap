@@ -43,7 +43,7 @@ describe('account navigation', () => {
   });
   it('declares account connection shortcuts and provider tabs in backend navigation metadata', () => {
     const manifest = workspacePresentation({ id: 'accounts', pages: [{ id: 'whatsapp-accounts-providers', path: '/platform/whatsapp-accounts-providers' }] } as OperatorConsoleModuleManifest);
-    expect(manifest.pages[0]).toMatchObject({ title: 'Account connections', navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', icon: 'qr-code', tabs: [{ id: 'connection', label: 'Transport Providers', icon: 'sync-alt' }, { id: 'web', label: 'WhatsApp Web', icon: 'whatsapp-qr' }] } });
+    expect(manifest.pages[0]).toMatchObject({ title: 'Account connections', navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', icon: 'qr-code', tabs: [{ id: 'connection', label: 'Transport Providers', icon: 'sync-alt' }, { id: 'web', label: 'Native UI', icon: 'whatsapp-qr' }] } });
   });
   it('omits inactive identityless records and old orphan sessions from Accounts', () => {
     const rows = [

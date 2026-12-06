@@ -94,7 +94,7 @@ export function ConversationSettings(props: {
     ['lock', 'Chat lock'], ['report', 'Report to WhatsApp']
   ];
 
-  return <Section title={props.isCommunity ? 'WhatsApp Web' : 'Notifications and chat settings'}>
+  return <Section title={props.isCommunity ? 'Native UI' : 'Notifications and chat settings'}>
     <Space wrap>{panels.map(([panel, label]) => <Button key={panel} href={nativeLink(panel!)}>{label}</Button>)}</Space>
     {error ? <Alert type="error" showIcon message={error} action={<Button onClick={() => setRevision(value => value + 1)}>Retry</Button>} /> : null}
     {!props.isCommunity ? <div className="m-setting-rows">

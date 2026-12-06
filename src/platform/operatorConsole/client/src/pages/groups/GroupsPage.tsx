@@ -641,7 +641,7 @@ function EmbeddedGroupSettings(props: {
       </Space> },
     { id: 'invite', title: 'Invite link', icon: Link2,
       content: <NativeControlsPanel {...controlProps} ids={INVITE_CONTROLS} /> },
-    { id: 'chat-settings', title: isCommunity ? 'WhatsApp Web' : 'Notifications, privacy and media', icon: Bell,
+    { id: 'chat-settings', title: isCommunity ? 'Native UI' : 'Notifications, privacy and media', icon: Bell,
       content: <Space direction="vertical" className="full-width">
         {props.chatSettings}
         {!isCommunity ? <NativeControlsPanel {...controlProps} sections={['Retention & Privacy']} /> : null}

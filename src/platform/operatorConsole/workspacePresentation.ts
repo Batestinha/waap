@@ -11,7 +11,7 @@ const workspaces = {
 const pages: Record<string, { workspace: keyof typeof workspaces; label: string; order: number; home?: boolean }> = {
   'whatsapp-accounts-providers': { workspace: 'accounts', label: 'Accounts', order: 1 },
   'container-runtime': { workspace: 'accounts', label: 'Runtime', order: 2 },
-  'whatsapp-web': { workspace: 'accounts', label: 'WhatsApp Web', order: 3 },
+  'whatsapp-web': { workspace: 'accounts', label: 'Native UI', order: 3 },
   'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10, home: true },
   'access-permissions': { workspace: 'whatsapp', label: 'Contacts & bot access', order: 11 },
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },
@@ -51,7 +51,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Account connections', navLabel: 'Account connections', description: 'Transport providers, bot controls and WhatsApp Web for this account.',
         navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', settingsLabel: 'Account connections', icon: 'qr-code', tabs: [
           { id: 'connection', label: 'Transport Providers', icon: 'sync-alt' },
-          { id: 'web', label: 'WhatsApp Web', icon: 'whatsapp-qr' }
+          { id: 'web', label: 'Native UI', icon: 'whatsapp-qr' }
         ] },
         routeAliases: [...(page.routeAliases ?? []), ...ACCOUNT_TAB_ALIASES] } : {}),
       ...(page.id === 'platform-language' ? { title: 'Language', description: 'The language the bot speaks by default and in each conversation.', rendererOptions: { ...page.rendererOptions, mode: 'settings' } } : {}),

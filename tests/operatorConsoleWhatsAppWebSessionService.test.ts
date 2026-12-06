@@ -118,7 +118,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     Object.assign(laneOf(service).engine, { media: true, instance: 'fixture' });
     cdp.send.mockImplementation(async (method?: string) => method === 'Browser.getWindowForTarget' ? { windowId: 1 } as never : undefined);
     for (const viewerId of ['desktop', 'phone']) {
-      (service as any).viewers.set(viewerId, { viewerId, whatsAppSessionId: 'session-a', surface: 'page',
+      (service as any).viewers.set(viewerId, { viewerId, display: 'web', whatsAppSessionId: 'session-a', surface: 'page',
         viewport: { width: 1280, height: 900, layout: 'desktop' }, send: vi.fn() });
     }
     await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'desktop', mode: 'interactive' });
@@ -208,8 +208,8 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     const { service, page } = browserFixture();
     await service.start({ whatsAppSessionId: 'session-a' });
     const viewers = (service as any).viewers;
-    viewers.set('large', { viewerId:'large', whatsAppSessionId:'session-a', surface:'page', viewport:{width:1600,height:900}, send:vi.fn() });
-    viewers.set('phone', { viewerId:'phone', whatsAppSessionId:'session-a', surface:'overlay', viewport:{width:380,height:780,layout:'phone'}, send:vi.fn() });
+    viewers.set('large', { viewerId:'large', display: 'web', whatsAppSessionId:'session-a', surface:'page', viewport:{width:1600,height:900}, send:vi.fn() });
+    viewers.set('phone', { viewerId:'phone', display: 'web', whatsAppSessionId:'session-a', surface:'overlay', viewport:{width:380,height:780,layout:'phone'}, send:vi.fn() });
     await service.setControl({whatsAppSessionId:'session-a', viewerId:'phone', mode:'interactive'});
     expect(page.setViewport).toHaveBeenLastCalledWith({width:380,height:780,deviceScaleFactor:2});
     await service.dispatchInput({viewerId:'large',kind:'resize',width:1800,height:1000});
@@ -257,8 +257,8 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     const { service, page } = browserFixture();
     await service.start({whatsAppSessionId:'session-a'}, 'manual', {width:380,height:780});
     const viewers = (service as any).viewers;
-    viewers.set('page', {viewerId:'page',whatsAppSessionId:'session-a',surface:'page',viewport:{width:960,height:600},send:vi.fn()});
-    viewers.set('overlay', {viewerId:'overlay',whatsAppSessionId:'session-a',surface:'overlay',viewport:{width:1400,height:900},send:vi.fn()});
+    viewers.set('page', {viewerId:'page',display: 'web', whatsAppSessionId:'session-a',surface:'page',viewport:{width:960,height:600},send:vi.fn()});
+    viewers.set('overlay', {viewerId:'overlay',display: 'web', whatsAppSessionId:'session-a',surface:'overlay',viewport:{width:1400,height:900},send:vi.fn()});
     await service.setControl({viewerId:'overlay',whatsAppSessionId:'session-a',surface:'overlay',mode:'interactive'});
     await service.dispatchInput({viewerId:'overlay',kind:'resize',visible:false});
     expect(page.setViewport).toHaveBeenLastCalledWith({width:960,height:600,deviceScaleFactor:1});
@@ -280,7 +280,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     const { service } = browserFixture();
     await service.start({whatsAppSessionId:'session-a'}, 'manual', {width:380,height:780});
     const send = vi.fn();
-    (service as any).viewers.set('phone', {viewerId:'phone',whatsAppSessionId:'session-a',surface:'overlay',viewport:{width:380,height:780,layout:'phone'},send});
+    (service as any).viewers.set('phone', {viewerId:'phone',display: 'web', whatsAppSessionId:'session-a',surface:'overlay',viewport:{width:380,height:780,layout:'phone'},send});
     await service.dispatchInput({viewerId:'phone',kind:'resize',width:960,height:600,layout:'desktop'});
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith('status', expect.objectContaining({compactLayout:'desktop'})));
     send.mockClear();
@@ -292,7 +292,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
   it('coalesces a resize burst into one active browser operation and the latest size', async () => {
     const { service, page } = browserFixture();
     await service.start({whatsAppSessionId:'session-a'}, 'manual', {width:380,height:780});
-    (service as any).viewers.set('phone', {viewerId:'phone',whatsAppSessionId:'session-a',surface:'overlay',viewport:{width:380,height:780,layout:'phone'},send:vi.fn()});
+    (service as any).viewers.set('phone', {viewerId:'phone',display: 'web', whatsAppSessionId:'session-a',surface:'overlay',viewport:{width:380,height:780,layout:'phone'},send:vi.fn()});
     await service.setControl({whatsAppSessionId:'session-a',viewerId:'phone',mode:'interactive'});
     page.setViewport.mockClear();
     let release!: () => void;
@@ -313,7 +313,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     const { service, cdp, launch } = browserFixture();
     await service.start({ whatsAppSessionId: 'session-a' }, 'manual', { width: 380, height: 780 });
     const send = vi.fn();
-    (service as any).viewers.set('phone', { viewerId: 'phone', whatsAppSessionId: 'session-a', surface: 'overlay', viewport: { width: 380, height: 780, layout: 'phone' }, send });
+    (service as any).viewers.set('phone', { viewerId: 'phone', display: 'web', whatsAppSessionId: 'session-a', surface: 'overlay', viewport: { width: 380, height: 780, layout: 'phone' }, send });
     cdp.emit('Page.screencastFrame', { data: 'old-frame', sessionId: 1 });
     send.mockClear();
     // An idle Chromium surface emits no further damage frames until streaming
@@ -338,8 +338,8 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     const { service, page } = browserFixture();
     await service.start({whatsAppSessionId:'session-a'});
     const viewers = (service as any).viewers;
-    viewers.set('phone', {viewerId:'phone',whatsAppSessionId:'session-a',surface:'overlay',viewport:{width:380,height:780,layout:'phone'},send:vi.fn()});
-    viewers.set('desktop', {viewerId:'desktop',whatsAppSessionId:'session-a',surface:'page',viewport:{width:1600,height:900},send:vi.fn()});
+    viewers.set('phone', {viewerId:'phone',display: 'web', whatsAppSessionId:'session-a',surface:'overlay',viewport:{width:380,height:780,layout:'phone'},send:vi.fn()});
+    viewers.set('desktop', {viewerId:'desktop',display: 'web', whatsAppSessionId:'session-a',surface:'page',viewport:{width:1600,height:900},send:vi.fn()});
     await service.setControl({whatsAppSessionId:'session-a',viewerId:'phone',mode:'interactive'});
     page.setViewport.mockClear();
     let release!: () => void;
@@ -518,7 +518,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     internals.viewers.set('overlay-viewer', {
       viewerId: 'overlay-viewer',
       surface: 'overlay',
-      whatsAppSessionId: 'session-a',
+      display: 'web', whatsAppSessionId: 'session-a',
       viewport: { width: 640, height: 360 },
       send: vi.fn()
     });
@@ -550,7 +550,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     internals.viewers.set('page-viewer', {
       viewerId: 'page-viewer',
       surface: 'page',
-      whatsAppSessionId: 'session-a',
+      display: 'web', whatsAppSessionId: 'session-a',
       viewport: { width: 1600, height: 900 },
       send: vi.fn()
     });
@@ -581,14 +581,14 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     internals.viewers.set('page-viewer', {
       viewerId: 'page-viewer',
       surface: 'page',
-      whatsAppSessionId: 'session-a',
+      display: 'web', whatsAppSessionId: 'session-a',
       viewport: { width: 1200, height: 700 },
       send: vi.fn()
     });
     internals.viewers.set('overlay-viewer', {
       viewerId: 'overlay-viewer',
       surface: 'overlay',
-      whatsAppSessionId: 'session-a',
+      display: 'web', whatsAppSessionId: 'session-a',
       viewport: { width: 520, height: 480 },
       send: vi.fn()
     });
@@ -724,18 +724,17 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
 /** Puts an open window of `sessionId` with `engine` into the service, as a finished start leaves it. */
 function installLane(service: unknown, sessionId: string, engine: unknown, patch: Record<string, unknown> = {}) {
   const lane = {
-    whatsAppSessionId: sessionId, preference: 'auto', display: 'web', placed: true, engine, epoch: 0, starting: null,
-    controllerViewerId: null, interactiveSurface: null, lastFrame: null, lastError: null, locationRequest: null,
-    waiting: null, alternative: null, ...patch
+    key: `web:${sessionId}`, whatsAppSessionId: sessionId, display: 'web', engine, epoch: 0, starting: null,
+    controllerViewerId: null, interactiveSurface: null, lastFrame: null, lastError: null, locationRequest: null, lastInputAt: 0, ...patch
   };
-  (service as { lanes: Map<string, unknown> }).lanes.set(sessionId, lane);
+  (service as { lanes: Map<string, unknown> }).lanes.set(lane.key, lane);
   return lane;
 }
 
-/** The window of `sessionId` inside the service. */
+/** The Secondary (WhatsApp Web) window of `sessionId` inside the service. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function laneOf(service: unknown, sessionId = 'session-a'): any {
-  return (service as { lanes: Map<string, unknown> }).lanes.get(sessionId);
+  return (service as { lanes: Map<string, unknown> }).lanes.get(`web:${sessionId}`);
 }
 
 /** What the session service needs from an engine, for tests that bypass Chromium. */

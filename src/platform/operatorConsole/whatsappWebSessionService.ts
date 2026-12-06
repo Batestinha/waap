@@ -26,7 +26,7 @@ import { slotHolding } from '../../../packages/primary-device-protocol/src';
 import { PrimaryDeviceClient, primaryDeviceNumber } from '../primaryDevice/client';
 import { normalizePhoneNumber } from '../whatsapp/accountService';
 import { PrimaryDeviceViewportEngine, type PrimaryDeviceDisplayStatus, type PrimaryDeviceViewportClient } from './primaryDeviceViewportEngine';
-import { placementRefusal, placeWindow, type DisplayPreference, type LaneDisplay, type OpenWindow } from './viewerPlacement';
+import { choiceRefusal, chosenDisplay, displayChoices, waitingNotice, type Choices, type DisplayChoice, type DisplayPreference, type LaneDisplay, type OpenWindow } from './viewerPlacement';
 
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
 export type WhatsAppWebSurface = 'page' | 'overlay';
@@ -61,17 +61,39 @@ export interface WhatsAppWebStatus {
   navAvailable: boolean;
   mediaAvailable?: boolean;
   files?: WhatsAppWebFilesStatus;
-  /** Where the account's window opened: the primary device's display or WhatsApp Web. Absent until placed. */
+  /** Where this viewer's window of the account is open: Primary (the device's screen) or Secondary (WhatsApp Web). */
   display?: LaneDisplay;
   deviceState?: PrimaryDeviceDisplayStatus['deviceState'];
   deviceDetail?: string | null;
   deviceControl?: boolean;
-  /** Why the account's window waits instead of opening; it opens when a window is free. */
+  /** Why this viewer's window waits instead of opening; it opens when a window is free. */
   placementNotice?: string | null;
-  /** Where else the open window could show the account now, for the operator's switch. */
-  alternativeDisplay?: LaneDisplay | null;
+  /** Where the operator may open the account now, and which place the console recommends. */
+  choices?: WhatsAppWebChoices;
+  /** Why this viewer may watch but not act: another operator acts on Primary. */
+  controlLock?: string | null;
   /** Every open window, of every account. */
   windows?: WhatsAppWebWindow[];
+}
+
+/** One place an account's native UI can open, as an operator's status shows it. */
+export interface WhatsAppWebChoice {
+  /** A window of the account is open there. */
+  open: boolean;
+  /** The operator may watch the account there now. */
+  view: boolean;
+  /** The operator may act on the account there now. */
+  interact: boolean;
+  recommended: boolean;
+  /** Why the operator may not watch or act there. */
+  notice: string | null;
+}
+
+export interface WhatsAppWebChoices {
+  /** The primary device's own screen. */
+  primary: WhatsAppWebChoice;
+  /** The account's WhatsApp Web workspace. */
+  secondary: WhatsAppWebChoice;
 }
 
 export interface WhatsAppWebInputResult {
@@ -92,6 +114,12 @@ interface Viewer {
   viewport: ViewportPatch;
   visible?: boolean;
   send: StreamSend;
+  /** The window this viewer watches; null while it waits for one. */
+  display: LaneDisplay | null;
+  /** Where the viewer asked to open; a waiting viewer retries it. */
+  preference: DisplayPreference;
+  /** Why the viewer waits. */
+  waiting: string | null;
 }
 
 interface LastFrame {
@@ -115,6 +143,7 @@ const streamQuerySchema = z.object({
   viewerId: z.string().trim().min(1).max(128),
   whatsAppSessionId: z.preprocess(stringQueryValue, z.string().trim().min(1).max(128)),
   surface: z.enum(['page', 'overlay']).default('page'),
+  display: z.enum(['auto', 'primary-device', 'web']).default('auto'),
   layout: z.enum(['auto', 'phone', 'desktop']).default('auto'),
   visible: z.preprocess(value => value !== 'false', z.boolean()),
   width: z.preprocess(numberQueryValue, z.number().int().min(240).max(3840).optional()),
@@ -184,16 +213,15 @@ export interface WhatsAppWebWindow {
 }
 
 /**
- * One account's native window ("lane"): the primary device's display or a WhatsApp Web browser.
- * Every viewer of the account shares it, and one of them at a time controls it. Lanes of
- * different accounts run side by side; viewerPlacement.ts decides where each one opens.
+ * One window of an account's native UI ("lane"): Primary, the primary device's screen, or
+ * Secondary, a WhatsApp Web browser. Its viewers share it, and one of them at a time controls
+ * it. An account can be open in both, and windows of different accounts run side by side;
+ * viewerPlacement.ts decides where each one may open.
  */
 interface Lane {
+  readonly key: string;
   readonly whatsAppSessionId: string;
-  readonly preference: DisplayPreference;
-  /** Where it opened; meaningless until `placed`. */
-  display: LaneDisplay;
-  placed: boolean;
+  readonly display: LaneDisplay;
   /** Everything that touches the browser or the display. The service decides who may act; the engine acts. */
   engine: WhatsAppWebEngine | null;
   /** Bumped whenever control changes, so an effect issued under earlier control never reaches the page. */
@@ -204,20 +232,35 @@ interface Lane {
   lastFrame: LastFrame | null;
   lastError: string | null;
   locationRequest: { viewer: Viewer; id: string } | null;
-  /** Why no window could open; it opens when one is free. */
-  waiting: string | null;
-  /** Where else the account could have opened, for the operator's switch. */
-  alternative: LaneDisplay | null;
+  /** When its controller last acted. Primary stays locked for other operators until CONTROL_LOCK_MS after. */
+  lastInputAt: number;
 }
+
+const laneKey = (whatsAppSessionId: string, display: LaneDisplay) => `${display}:${whatsAppSessionId}`;
+
+/** How long Primary stays locked for other operators after its controller's last input: the device's own control lapse. */
+const CONTROL_LOCK_MS = 3 * 60_000;
+
+/** How long a status may reuse what the device and the database said about an account's places. */
+const OFFER_TTL_MS = 2_000;
+
+const placeSchema = z.enum(['primary-device', 'web']);
 
 const startSchema = requiredSessionSchema.extend({
   display: z.enum(['auto', 'primary-device', 'web']).default('auto')
 });
 
+const placedSessionSchema = optionalSessionSchema.extend({ display: placeSchema.optional() });
+
 const switchSchema = z.object({
   viewerId: z.string().trim().min(1).max(128),
-  display: z.enum(['primary-device', 'web'])
+  display: placeSchema
 });
+
+interface AccountOffer {
+  device: { offers: boolean; busy: boolean; number: string | null };
+  webUsable: boolean;
+}
 
 /** The device client the viewer uses; `hello` tells whether a device step holds the device. */
 export type ViewerPrimaryDevice = PrimaryDeviceViewportClient & Partial<Pick<PrimaryDeviceClient, 'hello'>>;
@@ -227,8 +270,12 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private readonly audit: PrismaAuditLogger;
   private readonly identityAddresses: IdentityAddressService;
   private readonly viewers = new Map<string, Viewer>();
-  /** The open windows, by account session, oldest first. */
+  /** The open windows, by place and account session (laneKey), oldest first. */
   private readonly lanes = new Map<string, Lane>();
+  /** What the device and the database said about an account's places, briefly reused by statuses. */
+  private readonly offers = new Map<string, { at: number; offer: Promise<AccountOffer> }>();
+  /** Waiting viewers whose retry is under way. */
+  private readonly retrying = new WeakSet<Viewer>();
   /** Placements run one at a time, so two windows never both take the same free place. */
   private placing: Promise<unknown> = Promise.resolve();
   private readonly webWindowCap = webWindowCap();
@@ -249,9 +296,10 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.identityAddresses = new IdentityAddressService(db, 'web');
   }
 
+  /** The account's window in `display`, or the one open; without an account, the newest window. */
   async status(rawInput: unknown = {}): Promise<WhatsAppWebStatus> {
-    const input = optionalSessionSchema.parse(rawInput ?? {});
-    return this.statusWithSettings(await this.getSettings(), input.whatsAppSessionId ?? this.defaultSessionId());
+    const input = placedSessionSchema.parse(rawInput ?? {});
+    return this.statusWithSettings(await this.getSettings(), input.whatsAppSessionId ?? this.defaultSessionId(), { display: input.display });
   }
 
   checkTestViewport(sessionId: string, signal: AbortSignal, checkIdleProbes = false, groupName?: string): Promise<ViewportResult> {
@@ -284,10 +332,10 @@ export class OperatorConsoleWhatsAppWebSessionService {
       return { status: 'busy', detail: 'The WhatsApp Web workspace is open. Close it, then link it again.' };
     }
     if (open) {
-      if (!options.freshProfile && (await this.status({ whatsAppSessionId: sessionId })).identityStatus === 'matched') {
+      if (!options.freshProfile && (await this.status({ whatsAppSessionId: sessionId, display: 'web' })).identityStatus === 'matched') {
         return { status: 'already-linked', detail: 'The open workspace is signed in to this account.' };
       }
-      await this.stop({ whatsAppSessionId: sessionId }, 'primary-device-link');
+      await this.stop({ whatsAppSessionId: sessionId, display: 'web' }, 'primary-device-link');
     }
     if (options.freshProfile) {
       // A login of the number's previous registration: WhatsApp Web may still draw its chats before it notices.
@@ -308,8 +356,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   /** A WhatsApp Web window of this account has (or may be about to have) its browser profile open. */
   private webProfileOpen(sessionId: string): boolean {
-    const lane = this.lanes.get(sessionId);
-    return Boolean(lane && (lane.engine || lane.starting) && (lane.display === 'web' || !lane.placed));
+    const lane = this.lanes.get(laneKey(sessionId, 'web'));
+    return Boolean(lane && (lane.engine || lane.starting));
   }
 
   private async linkClosedWorkspace(sessionId: string, enterCode: (code: string) => Promise<void>, signal: AbortSignal): Promise<WorkspaceLinkResult> {
@@ -405,68 +453,99 @@ export class OperatorConsoleWhatsAppWebSessionService {
    * operator's switch); `auto` lets the placement choose. `requester` is the asking operator's
    * login: only their own windows give way to the new one.
    */
+  /**
+   * Opens the account's native UI where `display` says, or joins the window open there. `auto`
+   * joins a window of the account that is already open, and otherwise takes the recommended place.
+   * Refused (409) when the place may not show the account now.
+   */
   async start(rawInput: unknown, source: WhatsAppWebSurface | 'manual' = 'manual', viewport: ViewportPatch = {},
     requester: string | null = null): Promise<WhatsAppWebStatus> {
-    const { whatsAppSessionId, display: preference } = startSchema.parse(rawInput ?? {});
-    await this.releaseTestViewport(whatsAppSessionId);
-    const pending = this.lanes.get(whatsAppSessionId)?.starting;
-    if (pending) await pending.catch(() => undefined);
-    const requestedViewport = this.preferredViewportForSession(whatsAppSessionId, viewport);
-
-    const current = this.lanes.get(whatsAppSessionId);
-    if (current?.engine?.isOpen && (preference === 'auto' || preference === current.display)) {
-      await this.applyViewport(current, requestedViewport);
-      this.broadcastStatus();
-      return this.status({ whatsAppSessionId });
-    }
-    // Whoever controlled the window keeps control where it opens next.
-    const control = { controllerViewerId: current?.controllerViewerId ?? null, interactiveSurface: current?.interactiveSurface ?? null };
-    if (current?.engine?.isOpen) {
-      // A switch keeps the open window unless the other place can take it.
-      const decision = await this.placementFor(whatsAppSessionId, preference, requester);
-      if (decision.placement.display === 'none') {
-        throw Object.assign(new Error(placementRefusal(decision.placement.reason, await this.holderLabel(decision.holder))), { statusCode: 409 });
-      }
-      await this.endLane(current, 'display-switch');
-    } else if (current) {
-      await this.closeEngine(current);
-    }
-
-    const lane: Lane = {
-      whatsAppSessionId, preference, display: 'web', placed: false, engine: null, epoch: (current?.epoch ?? 0) + (current ? 1 : 0),
-      starting: null, ...control, lastFrame: null, lastError: null, locationRequest: null, waiting: null, alternative: null
-    };
-    this.lanes.set(whatsAppSessionId, lane);
-    lane.starting = this.launchLane(lane, source, viewport, requester)
-      .catch((error) => {
-        lane.lastError = errorMessage(error);
-        this.broadcastStatus();
-        throw error;
-      })
-      .finally(() => {
-        lane.starting = null;
-        this.broadcastStatus();
-      });
-    this.broadcastStatus();
-    await lane.starting;
-    if (source !== 'manual' && !this.hasViewersForSession(whatsAppSessionId) && this.lanes.get(whatsAppSessionId) === lane) {
-      await this.stop({ whatsAppSessionId }, 'viewer-left-during-start');
-    }
-    return this.status({ whatsAppSessionId });
+    const { whatsAppSessionId, display } = startSchema.parse(rawInput ?? {});
+    const open = this.preferredLaneOf(whatsAppSessionId);
+    const preference = display === 'auto' && open && (open.engine?.isOpen || open.starting) ? open.display : display;
+    const opened = await this.openWindow({ whatsAppSessionId, preference, source, viewport, requester });
+    if ('refused' in opened) throw Object.assign(new Error(opened.refused), { statusCode: 409 });
+    return this.status({ whatsAppSessionId, display: opened.lane.display });
   }
 
-  async stop(rawInput: unknown = {}, reason = 'manual'): Promise<WhatsAppWebStatus> {
-    const input = optionalSessionSchema.parse(rawInput ?? {});
-    const whatsAppSessionId = input.whatsAppSessionId ?? this.defaultSessionId();
-    const lane = whatsAppSessionId ? this.lanes.get(whatsAppSessionId) : undefined;
-    if (!lane || !whatsAppSessionId) {
-      return this.statusWithSettings(await this.getSettings(), whatsAppSessionId);
+  /**
+   * Opens or joins a window of the account, deciding one window at a time so two never take the
+   * same free place. `viewer` joins before the decision is released, so the window counts as
+   * watched from the start. Automatic retries (`displace: false`) take only free places.
+   */
+  private async openWindow(request: {
+    whatsAppSessionId: string; preference: DisplayPreference; source: WhatsAppWebSurface | 'manual'; viewport: ViewportPatch;
+    requester: string | null; viewer?: Viewer; displace?: boolean;
+  }): Promise<{ lane: Lane } | { refused: string }> {
+    const { whatsAppSessionId, preference, viewer } = request;
+    const decided = await this.serialized(async (): Promise<{ lane: Lane; fresh: boolean } | { refused: string }> => {
+      if (viewer && this.viewers.get(viewer.viewerId) !== viewer) return { refused: 'The viewer closed.' };
+      const offer = await this.choicesFor(whatsAppSessionId, request.requester, true);
+      const display = chosenDisplay(offer.choices, preference, request.displace ?? true);
+      if (!display) {
+        const asked = preference === 'primary-device' ? offer.choices.primary : preference === 'web' ? offer.choices.secondary : null;
+        const holder = await this.holderLabel(offer.holder);
+        return { refused: asked?.reason ? choiceRefusal(asked.reason, holder) : waitingNotice(offer.choices, holder) };
+      }
+      if (viewer) Object.assign(viewer, { display, preference, waiting: null });
+      const key = laneKey(whatsAppSessionId, display);
+      const existing = this.lanes.get(key);
+      if (existing && (existing.engine?.isOpen || existing.starting)) return { lane: existing, fresh: false };
+      if (display === 'web') await this.releaseTestViewport(whatsAppSessionId);
+      const choice = display === 'primary-device' ? offer.choices.primary : offer.choices.secondary;
+      const giving = choice.reclaim ? this.lanes.get(laneKey(choice.reclaim, display)) : undefined;
+      if (giving) await this.yieldLane(giving);
+      if (existing) await this.closeEngine(existing);
+      const lane: Lane = {
+        key, whatsAppSessionId, display, engine: null, epoch: (existing?.epoch ?? 0) + (existing ? 1 : 0), starting: null,
+        controllerViewerId: null, interactiveSurface: null, lastFrame: null, lastError: null, locationRequest: null, lastInputAt: 0
+      };
+      this.lanes.set(key, lane);
+      lane.starting = this.launchLane(lane, request.source, request.viewport, offer.number)
+        .catch((error) => {
+          lane.lastError = errorMessage(error);
+          throw error;
+        })
+        .finally(() => {
+          lane.starting = null;
+          this.broadcastStatus();
+        });
+      lane.starting.catch(() => undefined);
+      return { lane, fresh: true };
+    });
+    this.broadcastStatus();
+    if ('refused' in decided) return decided;
+    const { lane, fresh } = decided;
+    if (lane.starting) await lane.starting;
+    if (fresh && request.source !== 'manual' && this.viewersOf(lane).length === 0 && this.isCurrent(lane)) {
+      await this.stopLane(lane, 'viewer-left-during-start');
+    } else if (!fresh && lane.engine?.isOpen) {
+      await this.applyViewport(lane, this.preferredViewport(lane, request.viewport));
     }
+    return { lane };
+  }
+
+  /** Runs placement decisions one at a time. */
+  private serialized<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.placing.then(run);
+    this.placing = result.catch(() => undefined);
+    return result;
+  }
+
+  /** Closes the account's window in `display`, or every window of the account. */
+  async stop(rawInput: unknown = {}, reason = 'manual'): Promise<WhatsAppWebStatus> {
+    const input = placedSessionSchema.parse(rawInput ?? {});
+    const whatsAppSessionId = input.whatsAppSessionId ?? this.defaultSessionId();
+    const lanes = whatsAppSessionId ? this.lanesOf(whatsAppSessionId).filter(lane => !input.display || lane.display === input.display) : [];
+    for (const lane of lanes) await this.stopLane(lane, reason);
+    return this.statusWithSettings(await this.getSettings(), whatsAppSessionId, { display: input.display });
+  }
+
+  private async stopLane(lane: Lane, reason: string): Promise<void> {
     await this.endLane(lane, reason);
-    if (this.lanes.get(whatsAppSessionId) === lane) this.lanes.delete(whatsAppSessionId);
+    if (this.isCurrent(lane)) this.lanes.delete(lane.key);
     this.broadcastStatus();
     this.retryWaiting();
-    return this.statusWithSettings(await this.getSettings(), whatsAppSessionId);
   }
 
   /** Ends a window's engine and control; the lane itself stays until the caller removes it. */
@@ -474,45 +553,54 @@ export class OperatorConsoleWhatsAppWebSessionService {
     lane.controllerViewerId = null;
     lane.interactiveSurface = null;
     await Promise.all([this.revokeLaneMedia(lane), this.nextEpoch(lane)]);
-    await this.auditEvent('operator_console.whatsapp_web.stopped', {
-      reason, whatsAppSessionId: lane.whatsAppSessionId, ...(lane.placed ? { display: lane.display } : {})
-    });
+    await this.auditEvent('operator_console.whatsapp_web.stopped', { reason, whatsAppSessionId: lane.whatsAppSessionId, display: lane.display });
     await this.closeEngine(lane);
     lane.lastFrame = null;
   }
 
-  /** An operator's switch between the device's display and WhatsApp Web. Refused while another viewer controls the window. */
+  /**
+   * Moves a viewer between Primary and Secondary. The window it leaves closes when nobody else
+   * watches it; control comes along where the new place allows it.
+   */
   async switchDisplay(rawInput: unknown): Promise<WhatsAppWebStatus> {
     const input = switchSchema.parse(rawInput ?? {});
     const viewer = this.viewers.get(input.viewerId);
     if (!viewer) throw Object.assign(new Error('Reconnect this WhatsApp viewer.'), { statusCode: 403 });
-    const lane = this.lanes.get(viewer.whatsAppSessionId);
-    if (lane?.controllerViewerId && lane.controllerViewerId !== input.viewerId) {
-      throw Object.assign(new Error('Another operator controls this window. Take control first.'), { statusCode: 409 });
-    }
+    const previous = this.laneOf(viewer);
+    if (previous?.display === input.display) return this.viewerStatus(viewer);
+    const controlled = previous?.controllerViewerId === viewer.viewerId;
+    const opened = await this.openWindow({ whatsAppSessionId: viewer.whatsAppSessionId, preference: input.display, source: viewer.surface,
+      viewport: viewer.viewport, requester: viewer.sessionKey || null, viewer });
+    if ('refused' in opened) throw Object.assign(new Error(opened.refused), { statusCode: 409 });
     await this.auditEvent('operator_console.whatsapp_web.display.switched', {
-      whatsAppSessionId: viewer.whatsAppSessionId, viewerId: input.viewerId, display: input.display
+      whatsAppSessionId: viewer.whatsAppSessionId, viewerId: viewer.viewerId, display: input.display
     });
-    return this.start({ whatsAppSessionId: viewer.whatsAppSessionId, display: input.display }, viewer.surface,
-      this.preferredViewportForSession(viewer.whatsAppSessionId, viewer.viewport), viewer.sessionKey || null);
+    if (previous && previous !== opened.lane) this.leaveLane(previous, viewer, viewer.viewerId, 'display-switched');
+    if (controlled && this.viewers.get(viewer.viewerId) === viewer) {
+      await this.setControl({ viewerId: viewer.viewerId, whatsAppSessionId: viewer.whatsAppSessionId, surface: viewer.surface, mode: 'interactive' })
+        .catch(() => undefined);
+    }
+    if (opened.lane.lastFrame) viewer.send('frame', opened.lane.lastFrame);
+    return this.viewerStatus(viewer);
   }
 
   async reload(rawInput: unknown): Promise<WhatsAppWebStatus> {
-    const { whatsAppSessionId } = requiredSessionSchema.parse(rawInput ?? {});
-    await this.start({ whatsAppSessionId }, 'manual');
-    const lane = this.lanes.get(whatsAppSessionId);
+    const { whatsAppSessionId, display } = placedSessionSchema.extend({ whatsAppSessionId: requiredSessionSchema.shape.whatsAppSessionId }).parse(rawInput ?? {});
+    const status = await this.start({ whatsAppSessionId, display: display ?? 'auto' }, 'manual');
+    const lane = status.display ? this.lanes.get(laneKey(whatsAppSessionId, status.display)) : undefined;
     await lane?.engine?.reload().catch((error) => {
       lane.lastError = errorMessage(error);
     });
-    await this.auditEvent('operator_console.whatsapp_web.reloaded', { whatsAppSessionId });
+    await this.auditEvent('operator_console.whatsapp_web.reloaded', { whatsAppSessionId, ...(lane ? { display: lane.display } : {}) });
     this.broadcastStatus();
-    return this.status({ whatsAppSessionId });
+    return this.status({ whatsAppSessionId, display: lane?.display });
   }
 
+  /** Deletes the account's WhatsApp Web profile; only its Secondary window closes. */
   async clearProfile(rawInput: unknown): Promise<{ cleared: true; status: WhatsAppWebStatus }> {
     const input = requiredSessionSchema.extend({ confirm: z.literal(true) }).parse(rawInput ?? {});
     await this.releaseTestViewport(input.whatsAppSessionId);
-    await this.stop({ whatsAppSessionId: input.whatsAppSessionId }, 'profile-clear');
+    await this.stop({ whatsAppSessionId: input.whatsAppSessionId, display: 'web' }, 'profile-clear');
     const profilePath = await this.profilePath(input.whatsAppSessionId);
     rmSync(profilePath, { recursive: true, force: true });
     mkdirSync(profilePath, { recursive: true });
@@ -521,29 +609,39 @@ export class OperatorConsoleWhatsAppWebSessionService {
     return { cleared: true, status: await this.status({ whatsAppSessionId: input.whatsAppSessionId }) };
   }
 
+  /**
+   * Takes or gives back control of the viewer's window. On Primary, control is refused (409)
+   * while another operator acts there; watching stays allowed.
+   */
   async setControl(rawInput: unknown): Promise<WhatsAppWebStatus> {
     const input = controlBodySchema.parse(rawInput ?? {});
-    const lane = this.lanes.get(input.whatsAppSessionId);
+    const viewer = this.viewers.get(input.viewerId);
+    // A viewer controls only the window it watches; a call without a stream (tests) means the account's window.
+    const lane = viewer ? this.laneOf(viewer) : this.laneControlledBy(input.viewerId) ?? this.preferredLaneOf(input.whatsAppSessionId);
+    const answer = () => viewer ? this.viewerStatus(viewer) : this.status({ whatsAppSessionId: input.whatsAppSessionId, display: lane?.display });
     if (!lane) {
-      return this.status(input);
+      return answer();
     }
     const next = input.mode === 'interactive' ? input.viewerId : lane.controllerViewerId === input.viewerId ? null : lane.controllerViewerId;
-    const viewer = this.viewers.get(input.viewerId);
-    if (next === input.viewerId && viewer && (viewer.visible === false || viewer.whatsAppSessionId !== input.whatsAppSessionId)) return this.status(input);
+    if (next === input.viewerId && viewer && (viewer.visible === false || viewer.whatsAppSessionId !== input.whatsAppSessionId)) return answer();
+    if (next === input.viewerId && lane.controllerViewerId !== input.viewerId && this.lockedFor(lane, viewer ? viewer.sessionKey || null : null)) {
+      throw Object.assign(new Error(choiceRefusal('display-controlled', null)), { statusCode: 409 });
+    }
     if (lane.controllerViewerId !== next) {
       const previous = lane.controllerViewerId;
       lane.locationRequest = null;
       lane.controllerViewerId = next;
       lane.interactiveSurface = next ? input.surface : null;
+      lane.lastInputAt = next ? Date.now() : 0;
       const revoked = previous ? this.media.revoke(previous) : Promise.resolve();
       await Promise.all([revoked, this.nextEpoch(lane)]);
       await this.auditEvent(next ? 'operator_console.whatsapp_web.control.acquired' : 'operator_console.whatsapp_web.control.released',
-        { viewerId: input.viewerId, surface: input.surface, mode: input.mode, whatsAppSessionId: input.whatsAppSessionId });
+        { viewerId: input.viewerId, surface: input.surface, mode: input.mode, whatsAppSessionId: input.whatsAppSessionId, display: lane.display });
     }
     lane.engine?.filesControlChanged();
-    await this.applyViewport(lane, this.preferredViewportForSession(input.whatsAppSessionId));
+    await this.applyViewport(lane, this.preferredViewport(lane));
     this.broadcastStatus();
-    return this.status(input);
+    return answer();
   }
 
   /** A new control epoch: the engine releases held input and refuses anything issued before it. */
@@ -562,7 +660,9 @@ export class OperatorConsoleWhatsAppWebSessionService {
       return { accepted: false };
     }
     const { viewerId: _viewer, layout: _layout, visible: _visible, width: _width, height: _height, ...effect } = input;
-    return lane.engine.input(lane.epoch, { ...effect, kind: input.kind });
+    const result = await lane.engine.input(lane.epoch, { ...effect, kind: input.kind });
+    if (result.accepted) lane.lastInputAt = Date.now();
+    return result;
   }
 
   async uploadFile(query: unknown, body: unknown): Promise<{ accepted: true }> {
@@ -611,10 +711,14 @@ export class OperatorConsoleWhatsAppWebSessionService {
     void release?.().catch(() => undefined);
   }
 
+  /** The window a viewer watches. */
+  private laneOf(viewer: Viewer | undefined): Lane | undefined {
+    return viewer?.display ? this.lanes.get(laneKey(viewer.whatsAppSessionId, viewer.display)) : undefined;
+  }
+
   /** The window a viewer watches; for a viewer without a stream (tests, a closing one), the window it controls. */
   private laneOfViewer(viewerId: string): Lane | undefined {
-    const viewer = this.viewers.get(viewerId);
-    return (viewer ? this.lanes.get(viewer.whatsAppSessionId) : undefined) ?? this.laneControlledBy(viewerId);
+    return this.laneOf(this.viewers.get(viewerId)) ?? this.laneControlledBy(viewerId);
   }
 
   private laneControlledBy(viewerId: string): Lane | undefined {
@@ -622,13 +726,47 @@ export class OperatorConsoleWhatsAppWebSessionService {
     return undefined;
   }
 
+  private viewersOf(lane: Lane): Viewer[] {
+    return [...this.viewers.values()].filter(viewer => this.watches(viewer, lane));
+  }
+
+  private watches(viewer: Viewer, lane: Lane): boolean {
+    return viewer.whatsAppSessionId === lane.whatsAppSessionId && viewer.display === lane.display;
+  }
+
+  private isCurrent(lane: Lane): boolean {
+    return this.lanes.get(lane.key) === lane;
+  }
+
+  private lanesOf(whatsAppSessionId: string): Lane[] {
+    return [...this.lanes.values()].filter(lane => lane.whatsAppSessionId === whatsAppSessionId);
+  }
+
+  /** The account's window a request without a place means: an open one, else a starting one, else the last that failed. */
+  private preferredLaneOf(whatsAppSessionId: string): Lane | undefined {
+    const lanes = this.lanesOf(whatsAppSessionId);
+    return lanes.find(lane => lane.engine?.isOpen) ?? lanes.find(lane => lane.starting) ?? lanes[0];
+  }
+
+  /** Primary is locked for this login while another operator acts on it. */
+  private lockedFor(lane: Lane, sessionKey: string | null): boolean {
+    return lane.display === 'primary-device' && this.othersInteracting(lane, sessionKey);
+  }
+
+  /** Another login holds control of the window, has it in front of them, and acted on it lately. */
+  private othersInteracting(lane: Lane, sessionKey: string | null): boolean {
+    const controller = lane.controllerViewerId ? this.viewers.get(lane.controllerViewerId) : undefined;
+    return Boolean(controller && controller.visible !== false && (sessionKey === null || controller.sessionKey !== sessionKey)
+      && Date.now() - lane.lastInputAt < CONTROL_LOCK_MS);
+  }
+
   async integration(viewerId: string, raw: unknown) {
     const { action } = z.object({ action: z.enum(['tree', 'focus', 'activate', 'copy', 'paste', 'screenshot', 'image', 'drop', 'location', 'notifications', 'open-chat-panel']) }).parse(raw);
     const viewer = this.viewers.get(viewerId);
-    const lane = viewer ? this.lanes.get(viewer.whatsAppSessionId) : undefined;
+    const lane = this.laneOf(viewer);
     const engine = lane?.engine;
     const authorize = () => {
-      if (!viewer || !lane || !engine || engine !== lane.engine || lane !== this.lanes.get(viewer.whatsAppSessionId) ||
+      if (!viewer || !lane || !engine || engine !== lane.engine || lane !== this.laneOf(viewer) ||
           viewer !== this.viewers.get(viewerId) || viewer.visible === false ||
           !engine.media || !engine.onWhatsAppWeb() ||
           (action !== 'tree' && action !== 'notifications' && lane.controllerViewerId !== viewerId)) {
@@ -652,6 +790,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const run = async (effect: EngineAction) => {
       const result = await engine.action(epoch, viewerId, effect);
       authorize();
+      if (epoch !== null) lane.lastInputAt = Date.now();
       return result;
     };
     if (action === 'location') {
@@ -667,7 +806,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
         chatId: z.string().regex(/^[A-Za-z0-9_-]+@(g\.us|s\.whatsapp\.net|c\.us|lid)$/).max(128),
         panel: z.enum(['chat', 'info', 'search', 'media', 'starred', 'privacy', 'security', 'report', 'lock', 'call'])
       }).parse(raw);
-      const identity = await this.identityStatusForSession(viewer.whatsAppSessionId, true);
+      const identity = await this.identityStatusForSession(viewer.whatsAppSessionId, true, engine);
       authorize();
       if (identity.identityStatus !== 'matched' || !identity.observedWid) {
         throw Object.assign(new Error('The linked WhatsApp account could not be verified.'), { statusCode: 409 });
@@ -697,7 +836,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   readonly media = new WhatsAppWebPeers(viewerId => {
     const viewer = this.viewers.get(viewerId);
-    const lane = viewer ? this.lanes.get(viewer.whatsAppSessionId) : undefined;
+    const lane = this.laneOf(viewer);
     const engine = lane?.engine;
     if (!viewer || !lane || viewer.visible === false || !engine?.media || !engine.instance || !engine.onWhatsAppWeb()) return undefined;
     return { connection: viewer, browser: engine, instance: engine.instance, controller: viewerId === lane.controllerViewerId };
@@ -707,19 +846,20 @@ export class OperatorConsoleWhatsAppWebSessionService {
     return engine.region();
   }, viewerId => {
     const viewer = this.viewers.get(viewerId);
-    const frame = viewer ? this.lanes.get(viewer.whatsAppSessionId)?.lastFrame : undefined;
+    const frame = this.laneOf(viewer)?.lastFrame;
     if (viewer && frame) viewer.send('frame', frame);
   });
 
   private revokeLaneMedia(lane: Lane): Promise<unknown> {
-    return Promise.allSettled([...this.viewers.values()]
-      .filter(viewer => viewer.whatsAppSessionId === lane.whatsAppSessionId)
-      .map(viewer => this.media.revoke(viewer.viewerId)));
+    return Promise.allSettled(this.viewersOf(lane).map(viewer => this.media.revoke(viewer.viewerId)));
   }
 
   private refreshDisplay(lane: Lane) {
     return this.media.resetDisplay((viewerId, id) => this.viewers.get(viewerId)?.send('display', { id }),
-      viewerId => this.viewers.get(viewerId)?.whatsAppSessionId === lane.whatsAppSessionId);
+      viewerId => {
+        const viewer = this.viewers.get(viewerId);
+        return Boolean(viewer && this.watches(viewer, lane));
+      });
   }
 
   async stream(request: FastifyRequest, reply: FastifyReply, owner = '', sessionKey = '',
@@ -744,7 +884,10 @@ export class OperatorConsoleWhatsAppWebSessionService {
       whatsAppSessionId: query.whatsAppSessionId,
       viewport: { ...viewportPatch(query.width, query.height), layout: query.layout },
       visible: query.visible,
-      send
+      send,
+      display: null,
+      preference: query.display,
+      waiting: null
     };
     this.viewers.set(query.viewerId, viewer);
     let checking = false;
@@ -772,26 +915,39 @@ export class OperatorConsoleWhatsAppWebSessionService {
     reply.raw.on('error', close);
     try {
       send('connection', { credential: viewer.credential });
-      send('status', await this.statusWithSettings(await this.getSettings(), query.whatsAppSessionId));
+      send('status', await this.viewerStatus(viewer));
     } catch (error) {
       close();
       reply.raw.end();
       throw error;
     }
     if (closed) return;
-    const lastFrame = this.lanes.get(query.whatsAppSessionId)?.lastFrame;
-    if (lastFrame) {
-      send('frame', lastFrame);
-    }
+    void this.attach(viewer, query.display, true);
+  }
 
-    void this.start(
-      { whatsAppSessionId: query.whatsAppSessionId },
-      query.surface,
-      this.preferredViewportForSession(query.whatsAppSessionId, viewer.viewport),
-      sessionKey || null
-    ).catch((error) => {
-      send('error', { message: errorMessage(error) });
-    });
+  /**
+   * Opens or joins the window a viewer asked for. Refused, the viewer waits and tries again when
+   * a window closes.
+   */
+  private async attach(viewer: Viewer, preference: DisplayPreference, displace: boolean): Promise<void> {
+    viewer.preference = preference;
+    try {
+      const opened = await this.openWindow({ whatsAppSessionId: viewer.whatsAppSessionId, preference, source: viewer.surface,
+        viewport: viewer.viewport, requester: viewer.sessionKey || null, viewer, displace });
+      if (this.viewers.get(viewer.viewerId) !== viewer) return;
+      if ('refused' in opened) {
+        // A viewer that already waits keeps its first reason (a window that gave way says so).
+        const already = viewer.waiting !== null;
+        viewer.display = null;
+        if (!already) viewer.waiting = opened.refused;
+        this.broadcastStatus();
+        if (!already) await this.auditEvent('operator_console.whatsapp_web.waiting', { source: viewer.surface, whatsAppSessionId: viewer.whatsAppSessionId });
+        return;
+      }
+      if (opened.lane.lastFrame) viewer.send('frame', opened.lane.lastFrame);
+    } catch (error) {
+      viewer.send('error', { message: errorMessage(error) });
+    }
   }
 
   async shutdown(): Promise<void> {
@@ -801,35 +957,31 @@ export class OperatorConsoleWhatsAppWebSessionService {
     await Promise.all(lanes.map(lane => this.closeEngine(lane)));
   }
 
-  /** Places the window, then opens its engine there. A refused window waits (no engine) until one is free. */
-  private async launchLane(lane: Lane, source: WhatsAppWebSurface | 'manual', viewport: ViewportPatch, requester: string | null): Promise<void> {
-    const placed = await this.place(lane, requester);
-    if (placed === false) {
-      await this.auditEvent('operator_console.whatsapp_web.waiting', { source, whatsAppSessionId: lane.whatsAppSessionId });
-      return;
-    }
-    const current = (engine: WhatsAppWebEngine) => lane.engine === engine && this.lanes.get(lane.whatsAppSessionId) === lane;
+  /** Opens the window's engine in its place: the device's screen for `number`, or a WhatsApp Web browser. */
+  private async launchLane(lane: Lane, source: WhatsAppWebSurface | 'manual', viewport: ViewportPatch, number: string | null): Promise<void> {
+    const current = (engine: WhatsAppWebEngine) => lane.engine === engine && this.isCurrent(lane);
     const closedMeanwhile = async (engine: WhatsAppWebEngine) => {
       if (current(engine)) return;
       if (lane.engine === engine) this.detachEngine(lane);
       await engine.close().catch(() => undefined);
       throw new Error(lane.lastError ?? 'The window closed while it was opening.');
     };
-    if (lane.display === 'primary-device' && this.primaryDevice && placed) {
+    if (lane.display === 'primary-device') {
+      if (!this.primaryDevice || !number) throw new Error(choiceRefusal('device-unavailable', null));
       let device: PrimaryDeviceViewportEngine | null = null;
-      device = new PrimaryDeviceViewportEngine(this.primaryDevice, placed, this.engineHost(lane, () => device !== null && current(device)));
+      device = new PrimaryDeviceViewportEngine(this.primaryDevice, number, this.engineHost(lane, () => device !== null && current(device)));
       lane.engine = device;
       await device.control(lane.epoch);
       try {
         // The device's display takes the viewers' size, as WhatsApp Web's window does.
-        await device.open(this.preferredViewportForSession(lane.whatsAppSessionId, viewport));
+        await device.open(this.preferredViewport(lane, viewport));
       } catch (error) {
         if (lane.engine === device) this.detachEngine(lane);
         await device.close();
         throw error;
       }
       if (!current(device)) await closedMeanwhile(device);
-      await this.auditEvent('operator_console.whatsapp_web.started', { source, whatsAppSessionId: lane.whatsAppSessionId, display: 'primary-device' });
+      await this.auditEvent('operator_console.whatsapp_web.started', { source, whatsAppSessionId: lane.whatsAppSessionId, display: lane.display });
       return;
     }
     const profilePath = await this.profilePath(lane.whatsAppSessionId);
@@ -838,67 +990,57 @@ export class OperatorConsoleWhatsAppWebSessionService {
     let engine: WhatsAppWebEngine | null = null;
     engine = await launchWhatsAppWebEngine({ profile: profilePath, media, launcher: this.chromium,
       host: this.engineHost(lane, () => engine !== null && current(engine)) });
-    if (this.lanes.get(lane.whatsAppSessionId) !== lane) {
+    if (!this.isCurrent(lane)) {
       await engine.close().catch(() => undefined);
       throw new Error('The window closed while it was opening.');
     }
     lane.engine = engine;
     await engine.control(lane.epoch);
-    await engine.open(this.preferredViewportForSession(lane.whatsAppSessionId, viewport));
+    await engine.open(this.preferredViewport(lane, viewport));
     if (!current(engine)) await closedMeanwhile(engine);
-    await this.auditEvent('operator_console.whatsapp_web.started', { source, whatsAppSessionId: lane.whatsAppSessionId, display: 'web' });
+    await this.auditEvent('operator_console.whatsapp_web.started', { source, whatsAppSessionId: lane.whatsAppSessionId, display: lane.display });
   }
 
   /**
-   * Decides where the window opens, one placement at a time, and closes the window that gives way.
-   * Returns the device number for the device's display, null for WhatsApp Web, false when it waits.
+   * Where `requester` (a login; null: nobody's) may open the account now. `fresh` asks the
+   * device and the database again; statuses reuse an answer for OFFER_TTL_MS.
    */
-  private place(lane: Lane, requester: string | null): Promise<string | null | false> {
-    const run = this.placing.then(async () => {
-      if (this.lanes.get(lane.whatsAppSessionId) !== lane) throw new Error('The window closed while it was opening.');
-      const decision = await this.placementFor(lane.whatsAppSessionId, lane.preference, requester);
-      const placement = decision.placement;
-      if (placement.display === 'none') {
-        lane.waiting = placementRefusal(placement.reason, await this.holderLabel(decision.holder));
-        return false;
-      }
-      lane.waiting = null;
-      lane.display = placement.display;
-      lane.alternative = decision.alternative;
-      lane.placed = true;
-      const giving = placement.reclaim ? this.lanes.get(placement.reclaim) : undefined;
-      if (giving && giving !== lane) await this.yieldLane(giving);
-      return placement.display === 'primary-device' ? decision.number : null;
-    });
-    this.placing = run.catch(() => undefined);
-    return run;
-  }
-
-  /** What the placement rule needs to know about this account, the device and the open windows. */
-  private async placementFor(whatsAppSessionId: string, preference: DisplayPreference, requester: string | null) {
-    const device = await this.deviceOffer(whatsAppSessionId);
-    const open = (display: LaneDisplay) => [...this.lanes.values()].filter(other =>
-      other.whatsAppSessionId !== whatsAppSessionId && other.placed && other.display === display && !other.waiting && (other.engine || other.starting));
-    const window = (other: Lane): OpenWindow => {
-      const viewers = [...this.viewers.values()].filter(viewer => viewer.whatsAppSessionId === other.whatsAppSessionId);
-      return { whatsAppSessionId: other.whatsAppSessionId, viewers: viewers.length,
-        othersWatching: viewers.some(viewer => requester === null || viewer.sessionKey !== requester) };
+  private async choicesFor(whatsAppSessionId: string, requester: string | null, fresh = false): Promise<{ choices: Choices; number: string | null; holder: string | null }> {
+    const offer = await this.accountOffer(whatsAppSessionId, fresh);
+    const open = (display: LaneDisplay) => [...this.lanes.values()].filter(lane => lane.display === display && (lane.engine || lane.starting));
+    const window = (lane: Lane): OpenWindow => {
+      const viewers = this.viewersOf(lane);
+      return {
+        whatsAppSessionId: lane.whatsAppSessionId,
+        viewers: viewers.length,
+        othersWatching: viewers.some(viewer => viewer.visible !== false && (requester === null || viewer.sessionKey !== requester)),
+        othersInteracting: this.othersInteracting(lane, requester)
+      };
     };
     const holder = open('primary-device')[0];
-    // An account the device does not hold keeps WhatsApp Web as before, linked or not (its QR is the way in).
-    const webUsable = device.offers ? await this.webWorkspaceLinked(whatsAppSessionId) : true;
-    const placement = placeWindow({
-      deviceOffersAccount: device.offers,
-      deviceBusy: device.busy && !holder,
-      deviceHolder: holder ? window(holder) : null,
-      webUsable,
+    const choices = displayChoices({
+      whatsAppSessionId,
+      deviceOffersAccount: offer.device.offers,
+      // The device shows its own window busy while a step runs; that busy is the window's, not a reason to look elsewhere.
+      deviceBusy: offer.device.busy && !holder,
+      deviceWindow: holder ? window(holder) : null,
+      webUsable: offer.webUsable,
       webWindows: open('web').map(window),
-      webWindowCap: this.webWindowCap,
-      preference
+      webWindowCap: this.webWindowCap
     });
-    const alternative: LaneDisplay | null = placement.display === 'web' ? (device.offers ? 'primary-device' : null)
-      : placement.display === 'primary-device' ? (webUsable ? 'web' : null) : null;
-    return { placement, number: device.number, holder: holder?.whatsAppSessionId ?? null, alternative };
+    return { choices, number: offer.device.number, holder: holder?.whatsAppSessionId ?? null };
+  }
+
+  private accountOffer(whatsAppSessionId: string, fresh: boolean): Promise<AccountOffer> {
+    const cached = this.offers.get(whatsAppSessionId);
+    if (!fresh && cached && Date.now() - cached.at < OFFER_TTL_MS) return cached.offer;
+    const offer = (async (): Promise<AccountOffer> => {
+      const device = await this.deviceOffer(whatsAppSessionId);
+      // An account the device does not hold keeps WhatsApp Web as before, linked or not (its QR is the way in).
+      return { device, webUsable: device.offers ? await this.webWorkspaceLinked(whatsAppSessionId) : true };
+    })();
+    this.offers.set(whatsAppSessionId, { at: Date.now(), offer });
+    return offer;
   }
 
   /** Whether the device holds this account and offers its display with input, and whether a step holds the device. */
@@ -958,27 +1100,24 @@ export class OperatorConsoleWhatsAppWebSessionService {
     }
   }
 
-  /** A window gives way to another. Watched still (by the asking operator), it waits to open again. */
+  /** A window gives way to another; its viewers wait, and take a free place if there is one. */
   private async yieldLane(lane: Lane): Promise<void> {
+    const viewers = this.viewersOf(lane);
     await this.endLane(lane, 'gave-way');
-    if (this.lanes.get(lane.whatsAppSessionId) !== lane) return;
-    if (this.hasViewersForSession(lane.whatsAppSessionId)) {
-      lane.waiting = 'This window gave way to another account you opened. It opens again when a window is free.';
-      lane.placed = false;
-    } else {
-      this.lanes.delete(lane.whatsAppSessionId);
+    if (this.isCurrent(lane)) this.lanes.delete(lane.key);
+    for (const viewer of viewers) {
+      Object.assign(viewer, { display: null, waiting: 'This window gave way to another account. It opens again when a window is free.' });
     }
     this.broadcastStatus();
+    this.retryWaiting();
   }
 
-  /** A window closed or failed: windows that wait, and still have viewers, try again. */
+  /** A window closed, failed or gave way: waiting viewers try again, taking only free places. */
   private retryWaiting(): void {
-    for (const lane of this.lanes.values()) {
-      if (!lane.waiting || lane.starting || lane.engine) continue;
-      const viewer = [...this.viewers.values()].find(candidate => candidate.whatsAppSessionId === lane.whatsAppSessionId);
-      if (!viewer) continue;
-      void this.start({ whatsAppSessionId: lane.whatsAppSessionId, display: lane.preference }, viewer.surface,
-        this.preferredViewportForSession(lane.whatsAppSessionId, viewer.viewport), viewer.sessionKey || null).catch(() => undefined);
+    for (const viewer of this.viewers.values()) {
+      if (!viewer.waiting || viewer.display || this.retrying.has(viewer)) continue;
+      this.retrying.add(viewer);
+      void this.attach(viewer, viewer.preference, false).finally(() => this.retrying.delete(viewer));
     }
   }
 
@@ -986,15 +1125,14 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private engineHost(lane: Lane, current: () => boolean): EngineHost {
     const controller = () => {
       const viewer = lane.controllerViewerId ? this.viewers.get(lane.controllerViewerId) : undefined;
-      return viewer && viewer.visible !== false && viewer.whatsAppSessionId === lane.whatsAppSessionId ? viewer : undefined;
+      return viewer && viewer.visible !== false && this.watches(viewer, lane) ? viewer : undefined;
     };
     return {
       frame: ({ data, width, height }) => {
         if (!current()) return;
         const frame: LastFrame = { seq: ++this.frameSeq, dataUrl: `data:image/jpeg;base64,${data}`, width, height, receivedAt: new Date().toISOString() };
         lane.lastFrame = frame;
-        for (const viewer of this.viewers.values()) {
-          if (viewer.whatsAppSessionId !== lane.whatsAppSessionId) continue;
+        for (const viewer of this.viewersOf(lane)) {
           if (!this.media.hasDecodedDisplay(viewer.viewerId)) viewer.send('frame', frame);
         }
       },
@@ -1022,7 +1160,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       },
       notification: (action, id) => {
         if (!current()) return;
-        for (const viewer of this.alerts.keys()) if (viewer.whatsAppSessionId === lane.whatsAppSessionId) {
+        for (const viewer of this.alerts.keys()) if (this.watches(viewer, lane)) {
           viewer.send('integration', { kind: 'notification', action, id });
         }
       },
@@ -1043,12 +1181,16 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   private async resizeViewer(viewerId: string, viewport: ViewportPatch, visible?: boolean): Promise<boolean> {
     const viewer = this.viewers.get(viewerId);
-    const lane = viewer ? this.lanes.get(viewer.whatsAppSessionId) : undefined;
-    if (!viewer || !lane) {
+    if (!viewer) {
       return false;
     }
     viewer.viewport = { ...viewer.viewport, ...viewport };
     if (visible !== undefined) viewer.visible = visible;
+    const lane = this.laneOf(viewer);
+    if (!lane) {
+      // A waiting viewer keeps its size for when its window opens.
+      return Boolean(viewer.waiting);
+    }
     if (visible === false) {
       await this.media.revoke(viewerId);
       if (lane.controllerViewerId === viewerId) await this.setControl({ viewerId, whatsAppSessionId: viewer.whatsAppSessionId, surface: viewer.surface, mode: 'view_only' });
@@ -1056,7 +1198,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     if (!lane.engine) {
       return true;
     }
-    await this.applyViewport(lane, this.preferredViewportForSession(viewer.whatsAppSessionId));
+    await this.applyViewport(lane, this.preferredViewport(lane));
     return true;
   }
 
@@ -1068,25 +1210,30 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const viewer = this.viewers.get(viewerId);
     this.viewers.delete(viewerId);
     if (viewer) this.stopAlerts(viewer);
-    const lane = viewer ? this.lanes.get(viewer.whatsAppSessionId) : this.laneControlledBy(viewerId);
-    if (lane && lane.locationRequest?.viewer === viewer) lane.locationRequest = null;
-    lane?.engine?.forgetViewer(viewerId);
+    const lane = viewer ? this.laneOf(viewer) : this.laneControlledBy(viewerId);
+    if (lane) this.leaveLane(lane, viewer, viewerId, 'viewer-disconnected');
+    else void this.media.revoke(viewerId);
+    this.broadcastStatus();
+  }
+
+  /** A viewer left a window (it disconnected or moved): it gives up control, and the window closes without viewers. */
+  private leaveLane(lane: Lane, viewer: Viewer | undefined, viewerId: string, reason: string): void {
+    if (lane.locationRequest?.viewer === viewer) lane.locationRequest = null;
+    lane.engine?.forgetViewer(viewerId);
     void this.media.revoke(viewerId);
-    if (lane && lane.controllerViewerId === viewerId) {
+    if (viewer) this.stopAlerts(viewer);
+    if (lane.controllerViewerId === viewerId) {
       lane.controllerViewerId = null;
       lane.interactiveSurface = null;
       void this.nextEpoch(lane).catch(() => undefined);
-      void this.auditEvent('operator_console.whatsapp_web.control.released', { viewerId, reason: 'viewer-disconnected' });
+      void this.auditEvent('operator_console.whatsapp_web.control.released', { viewerId, reason, display: lane.display });
       lane.engine?.filesControlChanged();
     }
-    this.broadcastStatus();
-    if (!viewer || !lane) {
-      return;
-    }
-    if (!this.hasViewersForSession(viewer.whatsAppSessionId)) {
-      void this.stop({ whatsAppSessionId: viewer.whatsAppSessionId }, 'last-viewer-left').catch(() => undefined);
+    if (!viewer) return;
+    if (this.viewersOf(lane).length === 0) {
+      void this.stopLane(lane, 'last-viewer-left').catch(() => undefined);
     } else {
-      void this.applyViewport(lane, this.preferredViewportForSession(viewer.whatsAppSessionId)).catch(() => undefined);
+      void this.applyViewport(lane, this.preferredViewport(lane)).catch(() => undefined);
     }
   }
 
@@ -1102,7 +1249,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     this.broadcastStatus();
     void this.auditEvent('operator_console.whatsapp_web.failed', {
       whatsAppSessionId: lane.whatsAppSessionId,
-      ...(lane.placed ? { display: lane.display } : {}),
+      display: lane.display,
       error: message
     }).catch(() => undefined);
     this.retryWaiting();
@@ -1110,9 +1257,11 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   private detachEngine(lane: Lane): WhatsAppWebEngine | null {
     lane.locationRequest = null;
-    for (const viewer of [...this.alerts.keys()]) if (viewer.whatsAppSessionId === lane.whatsAppSessionId) this.stopAlerts(viewer);
+    for (const viewer of [...this.alerts.keys()]) if (this.watches(viewer, lane)) this.stopAlerts(viewer);
     void this.revokeLaneMedia(lane);
-    for (const key of [...this.identityPersistence.keys()]) if (key.startsWith(`${lane.whatsAppSessionId}:`)) this.identityPersistence.delete(key);
+    if (lane.display === 'web') {
+      for (const key of [...this.identityPersistence.keys()]) if (key.startsWith(`${lane.whatsAppSessionId}:`)) this.identityPersistence.delete(key);
+    }
     const engine = lane.engine;
     lane.engine = null;
     return engine;
@@ -1129,24 +1278,34 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private broadcastStatus(): void {
     void this.getSettings().then((settings) => {
       return Promise.all([...this.viewers.values()].map(async (viewer) => {
-        const status = await this.statusWithSettings(settings, viewer.whatsAppSessionId);
-        viewer.send('status', status);
+        viewer.send('status', await this.viewerStatus(viewer, settings));
       }));
     }).catch(() => undefined);
   }
 
-  private async statusWithSettings(settings: WhatsAppWebSettings, whatsAppSessionId: string | null | undefined): Promise<WhatsAppWebStatus> {
+  /** What one viewer sees: its window, where it could open, and whether Primary is locked for it. */
+  private async viewerStatus(viewer: Viewer, settings?: WhatsAppWebSettings): Promise<WhatsAppWebStatus> {
+    return this.statusWithSettings(settings ?? await this.getSettings(), viewer.whatsAppSessionId, { viewer });
+  }
+
+  private async statusWithSettings(settings: WhatsAppWebSettings, whatsAppSessionId: string | null | undefined,
+    view: { viewer?: Viewer; display?: LaneDisplay | undefined } = {}): Promise<WhatsAppWebStatus> {
     const selectedWhatsAppSessionId = whatsAppSessionId ?? null;
-    const lane = selectedWhatsAppSessionId ? this.lanes.get(selectedWhatsAppSessionId) : undefined;
+    const viewer = view.viewer;
+    const lane = !selectedWhatsAppSessionId ? undefined
+      : viewer ? this.laneOf(viewer)
+        : view.display ? this.lanes.get(laneKey(selectedWhatsAppSessionId, view.display)) : this.preferredLaneOf(selectedWhatsAppSessionId);
     const engine = lane?.engine ?? null;
     const running = Boolean(engine?.isOpen);
     const starting = Boolean(lane?.starting);
     const identity = selectedWhatsAppSessionId
-      ? await this.identityStatusForSession(selectedWhatsAppSessionId, running)
+      ? await this.identityStatusForSession(selectedWhatsAppSessionId, running, engine)
       : {};
     if (identity.identityStatus === 'mismatched' && selectedWhatsAppSessionId) {
       await this.rejectMismatchedBrowserIdentity(selectedWhatsAppSessionId, identity.observedWid ?? null);
     }
+    const requester = viewer ? viewer.sessionKey || null : null;
+    const choices = selectedWhatsAppSessionId ? await this.choiceStatus(selectedWhatsAppSessionId, requester) : null;
     const files = engine?.filesStatus();
     return {
       state: lane?.lastError && !running ? 'failed' : starting ? 'starting' : running ? 'running' : 'stopped',
@@ -1154,9 +1313,9 @@ export class OperatorConsoleWhatsAppWebSessionService {
       starting,
       whatsAppSessionId: selectedWhatsAppSessionId,
       activeWhatsAppSessionId: lane ? selectedWhatsAppSessionId : this.defaultSessionId(),
-      viewerCount: selectedWhatsAppSessionId
-        ? [...this.viewers.values()].filter((viewer) => viewer.whatsAppSessionId === selectedWhatsAppSessionId).length
-        : this.viewers.size,
+      viewerCount: lane ? this.viewersOf(lane).length
+        : selectedWhatsAppSessionId ? [...this.viewers.values()].filter(other => other.whatsAppSessionId === selectedWhatsAppSessionId).length
+          : this.viewers.size,
       controllerViewerId: lane?.controllerViewerId ?? null,
       interactiveSurface: lane?.interactiveSurface ?? null,
       lastFrameAt: lane?.lastFrame?.receivedAt ?? null,
@@ -1167,41 +1326,53 @@ export class OperatorConsoleWhatsAppWebSessionService {
       ...identity,
       mediaAvailable: Boolean(running && engine?.media),
       ...(engine?.layout(running) ?? { compactLayout: 'desktop' as const, chatOpen: false, backAvailable: false, navAvailable: false }),
-      ...(lane?.placed ? { display: lane.display } : {}),
+      ...(lane ? { display: lane.display } : {}),
       ...(engine instanceof PrimaryDeviceViewportEngine ? engine.status() : {}),
       ...(files ? { files } : {}),
-      placementNotice: lane?.waiting ?? null,
-      alternativeDisplay: lane?.placed && running ? lane.alternative : null,
+      placementNotice: viewer?.waiting ?? null,
+      ...(choices ? { choices } : {}),
+      controlLock: lane && viewer && lane.controllerViewerId !== viewer.viewerId && this.lockedFor(lane, requester)
+        ? choiceRefusal('display-controlled', null) : null,
       windows: this.openWindows(),
       settings
     };
   }
 
+  /** Primary and Secondary for this account and login, as statuses show them. Unknown (the device does not answer): nothing. */
+  private async choiceStatus(whatsAppSessionId: string, requester: string | null): Promise<WhatsAppWebChoices | null> {
+    const offer = await this.choicesFor(whatsAppSessionId, requester).catch(() => null);
+    if (!offer) return null;
+    const holder = offer.choices.primary.reason === 'display-in-use' ? await this.holderLabel(offer.holder) : null;
+    const shown = (choice: DisplayChoice): WhatsAppWebChoice => ({
+      open: choice.open,
+      view: choice.view,
+      interact: choice.interact,
+      recommended: offer.choices.recommended === choice.display,
+      notice: choice.reason ? choiceRefusal(choice.reason, holder) : null
+    });
+    return { primary: shown(offer.choices.primary), secondary: shown(offer.choices.secondary) };
+  }
+
   /** The open windows of every account, for operators deciding where to look. */
   private openWindows(): WhatsAppWebWindow[] {
     return [...this.lanes.values()]
-      .filter(lane => lane.placed && !lane.waiting && (lane.engine || lane.starting))
-      .map(lane => ({ whatsAppSessionId: lane.whatsAppSessionId, display: lane.display,
-        viewerCount: [...this.viewers.values()].filter(viewer => viewer.whatsAppSessionId === lane.whatsAppSessionId).length }));
+      .filter(lane => lane.engine || lane.starting)
+      .map(lane => ({ whatsAppSessionId: lane.whatsAppSessionId, display: lane.display, viewerCount: this.viewersOf(lane).length }));
   }
 
-  /** The session a request without one means: the newest window. */
+  /** The session a request without one means: the newest window's. */
   private defaultSessionId(): string | null {
     let newest: string | null = null;
-    for (const whatsAppSessionId of this.lanes.keys()) newest = whatsAppSessionId;
+    for (const lane of this.lanes.values()) newest = lane.whatsAppSessionId;
     return newest;
   }
 
-  private hasViewersForSession(whatsAppSessionId: string): boolean {
-    return [...this.viewers.values()].some((viewer) => viewer.whatsAppSessionId === whatsAppSessionId);
-  }
-
-  private preferredViewportForSession(whatsAppSessionId: string, fallback: ViewportPatch = {}): ViewportPatch {
-    const controllerViewerId = this.lanes.get(whatsAppSessionId)?.controllerViewerId;
-    const controller = controllerViewerId ? this.viewers.get(controllerViewerId) : undefined;
-    if (controller?.whatsAppSessionId === whatsAppSessionId && controller.visible !== false && completeViewport(controller.viewport)) return controller.viewport;
-    const candidates = [...this.viewers.values()]
-      .filter((viewer) => viewer.whatsAppSessionId === whatsAppSessionId && viewer.visible !== false)
+  /** The size the window's engine takes: its controller's, else the largest visible viewer's, else `fallback`. */
+  private preferredViewport(lane: Lane, fallback: ViewportPatch = {}): ViewportPatch {
+    const controller = lane.controllerViewerId ? this.viewers.get(lane.controllerViewerId) : undefined;
+    if (controller && this.watches(controller, lane) && controller.visible !== false && completeViewport(controller.viewport)) return controller.viewport;
+    const candidates = this.viewersOf(lane)
+      .filter((viewer) => viewer.visible !== false)
       .map((viewer) => viewer.viewport)
       .filter(completeViewport);
     if (candidates.length === 0) {
@@ -1222,7 +1393,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   private async identityStatusForSession(
     whatsAppSessionId: string,
-    running: boolean
+    running: boolean,
+    engine: WhatsAppWebEngine | null = this.lanes.get(laneKey(whatsAppSessionId, 'web'))?.engine ?? null
   ): Promise<Pick<WhatsAppWebStatus, 'expectedAccountWid' | 'expectedAccountPhoneNumber' | 'observedWid' | 'identityStatus'>> {
     const session = await this.db.whatsAppSession.findUnique({
       where: { id: whatsAppSessionId },
@@ -1238,7 +1410,6 @@ export class OperatorConsoleWhatsAppWebSessionService {
       }
     }).catch(() => null);
     const account = session?.account ?? null;
-    const engine = this.lanes.get(whatsAppSessionId)?.engine ?? null;
     if (engine instanceof PrimaryDeviceViewportEngine) {
       // The device sidecar proved the account on the display itself. This is not a WhatsApp Web
       // connection, so nothing is recorded for the Web provider.
@@ -1364,7 +1535,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const message = observedWid
       ? `WhatsApp Web browser is logged in as ${observedWid}, which does not match the selected account. The browser profile was set aside and is deleted after 7 days.`
       : 'WhatsApp Web browser identity did not match the selected account. The browser profile was set aside and is deleted after 7 days.';
-    const lane = this.lanes.get(whatsAppSessionId);
+    const lane = this.lanes.get(laneKey(whatsAppSessionId, 'web'));
     if (lane) await this.closeEngine(lane);
     const profilePath = await this.profilePath(whatsAppSessionId);
     quarantineProfile(profilePath);
