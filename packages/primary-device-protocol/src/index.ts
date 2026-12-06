@@ -235,7 +235,7 @@ export const VIEWPORT_MAX_MESSAGE = 8 * 1024 * 1024;
 
 /** Splits a viewport stream into messages. */
 export class ViewportStreamReader {
-  private buffer = Buffer.alloc(0);
+  private buffer: Buffer = Buffer.alloc(0);
   constructor(private readonly receive: (type: number, payload: Buffer) => void) {}
   push(chunk: Buffer): void {
     this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk;
