@@ -1,3 +1,4 @@
+import { setTimeout as pause } from 'node:timers/promises';
 import type { Page } from 'puppeteer';
 import type { FixtureLocale } from './chatPanels';
 
@@ -24,19 +25,47 @@ export async function localizedNavigation(page: Page) {
   }
 }
 
-/** Restart a native journey only when WhatsApp replaced its document while
- * running it. A failed control in the same document remains a regression. */
-export async function checkLocalizedDocument(page: Page, url: string, signal: AbortSignal, run: () => Promise<void>): Promise<void> {
-  const origin = () => page.evaluate(() => performance.timeOrigin);
+/** How long a reload may take to replace the document, and how often to look. */
+export const documentTiming = { settleMs: 2_000, readMs: 20_000, pollMs: 500 };
+
+/**
+ * The current document's `performance.timeOrigin`, or null when none could be read within `readMs`.
+ * A read fails while WhatsApp replaces the document ("Execution context was destroyed"), so it waits
+ * for the next document rather than taking the failure for the old one.
+ */
+async function documentOrigin(page: Page, signal: AbortSignal, timing: typeof documentTiming): Promise<number | null> {
+  const deadline = Date.now() + timing.readMs;
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      return await page.evaluate(() => performance.timeOrigin);
+    } catch {
+      if (Date.now() >= deadline) return null;
+      await pause(timing.pollMs, undefined, { signal });
+    }
+  }
+}
+
+/**
+ * Restart a native journey only when WhatsApp replaced its document while running it. A failed control in the
+ * same document remains a regression. WhatsApp can reload more than once after a language change (12-06, ar_AR:
+ * twice within a few seconds), and a reload may still be starting when a step fails, so the document gets a
+ * moment to settle before it is compared.
+ */
+export async function checkLocalizedDocument(page: Page, url: string, signal: AbortSignal, run: () => Promise<void>,
+  timing = documentTiming): Promise<void> {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   for (let attempt = 0; ; attempt++) {
-    const started = await origin();
+    const started = await documentOrigin(page, signal, timing);
     try {
       await run();
       return;
     } catch (error) {
       signal.throwIfAborted();
-      if (attempt >= 2 || await origin().catch(() => started) === started) throw error;
+      if (attempt >= 3) throw error;
+      if (timing.settleMs) await pause(timing.settleMs, undefined, { signal });
+      const current = await documentOrigin(page, signal, timing);
+      if (current === null || current === started) throw error;
       // The replacement home document already contains the localized chat list.
       // A deep link must be reopened to guarantee the same self-chat. So must a
       // journey that stopped inside a chat: the compact layout hides the chat list
