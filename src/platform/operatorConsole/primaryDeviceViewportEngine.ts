@@ -204,8 +204,13 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   }
 
   async input(epoch: number, input: EngineInput): Promise<{ accepted: boolean; text?: string }> {
-    const session = this.session;
-    if (epoch !== this.epoch || !session?.control || session.state !== 'shown') return { accepted: false };
+    if (epoch !== this.epoch || this.session?.state !== 'shown') return { accepted: false };
+    if (!this.session.control) {
+      // The sidecar lets go of the device after a few idle minutes; the console's controller takes it again on its next input.
+      if (!this.wantControl) return { accepted: false };
+      await this.syncControl();
+      if (epoch !== this.epoch || !this.session?.control || this.session.state !== 'shown') return { accepted: false };
+    }
     const events = this.translate(input);
     if (events === null) return { accepted: false };
     if (events.length === 0) return { accepted: true };
