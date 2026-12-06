@@ -14,7 +14,8 @@ import { WhatsAppWebMedia } from './WhatsAppWebMedia';
 import { WhatsAppWebFileTransfer } from './WhatsAppWebFileTransfer';
 import { useWhatsAppWebBack } from './WhatsAppWebBackNavigation';
 import { StatusTag } from '../../components/StatusTag';
-import type { WhatsAppWebControlMode, WhatsAppWebFrame, WhatsAppWebStatus, WhatsAppWebSurface } from '../../types';
+import type { NativeUiPlace, WhatsAppWebControlMode, WhatsAppWebFrame, WhatsAppWebStatus, WhatsAppWebSurface } from '../../types';
+import { NativeUiPlacePicker } from './NativeUiPlacePicker';
 
 const MODE_STORAGE_KEY = 'operator-console.whatsapp-web.mode';
 const RESIZE_EPSILON_PX = 1;
@@ -46,13 +47,17 @@ export function RemoteWhatsAppWeb(props: {
   onStatus?: (status: WhatsAppWebStatus) => void;
   /** Floating window title bar: the mode switch renders there instead of above the frame. */
   toolbarTarget?: HTMLElement | null | undefined;
-  /** Minimized: stay connected (keeps WhatsApp Web running) but skip rendering frames. */
+  /** Minimized: stay connected (keeps the window open) but skip rendering frames. */
   paused?: boolean | undefined;
+  /** Where the window opens first: Primary, Secondary, or `auto` for the recommended place. */
+  display?: 'auto' | NativeUiPlace | undefined;
   layout?: 'auto' | 'phone' | 'desktop' | undefined;
 }): ReactElement {
   const { message } = App.useApp();
   const [handoffBusy, setHandoffBusy] = useState(false);
   const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`, [props.surface, props.whatsAppSessionId]);
+  // Only the first place is asked for when connecting; later moves go through the place picker.
+  const initialDisplayRef = useRef(props.display ?? 'auto');
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
   const keyboardBridgeRef = useRef<HTMLTextAreaElement | null>(null);
   const compositionRef = useRef(false);
@@ -120,6 +125,7 @@ export function RemoteWhatsAppWeb(props: {
       viewerId,
       whatsAppSessionId: props.whatsAppSessionId,
       surface: props.surface,
+      display: initialDisplayRef.current,
       layout: props.layout ?? 'auto',
       visible: !props.paused,
       width: initialSize?.width,
@@ -157,10 +163,10 @@ export function RemoteWhatsAppWeb(props: {
     });
     source.addEventListener('error', (event) => {
       const data = (event as MessageEvent).data;
-      setStreamError(data ? String(data) : 'WhatsApp Web stream disconnected.');
+      setStreamError(data ? String(data) : 'The native UI stream disconnected.');
     });
     source.onerror = () => {
-      setStreamError('WhatsApp Web stream disconnected.');
+      setStreamError('The native UI stream disconnected.');
       setViewerCredential(viewerId);
       setConnection('');
     };
@@ -327,14 +333,26 @@ export function RemoteWhatsAppWeb(props: {
     : status?.deviceState === 'opening' || status?.deviceState === 'showing' ? 'Bringing this account to the front on the primary device and checking it.'
     : status?.deviceState === 'busy' ? status.deviceDetail ?? 'The primary device is running another step.'
     : null;
+  // Primary (the device's screen) or Secondary (WhatsApp Web): the operator moves this window between them.
+  const [switching, setSwitching] = useState(false);
+  const switchDisplay = (place: NativeUiPlace) => {
+    setSwitching(true);
+    void viewerApi<WhatsAppWebStatus>(viewerId, '/api/v1/whatsapp-web/display', {
+      method: 'POST', bodyJson: { viewerId, display: place }
+    }).then(updateStatus).catch(error => message.error(errorMessage(error))).finally(() => setSwitching(false));
+  };
+  // Another operator acts on Primary: watching stays allowed, interacting waits.
+  const controlLock = status?.controlLock ?? null;
   const modeOptions = [
-    { key: 'view_only', icon: <Eye size={15} />, label: 'View only', description: 'Watch without sending input' },
-    { key: 'interactive', icon: <MousePointer2 size={15} />, label: 'Interact', description: 'Click and type in WhatsApp' },
-    { key: 'locked', icon: <Lock size={15} />, label: 'Locked', description: 'Prevent anyone from interacting' }
+    { key: 'view_only', icon: <Eye size={15} />, label: 'View only', description: 'Watch without sending input', disabled: false },
+    { key: 'interactive', icon: controlLock ? <Lock size={15} /> : <MousePointer2 size={15} />, label: 'Interact',
+      description: controlLock ?? 'Click and type in WhatsApp', disabled: Boolean(controlLock) && mode !== 'interactive' },
+    { key: 'locked', icon: <Lock size={15} />, label: 'Locked', description: 'Prevent anyone from interacting', disabled: false }
   ];
   const currentMode = modeOptions.find(option => option.key === mode)!;
   const modeSwitch = (
     <div className="whatsapp-web-mode-group">
+      <NativeUiPlacePicker status={status} busy={switching} onPick={switchDisplay} />
       {onDevice ? <Tooltip title="Back on the primary device"><Button type="text" size="small" icon={<ArrowLeft size={16} />} aria-label="Back on the primary device" disabled={!canSendInput} onClick={() => sendInput({ kind: 'compactBack' })} /></Tooltip> : null}
       {status?.compactLayout === 'active' ? <>
         {status.navAvailable ? <Tooltip title="WhatsApp navigation"><Button type="text" size="small" icon={<Menu size={16} />} aria-label="WhatsApp navigation" disabled={!canSendInput} onClick={() => void sendInput({kind:'compactNav'})} /></Tooltip> : null}
@@ -343,7 +361,7 @@ export function RemoteWhatsAppWeb(props: {
       {props.compact ? <Dropdown trigger={['click']} menu={{
         selectable: true, selectedKeys: [mode],
         onClick: ({ key }) => setMode(key as WhatsAppWebControlMode),
-        items: modeOptions.map(option => ({ key: option.key, icon: option.icon,
+        items: modeOptions.map(option => ({ key: option.key, icon: option.icon, disabled: option.disabled,
           label: <span className="whatsapp-web-mode-menu-item"><strong>{option.label}</strong><small>{option.description}</small></span> }))
       }}>
         <Button className="whatsapp-web-mode-button" type="text" size="small" icon={currentMode.icon} aria-label={`WhatsApp interaction mode: ${currentMode.label}`}>
@@ -351,7 +369,7 @@ export function RemoteWhatsAppWeb(props: {
         </Button>
       </Dropdown> : <Segmented className="whatsapp-web-mode-switch" size="small" value={mode}
         onChange={value => setMode(value as WhatsAppWebControlMode)}
-        options={modeOptions.map(option => ({ value: option.key, icon: option.icon, label: option.label }))} />}
+        options={modeOptions.map(option => ({ value: option.key, icon: option.icon, label: option.label, disabled: option.disabled }))} />}
       {canSendInput ? <Tooltip title="Show keyboard"><Button type="text" size="small" icon={<Keyboard size={16} />} aria-label="Show WhatsApp keyboard" onClick={() => focusKeyboardBridge(keyboardBridgeRef.current)} /></Tooltip> : null}
       {status?.mediaAvailable && connection && !props.paused ? <WhatsAppWebMedia key={'WhatsAppWebMedia:' + viewerId + connection}
         viewerId={viewerId} controller={canSendInput} target={frameBoxRef.current} events={workspaceEvents} /> : null}
@@ -360,7 +378,8 @@ export function RemoteWhatsAppWeb(props: {
       {status?.mediaAvailable && connection && !props.paused && props.runtimeBindingId && <WhatsAppWebConnectedEvents key={'WhatsAppWebConnectedEvents:' + viewerId + connection}
         viewerId={viewerId} runtimeBindingId={props.runtimeBindingId} controller={canSendInput} events={workspaceEvents} />}
       <WhatsAppWebFileTransfer files={status?.files} viewerId={viewerId} enabled={canSendInput} />
-      {controlledElsewhere ? (
+      {controlLock && !controlledHere ? <Tooltip title={controlLock}><span className="whatsapp-web-control-elsewhere" role="status" aria-label={controlLock}><Lock size={14} /></span></Tooltip>
+        : controlledElsewhere ? (
         props.compact
           ? <Tooltip title={`Controlled by ${status?.interactiveSurface ?? 'another surface'}`}><span className="whatsapp-web-control-elsewhere" role="status" aria-label={`Controlled by ${status?.interactiveSurface ?? 'another surface'}`}><TriangleAlert size={14} /></span></Tooltip>
           : <Typography.Text type="secondary">Controlled by {status?.interactiveSurface ?? 'another surface'}</Typography.Text>
@@ -401,6 +420,7 @@ export function RemoteWhatsAppWeb(props: {
         {!canSendInput ? <Typography.Text type="secondary">Take control of this window to open the panel.</Typography.Text> : null}
       </div> : null}
       {deviceNotice ? <Alert className="whatsapp-web-alert" type="info" showIcon message={deviceNotice} /> : null}
+      {status?.placementNotice ? <Alert className="whatsapp-web-alert" type="info" showIcon message={status.placementNotice} /> : null}
       {status?.lastError ? <Alert className="whatsapp-web-alert" type="error" showIcon message={status.lastError} /> : null}
       {streamError ? <Alert className="whatsapp-web-alert" type="warning" showIcon message={streamError} /> : null}
       <div
@@ -556,7 +576,7 @@ export function RemoteWhatsAppWeb(props: {
         <textarea
           ref={keyboardBridgeRef}
           className="whatsapp-web-keyboard-bridge"
-          aria-label="WhatsApp Web keyboard input"
+          aria-label="Native UI keyboard input"
           autoComplete="off"
           autoCorrect="off"
           spellCheck={false}
@@ -586,9 +606,10 @@ export function RemoteWhatsAppWeb(props: {
         ) : (
           <div className="whatsapp-web-frame-empty" role="status">
             {status?.state === 'stopped' || status?.state === 'failed' ? <MonitorOff size={28} /> : <Spin />}
-            <span>{onDevice
-              ? status?.state === 'failed' ? 'The primary device display failed to open' : 'Waiting for the primary device display'
-              : status?.state === 'stopped' ? 'WhatsApp Web is stopped' : status?.state === 'failed' ? 'WhatsApp Web failed to start' : status?.starting ? 'Starting WhatsApp Web' : 'Waiting for WhatsApp Web frame'}</span>
+            <span>{status?.placementNotice ? 'Waiting for a free window'
+              : onDevice
+              ? status?.state === 'failed' ? 'Primary, the primary device\'s screen, failed to open' : 'Waiting for Primary, the primary device\'s screen'
+              : status?.state === 'stopped' ? 'The native UI is closed' : status?.state === 'failed' ? 'Secondary (WhatsApp Web) failed to start' : status?.starting ? 'Starting Secondary (WhatsApp Web)' : 'Waiting for Secondary (WhatsApp Web)'}</span>
           </div>
         )}
       </div>

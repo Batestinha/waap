@@ -638,16 +638,39 @@ export interface WhatsAppWebStatus {
   chatOpen?: boolean;
   backAvailable?: boolean;
   navAvailable?: boolean;
-  /** Present while the viewer shows the primary device's display instead of WhatsApp Web. */
-  display?: 'primary-device';
+  /** Where this native UI window is open: Primary (the primary device's screen) or Secondary (WhatsApp Web). */
+  display?: NativeUiPlace;
   deviceState?: 'opening' | 'showing' | 'shown' | 'busy' | 'failed' | 'closed';
   deviceDetail?: string | null;
   deviceControl?: boolean;
+  /** Why this window waits instead of opening; it opens when a window is free. */
+  placementNotice?: string | null;
+  /** Where the operator may open the account now, and which place the console recommends. */
+  choices?: { primary: NativeUiChoice; secondary: NativeUiChoice };
+  /** Why this operator may watch but not act: another operator acts on Primary. */
+  controlLock?: string | null;
+  /** Every open window, of every account. */
+  windows?: { whatsAppSessionId: string; display: NativeUiPlace; viewerCount: number }[];
   files?: {
     chooser: { id: string; viewerId: string; multiple: boolean; accept: string } | null;
     downloads: { id: string; viewerId: string; name: string; bytes: number; ready: boolean }[];
     error: string | null;
   };
+}
+
+/** Where an account's native UI shows: `primary-device` is Primary, the device's own screen; `web` is Secondary, WhatsApp Web. */
+export type NativeUiPlace = 'primary-device' | 'web';
+
+/** One place an account's native UI can open. */
+export interface NativeUiChoice {
+  open: boolean;
+  /** The operator may watch the account there now. */
+  view: boolean;
+  /** The operator may act on the account there now. */
+  interact: boolean;
+  recommended: boolean;
+  /** Why the operator may not watch or act there. */
+  notice: string | null;
 }
 
 export interface WhatsAppWebFrame {

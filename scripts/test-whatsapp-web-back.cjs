@@ -21,7 +21,7 @@ const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wabp-back-br
             await page.click('.whatsapp-web-mode-button');
             await page.locator('.whatsapp-web-mode-menu-item ::-p-text(' + label + ')').click();
         }
-        async function open() { await page.waitForSelector('.whatsapp-web-section'); await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Web').click()); await page.waitForSelector('.whatsapp-web-frame'); await interactionMode('Interact'); await page.waitForFunction(() => !!history.state?.wabpRemoteBack); }
+        async function open() { await page.waitForSelector('.whatsapp-web-section'); await page.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open native UI').click()); await page.waitForSelector('.whatsapp-web-frame'); await interactionMode('Interact'); await page.waitForFunction(() => !!history.state?.wabpRemoteBack); }
         // Firefox's BiDi driver expects to remain on the traversed entry. Our Back
         // handler restores the guard before that check, so assert the resulting app
         // state below instead of treating this specific driver timeout as a failure.
@@ -86,7 +86,7 @@ const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'wabp-back-br
         await page.evaluate(account => window.fixtureNavigate(account), account);
         await route(account);
         await open();
-        await page.click('[aria-label="WhatsApp Web session information"]'); await page.locator('[aria-label="Close WhatsApp Web"]').click();
+        await page.click('[aria-label="Native UI information"]'); await page.locator('[aria-label="Close native UI"]').click();
         await rootState();
         await back();
         await route('/settings/example');

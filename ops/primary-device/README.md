@@ -197,6 +197,33 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
   panels, media) are not offered. The status says `display: 'primary-device'` with the session's
   state; identity is what the sidecar proved, and no WhatsApp Web connection is recorded for it.
 
+**Primary and Secondary: the console's Native UI.** Operators see an account's own WhatsApp
+screens in the console's Native UI tab, in one of two places. The display shows one account at a
+time, so it is the first choice, not the only one. `src/platform/operatorConsole/viewerPlacement.ts`
+decides where each window may open:
+- **Primary** is this display. It needs the device to hold the account. It is recommended whenever
+  it is free.
+- **Secondary** is the account's WhatsApp Web workspace. It needs the workspace to be linked, which
+  onboarding and the relink supervisor do for every account, and a free Web window
+  (`WABP_WHATSAPP_WEB_WINDOWS`, default 1). Chromium runs only while such a window is open. It is
+  recommended when Primary is not free, or while a device step holds the device.
+- **One account in both places.** A second operator can act on an account through Secondary while
+  the first acts on Primary.
+- **The lock.** While another operator acts on Primary (holds control and used it in the last 3
+  minutes, the device's own control lapse), interacting there is locked and taking control is
+  refused. Watching stays allowed. Primary showing another account is locked while another operator
+  has it in front of them.
+- **Giving way.** A window nobody has open gives way at once. A window only the asking operator
+  looks at, or one open only in hidden tabs, gives way only when nothing else is free. Another
+  operator's window never gives way.
+- **Otherwise it waits.** The window says why (which account Primary shows), and opens when a
+  window closes. Automatic retries take only free places.
+- **Moving a window.** An operator moves their own view between Primary and Secondary; control comes
+  along where the new place allows it. The window left behind closes when nobody else watches it.
+
+So `ops/web-viewer`, its compatibility monitor and the viewer qualification stay, even when every
+account is on the device. Each account keeps its workspace as one of its four linked devices.
+
 **Install** (as root, after the sidecar):
 1. Build on the host: unpack the `-dev` packages of libweston-14, libwayland and libjpeg into a
    sysroot and run `SYSROOT=<dir> host/viewport/build.sh`. It links against the host's own

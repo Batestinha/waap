@@ -43,7 +43,7 @@ describe('account navigation', () => {
   });
   it('declares account connection shortcuts and provider tabs in backend navigation metadata', () => {
     const manifest = workspacePresentation({ id: 'accounts', pages: [{ id: 'whatsapp-accounts-providers', path: '/platform/whatsapp-accounts-providers' }] } as OperatorConsoleModuleManifest);
-    expect(manifest.pages[0]).toMatchObject({ title: 'Account connections', navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', icon: 'qr-code', tabs: [{ id: 'connection', label: 'Transport Providers', icon: 'sync-alt' }, { id: 'web', label: 'WhatsApp Web', icon: 'whatsapp-qr' }] } });
+    expect(manifest.pages[0]).toMatchObject({ title: 'Account connections', navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', icon: 'qr-code', tabs: [{ id: 'connection', label: 'Transport Providers', icon: 'sync-alt' }, { id: 'web', label: 'Native UI', icon: 'whatsapp-qr' }] } });
   });
   it('omits inactive identityless records and old orphan sessions from Accounts', () => {
     const rows = [
@@ -57,7 +57,7 @@ describe('account navigation', () => {
     expect(whatsAppAccountGroups(rows, [], sessions).map(row => row.id)).toEqual(['linked']);
   });
   it('keeps accounts with an active link or configured runtime before their identity is known', () => {
-    const rows = ['linking', 'configured'].map(id => ({ whatsAppAccountId: id, displayName: id, wid: null, sessionIds: [], providerLinks: [] })) as WhatsAppAccountSummary[];
+    const rows = ['linking', 'configured'].map(id => ({ whatsAppAccountId: id, displayName: id, wid: null, sessionIds: [], providerLinks: [] })) as unknown as WhatsAppAccountSummary[];
     const sessions = [{ whatsAppSessionId: 'new-link', whatsAppAccountId: 'linking', whatsAppSessionState: 'PAIRING_CODE_WAITING' }] as WhatsAppSessionSummary[];
     const runtime = { ...account('configured', 'runtime-new').runtimes[0]!, whatsAppAccountId: 'configured' } as AccountRuntimeState;
     expect(whatsAppAccountGroups(rows, [runtime], sessions).map(row => row.id)).toEqual(['configured', 'linking']);

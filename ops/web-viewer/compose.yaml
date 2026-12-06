@@ -30,6 +30,9 @@ services:
     stop_grace_period: 30s
     environment:
       WABP_WEB_VIEWER_REVISION: ${WEB_VIEWER_REVISION:?set the component revision}
+      # Browsers at once: the console's WhatsApp Web windows (WABP_WHATSAPP_WEB_WINDOWS) plus one
+      # for a compatibility check. Raise mem_limit with it: one WhatsApp Web fills ~1 GiB.
+      WEB_VIEWER_MAX_BROWSERS: ${WEB_VIEWER_MAX_BROWSERS:-2}
     healthcheck:
       test: ["CMD", "node", "scripts/whatsapp-web-runtime/health.mjs"]
       interval: 30s
