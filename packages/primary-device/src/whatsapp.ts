@@ -115,7 +115,7 @@ export class WhatsAppJourneys {
         case 'settings':
           return screen;
         case 'home':
-          await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'menuitem_overflow', 'click');
+          await this.clickItem('id', this.app.ids + 'menuitem_overflow');
           break;
         case 'menu':
           if (!screen.items.some((item) => item.startsWith('Settings'))) {
@@ -155,7 +155,7 @@ export class WhatsAppJourneys {
   /** The active account's profile name and phone digits (from its own profile page). */
   async activeProfile(androidUser: number): Promise<{ name: string | null; phoneDigits: string | null }> {
     await this.toSettings(androidUser);
-    await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'menuitem_edit_profile', 'click');
+    await this.clickItem('id', this.app.ids + 'menuitem_edit_profile');
     const profile = await this.expect(['profile'], 12_000, 'the profile page');
     await this.ui.key('KEYCODE_BACK');
     await this.expect(['settings'], 10_000, 'settings after the profile page');
@@ -165,7 +165,7 @@ export class WhatsAppJourneys {
   /** The accounts WhatsApp of this user holds, from the account switcher. */
   async accounts(androidUser: number): Promise<Array<{ name: string; digits: string }>> {
     await this.toSettings(androidUser);
-    await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'me_tab_profile_info_name_area', 'click');
+    await this.clickItem('id', this.app.ids + 'me_tab_profile_info_name_area');
     const switcher = await this.expect(['account-switcher'], 10_000, 'the account switcher');
     await this.ui.key('KEYCODE_BACK');
     await this.ui.pause(700);
@@ -179,7 +179,7 @@ export class WhatsAppJourneys {
   async activate(androidUser: number, number: string): Promise<void> {
     const before = await this.activeProfile(androidUser);
     if (before.phoneDigits === number) return;
-    await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'me_tab_profile_info_name_area', 'click');
+    await this.clickItem('id', this.app.ids + 'me_tab_profile_info_name_area');
     const switcher = await this.expect(['account-switcher'], 10_000, 'the account switcher');
     const row = switcher.accounts.find((a) => a.digits === number);
     if (!row) {
@@ -190,7 +190,7 @@ export class WhatsAppJourneys {
       await this.ui.key('KEYCODE_BACK');
       throw new JourneyError('Two accounts in one app share a profile name; rename one before switching.', 'identity');
     }
-    await this.ui.actOk(this.app.pkg, 'desc', row.name, 'click');
+    await this.clickItem('desc', row.name);
     await this.ui.pause(3_000);
     const after = await this.activeProfile(androidUser);
     if (after.phoneDigits !== number) throw new JourneyError('Switching accounts did not make this number active.', 'identity');
@@ -199,7 +199,7 @@ export class WhatsAppJourneys {
 
   async linkedDevices(androidUser: number, number: string): Promise<Array<{ name: string; status: string }>> {
     await this.activate(androidUser, number);
-    await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'settings_linked_devices_row', 'click');
+    await this.clickItem('id', this.app.ids + 'settings_linked_devices_row');
     const screen = await this.expect(['linked-devices'], 15_000, 'the linked devices list');
     await this.ui.key('KEYCODE_BACK');
     return screen.devices;
@@ -212,9 +212,9 @@ export class WhatsAppJourneys {
   async enterLinkCode(androidUser: number, number: string, code: string): Promise<{ linkedDevices: number }> {
     if (!/^[A-Z0-9]{8}$/.test(code)) throw new JourneyError('A pairing code has eight letters or digits.');
     await this.activate(androidUser, number);
-    await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'settings_linked_devices_row', 'click');
+    await this.clickItem('id', this.app.ids + 'settings_linked_devices_row');
     await this.expect(['linked-devices'], 15_000, 'the linked devices list');
-    await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'link_device_button', 'click');
+    await this.clickItem('id', this.app.ids + 'link_device_button');
     for (let step = 0; step < 4; step++) {
       // The scanner activity draws an empty frame before its views; wait for a known screen.
       const screen = await this.expect(['enter-link-code', 'permission', 'link-scanner', 'dialog'], 20_000, 'the device-linking screen');
@@ -224,7 +224,7 @@ export class WhatsAppJourneys {
         await this.clickPermission('deny');
       } else if (screen.kind === 'link-scanner') {
         const viaBanner = await this.ui.act(this.app.pkg, 'id', this.app.ids + 'bottom_banner', 'click');
-        if (viaBanner !== 'done') await this.ui.actOk(this.app.pkg, 'text', 'Link with phone number instead', 'click');
+        if (viaBanner !== 'done') await this.clickItem('text', 'Link with phone number instead');
       } else {
         throw new JourneyError(`WhatsApp refused to link a device: ${screen.title} ${screen.message}`.trim(), 'blocked');
       }
@@ -266,11 +266,11 @@ export class WhatsAppJourneys {
     if (!parts) throw new JourneyError('The number has no known country calling code.');
     if (asSecondAccount) {
       await this.toSettings(androidUser);
-      await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'settings_account_info', 'click');
+      await this.clickItem('id', this.app.ids + 'settings_account_info');
       await this.expect(['account-settings'], 10_000, 'account settings');
-      await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'add_account', 'click');
+      await this.clickItem('id', this.app.ids + 'add_account');
       await this.expect(['account-switcher'], 10_000, 'the add-account sheet');
-      await this.ui.actOk(this.app.pkg, 'desc', 'Add WhatsApp account', 'click');
+      await this.clickItem('desc', 'Add WhatsApp account');
     } else {
       let first = await this.open(androidUser);
       // A registration that failed or was canceled leaves its verification screen behind.
@@ -287,8 +287,8 @@ export class WhatsAppJourneys {
       const { screen } = await this.screen(15_000);
       if (screen.kind === 'phone-entry') break;
       if (screen.kind === 'rom-alert') await this.ui.actOk('*', 'id', 'android:id/button2', 'click');
-      else if (screen.kind === 'eula') await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'eula_accept', 'click');
-      else if (screen.kind === 'companion') await this.ui.actOk(this.app.pkg, 'desc', 'More options', 'click');
+      else if (screen.kind === 'eula') await this.clickItem('id', this.app.ids + 'eula_accept');
+      else if (screen.kind === 'companion') await this.clickItem('desc', 'More options');
       else if (screen.kind === 'menu' && screen.items.includes('Register new account')) {
         await this.clickItem('text', 'Register new account');
       } else if (screen.kind === 'permission') await this.clickPermission('allow');
@@ -305,7 +305,7 @@ export class WhatsAppJourneys {
       + digitsOf(nodes.find((n) => n.id === this.app.ids + 'registration_phone')?.text ?? '');
     if (typed !== number) throw new JourneyError('The number form does not hold the number; nothing was submitted.');
     // A tap on Next does not always submit; the accessibility click does.
-    await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'button_view', 'click');
+    await this.clickItem('id', this.app.ids + 'button_view');
     for (let step = 0; step < 4; step++) {
       const next = await this.expect(['confirm-number', 'verify', 'dialog', 'banned'], 30_000, 'WhatsApp to ask for the code');
       if (next.kind === 'verify') return next;
@@ -349,7 +349,7 @@ export class WhatsAppJourneys {
         case 'home':
           return;
         case 'allow-access':
-          await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'secondary_button', 'click');
+          await this.clickItem('id', this.app.ids + 'secondary_button');
           break;
         case 'permission':
           await this.clickPermission('deny');
@@ -357,7 +357,7 @@ export class WhatsAppJourneys {
         case 'profile-name':
           await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'registration_name', 'set', profileName);
           await this.ui.pause(600);
-          await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'button_view', 'click');
+          await this.clickItem('id', this.app.ids + 'button_view');
           break;
         case 'business-profile':
           await this.fillBusinessProfile(profileName, screen.category);
@@ -366,7 +366,7 @@ export class WhatsAppJourneys {
           await this.clickItem('text', screen.skip);
           break;
         case 'email':
-          await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'register_email_skip', 'click');
+          await this.clickItem('id', this.app.ids + 'register_email_skip');
           break;
         case 'verifying':
           break;
