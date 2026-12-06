@@ -1098,6 +1098,7 @@ async function main(): Promise<void> {
     },
     identityAddresses
   );
+  flowEngine.useNativeControlPolicy(() => runtimeConfig.cachedNativeControlPolicy());
   flowEngine.flowMediaStores = pluginMediaStore;
   flowEngine.configureWorkflowActions({
     native: new NativeWorkflowActions({ db: prisma, transport, identities: identityAddresses,

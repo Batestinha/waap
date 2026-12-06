@@ -209,6 +209,7 @@ still validates but no longer works.
 | 0.3.65 | Native flow choices are persisted and inline forms resume after a restart. `releaseContext` reads published release evidence; console views gain `link` nodes; a role can be `humanOnly`; messages carry `fromPrimaryPhone`. |
 | 0.3.66 | `form` steps, a step's `introduction` and the flow's `completionOutput`, `completionAction`, choice `carousel`, `confirmationMode`, native workflow actions (event, channel, subgroup) and `getNativeEventAttendance`. |
 | 0.3.67 | Archived list prompts carry `actionLabel`, the text on the list's button. The `table` flow output is retired: it still validates, but the engine sends nothing. |
+| 0.3.68 | A flow option can carry an `imageId`: WABP shows options that all have pictures as a carousel. WABP decides how confirmations, open choices and runs of choice questions appear, sending several questions as one native form where every answer leads to the same next question; `confirmationMode` and `carousel` are deprecated. Operators can turn each native control type off per account. |
 
 Earlier versions are noted where they appear above (for example archived
 stickers in 0.3.16 and sticker packs in 0.3.17). The SDK README lists the

@@ -20,6 +20,8 @@ import { logger } from '../../platform/logging/logger';
 import { FlowCompletionService, FLOW_COMPLETION_APPROVAL, completionPayload } from './flowCompletion';
 import { pluginFlowOwner } from './pluginFlowOwner';
 import { sendFlowOutput, type FlowMediaStores } from './flowMediaOutput';
+import { DEFAULT_NATIVE_CONTROL_POLICY, type NativeControlPolicy } from '../../platform/whatsappControls/nativeControlPolicy';
+import { FORM_BUNDLE_DATA_KEY, currentFormBundle, planFormBundle, recordedFormBundle, replayFormBundle, withoutFormBundle } from './formBundles';
 import { flowOutputSchema } from '../../../packages/plugin-sdk/src/flow-output';
 import { formFieldPrompt, flowFormDraftSchema, flowFormFieldsSchema, validateFlowForm, type FlowFormAnswers } from '../../../packages/plugin-sdk/src/flow-form';
 import { resolveFlowFormSubmission } from '../../../packages/plugin-sdk/src/flow-input';
@@ -229,6 +231,11 @@ export class FlowEngine {
     this.registerPromptHandler(FLOW_COMPLETION_APPROVAL, lock => this.completion.decide(lock), { recoverLocked: true });
     this.prompts.onNativeLock = lock => { this.schedulePromptLockRetry(lock, this.transport, undefined); };
     this.prompts.onNativeUnseen = prompt => this.leaveUnseenNativeMode(prompt);
+  }
+
+  /** Reads the account's native control setting (one toggle per control type) before each native decision. */
+  useNativeControlPolicy(read: () => Promise<NativeControlPolicy>): void {
+    this.prompts.nativeControlPolicy = read;
   }
 
   register(definition: FlowDefinition): void {
@@ -2435,6 +2442,17 @@ export class FlowEngine {
         : resolved);
       return true;
     }
+    const bundle = step.kind === 'choice' ? currentFormBundle(state, currentStepPromptDelivery(state)?.deliveryKey) : undefined;
+    if (bundle) {
+      if (!lock.formAnswers || lock.selectedOptions.length !== 1 || lock.selectedOptions[0]?.id !== 'submit') return false;
+      const replayed = await replayFormBundle(definition, state, bundle, lock.formAnswers);
+      // Nothing applied (the first answer is missing): the step stays, so the delivery is recorded as used.
+      await this.applyFlowResolution(session, definition, state, replayed.status === 'continue' && replayed.state.currentStepId === step.id
+        ? { ...replayed, state: { ...replayed.state, data: { ...replayed.state.data,
+          __coreRejectedNavigationDeliveries: [...rejectedNavigationDeliveries(state), bundle.deliveryKey] } } }
+        : replayed);
+      return true;
+    }
     if (step.kind === 'confirmation' && currentStepPromptDelivery(state)?.confirmationMode === 'tap') {
       if (lock.selectedOptions.length !== 1 || lock.selectedOptions[0]?.id !== 'confirm') return false;
       await this.applyFlowResolution(session, definition, state, await resolveFlowStepInputForEngine(definition, state, 'CONFIRM'));
@@ -3540,17 +3558,32 @@ export class FlowEngine {
       const canUseNative = transport.sendNativePrompt && /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(session.chatId)
         && state.data[TYPED_ONLY_DATA_KEY] !== true
         && !assistantFlowOwner(state.data) && !step.promptMessageForState && !step.promptSendOptionsForState && !step.mentionedWidsForState;
+      const nativeControls = canUseNative ? await this.prompts.readNativeControlPolicy() : DEFAULT_NATIVE_CONTROL_POLICY;
       // The engine decides how to ask for a confirmation: a tap wherever a native button can be sent, else typed CONFIRM.
       if (step.kind === 'confirmation' && !dispatchingState.promptDelivery!.confirmationMode) {
-        const eligible = canUseNative && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'confirm' },
+        const eligible = canUseNative && nativeControls.confirmation && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'confirm' },
           question: step.promptForState?.(state) ?? step.prompt, options: [{ id: 'confirm', number: 1, label: definition.t('core.flow.native.confirm') }], t: definition.t });
         const next: FlowState = { ...dispatchingState, promptDelivery: { ...dispatchingState.promptDelivery!, confirmationMode: eligible ? 'tap' : 'typed' } };
         if (!await this.compareAndSetFlowState(session.id, dispatchingState, next)) return { status: 'skipped' };
         dispatchingState = next;
       }
+      // Several questions in a row that every answer leads to are sent as one native form. The decision is recorded
+      // once per delivery, so a retried delivery sends the same thing.
+      const deliveryKey = dispatchingState.promptDelivery!.deliveryKey;
+      if (step.kind === 'choice' && !recordedFormBundle(dispatchingState, deliveryKey)) {
+        // A prompt that may fall back to a group cannot be a form, which only private chats show.
+        const planned = canUseNative && nativeControls.form && !flowPrivateDeliveryFallback(dispatchingState)
+          ? await planFormBundle(definition, dispatchingState).catch(() => undefined) : undefined;
+        const sendable = planned && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'form', fields: planned.fields },
+          question: definition.t('core.flow.native.formBody'), options: [], t: definition.t });
+        const next: FlowState = { ...dispatchingState, data: { ...dispatchingState.data,
+          [FORM_BUNDLE_DATA_KEY]: sendable ? { deliveryKey, ...planned } : { deliveryKey, stepIds: [], fields: [], shown: [] } } };
+        if (!await this.compareAndSetFlowState(session.id, dispatchingState, next)) return { status: 'skipped' };
+        dispatchingState = next;
+      }
       if (step.kind === 'form' && dispatchingState.formDraft?.stepId !== step.id) {
         const fields = flowFormFieldsSchema.parse(step.fields);
-        const native = canUseNative && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'form', fields },
+        const native = canUseNative && nativeControls.form && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'form', fields },
             question: step.promptForState?.(state) ?? step.prompt, options: [], t: definition.t });
         const next: FlowState = { ...dispatchingState, formDraft: { stepId: step.id, fields, cursor: 0, answers: {}, mode: native ? 'native' : 'text' } };
         if (!await this.compareAndSetFlowState(session.id, dispatchingState, next)) return { status: 'skipped' };
@@ -3633,10 +3666,16 @@ export class FlowEngine {
     const delivery = currentStepPromptDelivery(state);
     if (!delivery || state.currentStepId !== step.id) return;
     let next: FlowState;
+    const bundle = step.kind === 'choice' ? currentFormBundle(state, delivery.deliveryKey) : undefined;
     if (step.kind === 'form' && state.formDraft?.stepId === step.id && state.formDraft.mode === 'native') {
       next = { ...state, formDraft: { ...state.formDraft, mode: 'text' } };
     } else if (step.kind === 'confirmation' && delivery.confirmationMode === 'tap') {
       next = { ...state, promptDelivery: { ...state.promptDelivery!, confirmationMode: 'typed' } };
+    } else if (bundle) {
+      // Its questions are asked one at a time. A choice prompt needs a delivery key of its own, so a new delivery
+      // replaces the refused one; the introduction already went out.
+      const fresh = withNewPromptDelivery(withoutFormBundle(state, bundle.stepIds), 'pending');
+      next = { ...fresh, promptDelivery: { ...fresh.promptDelivery!, introduction: null } };
     } else {
       return;
     }
@@ -3687,11 +3726,14 @@ export class FlowEngine {
     if (!delivery || delivery.deliveryKey !== prompt.deliveryKey || state.currentStepId !== prompt.stepId) return false;
     const typedOnly: FlowState = { ...state, data: { ...state.data, [TYPED_ONLY_DATA_KEY]: true } };
     const form = state.formDraft?.stepId === prompt.stepId && state.formDraft.mode === 'native';
-    if (!form && delivery.confirmationMode !== 'tap') {
+    const bundle = currentFormBundle(state, delivery.deliveryKey);
+    if (!form && !bundle && delivery.confirmationMode !== 'tap') {
       if (state.data[TYPED_ONLY_DATA_KEY] !== true) await this.compareAndSetFlowState(sessionId, state, typedOnly);
       return false;
     }
-    const fresh = withNewPromptDelivery(form ? { ...typedOnly, formDraft: { ...state.formDraft!, mode: 'text' } } : typedOnly, 'pending');
+    // An engine-chosen form goes back to one question at a time; a declared form asks its fields as typed questions.
+    const fresh = withNewPromptDelivery(bundle ? withoutFormBundle(typedOnly, bundle.stepIds)
+      : form ? { ...typedOnly, formDraft: { ...state.formDraft!, mode: 'text' } } : typedOnly, 'pending');
     // The introduction went out with the native control; the typed resend must not repeat it.
     const next: FlowState = { ...fresh, promptDelivery: { ...fresh.promptDelivery!, introduction: null } };
     await this.db.$transaction(async (transaction) => {
@@ -3827,6 +3869,7 @@ export class FlowEngine {
     const promptDelivery = currentStepPromptDelivery(state);
     const deliveryKey = promptDelivery?.deliveryKey;
     const nativeConfirm = step.kind === 'confirmation' && promptDelivery?.confirmationMode === 'tap';
+    const bundle = step.kind === 'choice' ? currentFormBundle(state, deliveryKey) : undefined;
     if (step.kind === 'choice' || nativeConfirm || draft?.mode === 'native') {
       const privateDeliveryFallback = flowPrivateDeliveryFallback(state);
       const questionSendOptions: SendTextOptions | undefined = promptSendOptions || deliveryKey
@@ -3845,24 +3888,26 @@ export class FlowEngine {
           subjectType: 'FlowSession'
         }),
         subjectId: session.id,
-        question: step.kind === 'choice' ? [prompt, flowNavigationHelp(step, state, definition.t)].filter(Boolean).join('\n\n') : prompt,
+        question: bundle ? definition.t('core.flow.native.formBody')
+          : step.kind === 'choice' ? [prompt, flowNavigationHelp(step, state, definition.t)].filter(Boolean).join('\n\n') : prompt,
         ...(step.kind === 'choice' && state.data[TYPED_ONLY_DATA_KEY] === true ? { presentation: 'text' as const } : {}),
-        ...(step.kind === 'choice' && (step.carousel ?? optionImageCards(step, definition.t, state))
+        ...(bundle ? { nativeSpec: { kind: 'form' as const, fields: bundle.fields } } : {}),
+        ...(!bundle && step.kind === 'choice' && (step.carousel ?? optionImageCards(step, definition.t, state))
           ? { nativeSpec: { kind: 'carousel' as const, cards: step.carousel?.cards ?? optionImageCards(step, definition.t, state)! } } : {}),
         ...(nativeConfirm ? { nativeSpec: { kind: 'confirm' as const } } : {}),
         ...(draft?.mode === 'native' ? { nativeSpec: { kind: 'form' as const, fields: draft.fields } } : {}),
         ...(step.kind === 'choice' && promptDelivery?.prefaceText ? { prefaceText: promptDelivery.prefaceText, prefaceMentions: promptDelivery.prefaceMentions } : {}),
         options: nativeConfirm ? [{ id: 'confirm', label: definition.t('core.flow.native.confirm') }]
-          : draft?.mode === 'native' ? [{ id: 'submit', label: definition.t('core.flow.native.submit') }]
+          : draft?.mode === 'native' || bundle ? [{ id: 'submit', label: definition.t('core.flow.native.submit') }]
           : flowPromptOptionsForStep(step, state, definition.t),
         recipientWids: [session.chatId],
         ...(questionSendOptions ? { questionSendOptions } : {}),
         ...(mentionedWids.length ? { mentionedWids } : {}),
         ...(step.kind === 'choice' && privateDeliveryFallback ? { privateDeliveryFallback } : {}),
         eligibleVoterIdentityIds: [session.identityId],
-        selectionRule: (step.maxSelections ?? 1) > 1 ? PollSelectionRule.MULTIPLE : PollSelectionRule.SINGLE,
-        minSelections: step.navigation?.skip && (step.maxSelections ?? 1) === 1 ? 1 : step.minSelections,
-        maxSelections: step.maxSelections,
+        selectionRule: !bundle && (step.maxSelections ?? 1) > 1 ? PollSelectionRule.MULTIPLE : PollSelectionRule.SINGLE,
+        minSelections: bundle ? 1 : step.navigation?.skip && (step.maxSelections ?? 1) === 1 ? 1 : step.minSelections,
+        maxSelections: bundle ? 1 : step.maxSelections,
         expiresAt: session.expiresAt,
         t: definition.t
       }, transport);

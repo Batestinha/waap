@@ -48,6 +48,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'flow.native.choose': 'Choose an option',
   'flow.native.confirm': 'Confirm',
   'flow.native.submit': 'Submit',
+  'flow.native.formBody': 'Answer the questions below, then tap Submit.',
   'flow.native.typeOwn': 'Or type your own answer.',
   'flow.native.confirmHelp': 'Tap Confirm, or reply CONFIRM, /cancel, or /stop.',
   'flow.native.confirmHelpWithBack': 'Tap Confirm, or reply CONFIRM, /back, /cancel, or /stop.',

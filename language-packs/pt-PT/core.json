@@ -43,6 +43,7 @@
   "flow.native.choose": "Escolher uma opção",
   "flow.native.confirm": "Confirmar",
   "flow.native.submit": "Enviar",
+  "flow.native.formBody": "Responde às perguntas abaixo e toca em Enviar.",
   "flow.native.typeOwn": "Ou escreve a tua própria resposta.",
   "flow.native.confirmHelp": "Toca em Confirmar, ou responde CONFIRM, /cancel ou /stop.",
   "flow.native.confirmHelpWithBack": "Toca em Confirmar, ou responde CONFIRM, /back, /cancel ou /stop.",

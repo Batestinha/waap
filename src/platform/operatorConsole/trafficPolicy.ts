@@ -1,5 +1,6 @@
 import { DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY, GROUP_CONTROL_BUDGET_KEYS, type GroupControlGovernorPolicy } from '../transport/groupControlGovernor';
 import { PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES, type PrivateMessageSafetyPolicy } from '../transport/privateMessageSafety';
+import { NATIVE_CONTROL_TYPES } from '../whatsappControls/nativeControlPolicy';
 
 export const TRAFFIC_PRESET_ACTION = 'group-control-traffic.apply-preset';
 export const TRAFFIC_CONTROL_PREFIX = 'runtime.transport.groupControlGovernor.';
@@ -8,6 +9,7 @@ export const READ_RECEIPT_CONTROL_IDS = [
   'runtime.transport.readReceipts.groups',
   'runtime.transport.readReceipts.privateChats'
 ] as const;
+export const NATIVE_CONTROL_IDS = NATIVE_CONTROL_TYPES.map((type) => 'runtime.transport.nativeControls.' + type);
 export const TRAFFIC_PRESETS = [
   { id: 'standard', label: 'Standard', description: 'The platform defaults, at human pace: at most 60 group changes, 60 group messages and 20 people messaged privately an hour, and at most 3 people messaged first a day.', multiplier: 1 },
   { id: 'cautious', label: 'Cautious', description: 'Longer pauses between operations and after rate limits, half the hourly budgets (30 group changes, 40 group messages, 12 people messaged privately an hour), and at most 2 people messaged first a day.', multiplier: 2 },
@@ -37,6 +39,7 @@ export function trafficPresetPrivatePolicy(id: string): PrivateMessageSafetyPoli
 export const TRAFFIC_CONTROL_LAYOUT = {
   groups: [
     { title: 'Read receipts', ids: [...READ_RECEIPT_CONTROL_IDS] },
+    { title: 'Native WhatsApp controls', ids: NATIVE_CONTROL_IDS },
     { title: 'Basic', ids: ['mutationSpacingMs', 'readSpacingMs', 'baseCooldownMs', 'mutationsPerHour', 'mutationsPerDay', 'readsPerHour'].map((key) => TRAFFIC_CONTROL_PREFIX + key) },
     { title: 'Advanced', collapsed: true, ids: ['spacingJitterMs', 'maxCooldownMs', 'cooldownJitterMs', 'strikeResetAfterMs', 'maxEligibilityWaitMs'].map((key) => TRAFFIC_CONTROL_PREFIX + key) },
     { title: 'Private messages', ids: ['firstContactsPerDay', 'firstContactSpacingMs', 'messagesPerFirstContactPerDay', 'newChatMessagesPerHour',

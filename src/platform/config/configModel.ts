@@ -28,11 +28,13 @@ import {
   validatePrivateMessageSafetyPolicy,
   type PrivateMessageSafetyPolicy
 } from '../transport/privateMessageSafety';
+import { nativeControlPolicyFromSetting, type NativeControlPolicy } from '../whatsappControls/nativeControlPolicy';
 
 export const CHAT_ARCHIVE_POLICY_SETTING_KEY = 'chatArchive.policy';
 export const GROUP_CONTROL_GOVERNOR_SETTING_KEY = 'transport.groupControlGovernor';
 export const PRIVATE_MESSAGE_SAFETY_SETTING_KEY = 'transport.privateMessageSafety';
 export const READ_RECEIPT_POLICY_SETTING_KEY = 'transport.readReceipts';
+export const NATIVE_CONTROL_POLICY_SETTING_KEY = 'transport.nativeControls';
 
 export type GroupReadReceiptMode = 'none' | 'scoped' | 'all';
 export type PrivateReadReceiptMode = 'none' | 'scoped-members' | 'all';
@@ -253,6 +255,7 @@ export function validateRuntimeSettingValue(key: string, value: unknown): void {
   if (key === READ_RECEIPT_POLICY_SETTING_KEY) {
     readReceiptPolicyFromSetting(value);
   }
+  if (key === NATIVE_CONTROL_POLICY_SETTING_KEY) nativeControlPolicyFromSetting(value);
 }
 
 export interface RuntimeConfigServiceOptions {
@@ -306,6 +309,7 @@ export class RuntimeConfigService {
   private privateMessageSafetyPolicyLoad: Promise<PrivateMessageSafetyPolicy> | undefined;
   private readReceiptPolicyCache: { value: ReadReceiptPolicy; expiresAtMs: number } | undefined;
   private readReceiptPolicyLoad: Promise<ReadReceiptPolicy> | undefined;
+  private nativeControlPolicyCache: { value: Promise<NativeControlPolicy>; expiresAtMs: number } | undefined;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -496,6 +500,27 @@ export class RuntimeConfigService {
       });
     this.readReceiptPolicyLoad = load;
     return load;
+  }
+
+  async nativeControlPolicy(): Promise<NativeControlPolicy> {
+    const setting = await this.findSetting(NATIVE_CONTROL_POLICY_SETTING_KEY);
+    return nativeControlPolicyFromSetting(setting?.valueJson);
+  }
+
+  /** Read for every native flow prompt, so it is cached for the hot-cache period; a failed read is not cached. */
+  async cachedNativeControlPolicy(): Promise<NativeControlPolicy> {
+    const ttlMs = this.hotCacheTtlMs();
+    const now = this.now();
+    if (ttlMs > 0 && this.nativeControlPolicyCache && this.nativeControlPolicyCache.expiresAtMs > now) {
+      return this.nativeControlPolicyCache.value;
+    }
+    const value = this.nativeControlPolicy();
+    if (ttlMs > 0) {
+      const entry = { value, expiresAtMs: now + ttlMs };
+      this.nativeControlPolicyCache = entry;
+      value.catch(() => { if (this.nativeControlPolicyCache === entry) this.nativeControlPolicyCache = undefined; });
+    }
+    return value;
   }
 
   clearReadReceiptPolicyCache(): void {
