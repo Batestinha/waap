@@ -131,6 +131,15 @@ export interface StickerPackInput {
   stickers: Array<{ file: TransportFile; emojis?: string[] | undefined }>;
 }
 
+/** Core API 0.3.70: one contact card. The host writes the vCard; each phone number becomes a WhatsApp-linked TEL line. */
+export interface ContactCardInput {
+  /** 1–100 characters. */
+  name: string;
+  /** 1–5 international numbers, such as "+351 912 345 678". */
+  phones: string[];
+  organization?: string | undefined;
+}
+
 /** Core API 0.3.18 raised this from 30 to WhatsApp's user-created pack limit. */
 export const MAX_STICKER_PACK_STICKERS = 60;
 
@@ -1341,6 +1350,11 @@ export interface TransportAdapter {
    * pack rules (512x512, 100 KB still / 500 KB animated) before sending.
    */
   sendStickerPack?(chatId: string, pack: StickerPackInput, options?: SendTextOptions): Promise<OutboundSendResult>;
+  /**
+   * Core API 0.3.70: sends 1–20 contact cards as one WhatsApp contact message (whatsmeow only). Providers without
+   * contact cards reject it instead of degrading it to text.
+   */
+  sendContacts?(chatId: string, contacts: ContactCardInput[], options?: SendTextOptions): Promise<OutboundSendResult>;
   sendDocument(chatId: string, file: TransportFile, options?: SendDocumentOptions): Promise<OutboundSendResult>;
   downloadMedia(messageId: string): Promise<DownloadedMedia | null>;
   downloadMediaToFile?(

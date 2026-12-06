@@ -1,12 +1,17 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -36,6 +41,46 @@ func TestChatContentMessageBuildsLocationsAndContactCards(t *testing.T) {
 	}
 	if _, err := chatContentMessage(chatOperationRequest{Kind: "contacts", VCards: []string{"BEGIN:VCARD\nEND:VCARD"}}); err == nil {
 		t.Fatal("a vCard without a formatted name must be refused")
+	}
+}
+
+func TestChatContentCarriesTheQuoteOnEveryKind(t *testing.T) {
+	info := &waE2E.ContextInfo{StanzaID: proto.String("3EB0ASKED")}
+	card := "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ana Lima\r\nTEL;type=CELL:+351900000000\r\nEND:VCARD"
+	latitude, longitude := 38.7223, -9.1393
+	for name, request := range map[string]chatOperationRequest{
+		"location": {Kind: "location", Latitude: &latitude, Longitude: &longitude},
+		"contact":  {Kind: "contacts", VCards: []string{card}},
+		"contacts": {Kind: "contacts", VCards: []string{card, card}},
+	} {
+		message, err := chatContentMessage(request)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		setChatContentContext(message, info)
+		quoted := message.GetLocationMessage().GetContextInfo().GetStanzaID() + message.GetContactMessage().GetContextInfo().GetStanzaID() +
+			message.GetContactsArrayMessage().GetContextInfo().GetStanzaID()
+		if quoted != "3EB0ASKED" {
+			t.Fatalf("%s: quote = %q", name, quoted)
+		}
+	}
+}
+
+func TestSendChatContentRefusesAnUnavailableRequiredQuoteBeforeSending(t *testing.T) {
+	server := NewServer(Config{})
+	server.client = &whatsmeow.Client{}
+	sent := false
+	server.textSendMutation = func(context.Context, *whatsmeow.Client, types.JID, *waE2E.Message, whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+		sent = true
+		return whatsmeow.SendResponse{ID: "3EB0CONTACT"}, nil
+	}
+	card := "BEGIN:VCARD\nVERSION:3.0\nFN:Ana Lima\nTEL;type=CELL:+351900000000\nEND:VCARD"
+	body, _ := json.Marshal(map[string]any{"chatId": "120363000000000001@g.us", "kind": "contacts", "vcards": []string{card},
+		"quotedMessageId": "false_120363000000000001@g.us_3EB0ASKED_351900000001@s.whatsapp.net", "quoteRequired": true})
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/chats/operate", bytes.NewReader(body)))
+	if recorder.Code != http.StatusBadRequest || sent {
+		t.Fatalf("status = %d, sent = %v; body = %s", recorder.Code, sent, recorder.Body.String())
 	}
 }
 

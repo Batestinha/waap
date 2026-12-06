@@ -42,6 +42,9 @@ type chatOperationRequest struct {
 	VCards            []string `json:"vcards"`
 	LabelIDs          []string `json:"labelIds"`
 	IdempotencyKey    string   `json:"idempotencyKey"`
+	// A location or contact card sent as a reply quotes like every other send.
+	QuotedMessageID string `json:"quotedMessageId"`
+	QuoteRequired   bool   `json:"quoteRequired"`
 }
 
 // The console reports at most this many receipts per message.
@@ -432,12 +435,39 @@ func chatContentMessage(request chatOperationRequest) (*waE2E.Message, error) {
 	}}, nil
 }
 
+// setChatContentContext puts a send's quote on the location or contact card it sends.
+func setChatContentContext(message *waE2E.Message, info *waE2E.ContextInfo) {
+	if info == nil {
+		return
+	}
+	switch {
+	case message.GetLocationMessage() != nil:
+		message.LocationMessage.ContextInfo = info
+	case message.GetContactMessage() != nil:
+		message.ContactMessage.ContextInfo = info
+	case message.GetContactsArrayMessage() != nil:
+		message.ContactsArrayMessage.ContextInfo = info
+	}
+}
+
 func (s *Server) sendChatContent(ctx context.Context, w http.ResponseWriter, client *whatsmeow.Client, chat types.JID, request chatOperationRequest) {
 	message, err := chatContentMessage(request)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// The same quote a text send carries: a group reply shows the message it answers.
+	contextInfo, err := sendContextInfo(request.QuotedMessageID, request.QuoteRequired, nil, false, nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	contextInfo, err = s.hydrateSendQuote(chat, contextInfo, request.QuotedMessageID, request.QuoteRequired)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	setChatContentContext(message, contextInfo)
 	extra, err := idempotentSendRequestExtra(chat, request.IdempotencyKey)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

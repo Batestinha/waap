@@ -188,13 +188,14 @@ function parseStoredOrigin(value: string | null | undefined): BotSendOrigin | un
   }
 }
 
-type RecordedSendMethod = 'sendText' | 'sendPoll' | 'sendMedia' | 'sendStickerPack' | 'sendDocument' | 'sendScheduledEvent';
+type RecordedSendMethod = 'sendText' | 'sendPoll' | 'sendMedia' | 'sendStickerPack' | 'sendContacts' | 'sendDocument' | 'sendScheduledEvent';
 
 const RECORDED_SEND_METHODS = new Set<string>([
   'sendText',
   'sendPoll',
   'sendMedia',
   'sendStickerPack',
+  'sendContacts',
   'sendDocument',
   'sendScheduledEvent'
 ] satisfies RecordedSendMethod[]);

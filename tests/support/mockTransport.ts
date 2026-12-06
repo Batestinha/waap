@@ -304,6 +304,11 @@ export class MockTransportAdapter implements TransportAdapter {
     return { messageId: mockOutboundMessageId(chatId, `mock-pack-${this.sent.length}`, this.botWid) };
   }
 
+  async sendContacts(chatId: string, contacts: Array<{ name: string; phones: string[] }>, options?: Record<string, unknown>): Promise<OutboundSendResult> {
+    this.sent.push({ chatId, kind: 'contacts', payload: { names: contacts.map((contact) => contact.name), options } } as never);
+    return { messageId: mockOutboundMessageId(chatId, `mock-contacts-${this.sent.length}`, this.botWid) };
+  }
+
   async sendMedia(chatId: string, file: TransportFile, options?: SendMediaOptions): Promise<OutboundSendResult> {
     this.sent.push({ chatId, kind: 'media', payload: { filename: file.filename, mimeType: file.mimeType, options } });
     return {

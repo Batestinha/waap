@@ -1869,6 +1869,22 @@ describe('WhatsmeowRpcAdapter', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it('sends contact cards as host-written vCards through the daemon RPC API', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'contacts-1', remoteChatId: 'group@g.us', addressMode: 'direct' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await expect(adapter.sendContacts('group@g.us', [{ name: 'Gym; desk', phones: ['+351 210 000 000', '351 912 345 678'], organization: 'Crag Club' }],
+      { idempotencyKey: 'contacts:1' })).resolves.toMatchObject({ messageId: 'contacts-1' });
+    expect(fetchImpl).toHaveBeenCalledWith('http://127.0.0.1:32145/v1/chats/operate', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ chatId: 'group@g.us', kind: 'contacts', vcards: [[
+        'BEGIN:VCARD', 'VERSION:3.0', 'N:;Gym\\; desk;;;', 'FN:Gym\\; desk', 'ORG:Crag Club;',
+        'TEL;type=CELL;type=VOICE;waid=351210000000:+351 210 000 000', 'TEL;type=CELL;type=VOICE;waid=351912345678:+351 912 345 678', 'END:VCARD'
+      ].join('\n')], idempotencyKey: 'contacts:1' })
+    }));
+    await expect(adapter.sendContacts('group@g.us', [{ name: 'No number', phones: ['call me'] }])).rejects.toThrow('not an international number');
+    await expect(adapter.sendContacts('group@g.us', [])).rejects.toThrow('1-20 contact cards');
+  });
+
   it('sends documents with base64 file data and WhatsApp-safe MIME type through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messageId: 'doc-1',

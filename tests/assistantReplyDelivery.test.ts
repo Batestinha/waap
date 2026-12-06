@@ -6,8 +6,8 @@ import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { buildAssistantContext } from '../src/platform/nlAssistant/context';
 import { parseAssistantReplyDelivery } from '../src/platform/nlAssistant/replyDelivery';
 import {
-  AssistantReplyDeliveryError, assistantReplyDeliveryActions, createAssistantReplyMediaSource, describeSticker, sendAssistantReplyDelivery,
-  type AssistantReplyMediaSource
+  AssistantReplyDeliveryError, assistantReplyDeliveryActions, createAssistantReplyMediaSource, describeSticker, internationalPhoneNumbers,
+  sendAssistantReplyDelivery, type AssistantReplyMediaSource
 } from '../src/platform/nlAssistant/replyMedia';
 
 const FAVORITE = 'a'.repeat(64);
@@ -97,7 +97,7 @@ describe('the assistant reply’s native message', () => {
     const photo = await jpeg();
     const archive = {
       findMessageByStanzaId: vi.fn(async ({ messageId }: { messageId: string }) => messageId === 'elsewhere' || messageId === 'here'
-        ? { messageType: 'image', media: [{ id: messageId, hasBinary: true, retentionClass: 'standard', storedAt: new Date() }] } : null),
+        ? { messageType: 'image', bodyText: '', media: [{ id: messageId, hasBinary: true, retentionClass: 'standard', storedAt: new Date() }] } : null),
       getMediaDownload: vi.fn(async (id: string) => ({ chatId: id === 'here' ? 'group@g.us' : 'other@g.us', buffer: photo,
         media: { id, mimeType: 'image/jpeg', filename: 'topo.jpg', hasBinary: true, retentionClass: 'standard', storedAt: new Date() } }))
     };
@@ -136,6 +136,43 @@ describe('the assistant reply’s native message', () => {
     expect(transport.sendMedia).toHaveBeenCalledWith('g@g.us', file, { sticker: true, idempotencyKey: 'k', requiredRemoteChatId: 'g@g.us' });
     await expect(sendAssistantReplyDelivery(transport as never, [{ type: 'message.sendStickerPack', chatId: 'g@g.us',
       pack: { id: 'p', name: 'P', stickers: [{ file }] } }])).rejects.toMatchObject({ reason: 'unavailable' });
+  });
+
+  it('makes a contact card only from a message of this chat: a card is sent on, numbers written with a country code become one', async () => {
+    const archive = {
+      findMessageByStanzaId: vi.fn(async ({ chatId, messageId }: { chatId: string; messageId: string }) => chatId !== 'group@g.us' ? null
+        : messageId === 'card' ? { messageType: 'vcard', media: [], bodyText: '', payload: { version: 1 as const, kind: 'contacts' as const,
+          contacts: [{ displayName: 'Gym desk', phones: ['+351 210 000 000'], selfContact: false }, { phones: ['+351 210 000 001', '210 000 002'], selfContact: false }, { displayName: 'Local', phones: ['912 000 000'], selfContact: false }] } }
+        : messageId === 'text' ? { messageType: 'chat', media: [], bodyText: 'Call Rui on +351 912 345 678 or 00351 210 111 222; the hut is 912 000 000.' }
+        : messageId === 'local' ? { messageType: 'chat', media: [], bodyText: 'Call 912 345 678' } : null),
+      getMediaDownload: vi.fn(async () => null)
+    };
+    const source = createAssistantReplyMediaSource({ transport: { downloadMedia: vi.fn(async () => null) }, archive: archive as never });
+    const base = { chatId: 'group@g.us', answeredMessageId: 'asked', source, idempotencyKey: 'k' };
+    expect(await assistantReplyDeliveryActions({ ...base, delivery: { kind: 'contact', messageId: 'card', name: 'Reception' } })).toEqual([
+      { type: 'message.sendContacts', chatId: 'group@g.us', requiredRemoteChatId: 'group@g.us', idempotencyKey: 'k',
+        contacts: [{ name: 'Gym desk', phones: ['+351 210 000 000'] }, { name: 'Reception', phones: ['+351 210 000 001'] }] }
+    ]);
+    expect(await assistantReplyDeliveryActions({ ...base, delivery: { kind: 'contact', messageId: 'text', name: 'Rui' } })).toMatchObject([
+      { type: 'message.sendContacts', contacts: [{ name: 'Rui', phones: ['+351 912 345 678', '+351 210 111 222'] }] }
+    ]);
+    for (const delivery of [{ kind: 'contact', messageId: 'text' }, { kind: 'contact', messageId: 'local', name: 'Hut' },
+      { kind: 'contact', messageId: 'missing', name: 'Rui' }] as const) {
+      await expect(assistantReplyDeliveryActions({ ...base, delivery })).rejects.toMatchObject({ reason: 'not_found' });
+    }
+    // Another chat's messages are never read.
+    await expect(assistantReplyDeliveryActions({ ...base, chatId: 'other@g.us', delivery: { kind: 'contact', messageId: 'card' } }))
+      .rejects.toMatchObject({ reason: 'not_found' });
+    await expect(assistantReplyDeliveryActions({ ...base, source: { messageMedia: vi.fn() }, delivery: { kind: 'contact', messageId: 'card' } }))
+      .rejects.toMatchObject({ reason: 'unavailable' });
+    expect(internationalPhoneNumbers('+1 555 0100 2000, +1 (555) 010-0200 0, 12345, 912 000 000 000, +44 20 7946 0958, +351 9, +3519123456789012'))
+      .toEqual(['+1 555 0100 2000', '+44 20 7946 0958']);
+    expect(parseAssistantReplyDelivery(JSON.stringify({ kind: 'contact', messageId: 'text', name: 'Rui' }))).toEqual({ kind: 'contact', messageId: 'text', name: 'Rui' });
+    const transport = { sendContacts: vi.fn(async () => ({})) };
+    await sendAssistantReplyDelivery(transport as never, [{ type: 'message.sendContacts', chatId: 'g@g.us', idempotencyKey: 'k', requiredRemoteChatId: 'g@g.us',
+      contacts: [{ name: 'Rui', phones: ['+351 912 345 678'] }] }]);
+    expect(transport.sendContacts).toHaveBeenCalledWith('g@g.us', [{ name: 'Rui', phones: ['+351 912 345 678'] }],
+      { idempotencyKey: 'k', requiredRemoteChatId: 'g@g.us' });
   });
 
   it('takes the native message from the model’s final turn, for the immediate reply only', async () => {

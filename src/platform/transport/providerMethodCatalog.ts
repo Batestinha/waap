@@ -59,7 +59,7 @@ const PROVIDER_CAPABILITIES: Record<string, ReadonlySet<TransportMethodName>> = 
 const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
   PairPhone: ['requestPairingCode'],
   Logout: ['unpair'],
-  SendMessage: ['sendText', 'sendPoll', 'sendMedia', 'sendStickerPack', 'sendDocument', 'sendScheduledEvent', 'sendNativeWebMessage', 'operateChat'],
+  SendMessage: ['sendText', 'sendPoll', 'sendMedia', 'sendStickerPack', 'sendContacts', 'sendDocument', 'sendScheduledEvent', 'sendNativeWebMessage', 'operateChat'],
   BuildReaction: ['operateChat'],
   SendAppState: ['operateChat', 'operateNativeAccount'],
   SendAppStateAtVersion: ['operateChat'],

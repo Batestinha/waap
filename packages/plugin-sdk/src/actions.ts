@@ -1,6 +1,6 @@
 import type { MessageSlotRef } from './message-slot';
 import type { TemplateMessageMentions } from './template-mentions';
-import type { GroupHistoryMessageCount, GroupHistoryShareMode, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, StickerPackInput, TransportFile } from './transport';
+import type { ContactCardInput, GroupHistoryMessageCount, GroupHistoryShareMode, PrivateDeliveryFallback, QuotePolicy, ScheduledEventInput, StickerPackInput, TransportFile } from './transport';
 
 export interface PluginActionAuditRecord {
   action: string;
@@ -107,6 +107,18 @@ export type PluginAction =
       chatId: string;
       pack: StickerPackInput;
       idempotencyKey?: string | undefined;
+      requiredRemoteChatId?: string | undefined;
+      privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
+      abortBatchOnFailure?: boolean | undefined;
+    }
+  | {
+      /** Core API 0.3.70: sends 1–20 contact cards as one message. Providers without contact cards reject the action. */
+      type: 'message.sendContacts';
+      chatId: string;
+      contacts: ContactCardInput[];
+      idempotencyKey?: string | undefined;
+      quotePolicy?: QuotePolicy | undefined;
+      quotedMessageId?: string | undefined;
       requiredRemoteChatId?: string | undefined;
       privateDeliveryFallback?: PluginActionPrivateDeliveryFallback | undefined;
       abortBatchOnFailure?: boolean | undefined;
@@ -476,6 +488,7 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'message.sendMedia',
   'message.sendSticker',
   'message.sendStickerPack',
+  'message.sendContacts',
   'message.sendTextAndDocument',
   'message.delete',
   'message.pin',

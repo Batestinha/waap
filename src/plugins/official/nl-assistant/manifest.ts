@@ -10,7 +10,7 @@ export const assistantManifest: PluginManifest = {
   name: 'AI Assistant',
   author: WABP_OFFICIAL_AUTHOR,
   kind: 'managed_group',
-  version: '0.5.0',
+  version: '0.6.0',
   aiTasks: [conversationTask, humourTask],
   coreApiRange: '>=0.2.0',
   messageNamespace: 'official.nl-assistant',

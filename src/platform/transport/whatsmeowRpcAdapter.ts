@@ -16,6 +16,7 @@ import { normalizePairingPhoneNumber } from './clientFactory';
 import { acceptedPairingCode } from './pairingCode';
 import { assertStickerSendable, whatsappOutboundMimeType } from './mediaMimeType';
 import { conformStickerForPack } from './stickerPackConformance';
+import { contactCardVcards } from './contactCards';
 import {
   formatPrivateDeliveryFallbackText,
   normalizePrivateDeliveryFallback
@@ -87,6 +88,7 @@ import type {
   SendPollConfig,
   SendTextOptions,
   StickerPackInput,
+  ContactCardInput,
   TransportAdapter,
   TransportAppStateStatus,
   TransportEventHandlers,
@@ -950,6 +952,46 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       this.request<OutboundSendResult>('POST', '/v1/send/sticker-pack', body(targetChatId, sendOptions), 90_000, true);
     return this.sendWithPrivateDeliveryFallback({
       operation: 'sendStickerPack',
+      requestedChatId: chatId,
+      options,
+      send,
+      fallbackNotice: (fallback, sendOptions) => this.sendTextOnce(
+        fallback.chatId,
+        formatPrivateDeliveryFallbackText('', fallback.mentionedWids),
+        {
+          ...sendOptions,
+          mentionedWids: fallback.mentionedWids,
+          quotePolicy: fallback.quotePolicy,
+          quotedMessageId: fallback.quotedMessageId,
+          waitForServerAck: sendOptions?.waitForServerAck ?? true,
+          privateDeliveryFallback: undefined
+        }
+      ),
+      fallbackSend: (fallback, sendOptions) => send(fallback.chatId, {
+        ...sendOptions,
+        waitForServerAck: sendOptions?.waitForServerAck ?? true,
+        privateDeliveryFallback: undefined
+      })
+    });
+  }
+
+  async sendContacts(chatId: string, contacts: ContactCardInput[], options?: SendTextOptions): Promise<OutboundSendResult> {
+    const cards = contactCardVcards(contacts);
+    // The daemon's chat content operation (#279) builds the ContactMessage, or a ContactsArrayMessage for several cards.
+    const send = (targetChatId: string, sendOptions: SendTextOptions | undefined) => {
+      const context = rpcSendContext(sendOptions);
+      return this.request<OutboundSendResult>('POST', '/v1/chats/operate', {
+        chatId: targetChatId,
+        kind: 'contacts',
+        vcards: cards.map((card) => card.vcard),
+        ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}),
+        // The chat operation quotes like every send (fields added to its request on top of #279).
+        ...(context.quotedMessageId ? { quotedMessageId: context.quotedMessageId } : {}),
+        ...(context.quoteRequired ? { quoteRequired: true } : {})
+      }, 30_000, true, 'sendContacts');
+    };
+    return this.sendWithPrivateDeliveryFallback({
+      operation: 'sendContacts',
       requestedChatId: chatId,
       options,
       send,

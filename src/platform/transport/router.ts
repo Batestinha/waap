@@ -63,6 +63,7 @@ const PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS = new Set<TransportMethodName>([
   'sendPoll',
   'sendMedia',
   'sendStickerPack',
+  'sendContacts',
   'sendDocument',
   'sendScheduledEvent',
   'syncChatHistory',
@@ -174,7 +175,7 @@ function readyInfoForProvider(providerId: TransportProviderRuntimeId, info?: Tra
 
 function sendAddressOptionsIndex(methodName: TransportMethodName): number | undefined {
   if (methodName === 'sendPoll') return 3;
-  if (methodName === 'sendText' || methodName === 'sendMedia' || methodName === 'sendStickerPack' || methodName === 'sendDocument') return 2;
+  if (methodName === 'sendText' || methodName === 'sendMedia' || methodName === 'sendStickerPack' || methodName === 'sendContacts' || methodName === 'sendDocument') return 2;
   return undefined;
 }
 
