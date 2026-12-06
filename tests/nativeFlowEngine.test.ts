@@ -150,6 +150,18 @@ describe('native flow presentation and shared reducer', () => {
     });
     expect(nativeReplySelection(content, submitted({ one: 'z', many: [1] }))).toEqual({ optionId: 'submit', answers: { one: 'z' } });
     expect(nativeReplySelection(content, submitted('nope'))).toBeUndefined();
+    // Android won't submit a blank field: the optional field offers Skip, which reads back as left out.
+    const shown = content.prompt.kind === 'inline-form' ? content.prompt.fields : [];
+    expect(shown.map((field) => field.choices.map((choice) => choice.id))).toEqual([['a', 'b'], ['c', 'd', 'skip-question']]);
+    expect(shown[1]!.choices.at(-1)!.title).toBe(t('core.flow.skipChoice'));
+    expect(content.fields).toEqual(fields);
+    expect(nativeReplySelection(content, submitted({ one: 'a', many: ['skip-question'] }))).toEqual({ optionId: 'submit', answers: { one: 'a' } });
+    expect(nativeReplySelection(content, submitted({ one: 'a', many: ['c', 'skip-question'] }))).toEqual({
+      optionId: 'submit', answers: { one: 'a', many: ['c', 'skip-question'] }
+    });
+    // A field with no room for Skip is asked as text.
+    const crowded = [{ ...fields[1]!, choices: Array.from({ length: 10 }, (_, i) => ({ id: 'x' + i, title: 'X' + i })) }];
+    expect(nativeFlowPrompt({ binding: 'lab', spec: { kind: 'form', fields: crowded }, options: [], question: 'Survey', t })).toBeUndefined();
   });
   it('rejects unknown fields, missing answers, duplicate selections and dangerous field IDs', () => {
     for (const answers of [
@@ -530,6 +542,19 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     expect(state).toMatchObject({ currentStepId: 'done', history: ['span', 'place'], data: { span: ['multi'], place: ['c'] } });
     expect(state.navigationStack?.map((checkpoint) => checkpoint.stepId)).toEqual(['span', 'place']);
     expect(state.data.__coreFormBundle).toBeUndefined();
+  });
+  it('applies a form WhatsApp Web answered without quoting it to the sender\'s one open form with those fields', async () => {
+    const run = await startCapturing(bundled('-bundle-web'));
+    const unquoted = (answers: Record<string, string | string[]>) => {
+      const { replyTo: _replyTo, ...message } = formReply('', answers) as NormalizedMessage & { nativeContent: { parentId?: string } };
+      return { ...message, nativeContent: { kind: 'form-response', form: 'form_message', answers } } as unknown as NormalizedMessage;
+    };
+    // Answers for fields this form doesn't have belong to no open form: the typed-reply path takes them.
+    expect(await manager.observeNativeReply(unquoted({ f1: 'c1', f9: 'c1' }), transport)).toMatchObject({ handled: false });
+    await run.answer(unquoted({ f1: 'c1', f2: 'c2' }));
+    expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { span: ['day'], place: ['b'] } });
+    // Answered: a second copy finds no open form.
+    expect(await manager.observeNativeReply(unquoted({ f1: 'c2', f2: 'c1' }), transport)).toMatchObject({ handled: false });
   });
   it('asks the rest of an engine form one question at a time when it comes back without its first answer', async () => {
     const run = await startCapturing(bundled('-bundle-partial'));

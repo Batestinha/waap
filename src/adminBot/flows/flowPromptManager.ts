@@ -4,7 +4,7 @@ import type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionI
 export type { FlowPromptOptionInput, FlowPromptOption, FlowPromptFreeTextOptionInput, FlowPromptPromptInput, FlowPromptPromptResult, FlowPromptExpirationResult, FlowPromptLock, FlowPromptObservationResult } from '../../../packages/plugin-sdk/src/flow-prompts';
 import { formatDescribedFlowChoice } from './flowPromptText';
 import { executeNativeOnce } from '../../platform/operatorConsole/nativeOperationReceipt';
-import { parseSerializedWhatsAppMessageId } from '../../platform/transport/messageIds';
+import { parseSerializedWhatsAppMessageId, type WhatsAppMessageKeyParts } from '../../platform/transport/messageIds';
 import { FLOW_COMPLETION_APPROVAL } from './flowCompletion';
 import { nativeFlowPrompt, nativeFlowStanza, nativeRequestKey, nativeReplySelection, savedFlowReply, type HostFlowPromptInput } from './nativeFlowPrompt';
 import { DEFAULT_NATIVE_CONTROL_POLICY, nativeControlType, type NativeControlPolicy } from '../../platform/whatsappControls/nativeControlPolicy';
@@ -683,11 +683,36 @@ export class FlowPromptManager {
     }
   }
 
+  /**
+   * WhatsApp Web answers an inline form without quoting it. The answer belongs to the sender's open form in this
+   * private chat that has every field it answers; with none, or more than one, it is left to the typed-reply path.
+   */
+  private async unquotedFormParent(incoming: NormalizedMessage): Promise<WhatsAppMessageKeyParts | undefined> {
+    const content = incoming.nativeContent;
+    const binding = this.runtimeBindingId;
+    if (!binding || content?.kind !== 'form-response' || content.form !== 'form_message' || content.parentId || incoming.context !== 'private') return undefined;
+    const keys = Object.keys(content.answers);
+    if (!keys.length) return undefined;
+    const voter = await this.identityAddresses.resolveStableIdentity(incoming.senderWid);
+    const open = await this.db.flowPrompt.findMany({ where: {
+      nativeBindingId: binding, nativeRecipientIdentityId: voter.identityId, nativeStanzaId: { not: null },
+      status: { in: ['PENDING_DELIVERY', 'OPEN'] }, nativeReplyJson: { equals: Prisma.DbNull }
+    }, select: { nativeStanzaId: true, deliveryPlanJson: true }, orderBy: { createdAt: 'desc' }, take: 10 });
+    const matches = open.flatMap((prompt) => {
+      const part = parseFlowPromptDeliveryPlan(prompt.deliveryPlanJson)?.primaryParts.find((p) => p.messageKind === 'native');
+      const fields = part?.messageKind === 'native' ? part.content.fields : undefined;
+      return part && fields && prompt.nativeStanzaId && keys.every((key) => fields.some((field) => field.id === key))
+        ? [{ fromMe: true, remoteChatId: part.chatId, stanzaId: prompt.nativeStanzaId }] : [];
+    });
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
   async observeNativeReply(incoming: NormalizedMessage, transport: TransportAdapter): Promise<FlowPromptObservationResult> {
     const invalid = { handled: true, locked: false, reason: 'invalid_selection' } as const;
     if (!this.runtimeBindingId || incoming.isHistoryMessage || incoming.isEditedAfterReceivedAsHistory || incoming.isForwarded || incoming.fromMe ||
         incoming.archive?.observationKind === 'update') return invalid;
-    const quoted = parseSerializedWhatsAppMessageId(incoming.replyTo?.messageId);
+    const replyTo = parseSerializedWhatsAppMessageId(incoming.replyTo?.messageId);
+    const quoted = replyTo?.fromMe ? replyTo : await this.unquotedFormParent(incoming);
     if (!quoted?.fromMe) return { handled: false };
     const voter = await this.identityAddresses.resolveStableIdentity(incoming.senderWid);
     const parent = await this.db.flowPrompt.findUnique({ where: {
@@ -707,7 +732,7 @@ export class FlowPromptManager {
     const plan = parseFlowPromptDeliveryPlan(parent.deliveryPlanJson);
     const part = plan?.primaryParts.find(p => p.messageKind === 'native');
     if (!part || part.messageKind !== 'native' ||
-      (incoming.nativeContent?.kind === 'form-response' && incoming.nativeContent.parentId !== quoted.stanzaId)) return invalid;
+      (incoming.nativeContent?.kind === 'form-response' && (incoming.nativeContent.parentId ?? quoted.stanzaId) !== quoted.stanzaId)) return invalid;
     if (incoming.context === 'group') {
       if (part.content.prompt.kind !== 'carousel' || incoming.chatId !== part.chatId || quoted.remoteChatId !== part.chatId) return invalid;
     } else {
