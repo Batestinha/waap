@@ -114,7 +114,8 @@ describe('native windows of several accounts at once', () => {
     return { service, db, fake, chromium, watch, leave, open };
   }
 
-  const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+  /** Lets the work a leaving viewer starts (closing its window, opening a waiting one) run. */
+  const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(resolve => setTimeout(resolve, 10)); };
 
   it('opens a second account in WhatsApp Web while another operator watches the device display', async () => {
     const { service, fake, chromium, open, leave } = setup();
@@ -186,7 +187,10 @@ describe('native windows of several accounts at once', () => {
 
     leave('op2-b');
     await settle();
-    expect(await service.switchDisplay({ viewerId: 'op1-a', display: 'web' })).toMatchObject({ running: true, display: 'web', alternativeDisplay: 'primary-device' });
+    await service.setControl({ whatsAppSessionId: 'a', viewerId: 'op1-a', mode: 'interactive' });
+    expect(await service.switchDisplay({ viewerId: 'op1-a', display: 'web' })).toMatchObject({
+      running: true, display: 'web', alternativeDisplay: 'primary-device', controllerViewerId: 'op1-a'
+    });
     expect(fake.device.closeViewport).toHaveBeenCalledTimes(1);
     await service.shutdown();
   });

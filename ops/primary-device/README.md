@@ -197,6 +197,25 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
   panels, media) are not offered. The status says `display: 'primary-device'` with the session's
   state; identity is what the sidecar proved, and no WhatsApp Web connection is recorded for it.
 
+**The display and WhatsApp Web side by side.** The display shows one account at a time, so it
+is the console's first choice, not its only one. Every open account has its own window (a lane),
+and `src/platform/operatorConsole/viewerPlacement.ts` decides where each one opens:
+- **The display**, when the device holds the account and nobody else watches the display.
+- **WhatsApp Web**, when another operator watches the display or a device step holds the device.
+  This needs the account's WhatsApp Web workspace to be linked, which onboarding and the relink
+  supervisor do for every account, and a free Web window (`WABP_WHATSAPP_WEB_WINDOWS`, default 1).
+  Chromium runs only while such a window is open.
+- **Giving way.** A window nobody watches gives way at once. A window only the asking operator
+  watches gives way only when nothing else is free: that is an operator moving to another account.
+  Another operator's window never gives way.
+- **Otherwise it waits.** The window says which account the display shows, and opens when a window
+  closes.
+- **Moving a window.** An operator can move a window between the display and WhatsApp Web. The
+  move is refused while another viewer controls the window, or when the other place is full.
+
+So `ops/web-viewer`, its compatibility monitor and the viewer qualification stay, even when every
+account is on the device. Each account keeps its workspace as one of its four linked devices.
+
 **Install** (as root, after the sidecar):
 1. Build on the host: unpack the `-dev` packages of libweston-14, libwayland and libjpeg into a
    sysroot and run `SYSROOT=<dir> host/viewport/build.sh`. It links against the host's own
