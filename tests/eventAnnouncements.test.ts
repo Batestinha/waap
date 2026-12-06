@@ -7,6 +7,9 @@ import { TransportCapabilityError } from '../src/platform/transport/router';
 import { TransportDeliveryError } from '../src/platform/transport/transportErrors';
 import type { EventAnnouncementInput } from '../packages/plugin-sdk/src/flow-engine';
 import { MockTransportAdapter } from './support/transportTypes';
+import type { TransportAdapter } from '../src/platform/transport/transportTypes';
+
+type Send<K extends 'sendText' | 'sendScheduledEvent' | 'sendNativeWebMessage'> = Parameters<NonNullable<TransportAdapter[K]>>;
 
 const t = (key: string, params: Record<string, unknown> = {}) => ({
   'core.event.announcement.dateLocale': 'en-GB',
@@ -31,7 +34,7 @@ describe('event cards as text', () => {
 });
 
 describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event announcements in PostgreSQL', () => {
-  const db = new PrismaClient({ datasourceUrl: process.env.WABP_NATIVE_TEST_DATABASE_URL });
+  const db = new PrismaClient({ datasourceUrl: process.env.WABP_NATIVE_TEST_DATABASE_URL! });
   const binding = 'announce-' + randomUUID();
   const owner = 'fixture.events';
   const scopeId = binding;
@@ -40,9 +43,9 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
   let controls = DEFAULT_NATIVE_CONTROL_POLICY;
   const queued: string[] = [];
   const transport = Object.assign(new MockTransportAdapter(), {
-    sendText: vi.fn(async (dest: string) => ({ messageId: 'true_' + dest + '_' + randomUUID().replace(/-/g, '').slice(0, 20).toUpperCase() })),
-    sendScheduledEvent: vi.fn(async (dest: string) => ({ messageId: 'true_' + dest + '_CARD' + randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase() })),
-    sendNativeWebMessage: vi.fn(async (dest: string) => ({ messageId: 'true_' + dest + '_EDIT' }))
+    sendText: vi.fn(async (...[dest]: Send<'sendText'>) => ({ messageId: 'true_' + dest + '_' + randomUUID().replace(/-/g, '').slice(0, 20).toUpperCase() })),
+    sendScheduledEvent: vi.fn(async (...[dest]: Send<'sendScheduledEvent'>) => ({ messageId: 'true_' + dest + '_CARD' + randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase() })),
+    sendNativeWebMessage: vi.fn(async (...[dest]: Send<'sendNativeWebMessage'>) => ({ messageId: 'true_' + dest + '_EDIT' }))
   });
   const service = new EventAnnouncements({
     db, runtimeBindingId: binding, t: t as never,
