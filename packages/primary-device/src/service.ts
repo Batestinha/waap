@@ -21,11 +21,38 @@ export class ServiceError extends Error {
 /** Who holds the device: a UI journey of this sidecar, or the viewport (showing an account, or a person in control). */
 export type DeviceHolder = 'journey' | 'viewport-show' | 'viewport-control';
 
-/** One device, one UI journey at a time. Waiting is bounded: pairing codes expire. */
+/**
+ * One device, one UI journey at a time. Waiting is bounded: pairing codes expire. A journey that has
+ * to wait for a person in the viewport takes the device from them (user 12-06: background steps move
+ * the operators to WhatsApp Web, and the screen stays theirs until the step ends).
+ */
 class DeviceLock {
   private tail: Promise<void> = Promise.resolve();
   private held: DeviceHolder | null = null;
   private readonly listeners = new Set<(holder: DeviceHolder | null) => void>();
+  private readonly preempters = new Set<() => void>();
+  /** Journeys waiting for the device now. */
+  private waiting = 0;
+
+  /** Journeys wait for the device: a person's control must end. */
+  get journeyWaiting(): boolean {
+    return this.waiting > 0;
+  }
+
+  onPreempt(preempt: () => void): () => void {
+    this.preempters.add(preempt);
+    return () => this.preempters.delete(preempt);
+  }
+
+  private preempt(): void {
+    for (const preempt of this.preempters) {
+      try {
+        preempt();
+      } catch {
+        // A preempter never decides whether the journey runs.
+      }
+    }
+  }
 
   get busy(): boolean {
     return this.held !== null;
@@ -56,10 +83,16 @@ class DeviceLock {
     const previous = this.tail;
     this.tail = new Promise<void>((resolve) => { release = resolve; });
     let timer: NodeJS.Timeout | undefined;
+    if (holder === 'journey') {
+      this.waiting += 1;
+      if (this.held === 'viewport-control') this.preempt();
+    }
     const acquired = await Promise.race([
       previous.then(() => true),
       new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), waitMs); })
-    ]);
+    ]).finally(() => {
+      if (holder === 'journey') this.waiting -= 1;
+    });
     clearTimeout(timer);
     if (!acquired) {
       // Keep the queue order: this slot releases as soon as the previous holder does.
@@ -131,6 +164,11 @@ export class PrimaryDeviceService {
     return this.lock.onChange(listener);
   }
 
+  /** A journey needs the device while a person controls it in the viewport: the viewport ends that control. */
+  onJourneyWaiting(preempt: () => void): () => void {
+    return this.lock.onPreempt(preempt);
+  }
+
   /**
    * Brings the account of `number` to the front for the viewport and proves it on its profile page,
    * ending on its chat list. Returns the slot that holds it.
@@ -145,12 +183,17 @@ export class PrimaryDeviceService {
 
   /**
    * Holds the device for a person in the viewport until `released` settles. Resolves once held;
-   * refuses with `busy` when another step keeps it past `waitMs`.
+   * refuses with `busy` when another step keeps it past `waitMs`, or when a journey waits for it:
+   * the device's own steps come first.
    */
   async holdForViewport(waitMs: number, released: Promise<void>): Promise<void> {
     let acquired!: () => void;
     const held = new Promise<void>((resolve) => { acquired = resolve; });
-    const run = this.lock.run(waitMs, async () => { acquired(); await released; }, 'viewport-control');
+    const run = this.lock.run(waitMs, async () => {
+      if (this.lock.journeyWaiting) throw new ServiceError(409, 'busy', 'A background step needs the primary device.');
+      acquired();
+      await released;
+    }, 'viewport-control');
     run.catch(() => undefined);
     await Promise.race([held, run]);
   }
@@ -186,7 +229,8 @@ export class PrimaryDeviceService {
       protocols: [1],
       revision: this.revision,
       device: { reachable, booted, androidUsers, whatsappVersion, businessVersion },
-      busy: this.lock.busy
+      busy: this.lock.busy,
+      holder: this.lock.holder
     };
   }
 

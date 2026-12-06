@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ViewportInput, ViewportSession } from '../packages/primary-device-protocol/src';
+import { VIEWPORT_MESSAGE, type ViewportInput, type ViewportSession } from '../packages/primary-device-protocol/src';
 import { OperatorConsoleWhatsAppWebSessionService, type ViewerPrimaryDevice, type WhatsAppWebStatus } from '../src/platform/operatorConsole/whatsappWebSessionService';
 
 /** Three accounts: the device holds a, b and c; d only has WhatsApp Web. */
@@ -18,11 +18,19 @@ const ACCOUNTS: Record<string, { number: string; name: string }> = {
 function fakeDevice(options: { busy?: boolean } = {}) {
   let current: ViewportSession | null = null;
   let next = 0;
+  /** One of the device's own steps holds it; `down`: the sidecar does not answer. */
+  let journey = false;
+  let down = false;
+  const streams = new Map<string, { message: (type: number, payload: Buffer) => void; end: (error?: Error) => void }>();
   const sent: ViewportInput[][] = [];
   const device = {
-    viewport: vi.fn(async () => ({ available: true, width: 720, height: 1600, input: true, resizable: false, session: current })),
+    viewport: vi.fn(async () => {
+      if (down) throw new Error('connect ECONNREFUSED');
+      return { available: true, width: 720, height: 1600, input: true, resizable: false, session: current };
+    }),
     inventory: vi.fn(async () => ({ slots: ['a', 'b', 'c'].map((key, i) => ({ key: `u0a${i + 1}`, number: ACCOUNTS[key]!.number, state: 'registered' })) })),
-    hello: vi.fn(async () => ({ busy: options.busy === true })),
+    // `busy` alone: a sidecar from before 12-06, which does not say who holds the device.
+    hello: vi.fn(async () => (options.busy ? { busy: true } : { busy: journey, holder: journey ? 'journey' : null })),
     openViewport: vi.fn(async () => {
       next += 1;
       current = { id: `6d0f4b1e-3c55-4f6f-9e4e-1a2b3c4d5e${String(next).padStart(2, '0')}`, slot: 'u0a1', state: 'shown', control: false, detail: null };
@@ -35,9 +43,26 @@ function fakeDevice(options: { busy?: boolean } = {}) {
       if (current?.id === id) current = null;
       return { id, slot: 'u0a1', state: 'closed' as const, control: false, detail: null };
     }),
-    viewportStream: vi.fn(() => () => undefined)
+    viewportStream: vi.fn((id: string, message: (type: number, payload: Buffer) => void, end: (error?: Error) => void) => {
+      streams.set(id, { message, end });
+      return () => undefined;
+    })
   };
-  return { device: device as unknown as ViewerPrimaryDevice & typeof device, sent };
+  /** A device step takes the device: the open session goes busy, as the sidecar reports it on the stream. */
+  const step = (on: boolean) => {
+    journey = on;
+    if (!current) return;
+    current = { ...current, state: on ? 'busy' : 'shown', control: false };
+    streams.get(current.id)?.message(VIEWPORT_MESSAGE.session, Buffer.from(JSON.stringify(current)));
+  };
+  /** The sidecar stops (a backup stops it): the stream ends and nothing answers. */
+  const gone = () => {
+    down = true;
+    const id = current?.id;
+    current = null;
+    if (id) streams.get(id)?.end(new Error('socket hang up'));
+  };
+  return { device: device as unknown as ViewerPrimaryDevice & typeof device, sent, step, gone };
 }
 
 /** A local Chromium as puppeteer hands it over, one per launch. */
@@ -260,6 +285,42 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     const { service, fake, connect } = setup({ busy: true });
     expect(await connect('a', 'op1')).toMatchObject({ running: true, display: 'web', choices: { secondary: { recommended: true } } });
     expect(fake.device.openViewport).not.toHaveBeenCalled();
+    await service.shutdown();
+  });
+
+  it('moves Primary viewers to Secondary, control included, while a device step holds the device', async () => {
+    const { service, fake, chromium, connect, statusOf } = setup();
+    expect(await connect('a', 'op1')).toMatchObject({ running: true, display: 'primary-device' });
+    await connect('a', 'op3', 'primary-device');
+    await service.setControl({ whatsAppSessionId: 'a', viewerId: 'op1-a', mode: 'interactive' });
+    fake.step(true);
+    await settle();
+    // User 12-06: background jobs kick the operators into WhatsApp Web, and Primary stays unavailable meanwhile.
+    expect(await statusOf('op1-a')).toMatchObject({ running: true, display: 'web', controllerViewerId: 'op1-a',
+      movedNotice: expect.stringMatching(/background step/),
+      choices: { primary: { view: false, interact: false, notice: expect.stringMatching(/background step/) }, secondary: { open: true, recommended: true } } });
+    expect(await statusOf('op3-a')).toMatchObject({ running: true, display: 'web', movedNotice: expect.stringMatching(/background step/) });
+    expect(chromium.launch).toHaveBeenCalledTimes(1);
+    expect(fake.device.closeViewport).toHaveBeenCalledTimes(1);
+    const b = await connect('b', 'op2', 'primary-device');
+    expect(b).toMatchObject({ running: false, placementNotice: expect.stringMatching(/background step/) });
+    expect(fake.device.openViewport).toHaveBeenCalledTimes(1);
+
+    // The step ends: Primary is offered again, and the operators stay where they are until they pick it.
+    fake.step(false);
+    await settle();
+    expect(await statusOf('op1-a')).toMatchObject({ display: 'web', choices: { primary: { view: true, interact: true } } });
+    expect(await service.switchDisplay({ viewerId: 'op1-a', display: 'primary-device' })).toMatchObject({ display: 'primary-device', movedNotice: null });
+    await service.shutdown();
+  });
+
+  it('moves Primary viewers to Secondary when the primary device stops answering', async () => {
+    const { service, fake, connect, statusOf } = setup();
+    expect(await connect('a', 'op1')).toMatchObject({ display: 'primary-device' });
+    fake.gone();
+    await settle();
+    expect(await statusOf('op1-a')).toMatchObject({ running: true, display: 'web', movedNotice: expect.stringMatching(/stopped answering/),
+      choices: { primary: { view: false, notice: expect.stringMatching(/^Primary is unavailable/) } } });
     await service.shutdown();
   });
 

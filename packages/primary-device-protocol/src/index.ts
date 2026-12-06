@@ -79,7 +79,12 @@ export const helloSchema = z.object({
     /** WhatsApp Business, when installed. Absent from sidecars before Business support. */
     businessVersion: z.string().nullable().optional()
   }).strict(),
-  busy: z.boolean()
+  busy: z.boolean(),
+  /**
+   * Who holds the device: one of the sidecar's own steps (`journey`), the viewport bringing an account to the front
+   * (`viewport-show`), or a person in the viewport (`viewport-control`). Absent from sidecars before 12-06.
+   */
+  holder: z.enum(['journey', 'viewport-show', 'viewport-control']).nullable().optional()
 }).strict();
 export type Hello = z.infer<typeof helloSchema>;
 

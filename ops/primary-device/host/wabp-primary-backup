@@ -7,8 +7,9 @@ registering each number again by SMS.
       running). With --if-changed it archives only when a registration or a move has happened since the newest
       snapshot, or when that snapshot is older than a week. It waits, and retries for up to RETRY_FOR, while the
       device is in use: the sidecar is stopped (someone is driving the device by hand), the sidecar reports a step
-      in progress, an operator controls the device through the console's viewport, or the host is under I/O
-      pressure. Keeps the newest KEEP_LOCAL snapshots.
+      in progress, or the host is under I/O pressure. An operator on the console's Primary does not hold it up: a
+      backup is a background job, and the console moves its viewers to WhatsApp Web when the sidecar stops (user
+      12-06). Keeps the newest KEEP_LOCAL snapshots.
   wabp-primary-backup copy [--dry-run]
       Copies the snapshots the backup directory lacks there, checks each copy's SHA-256 and keeps the newest
       KEEP_COPIES. With WABP_PRIMARY_BACKUP_WINDOW set, only while that command admits the work (exit 0).
@@ -91,14 +92,6 @@ def sidecar_get(path):
         return response.status, None
 
 
-def controlled(answer):
-    """True when an operator holds control through the console's viewport: GET /viewport answers {available, width,
-    height, input, resizable, session}, with session null or {id, slot, state, control, detail}. Only session.control
-    means that; other fields may be added (the status schema is not strict)."""
-    session = answer.get('session') if isinstance(answer, dict) else None
-    return isinstance(session, dict) and session.get('control') is True
-
-
 def in_use():
     """Why the device should not be stopped now, or None."""
     if PRESSURE:
@@ -111,14 +104,12 @@ def in_use():
         status, hello = sidecar_get('/hello')
         if status != 200 or not isinstance(hello, dict):
             return f'the sidecar answers {status}'
-        if hello.get('busy'):
+        # A person in the console's viewport also makes the sidecar busy; only its own steps hold a backup up.
+        holder = hello.get('holder', 'journey' if hello.get('busy') else None)
+        if holder == 'journey':
             return 'the sidecar is running a step'
-        status, viewport = sidecar_get('/viewport')
     except OSError as error:
         return f'the sidecar does not answer ({error.__class__.__name__})'
-    # 404: a sidecar without a viewport. A viewer without control only loses its view.
-    if status == 200 and controlled(viewport):
-        return 'an operator controls the device'
     return None
 
 

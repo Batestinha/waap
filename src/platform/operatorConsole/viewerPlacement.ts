@@ -42,7 +42,10 @@ export interface ChoiceInput {
   whatsAppSessionId: string;
   /** The device holds this account (a registered slot) and offers its screen with input. */
   deviceOffersAccount: boolean;
-  /** A device step (linking, a check) holds the device: the screen shows nothing until it ends. */
+  /**
+   * A device step (linking, a check) holds the device: nobody watches or acts on Primary until it ends, and its
+   * viewers move to Secondary (user 12-06).
+   */
   deviceBusy: boolean;
   /** The window on the device's screen, of any account. */
   deviceWindow: OpenWindow | null;
@@ -54,7 +57,7 @@ export interface ChoiceInput {
   webWindowCap: number;
 }
 
-export type ChoiceRefusal = 'device-unavailable' | 'display-in-use' | 'display-controlled' | 'web-unavailable' | 'web-full';
+export type ChoiceRefusal = 'device-unavailable' | 'device-busy' | 'display-in-use' | 'display-controlled' | 'web-unavailable' | 'web-full';
 
 export interface DisplayChoice {
   display: LaneDisplay;
@@ -104,6 +107,8 @@ export function chosenDisplay(choices: Choices, preference: DisplayPreference, d
 function primaryChoice(input: ChoiceInput): DisplayChoice {
   const choice: DisplayChoice = { display: 'primary-device', open: false, view: false, interact: false, reclaim: null, displaces: false, reason: null };
   if (!input.deviceOffersAccount) return { ...choice, reason: 'device-unavailable' };
+  // User 12-06: "the ui should remain unavailable for remoting while these [background jobs] run".
+  if (input.deviceBusy) return { ...choice, open: input.deviceWindow?.whatsAppSessionId === input.whatsAppSessionId, reason: 'device-busy' };
   const holder = input.deviceWindow;
   if (!holder) return { ...choice, view: true, interact: true };
   if (holder.whatsAppSessionId === input.whatsAppSessionId) {
@@ -136,6 +141,8 @@ export function choiceRefusal(reason: ChoiceRefusal, holder: string | null): str
   switch (reason) {
     case 'device-unavailable':
       return 'Primary is unavailable: the primary device does not hold this account or cannot show its screen.';
+    case 'device-busy':
+      return 'Primary is unavailable while the primary device runs a background step (linking, a check, a backup). Use Secondary until it ends.';
     case 'display-in-use':
       return `Primary shows ${holder ?? 'another account'} for another operator.`;
     case 'display-controlled':
