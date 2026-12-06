@@ -307,8 +307,13 @@ export class PrimaryDeviceService {
 
   private async runStart(job: Job, slot: Slot): Promise<void> {
     try {
-      const verify = await this.device(5 * 60 * 1000,
-        () => this.journeys.forApp(slot.app).startRegistration(slot.androidUser, this.inventory.otherRegistered(slot), job.number));
+      const source = job.sourceSlot ? this.inventory.get(job.sourceSlot) : undefined;
+      const verify = await this.device(5 * 60 * 1000, async () => {
+        // The app a number leaves lets the other app verify it on this device only while it is that app's active account:
+        // MAG, behind TB1 in WhatsApp, got Business's missed-call screen instead (12-06).
+        if (source) await this.journeys.forApp(source.app).activate(source.androidUser, job.number);
+        return this.journeys.forApp(slot.app).startRegistration(slot.androidUser, this.inventory.otherRegistered(slot), job.number);
+      });
       if (verify.kind === 'verified') {
         await this.continueVerified(job, slot);
         return;

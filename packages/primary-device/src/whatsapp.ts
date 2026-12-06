@@ -430,8 +430,8 @@ export class WhatsAppJourneys {
       }
     }
     if (first) {
-      // A registration that failed or was canceled leaves its verification screen behind.
-      for (let back = 0; back < 3 && (first.kind === 'verify' || first.kind === 'confirm-number'); back++) {
+      // A registration that failed or was canceled leaves its verification screen behind (or the missed-call screen).
+      for (let back = 0; back < 3 && (first.kind === 'verify' || first.kind === 'confirm-number' || first.kind === 'allow-access'); back++) {
         await this.ui.key('KEYCODE_BACK');
         await this.ui.pause(1_200);
         first = (await this.screen()).screen;
@@ -468,8 +468,13 @@ export class WhatsAppJourneys {
     // A tap on Next does not always submit; the accessibility click does.
     await this.clickItem('id', this.app.ids + 'button_view');
     for (let step = 0; step < 4; step++) {
-      const next = await this.expect(['confirm-number', 'verify', 'verified', 'dialog', 'banned'], 30_000, 'WhatsApp to ask for the code');
+      const next = await this.expect(['confirm-number', 'verify', 'verified', 'dialog', 'banned', 'allow-access'], 30_000, 'WhatsApp to ask for the code');
       if (next.kind === 'verify' || next.kind === 'verified') return next;
+      // "Allow access" to verify with a missed call: the only other ways are an SMS or a call to the number's own phone,
+      // and nothing on this device receives them (12-06). Nothing was sent; the next try backs out of it.
+      if (next.kind === 'allow-access') {
+        throw new JourneyError(`${this.app.label} offers only a missed call, an SMS or a call to verify the number: no WhatsApp on this device holds it as its active account.`, 'blocked');
+      }
       if (next.kind === 'banned') throw new JourneyError(next.message, 'banned');
       if (next.kind === 'dialog') throw new JourneyError(`WhatsApp refused the number: ${next.title} ${next.message}`.trim(), 'blocked');
       await this.ui.actOk('*', 'id', 'android:id/button1', 'click');
