@@ -432,16 +432,16 @@ function whatsAppWebModule(): OperatorConsoleModule {
   return {
     manifest: {
       id: 'whatsapp-web',
-      title: 'WhatsApp Web',
-      description: 'Plain WhatsApp Web browser session for live operator verification.',
+      title: 'Native UI',
+      description: 'This account\'s own WhatsApp screens: Primary, the primary device\'s screen, or Secondary, WhatsApp Web.',
       navOrder: 37,
       permissions: ['operator_console.read', 'operator_console.whatsapp_web.view'],
       actions: [],
       pages: [{
         id: 'whatsapp-web',
-        title: 'WhatsApp Web',
-        navLabel: 'WhatsApp Web',
-        description: 'Plain WhatsApp Web browser session for live operator verification.',
+        title: 'Native UI',
+        navLabel: 'Native UI',
+        description: 'This account\'s own WhatsApp screens: Primary, the primary device\'s screen, or Secondary, WhatsApp Web.',
         path: '/platform/whatsapp-web',
         apiPath: '/api/v1/whatsapp-web/status',
         renderer: 'whatsAppWeb',

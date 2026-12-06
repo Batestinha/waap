@@ -321,7 +321,7 @@ describe('operator console', () => {
       workspace: { id:'settings' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-web')).toMatchObject({
-      title: 'WhatsApp Web',
+      title: 'Native UI',
       renderer: 'whatsAppWeb',
       workspace: { id:'accounts' }
     });

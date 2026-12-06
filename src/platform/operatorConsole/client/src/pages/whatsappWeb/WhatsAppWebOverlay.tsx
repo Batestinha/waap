@@ -44,7 +44,7 @@ const STATUS_COPY: Record<WhatsAppWebStatus['state'], { label: string; tone: 'ok
   failed: { label: 'Failed', tone: 'error' }
 };
 
-/** Account workspace tab that hosts WhatsApp Web; the old page path redirects there. */
+/** Account workspace tab that hosts the native UI; the old page path redirects there. */
 const WHATSAPP_WEB_PAGE_ALIAS = '/platform/whatsapp-web';
 const ACCOUNTS_PAGE_PATH = '/platform/whatsapp-accounts-providers';
 /** Chats has its own composer in the bottom-right corner, so the launcher sits above it there. */
@@ -56,7 +56,7 @@ export function whatsAppWebLauncherPlacement(pathname: string): 'chats' | 'defau
 
 /**
  * Where the floating launcher shows: on every page when the overlay setting is
- * on, except the dedicated WhatsApp Web tab, which already has a viewer.
+ * on, except the dedicated Native UI tab, which already has a viewer.
  * Keep an existing floating window mounted while navigating.
  */
 export function whatsAppWebLauncherVisible(input: { pathname: string; search: string; overlayEnabled: boolean; open: boolean }): boolean {
@@ -118,15 +118,15 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
         <div className={`whatsapp-web-overlay-root placement-${whatsAppWebLauncherPlacement(location.pathname)}`}>
           {!open ? (
             <div className="whatsapp-web-overlay-launcher">
-              <Tooltip title="Open WhatsApp Web floating window" placement="left">
+              <Tooltip title="Open the native UI in a floating window" placement="left">
                 <button
                   type="button"
                   className="whatsapp-web-overlay-button"
-                  aria-label="Open WhatsApp Web overlay"
+                  aria-label="Open native UI overlay"
                   onClick={() => setOpen(true)}
                 >
                   <span className="whatsapp-web-overlay-button-icon" aria-hidden="true"><MessageCircle size={18} /></span>
-                  <span className="whatsapp-web-overlay-button-label">WhatsApp Web</span>
+                  <span className="whatsapp-web-overlay-button-label">Native UI</span>
                   <span className={`whatsapp-web-status-dot ${tone}`} aria-hidden="true" />
                 </button>
               </Tooltip>
@@ -237,7 +237,7 @@ function WhatsAppWebFloatingWindow(props: {
       className={`whatsapp-web-floating layout-${overlay.layout ?? 'desktop'} ${overlay.minimized ? 'minimized' : ''} ${moving ? 'moving' : ''}`}
       style={style}
       role="dialog"
-      aria-label="WhatsApp Web"
+      aria-label="Native UI"
     >
       <header
         className="whatsapp-web-floating-titlebar"
@@ -261,10 +261,10 @@ function WhatsAppWebFloatingWindow(props: {
       >
         <span className="whatsapp-web-floating-app" aria-hidden="true"><WhatsAppQrIcon size={22} /></span>
         <span className="whatsapp-web-floating-heading">
-          <strong>{account || 'WhatsApp Web'}</strong>
+          <strong>{account || 'Native UI'}</strong>
           <span className="whatsapp-web-floating-subtitle">
             <span className={`whatsapp-web-status-dot ${status.tone}`} aria-hidden="true" />
-            <span>WhatsApp Web · {status.label}</span>
+            <span>Native UI · {status.label}</span>
             {mismatched ? <span className="whatsapp-web-floating-warning">· different account</span> : null}
           </span>
         </span>
@@ -277,13 +277,13 @@ function WhatsAppWebFloatingWindow(props: {
             { key: 'fit', icon: restore ? <Minimize2 size={16} /> : <Maximize2 size={16} />, label: restore ? 'Restore size' : 'Fit to screen', onClick: toggleFit },
             { key: 'page', icon: <ExternalLink size={16} />, label: 'Open full page', onClick: () => { props.onClose(); navigate(whatsAppWebPagePath(props.selectedBot.runtimeBindingId)); } }
           ] }}>
-            <Button type="text" size="small" className="whatsapp-web-window-control" icon={<MoreHorizontal size={17} />} aria-label="WhatsApp Web window options" />
+            <Button type="text" size="small" className="whatsapp-web-window-control" icon={<MoreHorizontal size={17} />} aria-label="Native UI window options" />
           </Dropdown> : null}
-          {control(overlay.minimized ? 'Restore WhatsApp Web overlay' : 'Minimize WhatsApp Web overlay', overlay.minimized ? <ChevronUp size={16} /> : <Minus size={16} />, toggleMinimized, '', overlay.minimized ? 'Restore' : 'Minimize (WhatsApp Web keeps running)')}
-          {control('Close WhatsApp Web overlay', <X size={16} />, props.onClose, 'close', 'Close (stops WhatsApp Web when no other view is open)')}
+          {control(overlay.minimized ? 'Restore native UI overlay' : 'Minimize native UI overlay', overlay.minimized ? <ChevronUp size={16} /> : <Minus size={16} />, toggleMinimized, '', overlay.minimized ? 'Restore' : 'Minimize (the native UI keeps running)')}
+          {control('Close native UI overlay', <X size={16} />, props.onClose, 'close', 'Close (the window closes when no other view is open)')}
         </div>
       </header>
-      {/* Stays mounted while minimized: the server stops WhatsApp Web when its last viewer disconnects. */}
+      {/* Stays mounted while minimized: the server closes the window when its last viewer disconnects. */}
       <div className="whatsapp-web-floating-body" hidden={overlay.minimized}>
           <RemoteWhatsAppWeb
             surface="overlay"
@@ -302,7 +302,7 @@ function WhatsAppWebFloatingWindow(props: {
           key={corner}
           type="button"
           className={`whatsapp-web-floating-resize-grip corner-${corner}`}
-          aria-label={corner === 'se' ? 'Resize WhatsApp Web overlay' : `Resize WhatsApp Web overlay from the ${CORNER_NAMES[corner]} corner`}
+          aria-label={corner === 'se' ? 'Resize native UI overlay' : `Resize native UI overlay from the ${CORNER_NAMES[corner]} corner`}
           onPointerDown={(event) => {
             event.preventDefault();
             event.stopPropagation();
