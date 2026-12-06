@@ -121,6 +121,11 @@ export class Ui {
     await this.adb.shellOk(['input', 'tap', String(Math.floor((x1 + x2) / 2)), String(Math.floor((y1 + y2) / 2))]);
   }
 
+  /** Scrolls the screen's content up by about half a display (a finger moving from y1 to y2). */
+  async swipe(x: number, y1: number, y2: number): Promise<void> {
+    await this.adb.shellOk(['input', 'swipe', String(x), String(y1), String(x), String(y2), '400']);
+  }
+
   async startApp(androidUser: number, app: AppSpec = APPS.whatsapp): Promise<void> {
     await this.adb.shellOk(['am', 'start', '--user', String(androidUser), '-n', app.launcher], { timeoutMs: 15_000 });
   }

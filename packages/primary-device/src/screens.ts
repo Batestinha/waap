@@ -151,7 +151,7 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
   if (has('skip_button') && has('next_button')) return { kind: 'business-setup', action: 'skip' };
   const businessName = visible.find((n) => /business name/i.test(n.text) || /business name/i.test(n.desc));
   // Settings and the profile page of a registered Business show its name too, never as a form.
-  const registered = ['me_tab_profile_info_name', 'profile_settings_row_text', 'fab', 'conversations_row_contact_name'].some(has);
+  const registered = ['me_tab_profile_info_name', 'profile_info_name', 'profile_settings_row_text', 'fab', 'conversations_row_contact_name'].some(has);
   if (businessName && !registered && visible.some((n) => n.editable)) {
     const category = visible.find((n) => n.clickable && /categor/i.test(`${n.text} ${n.desc}`));
     return { kind: 'business-profile', category: category ? (category.text || category.desc) : null };
@@ -167,6 +167,10 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
   }
   if (has('me_tab_profile_info_name')) {
     return { kind: 'settings', activeName: visible.find((n) => n.id === W + 'me_tab_profile_info_name')?.text ?? '' };
+  }
+  // Business's settings head the list with a profile row of its own ids (2.26.48, 12-06).
+  if (has('profile_info_name') && has('settings_account_info')) {
+    return { kind: 'settings', activeName: visible.find((n) => n.id === W + 'profile_info_name')?.text ?? '' };
   }
   if (has('add_account') || has('two_step_verification_preference')) return { kind: 'account-settings' };
   if (has('profile_settings_row_text')) return profileScreen(visible);

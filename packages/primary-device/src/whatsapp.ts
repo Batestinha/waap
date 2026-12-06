@@ -165,11 +165,45 @@ export class WhatsAppJourneys {
   /** The active account's profile name and phone digits (from its own profile page). */
   async activeProfile(androidUser: number): Promise<{ name: string | null; phoneDigits: string | null }> {
     await this.toSettings(androidUser);
+    if (this.app.app === 'business') return this.businessProfile();
     await this.clickItem('id', this.app.ids + 'menuitem_edit_profile');
     const profile = await this.expect(['profile'], 12_000, 'the profile page');
     await this.ui.key('KEYCODE_BACK');
     await this.expect(['settings'], 10_000, 'settings after the profile page');
     return { name: profile.name, phoneDigits: profile.phoneDigits };
+  }
+
+  /**
+   * Business: its settings' profile row opens the business profile editor, which shows the number
+   * in a "business_phone_number" row near its end. One-time sheets over it close with Not now.
+   */
+  private async businessProfile(): Promise<{ name: string | null; phoneDigits: string | null }> {
+    await this.clickItem('id', this.app.ids + 'profile_info');
+    let name: string | null = null;
+    let phoneDigits: string | null = null;
+    for (let step = 0; step < 10 && !phoneDigits; step++) {
+      await this.ui.pause(1_200);
+      const own = ownNodes((await this.screen()).nodes, this.app.pkg);
+      const byId = (id: string) => own.find((n) => n.id === this.app.ids + id);
+      const later = byId('secondary_button');
+      if (later?.text === 'Not now' && byId('primary_button')) {
+        await this.clickItem('id', this.app.ids + 'secondary_button');
+        continue;
+      }
+      name = byId('profile_header_business_name')?.text || name;
+      const row = byId('business_phone_number');
+      if (row) {
+        const index = own.indexOf(row);
+        const text = own.slice(index + 1, index + 6).find((n) => n.id === this.app.ids + 'row_text')?.text ?? '';
+        phoneDigits = digitsOf(row.desc) || digitsOf(text) || null;
+        break;
+      }
+      await this.ui.swipe(Math.floor(this.display.width / 2), Math.floor(this.display.height * 0.8), Math.floor(this.display.height * 0.3));
+    }
+    if (!phoneDigits) throw new JourneyError('The business profile shows no phone number.');
+    await this.ui.key('KEYCODE_BACK');
+    await this.expect(['settings'], 10_000, 'settings after the business profile');
+    return { name, phoneDigits };
   }
 
   /** The accounts WhatsApp of this user holds, from the account switcher. */
@@ -189,6 +223,8 @@ export class WhatsAppJourneys {
   async activate(androidUser: number, number: string): Promise<void> {
     const before = await this.activeProfile(androidUser);
     if (before.phoneDigits === number) return;
+    // Business slots hold one account each so far; its account switcher is not mapped.
+    if (this.app.app === 'business') throw new JourneyError(`${this.app.label} of Android user ${androidUser} holds another account.`, 'identity');
     await this.clickItem('id', this.app.ids + 'me_tab_profile_info_name_area');
     const switcher = await this.expect(['account-switcher'], 10_000, 'the account switcher');
     const row = switcher.accounts.find((a) => a.digits === number);

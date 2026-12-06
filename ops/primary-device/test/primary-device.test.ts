@@ -148,6 +148,11 @@ test("Business's profile setup after verification is a series of known steps", (
   const catalog = classify([w4b('top_container_title', 'Create a catalog'), w4b('onboarding_accept_button', 'Get started', { clickable: true, cls: 'android.widget.Button' }),
     w4b('onboarding_decline_button', 'Not now', { clickable: true, cls: 'android.widget.Button' })]);
   assert.deepEqual(catalog, { kind: 'offer', skip: 'Not now' });
+  // Business's settings: its own profile row ids.
+  const settings = classify([w4b('profile_info', '', { clickable: true }), w4b('profile_info_name', 'Test Bot 1'),
+    w4b('settings_linked_devices_row', '', { clickable: true, desc: 'Linked devices,Use WhatsApp on other devices' }),
+    w4b('settings_account_info', '', { clickable: true, desc: 'Account,Security notifications, change number' })]);
+  assert.deepEqual(settings, { kind: 'settings', activeName: 'Test Bot 1' });
 });
 
 test('a journey reads only its own app: the other WhatsApp in front is not its screen', () => {
