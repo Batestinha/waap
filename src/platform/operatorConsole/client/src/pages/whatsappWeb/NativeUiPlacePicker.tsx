@@ -36,14 +36,14 @@ export function NativeUiPlacePicker(props: { status: WhatsAppWebStatus | null; b
       key: place,
       icon: interactLocked(choice) ? <Lock size={15} /> : <text.Icon size={15} />,
       disabled: place !== current && !choice?.view,
-      label: <span className="whatsapp-web-mode-menu-item">
+      label: <span className="whatsapp-web-mode-menu-item native-ui-place-menu-item">
         <strong>{text.label}{choice?.recommended ? ' · Recommended' : ''}</strong>
         <small>{choice?.notice ?? text.description}</small>
       </span>
     };
   });
   const better = NATIVE_UI_PLACE_ORDER.find(place => place !== current && nativeUiChoice(status, place)?.recommended);
-  const button = <Button className="whatsapp-web-mode-button" type="text" size="small" loading={props.busy}
+  const button = <Button className="native-ui-place-button" type="text" size="small" loading={props.busy}
     icon={shown ? <shown.Icon size={15} /> : <Globe size={15} />} aria-label={`Native UI place: ${shown?.label ?? 'not open'}`}>
     {shown?.label ?? 'Choose a place'}<ChevronDown size={12} />
   </Button>;

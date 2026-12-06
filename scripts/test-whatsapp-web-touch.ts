@@ -19,10 +19,14 @@ async function main() {
     await remote.setContent(`<style>html,body{margin:0;height:100%;overflow:hidden}#list{height:calc(100% - 100px);overflow:auto;overscroll-behavior:contain}p{height:90px;margin:0;border-bottom:1px solid #ddd}button,input{height:40px;font-size:18px}</style><div id="list">${Array.from({ length: 80 }, (_, i) => `<p>Example conversation ${i}</p>`).join('')}</div><button id="tap">Open conversation</button><input id="composer" aria-label="Message"><script>window.taps=0;window.menus=0;document.querySelector('#tap').onclick=()=>window.taps++;document.addEventListener('contextmenu',e=>{e.preventDefault();window.menus++})</script>`);
     const remoteCdp = await remote.createCDPSession();
     const service = new OperatorConsoleWhatsAppWebSessionService({} as never, {} as never) as any;
-    // The session service hands input to its engine; this one drives the remote page directly (no WhatsApp Web, so no open()).
-    const engine = LocalWhatsAppWebEngine.attach({ browser: remoteBrowser, page: remote, host: service.engineHost(() => true), media: false }) as any;
+    // The session service hands input to the engine of the window the viewer controls; this one drives the remote page
+    // directly (no WhatsApp Web, so no open()). One Secondary window, as a finished start leaves it.
+    const lane: any = { key: 'web:fixture', whatsAppSessionId: 'fixture', display: 'web', engine: null, epoch: 0, starting: null, controllerViewerId: null,
+        interactiveSurface: null, lastFrame: null, lastError: null, locationRequest: null, lastInputAt: 0 };
+    service.lanes.set(lane.key, lane);
+    const engine = LocalWhatsAppWebEngine.attach({ browser: remoteBrowser, page: remote, host: service.engineHost(lane, () => true), media: false }) as any;
     engine.cdp = remoteCdp;
-    service.engine = engine;
+    lane.engine = engine;
     const client = await browser.newPage();
     await client.setViewport({ width: 412, height: 915, isMobile: true, hasTouch: true });
     const errors: string[] = [], inputs: any[] = [];
@@ -40,7 +44,7 @@ async function main() {
         try {
             if (delay)
                 await sleep(delay);
-            service.controllerViewerId = input.viewerId;
+            lane.controllerViewerId = input.viewerId;
             const result = await service.dispatchInput(input);
             inputs.push(input);
             return result;
@@ -61,7 +65,7 @@ async function main() {
     await client.setRequestInterception(true);
     client.on('request', request => { void request.respond({ status: 200, ...(assets[new URL(request.url()).pathname] ?? { contentType: 'text/html', body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/fixture.js"></script><script src="/client.js"></script>' }) }); });
     await client.goto('http://127.0.0.1:18765/platform/whatsapp-accounts-providers?account=fixture&tab=web', { waitUntil: 'networkidle0' });
-    await client.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open WhatsApp Web')!.click());
+    await client.evaluate(() => [...document.querySelectorAll('button')].find(n => n.textContent === 'Open native UI')!.click());
     await client.waitForSelector('.whatsapp-web-frame');
     await client.click('.whatsapp-web-mode-button');
     await client.locator('.whatsapp-web-mode-menu-item ::-p-text(Interact)').click();
