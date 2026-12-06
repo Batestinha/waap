@@ -1415,6 +1415,20 @@ async function main(): Promise<void> {
       }
       return transport.setFavoriteStickers(files, favorite);
     },
+    listFavoriteStickerIds: async () => {
+      if (!transport.listFavoriteStickers) {
+        throw new Error('The active WhatsApp transport cannot list favourite stickers.');
+      }
+      const ids: string[] = [];
+      // The daemon pages 30 at a time; the page cap only stops a provider that never says it is done.
+      for (let offset = 0, page = 0; page < 200; page += 1) {
+        const result = await transport.listFavoriteStickers(offset);
+        ids.push(...result.items.map((item) => item.id));
+        if (!result.hasMore || result.nextOffset <= offset) break;
+        offset = result.nextOffset;
+      }
+      return ids;
+    },
     archivedStickers: {
       list: (input) => chatArchive.listVisibleStickerMedia(input),
       download: async (chatId, mediaId) => {

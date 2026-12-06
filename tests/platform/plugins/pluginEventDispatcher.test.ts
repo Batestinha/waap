@@ -1131,6 +1131,64 @@ describe('PluginEventDispatcher', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.account.stickers.unfavorited', metadataJson: { count: 1 } }));
   });
 
+  it('lists the bot account\'s favourite stickers for an enabled plugin without auditing the read', async () => {
+    const setFavoriteStickers = vi.fn(async (files: unknown[]) => ({ count: files.length }));
+    const listFavoriteStickerIds = vi.fn(async () => ['a'.repeat(64), 'b'.repeat(64)]);
+    const audit = auditMock();
+    const manager = managerMock({ enabled: { 'sticker.plugin': true } });
+    const checks = vi.fn();
+    const dispatcher = dispatcherFor({
+      plugins: [{
+        manifest: manifest('sticker.plugin', ['participant.change']),
+        registerHooks: (context) => ({
+          async onParticipantChange() {
+            await expect(context.accountStickers!.listFavorites!({ scopeId: 'scope-1' })).resolves.toEqual({ ids: ['a'.repeat(64), 'b'.repeat(64)] });
+            manager.isEnabled.mockResolvedValueOnce(false);
+            await expect(context.accountStickers!.listFavorites!({ scopeId: 'scope-2' })).rejects.toThrow('not enabled in scope scope-2');
+            checks();
+          }
+        })
+      }],
+      manager,
+      actionExecutor: actionExecutorMock(),
+      audit,
+      setFavoriteStickers,
+      listFavoriteStickerIds
+    });
+    await dispatcher.dispatchParticipantChange({
+      event: { id: 'join-4', chatId: 'group@g.us', affectedWids: ['new@c.us'], action: 'join', timestamp: new Date() },
+      botIdentityIds: []
+    });
+    expect(checks).toHaveBeenCalledTimes(1);
+    expect(listFavoriteStickerIds).toHaveBeenCalledTimes(1);
+    expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({ action: expect.stringContaining('plugin.account.stickers') }));
+  });
+
+  it('leaves listFavorites undefined when the host cannot list favourites', async () => {
+    const checks = vi.fn();
+    const dispatcher = dispatcherFor({
+      plugins: [{
+        manifest: manifest('sticker.plugin', ['participant.change']),
+        registerHooks: (context) => ({
+          async onParticipantChange() {
+            expect(context.accountStickers).toBeDefined();
+            expect(context.accountStickers!.listFavorites).toBeUndefined();
+            checks();
+          }
+        })
+      }],
+      manager: managerMock({ enabled: { 'sticker.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      audit: auditMock(),
+      setFavoriteStickers: vi.fn()
+    });
+    await dispatcher.dispatchParticipantChange({
+      event: { id: 'join-5', chatId: 'group@g.us', affectedWids: ['new@c.us'], action: 'join', timestamp: new Date() },
+      botIdentityIds: []
+    });
+    expect(checks).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects multi-document archive export outside the active plugin scope', async () => {
     const exportChatArchiveSet = vi.fn();
     const onParticipantChange = vi.fn();
@@ -1275,6 +1333,7 @@ function dispatcherFor(input: {
   exportChatArchiveSet?: ReturnType<typeof vi.fn> | undefined;
   archivedStickers?: { list: ReturnType<typeof vi.fn>; download: ReturnType<typeof vi.fn> } | undefined;
   setFavoriteStickers?: ReturnType<typeof vi.fn> | undefined;
+  listFavoriteStickerIds?: ReturnType<typeof vi.fn> | undefined;
   mediaStoreFactory?: ((pluginId: string) => unknown) | undefined;
   services?: PluginServiceRegistryProvider | undefined;
   hostPollsFor?: ((plugin: BotPlugin) => { polls: { publish: ReturnType<typeof vi.fn>; reconcile: ReturnType<typeof vi.fn> };
@@ -1323,6 +1382,7 @@ function dispatcherFor(input: {
     ...(input.exportChatArchiveSet ? { exportChatArchiveSet: input.exportChatArchiveSet as never } : {}),
     ...(input.archivedStickers ? { archivedStickers: input.archivedStickers as never } : {}),
     ...(input.setFavoriteStickers ? { setFavoriteStickers: input.setFavoriteStickers as never } : {}),
+    ...(input.listFavoriteStickerIds ? { listFavoriteStickerIds: input.listFavoriteStickerIds as never } : {}),
     ...(input.mediaStoreFactory ? { mediaStoreFactory: input.mediaStoreFactory as never } : {}),
     ...(input.services ? { services: input.services as never } : {}),
     ...(input.hostPollsFor ? { hostPollsFor: input.hostPollsFor as never } : {})
