@@ -527,8 +527,8 @@ type carouselRequest struct {
 	IdempotencyKey string `json:"idempotencyKey"`
 	// StanzaID is the ID a flow prompt reserved for this carousel; replies quote it.
 	StanzaID string `json:"stanzaId"`
-	Body           string `json:"body"`
-	Cards          []struct {
+	Body     string `json:"body"`
+	Cards    []struct {
 		ImageID     string `json:"imageId"`
 		Description string `json:"description"`
 		Choices     []struct {

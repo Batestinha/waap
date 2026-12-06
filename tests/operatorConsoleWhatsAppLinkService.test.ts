@@ -1426,8 +1426,8 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
             providerId: 'baileys',
             status: 'unlinked',
             linked: false,
-            effectiveFeatures: expect.arrayContaining(['setGroupMemberTag', 'addParticipantsWithHistory']),
-            coveredByHigherPriorityFeatures: expect.arrayContaining(['leaveGroup']),
+            effectiveFeatures: expect.arrayContaining(['canSendGroupHistoryBundle', 'addParticipantsWithHistory']),
+            coveredByHigherPriorityFeatures: expect.arrayContaining(['leaveGroup', 'setGroupMemberTag']),
             authPath: '/app/data/baileys_auth/sessions/session-a'
           })
         ]
@@ -1812,7 +1812,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(db.rows.get('session-a')?.logs).toContain(
       'baileys secondary-provider linker failed without changing the primary session: late websocket failure'
     );
-    expect(db.rows.get('session-a')?.logs).toContain('Preserved linked web provider status after linker failure');
+    expect(db.rows.get('session-a')?.logs).toContain('Preserved linked baileys provider status after linker failure');
   });
 
   it('stores provider metadata from linker pairing code messages', async () => {

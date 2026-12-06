@@ -22,21 +22,21 @@ import (
 )
 
 type nativeAccountRequest struct {
-	Kind        string `json:"kind"`
-	Field       string `json:"field"`
-	Value       string `json:"value"`
-	Seconds     int    `json:"seconds"`
-	Text        string `json:"text"`
-	Emoji       string `json:"emoji"`
-	Code        string `json:"code"`
-	Username    string `json:"username"`
-	Key         string `json:"key"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Channel     string `json:"channel"`
-	PostID      string `json:"postId"`
-	ServerID    int    `json:"serverId"`
-	Reaction    string `json:"reaction"`
+	Kind        string   `json:"kind"`
+	Field       string   `json:"field"`
+	Value       string   `json:"value"`
+	Seconds     int      `json:"seconds"`
+	Text        string   `json:"text"`
+	Emoji       string   `json:"emoji"`
+	Code        string   `json:"code"`
+	Username    string   `json:"username"`
+	Key         string   `json:"key"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Channel     string   `json:"channel"`
+	PostID      string   `json:"postId"`
+	ServerID    int      `json:"serverId"`
+	Reaction    string   `json:"reaction"`
 	Mode        string   `json:"mode"`
 	Contacts    []string `json:"contacts"`
 	Contact     string   `json:"contact"`

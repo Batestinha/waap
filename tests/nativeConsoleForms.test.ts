@@ -30,7 +30,7 @@ describe('the selected account’s paperclip', () => {
     for (const id of ['privacy.set', 'timer.set', 'channel.create', 'status.audience.set']) expect(() => requireNativeOperation('account', id)).not.toThrow();
     expect(nativeCapabilityCatalog('en').filter(item => item.route !== 'cloud' && item.id !== 'published-form').every(item => item.enabled)).toBe(true);
     expect(() => requireNativeOperation('message', 'no-such-control')).toThrow('Unknown native operation');
-    expect(menu.find(item => item.id === 'carousel')).toMatchObject({ enabled: false, unavailableReason: expect.stringContaining('WhatsApp Web') });
+    expect(menu.find(item => item.id === 'carousel')).toMatchObject({ enabled: false, unavailableReason: 'No connected provider has this sending method enabled.' });
     expect(controls(true, [...methods, 'sendNativeWebMessage']).find(item => item.id === 'carousel')).toMatchObject({ enabled: true });
     expect(menu.find(item => item.id === 'published-form')).toMatchObject({ enabled: false, unavailableReason: expect.stringContaining('verified WhatsApp Business account') });
     expect(() => requireNativeOperation('message', 'published-form')).toThrow();

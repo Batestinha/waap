@@ -243,7 +243,8 @@ describe('app server runtime admin actions', () => {
     });
     const baileys = status.transport.components.find((component) => component.providerId === 'baileys');
     expect(baileys?.features).toContain('sendText');
-    expect(baileys?.effectiveFeatures).toContain('setGroupMemberTag');
+    // Group member tags moved to whatsmeow on 12-04; Baileys still holds group history.
+    expect(baileys?.coveredByHigherPriorityFeatures).toContain('setGroupMemberTag');
     expect(baileys?.effectiveFeatures).toContain('canSendGroupHistoryBundle');
     expect(baileys?.effectiveFeatures).not.toContain('sendText');
     // The console viewer's Web link is not a bot transport component.
