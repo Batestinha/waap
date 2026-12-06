@@ -25,6 +25,13 @@ export interface PluginEnabledScope { scopeId: string; kind: string; name: strin
 export interface PluginAccountStickers {
   /** Favourites (or unfavourites) 1–30 WebP stickers on the bot account. Audited. */
   setFavorite(input: { scopeId: string; files: TransportFile[]; favorite: boolean }): Promise<{ count: number }>;
+  /**
+   * Core API 0.3.71: the favourite stickers the bot account has now, as the lowercase hex SHA-256 of each sticker
+   * file (the same bytes `setFavorite` was given). WhatsApp keeps favourites with the account, so they can vanish
+   * when the account is registered again on a new primary device; compare this list with what you favourited.
+   * Throws while WhatsApp can't sync the favourites. Hosts before 0.3.71 leave it undefined.
+   */
+  listFavorites?(input: { scopeId: string }): Promise<{ ids: string[] }>;
 }
 
 export interface IntegrationCommandContext<Configuration> extends PluginCommandContext, PluginStateContext, PluginJobContext {

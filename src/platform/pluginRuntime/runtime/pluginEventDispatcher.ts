@@ -237,6 +237,8 @@ export interface PluginEventDispatcherDeps {
   exportChatArchiveSet?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocumentSet>) | undefined;
   /** Host transport hook for the audited `accountStickers` plugin capability. */
   setFavoriteStickers?: ((files: TransportFile[], favorite: boolean) => Promise<{ count: number }>) | undefined;
+  /** Host transport hook for `accountStickers.listFavorites`: every favourite sticker's file SHA-256 (hex). */
+  listFavoriteStickerIds?: (() => Promise<string[]>) | undefined;
   /** Host archive source for the scope-checked `archivedStickers` plugin capability. */
   archivedStickers?: ArchivedStickerSource | undefined;
   ensureChatArchivePolicyForScope?: ((scopeId: string) => Promise<ChatArchivePolicy>) | undefined;
@@ -1156,9 +1158,19 @@ export class PluginEventDispatcher {
 
   private accountStickersFor(
     pluginId: string,
-    setFavoriteStickers: (files: TransportFile[], favorite: boolean) => Promise<{ count: number }>
+    setFavoriteStickers: (files: TransportFile[], favorite: boolean) => Promise<{ count: number }>,
+    listFavoriteStickerIds?: () => Promise<string[]>
   ): PluginAccountStickers {
     return {
+      ...(listFavoriteStickerIds ? {
+        // Read-only, so not audited: the ids are hashes of files the account already holds.
+        listFavorites: async (input: { scopeId: string }) => {
+          if (!(await this.deps.pluginManager.isEnabled(pluginId, input.scopeId))) {
+            throw new Error(`Plugin ${pluginId} is not enabled in scope ${input.scopeId}`);
+          }
+          return { ids: await listFavoriteStickerIds() };
+        }
+      } : {}),
       setFavorite: async (input) => {
         if (!(await this.deps.pluginManager.isEnabled(pluginId, input.scopeId))) {
           throw new Error(`Plugin ${pluginId} is not enabled in scope ${input.scopeId}`);
@@ -1364,7 +1376,7 @@ export class PluginEventDispatcher {
         }
       } : {}),
       ...(this.deps.archivedStickers ? { archivedStickers: this.archivedStickersFor(pluginId, this.deps.archivedStickers) } : {}),
-      ...(this.deps.setFavoriteStickers ? { accountStickers: this.accountStickersFor(pluginId, this.deps.setFavoriteStickers) } : {}),
+      ...(this.deps.setFavoriteStickers ? { accountStickers: this.accountStickersFor(pluginId, this.deps.setFavoriteStickers, this.deps.listFavoriteStickerIds) } : {}),
       ...(this.deps.ensureChatArchivePolicyForScope ? { ensureChatArchivePolicyForScope: this.deps.ensureChatArchivePolicyForScope } : {}),
       ...(this.deps.createGroup ? { createGroup: this.deps.createGroup } : {}),
       ...(this.deps.registerManagedGroup ? { registerManagedGroup: this.deps.registerManagedGroup } : {}),
