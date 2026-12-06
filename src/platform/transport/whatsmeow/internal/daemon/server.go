@@ -6859,6 +6859,7 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 		writeSendError(w, err)
 		return
 	}
+	s.observeSentImage(r.Context(), client, chat, response.ID, message)
 	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
 }
 

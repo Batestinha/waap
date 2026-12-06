@@ -66,6 +66,72 @@ type sentEventStore interface {
 	ReadSentEvent(ctx context.Context, accountID, stanzaID string) ([]byte, bool, error)
 }
 
+// sentImageStore keeps the media references of images this account sent, which carousel cards reuse as headers.
+type sentImageStore interface {
+	SaveSentImage(ctx context.Context, accountID, chatID, stanzaID string, image []byte) error
+	ReadSentImage(ctx context.Context, accountID, stanzaID string) ([]byte, bool, error)
+}
+
+// carouselCardImage reduces an image message to what a carousel card header carries, or nil when it cannot head one.
+func carouselCardImage(raw *waE2E.Message) *waE2E.ImageMessage {
+	if raw.GetEphemeralMessage() != nil {
+		raw = raw.GetEphemeralMessage().GetMessage()
+	}
+	image := raw.GetImageMessage()
+	if image == nil || image.GetViewOnce() || image.GetDirectPath() == "" || len(image.GetMediaKey()) == 0 {
+		return nil
+	}
+	card := proto.Clone(image).(*waE2E.ImageMessage)
+	card.Caption = nil
+	card.ContextInfo = nil
+	return card
+}
+
+// observeSentImage keeps the media reference of an image this account just sent. The journal does not record own
+// media sends and forgets everything on restart; a plugin's staged image must still head a carousel card later.
+func (s *Server) observeSentImage(ctx context.Context, client *whatsmeow.Client, chat types.JID, stanzaID types.MessageID, message *waE2E.Message) {
+	card := carouselCardImage(message)
+	if card == nil || stanzaID == "" {
+		return
+	}
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		return
+	}
+	store, ok := registry.(sentImageStore)
+	if !ok {
+		return
+	}
+	encoded, err := proto.Marshal(card)
+	if err == nil {
+		err = store.SaveSentImage(ctx, accountID, chat.String(), string(stanzaID), encoded)
+	}
+	if err != nil {
+		client.Log.Warnf("Could not keep a sent image for carousel cards: %v", err)
+	}
+}
+
+// sentImage returns a kept image this account sent, reduced to a card header.
+func (s *Server) sentImage(ctx context.Context, stanzaID string) *waE2E.ImageMessage {
+	registry, accountID, err := s.pollRegistryAndAccount()
+	if err != nil {
+		return nil
+	}
+	store, ok := registry.(sentImageStore)
+	if !ok {
+		return nil
+	}
+	encoded, found, err := store.ReadSentImage(ctx, accountID, stanzaID)
+	if err != nil || !found {
+		return nil
+	}
+	var image waE2E.ImageMessage
+	if proto.Unmarshal(encoded, &image) != nil {
+		return nil
+	}
+	return carouselCardImage(&waE2E.Message{ImageMessage: &image})
+}
+
 func callLinkMedia(link string) string {
 	switch {
 	case strings.HasPrefix(link, callLinkPrefix+"voice/"):
@@ -479,19 +545,18 @@ func (s *Server) carouselImage(ctx context.Context, client *whatsmeow.Client, ch
 	if err != nil {
 		return nil, err
 	}
-	entry, found := s.journalEntry(target)
-	raw := entry.raw
-	if raw.GetEphemeralMessage() != nil {
-		raw = raw.GetEphemeralMessage().GetMessage()
+	// Images others sent come from the recent-message journal; the account's own come from the kept sent images.
+	if entry, found := s.journalEntry(target); found {
+		if card := carouselCardImage(entry.raw); card != nil {
+			return card, nil
+		}
 	}
-	image := raw.GetImageMessage()
-	if !found || image == nil || image.GetViewOnce() || image.GetDirectPath() == "" || len(image.GetMediaKey()) == 0 {
-		return nil, errors.New("the native session does not hold this image message from the conversation")
+	if target.fromMe {
+		if card := s.sentImage(ctx, target.stanzaID); card != nil {
+			return card, nil
+		}
 	}
-	card := proto.Clone(image).(*waE2E.ImageMessage)
-	card.Caption = nil
-	card.ContextInfo = nil
-	return card, nil
+	return nil, errors.New("the native session does not hold this image message from the conversation")
 }
 
 func carouselChatJID(raw string) (types.JID, error) {
