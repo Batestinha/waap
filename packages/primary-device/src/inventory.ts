@@ -60,14 +60,21 @@ export class Inventory {
 
   /** The first slot a new account can go into, or the requested one when it is usable. */
   freeSlot(requested?: string): Slot | undefined {
+    // A logged-out slot can take a number again when asked for by key (its app no longer holds that
+    // account); otherwise it keeps the record of the account WhatsApp logged out.
     const usable = (slot: Slot) => {
-      if (slot.state !== 'free') return false;
+      if (slot.state !== 'free' && !(slot.state === 'logged-out' && slot.key === requested)) return false;
       if (slot.index === 1) return true;
-      return this.slots.some((s) => s.androidUser === slot.androidUser && s.index === 1 && s.state === 'registered');
+      return this.otherRegistered(slot);
     };
     const candidates = requested ? this.slots.filter((s) => s.key === requested) : this.slots;
     const slot = candidates.find(usable);
     return slot ? { ...slot } : undefined;
+  }
+
+  /** Whether the slot's app already holds another account, so a new one is added as its second. */
+  otherRegistered(slot: Pick<Slot, 'key' | 'androidUser'>): boolean {
+    return this.slots.some((s) => s.androidUser === slot.androidUser && s.key !== slot.key && s.state === 'registered');
   }
 
   update(key: string, patch: Partial<Omit<Slot, 'key' | 'androidUser' | 'index'>>): Slot {
