@@ -96,7 +96,7 @@ export const selectionRecord = (text: string): Buffer => record(RECORD.selection
 /** The bridge on the host: frames out, input in. Reconnects on its own. */
 export class ViewportBridge {
   private socket: Socket | null = null;
-  private buffer = Buffer.alloc(0);
+  private buffer: Buffer = Buffer.alloc(0);
   private retry: NodeJS.Timeout | undefined;
   private stopped = false;
   width = 0;

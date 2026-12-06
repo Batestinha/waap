@@ -32,7 +32,7 @@ class FakeBridge {
   private client: Socket | null = null;
   private readonly server = createServer((socket) => {
     this.client = socket;
-    let buffer = Buffer.alloc(0);
+    let buffer: Buffer = Buffer.alloc(0);
     socket.on('data', (chunk: Buffer) => {
       buffer = Buffer.concat([buffer, chunk]);
       while (buffer.length >= 5 && buffer.length >= 4 + buffer.readUInt32LE(0)) {
