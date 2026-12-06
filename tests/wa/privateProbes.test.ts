@@ -643,10 +643,10 @@ describe('WhatsApp private probes', () => {
     });
   });
 
-  it('limits transport page evaluation to the signed probes and the public WA-JS adapter', () => {
+  it('limits transport page evaluation to the signed probes', () => {
+    // The public WA-JS adapter (whatsappWebLibrary.ts) left with the bots' Web provider.
     const offenders = sourceFiles(join(process.cwd(), 'src/platform/transport'))
       .filter((filePath) => !filePath.replaceAll('\\', '/').includes('/privateProbes/'))
-      .filter((filePath) => !filePath.endsWith('/whatsappWebLibrary.ts'))
       .flatMap((filePath) => {
         const source = readFileSync(filePath, 'utf8');
         return /(?:pupPage|page|client\.pupPage)\.evaluate\s*\(/.test(source)
