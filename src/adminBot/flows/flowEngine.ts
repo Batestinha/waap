@@ -2435,7 +2435,7 @@ export class FlowEngine {
         : resolved);
       return true;
     }
-    if (step.kind === 'confirmation' && step.confirmationMode === 'tap') {
+    if (step.kind === 'confirmation' && currentStepPromptDelivery(state)?.confirmationMode === 'tap') {
       if (lock.selectedOptions.length !== 1 || lock.selectedOptions[0]?.id !== 'confirm') return false;
       await this.applyFlowResolution(session, definition, state, await resolveFlowStepInputForEngine(definition, state, 'CONFIRM'));
       return true;
@@ -3540,7 +3540,8 @@ export class FlowEngine {
       const canUseNative = transport.sendNativePrompt && /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(session.chatId)
         && state.data[TYPED_ONLY_DATA_KEY] !== true
         && !assistantFlowOwner(state.data) && !step.promptMessageForState && !step.promptSendOptionsForState && !step.mentionedWidsForState;
-      if (step.kind === 'confirmation' && step.confirmationMode === 'tap' && !dispatchingState.promptDelivery!.confirmationMode) {
+      // The engine decides how to ask for a confirmation: a tap wherever a native button can be sent, else typed CONFIRM.
+      if (step.kind === 'confirmation' && !dispatchingState.promptDelivery!.confirmationMode) {
         const eligible = canUseNative && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'confirm' },
           question: step.promptForState?.(state) ?? step.prompt, options: [{ id: 'confirm', number: 1, label: definition.t('core.flow.native.confirm') }], t: definition.t });
         const next: FlowState = { ...dispatchingState, promptDelivery: { ...dispatchingState.promptDelivery!, confirmationMode: eligible ? 'tap' : 'typed' } };
@@ -3810,7 +3811,10 @@ export class FlowEngine {
     const message = frozenMessage ?? await step.promptMessageForState?.(state);
     const question = message?.text ?? step.promptForState?.(state) ?? step.prompt;
     const draft = step.kind === 'form' ? state.formDraft : undefined;
-    const prompt = draft?.mode === 'text' ? [question, formFieldPrompt(draft, definition.t)].join('\n\n') : question;
+    const confirmTap = step.kind === 'confirmation' && currentStepPromptDelivery(state)?.confirmationMode === 'tap';
+    const prompt = draft?.mode === 'text' ? [question, formFieldPrompt(draft, definition.t)].join('\n\n')
+      : confirmTap ? [question, definition.t(canNavigateBack(state) ? 'core.flow.native.confirmHelpWithBack' : 'core.flow.native.confirmHelp')].join('\n\n')
+      : question;
     const mentionedWids = [...new Set([...(step.mentionedWidsForState?.(state) ?? []), ...(message?.mentionedWids ?? [])])];
     const stepSendOptions = step.promptSendOptionsForState?.(state);
     const promptSendOptions = message?.inlineMentions || message?.mentionAll || message?.groupMentions?.length ? { ...stepSendOptions,
@@ -3843,7 +3847,8 @@ export class FlowEngine {
         subjectId: session.id,
         question: step.kind === 'choice' ? [prompt, flowNavigationHelp(step, state, definition.t)].filter(Boolean).join('\n\n') : prompt,
         ...(step.kind === 'choice' && state.data[TYPED_ONLY_DATA_KEY] === true ? { presentation: 'text' as const } : {}),
-        ...(step.kind === 'choice' && step.carousel ? { nativeSpec: { kind: 'carousel' as const, cards: step.carousel.cards } } : {}),
+        ...(step.kind === 'choice' && (step.carousel ?? optionImageCards(step, definition.t, state))
+          ? { nativeSpec: { kind: 'carousel' as const, cards: step.carousel?.cards ?? optionImageCards(step, definition.t, state)! } } : {}),
         ...(nativeConfirm ? { nativeSpec: { kind: 'confirm' as const } } : {}),
         ...(draft?.mode === 'native' ? { nativeSpec: { kind: 'form' as const, fields: draft.fields } } : {}),
         ...(step.kind === 'choice' && promptDelivery?.prefaceText ? { prefaceText: promptDelivery.prefaceText, prefaceMentions: promptDelivery.prefaceMentions } : {}),
@@ -4389,8 +4394,9 @@ function persistedPromptHasExactBackControl(options: unknown, lockedOptionIds: u
     && isBackControlOption(option);
 }
 
+/** Whether a step may be delivered as a FlowPrompt; the engine sends every confirmation it can as a tap. */
 function usesManagedPrompt(step: FlowStep): boolean {
-  return step.kind === 'choice' || step.kind === 'form' || (step.kind === 'confirmation' && step.confirmationMode === 'tap');
+  return step.kind === 'choice' || step.kind === 'form' || step.kind === 'confirmation';
 }
 
 /**
@@ -4461,6 +4467,22 @@ function flowPromptOptionsForStep(
   return step.backOptionPosition === 'last'
     ? [...businessOptions, ...controls, backOption]
     : [backOption, ...businessOptions, ...controls];
+}
+
+/**
+ * A choice whose every option has an image can be shown as a carousel, one card per option. Navigation controls have
+ * no image, so a step that offers them keeps its ordinary presentation.
+ */
+function optionImageCards(step: FlowStep, t: TranslateFn, state: FlowState) {
+  const options = step.options ?? [];
+  if (options.length < 2 || options.length > 10 || options.some((option) => !option.imageId)) return undefined;
+  const offered = flowPromptOptionsForStep(step, state, t);
+  if (offered.length !== options.length) return undefined;
+  return options.map((option, index) => ({
+    imageId: option.imageId!,
+    description: option.description || option.label,
+    optionIds: [offered[index]!.id]
+  }));
 }
 
 function businessFlowOptionIndex(optionId: string): number | undefined {

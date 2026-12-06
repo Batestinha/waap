@@ -2246,10 +2246,13 @@ async function buildFlowPromptDeliveryPlan(
     const supportedTarget = /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(targetChatId) || (carousel && targetChatId.endsWith('@g.us'));
     const nativeEligible = !input.nativeRefused && (carousel ? transport.sendNativeWebMessage : transport.sendNativePrompt) && input.presentation === 'auto' &&
       supportedTarget && input.recipientWids.length === 1 && input.eligibleVoterIdentityIds.length === 1 &&
-      !hasFreeText && !input.resultPrompt && input.selectionRule === PollSelectionRule.SINGLE &&
+      // An open choice goes native only as buttons, which every WhatsApp client shows. A list WhatsApp Web cannot
+      // show would hide the question, and the person's typed reply would be taken as their own answer.
+      (!hasFreeText || input.visibleOptions.length <= 3) && !input.resultPrompt && input.selectionRule === PollSelectionRule.SINGLE &&
       !input.mentionedWids.length && Object.keys(input.questionSendOptions ?? {}).every(k => ['idempotencyKey','requiredRemoteChatId'].includes(k));
     const content = nativeEligible && nativeFlowPrompt({
-      binding: input.binding, spec: input.nativeSpec, question: input.question, options: input.visibleOptions, t: input.t
+      binding: input.binding, spec: input.nativeSpec, options: input.visibleOptions, t: input.t,
+      question: hasFreeText ? [input.question, input.t('core.flow.native.typeOwn')].join('\n\n') : input.question
     });
     const renderable = content && (content.prompt.kind !== 'carousel' ||
       await transport.canRenderNativeCarousel?.(targetChatId, content.prompt.cards.map(card => card.imageId)).catch(() => false));
