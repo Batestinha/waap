@@ -1173,6 +1173,7 @@ export class FlowEngine {
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
     resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
+    promptsCreatedBefore?: Date | undefined;
   }): Promise<FlowPromptObservationResult> {
     const commandPassthroughPurposes = [...this.promptHandlers].flatMap(([purpose, registrations]) =>
       registrations.some(registration => registration.options.commandsPassThrough) ? [purpose] : []);

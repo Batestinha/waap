@@ -55,6 +55,19 @@ describe('routeReplyOrCommand flow prompt replies', () => {
     expect(commandRouter.route).not.toHaveBeenCalled();
   });
 
+  it('matches private text only against prompts that were open when the platform received it', async () => {
+    const observePlainReply = vi.fn().mockResolvedValue({ handled: false });
+    const receivedAt = new Date('2026-06-10T00:00:00.000Z');
+    await routeReplyOrCommand({
+      message: message({ body: 'Plan the club day', context: 'private', chatId: 'owner@c.us', senderWid: 'owner@c.us' }),
+      commandRouter: commandRouterStub(),
+      flowLookup: flowLookup({ observePlainReply }),
+      transport: new MockTransportAdapter(),
+      receivedAt
+    });
+    expect(observePlainReply).toHaveBeenCalledWith(expect.objectContaining({ promptsCreatedBefore: receivedAt }));
+  });
+
   it('accepts quoted flow prompt replies in private chats', async () => {
     const transport = new MockTransportAdapter();
     const lock = flowPromptLock();

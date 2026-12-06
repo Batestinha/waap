@@ -205,7 +205,9 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     peer = '12025550144@c.us',
     wrong = '12025550145@c.us';
   const actor = binding + '-actor',
-    other = binding + '-other';
+    other = binding + '-other',
+    asker = binding + '-asker',
+    askerWid = '12025550146@c.us';
   const transport = Object.assign(new MockTransportAdapter(), { sendNativePrompt: vi.fn() });
   beforeAll(async () => {
     db = new PrismaClient({ datasourceUrl: url! });
@@ -218,7 +220,8 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     });
     for (const [id, wid] of [
       [actor, peer],
-      [other, wrong]
+      [other, wrong],
+      [asker, askerWid]
     ] as const)
       await db.waIdentity.create({ data: { id, wid, aliases: { create: [{ wid, source: 'test' }] } } });
     manager = new FlowPromptManager(db, undefined, undefined, t, binding);
@@ -231,7 +234,7 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
       where: { type: 'whatsapp.native.intent.v1', payloadJson: { path: ['binding'], equals: binding } }
     });
     await db.whatsAppAccount.delete({ where: { id: binding } });
-    await db.waIdentity.deleteMany({ where: { id: { in: [actor, other] } } });
+    await db.waIdentity.deleteMany({ where: { id: { in: [actor, other, asker] } } });
     await db.$disconnect();
   });
   it('saves an early reply, preserves original values after menu reordering and consumes a replay only once', async () => {
@@ -353,6 +356,46 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     expect(prompt.status).toBe('OPEN');
     // The parent stays reserved, so the recipient's reply still finds this prompt.
     expect(await manager.observeNativeReply(incoming(peer, prompt.nativeStanzaId!, 'w2'), transport)).toMatchObject({ handled: true, locked: true });
+  });
+  it('takes typed text as the answer to a form that offers it, never the form\'s own echo or the request that asked it', async () => {
+    transport.sendNativePrompt.mockReset()
+      .mockImplementation(async (chat, _prompt, key) => ({ messageId: 'true_' + chat + '_' + nativeFlowStanza(key) }));
+    // When the platform received the request that made the assistant ask.
+    const received = new Date(Date.now() - 1_000);
+    const input = {
+      purpose: binding + '.assistant-question',
+      question: 'Two quick questions first:',
+      nativeSpec: { kind: 'form' as const, fields: [
+        { id: 'q1', label: 'Which day?', required: false as const, multiple: false as const,
+          choices: [{ id: 'q1o1', title: 'Saturday' }, { id: 'q1o2', title: 'Sunday' }] },
+        { id: 'q2', label: 'Which crag?', required: false as const, multiple: false as const,
+          choices: [{ id: 'q2o1', title: 'Sintra' }, { id: 'q2o2', title: 'Cascais' }] }
+      ] },
+      options: [{ id: 'submit', label: 'Submit' }],
+      freeTextOption: { id: 'answer' },
+      recipientWids: [askerWid],
+      eligibleVoterIdentityIds: [asker],
+      questionSendOptions: { idempotencyKey: randomUUID() },
+      announceLock: false
+    };
+    await manager.prompt(input, transport);
+    expect(transport.sendNativePrompt.mock.calls[0]![1]).toMatchObject({ kind: 'inline-form' });
+    const prompt = await db.flowPrompt.findFirstOrThrow({ where: { deliveryKey: input.questionSendOptions.idempotencyKey } });
+    const sentBefore = transport.sentMessages.length;
+    const observe = (message: NormalizedMessage, extra: { promptsCreatedBefore?: Date } = {}) => manager.observePlainReply({
+      chatId: askerWid, voterWid: askerWid, body: message.body, incoming: message, fromMe: message.fromMe, transport, ...extra });
+
+    // WhatsApp echoes the form to the bot's own devices; in a private chat the echo reads as the other person's.
+    const echo = { ...typed(askerWid, input.question), id: 'true_' + askerWid + '_' + prompt.nativeStanzaId, fromMe: true };
+    expect(await observe(echo)).toMatchObject({ handled: true, locked: false, reason: 'ineligible_voter' });
+    // The request is matched again after the assistant ran: the form it caused is not what it answers.
+    expect(await observe(typed(askerWid, 'Plan the club day'), { promptsCreatedBefore: received })).toEqual({ handled: false });
+    expect(transport.sentMessages.length).toBe(sentBefore);
+    expect(await db.flowPrompt.findUniqueOrThrow({ where: { id: prompt.id } })).toMatchObject({ status: 'OPEN' });
+
+    // Typed text the form offers to take ("or type your own answer") is the answer.
+    expect(await observe(typed(askerWid, 'Sunday at Sintra'))).toMatchObject({ handled: true, locked: true,
+      lock: { selectedOptions: [{ id: 'answer', label: 'Sunday at Sintra', isFreeText: true }] } });
   });
   it('sends a refused native choice as the poll it would otherwise be, and never offers the refused control again', async () => {
     const input = {

@@ -47,6 +47,7 @@ export interface ActiveFlowLookup {
     transport?: TransportAdapter | undefined;
     t?: TranslateFn | undefined;
     resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
+    promptsCreatedBefore?: Date | undefined;
   }): Promise<{ handled: false } | { handled: true; locked: false } | { handled: true; locked: true; lock: FlowPromptLock }>;
   dispatchPromptLock(lock: FlowPromptLock, transport: TransportAdapter): Promise<boolean>;
 }
@@ -80,6 +81,8 @@ export async function routeReplyOrCommand(input: {
   privateManagedTargetFlow?: Pick<PrivateManagedTargetFlow, 'start'> | undefined;
   /** Whether another of the operator's bots manages this group and answers its commands. */
   leaveCommandToAnotherBot?: ((message: NormalizedMessage) => Promise<boolean>) | undefined;
+  /** When the platform received the message, before plugins handled it. */
+  receivedAt?: Date | undefined;
 }): Promise<void> {
   const actor = input.actor ?? await input.commandRouter.resolveActor(input.message, input.transport);
   const message = messageWithActor(input.message, actor);
@@ -135,6 +138,9 @@ export async function routeReplyOrCommand(input: {
         incoming: message,
         fromMe: message.fromMe,
         transport: input.transport,
+        // Interaction routing already matched this text against the prompts open when it arrived. A prompt created
+        // since (by an assistant run asking a question, say) is not one this text answers.
+        ...(input.receivedAt ? { promptsCreatedBefore: input.receivedAt } : {}),
         ...(t ? { t } : {})
       });
       if (prompt?.handled) {
