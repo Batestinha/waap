@@ -3,6 +3,7 @@ import { prepareLanguageRevision, scheduleLanguageRevisions } from '../../platfo
 import { AssistantCommandDiscovery } from '../../platform/nlAssistant/discoveryCache';
 import { knownGroupSettingsStore } from '../../platform/pluginRuntime/runtime/groupSettingsInEffect';
 import { takeOverStopSignals } from './stopSignals';
+import { qrSessionUpdate } from './qrSessionUpdate';
 import { commandDiscoveryRevision } from '../../platform/nlAssistant/discoveryRevision';
 import { pluginTextReceipt } from '../../platform/outbox/pluginTextReceipt';
 import { pluginDeploymentConfig } from '../../platform/pluginRuntime/runtime/pluginDeploymentConfig';
@@ -3363,20 +3364,7 @@ async function main(): Promise<void> {
         }
         runtimeStatus.qrCode = qr;
         delete runtimeStatus.lastError;
-        const qrUpdate = {
-          qrCodeJson: qr as unknown as Prisma.InputJsonValue,
-          lastQrAt: new Date(),
-          pairingCodeJson: Prisma.JsonNull,
-          lastError: null
-        };
-        await updateRuntimeWhatsAppSession(primaryProviderQr
-          ? {
-              state: WhatsAppSessionState.QR_WAITING,
-              wid: null,
-              account: { disconnect: true },
-              ...qrUpdate
-            }
-          : qrUpdate);
+        await updateRuntimeWhatsAppSession(qrSessionUpdate(qr, primaryProviderQr));
       },
       onPairingCode: async (code, providerId) => {
         const receivedAt = new Date();
