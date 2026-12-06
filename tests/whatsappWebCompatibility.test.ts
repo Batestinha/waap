@@ -22,7 +22,8 @@ function checks() {
     prepareRuntime: vi.fn(async (_sessionId: string, _signal: AbortSignal) => {}),
     restoreRuntime: vi.fn(async (_sessionId: string) => {}),
     probes: vi.fn(async (): Promise<unknown> => health()),
-    viewport: vi.fn(async (_sessionId: string, ..._rest: unknown[]): Promise<ViewportResult> => ({ build: firstBuild, status: 'passed', detail: '' })) };
+    viewport: vi.fn(async (_sessionId: string, ..._rest: unknown[]): Promise<ViewportResult> => ({ build: firstBuild, status: 'passed', detail: '' })),
+    probeReadyWait: { limitMs: 20, pollMs: 5 } };
 }
 
 function makeLiveChecksDue(state: ReturnType<typeof emptyReport>) {
@@ -153,6 +154,40 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     const down = await checkWebCompatibility(state, [target('test')], runners, signal);
     expect(runners.viewport).toHaveBeenLastCalledWith('test', signal, false, undefined);
     expect(down.accounts[0]!.issues.probeSession).toBeTruthy();
+  });
+
+  it('waits for a woken Web provider to finish starting before it asks the viewer for probes', async () => {
+    const runners = checks();
+    const starting = { sessionReadyState: 'client-created', probes: [] };
+    runners.probes.mockResolvedValueOnce(starting).mockResolvedValueOnce(starting);
+    const state = await checkWebCompatibility(emptyReport(), [target('test')], { ...runners, probeReadyWait: { limitMs: 5_000, pollMs: 1 } }, signal);
+    expect(runners.probes).toHaveBeenCalledTimes(3);
+    expect(runners.viewport).toHaveBeenCalledWith('test', signal, false, undefined);
+    expect(state.accounts[0]).toMatchObject({ probesBuild: firstBuild, probeSource: 'runtime' });
+    expect(state.accounts[0]!.issues).toEqual({});
+
+    // A provider that stays logged out or syncing hands the probes to the viewer once the wait ends.
+    runners.probes.mockReset().mockResolvedValue(starting);
+    makeLiveChecksDue(state);
+    const stuck = await checkWebCompatibility(state, [target('test')], { ...runners, probeReadyWait: { limitMs: 10, pollMs: 5 } }, signal);
+    expect(runners.probes.mock.calls.length).toBeGreaterThan(1);
+    expect(runners.probes.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(runners.viewport).toHaveBeenLastCalledWith('test', signal, true, undefined);
+    expect(stuck.accounts[0]!.issues.probeSession).toBeTruthy();
+
+    // A provider the read did not start is not polled.
+    runners.probes.mockReset().mockResolvedValue({ sessionReadyState: 'not-started', probes: [] });
+    makeLiveChecksDue(stuck);
+    await checkWebCompatibility(stuck, [target('test')], { ...runners, probeReadyWait: { limitMs: 5_000, pollMs: 1 } }, signal);
+    expect(runners.probes).toHaveBeenCalledOnce();
+
+    // A stopping console does not wait for the provider.
+    const controller = new AbortController();
+    runners.probes.mockReset().mockImplementation(async () => { controller.abort(); return starting; });
+    makeLiveChecksDue(stuck);
+    await expect(checkWebCompatibility(stuck, [target('test')], { ...runners, probeReadyWait: { limitMs: 600_000, pollMs: 300_000 } },
+      controller.signal)).rejects.toThrow();
+    expect(runners.probes).toHaveBeenCalledOnce();
   });
 
   it('runs the group journey when its fixture changes and flags a missing designated fixture', async () => {
