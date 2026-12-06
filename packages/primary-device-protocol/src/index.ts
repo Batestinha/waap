@@ -207,6 +207,14 @@ export const viewportInputSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('release') }).strict()
 ]);
 export type ViewportInput = z.infer<typeof viewportInputSchema>;
+/**
+ * Keys the viewport passes on: the typing and editing keys of a keyboard (Esc to F12, the keypad,
+ * arrows, Home/End, Page Up/Down, Insert, Delete) and Back. Meta, Home page, Search, Power and the
+ * media keys would leave WhatsApp or sleep the device, so they are dropped.
+ */
+export function viewportKeyAllowed(code: number): boolean {
+  return (code >= 1 && code <= 88) || (code >= 96 && code <= 111) || code === 158;
+}
 export const viewportInputRequestSchema = z.object({ events: z.array(viewportInputSchema).min(1).max(32) }).strict();
 export const viewportInputResultSchema = z.object({ accepted: z.boolean() }).strict();
 
