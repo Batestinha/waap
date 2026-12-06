@@ -205,6 +205,17 @@ test('ban and logout texts are recognised and redacted', () => {
   assert.equal(classify([node('', 'Your phone number is no longer registered with WhatsApp on this phone.')]).kind, 'logged-out');
 });
 
+test("Business's linking: progress while logging in, then the device name, then its device list", () => {
+  const w4b = (id: string, text = '', extra: Partial<UiNode> = {}) => node(id.includes(':') || id === '' ? id : `com.whatsapp.w4b:id/${id}`, text, { pkg: 'com.whatsapp.w4b', ...extra });
+  assert.equal(classify([w4b('progress_dialog_spinner'), w4b('progress_dialog_message', 'Logging in…')]).kind, 'transition');
+  const naming = classify([w4b('device_name_edit_text'), w4b('', 'For example: Jack (Sales)', { editable: true, clickable: true }),
+    w4b('textinput_counter', '0/50'), w4b('save_device_name_btn', 'Save', { clickable: true, enabled: false })]);
+  assert.deepEqual(naming, { kind: 'device-name', fieldText: 'For example: Jack (Sales)' });
+  const list = classify([w4b('header_text', '1 of 4 devices linked.'), w4b('link_device_button', 'Link a device', { clickable: true }),
+    w4b('name', 'Bot platform'), w4b('status', 'Last active today at 10:58')]);
+  assert.deepEqual(list, { kind: 'linked-devices', devices: [{ name: 'Bot platform', status: 'Last active today at 10:58' }] });
+});
+
 test("a multi-account app's logged-out account asks to be removed, naming its number", () => {
   const dialog = classify([
     node('dialog_title', 'Remove account from this device?'),

@@ -130,6 +130,10 @@ hand works as before.
   unless the app launched an activity within the last ~10 s ("Abort background activity starts" in
   logcat; the dialog comes back). Journeys open the app afresh and click at once; a move removes the
   account right after it finishes, and an inventory check removes one whose number another slot holds.
+- **A link finishes only while the new device stays online.** After the code, WhatsApp shows "Logging in…" until
+  the new device has finished its first sync (over a minute in Business); a device that goes offline meanwhile
+  leaves "Couldn't link device". The console must keep its link browser open until the device reports the link.
+  Business then asks for the device's name (`save_device_name_btn`); journeys name it `Bot platform`.
 - **Business's settings and profile differ.** Its settings head the list with `profile_info` /
   `profile_info_name`, it has no Edit-profile menu item, and its business profile shows the number in
   a `business_phone_number` row near the end (sometimes under a one-time "Not now" sheet).

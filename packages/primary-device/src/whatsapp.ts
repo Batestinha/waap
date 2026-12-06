@@ -13,6 +13,9 @@ export class JourneyError extends Error {
   }
 }
 
+/** The name Business asks for a newly linked device; it shows only to the account's own team. */
+export const LINKED_DEVICE_NAME = 'Bot platform';
+
 type Kind = Screen['kind'];
 type ScreenOf<K extends Kind> = Extract<Screen, { kind: K }>;
 
@@ -343,7 +346,16 @@ export class WhatsAppJourneys {
         throw new JourneyError(`WhatsApp did not accept code position ${i}; stopped without retrying.`);
       });
     }
-    const done = await this.expect(['linked-devices', 'dialog'], 45_000, 'WhatsApp to finish linking');
+    // "Logging in…" lasts until the new device has finished its first sync (under 45 s in Business while that device
+    // stays online, 12-06; offline, Business gives up after ~2 min with "Couldn't link device"). Business then asks for
+    // a name. The console waits 150 s for the whole request, so this wait stays well below it.
+    let done = await this.expect(['linked-devices', 'dialog', 'device-name'], 90_000, 'WhatsApp to finish linking');
+    if (done.kind === 'device-name') {
+      if (!done.fieldText) throw new JourneyError('The device name field cannot be found.');
+      await this.ui.actOk(this.app.pkg, 'text', done.fieldText, 'set', LINKED_DEVICE_NAME);
+      await this.clickItem('id', this.app.ids + 'save_device_name_btn');
+      done = await this.expect(['linked-devices', 'dialog'], 15_000, 'the linked devices list after naming the device');
+    }
     if (done.kind === 'dialog') {
       throw new JourneyError(`WhatsApp did not link the device: ${done.title} ${done.message}`.trim(), 'blocked');
     }

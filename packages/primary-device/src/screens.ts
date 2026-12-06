@@ -53,6 +53,11 @@ export type Screen =
   | { kind: 'account-switcher'; accounts: Array<{ name: string; digits: string }> }
   | { kind: 'profile'; name: string | null; phoneDigits: string | null }
   | { kind: 'linked-devices'; devices: Array<{ name: string; status: string }> }
+  /**
+   * Business, once a new linked device has logged in (12-06): it asks for the device's name ("Customers won't see it").
+   * `fieldText`: the text its field shows now (its hint while empty), which selects the field.
+   */
+  | { kind: 'device-name'; fieldText: string }
   | { kind: 'link-scanner' }
   | { kind: 'enter-link-code'; filled: string[] }
   | { kind: 'unknown'; summary: string };
@@ -92,6 +97,9 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
     .some(hidden)) {
     return { kind: 'transition' };
   }
+
+  // "Logging in…" while a new linked device finishes its first sync: progress, not a screen of its own (12-06).
+  if (visible.some((n) => n.id === W + 'progress_dialog_message' && /(…|\.\.\.)\s*$/.test(n.text.trim()))) return { kind: 'transition' };
 
   // The number form opens a "Continue with <number> / Enter different number" dialog with no alert title (12-06).
   if (visible.some((n) => n.id.startsWith(W + 'phone_number_prefill_hint'))) return { kind: 'number-hint' };
@@ -183,6 +191,7 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
   }
   if (has('add_account') || has('two_step_verification_preference')) return { kind: 'account-settings' };
   if (has('profile_settings_row_text')) return profileScreen(visible);
+  if (has('save_device_name_btn')) return { kind: 'device-name', fieldText: visible.find((n) => n.editable)?.text ?? '' };
   if (has('link_device_button')) return { kind: 'linked-devices', devices: linkedDevices(visible) };
   if (visible.some((n) => /^Enter 8-character code, 1 of 8$/.test(n.desc))) {
     const filled: string[] = [];
