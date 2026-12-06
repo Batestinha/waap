@@ -105,7 +105,7 @@ export class OnboardingError extends Error {
 }
 
 export interface PrimaryDeviceOnboardingDeps {
-  db: Pick<PrismaClient, 'whatsAppSession' | 'runtimeBinding' | 'whatsAppProviderLink'>;
+  db: Pick<PrismaClient, 'whatsAppSession' | 'runtimeBinding' | 'whatsAppProviderLink' | 'whatsAppAccount'>;
   links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'linkNewSession'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'register' | 'registration' | 'submitCode' | 'submitPin' | 'cancelRegistration' | 'linkCode'>;
   /** Links the account's console WhatsApp Web workspace; without it onboarding links bot providers only. */
@@ -335,6 +335,7 @@ export class PrimaryDeviceOnboardingService {
   private async run(job: Job): Promise<void> {
     try {
       await this.ensureRegistered(job);
+      if (job.moveTo) await this.forgetVerifiedApp(job);
       await this.linkProviders(job);
       this.abortIfCanceled(job);
       await this.linkWorkspace(job);
@@ -359,6 +360,25 @@ export class PrimaryDeviceOnboardingService {
       this.update(job, { state: 'failed', error: message });
       this.deps.log(`[primary-device] ${job.moveTo ? `Moving ${job.displayName} to ${APP_NAMES[job.moveTo]}` : `Connecting ${job.displayName}`} failed: ${message}`);
       if (job.whatsAppSessionId) await stopLinkerIfRunning(this.deps.links, job.whatsAppSessionId, this.clock, this.timings);
+    }
+  }
+
+  /**
+   * A move registers the number in the other app, so the app type the console verified for it before is wrong now:
+   * on 12-06 MAG and GIZ kept their "Personal" badge, and the native controls of a personal account, after moving to
+   * WhatsApp Business, because the cache is keyed by the number, which a move keeps. Forgetting it makes the next read
+   * ask the account's bot again. A failure here must not fail the move: the old type then only shows until a refresh.
+   */
+  private async forgetVerifiedApp(job: Job): Promise<void> {
+    const phone = job.phoneNumber.replace(/[^0-9]/g, '');
+    if (!phone) return;
+    try {
+      await this.deps.db.whatsAppAccount.updateMany({
+        where: { verifiedAppPhone: phone },
+        data: { verifiedAppType: null, verifiedAppPhone: null, appTypeVerifiedAt: null }
+      });
+    } catch (error) {
+      this.deps.log(`[primary-device] Could not forget the verified app type of ${job.displayName}: ${redactedErrorMessage(error)}`);
     }
   }
 
