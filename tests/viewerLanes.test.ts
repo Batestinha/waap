@@ -314,12 +314,13 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     await service.shutdown();
   });
 
-  it('moves Primary viewers to Secondary when the primary device stops answering', async () => {
+  it('moves Primary viewers to Secondary, control included, when the primary device goes offline', async () => {
     const { service, fake, connect, statusOf } = setup();
     expect(await connect('a', 'op1')).toMatchObject({ display: 'primary-device' });
+    await service.setControl({ whatsAppSessionId: 'a', viewerId: 'op1-a', mode: 'interactive' });
     fake.gone();
     await settle();
-    expect(await statusOf('op1-a')).toMatchObject({ running: true, display: 'web', movedNotice: expect.stringMatching(/stopped answering/),
+    expect(await statusOf('op1-a')).toMatchObject({ running: true, display: 'web', controllerViewerId: 'op1-a', movedNotice: expect.stringMatching(/went offline/),
       choices: { primary: { view: false, notice: expect.stringMatching(/^Primary is unavailable/) } } });
     await service.shutdown();
   });

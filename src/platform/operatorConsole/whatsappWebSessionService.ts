@@ -244,7 +244,7 @@ const laneKey = (whatsAppSessionId: string, display: LaneDisplay) => `${display}
 
 /** What a viewer the console moved from Primary to Secondary is told. */
 const MOVED_FOR_STEP = 'A background step needs the primary device, so this window moved to Secondary (WhatsApp Web). Primary is available again when the step ends.';
-const MOVED_DEVICE_GONE = 'The primary device stopped answering, so this window moved to Secondary (WhatsApp Web).';
+const MOVED_DEVICE_GONE = 'The primary device went offline (a backup or a restart), so this window moved to Secondary (WhatsApp Web).';
 
 /** How long Primary stays locked for other operators after its controller's last input: the device's own control lapse. */
 const CONTROL_LOCK_MS = 3 * 60_000;
@@ -1153,8 +1153,10 @@ export class OperatorConsoleWhatsAppWebSessionService {
       },
       failed: message => {
         if (!current()) return;
+        // Failing the window drops its control; the operator who had it keeps it in Secondary.
+        const controller = lane.controllerViewerId;
         this.failLane(lane, message);
-        if (lane.display === 'primary-device') void this.evacuatePrimary(lane, 'device-gone');
+        if (lane.display === 'primary-device') void this.evacuatePrimary(lane, 'device-gone', controller);
       },
       error: message => { if (current()) lane.lastError = message; },
       changed: () => {
@@ -1250,14 +1252,14 @@ export class OperatorConsoleWhatsAppWebSessionService {
    * device-unavailable while the device does not answer) until the step ends. A viewer whose Secondary cannot open
    * stays where it is and sees Primary busy, as before.
    */
-  private async evacuatePrimary(lane: Lane, why: 'device-step' | 'device-gone'): Promise<void> {
+  private async evacuatePrimary(lane: Lane, why: 'device-step' | 'device-gone', controller = lane.controllerViewerId): Promise<void> {
     if (lane.display !== 'primary-device' || this.evacuating.has(lane.key)) return;
     this.evacuating.add(lane.key);
     try {
       this.offers.delete(lane.whatsAppSessionId);
       for (const viewer of [...this.viewersOf(lane)]) {
         if (this.viewers.get(viewer.viewerId) !== viewer) continue;
-        const controlled = lane.controllerViewerId === viewer.viewerId;
+        const controlled = controller === viewer.viewerId;
         const opened = await this.openWindow({ whatsAppSessionId: viewer.whatsAppSessionId, preference: 'web', source: viewer.surface,
           viewport: viewer.viewport, requester: viewer.sessionKey || null, viewer }).catch((error: unknown) => ({ refused: errorMessage(error) }));
         if ('refused' in opened) continue;
