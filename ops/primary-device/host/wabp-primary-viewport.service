@@ -1,0 +1,42 @@
+[Unit]
+Description=WABP primary device viewport (the display's frames and input, for the primary-device sidecar)
+Requires=wabp-primary-compositor.service
+After=wabp-primary-compositor.service
+BindsTo=wabp-primary-compositor.service
+
+[Service]
+User=wabp-primary
+Group=wabp-primary
+# Only to hand its socket to the WABP containers' group (topomare-wabp, gid 62003).
+SupplementaryGroups=topomare-wabp
+Slice=wabpdevice.slice
+Environment=XDG_RUNTIME_DIR=/run/wabp-primary WAYLAND_DISPLAY=wayland-wabp
+Environment=WABP_VIEWPORT_SOCKET=/run/wabp-primary-viewport/viewport.sock WABP_VIEWPORT_SOCKET_GROUP=62003
+Environment=WABP_VIEWPORT_CLIENT_UIDS=62003
+RuntimeDirectory=wabp-primary-viewport
+RuntimeDirectoryMode=0710
+# The sidecar bind-mounts this directory, so it must outlive a restart of the bridge.
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/local/lib/wabp-primary/wabp-viewport-bridge
+Restart=always
+RestartSec=5
+MemoryHigh=96M
+MemoryMax=160M
+CPUQuota=60%
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+# Whatever starts the compositor (a boot, the session's Requires=, a restart) starts the bridge with it;
+# BindsTo= above stops it with the compositor. The backup job stops only the session and the container.
+WantedBy=multi-user.target wabp-primary-compositor.service

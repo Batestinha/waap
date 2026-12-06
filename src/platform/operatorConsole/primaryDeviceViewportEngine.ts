@@ -1,0 +1,489 @@
+import type { Readable } from 'node:stream';
+import {
+  VIEWPORT_DISPLAY_LIMITS,
+  VIEWPORT_MESSAGE,
+  viewportKeyAllowed,
+  viewportSessionSchema,
+  type ViewportDisplayRequest,
+  type ViewportInput,
+  type ViewportSession
+} from '../../../packages/primary-device-protocol/src';
+import { PrimaryDeviceRequestError, type PrimaryDeviceClient } from '../primaryDevice/client';
+import type { EngineAction, EngineHost, EngineInput, EngineLayout, ViewportPatch, WhatsAppWebEngine } from './whatsappWebEngine';
+import type { WhatsAppWebFilesStatus } from './whatsappWebFiles';
+import { WHATSAPP_WEB_COMPACT_BREAKPOINT, type WhatsAppWebViewport } from './whatsappWebViewport';
+
+export type PrimaryDeviceViewportClient = Pick<PrimaryDeviceClient,
+  'viewport' | 'inventory' | 'openViewport' | 'viewportControl' | 'viewportInput' | 'viewportDisplay' | 'closeViewport' | 'viewportStream'>;
+
+/** What the console's status adds while the viewer shows the primary device. */
+export interface PrimaryDeviceDisplayStatus {
+  display: 'primary-device';
+  /** showing: the account is being brought to the front and proved; busy: another device step runs. */
+  deviceState: ViewportSession['state'] | 'opening';
+  deviceDetail: string | null;
+  deviceControl: boolean;
+}
+
+/** KeyboardEvent.code → Linux evdev code. Keys not listed are not sent. */
+const EVDEV: Readonly<Record<string, number>> = (() => {
+  const map: Record<string, number> = {
+    Escape: 1, Minus: 12, Equal: 13, Backspace: 14, Tab: 15, BracketLeft: 26, BracketRight: 27, Enter: 28,
+    ControlLeft: 29, Semicolon: 39, Quote: 40, Backquote: 41, ShiftLeft: 42, Backslash: 43, Comma: 51, Period: 52,
+    Slash: 53, ShiftRight: 54, NumpadMultiply: 55, AltLeft: 56, Space: 57, CapsLock: 58, NumpadSubtract: 74,
+    NumpadAdd: 78, NumpadDecimal: 83, NumpadEnter: 96, ControlRight: 97, NumpadDivide: 98, AltRight: 100,
+    Home: 102, ArrowUp: 103, PageUp: 104, ArrowLeft: 105, ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109,
+    Insert: 110, Delete: 111, BrowserBack: 158
+  };
+  [...'1234567890'].forEach((d, i) => { map[`Digit${d}`] = 2 + i; });
+  const rows: Array<[string, number]> = [['QWERTYUIOP', 16], ['ASDFGHJKL', 30], ['ZXCVBNM', 44]];
+  for (const [letters, first] of rows) [...letters].forEach((l, i) => { map[`Key${l}`] = first + i; });
+  for (let f = 1; f <= 10; f++) map[`F${f}`] = 58 + f;
+  map.F11 = 87;
+  map.F12 = 88;
+  const keypad: Array<[string, number]> = [['7', 71], ['8', 72], ['9', 73], ['4', 75], ['5', 76], ['6', 77], ['1', 79], ['2', 80], ['3', 81], ['0', 82]];
+  for (const [digit, code] of keypad) map[`Numpad${digit}`] = code;
+  return map;
+})();
+const KEY_BACK = 158;
+const KEY_LEFTCTRL = 29;
+const KEY_C = 46;
+/** A wheel notch in pixels, as browsers report it. */
+const WHEEL_NOTCH = 100;
+const LONG_PRESS_MS = 650;
+/** A window being dragged sends many sizes: the device gets the one it settles on. */
+const DISPLAY_SETTLE_MS = 400;
+/** After a new size, pointer input waits for a frame of that size (the old frame maps elsewhere), at most this long. */
+const DISPLAY_FRAME_WAIT_MS = 4_000;
+/** Android lays out in dp; at this density one dp is one pixel. */
+const BASE_DENSITY = 160;
+
+/** Down to an even number: the device's video planes want even sides, and the budget is never overshot. */
+const even = (value: number) => 2 * Math.floor(value / 2);
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+/**
+ * The device display for a viewer's frame box (CSS pixels): Android lays out one dp per CSS pixel, so
+ * WhatsApp reflows for the box as WhatsApp Web does in a browser window. Like that viewer, a phone-sized
+ * box gets twice the pixels (sharp text where it is small) and a larger one one pixel per CSS pixel.
+ * A box past the pixel budget gets fewer pixels of the same shape; past the lowest density the layout
+ * is a little smaller than the box rather than blurrier.
+ */
+export function deviceDisplayFor(viewport: WhatsAppWebViewport): ViewportDisplayRequest {
+  const { minSide, maxSide, maxPixels, minDensity, maxDensity } = VIEWPORT_DISPLAY_LIMITS;
+  const cssWidth = Math.max(1, Math.round(viewport.width));
+  const cssHeight = Math.max(1, Math.round(viewport.height));
+  const compact = viewport.layout === 'phone' || (viewport.layout !== 'desktop' && cssWidth <= WHATSAPP_WEB_COMPACT_BREAKPOINT);
+  const scale = Math.min(compact ? 2 : 1, maxDensity / BASE_DENSITY,
+    Math.sqrt(maxPixels / (cssWidth * cssHeight)), maxSide / cssWidth, maxSide / cssHeight);
+  return {
+    width: clamp(even(cssWidth * scale), minSide, maxSide),
+    height: clamp(even(cssHeight * scale), minSide, maxSide),
+    density: clamp(Math.round(BASE_DENSITY * scale), minDensity, maxDensity)
+  };
+}
+
+const sameDisplay = (a: ViewportDisplayRequest | null, b: ViewportDisplayRequest | null) =>
+  a !== null && b !== null && a.width === b.width && a.height === b.height && a.density === b.density;
+
+export function evdevCode(code: string | undefined): number | null {
+  const value = code ? EVDEV[code] : undefined;
+  return value !== undefined && viewportKeyAllowed(value) ? value : null;
+}
+
+export class PrimaryDeviceViewportUnavailableError extends Error {
+  readonly statusCode = 403;
+  constructor(what: string) { super(`${what} is not available on the primary device's display.`); }
+}
+
+/**
+ * The console's viewer on the primary device's display, in place of WhatsApp Web: frames come from
+ * the device sidecar (which captures Waydroid's Wayland display), touches and keys go back to it.
+ * The sidecar proves the account on the display before frames flow and stops them while its own
+ * steps run. Control here is control there: it holds the device, so the sidecar's steps wait.
+ */
+export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
+  readonly media = false;
+  readonly instance = null;
+  private session: ViewportSession | null = null;
+  private stopStream: (() => void) | null = null;
+  private closed = false;
+  private epoch = 0;
+  private width = 720;
+  private height = 1600;
+  private lastPoint: { x: number; y: number } | null = null;
+  private pointerDown = false;
+  private wheel = 0;
+  private wheelPoint = { x: 0.5, y: 0.5 };
+  private scrolling: Promise<unknown> | null = null;
+  /** Requests to the sidecar in the order they were issued. */
+  private chain: Promise<unknown> = Promise.resolve();
+  private wantControl = false;
+  /** The display the viewers' box asks for, the one the sidecar has, and the one being sent. */
+  private wantedDisplay: ViewportDisplayRequest | null = null;
+  private sentDisplay: ViewportDisplayRequest | null = null;
+  private displayTimer: NodeJS.Timeout | undefined;
+  private sendingDisplay: Promise<void> | null = null;
+  /** The host cannot resize: the display keeps its size and the box shows it scaled. */
+  private fixedSize = false;
+  /** Pointer input waits for a frame of this size, until the deadline. */
+  private awaitingFrame: { width: number; height: number; until: number } | null = null;
+
+  constructor(private readonly device: PrimaryDeviceViewportClient, private readonly number: string, private readonly host: EngineHost) {}
+
+  get isOpen(): boolean {
+    return !this.closed && this.session !== null;
+  }
+
+  url(): string | null {
+    return null;
+  }
+
+  onWhatsAppWeb(): boolean {
+    return false;
+  }
+
+  status(): PrimaryDeviceDisplayStatus {
+    return {
+      display: 'primary-device',
+      deviceState: this.session?.state ?? 'opening',
+      deviceDetail: this.session?.detail ?? null,
+      deviceControl: this.session?.control ?? false
+    };
+  }
+
+  /** The sidecar proved the account on the display, and nothing has run on the device since. */
+  proved(): boolean {
+    return this.session?.state === 'shown';
+  }
+
+  async open(viewport: ViewportPatch): Promise<void> {
+    if (this.closed) throw new Error('The primary device display closed.');
+    // A host without the resizable Weston backend keeps the display's size; the box shows it scaled.
+    const status = await this.device.viewport().catch(() => null);
+    this.fixedSize = status?.resizable !== true;
+    this.wantDisplay(viewport);
+    const session = await this.device.openViewport(this.number);
+    if (this.closed) {
+      await this.device.closeViewport(session.id).catch(() => undefined);
+      throw new Error('The primary device display closed.');
+    }
+    this.session = session;
+    // The viewers' size goes first: the sidecar puts it on the device as the stream starts.
+    await this.flushDisplay();
+    this.stopStream = this.device.viewportStream(session.id, (type, payload) => this.receive(session.id, type, payload), (error) => {
+      if (this.closed || this.session?.id !== session.id) return;
+      this.closed = true;
+      this.session = null;
+      this.host.failed(error ? `The primary device display stopped: ${error.message}` : 'The primary device display closed.');
+    });
+    if (this.wantControl) await this.syncControl();
+    this.host.changed();
+  }
+
+  private receive(id: string, type: number, payload: Buffer): void {
+    if (this.closed || this.session?.id !== id) return;
+    if (type === VIEWPORT_MESSAGE.frame && payload.length > 8) {
+      this.width = payload.readUInt16LE(4) || this.width;
+      this.height = payload.readUInt16LE(6) || this.height;
+      if (this.awaitingFrame && this.awaitingFrame.width === this.width && this.awaitingFrame.height === this.height) this.awaitingFrame = null;
+      this.host.frame({ data: payload.subarray(8).toString('base64'), width: this.width, height: this.height });
+    } else if (type === VIEWPORT_MESSAGE.clipboard) {
+      this.host.clipboard(payload.toString('utf8'));
+    } else if (type === VIEWPORT_MESSAGE.session) {
+      let parsed: ViewportSession;
+      try {
+        parsed = viewportSessionSchema.parse(JSON.parse(payload.toString('utf8')));
+      } catch {
+        return;
+      }
+      const before = this.session;
+      this.session = parsed;
+      if (before?.state === 'shown' && parsed.state !== 'shown') this.host.surfaceChanged();
+      if (parsed.state === 'failed' && parsed.detail) this.host.error(parsed.detail);
+      if (before?.state !== parsed.state || before?.control !== parsed.control) this.host.changed();
+    }
+  }
+
+  /** Proves the account again: a new session on the device. */
+  async reload(): Promise<void> {
+    const old = this.session;
+    this.stopStream?.();
+    this.stopStream = null;
+    this.session = null;
+    if (old) await this.device.closeViewport(old.id).catch(() => undefined);
+    this.sentDisplay = null;
+    await this.open({});
+  }
+
+  /** The viewers' box changed size: the device follows once it settles. */
+  async setViewport(viewport: ViewportPatch): Promise<void> {
+    if (!this.wantDisplay(viewport) || !this.session) return;
+    clearTimeout(this.displayTimer);
+    this.displayTimer = setTimeout(() => { void this.flushDisplay(); }, DISPLAY_SETTLE_MS);
+    this.displayTimer.unref?.();
+  }
+
+  /** True when the box asks for another display than the one wanted so far. */
+  private wantDisplay(viewport: ViewportPatch): boolean {
+    if (this.fixedSize || !viewport.width || !viewport.height) return false;
+    const next = deviceDisplayFor({ width: viewport.width, height: viewport.height, ...(viewport.layout ? { layout: viewport.layout } : {}) });
+    if (sameDisplay(next, this.wantedDisplay)) return false;
+    this.wantedDisplay = next;
+    return true;
+  }
+
+  /** Sends the wanted display, one request at a time; sizes wanted meanwhile follow. */
+  private async flushDisplay(): Promise<void> {
+    clearTimeout(this.displayTimer);
+    if (this.sendingDisplay) return this.sendingDisplay;
+    this.sendingDisplay = (async () => {
+      while (!this.closed && !this.fixedSize && this.session && this.wantedDisplay && !sameDisplay(this.wantedDisplay, this.sentDisplay)) {
+        const display = this.wantedDisplay;
+        const session = this.session;
+        try {
+          await this.device.viewportDisplay(session.id, display);
+          this.sentDisplay = display;
+          if (display.width !== this.width || display.height !== this.height) {
+            this.awaitingFrame = { width: display.width, height: display.height, until: Date.now() + DISPLAY_FRAME_WAIT_MS };
+          }
+        } catch (error) {
+          if (error instanceof PrimaryDeviceRequestError && error.code === 'fixed-size') this.fixedSize = true;
+          else this.host.error(`The primary device display could not change its size: ${(error as Error).message}`);
+          return;
+        }
+      }
+    })().finally(() => { this.sendingDisplay = null; });
+    return this.sendingDisplay;
+  }
+
+  /** A new size is on its way: the frame on screen no longer maps to the device. */
+  private pointerHeld(): boolean {
+    if (!this.awaitingFrame) return false;
+    if (Date.now() < this.awaitingFrame.until) return true;
+    this.awaitingFrame = null;
+    return false;
+  }
+
+  layout(_running: boolean): EngineLayout {
+    return { compactLayout: 'desktop', chatOpen: false, backAvailable: false, navAvailable: false };
+  }
+
+  /**
+   * A new control epoch. The console sets its controller before it calls this: with one, the
+   * sidecar holds the device for it; without, the device is let go.
+   */
+  async control(epoch: number): Promise<void> {
+    this.epoch = epoch;
+    this.pointerDown = false;
+    this.wheel = 0;
+    this.wantControl = this.host.controllerViewerId() !== null;
+    await this.syncControl();
+  }
+
+  private syncControl(): Promise<void> {
+    const run = this.chain.then(async () => {
+      const session = this.session;
+      if (!session || this.closed) return;
+      try {
+        if (this.wantControl) {
+          // Another viewer may take over: lift whatever the previous one held.
+          if (session.control) await this.device.viewportInput(session.id, [{ kind: 'release' }]);
+          else this.session = await this.device.viewportControl(session.id, true);
+        } else if (session.control) {
+          this.session = await this.device.viewportControl(session.id, false);
+        }
+      } catch (error) {
+        this.host.error((error as Error).message);
+      }
+      this.host.changed();
+    });
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  async input(epoch: number, input: EngineInput): Promise<{ accepted: boolean; text?: string }> {
+    if (epoch !== this.epoch || this.session?.state !== 'shown') return { accepted: false };
+    if (!this.session.control) {
+      // The sidecar lets go of the device after a few idle minutes; the console's controller takes it again on its next input.
+      if (!this.wantControl) return { accepted: false };
+      await this.syncControl();
+      if (epoch !== this.epoch || !this.session?.control || this.session.state !== 'shown') return { accepted: false };
+    }
+    if ((input.kind === 'touch' || input.kind === 'mouse' || input.kind === 'wheel') && this.pointerHeld()) {
+      // The host lifted every touch as it resized; until the new frame shows, points map onto the old one.
+      this.pointerDown = false;
+      return { accepted: true };
+    }
+    const events = this.translate(input);
+    if (events === null) return { accepted: false };
+    if (events.length === 0) return { accepted: true };
+    return this.send(epoch, events);
+  }
+
+  private send(epoch: number, events: ViewportInput[]): Promise<{ accepted: boolean }> {
+    const run = this.chain.then(async () => {
+      const session = this.session;
+      if (epoch !== this.epoch || !session?.control) return { accepted: false };
+      return this.device.viewportInput(session.id, events);
+    });
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  private fraction(x: number | undefined, y: number | undefined): { x: number; y: number } | null {
+    if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return {
+      x: Math.min(1, Math.max(0, x / this.width)),
+      y: Math.min(1, Math.max(0, y / this.height))
+    };
+  }
+
+  /** Console input → device events; null refuses it, [] accepts it without effect. */
+  private translate(input: EngineInput): ViewportInput[] | null {
+    switch (input.kind) {
+      case 'touch': {
+        if (input.type === 'cancel') {
+          this.pointerDown = false;
+          return [{ kind: 'release' }];
+        }
+        if (input.type === 'end') {
+          if (!this.pointerDown) return [];
+          this.pointerDown = false;
+          const moves = (input.samples ?? []).map((sample) => this.fraction(sample.x, sample.y)).filter((p): p is { x: number; y: number } => p !== null);
+          const last = moves.at(-1) ?? this.lastPoint ?? { x: 0.5, y: 0.5 };
+          return [...moves.map((p) => ({ kind: 'touch' as const, action: 'move' as const, ...p })), { kind: 'touch', action: 'up', ...last }];
+        }
+        const point = this.fraction(input.x, input.y);
+        if (!point) return null;
+        this.lastPoint = point;
+        if (input.type === 'start') {
+          this.pointerDown = true;
+          return [{ kind: 'touch', action: 'down', ...point }];
+        }
+        if (input.type === 'move') return this.pointerDown ? [{ kind: 'touch', action: 'move', ...point }] : [];
+        if (input.type === 'context') {
+          // The browser recognised a long press; WhatsApp's menu comes from holding the touch.
+          this.pointerDown = false;
+          void this.longPress(point);
+          return [];
+        }
+        return null;
+      }
+      case 'mouse': {
+        const point = this.fraction(input.x, input.y);
+        if (!point) return null;
+        if (input.button === 'right') {
+          if (input.type === 'down') void this.longPress(point);
+          return [];
+        }
+        if (input.button === 'middle') return [];
+        this.lastPoint = point;
+        if (input.type === 'down') {
+          this.pointerDown = true;
+          return [{ kind: 'touch', action: 'down', ...point }];
+        }
+        if (input.type === 'move') return this.pointerDown && (input.buttons ?? 0) & 1 ? [{ kind: 'touch', action: 'move', ...point }] : [];
+        if (input.type === 'up') {
+          if (!this.pointerDown) return [];
+          this.pointerDown = false;
+          return [{ kind: 'touch', action: 'up', ...point }];
+        }
+        return [];
+      }
+      case 'wheel': {
+        const point = this.fraction(input.x, input.y);
+        if (!point) return null;
+        this.wheel += input.deltaY ?? 0;
+        this.wheelPoint = point;
+        void this.flushWheel();
+        return [];
+      }
+      case 'key': {
+        const code = evdevCode(input.code);
+        if (code === null || (input.type !== 'down' && input.type !== 'up')) return [];
+        return [{ kind: 'key', code, pressed: input.type === 'down' }];
+      }
+      case 'insertText':
+        return input.text ? [{ kind: 'text', text: input.text.slice(0, 20_000) }] : [];
+      case 'copySelection':
+        // Android copies the selection; the text comes back as a clipboard event.
+        return [
+          { kind: 'key', code: KEY_LEFTCTRL, pressed: true }, { kind: 'key', code: KEY_C, pressed: true },
+          { kind: 'key', code: KEY_C, pressed: false }, { kind: 'key', code: KEY_LEFTCTRL, pressed: false }
+        ];
+      case 'compactBack':
+        return [{ kind: 'key', code: KEY_BACK, pressed: true }, { kind: 'key', code: KEY_BACK, pressed: false }];
+      case 'compactNav':
+        return [];
+      default:
+        return null;
+    }
+  }
+
+  private async longPress(point: { x: number; y: number }): Promise<void> {
+    const epoch = this.epoch;
+    await this.send(epoch, [{ kind: 'touch', action: 'down', ...point }]).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, LONG_PRESS_MS));
+    await this.send(epoch, [{ kind: 'touch', action: 'up', ...point }]).catch(() => undefined);
+  }
+
+  /** Wheel turns become swipes of whole notches; turns made while one runs join the next. */
+  private async flushWheel(): Promise<void> {
+    if (this.scrolling) return;
+    while (Math.abs(this.wheel) >= WHEEL_NOTCH / 2) {
+      const steps = Math.max(-10, Math.min(10, Math.round(this.wheel / WHEEL_NOTCH) || Math.sign(this.wheel)));
+      this.wheel = 0;
+      this.scrolling = this.send(this.epoch, [{ kind: 'scroll', ...this.wheelPoint, steps }]).catch(() => undefined);
+      await this.scrolling;
+      this.scrolling = null;
+    }
+  }
+
+  async action(_epoch: number | null, _key: string, _action: EngineAction): Promise<unknown> {
+    throw new PrimaryDeviceViewportUnavailableError('This viewer action');
+  }
+
+  forgetViewer(_key: string): void {}
+
+  filesStatus(): WhatsAppWebFilesStatus | undefined {
+    return undefined;
+  }
+
+  filesControlChanged(): void {}
+
+  async uploadFile(_viewerId: string, _requestId: string, _filename: string, body: Readable): Promise<void> {
+    body.resume();
+    throw new PrimaryDeviceViewportUnavailableError('File transfer');
+  }
+
+  async finishFiles(): Promise<void> {
+    throw new PrimaryDeviceViewportUnavailableError('File transfer');
+  }
+
+  async downloadFile(): Promise<{ name: string; body: Readable }> {
+    throw new PrimaryDeviceViewportUnavailableError('File transfer');
+  }
+
+  async setPermissions(_granted: readonly unknown[]): Promise<void> {}
+
+  async region(): Promise<{ x: number; y: number; width: number; height: number }> {
+    return { x: 0, y: 0, width: this.width, height: this.height };
+  }
+
+  /** WhatsApp Web's account id; the device proves its account another way (see proved()). */
+  async account(): Promise<string | null> {
+    return null;
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    clearTimeout(this.displayTimer);
+    const session = this.session;
+    this.session = null;
+    this.stopStream?.();
+    this.stopStream = null;
+    if (session) await this.device.closeViewport(session.id).catch(() => undefined);
+  }
+}

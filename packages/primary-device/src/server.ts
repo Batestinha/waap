@@ -8,18 +8,25 @@ import {
   numberSchema,
   registrationCodeSchema,
   registrationPinSchema,
-  registrationRequestSchema
+  registrationRequestSchema,
+  viewportControlRequestSchema,
+  viewportDisplayRequestSchema,
+  viewportInputRequestSchema,
+  viewportOpenRequestSchema
 } from '../../primary-device-protocol/src';
 import { PrimaryDeviceService, ServiceError } from './service';
+import { Viewport, ViewportError } from './viewport';
 
 const MAX_BODY = 16 * 1024;
+/** Viewport input may carry pasted text. */
+const MAX_INPUT_BODY = 160 * 1024;
 
-async function body(request: IncomingMessage): Promise<unknown> {
+async function body(request: IncomingMessage, limit = MAX_BODY): Promise<unknown> {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of request) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY) throw new ServiceError(413, 'too-large', 'The request body is too large.');
+    if (size > limit) throw new ServiceError(413, 'too-large', 'The request body is too large.');
     chunks.push(chunk as Buffer);
   }
   if (!size) return {};
@@ -43,13 +50,14 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 
-export function createPrimaryDeviceServer(service: PrimaryDeviceService): Server {
+export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewport?: Viewport): Server {
   return createServer((request, response) => {
     void (async () => {
       const url = new URL(request.url ?? '/', 'http://primary-device');
       const path = url.pathname;
       const method = request.method ?? 'GET';
       const registration = /^\/registrations\/([0-9a-f-]{36})(\/(code|pin|cancel))?$/.exec(path);
+      const viewportSession = /^\/viewport\/sessions\/([0-9a-f-]{36})(\/(control|input|stream|display))?$/.exec(path);
       try {
         // The container health check: the process answers. Never touches the device.
         if (method === 'GET' && path === '/health') return send(response, 200, { ok: true });
@@ -82,9 +90,32 @@ export function createPrimaryDeviceServer(service: PrimaryDeviceService): Server
           }
           if (method === 'POST' && action === 'cancel') return send(response, 200, service.cancel(id!));
         }
+        if (viewport && method === 'GET' && path === '/viewport') return send(response, 200, viewport.status());
+        if (viewport && method === 'POST' && path === '/viewport/sessions') {
+          const input = parse(viewportOpenRequestSchema, await body(request));
+          return send(response, 200, await viewport.open(input.number));
+        }
+        if (viewport && viewportSession) {
+          const [, id, , action] = viewportSession;
+          if (method === 'GET' && !action) return send(response, 200, viewport.get(id!));
+          if (method === 'DELETE' && !action) return send(response, 200, viewport.close(id!));
+          if (method === 'GET' && action === 'stream') return viewport.attach(id!, response);
+          if (method === 'POST' && action === 'control') {
+            const input = parse(viewportControlRequestSchema, await body(request));
+            return send(response, 200, await viewport.control(id!, input.control));
+          }
+          if (method === 'POST' && action === 'input') {
+            const input = parse(viewportInputRequestSchema, await body(request, MAX_INPUT_BODY));
+            return send(response, 200, await viewport.input(id!, input.events));
+          }
+          if (method === 'POST' && action === 'display') {
+            const input = parse(viewportDisplayRequestSchema, await body(request));
+            return send(response, 200, viewport.setDisplay(id!, input));
+          }
+        }
         send(response, 404, { error: 'not-found', message: `No route ${method} ${path.replace(/\d{6,}/g, '<n>')}.` });
       } catch (error) {
-        if (error instanceof ServiceError) return send(response, error.status, { error: error.code, message: error.message });
+        if (error instanceof ServiceError || error instanceof ViewportError) return send(response, error.status, { error: error.code, message: error.message });
         service.journal('request', 'error', `${method} ${path}: ${(error as Error).message}`);
         send(response, 500, { error: 'internal', message: 'The primary device could not complete the step.' });
       }

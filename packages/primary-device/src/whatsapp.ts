@@ -328,6 +328,14 @@ export class WhatsAppJourneys {
     throw new JourneyError(`${this.app.label} of Android user ${androidUser} kept the logged-out account.`);
   }
 
+  /** For the viewport: the account of `number` active and proved, ending on its chat list. */
+  async present(androidUser: number, number: string): Promise<void> {
+    await this.activate(androidUser, number);
+    // activate() ends in settings, proved; Back returns to the chats.
+    await this.ui.key('KEYCODE_BACK');
+    await this.ui.pause(700);
+  }
+
   async linkedDevices(androidUser: number, number: string): Promise<Array<{ name: string; status: string }>> {
     await this.activate(androidUser, number);
     await this.clickItem('id', this.app.ids + 'settings_linked_devices_row');

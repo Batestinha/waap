@@ -153,6 +153,136 @@ export const registrationPinSchema = z.object({ pin: pinSchema }).strict();
 
 export const errorSchema = z.object({ error: z.string(), message: z.string() }).strict();
 
+// ---- The viewport: the device's display, for the console's viewer ---------------------------------
+
+/**
+ * The display of the primary device, shown in the console instead of WhatsApp Web. The host
+ * captures it from Waydroid's Wayland compositor and feeds touches and keys back in
+ * (`ops/primary-device/host/viewport`); the sidecar relays both and decides when they may flow.
+ *
+ * A session shows one account: the sidecar brings that account to the front and proves it on its
+ * profile page before the first frame. While any other device step runs, frames stop (`busy`), and
+ * the account is proved again before they resume. Input needs control, which holds the device: other
+ * steps wait until control ends or lapses after VIEWPORT_CONTROL_IDLE_MS without input.
+ *
+ * Where the host can resize the display (`resizable`), the viewer asks for a size and a density
+ * (`POST /viewport/sessions/:id/display`) and Android lays WhatsApp out for it, as WhatsApp Web
+ * reflows in a browser window. The device's own steps (and the proof above) always run at the
+ * display's own size and density; the sidecar puts the viewer's back once they end.
+ *
+ * Absent from sidecars before the viewport (`GET /viewport` answers 404 there), so the console
+ * keeps the WhatsApp Web viewer for them.
+ */
+export const VIEWPORT_CONTROL_IDLE_MS = 3 * 60 * 1000;
+export const viewportStateSchema = z.enum(['showing', 'shown', 'busy', 'failed', 'closed']);
+export type ViewportState = z.infer<typeof viewportStateSchema>;
+export const viewportSessionSchema = z.object({
+  id: z.string().uuid(),
+  slot: slotKeySchema,
+  state: viewportStateSchema,
+  control: z.boolean(),
+  /** Why the session is busy or failed, without numbers. */
+  detail: z.string().nullable()
+}).strict();
+export type ViewportSession = z.infer<typeof viewportSessionSchema>;
+export const viewportStatusSchema = z.object({
+  /** The host's bridge answers and the display has a size. */
+  available: z.boolean(),
+  width: z.number().int().nonnegative(),
+  height: z.number().int().nonnegative(),
+  /** Touches and keys reach the display (the Weston module is loaded). */
+  input: z.boolean(),
+  /** The display can change its size for the viewer (the host's resizable Weston backend runs). */
+  resizable: z.boolean().default(false),
+  session: viewportSessionSchema.nullable()
+});
+// Not strict: the sidecar and the core are released apart, so a field a newer sidecar adds to its status
+// must not make an older core lose the display (as the hello's strict schema would).
+// The host's backup job (ops/primary-device/host/wabp-primary-backup) waits while `session.control` is
+// true: keep the name `control` for "an operator holds control now", nowhere else in this answer.
+export type ViewportStatus = z.infer<typeof viewportStatusSchema>;
+export const viewportOpenRequestSchema = z.object({ number: numberSchema }).strict();
+export const viewportControlRequestSchema = z.object({ control: z.boolean() }).strict();
+/**
+ * The display a viewer asks for, in device pixels, with the density Android lays out at (dpi; at
+ * 160 one Android dp is one pixel). The bounds keep a frame, its capture and Android's display small
+ * enough for the host; the host's own limits are wider.
+ */
+export const VIEWPORT_DISPLAY_LIMITS = { minSide: 320, maxSide: 2560, maxPixels: 2_304_000, minDensity: 120, maxDensity: 640 } as const;
+export const viewportDisplayRequestSchema = z.object({
+  width: z.number().int().min(VIEWPORT_DISPLAY_LIMITS.minSide).max(VIEWPORT_DISPLAY_LIMITS.maxSide),
+  height: z.number().int().min(VIEWPORT_DISPLAY_LIMITS.minSide).max(VIEWPORT_DISPLAY_LIMITS.maxSide),
+  density: z.number().int().min(VIEWPORT_DISPLAY_LIMITS.minDensity).max(VIEWPORT_DISPLAY_LIMITS.maxDensity)
+}).strict().refine((display) => display.width * display.height <= VIEWPORT_DISPLAY_LIMITS.maxPixels, {
+  message: 'The display has too many pixels.', path: ['width']
+});
+export type ViewportDisplayRequest = z.infer<typeof viewportDisplayRequestSchema>;
+const fraction = z.number().finite().min(0).max(1);
+/**
+ * One input event. Points are fractions of the display (0..1). `key` takes Linux evdev codes;
+ * `text` is typed as keys when every character is on a US keyboard, otherwise pasted through the
+ * display's clipboard; `scroll` is a short swipe of `steps` notches (negative: up); `release`
+ * lifts every touch and key.
+ */
+export const viewportInputSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('touch'), action: z.enum(['down', 'move', 'up']), x: fraction, y: fraction }).strict(),
+  z.object({ kind: z.literal('key'), code: z.number().int().min(1).max(248), pressed: z.boolean() }).strict(),
+  z.object({ kind: z.literal('text'), text: z.string().min(1).max(20_000) }).strict(),
+  z.object({ kind: z.literal('scroll'), x: fraction, y: fraction, steps: z.number().int().min(-10).max(10) }).strict(),
+  z.object({ kind: z.literal('release') }).strict()
+]);
+export type ViewportInput = z.infer<typeof viewportInputSchema>;
+/**
+ * Keys the viewport passes on: the typing and editing keys of a keyboard (Esc to F12, the keypad,
+ * arrows, Home/End, Page Up/Down, Insert, Delete) and Back. Meta, Home page, Search, Power and the
+ * media keys would leave WhatsApp or sleep the device, so they are dropped.
+ */
+export function viewportKeyAllowed(code: number): boolean {
+  return (code >= 1 && code <= 88) || (code >= 96 && code <= 111) || code === 158;
+}
+export const viewportInputRequestSchema = z.object({ events: z.array(viewportInputSchema).min(1).max(32) }).strict();
+export const viewportInputResultSchema = z.object({ accepted: z.boolean() }).strict();
+
+/**
+ * `GET /viewport/sessions/:id/stream` answers with binary messages until the session ends:
+ * u32 little-endian length of what follows, one type byte, then the payload.
+ */
+export const VIEWPORT_STREAM_TYPE = 'application/vnd.wabp.viewport';
+export const VIEWPORT_MESSAGE = {
+  /** u32 sequence, u16 width, u16 height, then one JPEG. */
+  frame: 0x46,
+  /** UTF-8 text Android copied; sent only while this session has control. */
+  clipboard: 0x43,
+  /** JSON: the session (viewportSessionSchema), whenever it changes. */
+  session: 0x53
+} as const;
+export const VIEWPORT_MAX_MESSAGE = 8 * 1024 * 1024;
+
+/** Splits a viewport stream into messages. */
+export class ViewportStreamReader {
+  private buffer: Buffer = Buffer.alloc(0);
+  constructor(private readonly receive: (type: number, payload: Buffer) => void) {}
+  push(chunk: Buffer): void {
+    this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk;
+    while (this.buffer.length >= 5) {
+      const length = this.buffer.readUInt32LE(0);
+      if (length < 1 || length > VIEWPORT_MAX_MESSAGE) throw new Error('Viewport message has an invalid length.');
+      if (this.buffer.length < 4 + length) break;
+      const type = this.buffer[4]!;
+      const payload = this.buffer.subarray(5, 4 + length);
+      this.buffer = this.buffer.subarray(4 + length);
+      this.receive(type, payload);
+    }
+  }
+}
+
+export function encodeViewportMessage(type: number, payload: Buffer): Buffer {
+  const header = Buffer.alloc(5);
+  header.writeUInt32LE(1 + payload.length, 0);
+  header[4] = type;
+  return Buffer.concat([header, payload]);
+}
+
 /** Routes (method + path) → request and response schemas. */
 export const routes = {
   hello: { method: 'GET', path: '/hello', response: helloSchema },
@@ -164,7 +294,15 @@ export const routes = {
   registration: { method: 'GET', path: '/registrations/:id', response: registrationSchema },
   registrationCode: { method: 'POST', path: '/registrations/:id/code', request: registrationCodeSchema, response: registrationSchema },
   registrationPin: { method: 'POST', path: '/registrations/:id/pin', request: registrationPinSchema, response: registrationSchema },
-  cancelRegistration: { method: 'POST', path: '/registrations/:id/cancel', response: registrationSchema }
+  cancelRegistration: { method: 'POST', path: '/registrations/:id/cancel', response: registrationSchema },
+  viewport: { method: 'GET', path: '/viewport', response: viewportStatusSchema },
+  openViewport: { method: 'POST', path: '/viewport/sessions', request: viewportOpenRequestSchema, response: viewportSessionSchema },
+  viewportSession: { method: 'GET', path: '/viewport/sessions/:id', response: viewportSessionSchema },
+  viewportControl: { method: 'POST', path: '/viewport/sessions/:id/control', request: viewportControlRequestSchema, response: viewportSessionSchema },
+  viewportInput: { method: 'POST', path: '/viewport/sessions/:id/input', request: viewportInputRequestSchema, response: viewportInputResultSchema },
+  viewportDisplay: { method: 'POST', path: '/viewport/sessions/:id/display', request: viewportDisplayRequestSchema, response: viewportSessionSchema },
+  closeViewport: { method: 'DELETE', path: '/viewport/sessions/:id', response: viewportSessionSchema }
+  // GET /viewport/sessions/:id/stream: binary, see VIEWPORT_MESSAGE.
 } as const;
 
 /**

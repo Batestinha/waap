@@ -6,6 +6,7 @@ import { Inventory } from './inventory';
 import { createPrimaryDeviceServer, listen } from './server';
 import { PrimaryDeviceService } from './service';
 import { Ui } from './ui';
+import { Viewport, ViewportBridge } from './viewport';
 import { WhatsAppJourneys } from './whatsapp';
 
 /**
@@ -20,7 +21,10 @@ import { WhatsAppJourneys } from './whatsapp';
  *                                 reaches it drives the device past every check here
  *   PRIMARY_DEVICE_HELPER         the accessibility helper jar
  *   PRIMARY_DEVICE_REVISION       the component revision this image was built from
- *   PRIMARY_DEVICE_DISPLAY        WIDTHxHEIGHT of the device display (default 720x1600)
+ *   PRIMARY_DEVICE_DISPLAY        WIDTHxHEIGHT of the device display as Weston starts it, which the device's
+ *                                 steps expect; a viewer's size is undone before each (default 720x1600)
+ *   PRIMARY_DEVICE_VIEWPORT_SOCKET the host's viewport bridge (host/viewport); the viewport is
+ *                                 unavailable while it is absent (default /run/wabp-primary-viewport/viewport.sock)
  */
 function config() {
   const env = process.env;
@@ -43,7 +47,8 @@ function config() {
     revision: env.PRIMARY_DEVICE_REVISION ?? 'dev',
     adb: env.PRIMARY_DEVICE_ADB ?? 'adb',
     adbSocket,
-    display: { width, height }
+    display: { width, height },
+    viewportSocket: env.PRIMARY_DEVICE_VIEWPORT_SOCKET ?? '/run/wabp-primary-viewport/viewport.sock'
   };
 }
 
@@ -57,12 +62,22 @@ async function main(): Promise<void> {
   const journeys = new WhatsAppJourneys(ui, c.display, (line) => service.journal('journey', 'note', line));
   const inventory = new Inventory(join(c.state, 'inventory.json'), c.users, c.businessUsers);
   const service: PrimaryDeviceService = new PrimaryDeviceService(adb, journeys, inventory, c.revision, join(c.state, 'journal.log'));
-  const server = createPrimaryDeviceServer(service);
+  let viewport: Viewport | undefined;
+  const bridge = new ViewportBridge(c.viewportSocket, Viewport.bridgeHandlers(() => viewport, (line) => service.journal('viewport', 'note', line)));
+  viewport = new Viewport(bridge, service, c.display);
+  bridge.start();
+  const server = createPrimaryDeviceServer(service, viewport);
   await listen(server, join(c.run, PRIMARY_DEVICE_SOCKET_NAME));
   service.journal('start', 'listening', `revision ${c.revision}`);
   const stop = () => {
     server.close();
-    void adb.run(['kill-server'], { timeoutMs: 5_000 }).finally(() => process.exit(0));
+    // A viewer's display size and density do not outlive the sidecar: the next steps (and a backup's
+    // Android restart) find the display as it starts. At most a few seconds.
+    void Promise.race([viewport?.shutdown(), new Promise((resolve) => setTimeout(resolve, 4_000))])
+      .finally(() => {
+        bridge.stop();
+        void adb.run(['kill-server'], { timeoutMs: 5_000 }).finally(() => process.exit(0));
+      });
   };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);

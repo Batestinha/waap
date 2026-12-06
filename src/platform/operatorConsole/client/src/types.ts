@@ -638,6 +638,11 @@ export interface WhatsAppWebStatus {
   chatOpen?: boolean;
   backAvailable?: boolean;
   navAvailable?: boolean;
+  /** Present while the viewer shows the primary device's display instead of WhatsApp Web. */
+  display?: 'primary-device';
+  deviceState?: 'opening' | 'showing' | 'shown' | 'busy' | 'failed' | 'closed';
+  deviceDetail?: string | null;
+  deviceControl?: boolean;
   files?: {
     chooser: { id: string; viewerId: string; multiple: boolean; accept: string } | null;
     downloads: { id: string; viewerId: string; name: string; bytes: number; ready: boolean }[];

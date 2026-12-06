@@ -13,6 +13,10 @@
       "kind": "pinned",
       "title": "WhatsApp for Android on the Waydroid primary device (screens and ids of the installed APK)"
     },
+    "waydroid-weston": {
+      "kind": "pinned",
+      "title": "Waydroid's Wayland display: Weston 14 (libweston's private seat and input API, weston_capture_v1, the headless backend patched for switch_mode at 14.0.2) and Waydroid's composer (hotplug on a new window size)"
+    },
     "chromium": { "kind": "pinned", "title": "Chromium, driven through Puppeteer", "packages": ["puppeteer"] },
     "whatsapp-web.js": { "kind": "pinned", "title": "whatsapp-web.js", "packages": ["whatsapp-web.js"] },
     "wa-js": { "kind": "pinned", "title": "WPPConnect WA-JS", "packages": ["@wppconnect/wa-js"] },
@@ -92,14 +96,17 @@
     },
     {
       "id": "primary-device",
-      "title": "The accounts' primary device: WhatsApp for Android driven over adb",
-      "upstreams": ["whatsapp-android", "whatsapp-protocol"],
-      "paths": ["ops/primary-device/**", "packages/primary-device/**", "packages/primary-device-protocol/**", "src/platform/primaryDevice/**"],
-      "contract": "packages/primary-device-protocol (protocol 1 over primary-device.sock); PrimaryDeviceClient. The sidecar acts only on the account it is named for and proves it on the device first.",
+      "title": "The accounts' primary device: WhatsApp for Android driven over adb, and its display for the console's viewer",
+      "upstreams": ["whatsapp-android", "whatsapp-protocol", "waydroid-weston"],
+      "paths": [
+        "ops/primary-device/**", "packages/primary-device/**", "packages/primary-device-protocol/**", "src/platform/primaryDevice/**",
+        "src/platform/operatorConsole/primaryDeviceViewportEngine.ts"
+      ],
+      "contract": "packages/primary-device-protocol (protocol 1 over primary-device.sock); PrimaryDeviceClient. The sidecar acts only on the account it is named for and proves it on the device first. The viewport: ops/primary-device/host/viewport/viewport-protocol.h between the Weston module, the host bridge and the sidecar; GET /viewport and /viewport/sessions between the sidecar and the console; PrimaryDeviceViewportEngine implements the WhatsAppWebEngine interface. The Weston module is built for one Weston major (14) and does not load on another. Resizing: VP_REC_RESIZE / VP_MSG_RESIZE between the same three, POST /viewport/sessions/:id/display between the sidecar and the console; the patched headless backend (host/viewport/weston-headless) matches one exact Weston version and the wrapper falls back to the stock backend (a fixed size) on any other.",
       "offlineSuites": [],
       "liveTests": [],
       "release": "sidecar",
-      "rollback": "Reactivate the previous sidecar image; without it the console shows pairing codes for a person to enter, as before."
+      "rollback": "Reactivate the previous sidecar image; without it the console shows pairing codes for a person to enter, as before. Without the viewport (bridge unit stopped, or the compositor started without the module) the console opens WhatsApp Web for every account."
     },
     {
       "id": "private-probes",
