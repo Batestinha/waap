@@ -1,0 +1,96 @@
+--- a/libweston/backend-headless/headless.c
++++ b/libweston/backend-headless/headless.c
+@@ -390,6 +390,84 @@
+ 	return 0;
+ }
+ 
++/* A new framebuffer of the given size for an enabled output; NULL on failure (or with no renderer). */
++static struct weston_renderbuffer *
++headless_output_create_renderbuffer(struct headless_output *output, int width, int height)
++{
++	struct headless_backend *b = output->backend;
++	const struct weston_renderer *renderer = b->compositor->renderer;
++
++	switch (renderer->type) {
++	case WESTON_RENDERER_GL:
++		return renderer->gl->create_fbo(&output->base, b->formats[0],
++						width, height, NULL);
++	case WESTON_RENDERER_PIXMAN:
++		return renderer->pixman->create_image(&output->base,
++						      pixel_format_get_info(headless_formats[0]),
++						      width, height);
++	case WESTON_RENDERER_NOOP:
++		return NULL;
++	case WESTON_RENDERER_AUTO:
++		unreachable("cannot have auto renderer at runtime");
++	}
++	return NULL;
++}
++
++/*
++ * Resizes the output while it runs, for weston_output_mode_set_native(): a remote viewer (or a test)
++ * picks the display size, and shells reconfigure their fullscreen surfaces on output_resized_signal.
++ * The renderer drops its framebuffers on resize, so the new one is made after it.
++ * Not for decorated outputs: their frame would need resizing too.
++ */
++static int
++headless_output_switch_mode(struct weston_output *base, struct weston_mode *target)
++{
++	struct headless_output *output = to_headless_output(base);
++	const struct weston_renderer *renderer;
++	struct weston_renderbuffer *renderbuffer = NULL;
++	struct weston_size fb_size;
++	struct weston_size old_size;
++
++	assert(output);
++
++	if (output->frame || target->width <= 0 || target->height <= 0)
++		return -1;
++	if (target->width == output->mode.width && target->height == output->mode.height)
++		return 0;
++
++	renderer = output->base.compositor->renderer;
++	if (output->base.enabled && renderer->type != WESTON_RENDERER_NOOP) {
++		fb_size.width = target->width;
++		fb_size.height = target->height;
++		old_size.width = output->mode.width;
++		old_size.height = output->mode.height;
++
++		weston_renderer_resize_output(&output->base, &fb_size, NULL);
++		renderbuffer = headless_output_create_renderbuffer(output, fb_size.width,
++								   fb_size.height);
++		if (!renderbuffer) {
++			/* Back to the size it had, with a framebuffer of that size. */
++			weston_log("headless: no framebuffer for %dx%d; keeping %dx%d\n",
++				   fb_size.width, fb_size.height,
++				   old_size.width, old_size.height);
++			weston_renderer_resize_output(&output->base, &old_size, NULL);
++			renderbuffer = headless_output_create_renderbuffer(output, old_size.width,
++									   old_size.height);
++			weston_renderbuffer_unref(output->renderbuffer);
++			output->renderbuffer = renderbuffer;
++			return -1;
++		}
++		weston_renderbuffer_unref(output->renderbuffer);
++		output->renderbuffer = renderbuffer;
++	}
++
++	output->mode.width = target->width;
++	output->mode.height = target->height;
++	output->base.current_mode = &output->mode;
++
++	return 0;
++}
++
+ static int
+ headless_output_set_size(struct weston_output *base,
+ 			 int width, int height)
+@@ -432,7 +510,7 @@
+ 	output->base.assign_planes = NULL;
+ 	output->base.set_backlight = NULL;
+ 	output->base.set_dpms = NULL;
+-	output->base.switch_mode = NULL;
++	output->base.switch_mode = headless_output_switch_mode;
+ 
+ 	return 0;
+ }

@@ -14,7 +14,9 @@ Environment=XDG_RUNTIME_DIR=/run/wabp-primary
 ExecStartPre=/bin/sh -c 'mkdir -p -m 700 /run/wabp-primary/pulse && : > /run/wabp-primary/pulse/native'
 # wabp-viewport.so (host/viewport) adds the viewport's touch and keyboard seat and lets this user capture the
 # display. A module that fails to load leaves the display as it was, without the viewport.
-ExecStart=/usr/bin/weston --backend=headless --renderer=gl --shell=kiosk --socket=wayland-wabp --width=720 --height=1600 --idle-time=0 --modules=/usr/local/lib/wabp-primary/wabp-viewport.so --log=/var/lib/wabp-primary/weston.log
+# wabp-primary-weston.sh starts Weston with the viewport's resizable headless backend when it is installed for
+# this exact Weston, else with Weston's own; 720x1600 is the size the device's own steps expect.
+ExecStart=/usr/local/libexec/wabp-primary-weston.sh --backend=headless --renderer=gl --shell=kiosk --socket=wayland-wabp --width=720 --height=1600 --idle-time=0 --modules=/usr/local/lib/wabp-primary/wabp-viewport.so --log=/var/lib/wabp-primary/weston.log
 Restart=on-failure
 RestartSec=10
 MemoryHigh=256M
