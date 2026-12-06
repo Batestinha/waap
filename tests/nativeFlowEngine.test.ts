@@ -427,7 +427,8 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
     const next = await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'next' } });
     expect(parseFlowPromptDeliveryPlan(next.deliveryPlanJson)?.presentationDecisions[0]).toMatchObject({ mode: 'text', reason: 'requested_text' });
-    await engine.handleFlowInput(typed(peer, '2'), '2');
+    // Back is option 1 now, so F is 3.
+    await engine.handleFlowInput(typed(peer, '3'), '3');
     expect(await session()).toMatchObject({ currentStepId: 'done', data: { next: ['f'] } });
   });
   it('resends an unseen native form as typed questions, and a later tap confirmation as a typed one', async () => {
