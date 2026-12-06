@@ -21,6 +21,7 @@ import type { WhatsAppWebFilesStatus } from './whatsappWebFiles';
 import { Readable } from 'node:stream';
 import type { EngineAction, EngineHost, WhatsAppWebEngine } from './whatsappWebEngine';
 import { checkLinkedProfile, launchWhatsAppWebEngine, linkProfileWithCode, type ProfileLinkResult } from './whatsappWebEngineLaunch';
+import { withCompatibilityLease } from '../webCompatibility/runtime';
 
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
 export type WhatsAppWebSurface = 'page' | 'overlay';
@@ -221,7 +222,10 @@ export class OperatorConsoleWhatsAppWebSessionService {
       await this.stop({ whatsAppSessionId: sessionId }, 'primary-device-link');
     }
     try {
-      return await this.linkClosedWorkspace(sessionId, enterCode, signal);
+      // The compatibility monitor must not start a journey on a profile sitting on its QR or mid-link.
+      const leased = await withCompatibilityLease(this.db, `workspace-link:${randomBytes(8).toString('hex')}`,
+        () => this.linkClosedWorkspace(sessionId, enterCode, signal));
+      return leased.held ? leased.value : { status: 'busy', detail: 'A compatibility check is running. Try again in a few minutes.' };
     } finally {
       if (open) await this.start({ whatsAppSessionId: sessionId }, 'manual').catch(() => undefined);
     }
@@ -237,19 +241,23 @@ export class OperatorConsoleWhatsAppWebSessionService {
     }
     const profile = await this.profilePath(sessionId);
     mkdirSync(profile, { recursive: true });
-    let observed: string | null = null;
-    let identityMatches = false;
+    /** The account the page last showed, and whether it is this account's identity. */
+    const seen: { wid: string | null; matches: boolean } = { wid: null, matches: false };
     const result = await linkProfileWithCode({ profile, phone, signal, enterCode, matchesAccount: async wid => {
-      if (wid !== observed) {
-        identityMatches = (await this.identityAddresses.findByWid(wid))?.id === account.identityId;
-        observed = wid;
+      if (wid !== seen.wid) {
+        seen.matches = (await this.identityAddresses.findByWid(wid))?.id === account.identityId;
+        seen.wid = wid;
       }
-      return identityMatches;
+      return seen.matches;
     } });
-    if ((result.status === 'linked' || result.status === 'already-linked') && observed) {
+    const observed = seen.wid;
+    // Recorded only when the core matched the account the page logged in to, never on the engine's word alone.
+    if ((result.status === 'linked' || result.status === 'already-linked') && observed && seen.matches) {
       const now = new Date();
+      // The same address the status check records for a verified workspace.
+      const expected = await this.identityAddresses.resolveStableIdentityById(account.identityId, 'web').catch(() => null);
       const link = { whatsAppSessionId: sessionId, role: 'operator-console-browser', status: WhatsAppProviderLinkStatus.LINKED,
-        linkedWid: observed, lastReadyAt: now };
+        linkedWid: expected?.addressBookWid ?? observed, lastReadyAt: now };
       await this.db.whatsAppProviderLink.upsert({
         where: { whatsAppAccountId_providerId: { whatsAppAccountId: account.id, providerId: 'web' } },
         create: { whatsAppAccountId: account.id, providerId: 'web', ...link },

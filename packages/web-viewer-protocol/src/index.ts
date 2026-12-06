@@ -105,7 +105,12 @@ export const checkResultSchema = z.object({
    * sha256 of the private-probe code the engine ran: the runner the core sent, or, from an engine that takes none, of
    * the probe source it was built from. The core counts probe results only when it matches its own.
    */
-  probeCode: z.string().regex(/^[0-9a-f]{64}$/)
+  probeCode: z.string().regex(/^[0-9a-f]{64}$/),
+  /**
+   * What WhatsApp Web lacks for linking a workspace with a code, when it lacks something. Older cores refuse
+   * unknown fields: release the core that knows it before a viewer that sends it.
+   */
+  linkCodeIssue: z.string().max(300).optional()
 }).strict();
 
 /**

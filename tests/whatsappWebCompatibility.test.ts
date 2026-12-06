@@ -47,6 +47,17 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     expect(compatibilityIncidents(state).filter(incident => incident.id.includes(':probe'))).toEqual([]);
   });
 
+  it('reports missing workspace link codes as their own issue, without failing the viewport', async () => {
+    const runners = { ...checks(), probeIds: undefined };
+    runners.viewport.mockResolvedValueOnce({ build: firstBuild, status: 'passed', detail: '', linkCodeIssue: 'Missing module: WAWebAltDeviceLinkingApi.' });
+    const state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal);
+    expect(state.accounts[0]?.issues).toEqual({ linkCode: `Web build ${firstBuild} · Workspace link codes: Missing module: WAWebAltDeviceLinkingApi.` });
+    expect(compatibilityIncidents(state).map(incident => incident.title)).toContain('test · The primary device cannot link WhatsApp Web workspaces');
+    makeLiveChecksDue(state);
+    const again = await checkWebCompatibility(state, [target('test')], runners, signal);
+    expect(again.accounts[0]?.issues).toEqual({});
+  });
+
   it('borrows only the designated bot around both live checks and returns it on cancellation', async () => {
     const runners = checks();
     const targets = [target('monitored'), { ...target('dedicated'), designated: true as const }];

@@ -65,6 +65,7 @@ const titles: Record<string, string> = {
   published: 'WhatsApp Web build check unavailable', target: 'Choose a WhatsApp Web compatibility test account',
   viewportSession: 'WhatsApp Web viewport check could not run', probeSession: 'WhatsApp Web private-probe check could not run',
   viewport: 'WhatsApp Web viewport layout failed', runner: 'WhatsApp Web test runner unavailable',
+  linkCode: 'The primary device cannot link WhatsApp Web workspaces',
   worker: 'WhatsApp Web compatibility checks are overdue'
 };
 const startupTime = Date.now();

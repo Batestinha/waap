@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Browser, Page } from 'puppeteer';
 import { commandSchemas, eventSchemas, resultSchemas } from '../packages/web-viewer-protocol/src';
 import { readWhatsAppWebWid } from '../src/platform/operatorConsole/whatsappWebEngine';
-import { linkCodeOf, linkWorkspaceWithCode } from '../src/platform/operatorConsole/whatsappWebLinkCode';
+import { linkCodeIssue, linkCodeOf, linkWorkspaceWithCode } from '../src/platform/operatorConsole/whatsappWebLinkCode';
 
 const ACCOUNT = '351910000003@c.us';
 const FAST = { loadMs: 50, loginMs: 50, identityMs: 20, pollMs: 1 };
@@ -88,6 +88,26 @@ describe('linkWorkspaceWithCode', () => {
   });
 });
 
+describe('linkCodeIssue', () => {
+  /** Runs the page function against a stub module loader; nothing in the module is called. */
+  const pageWith = (modules: Record<string, unknown>) => ({
+    evaluate: async (fn: (...args: unknown[]) => unknown, ...args: unknown[]) => {
+      const scope = globalThis as unknown as { window?: unknown };
+      const previous = scope.window;
+      scope.window = { require: (name: string) => { if (!(name in modules)) throw new Error('unknown module'); return modules[name]; } };
+      try { return await fn(...args); } finally { scope.window = previous; }
+    }
+  }) as unknown as Page;
+  const never = () => { throw new Error('called'); };
+
+  it('finds the module and its three functions without calling them', async () => {
+    expect(await linkCodeIssue(pageWith({ WAWebAltDeviceLinkingApi: { setPairingType: never, initializeAltDeviceLinking: never, startAltLinkingFlow: never } }))).toBeNull();
+    expect(await linkCodeIssue(pageWith({ WAWebAltDeviceLinkingApi: { setPairingType: never } })))
+      .toBe('Missing WAWebAltDeviceLinkingApi.initializeAltDeviceLinking, WAWebAltDeviceLinkingApi.startAltLinkingFlow.');
+    expect(await linkCodeIssue(pageWith({}))).toBe('Missing module: WAWebAltDeviceLinkingApi.');
+  });
+});
+
 describe('web viewer link protocol', () => {
   it('carries a number of digits, an 8-character code and the outcome', () => {
     expect(commandSchemas.link.parse({ phone: '351910000003' })).toEqual({ phone: '351910000003' });
@@ -96,5 +116,8 @@ describe('web viewer link protocol', () => {
     expect(() => eventSchemas.linkCode.parse({ code: 'ABCD-1234' })).toThrow();
     expect(resultSchemas.link.parse({ status: 'already-linked', detail: '' })).toMatchObject({ status: 'already-linked' });
     expect(() => resultSchemas.link.parse({ status: 'unavailable', detail: '' })).toThrow();
+    const check = { status: 'passed', build: null, detail: '', probeCode: '0'.repeat(64) };
+    expect(resultSchemas.check.parse({ ...check, linkCodeIssue: 'Missing module: X.' })).toMatchObject({ linkCodeIssue: 'Missing module: X.' });
+    expect(resultSchemas.check.parse(check)).not.toHaveProperty('linkCodeIssue');
   });
 });
