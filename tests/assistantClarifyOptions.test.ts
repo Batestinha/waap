@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { assistantDeveloperPrompt, OpenAiAssistantModel } from '../src/platform/nlAssistant/model';
 import { runAssistant } from '../src/platform/nlAssistant/assistant';
@@ -92,6 +94,19 @@ describe('a clarifying question sent as text', () => {
     expect(assistantClarifyReplyText('Two quick questions first:', { kind: 'clarify', options: ['ignored', 'too'],
       questions: [{ question: 'Which day?', options: ['Saturday', 'Sunday'] }, { question: 'Which crag?', options: ['Sintra', 'Cascais'] }] }))
       .toBe('Two quick questions first:\n\n1. Which day?\n• Saturday\n• Sunday\n\n2. Which crag?\n• Sintra\n• Cascais');
+  });
+
+  it('is wired so every assistant run, private and group, can read its chat\'s latest messages', () => {
+    // Device check 12-06: the private run's runtime lacked the resolver, so it never saw photos sent to it.
+    const sources = ['src/runtime/accountRuntime/main.ts', 'src/plugins/official/nl-assistant/hooks.ts']
+      .map((file) => readFileSync(path.resolve(file), 'utf8'));
+    const calls = sources.flatMap((source) => source.split('askAssistant({').slice(1)
+      .map((rest) => rest.slice(0, Math.max(0, rest.indexOf('translateResolvedLocale')))));
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(call).toContain('resolveAmbientConversation:');
+      expect(call).toContain('resolveQuoteThread');
+    }
   });
 
   it('leaves other replies, and an empty question, as they are', () => {
