@@ -33,7 +33,7 @@ export async function readNativeOperation(db: Pick<PrismaClient, 'jobRecord'>, b
   const job = await db.jobRecord.findUnique({ where: { id: 'native-intent-' + fingerprint([binding, requestId]) } });
   if (!job) return undefined;
   const payload = job.payloadJson as { result?: unknown };
-  return { complete: job.status === 'COMPLETED', result: payload.result };
+  return { complete: job.status === 'COMPLETED', result: payload.result, status: job.status, updatedAt: job.updatedAt };
 }
 
 export async function executeNativeOnce(

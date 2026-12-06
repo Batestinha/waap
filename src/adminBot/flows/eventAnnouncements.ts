@@ -7,7 +7,7 @@ import type {
 } from '../../../packages/plugin-sdk/src/flow-engine';
 import type { ResolvedTemplateMessage } from '../../../packages/plugin-sdk/src/template-mentions';
 import type { TranslateFn } from '../../platform/i18n';
-import { executeNativeOnce } from '../../platform/operatorConsole/nativeOperationReceipt';
+import { executeNativeOnce, readNativeOperation } from '../../platform/operatorConsole/nativeOperationReceipt';
 import { parseSerializedWhatsAppMessageId } from '../../platform/transport/messageIds';
 import { isDefinitelyNotSentTransportError } from '../../platform/transport/transportErrors';
 import type { SendTextOptions, TransportAdapter } from '../../platform/transport/transportTypes';
@@ -48,6 +48,11 @@ const card = z
     path: ['endsAt']
   });
 const key = z.string().trim().min(1).max(128);
+/**
+ * A card send whose outcome is unknown stays unknown: after this long the announcement goes out as text instead, since
+ * a possible second announcement is better than an event nobody hears about.
+ */
+const UNKNOWN_CARD_GRACE_MS = 15 * 60_000;
 const announcementInput = z
   .object({
     scopeId: key,
@@ -233,7 +238,7 @@ export class EventAnnouncements {
     if (controls.event && typeof transport.sendScheduledEvent === 'function') {
       try {
         const messageId = await this.sendCard(row, desired.card, transport);
-        return { messageId, published: { presentation: 'card', card: desired.card, extrasSent: 0, cancelled: false } };
+        if (messageId) return { messageId, published: { presentation: 'card', card: desired.card, extrasSent: 0, cancelled: false } };
       } catch (error) {
         if (!cardRefused(error)) throw error;
       }
@@ -243,9 +248,11 @@ export class EventAnnouncements {
     return { messageId, published: { presentation: 'text', card: desired.card, extrasSent: 0, cancelled: false } };
   }
 
-  private async sendCard(row: Row, value: EventAnnouncementCard, transport: TransportAdapter): Promise<string> {
+  /** The card's message ID, or undefined once an unknown outcome has outlasted the grace period. */
+  private async sendCard(row: Row, value: EventAnnouncementCard, transport: TransportAdapter): Promise<string | undefined> {
     const input = { op: 'event.announce', card: value };
-    const result = (await executeNativeOnce(this.deps.db, this.deps.runtimeBindingId, `event-announcement:${row.id}:card`, input,
+    const requestId = `event-announcement:${row.id}:card`;
+    const result = (await executeNativeOnce(this.deps.db, this.deps.runtimeBindingId, requestId, input,
       async () => {
         const sent = await transport.sendScheduledEvent(row.chatId, {
           title: value.name,
@@ -263,8 +270,12 @@ export class EventAnnouncements {
       },
       (result) => result as Prisma.InputJsonValue)) as { result?: { messageId?: string }; messageId?: string; state?: string };
     const messageId = result.messageId ?? result.result?.messageId;
-    if (!messageId) throw new Error('The event card send needs reconciliation before it can be retried.');
-    return messageId;
+    if (messageId) return messageId;
+    const operation = await readNativeOperation(this.deps.db, this.deps.runtimeBindingId, requestId);
+    // FAILED: the send's outcome is unknown. RUNNING this long: the process sending it died.
+    if ((operation?.status === 'FAILED' || operation?.status === 'RUNNING')
+      && Date.now() - operation.updatedAt.getTime() >= UNKNOWN_CARD_GRACE_MS) return undefined;
+    throw new Error('Whether the event card was sent is unknown; it is retried as text after 15 minutes.');
   }
 
   private async publishChange(row: Row, desired: Desired, published: Published, transport: TransportAdapter, messageId: string, revision: number) {

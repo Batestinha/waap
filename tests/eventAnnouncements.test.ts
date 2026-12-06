@@ -172,6 +172,21 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
     expect(await service.pendingIds()).not.toContain(id);
   });
 
+  it('announces as text once a card whose outcome is unknown has stayed unknown for 15 minutes', async () => {
+    transport.sendScheduledEvent.mockRejectedValueOnce(new Error('socket hang up'));
+    await service.declare(owner, input('unknown'));
+    const { id } = await row('unknown');
+    await expect(service.sync(id, transport)).rejects.toThrow('socket hang up');
+    await expect(service.sync(id, transport)).rejects.toThrow(/unknown/);
+    expect(transport.sendScheduledEvent).toHaveBeenCalledTimes(1);
+    await db.$executeRaw`UPDATE "JobRecord" SET "updatedAt" = now() - interval '20 minutes'
+      WHERE "type" = 'whatsapp.native.intent.v1' AND "status" = 'FAILED' AND "payloadJson"->>'binding' = ${binding}`;
+    await service.sync(id, transport);
+    expect(transport.sendScheduledEvent).toHaveBeenCalledTimes(1);
+    expect(transport.sendText.mock.calls[0]![1]).toMatch(/^\*Sintra climb\*/);
+    expect(await service.status(owner, scopeId, 'unknown')).toMatchObject({ state: 'published', presentation: 'text' });
+  });
+
   it('refuses groups outside the scope and moving an announced event', async () => {
     await expect(service.declare(owner, { ...input('elsewhere'), groupId: 'not-enrolled' })).rejects.toThrow(/enrolled group/);
     await expect(service.declare(owner, { ...input('card'), groupId: binding + '-other' })).rejects.toThrow();
