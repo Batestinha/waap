@@ -3,7 +3,12 @@ import { classify, ownNodes, sameIds, type Display, type Screen } from './screen
 import { APPS, onScreen, Ui, UiError, type AppSpec, type SelectorKind, type UiNode } from './ui';
 
 export class JourneyError extends Error {
-  constructor(message: string, readonly reason: 'identity' | 'blocked' | 'ui' | 'not-registered' | 'banned' | 'logged-out' = 'ui') {
+  constructor(
+    message: string,
+    readonly reason: 'identity' | 'blocked' | 'ui' | 'not-registered' | 'banned' | 'logged-out' | 'account-logged-out' = 'ui',
+    /** For `account-logged-out`: the number of the account the app logged out. */
+    readonly digits: string | null = null
+  ) {
     super(message);
   }
 }
@@ -143,6 +148,8 @@ export class WhatsAppJourneys {
           throw new JourneyError(screen.message, 'banned');
         case 'logged-out':
           throw new JourneyError(screen.message, 'logged-out');
+        case 'account-logged-out':
+          throw new JourneyError(`${this.app.label} of Android user ${androidUser} shows an account WhatsApp logged out.`, 'account-logged-out', screen.digits || null);
         case 'rom-alert':
           await this.ui.actOk('*', 'id', 'android:id/button2', 'click');
           break;
@@ -246,6 +253,45 @@ export class WhatsAppJourneys {
     const after = await this.activeProfile(androidUser);
     if (after.phoneDigits !== number) throw new JourneyError('Switching accounts did not make this number active.', 'identity');
     this.log(`Switched Android user ${androidUser} to another WhatsApp account.`);
+  }
+
+  /**
+   * Takes an account WhatsApp logged out (its number registered elsewhere, e.g. moved to the other app) out of this app,
+   * so the app can hold another: its "Remove account from this device?" dialog, Remove account. The dialog shows when
+   * that account is the active one, so another active account is switched away from first. Removing starts an activity
+   * Android lets an app start without a visible window only within ~10 s of its last activity launch (background
+   * activity start, 12-06: a later click is aborted and the dialog returns), so each attempt opens the app afresh and
+   * clicks at once. `absent`: the app does not hold the number.
+   */
+  async removeLoggedOutAccount(androidUser: number, number: string): Promise<'removed' | 'absent'> {
+    let removing = false;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const screen = await this.open(androidUser);
+      if (screen.kind === 'account-logged-out') {
+        if (screen.digits !== number) {
+          throw new JourneyError(`${this.app.label} of Android user ${androidUser} shows another account WhatsApp logged out.`, 'identity');
+        }
+        await this.clickItem('id', this.app.ids + 'remove_account_button');
+        removing = true;
+        await this.ui.pause(4_000);
+        continue;
+      }
+      // An app left with no account starts over at registration.
+      if (['eula', 'companion', 'phone-entry', 'other-app-found', 'number-hint'].includes(screen.kind)) return removing ? 'removed' : 'absent';
+      const accounts = await this.accounts(androidUser);
+      const row = accounts.find((a) => a.digits === number);
+      if (!row) return removing ? 'removed' : 'absent';
+      if (this.app.app === 'business' || accounts.filter((a) => a.name === row.name).length > 1) {
+        throw new JourneyError(`${this.app.label} of Android user ${androidUser} still lists the account; it cannot be switched to here.`, 'identity');
+      }
+      // Another account is active: switching to the logged-out one shows its dialog.
+      await this.toSettings(androidUser);
+      await this.clickItem('id', this.app.ids + 'me_tab_profile_info_name_area');
+      await this.expect(['account-switcher'], 10_000, 'the account switcher');
+      await this.clickItem('desc', row.name);
+      await this.ui.pause(4_000);
+    }
+    throw new JourneyError(`${this.app.label} of Android user ${androidUser} kept the logged-out account.`);
   }
 
   async linkedDevices(androidUser: number, number: string): Promise<Array<{ name: string; status: string }>> {
@@ -515,6 +561,7 @@ export class WhatsAppJourneys {
 function failureReason(screen: Screen | null | undefined): JourneyError['reason'] {
   if (screen?.kind === 'banned') return 'banned';
   if (screen?.kind === 'logged-out') return 'logged-out';
+  if (screen?.kind === 'account-logged-out') return 'account-logged-out';
   return 'ui';
 }
 

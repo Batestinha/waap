@@ -127,19 +127,56 @@ export class PrimaryDeviceService {
     return this.device(LINK_LOCK_WAIT_MS, async () => {
       for (const where of this.inventory.apps()) {
         if (this.waitingJobFor(where)) continue;
+        const journeys = this.journeys.forApp(where.app);
         try {
-          const accounts = await this.journeys.forApp(where.app).accounts(where.androidUser);
+          let accounts: Array<{ name: string; digits: string }>;
+          try {
+            accounts = await journeys.accounts(where.androidUser);
+          } catch (error) {
+            // The app's active account was logged out because another slot here holds its number now (a move that
+            // left it behind): take it out of this app, then read the app again.
+            if (!(error instanceof JourneyError && error.reason === 'account-logged-out' && error.digits && this.registeredElsewhere(where, error.digits))) throw error;
+            await journeys.removeLoggedOutAccount(where.androidUser, error.digits);
+            this.journal('verify-inventory', 'removed-moved-account', `user ${where.androidUser} ${where.app}`);
+            accounts = await journeys.accounts(where.androidUser);
+          }
           this.inventory.recordApp(where, { kind: 'accounts', accounts });
         } catch (error) {
           const reason = error instanceof JourneyError ? error.reason : 'ui';
           if (reason === 'not-registered') this.inventory.recordApp(where, { kind: 'fresh' });
           else if (reason === 'banned' || reason === 'logged-out') this.inventory.recordApp(where, { kind: 'state', state: reason });
+          else if (reason === 'account-logged-out') {
+            // Only that account: the app's other accounts stay as recorded.
+            const slot = this.inventory.list().find((s) => s.androidUser === where.androidUser && s.app === where.app && s.number === (error as JourneyError).digits);
+            if (slot) this.inventory.update(slot.key, { state: 'logged-out', checkedAt: new Date().toISOString() });
+          }
           this.journal('verify-inventory', 'failed', `user ${where.androidUser} ${where.app}: ${(error as Error).message}`);
         }
       }
       this.journal('verify-inventory', 'done');
       return this.inventory.list();
     });
+  }
+
+  /** Whether a slot outside this app of this Android user holds `number` registered. */
+  private registeredElsewhere(where: { androidUser: number; app: Slot['app'] }, number: string): boolean {
+    return this.inventory.list().some((s) => s.number === number && s.state === 'registered' && !(s.androidUser === where.androidUser && s.app === where.app));
+  }
+
+  /**
+   * After a move: takes the account WhatsApp logged out of the app the number left, so that slot is free for another.
+   * A failure here leaves the slot recorded as logged out and never fails the move.
+   */
+  private async clearSource(key: string, number: string): Promise<void> {
+    const source = this.inventory.list().find((s) => s.key === key);
+    if (!source) return;
+    try {
+      const outcome = await this.device(LINK_LOCK_WAIT_MS, () => this.journeys.forApp(source.app).removeLoggedOutAccount(source.androidUser, number));
+      this.inventory.update(key, { number: null, profileName: null, state: 'free', checkedAt: new Date().toISOString() });
+      this.journal('move-source', outcome, `slot ${key}`);
+    } catch (error) {
+      this.journal('move-source', 'failed', `slot ${key}: ${redactNumbers((error as Error).message)}`);
+    }
   }
 
   async linkCode(number: string, code: string): Promise<LinkCodeResult> {
@@ -368,8 +405,9 @@ export class PrimaryDeviceService {
     });
     this.inventory.update(job.slot, { state: 'registered', number: job.number, profileName: job.displayName, checkedAt: new Date().toISOString() });
     if (job.sourceSlot) {
-      // WhatsApp logged the number out of its previous slot here.
+      // WhatsApp logged the number out of its previous slot here; the app it left keeps a dead account until removed.
       this.inventory.update(job.sourceSlot, { state: 'logged-out', checkedAt: new Date().toISOString() });
+      await this.clearSource(job.sourceSlot, job.number);
     }
     this.set(job, { state: 'registered', error: null });
     this.journal('registration', 'registered', `slot ${job.slot}`);

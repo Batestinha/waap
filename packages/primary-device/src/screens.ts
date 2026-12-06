@@ -16,6 +16,11 @@ export type Screen =
   | { kind: 'dialog'; title: string; message: string; buttons: string[] }
   | { kind: 'banned'; message: string }
   | { kind: 'logged-out'; message: string }
+  /**
+   * A multi-account app whose active account WhatsApp logged out, e.g. after the number was registered in the other app:
+   * "Remove account from this device?" with Remove account / Log back in (12-06). `digits`: the number its message names.
+   */
+  | { kind: 'account-logged-out'; digits: string }
   | { kind: 'menu'; items: string[] }
   | { kind: 'eula'; addAccount: boolean }
   | { kind: 'companion' }
@@ -96,6 +101,10 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
   const alertTitle = visible.find((n) => n.id === 'android:id/alertTitle' || n.id === W + 'alertTitle');
   const alertMessage = visible.find((n) => n.id === 'android:id/message');
   if (alertMessage && /custom ROM/i.test(alertMessage.text)) return { kind: 'rom-alert' };
+  if (has('remove_account_button') && has('log_back_in_button')) {
+    const message = visible.find((n) => n.id === W + 'dialog_message')?.text ?? '';
+    return { kind: 'account-logged-out', digits: digitsOf(/\+?\d(?:[\W_]{0,3}\d){7,}/.exec(message)?.[0] ?? '') };
+  }
   if (visible.some((n) => /:id\/permission_allow_button$/.test(n.id))) return { kind: 'permission' };
   const sheet = visible.findIndex((n) => n.text.startsWith('Enter this verification code on your new phone'));
   if (sheet >= 0) {

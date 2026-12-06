@@ -205,6 +205,18 @@ test('ban and logout texts are recognised and redacted', () => {
   assert.equal(classify([node('', 'Your phone number is no longer registered with WhatsApp on this phone.')]).kind, 'logged-out');
 });
 
+test("a multi-account app's logged-out account asks to be removed, naming its number", () => {
+  const dialog = classify([
+    node('dialog_title', 'Remove account from this device?'),
+    node('dialog_message', '\u202a+49 151 2345 6789\u202c has been logged out of WhatsApp on this device. This might be because you registered it on another phone.'),
+    node('remove_account_button', 'Remove account', { clickable: true }),
+    node('log_back_in_button', 'Log back in', { clickable: true })
+  ]);
+  assert.deepEqual(dialog, { kind: 'account-logged-out', digits: '4915123456789' });
+  const business = classify(['remove_account_button', 'log_back_in_button'].map((id) => node(`com.whatsapp.w4b:id/${id}`, '', { pkg: 'com.whatsapp.w4b' })));
+  assert.deepEqual(business, { kind: 'account-logged-out', digits: '' });
+});
+
 test('an unknown screen summary carries no number', () => {
   const screen = classify([node('mystery', 'Call +49 151 2345 6789 now')]);
   assert.equal(screen.kind, 'unknown');
@@ -263,11 +275,14 @@ test('inventory: WhatsApp Business slots come first, and a moved number is found
     assert.equal(inventory.freeSlot(undefined, 'whatsapp')?.key, 'u10a1');
     assert.equal(inventory.freeSlot('u0b2'), undefined, 'b2 needs a registered b1');
     assert.equal(inventory.otherRegistered({ key: 'u0b1', androidUser: 0, app: 'business' }), false, 'the other app does not count');
-    // The number moves to Business: registered there, logged out in WhatsApp.
+    // The number moves to Business: registered there; WhatsApp no longer lists it, so its slot there is free again.
     inventory.update('u0b1', { state: 'registered', number: '492222222222', profileName: 'Account B' });
     inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [{ name: 'Account A', digits: '491111111111' }] });
-    assert.equal(inventory.get('u0a2')?.state, 'logged-out');
+    assert.deepEqual([inventory.get('u0a2')?.state, inventory.get('u0a2')?.number], ['free', null]);
     assert.equal(inventory.holding('492222222222')?.key, 'u0b1');
+    // A number gone without being registered elsewhere here stays on record as logged out.
+    inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [] });
+    assert.deepEqual([inventory.get('u0a1')?.state, inventory.get('u0a1')?.number], ['logged-out', '491111111111']);
     assert.equal(inventory.get('u0b1')?.app, 'business');
     // A record from before Business loads as WhatsApp slots.
     const old = new Inventory(file, [0, 10]);
