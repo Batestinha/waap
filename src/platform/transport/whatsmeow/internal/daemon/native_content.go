@@ -83,7 +83,10 @@ func nativeMessageContent(m *waE2E.Message, depth int) (*rpc.NativeMessageConten
 	}
 	if response := m.GetInteractiveResponseMessage(); response != nil {
 		flow := response.GetNativeFlowResponseMessage()
-		if flow != nil && (flow.GetName() == "form_message" || flow.GetName() == "galaxy_message") && response.GetContextInfo().GetStanzaID() != "" {
+		// WhatsApp Web answers an inline form without quoting it (seen 2026-12-06): such an answer has no parent, and
+		// the host matches it to the sender's open form by its field IDs. A published form's answer still needs one.
+		parented := response.GetContextInfo().GetStanzaID() != ""
+		if flow != nil && ((flow.GetName() == "form_message") || (flow.GetName() == "galaxy_message" && parented)) {
 			params := flow.GetParamsJSON()
 			var values map[string]any
 			if len(params) > 0 && len(params) <= 131072 && json.Unmarshal([]byte(params), &values) == nil && values != nil {

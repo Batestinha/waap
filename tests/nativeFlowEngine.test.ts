@@ -543,6 +543,19 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     expect(state.navigationStack?.map((checkpoint) => checkpoint.stepId)).toEqual(['span', 'place']);
     expect(state.data.__coreFormBundle).toBeUndefined();
   });
+  it('applies a form WhatsApp Web answered without quoting it to the sender\'s one open form with those fields', async () => {
+    const run = await startCapturing(bundled('-bundle-web'));
+    const unquoted = (answers: Record<string, string | string[]>) => {
+      const { replyTo: _replyTo, ...message } = formReply('', answers) as NormalizedMessage & { nativeContent: { parentId?: string } };
+      return { ...message, nativeContent: { kind: 'form-response', form: 'form_message', answers } } as unknown as NormalizedMessage;
+    };
+    // Answers for fields this form doesn't have belong to no open form: the typed-reply path takes them.
+    expect(await manager.observeNativeReply(unquoted({ f1: 'c1', f9: 'c1' }), transport)).toMatchObject({ handled: false });
+    await run.answer(unquoted({ f1: 'c1', f2: 'c2' }));
+    expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { span: ['day'], place: ['b'] } });
+    // Answered: a second copy finds no open form.
+    expect(await manager.observeNativeReply(unquoted({ f1: 'c2', f2: 'c1' }), transport)).toMatchObject({ handled: false });
+  });
   it('asks the rest of an engine form one question at a time when it comes back without its first answer', async () => {
     const run = await startCapturing(bundled('-bundle-partial'));
     await run.answer(formReply(run.sent[0]!.parent, { f2: 'c1' }));

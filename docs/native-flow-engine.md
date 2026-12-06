@@ -23,7 +23,7 @@ A choice menu freezes its offered IDs, original values and destination before di
 **When a native control can't be used:**
 - **Not sent yet** (held by message pacing, or no provider ready): it is sent later under the same parent.
 - **Refused by WhatsApp:** a choice is sent as a poll or numbered text instead, and a form or tap confirmation continues as typed replies.
-- **Optional form fields:** WhatsApp on Android won't submit a form with a field left blank, so a field that isn't required also offers **Skip this question**; picked alone, it leaves the field out. WhatsApp Web may still send a field empty. Either way, the engine keeps the valid answers and asks for anything missing or unreadable (such as Skip picked together with an answer) as typed questions.
+- **Optional form fields:** WhatsApp on Android won't submit a form with a field left blank, so a field that isn't required also offers **Skip this question**; picked alone, it leaves the field out. WhatsApp Web shows the form docked over the message box and blocks blank fields too; it sends the answers without quoting the form, so WABP matches them to the person's one open form that has those fields. Either way, the engine keeps the valid answers and asks for anything missing or unreadable (such as Skip picked together with an answer) as typed questions.
 - **Not displayed:** WhatsApp Web, for example, can't show native lists. The only sign is that the person types something the control doesn't accept. The engine then sends the step once more as text: numbered options for a choice (a late tap still counts), typed questions for a form, or a typed `CONFIRM` for a confirmation. The rest of that session uses text.
 
 ## Engine-chosen forms

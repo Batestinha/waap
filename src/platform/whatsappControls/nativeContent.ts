@@ -40,7 +40,8 @@ export const nativeContentSchema = z.discriminatedUnion('kind', [
     kind: z.literal('form-response'),
     prompt: inlineForm.optional(),
     form: z.enum(['form_message', 'galaxy_message']),
-    parentId: z.string().min(1),
+    /** Absent when WhatsApp Web answers an inline form: it doesn't quote the form. */
+    parentId: z.string().min(1).optional(),
     answers: z.record(fieldValue)
   }),
   z.object({

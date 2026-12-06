@@ -63,6 +63,21 @@ func TestNativeFormReplyCorrelates(t *testing.T) {
 		}
 	}
 }
+func TestInlineFormAnswerFromWebHasNoParent(t *testing.T) {
+	message := decodedNativeMessage(t, map[string]any{"interactiveResponseMessage": map[string]any{"body": map[string]string{"text": "Pick one colour\nRed"}, "nativeFlowResponseMessage": map[string]any{"name": "form_message", "paramsJSON": `{"f1":"c1","f2":["c1","c3"]}`, "version": 3}}})
+	content, body := nativeMessageContent(message, 0)
+	if content == nil || content.Kind != "form-response" || content.ParentID != "" || content.Form != "form_message" || content.Prompt != nil {
+		t.Fatalf("an unquoted inline form answer must still be a form response: %+v", content)
+	}
+	if answers, ok := content.Answers["f2"].([]any); !ok || len(answers) != 2 || content.Answers["f1"] != "c1" || body == "" {
+		t.Fatalf("answers lost: %+v %q", content.Answers, body)
+	}
+	published := decodedNativeMessage(t, map[string]any{"interactiveResponseMessage": map[string]any{"nativeFlowResponseMessage": map[string]any{"name": "galaxy_message", "paramsJSON": `{"wa_flow_response_params":{"response_message":"{}"}}`, "version": 3}}})
+	if content, _ := nativeMessageContent(published, 0); content != nil {
+		t.Fatalf("an unquoted published form answer has nothing to correlate: %+v", content)
+	}
+}
+
 func TestEmptyInlineFormAnswersRemainAnObject(t *testing.T) {
 	message := decodedNativeMessage(t, map[string]any{"interactiveResponseMessage": map[string]any{"contextInfo": map[string]string{"stanzaID": "parent"}, "nativeFlowResponseMessage": map[string]any{"name": "form_message", "paramsJSON": "{}"}}})
 	content, _ := nativeMessageContent(message, 0)
