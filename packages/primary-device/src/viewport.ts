@@ -493,7 +493,8 @@ export class Viewport {
     for (const event of events) {
       if (!live()) return { accepted: false };
       if (event.kind === 'key' && !viewportKeyAllowed(event.code)) continue;
-      session.touched = true;
+      // Lifting what is held changes nothing on the display; everything else may.
+      if (event.kind !== 'release') session.touched = true;
       let sent = true;
       switch (event.kind) {
         case 'touch':

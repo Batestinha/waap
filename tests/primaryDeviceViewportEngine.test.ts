@@ -83,6 +83,18 @@ describe('PrimaryDeviceViewportEngine', () => {
     ]);
   });
 
+  it('takes control again on input after the sidecar let go of an idle viewer', async () => {
+    const fake = fakeDevice();
+    const engine = new PrimaryDeviceViewportEngine(fake.device, '491511234567', fakeHost(() => 'viewer-a'));
+    await engine.control(1);
+    await engine.open({});
+    expect(fake.device.viewportControl).toHaveBeenCalledTimes(1);
+    fake.state({ control: false });
+    expect(await engine.input(1, { kind: 'key', type: 'down', key: 'Enter', code: 'Enter' })).toEqual({ accepted: true });
+    expect(fake.device.viewportControl).toHaveBeenCalledTimes(2);
+    expect(fake.sent).toEqual([[{ kind: 'key', code: 28, pressed: true }]]);
+  });
+
   it('maps mouse, keys, text and Back; hover and Web-only input do nothing', async () => {
     const fake = fakeDevice();
     const engine = new PrimaryDeviceViewportEngine(fake.device, '491511234567', fakeHost(() => 'viewer-a'));
