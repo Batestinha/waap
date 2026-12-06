@@ -234,7 +234,9 @@ test("Business's device name: a name another linked device has is numbered until
     node('', field, { id: '', pkg: 'com.whatsapp.w4b', editable: true, clickable: true }),
     node(save, 'Save', { pkg: 'com.whatsapp.w4b', clickable: true, enabled: !taken.has(field) })
   ];
+  const keys: string[] = [];
   const ui = {
+    key: async (key: string) => { keys.push(key); },
     act: async (_pkg: string, kind: string, value: string, action: string, stdin?: string) => {
       if (action === 'set') {
         assert.equal(kind, 'text');
@@ -262,8 +264,10 @@ test("Business's device name: a name another linked device has is numbered until
 
   for (const name of LINKED_DEVICE_NAMES) taken.add(name);
   field = 'For example: Jack (Sales)';
-  await assert.rejects(journeys.nameLinkedDevice(field), /accepts none of the device names/);
+  // Every name taken (Business also refuses the names of devices removed lately): the linked device keeps its own name.
+  assert.equal(await journeys.nameLinkedDevice(field), null);
   assert.deepEqual(saved, ['Bot platform 3'], 'nothing more was saved');
+  assert.deepEqual(keys, ['KEYCODE_BACK']);
 });
 
 test("an app whose only account moved away: Delete chats, acknowledged, leaves it at registration", async () => {

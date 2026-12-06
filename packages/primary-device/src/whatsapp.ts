@@ -19,7 +19,7 @@ export const LINKED_DEVICE_NAME = 'Bot platform';
  * Business keeps Save disabled while another linked device of the account has the name (12-06), and one account links
  * up to three bot devices: the next ones are numbered. Business links at most four devices.
  */
-export const LINKED_DEVICE_NAMES = [LINKED_DEVICE_NAME, ...[2, 3, 4].map((n) => `${LINKED_DEVICE_NAME} ${n}`)];
+export const LINKED_DEVICE_NAMES = [LINKED_DEVICE_NAME, ...[2, 3, 4, 5, 6].map((n) => `${LINKED_DEVICE_NAME} ${n}`)];
 
 type Kind = Screen['kind'];
 type ScreenOf<K extends Kind> = Extract<Screen, { kind: K }>;
@@ -396,9 +396,11 @@ export class WhatsAppJourneys {
 
   /**
    * On Business's device-name screen, whose field shows `fieldText`: gives the first of `LINKED_DEVICE_NAMES` that
-   * WhatsApp accepts and saves it. A click on the disabled Save does nothing, so the button's state decides.
+   * WhatsApp accepts and saves it. A click on the disabled Save does nothing, so the button's state decides. Business
+   * also refuses the names of devices removed lately (12-06: after three were removed by hand, only "Bot platform 4" was
+   * left). The device is linked already: when no name is accepted it keeps the one WhatsApp gave it (null).
    */
-  async nameLinkedDevice(fieldText: string): Promise<string> {
+  async nameLinkedDevice(fieldText: string): Promise<string | null> {
     const save = this.app.ids + 'save_device_name_btn';
     let current = fieldText;
     for (const name of LINKED_DEVICE_NAMES) {
@@ -411,7 +413,8 @@ export class WhatsAppJourneys {
         return name;
       }
     }
-    throw new JourneyError(`WhatsApp accepts none of the device names ${LINKED_DEVICE_NAMES.join(', ')}: every one is taken.`);
+    await this.ui.key('KEYCODE_BACK');
+    return null;
   }
 
   // ---- Registration -------------------------------------------------------------------
