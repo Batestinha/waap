@@ -545,18 +545,42 @@ func (s *Server) carouselImage(ctx context.Context, client *whatsmeow.Client, ch
 	if err != nil {
 		return nil, err
 	}
-	// Images others sent come from the recent-message journal; the account's own come from the kept sent images.
-	if entry, found := s.journalEntry(target); found {
-		if card := carouselCardImage(entry.raw); card != nil {
+	if card := s.heldCarouselImage(ctx, target); card != nil {
+		return card, nil
+	}
+	if s.fetchFromPrimary(ctx, client, []parsedSerializedMessageID{target}) > 0 {
+		if card := carouselCardImage(s.heldMessage(target)); card != nil {
 			return card, nil
 		}
+	}
+	return nil, errors.New("neither this session nor the primary device holds this image message from the conversation")
+}
+
+// heldCarouselImage is the card image this session can reuse without asking the primary device: images received
+// since it started (the journal), images this account sent (kept 30 days), and recent copies from the primary.
+func (s *Server) heldCarouselImage(ctx context.Context, target parsedSerializedMessageID) *waE2E.ImageMessage {
+	if card := carouselCardImage(s.heldMessage(target)); card != nil {
+		return card
 	}
 	if target.fromMe {
-		if card := s.sentImage(ctx, target.stanzaID); card != nil {
-			return card, nil
+		return s.sentImage(ctx, target.stanzaID)
+	}
+	return nil
+}
+
+// prefetchCarouselImages asks the primary device once for every card image this session does not hold, so a
+// carousel of several cards waits for one round trip at most.
+func (s *Server) prefetchCarouselImages(ctx context.Context, client *whatsmeow.Client, chat types.JID, imageIDs []string) {
+	missing := []parsedSerializedMessageID{}
+	for _, id := range imageIDs {
+		target, err := s.chatMessageTarget(ctx, client, chat, id)
+		if err == nil && s.heldCarouselImage(ctx, target) == nil {
+			missing = append(missing, target)
 		}
 	}
-	return nil, errors.New("the native session does not hold this image message from the conversation")
+	if len(missing) > 0 {
+		s.fetchFromPrimary(ctx, client, missing)
+	}
 }
 
 func carouselChatJID(raw string) (types.JID, error) {
@@ -589,6 +613,7 @@ func (s *Server) handleCarouselImages(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"available": false})
 		return
 	}
+	s.prefetchCarouselImages(r.Context(), client, chat, request.ImageIDs)
 	for _, id := range request.ImageIDs {
 		if _, err := s.carouselImage(r.Context(), client, chat, id); err != nil {
 			writeJSON(w, http.StatusOK, map[string]bool{"available": false})
@@ -633,6 +658,11 @@ func (s *Server) handleSendCarousel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	imageIDs := make([]string, 0, len(request.Cards))
+	for _, requested := range request.Cards {
+		imageIDs = append(imageIDs, requested.ImageID)
+	}
+	s.prefetchCarouselImages(ctx, client, chat, imageIDs)
 	cards := make([]*waE2E.InteractiveMessage, 0, len(request.Cards))
 	seen := map[string]bool{}
 	for _, requested := range request.Cards {

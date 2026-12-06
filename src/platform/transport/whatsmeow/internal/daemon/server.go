@@ -178,6 +178,7 @@ type Server struct {
 	started                bool
 	knownChats             *nativeChatList
 	messages               map[string][]journalMessage
+	primaryFetch           primaryFetchState
 	receipts               messageReceiptLedger
 	messageObservations    map[string]*messageObservationState
 	groupSettingsMu        sync.Mutex
@@ -3113,6 +3114,10 @@ func (s *Server) health(ctx context.Context) rpc.HealthResponse {
 
 func (s *Server) observeWhatsAppMessage(event *events.Message) {
 	if s.sensitiveObservationExcluded(event) {
+		return
+	}
+	// A copy the primary device resent for a forward or a carousel card is not a new message.
+	if s.takePrimaryFetch(event) {
 		return
 	}
 	s.observeConversationPreferenceMessage(event)

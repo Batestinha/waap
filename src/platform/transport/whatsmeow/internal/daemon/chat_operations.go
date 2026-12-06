@@ -666,13 +666,16 @@ func (s *Server) forwardChatMessage(ctx context.Context, w http.ResponseWriter, 
 		destination = legacy
 	}
 	destination = destination.ToNonAD()
-	entry, found := s.journalEntry(target)
-	if !found || entry.raw == nil {
+	raw := s.heldMessage(target)
+	if raw == nil && s.fetchFromPrimary(ctx, client, []parsedSerializedMessageID{target}) > 0 {
+		raw = s.heldMessage(target)
+	}
+	if raw == nil {
 		writeCodedError(w, http.StatusConflict, "message_unavailable",
-			"The original message is no longer held by the native session, so it cannot be forwarded with its media.")
+			"Neither this session nor the primary device returned the original message, so it cannot be forwarded with its media.")
 		return
 	}
-	message, err := forwardableMessage(entry.raw)
+	message, err := forwardableMessage(raw)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
