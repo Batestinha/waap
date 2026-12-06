@@ -59,6 +59,7 @@ async function main(): Promise<void> {
       db: prisma,
       links: whatsappLinks,
       device: primaryDevice,
+      runtimes: accountRuntimes,
       audit: new PrismaAuditLogger(prisma),
       log: (line) => accountRuntimes.appendLauncherLog(line)
     })

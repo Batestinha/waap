@@ -45,8 +45,17 @@ function fake(options: { existingSession?: boolean } = {}): Fake {
       whatsAppSession: {
         findFirst: async () => (session ? { id: session, whatsAppAccountId: 'account-1' } : null),
         findUnique: async () => ({ whatsAppAccountId: 'account-1' })
+      },
+      runtimeBinding: {
+        findMany: async (query: { where: { whatsAppSessionId: string } }) =>
+          (query.where.whatsAppSessionId === 'session-old' ? [{ envFile: '.env.old-bot' }] : [])
       }
     } as never,
+    runtimes: {
+      startBot: async (envFile: string) => {
+        f.calls.push(`start ${envFile}`);
+      }
+    },
     links: {
       linkNewSession: async (input: unknown) => {
         const request = input as { phoneNumber: string; displayName: string; providerId: string };
@@ -156,7 +165,15 @@ describe('PrimaryDeviceOnboardingService', () => {
     f.providers.whatsmeow = { linked: true, canUnlink: true };
     const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'Old bot' })).id, finished);
     expect(view.state).toBe('done');
-    expect(f.calls).toEqual(['code baileys on session-old', 'code web on session-old']);
+    expect(f.calls).toEqual(['code baileys on session-old', 'code web on session-old', 'start .env.old-bot']);
+  });
+
+  it('replaces stale primary credentials of an account it connected before', async () => {
+    const f = fake({ existingSession: true });
+    f.providers.whatsmeow = { linked: false, canUnlink: true };
+    const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'Old bot' })).id, finished);
+    expect(view.state).toBe('done');
+    expect(f.calls[0]).toBe('code whatsmeow on session-old reset');
   });
 
   it('registers a number it does not hold, asking for the code WhatsApp sends', async () => {

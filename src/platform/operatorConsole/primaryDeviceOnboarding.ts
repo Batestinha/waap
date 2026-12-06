@@ -16,6 +16,7 @@ import {
   type PrimaryDeviceLinks,
   type PrimaryDeviceLinkTimings
 } from './primaryDeviceLinking';
+import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 
 /** The providers an onboarded account gets, in order: the primary first, the others link as its devices. */
@@ -67,9 +68,10 @@ export class OnboardingError extends Error {
 }
 
 export interface PrimaryDeviceOnboardingDeps {
-  db: Pick<PrismaClient, 'whatsAppSession'>;
+  db: Pick<PrismaClient, 'whatsAppSession' | 'runtimeBinding'>;
   links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'linkNewSession'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'register' | 'registration' | 'submitCode' | 'submitPin' | 'cancelRegistration'>;
+  runtimes: Pick<OperatorConsoleAccountRuntimeService, 'startBot'>;
   audit: AuditLogger;
   log: (line: string) => void;
   clock?: PrimaryDeviceClock | undefined;
@@ -177,6 +179,7 @@ export class PrimaryDeviceOnboardingService {
     try {
       await this.ensureRegistered(job);
       await this.linkProviders(job);
+      this.abortIfCanceled(job);
       const failed = job.providers.filter((p) => p.state !== 'linked');
       this.update(job, { state: 'done' });
       this.deps.log(`[primary-device] Connected ${job.displayName} (session ${job.whatsAppSessionId ?? '?'}): ${job.providers.map((p) => `${p.providerId} ${p.state}`).join(', ')}.`);
@@ -265,6 +268,27 @@ export class PrimaryDeviceOnboardingService {
     }
     if (!accountId) throw new OnboardingError(500, 'The console did not create a WhatsApp account for the number.');
     this.update(job, { whatsAppSessionId: sessionId, whatsAppAccountId: accountId });
+    // Linking stops the session's bots (the linker owns the credentials meanwhile): start them again after.
+    const running = existing
+      ? await this.deps.db.runtimeBinding.findMany({
+        where: { whatsAppSessionId: sessionId, desiredRunning: true, envFile: { not: null } },
+        select: { envFile: true }
+      })
+      : [];
+    try {
+      await this.linkEach(job, sessionId, accountId, Boolean(existing));
+    } finally {
+      await stopLinkerIfRunning(this.deps.links, sessionId, this.clock, this.timings);
+      for (const { envFile } of running) {
+        if (!envFile) continue;
+        await this.deps.runtimes.startBot(envFile).catch((error) => {
+          this.deps.log(`[primary-device] Could not start ${envFile} again after connecting ${job.displayName}: ${redactedErrorMessage(error)}`);
+        });
+      }
+    }
+  }
+
+  private async linkEach(job: Job, sessionId: string, accountId: string, existing: boolean): Promise<void> {
     for (const provider of job.providers) {
       this.abortIfCanceled(job);
       const current = providerView(await this.deps.links.sessionState(sessionId), provider.providerId);
@@ -279,7 +303,8 @@ export class PrimaryDeviceOnboardingService {
         primaryProviderId: PRIMARY_PROVIDER,
         phoneNumber: job.number,
         whatsAppAccountId: accountId,
-        freshPrimary: false
+        // An earlier link left credentials WhatsApp no longer accepts: start the primary clean.
+        freshPrimary: existing && current?.canUnlink === true
       }, this.clock, this.timings).catch((error) => `failed: ${redactedErrorMessage(error)}`);
       if (result === 'linked') {
         this.setProvider(job, provider.providerId, 'linked');
