@@ -11,7 +11,8 @@ import {
   type ViewportInput,
   type ViewportSession,
   type ViewportState,
-  type ViewportStatus
+  type ViewportStatus,
+  viewportKeyAllowed
 } from '../../primary-device-protocol/src';
 import type { DeviceHolder } from './service';
 
@@ -248,6 +249,8 @@ interface Session {
   shows: number;
   /** A show waits for the device or runs; another one only resets the state it will settle. */
   showing: boolean;
+  /** Input reached the display during this control: the account is proved again when it ends. */
+  touched: boolean;
 }
 
 const CONTROL_WAIT_MS = 10_000;
@@ -309,7 +312,7 @@ export class Viewport {
     if (current) this.end(current, 'replaced');
     const session: Session = {
       id: randomUUID(), number, slot: '', state: 'showing', detail: null, control: false, stream: null, draining: false,
-      releaseControl: null, idle: undefined, shows: 0, showing: false
+      releaseControl: null, idle: undefined, shows: 0, showing: false, touched: false
     };
     this.session = session;
     await this.show(session);
@@ -417,7 +420,7 @@ export class Viewport {
     const session = this.session;
     if (!session) return;
     if (!this.bridge.connected) {
-      this.release(session, 'viewport stopped');
+      this.release(session, 'viewport stopped', true);
       this.setState(session, 'failed', 'The primary device viewport stopped on the host.');
     } else if (session.state === 'failed') {
       // The bridge is back: prove the account again before frames flow.
@@ -447,6 +450,7 @@ export class Viewport {
       throw new ViewportError(409, 'not-shown', 'The viewer closed while waiting for the primary device.');
     }
     session.control = true;
+    session.touched = false;
     session.releaseControl = release;
     this.touchIdle(session);
     this.device.journal('viewport', 'control', `slot ${session.slot}`);
@@ -460,7 +464,7 @@ export class Viewport {
     session.idle.unref();
   }
 
-  private release(session: Session, why: string): void {
+  private release(session: Session, why: string, ending = false): void {
     if (!session.control) return;
     this.bridge.sendInput(releaseRecord());
     clearTimeout(session.idle);
@@ -470,6 +474,8 @@ export class Viewport {
     release?.();
     this.device.journal('viewport', 'control-ended', why);
     this.write(session, encodeViewportMessage(VIEWPORT_MESSAGE.session, Buffer.from(JSON.stringify(this.view(session)))), true);
+    // Whoever controlled could have switched accounts or apps: prove the account before frames resume.
+    if (!ending && session.touched && this.session === session && session.state === 'shown') void this.show(session);
   }
 
   /** Input only from the session in control, in order. */
@@ -486,6 +492,8 @@ export class Viewport {
     const live = () => this.session === session && session.control;
     for (const event of events) {
       if (!live()) return { accepted: false };
+      if (event.kind === 'key' && !viewportKeyAllowed(event.code)) continue;
+      session.touched = true;
       let sent = true;
       switch (event.kind) {
         case 'touch':
@@ -553,7 +561,7 @@ export class Viewport {
   }
 
   private end(session: Session, why: string): void {
-    this.release(session, why);
+    this.release(session, why, true);
     session.shows++;
     session.state = 'closed';
     if (this.session === session) this.session = null;

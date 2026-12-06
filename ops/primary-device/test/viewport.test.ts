@@ -17,10 +17,10 @@ import { keyRecord, touchRecord, typedKeys, Viewport, ViewportBridge } from '../
 const NUMBER = '491511234567';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function until(what: string, check: () => boolean, ms = 3_000): Promise<void> {
+async function until(what: string, check: () => boolean, ms = 3_000, detail: () => string = () => ''): Promise<void> {
   const end = Date.now() + ms;
   while (!check()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what} ${detail()}`);
     await sleep(10);
   }
 }
@@ -187,6 +187,11 @@ test('viewport: shows the proved account, relays frames, holds the device while 
     bridge.send('C', Buffer.from('copied', 'utf8'));
     await until('the clipboard', () => stream.messages.some((m) => m.type === VIEWPORT_MESSAGE.clipboard));
 
+    // Keys that would leave WhatsApp are dropped.
+    const inputsBefore = bridge.inputs().length;
+    assert.deepEqual((await call(socket, 'POST', `/viewport/sessions/${id}/input`, { events: [{ kind: 'key', code: 172, pressed: true }, { kind: 'key', code: 125, pressed: true }] })).json, { accepted: true });
+    assert.equal(bridge.inputs().length, inputsBefore);
+
     const linked = service.linkedDevices(NUMBER);
     await sleep(100);
     assert.equal(linkedDevicesRan, 0, 'the journey waits while someone controls');
@@ -195,9 +200,12 @@ test('viewport: shows the proved account, relays frames, holds the device while 
     assert.equal(bridge.inputs().at(-1)!.readUInt16LE(0), 5, 'ending control lifts every touch and key');
     await linked;
     assert.equal(linkedDevicesRan, 1);
-    await until('shown again', () => states(stream.messages).at(-1) === 'shown');
-    assert.ok(states(stream.messages).includes('busy'));
-    assert.deepEqual(presented, [NUMBER, NUMBER], 'the account is proved again after the other step');
+    await until('shown again', () => states(stream.messages).at(-1) === 'shown', 3_000,
+      () => `states ${states(stream.messages).join(',')} presented ${presented.length} holder ${service.deviceHolder()}`);
+    // Input happened under control, so the account is proved again; that proof waited behind the
+    // other step and covers it too: frames went showing → busy → showing → shown.
+    assert.deepEqual(states(stream.messages).slice(-4), ['showing', 'busy', 'showing', 'shown']);
+    assert.deepEqual(presented, [NUMBER, NUMBER], 'one proof after control and the other step');
 
     // Frames are not relayed while busy.
     const framesBefore = stream.messages.filter((m) => m.type === VIEWPORT_MESSAGE.frame).length;
@@ -215,6 +223,7 @@ test('viewport: shows the proved account, relays frames, holds the device while 
     assert.equal((await call(socket, 'GET', '/viewport')).json.session, null);
   } finally {
     relay.stop();
+    server.closeAllConnections();
     server.close();
     bridge.close();
     rmSync(dir, { recursive: true, force: true });
