@@ -40,7 +40,6 @@ const card = z
     timezone: z.string().min(1).max(64).optional(),
     location: z.string().max(1000).optional(),
     call: z.enum(['voice', 'video']).optional(),
-    reminderOffsetSeconds: z.number().int().min(0).max(7 * 24 * 3600).optional(),
     allowGuests: z.boolean().optional()
   })
   .strict()
@@ -256,8 +255,7 @@ export class EventAnnouncements {
           endsAt: value.endsAt ? new Date(value.endsAt) : undefined,
           timezone: value.timezone ?? 'UTC',
           call: value.call,
-          extraGuestsAllowed: value.allowGuests,
-          reminderOffsetSeconds: value.reminderOffsetSeconds
+          extraGuestsAllowed: value.allowGuests
         });
         const parent = parseSerializedWhatsAppMessageId(sent?.messageId);
         if (!parent?.fromMe || parent.remoteChatId !== row.chatId) throw new Error('Missing native event parent receipt.');
@@ -282,8 +280,7 @@ export class EventAnnouncements {
             ...(desired.card.location ? { location: desired.card.location } : {}),
             ...(desired.card.description ? { description: desired.card.description } : {}),
             call: desired.card.call ?? 'none',
-            ...(desired.card.allowGuests !== undefined ? { extraGuestsAllowed: desired.card.allowGuests } : {}),
-            ...(desired.card.reminderOffsetSeconds !== undefined ? { reminderOffsetSeconds: desired.card.reminderOffsetSeconds } : {})
+            ...(desired.card.allowGuests !== undefined ? { extraGuestsAllowed: desired.card.allowGuests } : {})
           }));
         // An earlier attempt's outcome is unknown: the text reply below says the new details for certain.
         if (!needsReconciliation(edited)) return desired.card;

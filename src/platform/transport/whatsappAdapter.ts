@@ -3898,10 +3898,7 @@ function webTemplateMentionOptions(options?: SendTextOptions): Pick<import('what
   };
 }
 
-/** Guests and the reminder reach WhatsApp Web through patch 007; the stock library drops them. */
-function webEventExtras(event: { extraGuestsAllowed?: boolean | undefined; reminderOffsetSeconds?: number | undefined }) {
-  return {
-    ...(event.extraGuestsAllowed !== undefined ? { extraGuestsAllowed: event.extraGuestsAllowed } : {}),
-    ...(event.reminderOffsetSeconds !== undefined ? { reminderOffsetSeconds: event.reminderOffsetSeconds } : {})
-  };
+/** Whether guests may come reaches WhatsApp Web through patch 007; the stock library drops it. */
+function webEventExtras(event: { extraGuestsAllowed?: boolean | undefined }) {
+  return event.extraGuestsAllowed !== undefined ? { extraGuestsAllowed: event.extraGuestsAllowed } : {};
 }

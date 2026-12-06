@@ -43,8 +43,7 @@ export const nativeWebMessageSchema = z
         description: z.string().max(5000).optional(),
         /** Absent: leave the event's call link as WhatsApp has it. */
         call: z.enum(['voice', 'video', 'none']).optional(),
-        extraGuestsAllowed: z.boolean().optional(),
-        reminderOffsetSeconds: z.number().int().min(0).max(7 * 24 * 3600).optional()
+        extraGuestsAllowed: z.boolean().optional()
       })
       .strict(),
     nativeCarouselSchema

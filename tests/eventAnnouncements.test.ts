@@ -52,7 +52,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
   const input = (eventKey: string, change: Partial<EventAnnouncementInput['card']> = {}): EventAnnouncementInput => ({
     scopeId, eventKey, groupId: binding,
     card: { name: 'Sintra climb', startsAt: '2026-12-12T09:00:00Z', endsAt: '2026-12-12T17:00:00Z', location: 'Pedra Amarela',
-      call: 'voice', allowGuests: true, reminderOffsetSeconds: 3600, ...change },
+      call: 'voice', allowGuests: true, ...change },
     extras: [{ text: 'Organised by @Ana', mentionedWids: ['12025550100@c.us'] }, { text: 'Join the group: https://chat.whatsapp.com/x' }]
   });
   const row = (eventKey: string) => db.flowNativeEvent.findUniqueOrThrow({
@@ -88,7 +88,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
     await service.sync(id, transport);
     expect(transport.sendScheduledEvent).toHaveBeenCalledTimes(1);
     expect(transport.sendScheduledEvent.mock.calls[0]![1]).toMatchObject({ title: 'Sintra climb', call: 'voice',
-      extraGuestsAllowed: true, reminderOffsetSeconds: 3600, location: 'Pedra Amarela' });
+      extraGuestsAllowed: true, location: 'Pedra Amarela' });
     const card = (await row('card')).messageId!;
     expect(transport.sendText.mock.calls.map((call) => [call[1], call[2]?.quotedMessageId, call[2]?.mentionedWids])).toEqual([
       ['Organised by @Ana', card, ['12025550100@c.us']],
@@ -112,7 +112,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
     await service.sync(id, transport);
     expect(transport.sendNativeWebMessage).toHaveBeenCalledTimes(1);
     expect(transport.sendNativeWebMessage.mock.calls[0]![1]).toMatchObject({ kind: 'event.edit', title: 'Sintra climb, moved',
-      startsAt: '2026-12-13T09:00:00.000Z', call: 'none', extraGuestsAllowed: true, reminderOffsetSeconds: 3600 });
+      startsAt: '2026-12-13T09:00:00.000Z', call: 'none', extraGuestsAllowed: true });
     expect(transport.sendText).not.toHaveBeenCalled();
 
     await service.cancel(owner, scopeId, 'card');

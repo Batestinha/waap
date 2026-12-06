@@ -1002,8 +1002,6 @@ export interface ScheduledEventInput {
   call?: 'voice' | 'video' | undefined;
   /** Let the people going bring guests. */
   extraGuestsAllowed?: boolean | undefined;
-  /** Remind the people going this many seconds before the start. */
-  reminderOffsetSeconds?: number | undefined;
 }
 
 export interface PollVoteSelection {

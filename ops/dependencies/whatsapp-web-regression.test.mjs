@@ -175,3 +175,13 @@ test('exposing a binding that Puppeteer already holds after a navigation is not 
   const other = new Error("Failed to add page binding with name onAuthAppStateChangedEvent: window['onAuthAppStateChangedEvent'] already exists!");
   await assert.rejects(exposeFunctionIfAbsent(page(other), 'onQRChangedEvent', () => {}), /onAuthAppStateChangedEvent/);
 });
+
+test('a scheduled event carries whether the people going may bring guests (patch 007)', () => {
+  const ScheduledEvent = require(join(root, 'src/structures/ScheduledEvent.js'));
+  const start = new Date('2026-12-12T09:00:00Z');
+  assert.equal(new ScheduledEvent('Climb', start, { callType: 'none', extraGuestsAllowed: true }).eventSendOptions.extraGuestsAllowed, true);
+  assert.equal(new ScheduledEvent('Climb', start, { callType: 'none', extraGuestsAllowed: false }).eventSendOptions.extraGuestsAllowed, false);
+  assert.equal(new ScheduledEvent('Climb', start, { callType: 'none', extraGuestsAllowed: 'yes' }).eventSendOptions.extraGuestsAllowed, undefined);
+  const branch = utilsSource.slice(utilsSource.indexOf("type: 'event_creation'"), utilsSource.indexOf('delete options.event'));
+  assert.match(branch, /eventExtraGuestsAllowed:\s*typeof eventSendOptions\.extraGuestsAllowed === 'boolean'/);
+});

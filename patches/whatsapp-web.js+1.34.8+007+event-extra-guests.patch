@@ -1,0 +1,38 @@
+diff --git a/node_modules/whatsapp-web.js/src/structures/ScheduledEvent.js b/node_modules/whatsapp-web.js/src/structures/ScheduledEvent.js
+index fdf2bf9..8e45f64 100644
+--- a/node_modules/whatsapp-web.js/src/structures/ScheduledEvent.js
++++ b/node_modules/whatsapp-web.js/src/structures/ScheduledEvent.js
+@@ -8,6 +8,7 @@
+  * @property {?string} location The location of the event
+  * @property {?string} callType The type of a WhatsApp call link to generate, valid values are: `video` | `voice` | `none`
+  * @property {boolean} [isEventCanceled = false] Indicates if a scheduled event should be sent as an already canceled
++ * @property {?boolean} extraGuestsAllowed Whether the people going may bring guests (WABP patch 007)
+  * @property {?Array<number>} messageSecret The custom message secret, can be used as an event ID. NOTE: it has to be a unique vector with a length of 32
+  */
+ 
+@@ -43,6 +44,10 @@ class ScheduledEvent {
+             location: options.location?.trim(),
+             callType: this._validateInputs('callType', options.callType),
+             isEventCanceled: options.isEventCanceled ?? false,
++            extraGuestsAllowed:
++                typeof options.extraGuestsAllowed === 'boolean'
++                    ? options.extraGuestsAllowed
++                    : undefined,
+             messageSecret: options.messageSecret,
+         };
+     }
+diff --git a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js b/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
+index 9109e1c..5106132 100644
+--- a/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
++++ b/node_modules/whatsapp-web.js/src/util/Injected/Utils.js
+@@ -301,6 +301,10 @@ exports.LoadUtils = () => {
+                                   eventSendOptions.callType,
+                               ),
+                 isEventCanceled: eventSendOptions.isEventCanceled,
++                eventExtraGuestsAllowed:
++                    typeof eventSendOptions.extraGuestsAllowed === 'boolean'
++                        ? eventSendOptions.extraGuestsAllowed
++                        : undefined,
+                 messageSecret:
+                     Array.isArray(messageSecret) && messageSecret.length === 32
+                         ? new Uint8Array(messageSecret)

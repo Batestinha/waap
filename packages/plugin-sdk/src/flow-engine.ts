@@ -143,8 +143,6 @@ export interface EventAnnouncementCard {
   location?: string | undefined;
   /** Add a WhatsApp call link to the event; WhatsApp creates the link. */
   call?: 'voice' | 'video' | undefined;
-  /** Remind the people going this many seconds before the start. */
-  reminderOffsetSeconds?: number | undefined;
   /** Let the people going bring guests. */
   allowGuests?: boolean | undefined;
 }
