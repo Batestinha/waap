@@ -284,6 +284,21 @@ export class WhatsAppJourneys {
         await this.ui.pause(4_000);
         continue;
       }
+      if (screen.kind === 'logged-out') {
+        // An app whose only account was logged out shows "You've been logged out" instead, naming no number (12-06,
+        // Business after TB1 moved to WhatsApp). The caller moved the number away from this slot. "Delete chats" asks
+        // for an acknowledgement before its own Delete chats enables; the app then starts over at registration.
+        await this.clickItem('desc', 'Delete chats');
+        const acknowledgement = this.app.ids + 'delete_chat_acknowledgement_container';
+        const confirm = this.app.ids + 'delete_chat_primary_button';
+        await this.ui.waitFor((nodes) => nodes.some((n) => n.id === acknowledgement) || null, 10_000, 'the delete-chats sheet');
+        await this.clickItem('id', acknowledgement);
+        await this.ui.waitFor((nodes) => nodes.some((n) => n.id === confirm && n.enabled) || null, 5_000, 'Delete chats to enable');
+        await this.clickItem('id', confirm);
+        removing = true;
+        await this.ui.pause(4_000);
+        continue;
+      }
       // An app left with no account starts over at registration.
       if (['eula', 'companion', 'phone-entry', 'other-app-found', 'number-hint'].includes(screen.kind)) return removing ? 'removed' : 'absent';
       const accounts = await this.accounts(androidUser);

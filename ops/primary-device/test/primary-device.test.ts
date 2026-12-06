@@ -266,6 +266,46 @@ test("Business's device name: a name another linked device has is numbered until
   assert.deepEqual(saved, ['Bot platform 3'], 'nothing more was saved');
 });
 
+test("an app whose only account moved away: Delete chats, acknowledged, leaves it at registration", async () => {
+  // 12-06: after TB1 moved from Business to WhatsApp, Business showed "You've been logged out" (no number named).
+  let state: 'logout' | 'sheet' | 'eula' = 'logout';
+  let acknowledged = false;
+  const clicks: string[] = [];
+  const w = (id: string, text = '', extra: Partial<UiNode> = {}) => node(`com.whatsapp.w4b:id/${id}`, text, { pkg: 'com.whatsapp.w4b', ...extra });
+  const nodes = (): UiNode[] => state === 'logout'
+    ? [w('headline_text', "You've been logged out"), w('description_text', 'Your phone number is no longer registered with WhatsApp on this phone.'),
+      w('re_login_button', 'Log back in', { clickable: true }), w('', '', { id: '', desc: 'Delete chats', clickable: true })]
+    : state === 'sheet'
+      ? [w('delete_chat_headline_text', 'Delete all chats on this phone?'), w('delete_chat_acknowledgement_container', 'I understand', { clickable: true, checked: acknowledged }),
+        w('delete_chat_primary_button', 'Delete chats', { clickable: true, enabled: acknowledged }), w('delete_chat_secondary_button', 'Cancel', { clickable: true })]
+      : [w('eula_accept', 'Agree and continue', { clickable: true })];
+  const ui = {
+    startApp: async () => undefined,
+    pause: async () => undefined,
+    key: async () => undefined,
+    topActivity: async () => ({ user: 0, component: 'com.whatsapp.w4b/com.whatsapp.Main' }),
+    waitFor: async <T>(probe: (all: UiNode[]) => T | null | undefined): Promise<T> => {
+      const value = probe(nodes());
+      if (value === null || value === undefined) throw new Error('timed out');
+      return value;
+    },
+    act: async (_pkg: string, kind: string, value: string, action: string) => {
+      assert.equal(action, 'click');
+      clicks.push(`${kind}:${value.split('/').pop()}`);
+      if (state === 'logout' && kind === 'desc' && value === 'Delete chats') state = 'sheet';
+      else if (state === 'sheet' && value.endsWith('/delete_chat_acknowledgement_container')) acknowledged = true;
+      else if (state === 'sheet' && value.endsWith('/delete_chat_primary_button')) {
+        if (!acknowledged) return 'refused';
+        state = 'eula';
+      } else return 'no-match';
+      return 'done';
+    }
+  };
+  const journeys = new WhatsAppJourneys(ui as unknown as Ui, undefined, undefined, APPS.business);
+  assert.equal(await journeys.removeLoggedOutAccount(0, '351911111111'), 'removed');
+  assert.deepEqual(clicks, ['desc:Delete chats', 'id:delete_chat_acknowledgement_container', 'id:delete_chat_primary_button']);
+});
+
 test("a multi-account app's logged-out account asks to be removed, naming its number", () => {
   const dialog = classify([
     node('dialog_title', 'Remove account from this device?'),
