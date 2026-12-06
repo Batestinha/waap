@@ -128,6 +128,7 @@ import type {
   TransportQrCode,
   TransportStatusSnapshot
 } from './transportTypes';
+import { WEB_LOGGED_OUT_REASONS, webLoggedOutMessage } from './providerLogout';
 
 type WhatsappClientLike = {
   initialize(): Promise<void>;
@@ -236,6 +237,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
   private lastPairingCodeRequestAt = 0;
   private readonly privateProbeState = new Map<string, PrivateProbeState>();
   private readyDelivered = false;
+  /** Set when WhatsApp removed this linked device (see providerLogout.ts); cleared by the next ready. */
+  private loggedOutMessage: string | undefined;
   private readyDeliveryInFlight: Promise<void> | undefined;
   private readyFallbackTimer: ReturnType<typeof setInterval> | undefined;
   private readyFallbackPolls = 0;
@@ -340,6 +343,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       this.clearGroupHistoryGate();
       this.readyDelivered = false;
       this.stopReadyFallbackPoll();
+      if (WEB_LOGGED_OUT_REASONS.includes(reason)) {
+        this.loggedOutMessage = webLoggedOutMessage(reason);
+      }
       return this.runEventHandler('disconnected', async () => {
         logger.warn({ reason }, 'WhatsApp client disconnected');
         await this.handlers.onDisconnected?.(reason);
@@ -637,9 +643,12 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
       connected: Boolean(this.client),
       state: this.readyDelivered
         ? 'ready' as const
-        : this.client
-          ? 'starting' as const
-          : 'disconnected' as const,
+        : this.loggedOutMessage
+          ? 'unavailable' as const
+          : this.client
+            ? 'starting' as const
+            : 'disconnected' as const,
+      ...(!this.readyDelivered && this.loggedOutMessage ? { message: this.loggedOutMessage } : {}),
       ...(this.readyDelivered ? { userWid: await this.getCurrentBotWid().catch(() => undefined) } : {}),
       ...(this.readyDelivered && this.client?.info?.platform ? {
         accountFeatures: { chatLabels: ['smba', 'smbi'].includes(this.client.info.platform) }
@@ -2810,6 +2819,7 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
         throw new Error('WhatsApp client ready source did not expose a bot wid.');
       }
       this.readyDelivered = true;
+      this.loggedOutMessage = undefined;
       this.stopReadyFallbackPoll();
       const displayName = await this.currentClientDisplayName(botWid);
       logger.info({ botWid, source, ...(displayName ? { displayName } : {}) }, 'WhatsApp client ready');

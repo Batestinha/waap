@@ -4998,6 +4998,70 @@ describe('operator console', () => {
     expect(whatsappLinks.forgetSession).toHaveBeenCalledWith('account-a', { confirm: true });
   });
 
+  it('routes number-only onboarding to the primary device, and answers 404 without one', async () => {
+    const config = loadOperatorConsoleConfig({ repoRoot: makeTempDir(), env: consoleEnv() });
+    const id = '00000000-0000-4000-8000-0000000000aa';
+    const onboarding = {
+      latest: vi.fn(() => ({ id, state: 'linking' })),
+      start: vi.fn(async (body: unknown) => ({ id, state: 'checking', body })),
+      get: vi.fn((onboardingId: string) => {
+        if (onboardingId !== id) throw Object.assign(new Error('Unknown onboarding.'), { statusCode: 404 });
+        return { id, state: 'linking' };
+      }),
+      submitCode: vi.fn(async (_onboardingId: string, body: unknown) => ({ id, state: 'registering', body })),
+      submitPin: vi.fn(async () => {
+        throw Object.assign(new Error('No PIN is needed now.'), { statusCode: 409 });
+      }),
+      cancel: vi.fn(async () => ({ id, state: 'canceled' }))
+    };
+    const serverWith = (primaryDeviceOnboarding: unknown) => createOperatorConsoleServer({
+      config,
+      auth: testOperatorConsoleAuth(config),
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      accountRuntimes: { launcherState: vi.fn() } as never,
+      operations: {} as never,
+      whatsappLinks: {} as never,
+      primaryDeviceOnboarding: primaryDeviceOnboarding as never
+    });
+    const server = serverWith(onboarding);
+    const headers = await authenticatedHeaders(server);
+    const base = '/api/v1/primary-device/onboarding';
+    const [info, started, read, unknown, badId, code, pin, cancel, unauthenticated] = await Promise.all([
+      server.inject({ method: 'GET', url: base, headers }),
+      server.inject({ method: 'POST', url: base, headers, payload: { phoneNumber: '+351 910 000 002', displayName: 'New bot' } }),
+      server.inject({ method: 'GET', url: `${base}/${id}`, headers }),
+      server.inject({ method: 'GET', url: `${base}/00000000-0000-4000-8000-0000000000bb`, headers }),
+      server.inject({ method: 'GET', url: `${base}/not-an-id`, headers }),
+      server.inject({ method: 'POST', url: `${base}/${id}/code`, headers, payload: { code: '123456' } }),
+      server.inject({ method: 'POST', url: `${base}/${id}/pin`, headers, payload: { pin: '123456' } }),
+      server.inject({ method: 'POST', url: `${base}/${id}/cancel`, headers, payload: {} }),
+      server.inject({ method: 'GET', url: base, headers: { host: 'wabp.topomare.de' } })
+    ]);
+    await server.close();
+
+    expect(info.json()).toEqual({ available: true, onboarding: { id, state: 'linking' } });
+    expect(started.statusCode).toBe(200);
+    expect(onboarding.start).toHaveBeenCalledWith({ phoneNumber: '+351 910 000 002', displayName: 'New bot' });
+    expect(read.json()).toMatchObject({ state: 'linking' });
+    expect(unknown.statusCode).toBe(404);
+    expect(badId.statusCode).toBe(400);
+    expect(onboarding.submitCode).toHaveBeenCalledWith(id, { code: '123456' });
+    expect(code.statusCode).toBe(200);
+    expect(pin.statusCode).toBe(409);
+    expect(pin.json()).toMatchObject({ error: 'No PIN is needed now.' });
+    expect(cancel.json()).toMatchObject({ state: 'canceled' });
+    expect(unauthenticated.statusCode).toBe(401);
+
+    const without = serverWith(null);
+    const [noInfo, noStart] = await Promise.all([
+      without.inject({ method: 'GET', url: base, headers }),
+      without.inject({ method: 'POST', url: base, headers, payload: { phoneNumber: '+351 910 000 002', displayName: 'New bot' } })
+    ]);
+    await without.close();
+    expect(noInfo.json()).toEqual({ available: false, onboarding: null });
+    expect(noStart.statusCode).toBe(404);
+  });
+
   it('logs out account providers before deleting WhatsApp account records', async () => {
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({

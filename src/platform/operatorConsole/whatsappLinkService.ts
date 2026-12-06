@@ -122,6 +122,15 @@ interface PendingPairingCodeRequest {
   timeout: ReturnType<typeof setTimeout>;
 }
 
+/** One pairing code handed to the primary device: `entering` until the device answers. */
+export interface PrimaryDeviceCodeEntry {
+  providerId: string | null;
+  at: number;
+  outcome: 'entering' | 'entered' | 'refused' | 'failed';
+  /** The sidecar's refusal reason (not-held, identity, blocked, ui, busy). */
+  reason?: string;
+}
+
 interface StartLinkSessionInput {
   providerId?: TransportProviderRuntimeId | undefined;
   primaryProviderId: PrimaryTransportProviderId;
@@ -163,6 +172,8 @@ export class OperatorConsoleWhatsAppLinkService {
   >;
   /** Types provider pairing codes on the accounts' primary device; null when this install has none. */
   private readonly primaryDevice: Pick<PrimaryDeviceClient, 'linkCode'> | null;
+  /** What the primary device last did with each session's pairing code (read by the relink supervisor). */
+  private readonly primaryDeviceEntries = new Map<string, PrimaryDeviceCodeEntry>();
 
   constructor(
     private readonly config: OperatorConsoleConfig,
@@ -570,6 +581,21 @@ export class OperatorConsoleWhatsAppLinkService {
       }
     }
     return result;
+  }
+
+  /** Whether this install types pairing codes on a primary device. */
+  hasPrimaryDevice(): boolean {
+    return this.primaryDevice !== null;
+  }
+
+  /** The primary device's last pairing-code outcome for this session, if any since the console started. */
+  primaryDeviceEntry(sessionId: string): PrimaryDeviceCodeEntry | undefined {
+    return this.primaryDeviceEntries.get(sessionId);
+  }
+
+  /** Adds a line to the session's link log (numbers must already be redacted). */
+  async appendSessionLog(sessionId: string, message: string): Promise<void> {
+    await this.appendLog(sessionId, message);
   }
 
   isSessionLinking(sessionId: string): boolean {
@@ -1651,6 +1677,15 @@ export class OperatorConsoleWhatsAppLinkService {
     const client = this.primaryDevice;
     if (!client) return;
     const label = providerId ?? 'WhatsApp';
+    const record = (outcome: PrimaryDeviceCodeEntry['outcome'], reason?: string) => {
+      this.primaryDeviceEntries.set(managed.sessionId, {
+        providerId: providerId ?? managed.providerId ?? null,
+        at: Date.now(),
+        outcome,
+        ...(reason ? { reason } : {})
+      });
+    };
+    record('entering');
     try {
       const session = await this.db.whatsAppSession.findUnique({
         where: { id: managed.sessionId },
@@ -1662,18 +1697,24 @@ export class OperatorConsoleWhatsAppLinkService {
         phoneNumber = (await this.db.whatsAppAccount.findUnique({ where: { id: accountId }, select: { phoneNumber: true } }))?.phoneNumber ?? null;
       }
       const number = primaryDeviceNumber(phoneNumber);
-      if (!number) return;
+      if (!number) {
+        record('refused', 'not-held');
+        return;
+      }
       await this.appendLog(managed.sessionId, `Entering the ${label} pairing code on the primary device.`);
       const result = await client.linkCode(number, code);
       if (result.result === 'entered') {
+        record('entered');
         await this.appendLog(managed.sessionId, `The primary device entered the ${label} pairing code (${result.linkedDevices} linked devices listed).`);
         return;
       }
+      record('refused', result.reason);
       const detail = result.reason === 'not-held'
         ? 'it does not hold this account'
         : `${result.reason}: ${result.message}`;
       await this.appendLog(managed.sessionId, `The primary device did not enter the ${label} pairing code (${detail}). Enter it on the account's primary device.`);
     } catch (error) {
+      record('failed');
       await this.appendLog(
         managed.sessionId,
         `The primary device could not enter the ${label} pairing code: ${errorMessage(error)} Enter it on the account's primary device.`

@@ -250,7 +250,7 @@ export class PrimaryDeviceService {
       error: null,
       updatedAt: now,
       displayName,
-      sourceSlot: holder && holder.androidUser !== slot.androidUser ? holder.key : null,
+      sourceSlot: holder && holder.state === 'registered' && holder.androidUser !== slot.androidUser ? holder.key : null,
       expiresAt: Date.now() + CODE_WAIT_MS
     };
     this.jobs.set(job.id, job);
@@ -262,7 +262,7 @@ export class PrimaryDeviceService {
 
   private async runStart(job: Job, slot: Slot): Promise<void> {
     try {
-      const verify = await this.device(5 * 60 * 1000, () => this.journeys.startRegistration(slot.androidUser, slot.index === 2, job.number));
+      const verify = await this.device(5 * 60 * 1000, () => this.journeys.startRegistration(slot.androidUser, this.inventory.otherRegistered(slot), job.number));
       this.set(job, { state: 'code-required', channel: verify.channel, destination: verify.destination, expiresAt: Date.now() + CODE_WAIT_MS });
       this.journal('registration', 'code-required', `slot ${job.slot}, channel ${verify.channel}`);
       if (verify.channel === 'whatsapp-other-device' && job.sourceSlot) await this.readCodeAutomatically(job);

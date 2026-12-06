@@ -142,6 +142,11 @@ test('inventory: slots, free-slot rules and what the device reports', () => {
     inventory.recordUser(0, { kind: 'accounts', accounts: [] });
     assert.equal(inventory.get('u0a1')?.state, 'logged-out');
     assert.equal(inventory.holding('492222222222')?.key, 'u0a1');
+    // The app no longer holds it, so the slot can take a number again, as the app's only account.
+    assert.equal(inventory.freeSlot('u0a1')?.key, 'u0a1');
+    assert.notEqual(inventory.freeSlot()?.key, 'u0a1', 'only when asked for by key');
+    assert.equal(inventory.otherRegistered({ key: 'u0a1', androidUser: 0 }), false);
+    assert.equal(inventory.freeSlot('u0a2'), undefined, 'a2 needs another account in its app');
     // A restart forgets running jobs.
     inventory.update('u10a1', { state: 'registering', number: '491111111111' });
     assert.equal(new Inventory(file, [0, 10]).get('u10a1')?.state, 'unknown');
