@@ -203,17 +203,28 @@ describe('the device display follows the viewers\' box', () => {
     expect(await engine.input(1, { kind: 'touch', type: 'start', x: 390, y: 422 })).toEqual({ accepted: true });
     expect(fake.sent.at(-1)).toEqual([{ kind: 'touch', action: 'down', x: 0.5, y: 0.25 }]);
 
+    // A sidecar that keeps Android's density applies another size than asked (the same size in dp):
+    // the first frame of a new size frees the points all the same.
+    await engine.setViewport({ width: 600, height: 844 });
+    await vi.waitFor(() => expect(fake.displays).toHaveLength(2), { timeout: 2_000 });
+    const before = fake.sent.length;
+    expect(await engine.input(1, { kind: 'touch', type: 'start', x: 300, y: 422 })).toEqual({ accepted: true });
+    expect(fake.sent).toHaveLength(before);
+    fake.push(VIEWPORT_MESSAGE.frame, frame(3, 676, 950));
+    expect(await engine.input(1, { kind: 'touch', type: 'start', x: 300, y: 211 })).toEqual({ accepted: true });
+    expect(fake.sent.at(-1)).toEqual([{ kind: 'touch', action: 'down', x: 0.5, y: 0.25 }]);
+
     // A window being dragged: only the size it settles on goes, once.
     await engine.setViewport({ width: 1000, height: 800 });
     await engine.setViewport({ width: 1200, height: 800 });
     await engine.setViewport({ width: 1280, height: 800 });
     await engine.setViewport({ width: 1280, height: 801 });
-    expect(fake.displays).toHaveLength(1);
-    await vi.waitFor(() => expect(fake.displays).toHaveLength(2), { timeout: 2_000 });
-    expect(fake.displays[1]).toEqual({ width: 1280, height: 800, density: 160 });
+    expect(fake.displays).toHaveLength(2);
+    await vi.waitFor(() => expect(fake.displays).toHaveLength(3), { timeout: 2_000 });
+    expect(fake.displays[2]).toEqual({ width: 1280, height: 800, density: 160 });
     await engine.setViewport({ width: 1280, height: 800 });
     await new Promise((resolve) => setTimeout(resolve, 600));
-    expect(fake.displays).toHaveLength(2);
+    expect(fake.displays).toHaveLength(3);
     expect(host.error).not.toHaveBeenCalled();
     await engine.close();
   });
