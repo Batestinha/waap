@@ -8,6 +8,7 @@ src/platform/operatorConsole/whatsappWebCompact.ts
 src/platform/operatorConsole/whatsappWebEngine.ts
 src/platform/operatorConsole/whatsappWebFiles.ts
 src/platform/operatorConsole/whatsappWebKeyboard.ts
+src/platform/operatorConsole/whatsappWebLinkCode.ts
 src/platform/operatorConsole/whatsappWebMouse.ts
 src/platform/operatorConsole/whatsappWebPageTools.ts
 src/platform/operatorConsole/whatsappWebRuntime.ts
