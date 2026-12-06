@@ -33,9 +33,25 @@ export async function checkLanguage(page: Page, locale: FixtureLocale): Promise<
   {}, locale);
 }
 
-async function messageMenu(page: Page): Promise<void> {
+const chatTitle = '#main header [data-testid="conversation-info-header-chat-title"]';
+
+/**
+ * Open the fixture chat again if it closed. At compact sizes an Escape that reaches no menu closes the chat itself
+ * (12-06, Test Bot 1: the next size then found no conversation). The search that opened the chat still lists its row.
+ */
+export async function reopenChat(page: Page, title: string): Promise<void> {
+  if (await page.$eval(chatTitle, (node, title) => node.textContent === title, title).catch(() => false)) return;
+  const row = await page.evaluate(name =>
+    '#pane-side [data-testid="cell-frame-container"] [data-testid="cell-frame-title"] [title="' + CSS.escape(name) + '"]', title);
+  await page.locator(row).click();
+  await page.waitForFunction((selector, title) => document.querySelector(selector)?.textContent === title, {}, chatTitle, title);
+}
+
+export async function messageMenu(page: Page): Promise<void> {
   const menu = '[role="menu"]:has([role="menuitem"])';
+  const title = await page.$eval(chatTitle, node => node.textContent ?? '');
   await atCompactSizes(page, async () => {
+    await reopenChat(page, title);
     // Use the fixture image when mounted. WhatsApp virtualizes older messages,
     // so a recent bubble also exercises the native menu in a busy fixture chat.
     const message = await page.waitForFunction(() => {
@@ -58,7 +74,8 @@ async function messageMenu(page: Page): Promise<void> {
         return n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
       }, {}, last);
       await last.focus();
-      await page.keyboard.press('Escape');
+      // Only an open menu may receive Escape: without one, WhatsApp closes the chat.
+      if (await page.$(menu)) await page.keyboard.press('Escape');
     } finally { await Promise.all(actions.map(action => action.dispose())); }
     if (!await page.waitForSelector(menu, { hidden: true, timeout: 1000 }).then(() => true, () => false)) {
       // WhatsApp can leave its click-away backdrop mounted after dismissing
