@@ -164,6 +164,42 @@ describe('official.nl-assistant', () => {
     for (const [input] of decide.mock.calls) expect(input.context).toMatchObject({ replyStyle: style, learnedPersonality });
   });
 
+  it('gives a private run its own chat\'s latest messages, photos included, while a group run still needs the setting', async () => {
+    const model = fakeModel({ kind: 'final', text: 'private answer' });
+    const ambientStore = new MemoryAssistantAmbientContextStore();
+    const photo = { chatId: 'member@c.us', waMsgId: 'photo-1', authorWid: 'member@c.us', senderWid: 'member@c.us', fromMe: false,
+      timestamp: '2026-06-12T11:58:00.000Z', type: 'image', text: '', content: { media: { kind: 'image' as const } } };
+    const resolveAmbientConversation = vi.fn(async (request: Parameters<MemoryAssistantAmbientContextStore['resolve']>[0]) =>
+      ambientStore.resolve({ ...request, supplementalRecords: [photo] }));
+    const harness = assistantHarness({ config: { enabled: true, ambientContext: { enabled: false } }, model, resolveAmbientConversation });
+
+    await harness.ask('Which of my photos should the club use?', { actorWid: 'member@c.us' });
+    expect(resolveAmbientConversation).toHaveBeenCalledOnce();
+    const context = vi.mocked(model.decide).mock.calls[0]![0].context as { ambientConversation?: { source: string; messages: unknown[] } };
+    expect(context.ambientConversation).toMatchObject({ source: 'count_bounded_private_messages',
+      messages: [expect.objectContaining({ waMsgId: 'photo-1', type: 'image' })] });
+
+    await harness.ask('What are we deciding?', { group: true });
+    expect(resolveAmbientConversation).toHaveBeenCalledOnce();
+  });
+
+  it('lists a queued group clarification\'s questions with their likely answers', async () => {
+    const model = fakeModel({ kind: 'clarify', question: 'Happy to help plan the club climbing day! Two quick questions first:',
+      questions: [{ question: 'Which day?', options: ['Saturday', 'Sunday'] }, { question: 'Which crag?', options: ['Sintra', 'Cascais'] }] });
+    const runs = new MemoryWorkflowRunStore();
+    let resume: ((run: Awaited<ReturnType<typeof runs.get>>, sender: unknown) => Promise<void>) | undefined;
+    const harness = assistantHarness({ config: { enabled: true, acknowledgement: { enabled: false } }, model, flowEngine: {
+      workflowRuns: runs, workflowRuntimeBindingId: 'test-runtime', assistantContinuationQueue: {}, enqueueWorkflowRun: vi.fn(),
+      registerPromptHandler: vi.fn(), registerWorkflowRunHandler: (_: string, handler: typeof resume) => { resume = handler; }
+    } });
+    expect((await harness.ask('Plan the club climbing day.', { group: true })).reply).toBe(false);
+    const sender = { sendText: vi.fn().mockResolvedValue({ messageId: 'sent-1' }) };
+    await resume!((await runs.list())[0], sender);
+    expect(sender.sendText).toHaveBeenCalledOnce();
+    expect(sender.sendText.mock.calls[0]![1]).toBe('Happy to help plan the club climbing day! Two quick questions first:\n\n'
+      + '1. Which day?\n• Saturday\n• Sunday\n\n2. Which crag?\n• Sintra\n• Cascais');
+  });
+
   it('saves Auto through the scope command and can return to a fixed level', async () => {
     const harness = assistantHarness();
     await harness.run('/assistant config model.reasoningEffort=auto');
@@ -2712,7 +2748,7 @@ describe('official.nl-assistant', () => {
       role: 'developer',
       content: expect.stringContaining('never stop mid-sentence')
     });
-    expect(input[0]?.content).toEqual(expect.stringContaining('context.ambientConversation contains the latest count-bounded group messages supplied as candidate background only'));
+    expect(input[0]?.content).toEqual(expect.stringContaining('context.ambientConversation contains the latest count-bounded messages of this chat (the group, or your private chat with the requester) supplied as candidate background only'));
     expect(input[0]?.content).toEqual(expect.stringContaining('Never discard or declare an ambient message unrelated solely because it is old'));
     expect(input[0]?.content).toEqual(expect.stringContaining('Before using context.ambientConversation, assess whether it is relevant to the latest question'));
     const userPayload = JSON.parse(String(input[1]?.content)) as Record<string, unknown>;
@@ -2859,6 +2895,8 @@ function assistantHarness(input: {
   assistantPlatformContext?: (() => Promise<{ summaries: string[] }>) | undefined;
   assistantRunRegistry?: AssistantRunRegistry | undefined;
   onAssistantStatusText?: (() => void) | undefined;
+  resolveAmbientConversation?: ((input: Parameters<MemoryAssistantAmbientContextStore['resolve']>[0]) =>
+    Promise<ReturnType<MemoryAssistantAmbientContextStore['resolve']>>) | undefined;
   identityAddressFor?: ((wid: string) => ReturnType<typeof identityAddressResolution>) | undefined;
 } = {}) {
   const guard = {
@@ -3066,6 +3104,7 @@ function assistantHarness(input: {
           assistantPlatformContext: input.assistantPlatformContext ?? (async () => ({ summaries: [] })),
           ...(input.assistantTools ? { assistantTools: input.assistantTools } : {}),
           ...(input.assistantRunRegistry ? { runRegistry: input.assistantRunRegistry } : {}),
+          ...(input.resolveAmbientConversation ? { resolveAmbientConversation: input.resolveAmbientConversation } : {}),
           sendStatusText: async (status) => {
             input.onAssistantStatusText?.();
             await transport.sendText(status.chatId, status.text, {

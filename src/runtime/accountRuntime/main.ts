@@ -712,14 +712,16 @@ async function main(): Promise<void> {
   const resolveAssistantAmbientConversationForRuntime = async (
     input: Parameters<MemoryAssistantAmbientContextStore['resolve']>[0]
   ) => {
+    // Photos, videos, polls and other content count even without a caption (the model sees them as content, with their
+    // waMsgId, so it can offer them as choices); technical and diagnostic rows, and rows with neither, do not.
     const archivedMessages = await chatArchive.listMessages({
       chatId: input.message.chatId,
       fromMe: false,
-      hasText: true,
+      excludeHidden: true,
       excludeCommandLike: true,
       includeCommunityRootGroups: true,
       until: new Date(input.message.timestamp.getTime() + 1),
-      limit: input.maxMessages + 1,
+      limit: 2 * (input.maxMessages + 1),
       order: 'desc'
     }).catch((error) => {
       logger.warn({
@@ -731,6 +733,10 @@ async function main(): Promise<void> {
     });
     const supplementalRecords: AssistantAmbientMessageRecord[] = archivedMessages.flatMap((message) => {
       if (!message.authorWid || message.waMsgId === input.message.id) {
+        return [];
+      }
+      const content = ambientContent(archivedMessageContent(message, ASSISTANT_AMBIENT_CONTENT_MAX_CHARACTERS));
+      if (!message.bodyText.trim() && !content.content) {
         return [];
       }
       return [{
@@ -748,7 +754,7 @@ async function main(): Promise<void> {
         timestamp: message.timestamp.toISOString(),
         type: message.messageType,
         text: message.bodyText,
-        ...ambientContent(archivedMessageContent(message, ASSISTANT_AMBIENT_CONTENT_MAX_CHARACTERS))
+        ...content
       }];
     });
     const ownMessages = await assistantSelfActivity.ownMessages({
@@ -3484,6 +3490,7 @@ async function main(): Promise<void> {
             }
             await routeIncomingInteraction({
               message: actorMessage, flowLookup: flowEngine, transport,
+              botOwnMessage: actorMessage.fromMe && !ownerSelfMessage,
               resolveTranslator: async () => {
                 const locale = await i18n.resolveLocale({ message: actorMessage, actor });
                 return i18n.translator(locale.locale, locale.languagePackScopes);
@@ -3606,7 +3613,8 @@ async function main(): Promise<void> {
                 }
               },
               textFallback: ({ message, actor: fallbackActor, text }) =>
-                handlePrivateAssistantFallback({ message, actor: fallbackActor, text })
+                handlePrivateAssistantFallback({ message, actor: fallbackActor, text }),
+              receivedAt
             });
               }
             });

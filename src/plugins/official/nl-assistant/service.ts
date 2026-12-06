@@ -84,7 +84,7 @@ import { summarizeOfficialPluginConfig } from './contextSummaries';
 import { executeAssistantToolCall } from './execution';
 import { assistantReplyDeliveryActions, type AssistantReplyMediaSource } from '../../../platform/nlAssistant/replyMedia';
 import type { AssistantReplyDelivery } from '../../../platform/nlAssistant/replyDelivery';
-import { assistantClarifyQuestionsText } from '../../../platform/nlAssistant/clarifyOptions';
+import { assistantClarifyReplyText } from '../../../platform/nlAssistant/clarifyOptions';
 import { isOpenAssistantTask, matchAssistantTask, privateFollowUpTask, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
 import { renderAssistantReplyChart } from '../../../platform/nlAssistant/replyChart';
 import type { TransportFile } from '../../../platform/transport/transportTypes';
@@ -835,7 +835,7 @@ async function askAssistantWithSignal(
   throwIfAborted(signal);
   const failedDelivery = delivery && !delivery.length ? localizedHelpText(translate, 'official.nl-assistant.delivery.failed') : '';
   return {
-    text: withClarifyOptions(failedDelivery ? `${reply.text}\n\n${failedDelivery}` : reply.text, result),
+    text: assistantClarifyReplyText(failedDelivery ? `${reply.text}\n\n${failedDelivery}` : reply.text, result),
     ...(visual ? { visual } : {}),
     ...(delivery?.length ? { deliveryActions: delivery } : {}),
     ...('ticket' in reply ? { personalityTicket: reply.ticket } : {}),
@@ -871,14 +871,6 @@ async function replyDeliveryActions(input: AssistantConversationInput, delivery:
   }
 }
 
-/** A question that could not be offered as a choice still shows its likely answers, one per line. */
-function withClarifyOptions(text: string, result: AssistantRunResult): string {
-  if (result.kind !== 'clarify' || !text.trim()) return text;
-  // Several questions asked together are listed as text, each with its likely answers.
-  if (result.questions?.length) return `${text}\n\n${assistantClarifyQuestionsText(result.questions)}`;
-  if (!result.options?.length) return text;
-  return `${text}\n\n${result.options.map((option) => `• ${option}`).join('\n')}`;
-}
 
 function assistantRunResponseText(result: AssistantRunResult, translate: TranslateFn | undefined): string {
   if (helpRunHasNoVisibleMatch(result)) {
@@ -1095,14 +1087,20 @@ async function resolveQuotedMessage(
   }
 }
 
+/** Whether a run reads its chat's latest messages without the group setting: the requester's private chat with the bot. */
+export function assistantPrivateChatContext(chatSurface: string | undefined): boolean {
+  return chatSurface === 'private';
+}
+
 async function resolveAmbientConversation(
   input: AssistantConversationInput,
   config: AssistantConfig
 ): Promise<AssistantAmbientConversationContext | undefined> {
+  // A group shares its latest messages where the scope turned that on. A private chat is the requester's own chat with
+  // the bot, so its latest messages (photos included) are always offered, as a quoted member message already is there.
+  const sharedGroup = input.plane === 'managed_group' && input.chatSurface === 'group' && config.ambientContext.enabled;
   if (
-    input.plane !== 'managed_group' ||
-    input.chatSurface !== 'group' ||
-    !config.ambientContext.enabled ||
+    !(sharedGroup || assistantPrivateChatContext(input.chatSurface)) ||
     config.ambientContext.maxMessages <= 0 ||
     !input.runtime.resolveAmbientConversation
   ) {

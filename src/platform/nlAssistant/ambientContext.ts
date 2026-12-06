@@ -87,7 +87,7 @@ export class MemoryAssistantAmbientContextStore {
       return undefined;
     }
     return {
-      source: 'count_bounded_group_messages',
+      source: input.message.context === 'private' ? 'count_bounded_private_messages' : 'count_bounded_group_messages',
       relevancePolicy: 'candidate_only',
       window: {
         maxMessages,

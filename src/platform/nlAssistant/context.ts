@@ -95,7 +95,8 @@ export interface AssistantConversationContext {
 }
 
 export interface AssistantAmbientConversationContext {
-  source: 'count_bounded_group_messages';
+  /** The group's latest messages, or in a private chat the latest messages of the requester's own chat with the bot. */
+  source: 'count_bounded_group_messages' | 'count_bounded_private_messages';
   relevancePolicy: 'candidate_only';
   window: {
     maxMessages: number;

@@ -18,8 +18,17 @@ export async function routeIncomingInteraction(input: {
   resolveTranslator?: (() => Promise<TranslateFn | undefined>) | undefined;
   dispatchPromptLock(lock: FlowPromptLock): Promise<unknown>;
   onUnclaimed(kind: 'structured' | 'ordinary'): Promise<void>;
+  /**
+   * The bot account's own message (sent by WABP, or the echo of a native control it sent), not the owner's self-chat.
+   * It answers no prompt: in a private chat it is attributed to the other person, who never sent it.
+   */
+  botOwnMessage?: boolean | undefined;
 }): Promise<void> {
   const { message, flowLookup, transport } = input;
+  if (input.botOwnMessage) {
+    await input.onUnclaimed(isStructuredFlowReply(message) ? 'structured' : 'ordinary');
+    return;
+  }
   if (isStructuredFlowReply(message)) {
     const observed = await flowLookup.observeNativeReply?.(message, transport);
     if (observed?.handled) {

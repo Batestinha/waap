@@ -43,6 +43,23 @@ describe('incoming attachments while a finish prompt is open', () => {
   });
 });
 
+it('never matches the bot account\'s own message (a native control WhatsApp echoed back) against open prompts', async () => {
+  const flowLookup = { observeNativeReply: vi.fn(), observePlainReply: vi.fn(), observeQuotedReply: vi.fn() };
+  const onUnclaimed = vi.fn(), dispatchPromptLock = vi.fn();
+  // In a private chat the bot's own message is attributed to the other person.
+  const echo = { id: 'true_author@lid_FORM', type: 'form-offer', context: 'private', hasMedia: false, body: 'Two quick questions first:',
+    senderWid: 'author@lid', chatId: 'author@lid', fromMe: true } as NormalizedMessage;
+  await routeIncomingInteraction({ message: echo, flowLookup, transport: new MockTransportAdapter(), dispatchPromptLock, onUnclaimed,
+    botOwnMessage: true });
+  await routeIncomingInteraction({ message: { ...echo, replyTo: { messageId: 'prompt' } }, flowLookup,
+    transport: new MockTransportAdapter(), dispatchPromptLock, onUnclaimed, botOwnMessage: true });
+  expect(flowLookup.observePlainReply).not.toHaveBeenCalled();
+  expect(flowLookup.observeQuotedReply).not.toHaveBeenCalled();
+  expect(flowLookup.observeNativeReply).not.toHaveBeenCalled();
+  expect(dispatchPromptLock).not.toHaveBeenCalled();
+  expect(onUnclaimed.mock.calls).toEqual([['ordinary'], ['ordinary']]);
+});
+
 it('keeps an unmatched native control with a slash label out of ordinary command handling', async () => {
   const ordinary = vi.fn(), structured = vi.fn();
   const flowLookup = {observeNativeReply:vi.fn().mockResolvedValue({handled:false}),observePlainReply:vi.fn(),observeQuotedReply:vi.fn()};

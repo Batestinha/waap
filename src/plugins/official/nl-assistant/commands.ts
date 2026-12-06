@@ -32,6 +32,7 @@ import { executeAssistantToolCall } from './execution';
 import { assistantMessages } from './messages';
 import { established, isMove, localTerm, type LearningMode } from '../../../platform/nlAssistant/personality';
 import { renderAssistantReplyChart } from '../../../platform/nlAssistant/replyChart';
+import { assistantClarifyReplyText } from '../../../platform/nlAssistant/clarifyOptions';
 import {
   AssistantReplyDeliveryError, assistantReplyDeliveryActions, sendAssistantReplyDelivery,
   type AssistantReplyDeliveryInput, type AssistantReplyDeliveryTransport
@@ -39,7 +40,7 @@ import {
 import type { TransportAdapter } from '../../../platform/transport/transportTypes';
 import type { TranslateFn } from '../../../platform/i18n';
 import { assistantReplyAudience, personalizeReply } from './personality';
-import { renderAssistantAcknowledgement } from './service';
+import { assistantPrivateChatContext, renderAssistantAcknowledgement } from './service';
 import type { TemplateMessageMentions } from '../../../platform/templates/conditionalTemplate';
 import { logger } from '../../../platform/logging/logger';
 import { PrismaAuditLogger, type AuditLogger } from '../../../platform/audit/auditLog';
@@ -191,12 +192,14 @@ export function registerAssistantCommands(
         ? await personalizeReply({ store, botIdentityId: pending.botIdentityId, scopeId: pending.scopeId, audience,
           humour: toolContext.context.learnedPersonality?.humour, question: pending.message.body, locale: toolContext.context.responseLocale?.locale, result, config: toolContext.assistantConfig, model })
         : { text: result.text };
+      // A question answered here as text keeps the likely answers the model offered (several questions each with theirs).
+      const replyText = assistantClarifyReplyText(reply.text, result);
       const deliveryKey = `${run.id}:response:${run.revision}`;
       const sent = await measureAssistantStage('delivery', { workflowId: run.id }, () =>
-        sender.sendText(resultChatId, reply.text, { idempotencyKey: deliveryKey }));
+        sender.sendText(resultChatId, replyText, { idempotencyKey: deliveryKey }));
       if (sent.messageId) {
         await recordAssistantTaskReply(context.flowEngine, run.id, sent.messageId);
-        await rememberAssistantTaskResponse(context, pending, reply.text, sent.messageId);
+        await rememberAssistantTaskResponse(context, pending, replyText, sent.messageId);
         const deliveredChat = sent.deliveryChatId ?? sent.privateDeliveryFallback?.chatId ?? sent.remoteChatId ?? resultChatId;
         if (result.kind === 'final' && deliveredChat === resultChatId) {
           const visual = await renderAssistantReplyChart(result.chart, toolContext.context.replyStyle, pending.message.body,
@@ -570,7 +573,7 @@ async function discoverForPending(
     message: pending.message,
     botIdentityId: pending.botIdentityId,
     ...(pending.conversationContext?.conversation ? { conversation: pending.conversationContext.conversation } : {}),
-    ...(config.ambientContext.enabled && pending.conversationContext?.ambientConversation
+    ...((config.ambientContext.enabled || assistantPrivateChatContext(pending.chatSurface)) && pending.conversationContext?.ambientConversation
       ? { ambientConversation: pending.conversationContext.ambientConversation } : {}),
     ...(pending.conversationContext?.quotedMessage ? { quotedMessage: pending.conversationContext.quotedMessage } : {}),
     ...(responseLocale ? { responseLocale } : {}),

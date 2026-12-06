@@ -4,7 +4,8 @@ import { runAssistant } from '../src/platform/nlAssistant/assistant';
 import { parseAssistantConfig } from '../src/platform/nlAssistant/config';
 import { buildAssistantContext } from '../src/platform/nlAssistant/context';
 import {
-  assistantClarifyFormAnswerText, assistantClarifyFormFields, assistantClarifyQuestionsFitForm, assistantClarifyQuestionsText
+  assistantClarifyFormAnswerText, assistantClarifyFormFields, assistantClarifyQuestionsFitForm, assistantClarifyQuestionsText,
+  assistantClarifyReplyText
 } from '../src/platform/nlAssistant/clarifyOptions';
 
 const config = parseAssistantConfig({});
@@ -81,5 +82,21 @@ describe('a clarifying question with likely answers', () => {
       permission: { allowed: true, reasons: [] } });
     expect(assistantDeveloperPrompt({ context, question: 'Hi', history: [], tools: [] }))
       .toContain('Leave options null for open questions');
+  });
+});
+
+describe('a clarifying question sent as text', () => {
+  it('keeps its likely answers, and every question with its own', () => {
+    expect(assistantClarifyReplyText('Which crag?', { kind: 'clarify', options: ['Sintra', 'Cascais'] }))
+      .toBe('Which crag?\n\n• Sintra\n• Cascais');
+    expect(assistantClarifyReplyText('Two quick questions first:', { kind: 'clarify', options: ['ignored', 'too'],
+      questions: [{ question: 'Which day?', options: ['Saturday', 'Sunday'] }, { question: 'Which crag?', options: ['Sintra', 'Cascais'] }] }))
+      .toBe('Two quick questions first:\n\n1. Which day?\n• Saturday\n• Sunday\n\n2. Which crag?\n• Sintra\n• Cascais');
+  });
+
+  it('leaves other replies, and an empty question, as they are', () => {
+    expect(assistantClarifyReplyText('Done.', { kind: 'final', options: ['a', 'b'] })).toBe('Done.');
+    expect(assistantClarifyReplyText('Which crag?', { kind: 'clarify' })).toBe('Which crag?');
+    expect(assistantClarifyReplyText(' ', { kind: 'clarify', options: ['a', 'b'] })).toBe(' ');
   });
 });

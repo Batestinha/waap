@@ -1247,6 +1247,8 @@ export class FlowPromptManager {
     t?: TranslateFn | undefined;
     /** Resolved only when the reply reaches a prompt, for feedback in the voter's language. */
     resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
+    /** When the platform received the reply: prompts created after it (by handling this very message) are not matched. */
+    promptsCreatedBefore?: Date | undefined;
     /** Only the engine may route named navigation to its exact active session. */
     navigationSessionId?: string | undefined;
     /** Prompt purposes whose menus let typed commands through to the command router. */
@@ -1278,6 +1280,12 @@ export class FlowPromptManager {
       orderBy: { createdAt: 'desc' },
       take: 20
     }) as FlowPromptMessageWithPoll[];
+    // WhatsApp echoes some native controls back to the bot's own devices. A prompt's own message is never an answer,
+    // not even in the owner's self-chat, where the bot's messages are otherwise the owner's.
+    const incomingStanzaId = messageStanzaId(input.incoming?.id);
+    if (incomingStanzaId && messages.some((message) => messageStanzaId(message.pollWaMsgId) === incomingStanzaId)) {
+      return { handled: true, locked: false, reason: 'ineligible_voter' };
+    }
     const seenFlowPromptIds = new Set<string>();
     for (const message of messages) {
       if (message.messageKind === FLOW_PROMPT_MESSAGE_KIND_HELP_OFFER) continue;
@@ -1289,6 +1297,11 @@ export class FlowPromptManager {
         continue;
       }
       seenFlowPromptIds.add(message.flowPrompt.id);
+      // The message that started what then asked this prompt (an assistant request, say) is matched again after the
+      // plugins ran: a prompt created while it was being handled cannot be what it answers.
+      if (createdAfter(message.flowPrompt, input.promptsCreatedBefore)) {
+        continue;
+      }
       const options = readOptions(message.flowPrompt);
       // A typed command is not an answer to a free-text prompt, nor to a menu that
       // opted in (help navigation): the command router gets it and the menu stays
@@ -2085,6 +2098,19 @@ function resolveSelectedOptionsFromRaw(
   return [...selected.values()].sort((left, right) => left.number - right.number);
 }
 
+/** A message's WhatsApp stanza ID, however its ID was serialized. */
+function messageStanzaId(id: string | null | undefined): string | undefined {
+  const trimmed = id?.trim();
+  return trimmed ? parseSerializedWhatsAppMessageId(trimmed)?.stanzaId ?? trimmed : undefined;
+}
+
+/**
+ * Whether a prompt was created after the given time (the platform's own receipt of the reply, never the sender's clock).
+ */
+function createdAfter(flowPrompt: { createdAt?: Date | null | undefined }, time: Date | undefined): boolean {
+  return time instanceof Date && flowPrompt.createdAt instanceof Date && flowPrompt.createdAt.getTime() > time.getTime();
+}
+
 function parseFlowPromptReply(
   body: string,
   options: FlowPromptOption[],
@@ -2096,7 +2122,15 @@ function parseFlowPromptReply(
   }
   const native = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson)?.primaryParts.find(part => part.messageKind === 'native');
   if (native?.messageKind === 'native') {
-    if (native.content.fields) return { ok: false, error: { code: 'unrecognized' } };
+    if (native.content.fields) {
+      // A typed reply never submits a form. Where the prompt also takes free text (an assistant question says "Or type
+      // your own answer"), the reply is that text; otherwise it is not recognized and the typed fallback takes over.
+      const freeText = options.find((option) => option.isFreeText);
+      const typed = body.trim();
+      return freeText && typed && !isSlashPrefixedReply(typed)
+        ? { ok: true, selectedOptions: [{ ...freeText, label: typed }] }
+        : { ok: false, error: { code: 'unrecognized' } };
+    }
     if (native.content.confirmation) {
       const confirm = options.find(option => option.id === 'confirm');
       return body.trim() === 'CONFIRM' && confirm

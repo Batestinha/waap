@@ -71,3 +71,15 @@ export function assistantClarifyQuestionsText(questions: readonly AssistantClari
   return questions.map((entry, index) => `${index + 1}. ${entry.question}\n${entry.options.map((option) => `• ${option}`).join('\n')}`)
     .join('\n\n');
 }
+
+/**
+ * A clarifying question sent as text (a group, or where no choice or form could be shown): its likely answers follow
+ * it, one per line, and several questions are listed each with theirs. Every path that sends the reply uses this, so
+ * the answers the model offered are never dropped.
+ */
+export function assistantClarifyReplyText(text: string, result: { kind: string } & AssistantClarifyAsk): string {
+  if (result.kind !== 'clarify' || !text.trim()) return text;
+  if (result.questions?.length) return `${text}\n\n${assistantClarifyQuestionsText(result.questions)}`;
+  if (!result.options?.length) return text;
+  return `${text}\n\n${result.options.map((option) => `• ${option}`).join('\n')}`;
+}
