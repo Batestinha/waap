@@ -125,10 +125,13 @@ export class EventAnnouncements {
     if (before?.cancelled || row.cancelled) throw new Error('This event was cancelled; announce a new event with a new key.');
     if ((row.groupId ?? undefined) !== undefined ? row.groupId !== group.id : row.chatId !== group.chatId)
       throw new Error('An announced event stays in its group.');
-    if (before && sameJson(before, desired)) return status(row);
+    // Extras and fallback left out of a later call keep the ones given before.
+    const fallback = input.fallback ?? before?.fallback;
+    const next: Desired = { ...desired, extras: input.extras ?? before?.extras ?? [], ...(fallback ? { fallback } : {}) };
+    if (before && sameJson(before, next)) return status(row);
     const updated = await this.deps.db.flowNativeEvent.update({
       where: { id: row.id },
-      data: { desiredJson: json(desired), groupId: group.id, revision: { increment: 1 } }
+      data: { desiredJson: json(next), groupId: group.id, revision: { increment: 1 } }
     });
     await this.deps.enqueueSync(updated.id, 'r' + updated.revision);
     return status(updated);
@@ -139,7 +142,8 @@ export class EventAnnouncements {
       where: { binding_owner_scopeId_eventKey: { binding: this.deps.runtimeBindingId, owner, scopeId, eventKey } }
     });
     const desired = row && desiredOf(row);
-    if (!row || !desired) throw new Error('This event was never announced.');
+    // Nothing was announced, so there is nothing to show cancelled.
+    if (!row || !desired) return { eventKey, state: 'cancelled' };
     if (desired.cancelled) return status(row);
     const updated = await this.deps.db.flowNativeEvent.update({
       where: { id: row.id },

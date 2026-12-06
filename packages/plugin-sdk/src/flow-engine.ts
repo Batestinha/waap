@@ -158,9 +158,12 @@ export interface EventAnnouncementInput {
   /** The WhatsApp ID (`…@g.us`) of the enrolled group that announces it. An announced event stays in its group. */
   groupWid: string;
   card: EventAnnouncementCard;
-  /** What the card can't show (links, mentions, answers). Sent once, after the card, as replies to it. */
+  /**
+   * What the card can't show (links, mentions, answers). Sent once, after the card, as replies to it. Left out of a
+   * later call, the ones given before are kept.
+   */
   extras?: ResolvedTemplateMessage[] | undefined;
-  /** The whole announcement in one message, sent instead of card and extras when no card can be sent. */
+  /** The whole announcement in one message, sent instead of card and extras when no card can be sent. Kept like extras. */
   fallback?: ResolvedTemplateMessage | undefined;
 }
 
@@ -175,7 +178,7 @@ export interface EventAnnouncementStatus {
 export interface PluginFlowEngine {
   /** Announce the owning plugin's event, or bring its announcement up to date. Repeating a call changes nothing. */
   announceEvent?(input: EventAnnouncementInput): Promise<EventAnnouncementStatus>;
-  /** Cancel the owning plugin's announced event (the card shows it cancelled). */
+  /** Cancel the owning plugin's announced event (the card shows it cancelled). An event never announced: nothing to do. */
   cancelEventAnnouncement?(scopeId: string, eventKey: string): Promise<EventAnnouncementStatus>;
   /** Attendance on the owning plugin's associated WhatsApp event. */
   getNativeEventAttendance?(scopeId: string, eventKey: string): Promise<{identityId: string; response: string; guests?: number; updatedAt: string}[]>;

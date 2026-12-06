@@ -99,6 +99,9 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
 
     queued.length = 0;
     expect(await service.declare(owner, input('card'))).toMatchObject({ state: 'published' });
+    // Left out, the extras given first are kept: still nothing to do.
+    const { extras: _extras, ...withoutExtras } = input('card');
+    expect(await service.declare(owner, withoutExtras)).toMatchObject({ state: 'published' });
     await service.sync(id, transport);
     expect(queued).toEqual([]);
     expect(transport.sendScheduledEvent).toHaveBeenCalledTimes(1);
@@ -191,6 +194,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
     await expect(service.declare(owner, { ...input('elsewhere'), groupWid: '120363000000000099@g.us' })).rejects.toThrow(/enrolled group/);
     await expect(service.declare(owner, { ...input('card'), groupWid: other })).rejects.toThrow();
     await expect(service.declare(owner, { ...input('bad', { endsAt: '2026-12-12T08:00:00Z' }) })).rejects.toThrow(/end after/);
-    await expect(service.cancel(owner, scopeId, 'never')).rejects.toThrow(/never announced/);
+    expect(await service.cancel(owner, scopeId, 'never')).toEqual({ eventKey: 'never', state: 'cancelled' });
+    expect(await service.status(owner, scopeId, 'never')).toBeUndefined();
   });
 });
