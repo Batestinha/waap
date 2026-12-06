@@ -195,6 +195,8 @@ export interface PluginCommandContext {
     input: ResolveAssistantAmbientConversationInput
   ): Promise<AssistantAmbientConversationContext | undefined>;
   assistantSelfActivity?: AssistantSelfActivityReader | undefined;
+  /** Favourite stickers and conversation media for the assistant's native replies. */
+  assistantReplyMedia?: import('../nlAssistant/replyMedia').AssistantReplyMediaSource | undefined;
   rememberAssistantQuoteThreadMessage?(input: {
     scopeId: string;
     message: NormalizedMessage;

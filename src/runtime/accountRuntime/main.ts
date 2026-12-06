@@ -275,6 +275,8 @@ import {
   type AssistantInvocationKind,
   type AssistantTool
 } from '../../platform/nlAssistant';
+import { ASSISTANT_AMBIENT_CONTENT_MAX_CHARACTERS, archivedMessageContent, type AssistantMessageContent } from '../../platform/nlAssistant/messageContent';
+import { createAssistantReplyMediaSource } from '../../platform/nlAssistant/replyMedia';
 import { assistantManifest } from '../../plugins/official/nl-assistant/manifest';
 import { askAssistant, askAssistantHelp } from '../../plugins/official/nl-assistant/service';
 import { createAssistantFlowChoiceHelp } from '../../plugins/official/nl-assistant/flowHelp';
@@ -706,6 +708,7 @@ async function main(): Promise<void> {
       operation
     }, 'Assistant self-activity read failed')
   });
+  const assistantReplyMedia = createAssistantReplyMediaSource({ transport, archive: chatArchive });
   const resolveAssistantAmbientConversationForRuntime = async (
     input: Parameters<MemoryAssistantAmbientContextStore['resolve']>[0]
   ) => {
@@ -744,7 +747,8 @@ async function main(): Promise<void> {
         fromMe: message.fromMe,
         timestamp: message.timestamp.toISOString(),
         type: message.messageType,
-        text: message.bodyText
+        text: message.bodyText,
+        ...ambientContent(archivedMessageContent(message, ASSISTANT_AMBIENT_CONTENT_MAX_CHARACTERS))
       }];
     });
     const ownMessages = await assistantSelfActivity.ownMessages({
@@ -1317,6 +1321,7 @@ async function main(): Promise<void> {
     resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
     resolveAssistantAmbientConversation: resolveAssistantAmbientConversationForRuntime,
     assistantSelfActivity,
+    assistantReplyMedia,
     assistantPersonality,
     rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
     sendAssistantStatusText: async (status) => {
@@ -2402,6 +2407,7 @@ async function main(): Promise<void> {
         runRegistry: assistantRunRegistry,
         resolveQuoteThread: resolveAssistantQuoteThreadForRuntime,
         selfActivity: assistantSelfActivity,
+        replyMedia: assistantReplyMedia,
         rememberQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
         sendStatusText: async (status) => {
           await transport.sendText(status.chatId, status.text, {
@@ -2458,6 +2464,19 @@ async function main(): Promise<void> {
         await transport.sendMedia(input.message.chatId, result.visual, {
           idempotencyKey: 'assistant:chart:' + input.message.id, quotedMessageId: sent.messageId, requiredRemoteChatId: input.message.chatId
         }).catch(error => logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'Could not deliver assistant comparison chart'));
+      }
+      if (result.deliveryActions?.length && deliveredChat === input.message.chatId) {
+        await pluginActionExecutor.executeMany({
+          pluginId: assistantManifest.pluginId,
+          manifest: assistantManifest,
+          scopeId: target.target.scopeId,
+          actorIdentityId: actorAddress.identityId,
+          ...(target.target.groupId ? { groupId: target.target.groupId } : {}),
+          ...(target.target.groupWid ? { groupWid: target.target.groupWid } : {}),
+          ...(target.target.managementMode ? { managementMode: target.target.managementMode } : {}),
+          deliveryClass: OutboxDeliveryClass.INTERACTIVE,
+          actions: result.deliveryActions
+        }).catch(error => logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'Could not deliver the assistant reply\'s native message'));
       }
     }
     return true;
@@ -2852,7 +2871,7 @@ async function main(): Promise<void> {
       assistantTools,
       assistantRunRegistry,
       resolveAssistantQuoteThread: resolveAssistantQuoteThreadForRuntime,
-      ...(pluginId === assistantManifest.pluginId ? { assistantPersonality, assistantSelfActivity } : {}),
+      ...(pluginId === assistantManifest.pluginId ? { assistantPersonality, assistantSelfActivity, assistantReplyMedia } : {}),
       rememberAssistantQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
       sendAssistantStatusText: async (status) => {
         await transport.sendText(status.chatId, status.text, {
@@ -5104,4 +5123,8 @@ function describeQueuedPayload(payload: Record<string, unknown>): Pick<Assistant
     default:
       return { kind: 'media', text: text(content.caption) };
   }
+}
+
+function ambientContent(content: AssistantMessageContent | undefined): { content?: AssistantMessageContent } {
+  return content ? { content } : {};
 }

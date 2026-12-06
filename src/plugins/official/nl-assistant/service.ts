@@ -82,6 +82,9 @@ import { assistantAuditRecordToPluginAction, assistantAuditRecordsToPluginAction
 import { explainManagedAssistantAccess } from './accessPolicy';
 import { summarizeOfficialPluginConfig } from './contextSummaries';
 import { executeAssistantToolCall } from './execution';
+import { assistantReplyDeliveryActions, type AssistantReplyMediaSource } from '../../../platform/nlAssistant/replyMedia';
+import type { AssistantReplyDelivery } from '../../../platform/nlAssistant/replyDelivery';
+import { assistantClarifyQuestionsText } from '../../../platform/nlAssistant/clarifyOptions';
 import { isOpenAssistantTask, matchAssistantTask, privateFollowUpTask, runConfirmedAssistant, taskContinuation } from './taskWorkflow';
 import { renderAssistantReplyChart } from '../../../platform/nlAssistant/replyChart';
 import type { TransportFile } from '../../../platform/transport/transportTypes';
@@ -128,6 +131,8 @@ export interface AssistantConversationRuntime {
   ) => Promise<AssistantAmbientConversationContext | undefined>) | undefined;
   /** What this bot account itself sent; available to the assistant only. */
   selfActivity?: AssistantSelfActivityReader | undefined;
+  /** Favourite stickers and conversation media, for native replies. */
+  replyMedia?: AssistantReplyMediaSource | undefined;
   rememberQuoteThreadMessage?: ((input: {
     scopeId: string;
     message: NormalizedMessage;
@@ -182,6 +187,8 @@ type AssistantStatusTemplateInput = Pick<AssistantConversationInput,
 
 export interface AssistantConversationResult {
   visual?: TransportFile | undefined;
+  /** The reply's native message (poll, sticker, media, file), sent after its text. */
+  deliveryActions?: PluginAction[] | undefined;
   personalityTicket?: import('../../../platform/nlAssistant/personality').PersonalityTicket | undefined;
   messageMentions?: TemplateMessageMentions | undefined;
   text: string;
@@ -637,7 +644,8 @@ async function askAssistantWithSignal(
     core: createCoreAssistantTools({
       helpTools,
       ...coreAssistantWebSearchOptions(assistantConfig),
-      ...(input.runtime.selfActivity ? { selfActivity: input.runtime.selfActivity } : {})
+      ...(input.runtime.selfActivity ? { selfActivity: input.runtime.selfActivity } : {}),
+      ...(input.runtime.replyMedia ? { replyMedia: input.runtime.replyMedia } : {})
     }),
     allowCommandExecution: assistantConfig.allowCommandExecution,
     translate
@@ -822,9 +830,14 @@ async function askAssistantWithSignal(
   const visual = result.kind === 'final' && reply.text.trim() && responseText === result.text
     ? await renderAssistantReplyChart(result.chart, replyStyle, input.question, responseLocale?.locale) : undefined;
   throwIfAborted(signal);
+  const delivery = result.kind === 'final' && result.delivery && reply.text.trim()
+    ? await replyDeliveryActions(input, result.delivery) : undefined;
+  throwIfAborted(signal);
+  const failedDelivery = delivery && !delivery.length ? localizedHelpText(translate, 'official.nl-assistant.delivery.failed') : '';
   return {
-    text: reply.text,
+    text: withClarifyOptions(failedDelivery ? `${reply.text}\n\n${failedDelivery}` : reply.text, result),
     ...(visual ? { visual } : {}),
+    ...(delivery?.length ? { deliveryActions: delivery } : {}),
     ...('ticket' in reply ? { personalityTicket: reply.ticket } : {}),
     reply: assistantResultShouldReply(result),
     pluginActions: [
@@ -843,6 +856,28 @@ async function askAssistantWithSignal(
       ...toolPluginActions
     ]
   };
+}
+
+/** The actions of the reply's native message; none when it cannot be built here (the reply then says so). */
+async function replyDeliveryActions(input: AssistantConversationInput, delivery: AssistantReplyDelivery): Promise<PluginAction[]> {
+  try {
+    return await assistantReplyDeliveryActions({
+      delivery, chatId: input.message.chatId, answeredMessageId: input.message.id,
+      quotedMessageId: input.message.replyTo?.messageId, source: input.runtime.replyMedia,
+      idempotencyKey: `assistant:delivery:${input.message.id}`
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** A question that could not be offered as a choice still shows its likely answers, one per line. */
+function withClarifyOptions(text: string, result: AssistantRunResult): string {
+  if (result.kind !== 'clarify' || !text.trim()) return text;
+  // Several questions asked together are listed as text, each with its likely answers.
+  if (result.questions?.length) return `${text}\n\n${assistantClarifyQuestionsText(result.questions)}`;
+  if (!result.options?.length) return text;
+  return `${text}\n\n${result.options.map((option) => `• ${option}`).join('\n')}`;
 }
 
 function assistantRunResponseText(result: AssistantRunResult, translate: TranslateFn | undefined): string {

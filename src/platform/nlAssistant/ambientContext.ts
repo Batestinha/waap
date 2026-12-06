@@ -9,6 +9,7 @@ import type {
   AssistantMessageOrigin,
   AssistantSendCause
 } from './context';
+import { ASSISTANT_AMBIENT_CONTENT_MAX_CHARACTERS, liveMessageContent, type AssistantMessageContent } from './messageContent';
 
 const DEFAULT_MAX_RECORDS_PER_CHAT = ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGES;
 /** The bot's own recent posts get a separate small window so they never crowd out members. */
@@ -27,6 +28,8 @@ export interface AssistantAmbientMessageRecord {
   timestamp: string;
   type: string;
   text: string;
+  /** A poll, event, form, contacts or media the message shows, for messages that aren't only text. */
+  content?: AssistantMessageContent | undefined;
   origin?: AssistantMessageOrigin | undefined;
   cause?: AssistantSendCause | undefined;
 }
@@ -121,7 +124,7 @@ function ambientMessageEligible(message: NormalizedMessage): boolean {
   return message.context === 'group' &&
     !message.fromMe &&
     !messageText(message).startsWith('/') &&
-    messageText(message).length > 0;
+    (messageText(message).length > 0 || Boolean(message.payload || message.nativeContent || message.hasMedia));
 }
 
 function ambientRecordFromMessage(
@@ -138,7 +141,8 @@ function ambientRecordFromMessage(
     fromMe: message.fromMe,
     timestamp: message.timestamp.toISOString(),
     type: message.type,
-    text: truncateAmbientText(messageText(message), ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGE_CHARACTERS)
+    text: truncateAmbientText(messageText(message), ASSISTANT_AMBIENT_CONTEXT_MAX_MESSAGE_CHARACTERS),
+    ...withContent(liveMessageContent(message, ASSISTANT_AMBIENT_CONTENT_MAX_CHARACTERS))
   };
 }
 
@@ -180,6 +184,7 @@ function ambientConversationMessage(
       ? Math.min(maxMessageCharacters, ASSISTANT_AMBIENT_OWN_MESSAGE_MAX_CHARACTERS)
       : maxMessageCharacters),
     source: 'ambient_context_store',
+    ...(record.content ? { content: record.content } : {}),
     ...(record.origin ? { origin: record.origin } : {}),
     ...(record.cause ? { cause: record.cause } : {})
   };
@@ -221,4 +226,8 @@ function messageAgeMinutes(timestamp: string, referenceTime: Date): number {
 
 function boundedInteger(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.floor(value)));
+}
+
+function withContent(content: AssistantMessageContent | undefined): { content?: AssistantMessageContent } {
+  return content ? { content } : {};
 }

@@ -157,6 +157,7 @@ export interface PluginEventDispatcherDeps {
     PluginRuntimeContext['resolveAssistantAmbientConversation']
   > | undefined;
   assistantSelfActivity?: PluginRuntimeContext['assistantSelfActivity'];
+  assistantReplyMedia?: PluginRuntimeContext['assistantReplyMedia'];
   rememberAssistantQuoteThreadMessage?: ((input: {
     scopeId: string;
     message: NormalizedMessage;
@@ -1258,6 +1259,7 @@ export class PluginEventDispatcher {
       ...(this.deps.resolveAssistantQuoteThread ? { resolveAssistantQuoteThread: this.deps.resolveAssistantQuoteThread } : {}),
       ...(this.deps.resolveAssistantAmbientConversation ? { resolveAssistantAmbientConversation: this.deps.resolveAssistantAmbientConversation } : {}),
       ...(pluginId === 'official.nl-assistant' && this.deps.assistantSelfActivity ? { assistantSelfActivity: this.deps.assistantSelfActivity } : {}),
+      ...(pluginId === 'official.nl-assistant' && this.deps.assistantReplyMedia ? { assistantReplyMedia: this.deps.assistantReplyMedia } : {}),
       ...(this.deps.rememberAssistantQuoteThreadMessage ? { rememberAssistantQuoteThreadMessage: this.deps.rememberAssistantQuoteThreadMessage } : {}),
       ...(this.deps.sendAssistantStatusText ? { sendAssistantStatusText: this.deps.sendAssistantStatusText } : {}),
       ...(this.deps.sendText ? { sendText: this.deps.sendText } : {}),

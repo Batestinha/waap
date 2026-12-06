@@ -107,5 +107,6 @@
   "official.nl-assistant.approval.needsConfirmation": "{tool} requer confirmacao.",
   "official.nl-assistant.approval.executed": "O assistente executou {count} ferramenta(s) aprovada(s).",
   "official.nl-assistant.approval.summary": "{header}\nResultados:\n{results}",
-  "official.nl-assistant.approval.resultLine": "- {tool}: estado={status} {content}"
+  "official.nl-assistant.approval.resultLine": "- {tool}: estado={status} {content}",
+  "official.nl-assistant.delivery.failed": "Não consegui enviar isso aqui."
 }
