@@ -20,7 +20,8 @@ interface Fake {
 
 /** `workspace`: the console workspace linker exists; `refused`: the device does not enter its code; `hang`: it waits for the abort. */
 /** `lostAccount`: the account's old session exists, unbound from it, and only its provider links still name it. */
-function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refused' | 'hang'; moveFails?: boolean; lostAccount?: boolean } = {}): Fake {
+/** `orphanBound`: besides, an older session no bot runs is still bound to the account, the most recently updated (12-06, MAG). */
+function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refused' | 'hang'; moveFails?: boolean; lostAccount?: boolean; orphanBound?: boolean } = {}): Fake {
   const f = {
     calls: [] as string[],
     audits: [] as string[],
@@ -44,7 +45,9 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
   const service = new PrimaryDeviceOnboardingService({
     db: {
       whatsAppSession: {
-        findFirst: async () => (session && !options.lostAccount ? { id: session, whatsAppAccountId: 'account-1' } : null),
+        findFirst: async () => (options.orphanBound
+          ? { id: 'session-orphan', whatsAppAccountId: 'account-1' }
+          : session && !options.lostAccount ? { id: session, whatsAppAccountId: 'account-1' } : null),
         findUnique: async () => (options.lostAccount
           ? { id: 'session-old', whatsAppAccountId: null, account: null }
           : { whatsAppAccountId: 'account-1', account: { phoneNumber: `+${DIGITS}` } })
@@ -53,6 +56,10 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
         findFirst: async () => (options.lostAccount ? { whatsAppSessionId: 'session-old', whatsAppAccountId: 'account-1' } : null)
       },
       runtimeBinding: {
+        // The account's bot runs the old session, which lost its account.
+        findFirst: async () => (options.orphanBound
+          ? { whatsAppSessionId: 'session-old', whatsAppAccountId: 'account-1', whatsAppSession: { whatsAppAccountId: null } }
+          : null),
         findMany: async (query: { where: { whatsAppSessionId: string } }) =>
           (query.where.whatsAppSessionId === 'session-old' ? [{ envFile: '.env.old-bot' }] : [])
       }
@@ -342,6 +349,16 @@ describe('PrimaryDeviceOnboardingService', () => {
     expect(f.calls).toEqual(['code whatsmeow on session-old reset', 'code baileys on session-old', 'start .env.old-bot',
       'workspace session-old', 'device enters 8-char code']);
     expect(f.calls.some((call) => call.startsWith('new session'))).toBe(false);
+  });
+
+  it("links the session the account's bot runs, not an older session still bound to the account", async () => {
+    // 12-06: MAG's account kept five sessions from earlier links; onboarding linked the most recent of them, and MAG's bot,
+    // on its own session (unbound by its QR fallback after the move), had no credentials.
+    const f = fake({ existingSession: true, workspace: 'linked', lostAccount: true, orphanBound: true });
+    const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'Test bot' })).id, finished);
+    expect(view).toMatchObject({ state: 'done', whatsAppSessionId: 'session-old', whatsAppAccountId: 'account-1' });
+    expect(f.calls.filter((call) => call.includes('session-orphan'))).toEqual([]);
+    expect(f.calls).toContain('start .env.old-bot');
   });
 
   it('refuses a move the device cannot make', async () => {
