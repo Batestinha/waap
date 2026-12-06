@@ -37,7 +37,7 @@ const STATE_TEXT: Record<OnboardingState, { text: string; tone: Tone }> = {
   canceled: { text: 'Canceled', tone: 'neutral' }
 };
 
-const PROVIDER_TEXT: Record<string, string> = { whatsmeow: 'whatsmeow (primary)', baileys: 'Baileys', web: 'WhatsApp Web' };
+const PROVIDER_TEXT: Record<string, string> = { whatsmeow: 'whatsmeow (primary)', baileys: 'Baileys', web: 'WhatsApp Web', 'console-workspace': 'WhatsApp Web in the console' };
 const PROVIDER_TONE: Record<OnboardingView['providers'][number]['state'], Tone> = { waiting: 'neutral', linking: 'info', linked: 'ok', failed: 'critical' };
 
 const finished = (state: OnboardingState) => state === 'done' || state === 'failed' || state === 'canceled';

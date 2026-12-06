@@ -108,6 +108,16 @@ export const checkResultSchema = z.object({
   probeCode: z.string().regex(/^[0-9a-f]{64}$/)
 }).strict();
 
+/**
+ * What linking a workspace found. `linked`: the page logged in with the code and the core
+ * confirmed the account; `already-linked`: it was logged in as this account before; `other-account`:
+ * it shows an account that is not this profile's; `failed`: no code, or no login in time.
+ */
+export const linkResultSchema = z.object({
+  status: z.enum(['linked', 'already-linked', 'other-account', 'failed']),
+  detail: z.string().max(1024)
+}).strict();
+
 /** Private-probe page code: the source of one function, its sha256, and where it comes from (`built-in` or a commit). */
 export const privateProbeRunnerSchema = z.object({
   source: z.string().min(1).max(2 * 1024 * 1024),
@@ -153,6 +163,13 @@ export const commandSchemas = {
      * to a viewer whose `/hello` lists `PROBE_RUNNER_FEATURE`: older engines refuse unknown fields.
      */
     probes: privateProbeRunnerSchema.optional() }).strict(),
+  /**
+   * Only on a browser launched for a check, and only to a viewer whose `/hello` lists
+   * `LINK_CODE_FEATURE`: link the profile to the account of `phone` with a link code. The engine
+   * sends the code as a `linkCode` event; the core has the primary device enter it. A profile
+   * already logged in is only checked with `accountQuery`.
+   */
+  link: z.object({ phone: z.string().regex(/^\d{6,15}$/) }).strict(),
   /** The core's decision on an `accountQuery`: whether the page's account belongs to this profile. */
   accountAnswer: z.object({ query: z.number().int().positive(), matches: z.boolean() }).strict()
 } as const;
@@ -177,6 +194,7 @@ export const resultSchemas = {
   region: rect,
   account: z.object({ wid: z.string().max(256).nullable() }).strict(),
   check: checkResultSchema,
+  link: linkResultSchema,
   accountAnswer: empty
 } as const satisfies Record<CommandName, z.ZodTypeAny>;
 export type CommandResult<N extends CommandName> = z.infer<(typeof resultSchemas)[N]>;
@@ -199,7 +217,9 @@ export const eventSchemas = {
   location: z.object({ id: z.string().uuid() }).strict(),
   displayReset: empty,
   /** During a check: the page is logged in as `wid`. Answered with the `accountAnswer` command. */
-  accountQuery: z.object({ query: z.number().int().positive(), wid: z.string().min(1).max(256) }).strict()
+  accountQuery: z.object({ query: z.number().int().positive(), wid: z.string().min(1).max(256) }).strict(),
+  /** During `link`: the code WhatsApp Web shows for linking with a phone number, for the primary device to enter. */
+  linkCode: z.object({ code: z.string().regex(/^[A-Z0-9]{8}$/) }).strict()
 } as const;
 export type EventName = keyof typeof eventSchemas;
 export type EventData<N extends EventName> = z.infer<(typeof eventSchemas)[N]>;
@@ -218,6 +238,8 @@ export const eventMessageSchema = z.object({ event: z.enum(eventNames), data: z.
 /** The runtime's `GET /hello`. `protocols` is absent on runtimes that speak only protocol 1. */
 /** A `/hello` feature: the engine runs the private-probe code the core sends with `check`. */
 export const PROBE_RUNNER_FEATURE = 'probe-runner';
+/** A `/hello` feature: the engine links a logged-out profile with a link code (the `link` command). */
+export const LINK_CODE_FEATURE = 'link-code';
 
 export const helloSchema = z.object({
   protocol: z.number().int().positive(),

@@ -605,6 +605,11 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
         onboarding().submitPin(onboardingIdParamsSchema.parse(request.params).onboardingId, request.body));
       server.post('/api/v1/primary-device/onboarding/:onboardingId/cancel', async (request) =>
         onboarding().cancel(onboardingIdParamsSchema.parse(request.params).onboardingId));
+      // An account's console WhatsApp Web workspace, linked by the primary device instead of a QR.
+      server.post('/api/v1/primary-device/workspace-link', async (request) => onboarding().linkWorkspaceNow(request.body));
+      server.get('/api/v1/primary-device/workspace-link/:sessionId', async (request) => ({
+        link: onboarding().workspaceLink(decodeURIComponent(sessionIdParamsSchema.parse(request.params).sessionId))
+      }));
       server.get('/api/v1/whatsapp-sessions/:sessionId/link', async (request) => {
         const { sessionId } = sessionIdParamsSchema.parse(request.params);
         return deps.whatsappLinks.sessionState(decodeURIComponent(sessionId));

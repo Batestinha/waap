@@ -18,7 +18,8 @@ interface Fake {
   providers: Record<string, { linked: boolean; canUnlink: boolean }>;
 }
 
-function fake(options: { existingSession?: boolean } = {}): Fake {
+/** `workspace`: the console workspace linker exists; `refused`: the device does not enter its code; `hang`: it waits for the abort. */
+function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refused' | 'hang' } = {}): Fake {
   const f = {
     calls: [] as string[],
     audits: [] as string[],
@@ -43,7 +44,7 @@ function fake(options: { existingSession?: boolean } = {}): Fake {
     db: {
       whatsAppSession: {
         findFirst: async () => (session ? { id: session, whatsAppAccountId: 'account-1' } : null),
-        findUnique: async () => ({ whatsAppAccountId: 'account-1' })
+        findUnique: async () => ({ whatsAppAccountId: 'account-1', account: { phoneNumber: `+${DIGITS}` } })
       },
       runtimeBinding: {
         findMany: async (query: { where: { whatsAppSessionId: string } }) =>
@@ -111,12 +112,30 @@ function fake(options: { existingSession?: boolean } = {}): Fake {
         return registrationView();
       },
       submitPin: async () => registrationView(),
+      linkCode: async (number: string, code: string) => {
+        expect(number).toBe(DIGITS);
+        f.calls.push(`device enters ${code.length}-char code`);
+        return (options.workspace === 'refused'
+          ? { result: 'refused', reason: 'blocked', message: 'To link a new device, first log out from an existing one.' }
+          : { result: 'entered', linkedDevices: 3 }) as never;
+      },
       cancelRegistration: async () => {
         f.calls.push('cancel registration');
         f.device.registration = { ...f.device.registration, state: 'canceled' };
         return registrationView();
       }
     },
+    ...(options.workspace ? {
+      workspace: async (sessionId: string, enterCode: (code: string) => Promise<void>, signal: AbortSignal, linkOptions?: { closeOpenWorkspace?: boolean }) => {
+        f.calls.push(`workspace ${sessionId}${linkOptions?.closeOpenWorkspace ? ' (close open)' : ''}`);
+        if (options.workspace === 'hang') {
+          await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+          throw signal.reason;
+        }
+        await enterCode('ABCD1234');
+        return { status: 'linked', detail: 'The workspace is linked to the account.' };
+      }
+    } : {}),
     audit: { record: async (record) => { f.audits.push(record.action); } },
     log: (line) => f.logs.push(line),
     clock: {
@@ -205,6 +224,52 @@ describe('PrimaryDeviceOnboardingService', () => {
     expect(f.calls).toContain('cancel registration');
     expect(f.service.latest()?.id).toBe(first.id);
     await expect(f.service.start({ phoneNumber: '351910000003', displayName: 'Second' })).resolves.toMatchObject({ state: 'checking' });
+  });
+
+  it('links the console workspace last, after the bots run again', async () => {
+    const f = fake({ existingSession: true, workspace: 'linked' });
+    const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'Old bot' })).id, finished);
+    expect(view.state).toBe('done');
+    expect(view.providers).toEqual([
+      { providerId: 'whatsmeow', state: 'linked' },
+      { providerId: 'baileys', state: 'linked' },
+      { providerId: 'console-workspace', state: 'linked' }
+    ]);
+    expect(f.calls.slice(-3)).toEqual(['start .env.old-bot', 'workspace session-old', 'device enters 8-char code']);
+  });
+
+  it('reports a workspace the device could not link without failing the onboarding', async () => {
+    const f = fake({ workspace: 'refused' });
+    const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
+    expect(view.state).toBe('done');
+    const workspace = view.providers.find((p) => p.providerId === 'console-workspace');
+    expect(workspace).toMatchObject({ state: 'failed' });
+    expect(workspace?.detail).toContain('first log out from an existing one');
+    expect(f.audits).toEqual(['operator_console.whatsapp.account.onboarded']);
+  });
+
+  it('links a workspace on request, one device job at a time', async () => {
+    const f = fake({ existingSession: true, workspace: 'linked' });
+    await expect(f.service.linkWorkspaceNow({})).rejects.toMatchObject({ statusCode: 400 });
+    const started = await f.service.linkWorkspaceNow({ whatsAppSessionId: 'session-old' });
+    expect(started).toMatchObject({ whatsAppSessionId: 'session-old', state: 'linking' });
+    for (let i = 0; i < 50 && f.service.workspaceLink('session-old')?.state === 'linking'; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(f.service.workspaceLink('session-old')).toMatchObject({ state: 'linked' });
+    expect(f.calls).toEqual(['workspace session-old (close open)', 'device enters 8-char code']);
+    expect(f.service.workspaceLink('session-other')).toBeNull();
+  });
+
+  it('keeps onboarding and a workspace link from sharing the device', async () => {
+    const f = fake({ existingSession: true, workspace: 'hang' });
+    await f.service.linkWorkspaceNow({ whatsAppSessionId: 'session-old' });
+    await expect(f.service.start({ phoneNumber: DIGITS, displayName: 'Old bot' })).rejects.toMatchObject({ statusCode: 409 });
+    expect(await f.service.linkWorkspaceNow({ whatsAppSessionId: 'session-old' })).toMatchObject({ state: 'linking' });
+    await expect(f.service.linkWorkspaceNow({ whatsAppSessionId: 'session-other' })).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('refuses a workspace link without a workspace linker', async () => {
+    const f = fake();
+    await expect(f.service.linkWorkspaceNow({ whatsAppSessionId: 'session-old' })).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it('stops when the primary device refuses the primary link', async () => {

@@ -8,13 +8,17 @@ import { formattedPhoneNumber, normalizePhoneNumber } from '../whatsapp/accountS
 import {
   DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS,
   linkProviderThroughPrimaryDevice,
+  CONSOLE_WORKSPACE_STEP,
+  linkWorkspaceThroughPrimaryDevice,
+  WORKSPACE_LINK_TIMEOUT_MS,
   providerView,
   redactedErrorMessage,
   stopLinkerIfRunning,
   systemClock,
   type PrimaryDeviceClock,
   type PrimaryDeviceLinks,
-  type PrimaryDeviceLinkTimings
+  type PrimaryDeviceLinkTimings,
+  type WorkspaceLinker
 } from './primaryDeviceLinking';
 import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
@@ -31,6 +35,15 @@ const KEEP_FINISHED = 20;
 
 export type OnboardingState = 'checking' | 'registering' | 'code-required' | 'pin-required' | 'linking' | 'done' | 'failed' | 'canceled';
 export type OnboardingProviderState = 'waiting' | 'linking' | 'linked' | 'failed';
+
+/** An operator's request to link an account's console workspace through the primary device. */
+export interface WorkspaceLinkView {
+  whatsAppSessionId: string;
+  state: 'linking' | 'linked' | 'failed';
+  detail?: string | undefined;
+  startedAt: string;
+  updatedAt: string;
+}
 
 export interface OnboardingView {
   id: string;
@@ -63,6 +76,7 @@ const startSchema = z.object({
 }).strict();
 const codeSchema = z.object({ code: z.string().trim().regex(/^\d{3}[ -]?\d{3}$/) }).strict();
 const pinSchema = z.object({ pin: z.string().trim().regex(/^\d{6}$/) }).strict();
+const workspaceLinkSchema = z.object({ whatsAppSessionId: z.string().trim().min(1).max(128) }).strict();
 
 export class OnboardingError extends Error {
   constructor(readonly statusCode: number, message: string) {
@@ -73,12 +87,14 @@ export class OnboardingError extends Error {
 export interface PrimaryDeviceOnboardingDeps {
   db: Pick<PrismaClient, 'whatsAppSession' | 'runtimeBinding'>;
   links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'linkNewSession'>;
-  device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'register' | 'registration' | 'submitCode' | 'submitPin' | 'cancelRegistration'>;
+  device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'register' | 'registration' | 'submitCode' | 'submitPin' | 'cancelRegistration' | 'linkCode'>;
+  /** Links the account's console WhatsApp Web workspace; without it onboarding links bot providers only. */
+  workspace?: WorkspaceLinker | undefined;
   runtimes: Pick<OperatorConsoleAccountRuntimeService, 'startBot'>;
   audit: AuditLogger;
   log: (line: string) => void;
   clock?: PrimaryDeviceClock | undefined;
-  timings?: Partial<PrimaryDeviceLinkTimings & { registrationPollMs: number }> | undefined;
+  timings?: Partial<PrimaryDeviceLinkTimings & { registrationPollMs: number; workspaceLinkMs: number }> | undefined;
 }
 
 /**
@@ -90,12 +106,13 @@ export interface PrimaryDeviceOnboardingDeps {
  */
 export class PrimaryDeviceOnboardingService {
   private readonly jobs = new Map<string, Job>();
+  private readonly workspaceLinks = new Map<string, WorkspaceLinkView>();
   private readonly clock: PrimaryDeviceClock;
-  private readonly timings: PrimaryDeviceLinkTimings & { registrationPollMs: number };
+  private readonly timings: PrimaryDeviceLinkTimings & { registrationPollMs: number; workspaceLinkMs: number };
 
   constructor(private readonly deps: PrimaryDeviceOnboardingDeps) {
     this.clock = deps.clock ?? systemClock;
-    this.timings = { ...DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS, registrationPollMs: 3_000, ...deps.timings };
+    this.timings = { ...DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS, registrationPollMs: 3_000, workspaceLinkMs: WORKSPACE_LINK_TIMEOUT_MS, ...deps.timings };
   }
 
   async start(raw: unknown): Promise<OnboardingView> {
@@ -106,6 +123,7 @@ export class PrimaryDeviceOnboardingService {
     if (!digits || !number) throw new OnboardingError(400, 'Enter the account number with its country code, e.g. +351 912 345 678.');
     const active = [...this.jobs.values()].find((job) => !isFinished(job.state));
     if (active) throw new OnboardingError(409, `The primary device is connecting ${active.displayName}. Wait until it finishes or cancel it.`);
+    if (this.linkingWorkspace()) throw new OnboardingError(409, 'The primary device is linking a WhatsApp Web workspace. Wait until it finishes.');
     const now = new Date(this.clock.now()).toISOString();
     const job: Job = {
       id: randomUUID(),
@@ -113,7 +131,8 @@ export class PrimaryDeviceOnboardingService {
       phoneNumber: formattedPhoneNumber(digits) ?? digits,
       number,
       displayName: parsed.data.displayName,
-      providers: ONBOARDING_PROVIDERS.map((providerId) => ({ providerId, state: 'waiting' })),
+      providers: [...ONBOARDING_PROVIDERS, ...(this.deps.workspace ? [CONSOLE_WORKSPACE_STEP] : [])]
+        .map((providerId) => ({ providerId, state: 'waiting' as const })),
       startedAt: now,
       updatedAt: now,
       cancel: new AbortController()
@@ -165,6 +184,52 @@ export class PrimaryDeviceOnboardingService {
     return view(job);
   }
 
+  /**
+   * Links the account's console WhatsApp Web workspace through the primary device, on an
+   * operator's request: operators have no device to scan its QR with. A workspace open on its QR
+   * is closed for the link and opened again after. Runs in the background; `workspaceLink` reads it.
+   */
+  async linkWorkspaceNow(raw: unknown): Promise<WorkspaceLinkView> {
+    const workspace = this.deps.workspace;
+    if (!workspace) throw new OnboardingError(404, 'This console cannot link WhatsApp Web workspaces through the primary device.');
+    const parsed = workspaceLinkSchema.safeParse(raw ?? {});
+    if (!parsed.success) throw new OnboardingError(400, 'Choose the WhatsApp account whose workspace to link.');
+    const { whatsAppSessionId } = parsed.data;
+    const active = [...this.jobs.values()].find((job) => !isFinished(job.state));
+    if (active) throw new OnboardingError(409, `The primary device is connecting ${active.displayName}. Try again when it finishes.`);
+    const running = this.linkingWorkspace();
+    if (running) {
+      if (running.whatsAppSessionId === whatsAppSessionId) return { ...running };
+      throw new OnboardingError(409, 'The primary device is linking another workspace. Try again when it finishes.');
+    }
+    const session = await this.deps.db.whatsAppSession.findUnique({
+      where: { id: whatsAppSessionId },
+      select: { account: { select: { phoneNumber: true } } }
+    });
+    const number = primaryDeviceNumber(normalizePhoneNumber(session?.account?.phoneNumber ?? ''));
+    if (!number) throw new OnboardingError(404, 'The account has no number the primary device could link.');
+    const now = new Date(this.clock.now()).toISOString();
+    const link: WorkspaceLinkView = { whatsAppSessionId, state: 'linking', startedAt: now, updatedAt: now };
+    this.workspaceLinks.set(whatsAppSessionId, link);
+    void linkWorkspaceThroughPrimaryDevice(workspace, this.deps.device, { sessionId: whatsAppSessionId, number, closeOpenWorkspace: true },
+      AbortSignal.timeout(this.timings.workspaceLinkMs))
+      .then((result) => {
+        Object.assign(link, { state: result === 'linked' ? 'linked' : 'failed', detail: result === 'linked' ? undefined : result,
+          updatedAt: new Date(this.clock.now()).toISOString() });
+        this.deps.log(`[primary-device] Workspace link of session ${whatsAppSessionId}: ${result}.`);
+      });
+    return { ...link };
+  }
+
+  workspaceLink(whatsAppSessionId: string): WorkspaceLinkView | null {
+    const link = this.workspaceLinks.get(whatsAppSessionId);
+    return link ? { ...link } : null;
+  }
+
+  private linkingWorkspace(): WorkspaceLinkView | undefined {
+    return [...this.workspaceLinks.values()].find((link) => link.state === 'linking');
+  }
+
   private submit(job: Job, send: () => Promise<Registration>): void {
     this.update(job, { state: 'registering', retryMessage: undefined });
     job.submitting = send()
@@ -182,6 +247,8 @@ export class PrimaryDeviceOnboardingService {
     try {
       await this.ensureRegistered(job);
       await this.linkProviders(job);
+      this.abortIfCanceled(job);
+      await this.linkWorkspace(job);
       this.abortIfCanceled(job);
       const failed = job.providers.filter((p) => p.state !== 'linked');
       this.update(job, { state: 'done' });
@@ -291,9 +358,20 @@ export class PrimaryDeviceOnboardingService {
     }
   }
 
+  /** The console workspace links after the bots run again: it is not a bot provider and needs no stopped runtime. */
+  private async linkWorkspace(job: Job): Promise<void> {
+    if (!this.deps.workspace || !job.whatsAppSessionId) return;
+    this.setProvider(job, CONSOLE_WORKSPACE_STEP, 'linking');
+    const result = await linkWorkspaceThroughPrimaryDevice(this.deps.workspace, this.deps.device,
+      { sessionId: job.whatsAppSessionId, number: job.number },
+      AbortSignal.any([job.cancel.signal, AbortSignal.timeout(this.timings.workspaceLinkMs)]));
+    this.setProvider(job, CONSOLE_WORKSPACE_STEP, result === 'linked' ? 'linked' : 'failed', result === 'linked' ? undefined : result);
+  }
+
   private async linkEach(job: Job, sessionId: string, accountId: string, existing: boolean): Promise<void> {
     for (const provider of job.providers) {
       this.abortIfCanceled(job);
+      if (provider.providerId === CONSOLE_WORKSPACE_STEP) continue;
       const current = providerView(await this.deps.links.sessionState(sessionId), provider.providerId);
       if (current?.linked === true) {
         this.setProvider(job, provider.providerId, 'linked');

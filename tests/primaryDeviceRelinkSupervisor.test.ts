@@ -80,7 +80,7 @@ interface Harness {
   audits: string[];
 }
 
-function harness(options: { desiredRunning?: boolean } = {}): Harness {
+function harness(options: { desiredRunning?: boolean; workspace?: boolean } = {}): Harness {
   const h = {
     calls: [] as string[],
     settings: new Map<string, unknown>(),
@@ -159,8 +159,20 @@ function harness(options: { desiredRunning?: boolean } = {}): Harness {
     },
     device: {
       hello: async () => ({ protocols: [1], revision: 't', busy: false, device: { reachable: h.device.reachable, booted: true, androidUsers: [], whatsappVersion: null } }),
-      inventory: async () => ({ slots: h.device.slots.map((slot, i) => ({ key: `u0a${i + 1}`, androidUser: 0, index: (i + 1) as 1 | 2, profileName: null, checkedAt: null, ...slot })) }) as never
+      inventory: async () => ({ slots: h.device.slots.map((slot, i) => ({ key: `u0a${i + 1}`, androidUser: 0, index: (i + 1) as 1 | 2, profileName: null, checkedAt: null, ...slot })) }) as never,
+      linkCode: async (number: string, code: string) => {
+        expect(number).toBe(DIGITS);
+        h.calls.push(`device enters ${code.length}-char code`);
+        return { result: 'entered', linkedDevices: 3 } as never;
+      }
     },
+    ...(options.workspace ? {
+      workspace: async (sessionId: string, enterCode: (code: string) => Promise<void>) => {
+        h.calls.push(`workspace ${sessionId}`);
+        await enterCode('ABCD1234');
+        return { status: 'linked', detail: '' };
+      }
+    } : {}),
     audit: { record: async (entry) => { h.audits.push(entry.action); } },
     log: (line) => h.logs.push(line),
     now: () => h.clock.now,
@@ -202,6 +214,30 @@ describe('PrimaryDeviceRelinkSupervisor', () => {
     const result = await h.supervisor.tick();
     expect(result.relinked?.results).toEqual({ whatsmeow: 'linked' });
     expect(h.calls).toEqual(['code whatsmeow reset stop', 'start .env.bot-1']);
+  });
+
+  it('links the console workspace after relinking the primary, once the bot runs again', async () => {
+    const h = harness({ workspace: true });
+    h.session.state = 'DISCONNECTED';
+    h.session.lastError = LOGGED_OUT_ERROR;
+    h.providers.whatsmeow = { linked: false, canUnlink: true };
+    const result = await h.supervisor.tick();
+    expect(result.relinked?.results).toEqual({ whatsmeow: 'linked', 'console-workspace': 'linked' });
+    expect(h.calls).toEqual(['code whatsmeow reset stop', 'start .env.bot-1', 'workspace session-1', 'device enters 8-char code']);
+  });
+
+  it('leaves the workspace alone when only a secondary provider was logged out, or the primary relink failed', async () => {
+    const h = harness({ workspace: true });
+    h.providers.baileys = { linked: false, canUnlink: false };
+    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
+    expect((await h.supervisor.tick()).relinked?.results).toEqual({ baileys: 'linked' });
+    const failed = harness({ workspace: true });
+    failed.device.entry = 'refused';
+    failed.session.state = 'DISCONNECTED';
+    failed.session.lastError = LOGGED_OUT_ERROR;
+    failed.providers.whatsmeow = { linked: false, canUnlink: true };
+    expect((await failed.supervisor.tick()).relinked?.results).toEqual({ whatsmeow: 'primary device refused (blocked)' });
+    expect([...h.calls, ...failed.calls].filter((call) => call.startsWith('workspace'))).toEqual([]);
   });
 
   it('backs off when the primary device refuses, and still starts the bot again', async () => {

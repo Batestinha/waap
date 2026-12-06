@@ -4,7 +4,7 @@ import path from 'node:path';
 import puppeteer, { type Browser, type Page } from 'puppeteer';
 import { checkLinkedViewport, viewportProtocolTimeoutMs, type ViewportResult } from '../webCompatibility/viewport';
 import { PRIVATE_PROBE_CODE_HASH } from '../transport/privateProbes/codeHash';
-import { helloSchema, negotiate, PROBE_RUNNER_FEATURE, type Hello } from '../../../packages/web-viewer-protocol/src';
+import { helloSchema, LINK_CODE_FEATURE, negotiate, PROBE_RUNNER_FEATURE, type CommandResult, type Hello } from '../../../packages/web-viewer-protocol/src';
 import { activePrivateProbeRunner } from '../transport/privateProbes';
 import { BUILT_IN_REVISION } from '../transport/privateProbes/runner';
 import { LocalWhatsAppWebEngine, readWhatsAppWebWid, type EngineHost, type WhatsAppWebEngine } from './whatsappWebEngine';
@@ -134,6 +134,26 @@ export async function checkLinkedProfile(options: {
     options.signal.removeEventListener('abort', close);
     await browser.close().catch(() => undefined);
   }
+}
+
+export type ProfileLinkResult = CommandResult<'link'> | { status: 'unavailable'; detail: string };
+
+/**
+ * Links a logged-out profile with a link code that the account's primary device enters
+ * (`enterCode`; a rejection ends the link with its error), in a short-lived browser of the
+ * viewer. A profile already logged in is only checked. Needs a viewer engine that lists
+ * LINK_CODE_FEATURE.
+ */
+export async function linkProfileWithCode(options: {
+  profile: string; phone: string; signal: AbortSignal;
+  matchesAccount: (wid: string) => Promise<boolean>;
+  enterCode: (code: string) => Promise<void>;
+}): Promise<ProfileLinkResult> {
+  const engine = await engineHello();
+  if (engine?.protocol !== 2 || !engine.features.includes(LINK_CODE_FEATURE)) {
+    return { status: 'unavailable', detail: 'This WhatsApp Web viewer cannot link a workspace by itself. Release a newer viewer.' };
+  }
+  return RemoteWhatsAppWebEngine.link(options);
 }
 
 function puppeteerArgs(): string[] {

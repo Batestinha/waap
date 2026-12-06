@@ -8,12 +8,16 @@ import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeServi
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { whatsAppSessionLoggedOutReason } from './whatsappLoggedOut';
 import {
+  CONSOLE_WORKSPACE_STEP,
   DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS,
   linkProviderThroughPrimaryDevice,
+  linkWorkspaceThroughPrimaryDevice,
   redactedErrorMessage,
+  WORKSPACE_LINK_TIMEOUT_MS,
   stopLinkerIfRunning,
   type PrimaryDeviceClock,
-  type PrimaryDeviceLinks
+  type PrimaryDeviceLinks,
+  type WorkspaceLinker
 } from './primaryDeviceLinking';
 
 const MINUTE = 60_000;
@@ -120,7 +124,9 @@ export interface RelinkSupervisorDeps {
   db: Pick<PrismaClient, 'runtimeBinding' | 'botSetting'>;
   links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'appendSessionLog'>;
   runtimes: Pick<OperatorConsoleAccountRuntimeService, 'whatsappConnectionStatus' | 'startBot'>;
-  device: Pick<PrimaryDeviceClient, 'hello' | 'inventory'>;
+  device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'linkCode'>;
+  /** Links an account's console WhatsApp Web workspace; WhatsApp logs it out with the primary. */
+  workspace?: WorkspaceLinker | undefined;
   audit: AuditLogger;
   log: (line: string) => void;
   now?: () => number;
@@ -162,6 +168,8 @@ export class PrimaryDeviceRelinkSupervisor {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private current: Promise<unknown> | undefined;
   private stopped = false;
+  /** Ends a workspace link in progress when the console stops. */
+  private stopping = new AbortController();
   private lastDeviceProblem: string | undefined;
 
   constructor(private readonly deps: RelinkSupervisorDeps) {
@@ -172,11 +180,13 @@ export class PrimaryDeviceRelinkSupervisor {
 
   start(): void {
     this.stopped = false;
+    this.stopping = new AbortController();
     this.schedule(this.timings.firstTickMs);
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.stopping.abort();
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     await this.current?.catch(() => undefined);
@@ -283,6 +293,16 @@ export class PrimaryDeviceRelinkSupervisor {
       const summary = providers.map((p) => `${p}: ${results[p] ?? 'skipped'}`).join('; ');
       this.deps.log(`[primary-device] Relink of session ${target.sessionId} finished (${summary}); bot started again.`);
       await this.deps.links.appendSessionLog(target.sessionId, `Relink through the primary device finished (${summary}).`).catch(() => undefined);
+    }
+    // Whatever logged the primary out (a restriction, a new registration) logged out every linked
+    // device, the console's workspace too. It links after the bot runs again: it never holds the bot up.
+    const number = primaryDeviceNumber(target.phoneNumber);
+    if (this.deps.workspace && number && !this.stopped && results[target.primaryProviderId] === 'linked') {
+      const workspace = await linkWorkspaceThroughPrimaryDevice(this.deps.workspace, this.deps.device, { sessionId: target.sessionId, number },
+        AbortSignal.any([this.stopping.signal, AbortSignal.timeout(WORKSPACE_LINK_TIMEOUT_MS)]));
+      results[CONSOLE_WORKSPACE_STEP] = workspace;
+      this.deps.log(`[primary-device] Workspace of session ${target.sessionId} after the relink: ${workspace}.`);
+      await this.deps.links.appendSessionLog(target.sessionId, `The console's WhatsApp Web workspace after the relink: ${workspace}.`).catch(() => undefined);
     }
     return results;
   }
