@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { whatsAppSessionLoggedOutReason } from './whatsappLoggedOut';
 import { type ChildProcess, fork } from 'node:child_process';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { Prisma, type PrismaClient, WhatsAppProviderLinkStatus, WhatsAppSessionState } from '@prisma/client';
 import { prisma } from '../db/prisma';
@@ -1874,6 +1874,13 @@ function primaryProviderIdForDeletion(links: Array<{ providerId: string; role: s
     ?? DEFAULT_PRIMARY_PROVIDER_ID;
 }
 
+/**
+ * The bots no longer run WhatsApp Web. The `web` link is the operator console viewer's own linked device, which the
+ * viewer links and logs out itself; the bot runtime cannot pair, unpair or log it out.
+ */
+const WEB_VIEWER_PROVIDER_ID = 'web';
+const WEB_VIEWER_LINK_MESSAGE = 'WhatsApp Web is linked from the console viewer, not by the bot. Open the viewer to link it or log it out.';
+
 function secondaryProviderIdsForDeletion(
   session: { id: string; localAuthPath: string },
   links: Array<{ providerId: string; role: string | null; status: WhatsAppProviderLinkStatus }>,
@@ -1881,16 +1888,13 @@ function secondaryProviderIdsForDeletion(
 ): TransportProviderRuntimeId[] {
   const providerIds = new Set<string>();
   for (const link of links) {
-    if (link.providerId !== primaryProviderId && link.status !== WhatsAppProviderLinkStatus.UNLINKED) {
+    if (link.providerId !== primaryProviderId && link.providerId !== WEB_VIEWER_PROVIDER_ID &&
+        link.status !== WhatsAppProviderLinkStatus.UNLINKED) {
       providerIds.add(link.providerId);
     }
   }
   if (primaryProviderId !== 'baileys' && baileysAuthHasRegisteredCredentials(whatsappSessionBaileysAuthPath(session.id))) {
     providerIds.add('baileys');
-  }
-  const webAuthPath = session.localAuthPath || whatsappSessionLocalAuthPath(session.id);
-  if (primaryProviderId !== 'web' && localAuthHasSavedCredentials(webAuthPath, session.id)) {
-    providerIds.add('web');
   }
   return [...providerIds].sort((left, right) =>
     providerDeletionOrder(left) - providerDeletionOrder(right) ||
@@ -1900,7 +1904,6 @@ function secondaryProviderIdsForDeletion(
 
 function providerDeletionOrder(providerId: string): number {
   if (providerId === 'baileys') return 10;
-  if (providerId === 'web') return 20;
   return 100;
 }
 
@@ -1919,6 +1922,9 @@ function normalizePairingProviderId(raw: unknown, defaultProviderId: PrimaryTran
     return defaultProviderId;
   }
   const providerId = normalizeTransportProviderId(raw);
+  if (providerId === WEB_VIEWER_PROVIDER_ID) {
+    throw new Error(WEB_VIEWER_LINK_MESSAGE);
+  }
   if (!isLinkableTransportProviderId(providerId)) {
     throw new Error(`Unsupported WhatsApp pairing provider: ${providerId}.`);
   }
@@ -1994,30 +2000,18 @@ async function sessionProviderViews(
   const providerLinks = new Map((session.providerLinks ?? []).map((link) => [link.providerId, link]));
   const runtimeProviders = new Map((runtimeTransport?.components ?? []).map((provider) => [provider.providerId, provider]));
   const baileysLink = providerLinks.get('baileys');
-  const webLink = providerLinks.get('web');
   const baileysRuntime = runtimeProviders.get('baileys');
-  const webRuntime = runtimeProviders.get('web');
   const whatsmeowActive = providerIsActive(managed, 'whatsmeow');
   // Saved credentials are not a link once WhatsApp logged the device out (401/403/406): only linking again reconnects.
   const whatsmeowLoggedOut = primaryProviderId === 'whatsmeow' && !whatsmeowActive && session.wid
     ? whatsAppSessionLoggedOutReason(session)
     : null;
   const baileysActive = providerIsActive(managed, 'baileys');
-  const webActive = providerIsActive(managed, 'web');
   const baileysAuthPath = whatsappSessionBaileysAuthPath(session.id);
   const baileysSavedCredentials = baileysAuthHasRegisteredCredentials(baileysAuthPath);
-  const [baileysStoredVerification, webStoredVerification] = await Promise.all([
-    storedProviderLinkMatchesSession(identityAddresses, baileysLink, session.wid),
-    storedProviderLinkMatchesSession(identityAddresses, webLink, session.wid)
-  ]);
-  const [baileysVerified, webVerified] = await Promise.all([
-    providerLinkIsVerified(identityAddresses, baileysStoredVerification, session.wid, baileysRuntime),
-    providerLinkIsVerified(identityAddresses, webStoredVerification, session.wid, webRuntime)
-  ]);
+  const baileysStoredVerification = await storedProviderLinkMatchesSession(identityAddresses, baileysLink, session.wid);
+  const baileysVerified = await providerLinkIsVerified(identityAddresses, baileysStoredVerification, session.wid, baileysRuntime);
   const baileysStatus = providerStoredLinkStatus(baileysLink, baileysVerified, baileysSavedCredentials, baileysActive, managed?.mode);
-  const webAuthPath = session.localAuthPath || whatsappSessionLocalAuthPath(session.id);
-  const webSavedCredentials = localAuthHasSavedCredentials(webAuthPath, session.id);
-  const webStatus = providerStoredLinkStatus(webLink, webVerified, webSavedCredentials, webActive, managed?.mode);
   const providerRows = new Map<string, Record<string, unknown>>([
     ['whatsmeow', providerView({
       providerId: 'whatsmeow',
@@ -2051,26 +2045,6 @@ async function sessionProviderViews(
         baileysVerified,
         baileysSavedCredentials,
         baileysRuntime
-      )
-    })],
-    ['web', providerView({
-      providerId: 'web',
-      primaryProviderId,
-      status: webStatus,
-      linked: webVerified,
-      active: webActive,
-      canLink: !webVerified,
-      canRequestPairingCode: true,
-      canUnlink: webVerified || webSavedCredentials,
-      authPath: path.join(webAuthPath, `session-${session.id}`),
-      ...(webVerified && webLink?.linkedWid ? { userWid: webLink.linkedWid } : {}),
-      message: providerStoredLinkMessage(
-        'web',
-        webLink,
-        webStoredVerification,
-        webVerified,
-        webSavedCredentials,
-        webRuntime
       )
     })]
   ]);
@@ -2361,17 +2335,6 @@ function providerStoredLinkMessage(
   return `No saved ${providerLabel} credentials were found.`;
 }
 
-function localAuthHasSavedCredentials(localAuthPath: string, sessionId: string): boolean {
-  const sessionDir = path.join(localAuthPath, `session-${sessionId}`);
-  try {
-    if (!statSync(sessionDir).isDirectory()) {
-      return false;
-    }
-    return readdirSync(sessionDir).length > 0;
-  } catch {
-    return false;
-  }
-}
 
 export function baileysAuthHasRegisteredCredentials(authPath: string): boolean {
   try {

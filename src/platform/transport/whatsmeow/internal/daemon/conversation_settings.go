@@ -39,6 +39,13 @@ func (s *Server) handleNativeContactSettings(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	switch request.Kind {
+	case "common-groups":
+		groups, err := commonGroups(ctx, client, appendUniqueJID(appendUniqueJID([]types.JID{jid}, pn), lid))
+		if err != nil {
+			writeProviderError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, groups)
 	case "inspect":
 		result := make(map[string]any)
 		aliases := appendUniqueJID(appendUniqueJID([]types.JID{jid}, pn), lid)

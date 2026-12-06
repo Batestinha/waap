@@ -31,6 +31,8 @@ interface Checks {
   /** Failed suites; plain names are accepted from callers that have no output. */
   suites(signal: AbortSignal): Promise<Array<string | WebCompatibilitySuiteFailure>>;
   probeReadyWait?: typeof PROBE_READY_WAIT;
+  /** The private probes to monitor; by default the active Web probes, of which there are none since the bots left Web. */
+  probeIds?: readonly string[] | undefined;
 }
 
 /** The runtime's own probe report, once a provider that the read just woke has finished starting, or the last answer. */
@@ -48,12 +50,20 @@ async function runtimeProbes(checks: Pick<Checks, 'probes' | 'probeReadyWait'>, 
 async function checkAccount(account: AccountReport, checks: Checks, signal: AbortSignal, observed: Set<string>): Promise<void> {
   let checkViewerProbes = false;
   account.viewportLanguages = [];
+  const probeIds = [...(checks.probeIds ?? descriptors)];
   const recordProbes = (sample: unknown, source: 'runtime' | 'viewer') => {
-    applyProbeReport(account, sample, descriptors);
+    applyProbeReport(account, sample, probeIds);
     account.probeSource = source;
     if (account.probesBuild) observed.add(account.probesBuild);
   };
-  try {
+  if (!probeIds.length) {
+    // No transport operation depends on a WhatsApp Web internal any more, and no bot runs Web: only the viewer checks remain.
+    for (const key of Object.keys(account.issues)) if (key.startsWith('probe:')) delete account.issues[key];
+    delete account.issues.probeSession;
+    delete account.probeSource;
+    account.expectedProbes = [];
+    account.probesBuild = null;
+  } else try {
     const sample = await runtimeProbes(checks, account.sessionId, signal);
     checkViewerProbes = pendingProviderReport.safeParse(sample).success;
     if (checkViewerProbes) account.issues.probeSession = 'The Web provider is not ready. A connected test viewer is needed to check its probes.';

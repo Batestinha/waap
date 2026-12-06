@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { OperatorConsoleProviderMethodService } from '../src/platform/operatorConsole/providerMethodService';
+import { fixedTransportMethodOwnership } from '../src/platform/transport/capabilities';
 
 describe('OperatorConsoleProviderMethodService', () => {
   it.each([
@@ -76,88 +77,17 @@ describe('OperatorConsoleProviderMethodService', () => {
       }
     } as never);
 
-    await expect(service.policy('account-a')).resolves.toEqual({
-      whatsAppAccountId: 'account-a',
-      policies: [],
-      ownership: [{methodName:'voteInPoll',ownerProviderId:'whatsmeow'},{methodName:'getGroupMembershipRequests',ownerProviderId:'whatsmeow'},{methodName:'joinGroupByInvite',ownerProviderId:'whatsmeow'},{
-        methodName: 'markMessageRead',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'editMessage',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'pinMessage',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'unpinMessage',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'getCommunityLinkedGroups',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'listCommunityGroupSuggestions',
-        ownerProviderId: 'baileys'
-      }, {
-        methodName: 'rejectCommunityGroupSuggestion',
-        ownerProviderId: 'baileys'
-      }, {
-        methodName: 'getUserProfileNames',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'createCommunitySubgroupCandidate',
-        ownerProviderId: 'baileys'
-      }, {
-        methodName: 'getGroupMetadataSnapshot',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'claimRequiredGroupCreatorAdd',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'addRequiredGroupCreatorOnce',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'setGroupMessagesAdminsOnly',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'setGroupInfoAdminsOnly',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'setGroupAddMembersAdminsOnly',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'setGroupInviteLinkAdminsOnly',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'setGroupMembershipApprovalMode',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'setGroupDisappearingMessages',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'reconcileGroupSettings',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'setGroupDescription',
-        ownerProviderId: 'whatsmeow'
-      }, {
-        methodName: 'probeCommunitySubgroupLink',
-        ownerProviderId: 'baileys'
-      }, {
-        methodName: 'rearmNeverAttemptedCommunitySubgroupLink',
-        ownerProviderId: 'baileys'
-      }, {
-        methodName: 'clearCommunityPendingInviteV4Participants',
-        ownerProviderId: 'baileys'
-      }, {
-        methodName: 'linkCommunityGroup',
-        ownerProviderId: 'baileys'
-      }, {
-        methodName: 'unlinkCommunityGroup',
-        ownerProviderId: 'baileys'
-      }, {
-        methodName: 'deleteChat',
-        ownerProviderId: 'whatsmeow'
-      }]
-    });
+    // The stored rows name the retired bot Web provider and an owned method: both are stale and dropped.
+    const result = await service.policy('account-a') as { whatsAppAccountId: string; policies: unknown[]; ownership: unknown[] };
+    expect(result).toMatchObject({ whatsAppAccountId: 'account-a', policies: [] });
+    expect(result.ownership).toEqual(fixedTransportMethodOwnership());
+    expect(result.ownership).toEqual(expect.arrayContaining([
+      { methodName: 'pinMessage', ownerProviderId: 'whatsmeow' },
+      { methodName: 'operateChat', ownerProviderId: 'whatsmeow' },
+      { methodName: 'operateContact', ownerProviderId: 'whatsmeow' },
+      { methodName: 'sendNativeWebMessage', ownerProviderId: 'whatsmeow' },
+      { methodName: 'listCommunityGroupSuggestions', ownerProviderId: 'baileys' },
+      { methodName: 'getBusinessCatalog', ownerProviderId: 'baileys' }
+    ]));
   });
 });

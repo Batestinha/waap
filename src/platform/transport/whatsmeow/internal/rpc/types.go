@@ -25,6 +25,7 @@ type HealthResponse struct {
 	UserJID                string `json:"userJid,omitempty"`
 	LID                    string `json:"lid,omitempty"`
 	DisplayName            string `json:"displayName,omitempty"`
+	BusinessAccount        bool   `json:"businessAccount,omitempty"`
 }
 
 type Event struct {

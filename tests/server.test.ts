@@ -237,28 +237,18 @@ describe('app server runtime admin actions', () => {
             connected: false,
             state: 'idle',
             message: 'Baileys secondary provider is idle and starts on demand.'
-          },
-          {
-            providerId: 'web',
-            role: 'feature',
-            ready: false,
-            connected: false,
-            state: 'idle',
-            message: 'whatsapp-web.js secondary provider is idle and starts on demand.'
           }
         ]
       }
     });
     const baileys = status.transport.components.find((component) => component.providerId === 'baileys');
-    const web = status.transport.components.find((component) => component.providerId === 'web');
     expect(baileys?.features).toContain('sendText');
-    expect(baileys?.effectiveFeatures).toContain('setGroupMemberTag');
+    // Group member tags moved to whatsmeow on 12-04; Baileys still holds group history.
+    expect(baileys?.coveredByHigherPriorityFeatures).toContain('setGroupMemberTag');
+    expect(baileys?.effectiveFeatures).toContain('canSendGroupHistoryBundle');
     expect(baileys?.effectiveFeatures).not.toContain('sendText');
-    expect(web?.effectiveFeatures).toContain('canSendGroupHistoryBundle');
-    expect(web?.effectiveFeatures).toContain('getPrivateProbeStatuses');
-    expect(web?.effectiveFeatures).not.toContain('setGroupMemberTag');
-    expect(web?.effectiveFeatures).not.toContain('pinMessage');
-    expect(web?.effectiveFeatures).not.toContain('getPollVotes');
+    // The console viewer's Web link is not a bot transport component.
+    expect(status.transport.components.map((component) => component.providerId)).toEqual(['whatsmeow', 'baileys']);
   });
 
   it('describes Baileys as primary when configured as the socket owner', () => {
@@ -280,20 +270,14 @@ describe('app server runtime admin actions', () => {
             providerId: 'whatsmeow',
             role: 'feature',
             state: 'idle'
-          },
-          {
-            providerId: 'web',
-            role: 'feature',
-            state: 'idle'
           }
         ]
       }
     });
     const whatsmeow = status.transport.components.find((component) => component.providerId === 'whatsmeow');
-    const web = status.transport.components.find((component) => component.providerId === 'web');
     expect(whatsmeow?.effectiveFeatures).toContain('syncChatHistory');
     expect(whatsmeow?.effectiveFeatures).not.toContain('sendText');
-    expect(web?.effectiveFeatures).toContain('getPrivateProbeStatuses');
+    expect(status.transport.components).toHaveLength(2);
   });
 
   it('describes a custom provider id as primary when configured as the socket owner', () => {
@@ -318,11 +302,6 @@ describe('app server runtime admin actions', () => {
           },
           {
             providerId: 'baileys',
-            role: 'feature',
-            state: 'idle'
-          },
-          {
-            providerId: 'web',
             role: 'feature',
             state: 'idle'
           }
@@ -352,6 +331,8 @@ function whatsmeowTransportStatus(ready: boolean) {
 function config(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
     NODE_ENV: 'test',
+    WABP_ARCHIVE_PUBLIC_URL: '',
+    WABP_DEFAULT_SEARXNG_URL: '',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
     REDIS_URL: 'redis://localhost:6379',
     WHATSAPP_SESSION_ID: 'test-account',

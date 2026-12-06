@@ -74,7 +74,7 @@ describe('account-specific WhatsApp controls', () => {
   });
   it.each([true, false, undefined])('requires positive business-account evidence for labels (%s)', (chatLabels) => {
     const status: TransportStatusSnapshot = { mode: 'hybrid', fallbackActive: false, components: [{
-      providerId: 'web', role: 'feature', state: 'ready', ready: true, connected: true,
+      providerId: 'whatsmeow', role: 'primary', state: 'ready', ready: true, connected: true,
       ...(chatLabels === undefined ? {} : { accountFeatures: { chatLabels } })
     }] };
     const controls = operatorChatControlsForStatus(status, () => true);

@@ -1,6 +1,5 @@
 import {
   BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES,
-  WEB_FEATURE_TRANSPORT_METHOD_NAMES,
   WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES,
   type TransportMethodName
 } from './capabilities';
@@ -39,14 +38,17 @@ export const BUILTIN_TRANSPORT_PROVIDERS = [
     defaultOrder: 20,
     capabilities: BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES
   },
+  // The operator console's WhatsApp Web viewer: a linked device of its own, not a bot transport. It routes no
+  // transport methods and the bot runtime never starts, pairs or logs it out; the viewer links it itself.
+  // It stays registered so its stored link keeps a label and it is never chosen as primary.
   {
     id: 'web',
-    label: 'whatsapp-web.js',
+    label: 'WhatsApp Web viewer',
     kind: 'web',
     primaryEligible: false,
-    linkable: true,
+    linkable: false,
     defaultOrder: 100,
-    capabilities: WEB_FEATURE_TRANSPORT_METHOD_NAMES
+    capabilities: []
   }
 ] as const satisfies readonly TransportProviderMetadata[];
 

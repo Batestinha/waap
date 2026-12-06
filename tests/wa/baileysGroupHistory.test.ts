@@ -112,12 +112,13 @@ describe('Baileys group history', () => {
     expect(events.listenerCount('messaging-history.set')).toBe(0);
   });
 
-  it('shares confirmed plain group text read from another linked device of the same account', async () => {
+  it('shares confirmed plain group text the same account\'s native session saw live', async () => {
     const f = fixture();
     const text = 'confirmed pre-join text';
-    const raw = { id: { id: 'confirmed', remote: group, fromMe: true }, to: group, fromMe: true, type: 'chat',
-      ack: 1, timestamp: at - 3, body: text, _data: { type: 'chat', t: at - 3, body: text } };
-    const msg = { chatId: group, transportProviderId: 'web', fromMe: true, type: 'chat', body: text, raw } as unknown as NormalizedMessage;
+    const msg = {
+      id: `true_${group}_CONFIRMED1`, chatId: group, transportProviderId: 'whatsmeow', fromMe: true, type: 'chat',
+      body: text, hasMedia: false, timestamp: new Date((at - 3) * 1000), authorWid: own
+    } as unknown as NormalizedMessage;
     const source = { account: '11111@c.us', messages: [msg] };
     const read = vi.fn(async () => source).mockResolvedValueOnce({ ...source, messages: [] });
     await expect(sendBaileysGroupHistory(baileys, f.socket, group, [peer], 100, [], read))
@@ -126,15 +127,19 @@ describe('Baileys group history', () => {
     expect(read).toHaveBeenCalledTimes(2);
     const only = (partial: Partial<NormalizedMessage>) => linkedGroupTextMessages(baileys, f.socket, group,
       { ...source, messages: [{ ...msg, ...partial }] }, own);
+    expect(only({})).toEqual([{ key: { remoteJid: group, id: 'CONFIRMED1', fromMe: true, participant: own },
+      messageTimestamp: at - 3, status: 2, message: { conversation: text } }]);
     expect(linkedGroupTextMessages(baileys, f.socket, group, { ...source, account: '99999@c.us' }, own)).toEqual([]);
     expect(only({ chatId: '999@g.us' })).toEqual([]);
-    expect(only({ raw: { ...raw, ack: 0 } })).toEqual([]);
-    expect(only({ raw: { ...raw, id: { ...raw.id, remote: '999@g.us' } } })).toEqual([]);
+    expect(only({ id: `true_999@g.us_CONFIRMED1` })).toEqual([]);
+    expect(only({ id: `false_${group}_CONFIRMED1` })).toEqual([]);
+    expect(only({ transportProviderId: 'baileys' } as Partial<NormalizedMessage>)).toEqual([]);
+    expect(only({ hasMedia: true })).toEqual([]);
+    expect(only({ isHistoryMessage: true } as Partial<NormalizedMessage>)).toEqual([]);
     expect(only({ historyBundleMessageId: 'earlier-share' })).toEqual([]);
-    for (const field of ['isEphemeral', 'ephemeralDuration', 'isViewOnce', 'isRevoked', 'lastEditTimestamp',
-      'groupHistoryIndividualMessageInfo', 'groupHistoryBundleMessageKey']) {
-      expect(only({ raw: { ...raw, _data: { ...raw._data, [field]: 1 } } })).toEqual([]);
-    }
+    expect(only({ type: 'image' } as Partial<NormalizedMessage>)).toEqual([]);
+    expect(only({ body: '' })).toEqual([]);
+    expect(only({ timestamp: new Date(Number.NaN) })).toEqual([]);
     f.state.rollout = false;
     read.mockClear();
     expect((await sendBaileysGroupHistory(baileys, f.socket, group, [peer], 100, [], read)).skippedReason).toBe('history-disabled');
@@ -174,7 +179,7 @@ describe('Baileys group history', () => {
     for (let offset = 0; offset < decoded.length;) {
       expect(decoded[offset++]).toBe(10);
       const length = decoded[offset++]!;
-      decodedIds.push(baileys.proto.WebMessageInfo.decode(decoded.subarray(offset, offset + length)).key.id!);
+      decodedIds.push(baileys.proto.WebMessageInfo.decode(decoded.subarray(offset, offset + length)).key!.id!);
       offset += length;
     }
     expect(decodedIds).toEqual(['two', 'one']);

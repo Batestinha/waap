@@ -80,7 +80,7 @@ describe('native WhatsApp controls', () => {
     for (const id of ['community.inviteLink.reset', 'group.inviteLink.reset', 'group.joinApproval',
       'community.generalChat.joinApproval', 'group.disappearingMessages', 'group.sendForAdminReview',
       'community.groupCreatePermission', 'community.memberAddPermission']) {
-      expect(nativeControlById(id)?.privateProbeId, id).toBeUndefined();
+      expect(nativeControlById(id), id).not.toHaveProperty('privateProbeId');
     }
   });
 
@@ -299,53 +299,6 @@ describe('native WhatsApp controls', () => {
     });
   });
 
-  it('gates private-backed controls on probe health', () => {
-    const role = nativeControlRoleSnapshot({
-      targetKind: 'group',
-      identity: identitySnapshot([participant('bot@c.us', true, false)]),
-      capabilities: capabilities()
-    });
-    const descriptor = nativeControlById('group.messageHistoryOnAdd');
-
-    expect(nativeControlAvailability(descriptor!, {
-      targetKind: 'group',
-      role,
-      capabilities: capabilities(),
-      targetFeatures: { groupHistoryBundleSend: true },
-      privateProbeStatuses: [{
-        id: 'group.historyBundle.check',
-        risk: 'mutation',
-        modules: ['WAWebGroupHistoryGating'],
-        fallback: 'unsupported',
-        status: 'degraded',
-        detail: 'WWebJS.getChat is unavailable.',
-        lastCheckedAt: '2026-07-03T00:00:00.000Z'
-      }]
-    })).toMatchObject({
-      visible: true,
-      enabled: false,
-      reason: 'Private WhatsApp Web probe group.historyBundle.check is degraded: WWebJS.getChat is unavailable.'
-    });
-
-    expect(nativeControlAvailability(descriptor!, {
-      targetKind: 'group',
-      role,
-      capabilities: capabilities(),
-      targetFeatures: { groupHistoryBundleSend: true },
-      privateProbeStatuses: [{
-        id: 'group.historyBundle.check',
-        risk: 'mutation',
-        modules: ['WAWebGroupHistoryGating'],
-        fallback: 'unsupported',
-        status: 'available',
-        lastCheckedAt: '2026-07-03T00:00:00.000Z'
-      }]
-    })).toMatchObject({
-      visible: true,
-      enabled: true
-    });
-  });
-
   it('disables add-with-history when the target group history sender gate is off', () => {
     const role = nativeControlRoleSnapshot({
       targetKind: 'group',
@@ -360,15 +313,7 @@ describe('native WhatsApp controls', () => {
       capabilities: capabilities(),
       targetFeatures: {
         groupHistoryBundleSend: false
-      },
-      privateProbeStatuses: [{
-        id: 'group.historyBundle.check',
-        risk: 'mutation',
-        modules: ['WAWebSendHistoryBundleAction'],
-        fallback: 'unsupported',
-        status: 'available',
-        lastCheckedAt: '2026-07-03T00:00:00.000Z'
-      }]
+      }
     })).toMatchObject({
       visible: true,
       enabled: false,
@@ -378,20 +323,21 @@ describe('native WhatsApp controls', () => {
     expect(nativeControlAvailability(descriptor!, {
       targetKind: 'group',
       role,
-      capabilities: capabilities(),
-      privateProbeStatuses: [{
-        id: 'group.historyBundle.check',
-        risk: 'mutation',
-        modules: ['WAWebSendHistoryBundleAction'],
-        fallback: 'unsupported',
-        status: 'available',
-        lastCheckedAt: '2026-07-03T00:00:00.000Z'
-      }]
+      capabilities: capabilities()
     })).toMatchObject({
       visible: true,
       enabled: false,
       reason: 'WhatsApp group-history sender availability is unavailable for this chat.'
     });
+
+    // The socket gate alone enables it: no WhatsApp Web probe is involved any more.
+    expect(nativeControlAvailability(descriptor!, {
+      targetKind: 'group',
+      role,
+      capabilities: capabilities(),
+      targetFeatures: { groupHistoryBundleSend: true }
+    })).toMatchObject({ visible: true, enabled: true });
+    expect(descriptor).not.toHaveProperty('privateProbeId');
   });
 
   it('derives current control values from WhatsApp metadata fields', () => {

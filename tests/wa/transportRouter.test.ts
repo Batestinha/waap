@@ -504,16 +504,16 @@ describe('createTransportRouter', () => {
     expect(webFeatures.calls).toEqual(['start', 'getPollVotes:poll-1']);
   });
 
-  it('falls back to WhatsApp Web chat messages for empty private primary history', async () => {
+  it('falls back to a started socket feature provider for empty private primary history', async () => {
     const primary = new RecordingTransport('primary@mock');
-    const webFeatures = new RecordingTransport('web@mock');
-    webFeatures.seedChatMessages('alice@s.whatsapp.net', [
+    const baileysFeatures = new RecordingTransport('baileys@mock');
+    baileysFeatures.seedChatMessages('alice@s.whatsapp.net', [
       message({
-        id: 'web-private-msg',
+        id: 'baileys-private-msg',
         chatId: 'alice@s.whatsapp.net',
         authorWid: 'alice@s.whatsapp.net',
         senderWid: 'alice@s.whatsapp.net',
-        body: 'from web history',
+        body: 'from baileys history',
         context: 'private'
       })
     ]);
@@ -525,10 +525,10 @@ describe('createTransportRouter', () => {
         eventMode: 'full'
       },
       {
-        id: 'web',
-        adapter: webFeatures,
+        id: 'baileys',
+        adapter: baileysFeatures,
         capabilities: transportCapabilitySet(['start', 'stop', 'getChatMessages']),
-        kind: 'web',
+        eagerStart: true,
         eventMode: 'silent'
       }
     ], { mode: 'hybrid' });
@@ -536,17 +536,17 @@ describe('createTransportRouter', () => {
     await transport.start({});
 
     await expect(transport.getChatMessages('alice@s.whatsapp.net', { limit: 20 })).resolves.toMatchObject([
-      { id: 'web-private-msg', body: 'from web history' }
+      { id: 'baileys-private-msg', body: 'from baileys history' }
     ]);
     expect(primary.calls).toEqual(['start', 'getChatMessages:alice@s.whatsapp.net:20']);
-    expect(webFeatures.calls).toEqual(['start', 'getChatMessages:alice@s.whatsapp.net:20']);
+    expect(baileysFeatures.calls).toEqual(['start', 'getChatMessages:alice@s.whatsapp.net:20']);
   });
 
-  it('does not use Web message readback for empty group primary history', async () => {
+  it('does not start an idle feature provider to read back empty private primary history', async () => {
     const primary = new RecordingTransport('primary@mock');
-    const webFeatures = new RecordingTransport('web@mock');
-    webFeatures.seedChatMessages('group@g.us', [
-      message({ id: 'web-group-msg', chatId: 'group@g.us', body: 'group from web', context: 'group' })
+    const idleFeatures = new RecordingTransport('feature@mock');
+    idleFeatures.seedChatMessages('alice@s.whatsapp.net', [
+      message({ id: 'idle-private-msg', chatId: 'alice@s.whatsapp.net', body: 'idle', context: 'private' })
     ]);
     const transport = createTransportRouter([
       {
@@ -556,10 +556,37 @@ describe('createTransportRouter', () => {
         eventMode: 'full'
       },
       {
-        id: 'web',
-        adapter: webFeatures,
+        id: 'baileys',
+        adapter: idleFeatures,
         capabilities: transportCapabilitySet(['start', 'stop', 'getChatMessages']),
-        kind: 'web',
+        eventMode: 'silent'
+      }
+    ], { mode: 'hybrid' });
+
+    await transport.start({});
+
+    await expect(transport.getChatMessages('alice@s.whatsapp.net', { limit: 20 })).resolves.toEqual([]);
+    expect(idleFeatures.calls).toEqual([]);
+  });
+
+  it('does not use feature readback for empty group primary history', async () => {
+    const primary = new RecordingTransport('primary@mock');
+    const baileysFeatures = new RecordingTransport('baileys@mock');
+    baileysFeatures.seedChatMessages('group@g.us', [
+      message({ id: 'baileys-group-msg', chatId: 'group@g.us', body: 'group from baileys', context: 'group' })
+    ]);
+    const transport = createTransportRouter([
+      {
+        id: 'whatsmeow',
+        adapter: primary,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getChatMessages']),
+        eventMode: 'full'
+      },
+      {
+        id: 'baileys',
+        adapter: baileysFeatures,
+        capabilities: transportCapabilitySet(['start', 'stop', 'getChatMessages']),
+        eagerStart: true,
         eventMode: 'silent'
       }
     ], { mode: 'hybrid' });
@@ -568,11 +595,11 @@ describe('createTransportRouter', () => {
 
     await expect(transport.getChatMessages('group@g.us', { limit: 20 })).resolves.toEqual([]);
     expect(primary.calls).toEqual(['start', 'getChatMessages:group@g.us:20']);
-    expect(webFeatures.calls).toEqual([]);
-    await expect(transport.getChatMessages('group@g.us', { limit: 20, requiredProviderId: 'web' }))
-      .resolves.toMatchObject([{ id: 'web-group-msg' }]);
+    expect(baileysFeatures.calls).toEqual(['start']);
+    await expect(transport.getChatMessages('group@g.us', { limit: 20, requiredProviderId: 'baileys' }))
+      .resolves.toMatchObject([{ id: 'baileys-group-msg' }]);
     expect(primary.calls).toEqual(['start', 'getChatMessages:group@g.us:20']);
-    expect(webFeatures.calls).toEqual(['start', 'getChatMessages:group@g.us:20']);
+    expect(baileysFeatures.calls).toEqual(['start', 'getChatMessages:group@g.us:20']);
   });
 
   it('merges poll vote snapshots by voter and lets WhatsApp Web refresh primary cache entries', async () => {
@@ -2653,49 +2680,6 @@ describe('createTransportRouter', () => {
         'setGroupMemberTag:chat@g.us:second',
         'stop'
       ]);
-    } finally {
-      await transport.stop();
-      vi.useRealTimers();
-    }
-  });
-
-  it('skips Web startup for a known history denial or empty participant list without extending idle', async () => {
-    vi.useFakeTimers();
-    const primary = new RecordingTransport('primary@mock');
-    const web = Object.assign(new RecordingTransport('web@mock'), {
-      groupHistoryWithoutWeb: (chatId: string, participants?: string[]) => {
-        if (participants?.length === 0) return { chatId, participants: [] };
-        if (chatId !== 'disabled@g.us') return undefined;
-        if (participants) throw new Error('WhatsApp group-history sender is not enabled for this group.');
-        return false as const;
-      }
-    });
-    const check = vi.spyOn(web, 'canSendGroupHistoryBundle').mockResolvedValue(true);
-    const transport = createTransportRouter([
-      { id: 'whatsmeow', adapter: primary, capabilities: transportCapabilitySet(['start', 'stop']) },
-      { id: 'web', adapter: web, eventMode: 'silent', capabilities: transportCapabilitySet([
-        'start', 'stop', 'canSendGroupHistoryBundle', 'addParticipantsWithHistory'
-      ]) }
-    ], { mode: 'hybrid', lazyProviderIdleTimeoutMs: 1000 });
-
-    try {
-      await transport.start({});
-      await expect(transport.canSendGroupHistoryBundle('disabled@g.us')).resolves.toBe(false);
-      await expect(transport.addParticipantsWithHistory('disabled@g.us', ['member@c.us'], { selectedMessageCount: 25 }))
-        .rejects.toThrow('WhatsApp group-history sender is not enabled for this group.');
-      await expect(transport.addParticipantsWithHistory('disabled@g.us', [], { selectedMessageCount: 25 }))
-        .resolves.toEqual({ chatId: 'disabled@g.us', participants: [] });
-      await expect(transport.sendGroupHistoryBundle!('disabled@g.us', ['member@c.us'], { selectedMessageCount: 100 }))
-        .rejects.toThrow('No configured WhatsApp transport provider supports sendGroupHistoryBundle');
-      expect(web.calls).toEqual([]);
-
-      await expect(transport.canSendGroupHistoryBundle('unknown@g.us')).resolves.toBe(true);
-      await vi.advanceTimersByTimeAsync(999);
-      await expect(transport.canSendGroupHistoryBundle('disabled@g.us')).resolves.toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(web.calls).toEqual(['start', 'stop']);
-      expect(check).toHaveBeenCalledTimes(1);
-      expect(check).toHaveBeenCalledWith('unknown@g.us');
     } finally {
       await transport.stop();
       vi.useRealTimers();

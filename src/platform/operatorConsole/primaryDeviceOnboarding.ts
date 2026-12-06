@@ -19,8 +19,11 @@ import {
 import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 
-/** The providers an onboarded account gets, in order: the primary first, the others link as its devices. */
-export const ONBOARDING_PROVIDERS = ['whatsmeow', 'baileys', 'web'] as const;
+/**
+ * The providers an onboarded account gets, in order: the primary first, the others link as its devices. Bots have no
+ * WhatsApp Web provider; the console viewer links its own Web device.
+ */
+export const ONBOARDING_PROVIDERS = ['whatsmeow', 'baileys'] as const;
 const PRIMARY_PROVIDER = 'whatsmeow';
 /** How long a registration may wait for the person who receives WhatsApp's code. */
 const CODE_WAIT_MS = 30 * 60_000;

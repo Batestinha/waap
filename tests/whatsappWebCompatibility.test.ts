@@ -6,7 +6,6 @@ import { WhatsAppWebCompactAdapter } from '../src/platform/operatorConsole/whats
 import type { Browser, Page } from 'puppeteer';
 import { checkLocalizedDocument } from '../src/platform/webCompatibility/viewerLanguage';
 const quick = { settleMs: 0, readMs: 50, pollMs: 1 };
-import { getPrivateProbeHealthReport } from '../src/platform/transport/privateProbes';
 
 const signal = new AbortController().signal;
 const target = (sessionId: string) => ({ sessionId, label: sessionId });
@@ -24,7 +23,9 @@ function checks() {
     restoreRuntime: vi.fn(async (_sessionId: string) => {}),
     probes: vi.fn(async (): Promise<unknown> => health()),
     viewport: vi.fn(async (_sessionId: string, ..._rest: unknown[]): Promise<ViewportResult> => ({ build: firstBuild, status: 'passed', detail: '' })),
-    probeReadyWait: { limitMs: 20, pollMs: 5 } };
+    probeReadyWait: { limitMs: 20, pollMs: 5 },
+    // The monitor's probe logic, exercised with the probe the bots' Web provider used to need.
+    probeIds: ['group.historyBundle.check'] as string[] | undefined };
 }
 
 function makeLiveChecksDue(state: ReturnType<typeof emptyReport>) {
@@ -32,6 +33,20 @@ function makeLiveChecksDue(state: ReturnType<typeof emptyReport>) {
 }
 
 describe('WABP WhatsApp Web compatibility checks', () => {
+  it('reads no runtime probes and clears old probe issues once no Web probe is monitored', async () => {
+    const runners = { ...checks(), probeIds: undefined };
+    const previous = emptyReport();
+    previous.accounts = [{ ...target('test'), expectedProbes: ['group.historyBundle.check'], viewportBuild: null, viewportLanguages: [],
+      probesBuild: firstBuild, probeSource: 'runtime', checkedAt: 0,
+      issues: { 'probe:group.historyBundle.check': 'missing', probeSession: 'stale' } }];
+    const state = await checkWebCompatibility(previous, [{ ...target('test'), designated: true }], runners, signal);
+    expect(runners.probes).not.toHaveBeenCalled();
+    expect(runners.prepareRuntime).toHaveBeenCalledOnce();
+    expect(runners.viewport).toHaveBeenCalledWith('test', signal, false, undefined);
+    expect(state.accounts[0]).toMatchObject({ expectedProbes: [], probesBuild: null, viewportBuild: firstBuild, issues: {} });
+    expect(compatibilityIncidents(state).filter(incident => incident.id.includes(':probe'))).toEqual([]);
+  });
+
   it('borrows only the designated bot around both live checks and returns it on cancellation', async () => {
     const runners = checks();
     const targets = [target('monitored'), { ...target('dedicated'), designated: true as const }];
@@ -139,16 +154,17 @@ describe('WABP WhatsApp Web compatibility checks', () => {
 
   it.each(['not-started', 'client-created'])('checks probes in the linked viewer when the runtime provider is %s', async provider => {
     const runners = checks();
-    const sample = await getPrivateProbeHealthReport({ sessionReadyState: 'ready' });
-    sample.whatsappWebBuild = secondBuild;
+    // The viewer's report of the monitored probe (no probe is active any more, so it is written out here).
+    const sample = health(secondBuild);
     for (const probe of sample.probes) probe.status = 'available';
     runners.probes.mockResolvedValue({ sessionReadyState: provider, probes: [] });
-    runners.viewport.mockResolvedValue({ build: secondBuild, status: 'unavailable', detail: 'Viewer is syncing', probeReport: sample });
+    runners.viewport.mockResolvedValue({ build: secondBuild, status: 'unavailable', detail: 'Viewer is syncing',
+      probeReport: sample as unknown as NonNullable<ViewportResult['probeReport']> });
     const state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal);
     expect(runners.viewport).toHaveBeenCalledWith('test', signal, true, undefined);
     expect(state.accounts[0]).toMatchObject({ probesBuild: secondBuild, probeSource: 'viewer', issues: { viewportSession: 'Viewer is syncing' } });
     expect(state.accounts[0]!.issues.probeSession).toBeUndefined();
-    expect(state.accounts[0]!.expectedProbes).toHaveLength(sample.probes.length);
+    expect(state.accounts[0]!.expectedProbes).toEqual(['group.historyBundle.check']);
 
     runners.probes.mockRejectedValue(new Error('Runtime unreachable'));
     makeLiveChecksDue(state);

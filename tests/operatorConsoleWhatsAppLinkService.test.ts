@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { fork } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -45,10 +45,10 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       accountWid: '351111111111@c.us'
     });
     Object.assign(db.rows.get('session-a')!, { state: WhatsAppSessionState.STARTING });
-    db.providerLinks.set('account-a:web', {
+    db.providerLinks.set('account-a:baileys', {
       whatsAppAccountId: 'account-a',
       whatsAppSessionId: 'session-a',
-      providerId: 'web',
+      providerId: 'baileys',
       role: 'feature',
       status: WhatsAppProviderLinkStatus.LINKING,
       linkedWid: '351111111111@c.us',
@@ -62,7 +62,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       state: WhatsAppSessionState.READY,
       lastError: null
     });
-    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+    expect(db.providerLinks.get('account-a:baileys')).toMatchObject({
       status: WhatsAppProviderLinkStatus.ERROR,
       lastError: 'Linker process was not active after operator console startup. Start linking again.'
     });
@@ -212,7 +212,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(vi.mocked(fork)).not.toHaveBeenCalled();
   });
 
-  it('starts a provider-targeted linker for Web feature QR linking', async () => {
+  it('starts a provider-targeted linker for Baileys feature QR linking', async () => {
     vi.mocked(fork).mockClear();
     const db = linkDbFixture({ whatsAppAccountId: 'account-a' });
     const profiles = {
@@ -221,19 +221,19 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
-    await expect(service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' })).resolves.toMatchObject({
+    await expect(service.startSessionLink('session-a', { providerId: 'baileys', whatsAppAccountId: 'account-a' })).resolves.toMatchObject({
       session: {
         whatsAppSessionId: 'session-a',
         state: WhatsAppSessionState.STARTING,
         active: true,
-        activeProviderId: 'web'
+        activeProviderId: 'baileys'
       }
     });
 
     const linkerEnv = vi.mocked(fork).mock.calls.at(-1)?.[2]?.env;
     expect(linkerEnv).toMatchObject({
       SESSION_LINKER_MODE: 'link',
-      SESSION_LINKER_PROVIDER_ID: 'web'
+      SESSION_LINKER_PROVIDER_ID: 'baileys'
     });
     expect(linkerEnv).not.toHaveProperty('SESSION_LINKER_EXIT_ON_READY');
     expect(linkerEnv).toMatchObject({
@@ -258,13 +258,13 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
     await service.startSessionLink('session-a', {
-      providerId: 'web',
+      providerId: 'baileys',
       primaryProviderId: 'baileys',
       whatsAppAccountId: 'account-a'
     });
 
     expect(vi.mocked(fork).mock.calls.at(-1)?.[2]?.env).toMatchObject({
-      SESSION_LINKER_PROVIDER_ID: 'web',
+      SESSION_LINKER_PROVIDER_ID: 'baileys',
       WA_PRIMARY_TRANSPORT_PROVIDER: 'baileys'
     });
   });
@@ -279,12 +279,12 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
     const [first, second] = await Promise.all([
-      service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' }),
-      service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' })
+      service.startSessionLink('session-a', { providerId: 'baileys', whatsAppAccountId: 'account-a' }),
+      service.startSessionLink('session-a', { providerId: 'baileys', whatsAppAccountId: 'account-a' })
     ]);
 
-    expect(first).toMatchObject({ session: { active: true, activeProviderId: 'web' } });
-    expect(second).toMatchObject({ session: { active: true, activeProviderId: 'web' } });
+    expect(first).toMatchObject({ session: { active: true, activeProviderId: 'baileys' } });
+    expect(second).toMatchObject({ session: { active: true, activeProviderId: 'baileys' } });
     expect(vi.mocked(fork)).toHaveBeenCalledTimes(1);
   });
 
@@ -297,7 +297,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
-    await expect(service.startSessionLink('session-a', { providerId: 'web' })).rejects.toThrow(
+    await expect(service.startSessionLink('session-a', { providerId: 'baileys' })).rejects.toThrow(
       'Secondary provider linking requires a WhatsApp account'
     );
 
@@ -315,7 +315,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
 
     await expect(service.linkNewSession({
       primaryProviderId: 'whatsmeow',
-      phoneNumber: '+351 920 121 402'
+      phoneNumber: '+351 999 000 101'
     })).resolves.toMatchObject({
       session: { state: WhatsAppSessionState.STARTING, activeProviderId: 'whatsmeow' }
     });
@@ -525,12 +525,12 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     );
 
     await service.startSessionLink('session-a', {
-      providerId: 'web',
+      providerId: 'baileys',
       primaryProviderId: 'whatsmeow',
       whatsAppAccountId: 'account-a'
     });
     await expect(service.requestPairingCode('session-a', {
-      providerId: 'web',
+      providerId: 'baileys',
       primaryProviderId: 'whatsmeow',
       whatsAppAccountId: 'account-a',
       phoneNumber: '+351 111 111 111',
@@ -544,7 +544,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     ))?.[0] as { requestId: string };
     child.emit('message', {
       type: 'ready',
-      providerId: 'web',
+      providerId: 'baileys',
       botWid: '351111111111@s.whatsapp.net',
       identity: readyIdentityMatch('account-a', 'identity-1', '351111111111@c.us', '351111111111'),
       displayName: profileName
@@ -557,7 +557,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     child.emit('exit', 0, null);
 
     await vi.waitFor(() => {
-      expect(db.providerLinks.get('account-a:web')).toMatchObject({
+      expect(db.providerLinks.get('account-a:baileys')).toMatchObject({
         status: WhatsAppProviderLinkStatus.LINKED,
         linkedWid: '351111111111@c.us',
         lastError: null
@@ -567,7 +567,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
         lastError: null
       });
       expect(db.rows.get('session-a')?.logs).toContain(
-        'web became ready before its pairing-code request completed; no pairing code was needed.'
+        'baileys became ready before its pairing-code request completed; no pairing code was needed.'
       );
       expect(db.rows.get('session-a')?.logs).toContain(
         'Ignored obsolete pairing-code failure after its request had already completed.'
@@ -625,16 +625,16 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
     await service.startSessionLink('session-a', {
-      providerId: 'web',
+      providerId: 'baileys',
       primaryProviderId: 'whatsmeow',
       whatsAppAccountId: 'account-a'
     });
     child.emit('exit', 1, null);
     await flushPromises();
 
-    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+    expect(db.providerLinks.get('account-a:baileys')).toMatchObject({
       status: WhatsAppProviderLinkStatus.ERROR,
-      lastError: expect.stringContaining('exited before web setup completed')
+      lastError: expect.stringContaining('exited before baileys setup completed')
     });
     expect(db.rows.get('session-a')).toMatchObject({
       state: WhatsAppSessionState.READY,
@@ -645,7 +645,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       session: {
         active: false,
         providers: expect.arrayContaining([
-          expect.objectContaining({ providerId: 'web', status: 'error', active: false })
+          expect.objectContaining({ providerId: 'baileys', status: 'error', active: false })
         ])
       }
     });
@@ -864,7 +864,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
-    await service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' });
+    await service.startSessionLink('session-a', { providerId: 'baileys', whatsAppAccountId: 'account-a' });
     child.emit('message', {
       type: 'ready',
       botWid: '351999000111@s.whatsapp.net',
@@ -883,7 +883,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       state: WhatsAppSessionState.FAILED,
       lastError: expect.stringContaining('does not match selected account')
     });
-    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+    expect(db.providerLinks.get('account-a:baileys')).toMatchObject({
       status: WhatsAppProviderLinkStatus.MISMATCHED,
       linkedWid: '351999000111@c.us',
       lastError: expect.stringContaining('expected 351222333444@c.us')
@@ -1145,7 +1145,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
-    await service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' });
+    await service.startSessionLink('session-a', { providerId: 'baileys', whatsAppAccountId: 'account-a' });
     child.emit('message', {
       type: 'ready',
       providerId: 'whatsmeow',
@@ -1155,7 +1155,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     });
     await flushPromises();
 
-    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+    expect(db.providerLinks.get('account-a:baileys')).toMatchObject({
       status: WhatsAppProviderLinkStatus.LINKING
     });
     expect(db.accounts.get('account-a')).toMatchObject({
@@ -1165,19 +1165,19 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       state: WhatsAppSessionState.STARTING,
       wid: '351222333444@c.us'
     });
-    expect(db.rows.get('session-a')?.logs).toContain('Ignored whatsmeow ready event while linking web.');
+    expect(db.rows.get('session-a')?.logs).toContain('Ignored whatsmeow ready event while linking baileys.');
     expect(profiles.createBotForLinkedSession).not.toHaveBeenCalled();
 
     child.emit('message', {
       type: 'ready',
-      providerId: 'web',
+      providerId: 'baileys',
       botWid: '351222333444@s.whatsapp.net',
       identity: readyIdentityMatch('account-a', 'identity-1', '351222333444@c.us', '351222333444'),
       displayName: profileName
     });
     await flushPromises();
 
-    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+    expect(db.providerLinks.get('account-a:baileys')).toMatchObject({
       status: WhatsAppProviderLinkStatus.LINKED,
       linkedWid: '351222333444@c.us'
     });
@@ -1191,10 +1191,10 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     await expect(service.sessionState('session-a')).resolves.toMatchObject({
       session: {
         active: true,
-        activeProviderId: 'web',
+        activeProviderId: 'baileys',
         providers: expect.arrayContaining([
           expect.objectContaining({
-            providerId: 'web',
+            providerId: 'baileys',
             status: 'linked',
             linked: true,
             active: true
@@ -1233,8 +1233,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
         activeProviderId: 'baileys',
         providers: [
           expect.objectContaining({ providerId: 'baileys', role: 'primary', active: true }),
-          expect.objectContaining({ providerId: 'whatsmeow', role: 'feature' }),
-          expect.objectContaining({ providerId: 'web', role: 'feature' })
+          expect.objectContaining({ providerId: 'whatsmeow', role: 'feature' })
         ]
       }
     });
@@ -1283,8 +1282,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
         providers: [
           expect.objectContaining({ providerId: 'wppconnect', role: 'primary', active: true }),
           expect.objectContaining({ providerId: 'whatsmeow', role: 'feature' }),
-          expect.objectContaining({ providerId: 'baileys', role: 'feature' }),
-          expect.objectContaining({ providerId: 'web', role: 'feature' })
+          expect.objectContaining({ providerId: 'baileys', role: 'feature' })
         ]
       }
     });
@@ -1315,10 +1313,10 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     child.signalCode = null;
     vi.mocked(fork).mockReturnValueOnce(child as never);
     const db = linkDbFixture({ whatsAppAccountId: 'account-a' });
-    db.providerLinks.set('account-a:web', {
+    db.providerLinks.set('account-a:baileys', {
       whatsAppAccountId: 'account-a',
       whatsAppSessionId: 'session-a',
-      providerId: 'web',
+      providerId: 'baileys',
       role: 'feature',
       status: WhatsAppProviderLinkStatus.LINKED,
       linkedWid: '351111111111@c.us',
@@ -1331,14 +1329,14 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
     await expect(service.requestPairingCode('session-a', {
-      providerId: 'web',
+      providerId: 'baileys',
       whatsAppAccountId: 'account-a',
       phoneNumber: '+351 912 345 678'
     })).resolves.toMatchObject({
       session: {
         whatsAppSessionId: 'session-a',
         active: true,
-        activeProviderId: 'web'
+        activeProviderId: 'baileys'
       }
     });
 
@@ -1348,14 +1346,14 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       expect.objectContaining({
         env: expect.objectContaining({
           SESSION_LINKER_MODE: 'link',
-          SESSION_LINKER_PROVIDER_ID: 'web'
+          SESSION_LINKER_PROVIDER_ID: 'baileys'
         })
       })
     );
     expect(child.send).toHaveBeenCalledWith({
       type: 'requestPairingCode',
       requestId: expect.any(String),
-      providerId: 'web',
+      providerId: 'baileys',
       phoneNumber: '351912345678',
       showNotification: true,
       intervalMs: 180000
@@ -1373,7 +1371,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
     await expect(service.requestPairingCode('session-a', {
-      providerId: 'web',
+      providerId: 'baileys',
       phoneNumber: '+351 912 345 678'
     })).rejects.toThrow('Secondary provider linking requires a WhatsApp account');
 
@@ -1408,16 +1406,13 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     });
   });
 
-  it('reports primary, Baileys, and Web provider link state for a stopped account', async () => {
+  it('reports primary and Baileys provider link state for a stopped account, without the viewer link', async () => {
     vi.mocked(fork).mockClear();
-    const authPath = mkdtempSync(path.join(tmpdir(), 'wabp-web-auth-'));
-    const sessionDir = path.join(authPath, 'session-session-a');
-    mkdirSync(sessionDir, { recursive: true });
-    writeFileSync(path.join(sessionDir, 'Default'), '');
-    const db = linkDbFixture({ localAuthPath: authPath });
+    const db = linkDbFixture();
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, {} as never, db as never);
 
-    await expect(service.sessionState('session-a')).resolves.toMatchObject({
+    const state = await service.sessionState('session-a') as { session: { providers: Array<{ providerId: string }> } };
+    expect(state).toMatchObject({
       session: {
         wid: '351111111111@c.us',
         providers: [
@@ -1431,20 +1426,32 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
             providerId: 'baileys',
             status: 'unlinked',
             linked: false,
-            effectiveFeatures: expect.arrayContaining(['setGroupMemberTag']),
-            coveredByHigherPriorityFeatures: expect.arrayContaining(['leaveGroup']),
+            effectiveFeatures: expect.arrayContaining(['canSendGroupHistoryBundle', 'addParticipantsWithHistory']),
+            coveredByHigherPriorityFeatures: expect.arrayContaining(['leaveGroup', 'setGroupMemberTag']),
             authPath: '/app/data/baileys_auth/sessions/session-a'
-          }),
-          expect.objectContaining({
-            providerId: 'web',
-            status: 'saved_credentials',
-            linked: false,
-            effectiveFeatures: expect.not.arrayContaining(['setGroupMemberTag', 'deleteChat', 'pinMessage', 'unpinMessage']),
-            authPath: sessionDir
           })
         ]
       }
     });
+    // WhatsApp Web is the console viewer's own linked device, not a bot provider.
+    expect(state.session.providers.map((provider) => provider.providerId)).toEqual(['whatsmeow', 'baileys']);
+  });
+
+  it('refuses bot pairing, QR linking and unlinking for the console viewer\'s Web link', async () => {
+    vi.mocked(fork).mockClear();
+    const db = linkDbFixture({ whatsAppAccountId: 'account-a' });
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    } as never, db as never);
+    const viewerOnly = 'WhatsApp Web is linked from the console viewer, not by the bot.';
+
+    await expect(service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' }))
+      .rejects.toThrow(viewerOnly);
+    await expect(service.requestPairingCode('session-a', { providerId: 'web', phoneNumber: '+351 912 345 678' }))
+      .rejects.toThrow(viewerOnly);
+    await expect(service.unlinkProvider('session-a', { providerId: 'web', confirm: true })).rejects.toThrow(viewerOnly);
+    expect(vi.mocked(fork)).not.toHaveBeenCalled();
   });
 
   it('keeps a completed secondary-provider setup linked while the bot is stopped', async () => {
@@ -1710,7 +1717,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(baileysAuthHasRegisteredCredentials(authPath)).toBe(true);
   });
 
-  it('unlinks only the requested Web provider without clearing the account WID', async () => {
+  it('unlinks only the requested Baileys provider without clearing the account WID', async () => {
     vi.mocked(fork).mockClear();
     const child = new EventEmitter() as EventEmitter & {
       send: ReturnType<typeof vi.fn>;
@@ -1728,9 +1735,9 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
-    await expect(service.unlinkProvider('session-a', { providerId: 'web', confirm: true })).resolves.toMatchObject({
+    await expect(service.unlinkProvider('session-a', { providerId: 'baileys', confirm: true })).resolves.toMatchObject({
       sessionId: 'session-a',
-      providerId: 'web',
+      providerId: 'baileys',
       unlinkPending: true,
       session: { whatsAppSessionId: 'session-a', state: WhatsAppSessionState.UNLINKING, active: true }
     });
@@ -1740,12 +1747,12 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       expect.objectContaining({
         env: expect.objectContaining({
           SESSION_LINKER_MODE: 'unlink',
-          SESSION_LINKER_PROVIDER_ID: 'web'
+          SESSION_LINKER_PROVIDER_ID: 'baileys'
         })
       })
     );
 
-    child.emit('message', { type: 'unpaired', providerId: 'web', previousWid: 'web' });
+    child.emit('message', { type: 'unpaired', providerId: 'baileys', previousWid: 'baileys' });
     await flushPromises();
 
     expect(db.rows.get('session-a')).toMatchObject({
@@ -1777,14 +1784,14 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     };
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, profiles as never, db as never);
 
-    await service.startSessionLink('session-a', { providerId: 'web', whatsAppAccountId: 'account-a' });
+    await service.startSessionLink('session-a', { providerId: 'baileys', whatsAppAccountId: 'account-a' });
     child.emit('message', {
       type: 'ready',
       botWid: '351111111111@s.whatsapp.net',
       identity: readyIdentityMatch('account-a', 'identity-1', '351111111111@c.us', '351111111111')
     });
     await flushPromises();
-    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+    expect(db.providerLinks.get('account-a:baileys')).toMatchObject({
       status: WhatsAppProviderLinkStatus.LINKED,
       linkedWid: '351111111111@c.us',
       lastError: null
@@ -1793,7 +1800,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     child.emit('message', { type: 'error', message: 'late websocket failure' });
     await flushPromises();
 
-    expect(db.providerLinks.get('account-a:web')).toMatchObject({
+    expect(db.providerLinks.get('account-a:baileys')).toMatchObject({
       status: WhatsAppProviderLinkStatus.LINKED,
       linkedWid: '351111111111@c.us',
       lastError: null
@@ -1803,9 +1810,9 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       lastError: null
     });
     expect(db.rows.get('session-a')?.logs).toContain(
-      'web secondary-provider linker failed without changing the primary session: late websocket failure'
+      'baileys secondary-provider linker failed without changing the primary session: late websocket failure'
     );
-    expect(db.rows.get('session-a')?.logs).toContain('Preserved linked web provider status after linker failure');
+    expect(db.rows.get('session-a')?.logs).toContain('Preserved linked baileys provider status after linker failure');
   });
 
   it('stores provider metadata from linker pairing code messages', async () => {
@@ -1829,7 +1836,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     await service.startSessionLink('session-a');
     child.emit('message', {
       type: 'pairingCode',
-      providerId: 'web',
+      providerId: 'baileys',
       code: 'ABCD1234',
       receivedAt: '2026-06-30T00:04:00.000Z',
       expiresAt: '2026-06-30T00:07:00.000Z'
@@ -1839,7 +1846,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(db.rows.get('session-a')).toMatchObject({
       state: WhatsAppSessionState.PAIRING_CODE_WAITING,
       pairingCodeJson: {
-        providerId: 'web',
+        providerId: 'baileys',
         code: 'ABCD1234',
         receivedAt: '2026-06-30T00:04:00.000Z',
         expiresAt: '2026-06-30T00:07:00.000Z'
@@ -2044,7 +2051,7 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     expect(db.whatsAppSession.delete).toHaveBeenCalledWith({ where: { id: 'session-a' } });
   });
 
-  it('attempts linked provider logout before deleting a WhatsApp account', async () => {
+  it('attempts linked provider logout before deleting a WhatsApp account, leaving the viewer link to the viewer', async () => {
     const db = linkDbFixture({
       whatsAppAccountId: 'account-a',
       accountPhoneNumber: '351111111111',
@@ -2057,11 +2064,18 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       role: 'primary',
       status: WhatsAppProviderLinkStatus.LINKED
     });
+    db.providerLinks.set('account-a:baileys', {
+      whatsAppAccountId: 'account-a',
+      whatsAppSessionId: 'session-a',
+      providerId: 'baileys',
+      role: 'feature',
+      status: WhatsAppProviderLinkStatus.LINKED
+    });
     db.providerLinks.set('account-a:web', {
       whatsAppAccountId: 'account-a',
       whatsAppSessionId: 'session-a',
       providerId: 'web',
-      role: 'feature',
+      role: 'operator-console-browser',
       status: WhatsAppProviderLinkStatus.LINKED
     });
     const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, {} as never, db as never);
@@ -2071,15 +2085,16 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
       stopRunningRuntime: true
     })).resolves.toMatchObject({
       attempted: [
-        { sessionId: 'session-a', providerId: 'web' },
+        { sessionId: 'session-a', providerId: 'baileys' },
         { sessionId: 'session-a', providerId: 'whatsmeow' }
       ],
       skipped: [],
       failed: []
     });
 
+    expect(unlinkProvider).toHaveBeenCalledTimes(2);
     expect(unlinkProvider).toHaveBeenNthCalledWith(1, 'session-a', {
-      providerId: 'web',
+      providerId: 'baileys',
       primaryProviderId: 'whatsmeow',
       confirm: true,
       stopRunningRuntime: true

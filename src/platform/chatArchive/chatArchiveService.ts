@@ -2734,6 +2734,51 @@ export class ChatArchiveService {
     }));
   }
 
+  /** The current reactions to an archived message of this chat, grouped by emoji. */
+  async getMessageReactions(chatId: string, messageId: string): Promise<Array<{ emoji: string; count: number; reactors: string[] }>> {
+    await this.lineage();
+    const rows = await this.db.waMessageReaction.findMany({
+      where: { runtimeBindingId: this.readBindingFilter(), targetWaMsgId: messageId, removed: false, message: { is: { chatId } } },
+      orderBy: { reactedAt: 'asc' },
+      select: { emoji: true, reactorWid: true }
+    });
+    const groups = new Map<string, Set<string>>();
+    for (const row of rows) {
+      if (!row.emoji) continue;
+      groups.set(row.emoji, (groups.get(row.emoji) ?? new Set()).add(row.reactorWid));
+    }
+    return [...groups].map(([emoji, reactors]) => ({ emoji, count: reactors.size, reactors: [...reactors] }));
+  }
+
+  /**
+   * The messages pinned in a chat, from the archived pin and unpin notices. A pin lasts at most 30 days; the notice
+   * does not say for how long, so a pin older than that is treated as expired.
+   */
+  async getPinnedMessages(chatId: string, now: Date = new Date()): Promise<Array<{ id: string; body: string; pinnedAt: string }>> {
+    await this.lineage();
+    const notices = await this.db.waMessage.findMany({
+      where: { runtimeBindingId: this.readBindingFilter(), chatId, messageType: 'pin_in_chat', timestamp: { gte: new Date(now.getTime() - 30 * 86_400_000) } },
+      orderBy: [{ timestamp: 'asc' }, { id: 'asc' }],
+      select: { timestamp: true, reply: { select: { targetWaMsgId: true } }, searchDocument: { select: { bodyText: true } } },
+      take: 2000
+    });
+    const pinned = new Map<string, Date>();
+    for (const notice of notices) {
+      const target = notice.reply?.targetWaMsgId;
+      if (!target) continue;
+      if (notice.searchDocument?.bodyText === 'Unpinned a message') pinned.delete(target);
+      else pinned.set(target, notice.timestamp);
+    }
+    if (!pinned.size) return [];
+    const targets = await this.db.waMessageSearchDocument.findMany({
+      where: { runtimeBindingId: this.readBindingFilter(), chatId, redactedAt: null, message: { is: { waMsgId: { in: [...pinned.keys()] } } } },
+      select: { bodyText: true, message: { select: { waMsgId: true } } }
+    });
+    const bodies = new Map(targets.map((target) => [target.message.waMsgId, target.bodyText]));
+    return [...pinned].sort((a, b) => b[1].getTime() - a[1].getTime())
+      .map(([id, at]) => ({ id, body: bodies.get(id) ?? '', pinnedAt: at.toISOString() }));
+  }
+
   /** Downloads an archived sticker only when it is visible and belongs to the given chat. */
   async getVisibleStickerMessageDownload(chatId: string, messageId: string, now: Date = new Date()): Promise<ChatArchiveMediaDownload | null> {
     const media = await this.db.waMessageMedia.findFirst({

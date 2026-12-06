@@ -1,7 +1,6 @@
 import type { AppConfig } from '../config/runtimeConfig';
 import {
   BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES,
-  WEB_FEATURE_TRANSPORT_METHOD_NAMES,
   WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES,
   WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES,
   transportCapabilitySet
@@ -9,7 +8,6 @@ import {
 import { createTransportRouter, type TransportProviderBinding } from './router';
 import type { TransportAdapter } from './transportTypes';
 import { BaileysAdapter } from './baileysAdapter';
-import { WhatsappWebJsAdapter } from './whatsappAdapter';
 import { WhatsmeowRpcAdapter } from './whatsmeowRpcAdapter';
 import { transportProviderDefaultOrder, transportProviderKind, transportProviderLabel } from './providerRegistry';
 import type { TransportProviderMethodPolicy } from './methodPolicy';
@@ -39,7 +37,6 @@ export interface CreateRuntimeTransportOptions {
   privateMessagePolicy?: (() => PrivateMessageSafetyPolicy | Promise<PrivateMessageSafetyPolicy>) | undefined;
   /** Whether the person has ever written to this account privately. */
   isKnownPrivateContact?: ((chatId: string) => Promise<boolean>) | undefined;
-  webFeatureEventMode?: TransportProviderBinding['eventMode'] | undefined;
   providerEventModes?: Partial<Record<string, TransportProviderBinding['eventMode']>> | undefined;
   methodPolicy?: TransportProviderMethodPolicy | undefined;
   identityAddresses: Pick<
@@ -92,45 +89,28 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
   setActivePrivateMessageSafety(privateMessageSafety);
   const baileys: BaileysAdapter = new BaileysAdapter(config, {
     identityAddresses: options.identityAddresses,
+    // Linked history: the live group text the native whatsmeow session holds for the same account.
     readLinkedGroupHistory: async (chatId, limit) => {
-      const messages = await transport.getChatMessages(chatId, { limit, requiredProviderId: 'web' });
-      return { account: await web.getCurrentBotWid(), messages };
+      const messages = await whatsmeow.getChatMessages(chatId, { limit });
+      return { account: await whatsmeow.getCurrentBotWid(), messages };
     },
     nativeGroupMutationPacer: featureNativeGroupMutations
   });
-  const web: WhatsappWebJsAdapter = new WhatsappWebJsAdapter(config, {
-    nativeGroupMutationPacer: featureNativeGroupMutations,
-    prepareAddedGroupHistory: async (accountWid) => {
-      const share = await baileys.prepareAddedGroupHistory(accountWid);
-      return async (chatId, participants, count, startedAt) => {
-        const nativeIds = await Promise.all(participants.map(wid => options.identityAddresses.resolveGroupParticipantAddress(wid, 'baileys')));
-        return share(chatId, nativeIds, count, startedAt);
-      };
-    }
+  const whatsmeow = new WhatsmeowRpcAdapter(config, {
+    expectedAccountPhoneNumber: options.expectedAccountPhoneNumber,
+    createNewDevice: options.createNewWhatsmeowDevice,
+    nativeGroupMutationPolicy,
+    isIngressOpen: options.isIngressOpen
   });
   const transport: TransportAdapter = createTransportRouter([
-    createWhatsmeowTransportProvider(
-      new WhatsmeowRpcAdapter(config, {
-        expectedAccountPhoneNumber: options.expectedAccountPhoneNumber,
-        createNewDevice: options.createNewWhatsmeowDevice,
-        nativeGroupMutationPolicy,
-        isIngressOpen: options.isIngressOpen
-      }),
-      options.providerEventModes?.whatsmeow,
-      'hybrid'
-    ),
+    createWhatsmeowTransportProvider(whatsmeow, options.providerEventModes?.whatsmeow, 'hybrid'),
     createBaileysFeatureTransportProvider(
       baileys,
       options.providerEventModes?.baileys
-    ),
-    createWebFeatureTransportProvider(
-      web,
-      options.providerEventModes?.web ?? options.webFeatureEventMode
     )
   ], {
     mode: 'hybrid',
     primaryProviderId,
-    lazyProviderIdleTimeoutMs: config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS,
     methodPolicy: options.methodPolicy,
     identityAddresses: options.identityAddresses,
     groupControlGovernor,
@@ -154,23 +134,6 @@ export function createBaileysFeatureTransportProvider(
     linkable: true,
     defaultOrder: transportProviderDefaultOrder('baileys'),
     eagerStart: true,
-    eventMode
-  };
-}
-
-export function createWebFeatureTransportProvider(
-  adapter: TransportAdapter,
-  eventMode: TransportProviderBinding['eventMode'] = 'silent'
-): TransportProviderBinding {
-  return {
-    id: 'web',
-    adapter,
-    capabilities: transportCapabilitySet(WEB_FEATURE_TRANSPORT_METHOD_NAMES),
-    label: transportProviderLabel('web'),
-    kind: transportProviderKind('web'),
-    primaryEligible: false,
-    linkable: true,
-    defaultOrder: transportProviderDefaultOrder('web'),
     eventMode
   };
 }

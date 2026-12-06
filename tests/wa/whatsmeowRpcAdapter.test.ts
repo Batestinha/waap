@@ -74,6 +74,29 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('sends event cards with their call and guest options, as WhatsApp Web did', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'true_fixture@g.us_EVENT1' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const startsAt = new Date('2026-12-20T09:00:00Z');
+    const body = (call: number) => JSON.parse(String(fetchImpl.mock.calls[call]![1]!.body)) as Record<string, unknown>;
+    await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon' });
+    await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon', call: 'video', extraGuestsAllowed: true });
+    expect(fetchImpl.mock.calls[0]![0]).toBe('http://127.0.0.1:32145/v1/send/event');
+    expect(body(0)).toEqual({ chatId: 'fixture@g.us', title: 'Climb', startsAt: startsAt.toISOString(), call: 'none' });
+    expect(body(1)).toMatchObject({ call: 'video', extraGuestsAllowed: true });
+
+    await adapter.sendNativeWebMessage('fixture@g.us', { kind: 'event.edit', messageId: 'true_fixture@g.us_EVENT1', title: 'Climb', startsAt: startsAt.toISOString() });
+    await adapter.sendNativeWebMessage('fixture@g.us', {
+      kind: 'event.edit', messageId: 'true_fixture@g.us_EVENT1', title: 'Climb', startsAt: startsAt.toISOString(), call: 'none', extraGuestsAllowed: false
+    });
+    await adapter.sendNativeWebMessage('fixture@g.us', { kind: 'event.cancel', messageId: 'true_fixture@g.us_EVENT1' });
+    expect(fetchImpl.mock.calls[2]![0]).toBe('http://127.0.0.1:32145/v1/events/edit');
+    // An edit without a call keeps the event's link: the daemon reads the absent key that way.
+    expect(body(2)).not.toHaveProperty('call');
+    expect(body(3)).toMatchObject({ call: 'none', extraGuestsAllowed: false });
+    expect(body(4)).toEqual({ messageId: 'true_fixture@g.us_EVENT1', cancel: true });
+  });
+
   it('does not report native deletion complete or retry when the daemon rejects it', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ message: 'Native delete rejected' }), { status: 500 }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -3309,6 +3332,8 @@ function config(): AppConfig {
     NODE_ENV: 'test',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
     REDIS_URL: 'redis://localhost:6379',
+    WABP_ARCHIVE_PUBLIC_URL: '',
+    WABP_DEFAULT_SEARXNG_URL: '',
     WHATSAPP_SESSION_ID: 'test-account',
     RUNTIME_BINDING_ID: 'test-binding',
     WHATSAPP_ACCOUNT_ID: 'test-bot',

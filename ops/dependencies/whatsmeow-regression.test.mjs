@@ -19,8 +19,7 @@ for (const [binary, directory] of [['daemon', 'daemon'], ['vendor', 'third_party
 test('installed operator and router use the native group settings', () => {
   const require = createRequire(import.meta.url);
   const { nativeControlById } = require('../../dist/src/platform/whatsappControls/nativeControls.js');
-  const { WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES, WEB_FEATURE_TRANSPORT_METHOD_NAMES } =
-    require('../../dist/src/platform/transport/capabilities.js');
+  const { WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES } = require('../../dist/src/platform/transport/capabilities.js');
 
   for (const [controlId, method] of [
     ['group.sendForAdminReview', 'setGroupReportToAdminMode'],
@@ -31,6 +30,5 @@ test('installed operator and router use the native group settings', () => {
     assert.ok(control?.runtimeActionId, controlId);
     assert.equal(control.privateProbeId, undefined, controlId);
     assert.ok(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES.includes(method), method);
-    assert.ok(!WEB_FEATURE_TRANSPORT_METHOD_NAMES.includes(method), method);
   }
 });
