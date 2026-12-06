@@ -57,6 +57,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   getQuotedMessageChain: BYPASS,
   sendMedia: BYPASS,
   sendStickerPack: BYPASS,
+  sendContacts: BYPASS,
   sendDocument: BYPASS,
   downloadMedia: BYPASS,
   downloadProfilePicture: GROUP_READ,

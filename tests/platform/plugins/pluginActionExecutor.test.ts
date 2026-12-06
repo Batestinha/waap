@@ -675,6 +675,39 @@ describe('PluginActionExecutor', () => {
     expect(JSON.stringify(executed?.targetJson)).not.toContain('RIFFwebp');
   });
 
+  it('sends contact cards and audits how many, never the numbers', async () => {
+    const transport = new MockTransportAdapter();
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: { type: 'message.sendContacts', chatId: 'subscriber@c.us', idempotencyKey: 'contacts:1', quotedMessageId: 'asked',
+        contacts: [{ name: 'Gym desk', phones: ['+351 210 000 000'] }] }
+    });
+    expect(transport.sentMessages).toEqual([{ chatId: 'subscriber@c.us', kind: 'contacts',
+      payload: { names: ['Gym desk'], options: { idempotencyKey: 'contacts:1', quotedMessageId: 'asked' } } }]);
+    const executed = audit.record.mock.calls.find(([entry]) => entry.action === 'plugin.action.executed')?.[0];
+    expect(executed?.targetJson).toMatchObject({ actionType: 'message.sendContacts', action: { contactCount: 1 } });
+    expect(JSON.stringify(executed?.targetJson)).not.toContain('210');
+  });
+
+  it('fails contact card actions clearly when the transport cannot send them', async () => {
+    const transport = new MockTransportAdapter();
+    (transport as { sendContacts?: unknown }).sendContacts = undefined;
+    const audit = auditMock();
+    const executor = executorFor({ transport, audit });
+    await executor.execute({
+      ...baseInput([]),
+      managementMode: 'ASSIST',
+      action: { type: 'message.sendContacts', chatId: 'a@c.us', contacts: [{ name: 'Gym desk', phones: ['+351 210 000 000'] }] }
+    });
+    expect(transport.sentMessages).toHaveLength(0);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.action.failed', metadataJson: expect.objectContaining({ reason: expect.stringContaining('cannot send contact cards') })
+    }));
+  });
+
   it('fails sticker pack actions clearly when the transport cannot send packs', async () => {
     const transport = new MockTransportAdapter();
     (transport as { sendStickerPack?: unknown }).sendStickerPack = undefined;

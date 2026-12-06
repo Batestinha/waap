@@ -3,7 +3,7 @@ import { I18nService, type TranslateFn } from '../../platform/i18n';
 import { prisma } from '../../platform/db/prisma';
 import { CommandConversationService, commandConversationExecution } from './commandConversation';
 
-const sends = new Set(['sendText', 'sendPoll', 'sendScheduledEvent', 'sendDocument', 'sendMedia', 'sendSticker', 'sendStickerPack']);
+const sends = new Set(['sendText', 'sendPoll', 'sendScheduledEvent', 'sendDocument', 'sendMedia', 'sendSticker', 'sendStickerPack', 'sendContacts']);
 
 /** Covers plugin direct sends and command actions as well as managed flow prompts. */
 export function commandConversationTransport(

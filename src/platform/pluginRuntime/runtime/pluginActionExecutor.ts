@@ -49,7 +49,7 @@ const ASSISTANT_PLUGIN_ID = 'official.nl-assistant';
 
 type MessageSendAction = Extract<
   PluginAction,
-  { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendStickerPack' | 'message.sendTextAndDocument' }
+  { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendStickerPack' | 'message.sendContacts' | 'message.sendTextAndDocument' }
 >;
 
 export interface PluginActionExecutorDeps {
@@ -532,7 +532,7 @@ export class PluginActionExecutor {
 
   private isPrivateMessageSendAction(action: PluginAction): action is Extract<
     PluginAction,
-    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendStickerPack' | 'message.sendTextAndDocument' }
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendStickerPack' | 'message.sendContacts' | 'message.sendTextAndDocument' }
   > {
     return action.type === 'message.sendText' ||
       action.type === 'message.sendPoll' ||
@@ -541,17 +541,19 @@ export class PluginActionExecutor {
       action.type === 'message.sendMedia' ||
       action.type === 'message.sendSticker' ||
       action.type === 'message.sendStickerPack' ||
+      action.type === 'message.sendContacts' ||
       action.type === 'message.sendTextAndDocument';
   }
 
   private isQuoteCapableMessageSendAction(action: PluginAction): action is Extract<
     PluginAction,
-    { type: 'message.sendText' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendTextAndDocument' }
+    { type: 'message.sendText' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendContacts' | 'message.sendTextAndDocument' }
   > {
     return action.type === 'message.sendText' ||
       action.type === 'message.sendDocument' ||
       action.type === 'message.sendMedia' ||
       action.type === 'message.sendSticker' ||
+      action.type === 'message.sendContacts' ||
       action.type === 'message.sendTextAndDocument';
   }
 
@@ -695,6 +697,19 @@ export class PluginActionExecutor {
         }
         await this.afterMessageSend(input, action, await this.deps.transport.sendStickerPack(action.chatId, action.pack, {
           ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
+          ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+          ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
+        }));
+        return {};
+      }
+      case 'message.sendContacts': {
+        if (!this.deps.transport.sendContacts) {
+          throw new Error('The active WhatsApp transport cannot send contact cards.');
+        }
+        await this.afterMessageSend(input, action, await this.deps.transport.sendContacts(action.chatId, action.contacts, {
+          ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
+          ...(action.quotePolicy ? { quotePolicy: action.quotePolicy } : {}),
+          ...(action.quotedMessageId ? { quotedMessageId: action.quotedMessageId } : {}),
           ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
           ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
         }));
@@ -1286,7 +1301,7 @@ export class PluginActionExecutor {
 
   private isGroupMessageSend(action: PluginAction): action is Extract<
     PluginAction,
-    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendStickerPack' | 'message.sendTextAndDocument' }
+    { type: 'message.sendText' | 'message.sendPoll' | 'message.sendScheduledEvent' | 'message.sendDocument' | 'message.sendMedia' | 'message.sendSticker' | 'message.sendStickerPack' | 'message.sendContacts' | 'message.sendTextAndDocument' }
   > {
     return (
       action.type === 'message.sendText' ||
@@ -1296,6 +1311,7 @@ export class PluginActionExecutor {
       action.type === 'message.sendMedia' ||
       action.type === 'message.sendSticker' ||
       action.type === 'message.sendStickerPack' ||
+      action.type === 'message.sendContacts' ||
       action.type === 'message.sendTextAndDocument'
     ) && action.chatId.endsWith('@g.us');
   }
@@ -1357,6 +1373,16 @@ export class PluginActionExecutor {
   }
 
   private auditAction(action: PluginAction): unknown {
+    // Audit rows say how many cards were sent, never whose numbers.
+    if (action.type === 'message.sendContacts') {
+      return {
+        type: action.type,
+        chatId: action.chatId,
+        contactCount: action.contacts.length,
+        ...(action.requiredRemoteChatId ? { requiredRemoteChatId: action.requiredRemoteChatId } : {}),
+        ...(action.privateDeliveryFallback ? { privateDeliveryFallback: action.privateDeliveryFallback } : {})
+      };
+    }
     if (action.type === 'message.sendStickerPack') {
       return {
         type: action.type,

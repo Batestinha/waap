@@ -35,6 +35,8 @@ export const assistantReplyDeliverySchema = z.discriminatedUnion('kind', [
   }).strict(),
   z.object({ kind: z.literal('make_sticker'), messageId }).strict(),
   z.object({ kind: z.literal('media'), messageId, caption: z.string().trim().min(1).max(1000).optional() }).strict(),
+  /** A contact card for the phone numbers in a message of this conversation; never a number from anywhere else. */
+  z.object({ kind: z.literal('contact'), messageId, name: z.string().trim().min(1).max(100).optional() }).strict(),
   z.object({
     kind: z.literal('file'),
     format: z.enum(['csv', 'markdown', 'json', 'calendar', 'text']),
@@ -70,5 +72,6 @@ export const ASSISTANT_REPLY_DELIVERY_PROMPT = [
   '{"kind":"make_sticker","messageId":"…"} turns a photo or sticker in this conversation (the message you answer, the quoted message or a recent one, by waMsgId) into a new sticker, when asked.',
   '{"kind":"media","messageId":"…","caption":"…"} sends again a photo, video, voice note or document from this conversation, when asked to show or share it.',
   '{"kind":"file","format":"csv|markdown|json|calendar|text","name":"…","content":"…"} when asked for a file, or when a long table reads better as a spreadsheet (at most 50,000 characters).',
-  'Never send an event card yourself: to create or announce an event, use Event Manager\'s actions. Contact cards are not available yet.'
+  '{"kind":"contact","messageId":"…","name":"…"} sends a contact card, when asked for someone\'s or a place\'s contact, for the phone numbers in one message of this conversation (by waMsgId): a contact card there is sent again with the numbers it writes with a country code; for a text message give the name the card shows, and only numbers written there with their country code (+…) are used. Never a number from anywhere else.',
+  'Never send an event card yourself: to create or announce an event, use Event Manager\'s actions.'
 ].join(' ');

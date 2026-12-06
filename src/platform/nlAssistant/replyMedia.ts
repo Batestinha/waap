@@ -4,6 +4,7 @@ import type { DownloadedMedia, StickerPackInput } from '../transport/transportTy
 import type { ChatArchiveMediaSummary, ChatArchiveSearchResult } from '../chatArchive/chatArchiveService';
 import type { PluginAction } from '../pluginRuntime/runtime/pluginActionTypes';
 import { conformStickerForPack } from '../transport/stickerPackConformance';
+import { MAX_CONTACT_CARDS, MAX_CONTACT_PHONES } from '../transport/contactCards';
 import { mediaKind, type AssistantMediaContent } from './messageContent';
 import { assistantReplyFileName, ASSISTANT_REPLY_FILE_FORMATS, type AssistantReplyDelivery } from './replyDelivery';
 
@@ -30,7 +31,13 @@ export interface AssistantReplyMediaSource {
    * only for the message being answered and the one it quotes, which are known to be in the chat.
    */
   messageMedia(input: { chatId: string; messageId: string; live: boolean }): Promise<AssistantReplyMediaFile | undefined>;
+  /** The contact cards or text of an archived message in this chat, for a contact card made from it. */
+  messageContacts?(input: { chatId: string; messageId: string }): Promise<AssistantReplyMessageContacts | undefined>;
 }
+
+export type AssistantReplyMessageContacts =
+  | { kind: 'contacts'; contacts: Array<{ name: string; phones: string[] }> }
+  | { kind: 'text'; text: string };
 
 const MAX_FAVORITES = 60;
 const FAVORITE_DESCRIBE_BUDGET_MS = 15_000;
@@ -75,7 +82,7 @@ export interface AssistantReplyMediaTransport {
 }
 
 export interface AssistantReplyMediaArchive {
-  findMessageByStanzaId(input: { chatId: string; messageId: string }): Promise<Pick<ChatArchiveSearchResult, 'messageType' | 'media'> | null>;
+  findMessageByStanzaId(input: { chatId: string; messageId: string }): Promise<Pick<ChatArchiveSearchResult, 'messageType' | 'media' | 'bodyText' | 'payload'> | null>;
   getMediaDownload(mediaId: string): Promise<{ media: ChatArchiveMediaSummary; chatId: string; buffer: Buffer } | null>;
 }
 
@@ -108,6 +115,19 @@ export function createAssistantReplyMediaSource(input: {
       async favoriteSticker(id: string) {
         const media = await transport.getFavoriteSticker!(id);
         return { buffer: media.buffer, mimeType: media.mimeType };
+      }
+    } : {}),
+    ...(archive ? {
+      async messageContacts({ chatId, messageId }: { chatId: string; messageId: string }): Promise<AssistantReplyMessageContacts | undefined> {
+        const archived = await archive.findMessageByStanzaId({ chatId, messageId }).catch(() => null);
+        if (!archived) return undefined;
+        if (archived.payload?.kind === 'contacts') {
+          return { kind: 'contacts', contacts: archived.payload.contacts
+            // Only numbers the card writes with their country code: a local one would be sent as a wrong international one.
+            .map((contact) => ({ name: contact.displayName?.trim() ?? '', phones: internationalPhoneNumbers(contact.phones.join('\n')) }))
+            .filter((contact) => contact.phones.length) };
+        }
+        return archived.bodyText.trim() ? { kind: 'text', text: archived.bodyText } : undefined;
       }
     } : {}),
     async messageMedia({ chatId, messageId, live }) {
@@ -189,6 +209,16 @@ export async function assistantReplyDeliveryActions(input: AssistantReplyDeliver
       const conformed = await conformStickerForPack(webp);
       return [{ type: 'message.sendSticker', ...common, file: { filename: 'sticker.webp', mimeType: 'image/webp', buffer: conformed.buffer } }];
     }
+    case 'contact': {
+      if (!input.source?.messageContacts) throw new AssistantReplyDeliveryError('unavailable');
+      const found = await input.source.messageContacts({ chatId: input.mediaChatId ?? input.chatId, messageId: delivery.messageId });
+      // A card sent on keeps its own name; a nameless one, or numbers from text, take the name the model gave.
+      const contacts = found?.kind === 'contacts'
+        ? found.contacts.slice(0, MAX_CONTACT_CARDS).map((contact) => ({ name: contact.name || delivery.name || '', phones: contact.phones }))
+        : found?.kind === 'text' && delivery.name ? [{ name: delivery.name, phones: internationalPhoneNumbers(found.text) }] : [];
+      if (!contacts.length || contacts.some((contact) => !contact.name || !contact.phones.length)) throw new AssistantReplyDeliveryError('not_found');
+      return [{ type: 'message.sendContacts', ...common, contacts }];
+    }
     case 'media': {
       const media = await conversationMedia(input, delivery.messageId);
       const file = { filename: media.fileName ?? defaultFileName(media), mimeType: media.mimeType, buffer: media.buffer };
@@ -197,6 +227,21 @@ export async function assistantReplyDeliveryActions(input: AssistantReplyDeliver
       return [{ type: 'message.sendMedia', ...common, file, ...(delivery.caption ? { caption: delivery.caption } : {}) }];
     }
   }
+}
+
+/**
+ * Phone numbers written with their country code (+… or 00…; a country code never starts with 0), at most five. A local number
+ * could not name its account.
+ */
+export function internationalPhoneNumbers(text: string): string[] {
+  const numbers: string[] = [];
+  for (const match of text.matchAll(/(?<![\d+])(?:\+|00)[1-9][\d ().-]{5,22}\d(?!\d)/g)) {
+    const written = match[0].replace(/^00/, '+').replace(/\s+/g, ' ').trim();
+    const digits = written.replace(/\D/g, '');
+    if (digits.length >= 7 && digits.length <= 15 && !numbers.some((number) => number.replace(/\D/g, '') === digits)) numbers.push(written);
+    if (numbers.length === MAX_CONTACT_PHONES) break;
+  }
+  return numbers;
 }
 
 async function favorite(source: AssistantReplyMediaSource | undefined, id: string) {
@@ -220,7 +265,7 @@ function defaultFileName(media: AssistantReplyMediaFile): string {
 }
 
 export type AssistantReplyDeliveryTransport = Pick<import('../transport/transportTypes').TransportAdapter,
-  'sendPoll' | 'sendMedia' | 'sendDocument' | 'sendStickerPack'>;
+  'sendPoll' | 'sendMedia' | 'sendDocument' | 'sendStickerPack' | 'sendContacts'>;
 
 /**
  * Sends a native reply's actions straight through the transport, as a queued task pass sends its text and chart.
@@ -246,6 +291,10 @@ export async function sendAssistantReplyDelivery(transport: AssistantReplyDelive
         break;
       case 'message.sendMedia':
         await transport.sendMedia(action.chatId, action.file, { ...sendOptions(action), ...(action.caption ? { caption: action.caption } : {}) });
+        break;
+      case 'message.sendContacts':
+        if (!transport.sendContacts) throw new AssistantReplyDeliveryError('unavailable');
+        await transport.sendContacts(action.chatId, action.contacts, sendOptions(action));
         break;
       default:
         throw new Error(`Unexpected assistant reply action ${action.type}`);
