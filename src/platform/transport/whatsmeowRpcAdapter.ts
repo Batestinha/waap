@@ -1859,7 +1859,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       startsAt: event.startsAt.toISOString(),
       ...(event.endsAt ? { endsAt: event.endsAt.toISOString() } : {}),
       ...(event.description ? { description: event.description } : {}),
-      ...(event.location ? { location: event.location } : {})
+      ...(event.location ? { location: event.location } : {}),
+      // Absent call: an event without a call link, as on WhatsApp Web.
+      call: event.call ?? 'none',
+      ...(event.extraGuestsAllowed !== undefined ? { extraGuestsAllowed: event.extraGuestsAllowed } : {})
     }, 60_000, true, 'sendScheduledEvent');
   }
 
