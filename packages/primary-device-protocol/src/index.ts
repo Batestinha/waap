@@ -198,6 +198,8 @@ export const viewportStatusSchema = z.object({
 });
 // Not strict: the sidecar and the core are released apart, so a field a newer sidecar adds to its status
 // must not make an older core lose the display (as the hello's strict schema would).
+// The host's backup job (ops/primary-device/host/wabp-primary-backup) waits while `session.control` is
+// true: keep the name `control` for "an operator holds control now", nowhere else in this answer.
 export type ViewportStatus = z.infer<typeof viewportStatusSchema>;
 export const viewportOpenRequestSchema = z.object({ number: numberSchema }).strict();
 export const viewportControlRequestSchema = z.object({ control: z.boolean() }).strict();
