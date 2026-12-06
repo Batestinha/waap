@@ -2430,8 +2430,9 @@ export class FlowEngine {
     if (step.kind === 'form') {
       if (!lock.formAnswers || state.formDraft?.mode !== 'native') return false;
       const resolved = resolveFlowFormSubmission(definition, state, step, lock.formAnswers);
-      await this.applyFlowResolution(session, definition, state,
-        resolved.status === 'error' ? continueIncompleteNativeForm(definition, state, step, lock.formAnswers) : resolved);
+      await this.applyFlowResolution(session, definition, state, resolved.status === 'error'
+        ? continueIncompleteNativeForm(definition, state, step, lock.formAnswers, currentStepPromptDelivery(state)?.deliveryKey)
+        : resolved);
       return true;
     }
     if (step.kind === 'confirmation' && step.confirmationMode === 'tap') {
@@ -2494,8 +2495,9 @@ export class FlowEngine {
     return true;
   }
 
+  /** A lock used without leaving its step (rejected Keep or Skip, or an incomplete native form) is acknowledged here. */
   private async acknowledgeRejectedNavigationLock(lock: FlowPromptLock): Promise<boolean> {
-    if (!lock.flowSessionId || !lock.selectedOptions.some(option => option.control === 'keep' || option.control === 'skip')) return false;
+    if (!lock.flowSessionId || (!lock.formAnswers && !lock.selectedOptions.some(option => option.control === 'keep' || option.control === 'skip'))) return false;
     const session = await this.db.flowSession.findUnique({ where: { id: lock.flowSessionId } });
     if (!session || session.runtimeBindingId !== this.runtimeBindingId || session.identityId !== lock.voterIdentityId) return false;
     const prompt = await this.db.flowPrompt.findUnique({ where: { id: lock.flowPromptId } });
@@ -4399,7 +4401,8 @@ function continueIncompleteNativeForm(
   definition: FlowDefinition,
   state: FlowState,
   step: FlowStep,
-  raw: FlowFormAnswers
+  raw: FlowFormAnswers,
+  deliveryKey: string | undefined
 ): FlowInputResolution {
   const draft = state.formDraft!;
   const answers: FlowFormAnswers = {};
@@ -4415,7 +4418,12 @@ function continueIncompleteNativeForm(
     if (complete.status !== 'error') return complete;
     cursor = 0;
   }
-  return { status: 'continue', nextStep: step, state: { ...state, formDraft: { ...draft, mode: 'text', cursor, answers } } };
+  // The submission was used although the step stays: its delivery is recorded like a rejected Keep or Skip, so the
+  // lock is acknowledged rather than retried.
+  const data = deliveryKey
+    ? { ...state.data, __coreRejectedNavigationDeliveries: [...rejectedNavigationDeliveries(state), deliveryKey] }
+    : state.data;
+  return { status: 'continue', nextStep: step, state: { ...state, data, formDraft: { ...draft, mode: 'text', cursor, answers } } };
 }
 
 /** Whether this delivery is a FlowPrompt: a form or tap confirmation that went typed is plain text with no prompt to close. */

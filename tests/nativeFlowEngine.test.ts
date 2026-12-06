@@ -366,6 +366,7 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     };
     engine.register(def);
     transport.sendNativePrompt.mockReset().mockRejectedValue(refused());
+    await db.flowSession.deleteMany({ where: { runtimeBindingId: binding } });
     const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
     await engine.handleFlowInput(typed(peer, 'Ada'), 'Ada').catch(() => undefined);
     expect(await engine.ensureSessionStepPromptDelivered(flowSessionId)).toBe(true);
@@ -397,13 +398,14 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
       parent = nativeFlowStanza(key);
       return { messageId: 'true_' + chat + '_' + parent };
     });
+    await db.flowSession.deleteMany({ where: { runtimeBindingId: binding } });
     const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
     expect(transport.sendNativePrompt.mock.calls[0]![1]).toMatchObject({ kind: 'list' });
     const prompt = await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'pick' } });
     const fallbacks = () => db.flowPromptMessage.count({ where: { flowPromptId: prompt.id, messageKind: 'native-text-fallback' } });
 
     await engine.handleFlowInput(typed(peer, 'hello'), 'hello');
-    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: expect.stringMatching(/Pick[\s\S]*1\. A[\s\S]*4\. D/) } });
+    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: expect.stringMatching(/Pick[\s\S]*\*1\*\) A[\s\S]*\*4\*\) D/) } });
     expect(await fallbacks()).toBe(1);
     const session = async () => (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
     expect(await session()).toMatchObject({ currentStepId: 'pick', data: { __coreTypedOnly: true } });
@@ -435,6 +437,7 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     };
     engine.register(def);
     transport.sendNativePrompt.mockReset().mockImplementation(async (chat, _prompt, key) => ({ messageId: 'true_' + chat + '_' + nativeFlowStanza(key) }));
+    await db.flowSession.deleteMany({ where: { runtimeBindingId: binding } });
     const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
     expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
     const session = async () => (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
@@ -463,6 +466,7 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
       parent = nativeFlowStanza(key);
       return { messageId: 'true_' + chat + '_' + parent };
     });
+    await db.flowSession.deleteMany({ where: { runtimeBindingId: binding } });
     const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
     const submission = {
       ...incoming(peer, parent, ''), payload: undefined,
