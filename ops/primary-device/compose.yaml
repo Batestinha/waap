@@ -43,6 +43,11 @@ services:
       - { type: volume, source: state, target: /var/lib/wabp-primary-device }
       # The socket only. The console mounts the same volume.
       - { type: volume, source: ipc, target: /run/wabp-primary-device, volume: { nocopy: true } }
+      # The host's viewport bridge (host/viewport, wabp-primary-viewport.service): the device's
+      # display for the console's viewer. Its unit keeps the directory across restarts so this mount
+      # stays valid; without the unit the directory is empty and the viewport reports unavailable.
+      # Connecting to a socket works on a read-only mount.
+      - { type: bind, source: /run/wabp-primary-viewport, target: /run/wabp-primary-viewport, read_only: true, bind: { create_host_path: true } }
 volumes:
   state: { name: topomare-wabp-primary-device-state-v1 }
   # Created by the WABP release (docker-compose.yml, primary-device-ipc). This service only attaches.

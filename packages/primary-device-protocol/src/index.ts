@@ -153,6 +153,103 @@ export const registrationPinSchema = z.object({ pin: pinSchema }).strict();
 
 export const errorSchema = z.object({ error: z.string(), message: z.string() }).strict();
 
+// ---- The viewport: the device's display, for the console's viewer ---------------------------------
+
+/**
+ * The display of the primary device, shown in the console instead of WhatsApp Web. The host
+ * captures it from Waydroid's Wayland compositor and feeds touches and keys back in
+ * (`ops/primary-device/host/viewport`); the sidecar relays both and decides when they may flow.
+ *
+ * A session shows one account: the sidecar brings that account to the front and proves it on its
+ * profile page before the first frame. While any other device step runs, frames stop (`busy`), and
+ * the account is proved again before they resume. Input needs control, which holds the device: other
+ * steps wait until control ends or lapses after VIEWPORT_CONTROL_IDLE_MS without input.
+ *
+ * Absent from sidecars before the viewport (`GET /viewport` answers 404 there), so the console
+ * keeps the WhatsApp Web viewer for them.
+ */
+export const VIEWPORT_CONTROL_IDLE_MS = 3 * 60 * 1000;
+export const viewportStateSchema = z.enum(['showing', 'shown', 'busy', 'failed', 'closed']);
+export type ViewportState = z.infer<typeof viewportStateSchema>;
+export const viewportSessionSchema = z.object({
+  id: z.string().uuid(),
+  slot: slotKeySchema,
+  state: viewportStateSchema,
+  control: z.boolean(),
+  /** Why the session is busy or failed, without numbers. */
+  detail: z.string().nullable()
+}).strict();
+export type ViewportSession = z.infer<typeof viewportSessionSchema>;
+export const viewportStatusSchema = z.object({
+  /** The host's bridge answers and the display has a size. */
+  available: z.boolean(),
+  width: z.number().int().nonnegative(),
+  height: z.number().int().nonnegative(),
+  /** Touches and keys reach the display (the Weston module is loaded). */
+  input: z.boolean(),
+  session: viewportSessionSchema.nullable()
+}).strict();
+export type ViewportStatus = z.infer<typeof viewportStatusSchema>;
+export const viewportOpenRequestSchema = z.object({ number: numberSchema }).strict();
+export const viewportControlRequestSchema = z.object({ control: z.boolean() }).strict();
+const fraction = z.number().finite().min(0).max(1);
+/**
+ * One input event. Points are fractions of the display (0..1). `key` takes Linux evdev codes;
+ * `text` is typed as keys when every character is on a US keyboard, otherwise pasted through the
+ * display's clipboard; `scroll` is a short swipe of `steps` notches (negative: up); `release`
+ * lifts every touch and key.
+ */
+export const viewportInputSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('touch'), action: z.enum(['down', 'move', 'up']), x: fraction, y: fraction }).strict(),
+  z.object({ kind: z.literal('key'), code: z.number().int().min(1).max(248), pressed: z.boolean() }).strict(),
+  z.object({ kind: z.literal('text'), text: z.string().min(1).max(20_000) }).strict(),
+  z.object({ kind: z.literal('scroll'), x: fraction, y: fraction, steps: z.number().int().min(-10).max(10) }).strict(),
+  z.object({ kind: z.literal('release') }).strict()
+]);
+export type ViewportInput = z.infer<typeof viewportInputSchema>;
+export const viewportInputRequestSchema = z.object({ events: z.array(viewportInputSchema).min(1).max(32) }).strict();
+export const viewportInputResultSchema = z.object({ accepted: z.boolean() }).strict();
+
+/**
+ * `GET /viewport/sessions/:id/stream` answers with binary messages until the session ends:
+ * u32 little-endian length of what follows, one type byte, then the payload.
+ */
+export const VIEWPORT_STREAM_TYPE = 'application/vnd.wabp.viewport';
+export const VIEWPORT_MESSAGE = {
+  /** u32 sequence, u16 width, u16 height, then one JPEG. */
+  frame: 0x46,
+  /** UTF-8 text Android copied; sent only while this session has control. */
+  clipboard: 0x43,
+  /** JSON: the session (viewportSessionSchema), whenever it changes. */
+  session: 0x53
+} as const;
+export const VIEWPORT_MAX_MESSAGE = 8 * 1024 * 1024;
+
+/** Splits a viewport stream into messages. */
+export class ViewportStreamReader {
+  private buffer = Buffer.alloc(0);
+  constructor(private readonly receive: (type: number, payload: Buffer) => void) {}
+  push(chunk: Buffer): void {
+    this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk;
+    while (this.buffer.length >= 5) {
+      const length = this.buffer.readUInt32LE(0);
+      if (length < 1 || length > VIEWPORT_MAX_MESSAGE) throw new Error('Viewport message has an invalid length.');
+      if (this.buffer.length < 4 + length) break;
+      const type = this.buffer[4]!;
+      const payload = this.buffer.subarray(5, 4 + length);
+      this.buffer = this.buffer.subarray(4 + length);
+      this.receive(type, payload);
+    }
+  }
+}
+
+export function encodeViewportMessage(type: number, payload: Buffer): Buffer {
+  const header = Buffer.alloc(5);
+  header.writeUInt32LE(1 + payload.length, 0);
+  header[4] = type;
+  return Buffer.concat([header, payload]);
+}
+
 /** Routes (method + path) → request and response schemas. */
 export const routes = {
   hello: { method: 'GET', path: '/hello', response: helloSchema },
@@ -164,7 +261,14 @@ export const routes = {
   registration: { method: 'GET', path: '/registrations/:id', response: registrationSchema },
   registrationCode: { method: 'POST', path: '/registrations/:id/code', request: registrationCodeSchema, response: registrationSchema },
   registrationPin: { method: 'POST', path: '/registrations/:id/pin', request: registrationPinSchema, response: registrationSchema },
-  cancelRegistration: { method: 'POST', path: '/registrations/:id/cancel', response: registrationSchema }
+  cancelRegistration: { method: 'POST', path: '/registrations/:id/cancel', response: registrationSchema },
+  viewport: { method: 'GET', path: '/viewport', response: viewportStatusSchema },
+  openViewport: { method: 'POST', path: '/viewport/sessions', request: viewportOpenRequestSchema, response: viewportSessionSchema },
+  viewportSession: { method: 'GET', path: '/viewport/sessions/:id', response: viewportSessionSchema },
+  viewportControl: { method: 'POST', path: '/viewport/sessions/:id/control', request: viewportControlRequestSchema, response: viewportSessionSchema },
+  viewportInput: { method: 'POST', path: '/viewport/sessions/:id/input', request: viewportInputRequestSchema, response: viewportInputResultSchema },
+  closeViewport: { method: 'DELETE', path: '/viewport/sessions/:id', response: viewportSessionSchema }
+  // GET /viewport/sessions/:id/stream: binary, see VIEWPORT_MESSAGE.
 } as const;
 
 /**
