@@ -1,0 +1,132 @@
+# Primary device pool: placement, density and app preference
+
+Status: proposal (2026-12-06). Nothing here is built yet. The measurements are real; the open questions at
+the end list what is still unverified.
+
+The primary device (`ops/primary-device`) holds the WhatsApp registration of every bot account. The bots
+themselves run as linked devices, so the primary only has to be up for linking, relinking and WhatsApp's
+periodic primary check-in. Today it is one Waydroid Android with two Android users (`PRIMARY_DEVICE_ANDROID_USERS`),
+each with WhatsApp and WhatsApp Business, two accounts per app. This document proposes how it grows: more
+accounts per Android, more Androids, and an operator-set balance between the two.
+
+## What was measured
+
+Waydroid (LineageOS, Android 13, SDK 33) on a 6-core host with 15 GB of RAM, idle two-minute windows, memory as
+PSS over Android's cgroup. The second-instance figure comes from redroid 15 run beside it on the same host.
+
+| Change | Memory added | Idle CPU |
+| --- | --- | --- |
+| One more running Android user, empty | +0.16 GB | not measurable |
+| One more running Android user with WhatsApp and Business open | +0.45 GB (measured) | not measurable |
+| One app process (per user, per app) | 0.12-0.15 GB | - |
+| One more Android instance, bare (redroid) | +1.08 GB | ~1% of a core |
+| One more Android instance with two users and both apps (redroid) | +1.71 GB | ~1% of a core |
+| Waydroid's own base, derived from the live device | ~0.73 GB | - |
+
+So four more slots cost about 0.45 GB as a new Android user and about 1.0-1.4 GB as a new Android: packing users
+is 2-3 times cheaper per slot, and the gap widens with every user added.
+
+Behaviour verified on the same device:
+
+- `pm get-max-users` (4) is a setting: `setprop fw.max_users 8` takes effect at once. It is lost on reboot.
+- Android reports at most 3 running users, but 4 (owner, work profile, two secondary users) ran together for a
+  minute without Android stopping any. Android 13 enforces the cap when it switches users; a switch with more than
+  3 running is untested.
+- An app cannot be opened in a background user: `am start --user N` is accepted and does nothing. The user has to
+  be in front.
+- Apps opened while their user was in front keep running after the switch back to the owner.
+- A user can have one work profile (`profile.MANAGED`, one per parent: a second is refused) and one clone profile
+  (`profile.CLONE`, one per parent). WhatsApp and Business both open in a clone profile of the owner, beside the
+  owner and its work profile, with no user switch.
+
+## Model
+
+```
+pool ─ device (one Android: Waydroid here, redroid or another host later)
+        └ Android user, by kind: owner, work profile, clone profile, secondary user
+            └ app: WhatsApp or WhatsApp Business
+                └ 2 slots
+```
+
+User kinds differ in how they run, not in what they cost:
+
+| Kind | Starts with Android | Needs a switch to open an app | Slots |
+| --- | --- | --- | --- |
+| Owner (user 0) | yes | no | 4 |
+| Its work profile | yes | no | 4 |
+| Its clone profile | to be verified | no | 4 (registration to be verified) |
+| Secondary user | no: started by the service | yes, once after each start | 4 each, up to the user limit |
+
+The owner and its two profiles give up to 12 slots that need no switching. Each secondary user adds 4 more.
+Removing a device or user that holds a registered account requires moving the account first.
+
+## Settings
+
+One policy, in one file, shown and edited on a console settings page:
+
+- `appPreference`: `business` or `whatsapp` for new connections (default `business`), with a per-bot override.
+  Moving a bot between apps already exists.
+- `accountsPerApp`: 1 or 2. Two is the default. One keeps each account in its own app process, so one app's crash,
+  update or logout touches one account, at about 0.14 GB per extra app process.
+- `usersPerDevice` and `runningUsersPerDevice`: how many Android users a device may have, and how many may run.
+  `usersPerDevice` above 4 needs `fw.max_users` set at boot.
+- `memoryBudgetPerDevice` and `hostMemoryFloor`: the service refuses to start a user or a device that would cross
+  either, and the console says why.
+- `maxDevices`: 1 today.
+- Account tier: `critical` for accounts that other systems depend on, such as an MFA sender. A critical account is
+  placed only on a kind that starts with Android (owner or profile), and moving it needs an explicit operator
+  confirmation that names what depends on it.
+
+"Performance" and "isolation" are two settings of the same policy, not two modes:
+
+- Density: high `usersPerDevice` and `accountsPerApp: 2`, one device.
+- Isolation: low `usersPerDevice`, `accountsPerApp: 1`, more devices.
+
+## Placement
+
+For a new connection or a move, the service picks the first free slot of the wanted app in this order:
+
+1. a user that is already running: owner, work profile, clone profile, then running secondary users;
+2. a stopped secondary user, if starting it stays within `runningUsersPerDevice` and the memory budget;
+3. a new secondary user, if `usersPerDevice` and the memory budget allow;
+4. a new device, if `maxDevices` allows.
+
+If the preferred app has no slot, the other app is used only when the bot's override allows it. Critical accounts
+stop at step 1. Every step runs under the existing device lock, so placement waits for links and relinks rather
+than competing with them.
+
+## Lifecycle
+
+- At Android start, Android starts the owner and its profiles. The service starts each secondary user that holds
+  accounts and brings it to the front once to open its apps, then returns to the owner. This is a warm-up after
+  every start (backups and restarts included), not a recurring rotation.
+- Users that are kept running need no visits. A user that is stopped on purpose, to save memory, must be started
+  and opened before WhatsApp's primary check-in limit (documented as 14 days without the primary online), with a
+  safety margin.
+- Creating a user: create it, install both apps for it (`pm install-existing`), grant the permissions the journeys
+  need, warm it up.
+
+## Capacity view
+
+A console page listing, per device and Android user: kind, running or stopped, slots used and free per app, and
+memory used against the budget. Placement refusals appear there with their reason.
+
+## Open questions, and how to settle them
+
+1. Can an account be registered in a clone profile? A registration test on a spare number.
+2. What happens on a user switch with more than 3 users running? One switch with 4 running, watching which user
+   Android stops.
+3. Does WhatsApp start by itself in a secondary user after that user is started, without a visit? One Android
+   restart with a test user that had the apps opened before.
+4. Is the 14-day rule enforced as documented? It needs a number whose linked devices can be lost for two weeks: a
+   stopped user holding a spare test account, checked daily.
+5. Where does `fw.max_users` persist on Waydroid? Waydroid's base properties file is the likely place; verify it
+   survives a restart.
+
+## Build order
+
+1. The policy file, the settings page, `appPreference` and the capacity view. Nothing changes on the device.
+2. Clone profiles: settle question 1, then let placement use them. This takes a device to 12 slots without
+   switching.
+3. Secondary users: settle questions 2, 3 and 5, then automate creation and warm-up.
+4. More devices, only for isolation or a second host.

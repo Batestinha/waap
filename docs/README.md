@@ -48,6 +48,7 @@ the console, signing in, backups, updating and how the parts fit together.
 
 | Document | What it covers |
 | --- | --- |
+| [Primary device pool](primary-device-pool.md) | Proposal: how the primary device grows, with measured costs per Android user and per Android. |
 | [Whatsmeow stream watchdog](whatsmeow-stream-watchdog.md) | Heartbeats, reconnects and the inbound message ledger. |
 | [WhatsApp private probes](whatsapp-private-probes.md) | The managed compatibility layer for WhatsApp Web internals. |
 | [Whatsmeow reconstruction](../ops/vendor/whatsmeow/README.md) | The pinned upstream module and the local patch set. |
