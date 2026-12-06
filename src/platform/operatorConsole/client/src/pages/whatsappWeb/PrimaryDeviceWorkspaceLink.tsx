@@ -72,7 +72,9 @@ export function PrimaryDeviceWorkspaceLink(props: { whatsAppSessionId: string; o
           ? <Alert type="info" showIcon message="The primary device is entering WhatsApp's link code. This takes a minute or two; WhatsApp Web closes and opens again." />
           : null;
   if (props.banner) {
-    return <Alert type="info" showIcon className="whatsapp-web-primary-device-link"
+    // A strip above the viewer on wide screens only: on a phone it would push the viewer down (the session
+    // information popover keeps the same button there).
+    return <Alert type="info" showIcon className="whatsapp-web-primary-device-banner"
       message="Showing a QR code? The account's primary device can link WhatsApp Web, no scan needed."
       description={outcome}
       action={button} />;
