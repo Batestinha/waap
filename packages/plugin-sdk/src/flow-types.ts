@@ -25,6 +25,11 @@ export interface FlowOption {
   id?: string | undefined;
   label: string;
   description?: string | undefined;
+  /**
+   * Core API 0.3.68. A staged image the plugin owns that shows this option. When every option of a private choice
+   * has one, WABP may show the choice as an image carousel (two to ten options); otherwise as an ordinary choice.
+   */
+  imageId?: string | undefined;
   value: unknown;
   /** Exact text shortcuts accepted in addition to the displayed label and number. */
   replyAliases?: string[] | undefined;
@@ -49,8 +54,13 @@ export interface FlowStepNavigation {
 export interface FlowStep {
   id: string;
   kind: FlowStepKind;
+  /**
+   * @deprecated Core API 0.3.68: ignored. The engine sends every confirmation it can as a native tap, and typed
+   * CONFIRM always works.
+   */
   confirmationMode?: 'typed' | 'tap' | undefined;
   introduction?: FlowOutput | ((state: FlowState) => FlowOutput | undefined) | undefined;
+  /** @deprecated Core API 0.3.68: give each option an `imageId` instead and WABP decides whether to show a carousel. */
   carousel?: { cards: Array<{ imageId: string; description: string; optionIds: string[] }> } | undefined;
   fields?: FlowFormField[] | undefined;
   prompt: string;

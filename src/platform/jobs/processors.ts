@@ -217,6 +217,7 @@ async function main(): Promise<void> {
     async ({ session }) => i18n.translatorForIdentity(session.identityId, session.scopeId),
     identityAddresses
   );
+  flowEngine.useNativeControlPolicy(() => runtimeConfig.cachedNativeControlPolicy());
   const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const pluginCommunityOperations = createPluginCommunityOperations({
     db: prisma,

@@ -7,6 +7,7 @@ import { executeNativeOnce } from '../../platform/operatorConsole/nativeOperatio
 import { parseSerializedWhatsAppMessageId } from '../../platform/transport/messageIds';
 import { FLOW_COMPLETION_APPROVAL } from './flowCompletion';
 import { nativeFlowPrompt, nativeFlowStanza, nativeRequestKey, nativeReplySelection, savedFlowReply, type HostFlowPromptInput } from './nativeFlowPrompt';
+import { DEFAULT_NATIVE_CONTROL_POLICY, nativeControlType, type NativeControlPolicy } from '../../platform/whatsappControls/nativeControlPolicy';
 import { randomUUID } from 'node:crypto';
 import { CommandConversationService, commandConversationExecution } from '../router/commandConversation';
 import { silentlyExpires } from './promptLifecyclePolicy';
@@ -257,7 +258,8 @@ export class FlowPromptManager {
       const backControlSubject = normalized.visibleOptions.some((option) => option.control)
         ? parseRuntimeBoundPromptSubjectType(normalized.subjectType)
         : undefined;
-      const deliveryPlan = previous ? undefined : await buildFlowPromptDeliveryPlan(normalized, deliveryKey, transport, this.identityAddresses);
+      const deliveryPlan = previous ? undefined
+        : await buildFlowPromptDeliveryPlan(normalized, deliveryKey, transport, this.identityAddresses, await this.readNativeControlPolicy());
       flowPrompt = await this.db.$transaction(async (tx) => {
         const sessions = await tx.$queryRaw<Array<{
           id: string;
@@ -305,7 +307,8 @@ export class FlowPromptManager {
           normalized,
           deliveryKey,
           transport,
-          this.identityAddresses
+          this.identityAddresses,
+          await this.readNativeControlPolicy()
         );
         try {
           flowPrompt = await this.db.flowPrompt.create({
@@ -652,6 +655,13 @@ export class FlowPromptManager {
    * text, and resends a native form or tap confirmation as typed replies; true when it resent the step.
    */
   onNativeUnseen?: (prompt: FlowPrompt) => Promise<boolean>;
+  /** The account's native control setting; every type is on when none is wired. */
+  nativeControlPolicy?: () => Promise<NativeControlPolicy>;
+
+  async readNativeControlPolicy(): Promise<NativeControlPolicy> {
+    // The setting changes only how a question looks, so an unreadable setting keeps the defaults.
+    return this.nativeControlPolicy ? this.nativeControlPolicy().catch(() => DEFAULT_NATIVE_CONTROL_POLICY) : DEFAULT_NATIVE_CONTROL_POLICY;
+  }
 
   async recoverNativeReplies(transport: TransportAdapter): Promise<void> {
     if (!this.runtimeBindingId || !this.db.flowPrompt?.findMany) return;
@@ -2178,7 +2188,8 @@ async function buildFlowPromptDeliveryPlan(
   input: NormalizedFlowPromptPromptInput,
   deliveryKey: string,
   transport: TransportAdapter,
-  identityAddresses: Pick<IdentityAddressService, 'resolve'>
+  identityAddresses: Pick<IdentityAddressService, 'resolve'>,
+  nativeControls: NativeControlPolicy = DEFAULT_NATIVE_CONTROL_POLICY
 ): Promise<FlowPromptDeliveryPlan> {
   if (input.privateDeliveryFallback && input.recipientWids.length !== 1) {
     throw new Error('FlowPrompt private delivery fallback requires exactly one recipient.');
@@ -2246,11 +2257,19 @@ async function buildFlowPromptDeliveryPlan(
     const supportedTarget = /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(targetChatId) || (carousel && targetChatId.endsWith('@g.us'));
     const nativeEligible = !input.nativeRefused && (carousel ? transport.sendNativeWebMessage : transport.sendNativePrompt) && input.presentation === 'auto' &&
       supportedTarget && input.recipientWids.length === 1 && input.eligibleVoterIdentityIds.length === 1 &&
-      !hasFreeText && !input.resultPrompt && input.selectionRule === PollSelectionRule.SINGLE &&
+      // An open choice goes native only as buttons, which every WhatsApp client shows. A list WhatsApp Web cannot
+      // show would hide the question, and the person's typed reply would be taken as their own answer.
+      (!hasFreeText || input.visibleOptions.length <= 3) && !input.resultPrompt && input.selectionRule === PollSelectionRule.SINGLE &&
       !input.mentionedWids.length && Object.keys(input.questionSendOptions ?? {}).every(k => ['idempotencyKey','requiredRemoteChatId'].includes(k));
-    const content = nativeEligible && nativeFlowPrompt({
-      binding: input.binding, spec: input.nativeSpec, question: input.question, options: input.visibleOptions, t: input.t
-    });
+    const built = nativeEligible ? nativeFlowPrompt({
+      binding: input.binding, spec: input.nativeSpec, options: input.visibleOptions, t: input.t,
+      question: hasFreeText ? [input.question, input.t('core.flow.native.typeOwn')].join('\n\n') : input.question
+    }) : undefined;
+    // An operator can turn a control type off for the account: the question is then planned as if it were not native.
+    // The engine has already applied the setting to the forms and confirmations it passes in.
+    const builtType = built && (!input.nativeSpec || carousel) ? nativeControlType(built) : undefined;
+    const turnedOff = builtType !== undefined && !nativeControls[builtType];
+    const content = turnedOff ? undefined : built;
     const renderable = content && (content.prompt.kind !== 'carousel' ||
       await transport.canRenderNativeCarousel?.(targetChatId, content.prompt.cards.map(card => card.imageId)).catch(() => false));
     if (content && renderable) {
@@ -2262,7 +2281,7 @@ async function buildFlowPromptDeliveryPlan(
         messageKind: 'native', content, questionAnchor: true });
       continue;
     }
-    if (carousel || input.nativeRefused || (nativeEligible && input.visibleOptions.length <= 10)) {
+    if (carousel || input.nativeRefused || (nativeEligible && !turnedOff && input.visibleOptions.length <= 10)) {
       // Native controls are always on; 'native_unqualified' now only records a prompt without a runtime binding.
       const reason = carousel ? 'carousel_unavailable' : input.binding ? 'native_content_limits' : 'native_unqualified';
       presentationDecisions[presentationDecisions.length - 1] = { ...decision, reason };

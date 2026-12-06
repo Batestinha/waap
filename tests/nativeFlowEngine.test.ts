@@ -16,7 +16,8 @@ import {
   type FlowFormField
 } from '../packages/plugin-sdk/src/flow-form';
 import { resolveFlowFormSubmission, resolveFlowStepInput } from '../packages/plugin-sdk/src/flow-input';
-import type { FlowDefinition, FlowState } from '../packages/plugin-sdk/src/flow-types';
+import type { FlowDefinition, FlowState, FlowStep } from '../packages/plugin-sdk/src/flow-types';
+import { DEFAULT_NATIVE_CONTROL_POLICY } from '../src/platform/whatsappControls/nativeControlPolicy';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import { TransportDeliveryError } from '../src/platform/transport/transportErrors';
 import { PrivateMessageHeldError } from '../src/platform/transport/privateMessageSafety';
@@ -244,6 +245,10 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
         typed: { id: 'typed', kind: 'confirmation', prompt: 'Confirm' }
       }
     };
+    // The confirmation that follows is a native tap now: every later send gets a receipt.
+    transport.sendNativePrompt.mockReset().mockImplementation(async (chat, _prompt, key) => ({
+      messageId: 'true_' + chat + '_' + nativeFlowStanza(key)
+    }));
     transport.sendNativePrompt.mockImplementationOnce(async (chat, _prompt, key) => {
       response = incoming(chat, nativeFlowStanza(key), 'w1');
       expect(
@@ -387,7 +392,9 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
       steps: {
         pick: { id: 'pick', kind: 'choice', prompt: 'Pick', nextStepId: 'next',
           options: ['a', 'b', 'c', 'd'].map(value => ({ label: value.toUpperCase(), value })) },
+        // Its wording depends on the pick, so no form can predict it: the list goes alone.
         next: { id: 'next', kind: 'choice', prompt: 'Next', nextStepId: 'done',
+          promptForState: state => `Next after ${String(state.data.pick)}`,
           options: [{ label: 'E', value: 'e' }, { label: 'F', value: 'f' }] },
         done: { id: 'done', kind: 'text', prompt: 'Done' }
       }
@@ -483,5 +490,121 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     await engine.handleFlowInput(typed(peer, '1'), '1');
     expect((await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson)
       .toMatchObject({ currentStepId: 'confirmation', data: { survey: { one: 'b', many: ['c'] } } });
+  });
+  const pick = (id: string, values: string[], nextStepId: string, extra: Partial<FlowStep> = {}): FlowStep => ({
+    id, kind: 'choice', prompt: id + '?', nextStepId, options: values.map((value) => ({ label: value.toUpperCase(), value })), ...extra
+  });
+  const formReply = (parent: string, answers: Record<string, string | string[]>) => ({
+    ...incoming(peer, parent, ''), payload: undefined,
+    nativeContent: { kind: 'form-response', form: 'form_message', parentId: parent, answers }
+  }) as unknown as NormalizedMessage;
+  async function startCapturing(def: FlowDefinition) {
+    engine.register(def);
+    const sent: Array<{ prompt: { kind: string; fields?: unknown[] }; parent: string }> = [];
+    transport.sendNativePrompt.mockReset().mockImplementation(async (chat, prompt, key) => {
+      const parent = nativeFlowStanza(key);
+      sent.push({ prompt, parent });
+      return { messageId: 'true_' + chat + '_' + parent };
+    });
+    await db.flowSession.deleteMany({ where: { runtimeBindingId: binding } });
+    const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
+    const state = async () => (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
+    const answer = async (message: NormalizedMessage) => {
+      const observed = await manager.observeNativeReply(message, transport);
+      expect(observed).toMatchObject({ handled: true, locked: true });
+      if (observed.handled && observed.locked) expect(await engine.dispatchPromptLock(observed.lock, transport)).toBe(true);
+    };
+    return { flowSessionId, sent, state, answer };
+  }
+  const bundled = (flowType: string): FlowDefinition => ({
+    t, flowType: binding + flowType, initialStepId: 'span', context: 'private', timeoutMinutes: 10,
+    steps: { span: pick('span', ['day', 'multi'], 'place'), place: pick('place', ['a', 'b', 'c'], 'done'), done: { id: 'done', kind: 'text', prompt: 'Done' } }
+  });
+  it('sends choice questions every answer leads to as one native form, and applies it like separate taps', async () => {
+    const run = await startCapturing(bundled('-bundle'));
+    expect(run.sent.map(({ prompt }) => prompt)).toEqual([expect.objectContaining({
+      kind: 'inline-form', fields: [expect.objectContaining({ id: 'f1', label: 'span?' }), expect.objectContaining({ id: 'f2', label: 'place?' })]
+    })]);
+    await run.answer(formReply(run.sent[0]!.parent, { f1: 'c2', f2: 'c3' }));
+    const state = await run.state();
+    expect(state).toMatchObject({ currentStepId: 'done', history: ['span', 'place'], data: { span: ['multi'], place: ['c'] } });
+    expect(state.navigationStack?.map((checkpoint) => checkpoint.stepId)).toEqual(['span', 'place']);
+    expect(state.data.__coreFormBundle).toBeUndefined();
+  });
+  it('asks the rest of an engine form one question at a time when it comes back without its first answer', async () => {
+    const run = await startCapturing(bundled('-bundle-partial'));
+    await run.answer(formReply(run.sent[0]!.parent, { f2: 'c1' }));
+    expect(await run.state()).toMatchObject({ currentStepId: 'span', data: { __coreAskAlone: ['span', 'place'] } });
+    expect(run.sent.map(({ prompt }) => prompt.kind)).toEqual(['inline-form', 'buttons']);
+    await run.answer(incoming(peer, run.sent[1]!.parent, 'w1'));
+    // Asked alone, place also offers Back: four choices make a list, Back first.
+    expect(run.sent.map(({ prompt }) => prompt.kind)).toEqual(['inline-form', 'buttons', 'list']);
+    await run.answer({ ...incoming(peer, run.sent[2]!.parent, 'w3'),
+      payload: { version: 1, kind: 'interactive_response', response: { controlType: 'list', selectedId: 'w3' } } } as NormalizedMessage);
+    expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { span: ['day'], place: ['b'] } });
+  });
+  it('lets WABP choose a tap confirmation, unless the account turned the confirm button off', async () => {
+    const def: FlowDefinition = {
+      t, flowType: binding + '-confirm', initialStepId: 'sure', context: 'private', timeoutMinutes: 10,
+      steps: { sure: { id: 'sure', kind: 'confirmation', prompt: 'Sure?' } }
+    };
+    const tapped = await startCapturing(def);
+    expect(tapped.sent.map(({ prompt }) => prompt.kind)).toEqual(['buttons']);
+    await tapped.answer(incoming(peer, tapped.sent[0]!.parent, 'w1'));
+    expect((await db.flowSession.findUniqueOrThrow({ where: { id: tapped.flowSessionId } })).status).toBe('COMPLETED');
+    engine.useNativeControlPolicy(async () => ({ ...DEFAULT_NATIVE_CONTROL_POLICY, confirmation: false }));
+    try {
+      const typedRun = await startCapturing(def);
+      expect(typedRun.sent).toEqual([]);
+      expect((await typedRun.state()).promptDelivery).toMatchObject({ confirmationMode: 'typed' });
+      expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: expect.stringContaining('Sure?') } });
+    } finally {
+      engine.useNativeControlPolicy(async () => DEFAULT_NATIVE_CONTROL_POLICY);
+    }
+  });
+  it('plans a question as if it were not native when the account turned that control type off', async () => {
+    manager.nativeControlPolicy = async () => ({ ...DEFAULT_NATIVE_CONTROL_POLICY, buttons: false });
+    try {
+      const input = {
+        purpose: binding, question: 'Turned off', options: [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }],
+        recipientWids: [peer], eligibleVoterIdentityIds: [actor], questionSendOptions: { idempotencyKey: randomUUID() }, announceLock: false
+      };
+      transport.sendNativePrompt.mockReset();
+      await manager.prompt(input, transport);
+      expect(transport.sendNativePrompt).not.toHaveBeenCalled();
+      const prompt = await db.flowPrompt.findFirstOrThrow({ where: { deliveryKey: input.questionSendOptions.idempotencyKey } });
+      const decision = parseFlowPromptDeliveryPlan(prompt.deliveryPlanJson)?.presentationDecisions[0];
+      expect(decision?.mode).not.toBe('buttons');
+      expect(decision?.reason).not.toBe('native_content_limits');
+    } finally {
+      delete manager.nativeControlPolicy;
+    }
+  });
+  it('shows options that have pictures as a carousel, never inside an engine form', async () => {
+    const image = (n: number) => 'true_' + peer + '_IMG' + n;
+    const def: FlowDefinition = {
+      t, flowType: binding + '-pictures', initialStepId: 'crag', context: 'private', timeoutMinutes: 10,
+      steps: {
+        crag: pick('crag', [], 'level', { options: [
+          { label: 'North', value: 'n', imageId: image(1), description: 'Shady wall' },
+          { label: 'South', value: 's', imageId: image(2) }
+        ] }),
+        level: pick('level', ['easy', 'hard'], 'done'),
+        done: { id: 'done', kind: 'text', prompt: 'Done' }
+      }
+    };
+    const web = vi.fn(async (chat: string, _message: unknown, stanza?: string) => ({ messageId: 'true_' + chat + '_' + stanza }));
+    Object.assign(transport, { sendNativeWebMessage: web, canRenderNativeCarousel: vi.fn(async () => true) });
+    try {
+      const run = await startCapturing(def);
+      expect(run.sent).toEqual([]);
+      expect(web).toHaveBeenCalledTimes(1);
+      expect(web.mock.calls[0]![1]).toMatchObject({ kind: 'carousel', body: 'crag?', cards: [
+        { imageId: image(1), description: 'Shady wall', choices: [{ title: 'North' }] },
+        { imageId: image(2), description: 'South', choices: [{ title: 'South' }] }
+      ] });
+    } finally {
+      Object.assign(transport, { sendNativeWebMessage: undefined, canRenderNativeCarousel: undefined });
+    }
   });
 });

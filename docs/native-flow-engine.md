@@ -1,18 +1,22 @@
 # Native WhatsApp inputs in guided flows
 
-WABP core API 0.3.65 and plugin SDK 0.3.76 add native presentations to the existing flow engine. Every account uses them, and there is no per-account setting. An existing plugin can use native choice menus without a new plugin release.
+WABP core API 0.3.65 and plugin SDK 0.3.76 add native presentations to the existing flow engine. A plugin declares what it asks; WABP decides how each question appears (Core API 0.3.68). An existing plugin gets native controls without a new plugin release.
 
 ## When native controls are used
 
-Native controls are always on. The engine sends one whenever the chat, the question and a connected provider allow it, and otherwise uses the paths in the table below. Native sends follow the selected account's message pacing settings.
+The engine sends a native control whenever the chat, the question and a connected provider allow it, and otherwise uses the paths in the table below. Native sends follow the selected account's message pacing settings.
 
-| Author's intent | Delivery |
+An operator can turn each control type off for an account on its **Delivery** settings page, under **Native WhatsApp controls**: buttons, lists, forms, picture cards and the confirm button. All are on by default. Turning one off changes only how questions look: the engine asks the same question as a poll, as numbered text, one question at a time, or with a typed `CONFIRM`.
+
+| What the plugin asks | How WABP presents it |
 |---|---|
 | One private choice | Buttons for one to three visible options, a list for four to ten. Back, Keep and Skip count toward those totals. Other sizes and unsupported content follow the existing presentation policy. |
-| Free text, multiple selections, group menus, explicit text or actual polls | The engine uses its existing input and delivery paths. |
-| Formal confirmation | The user types `CONFIRM`. Set `confirmationMode: 'tap'` on an individual confirmation step to send a single confirmation button instead. |
+| Several private choice questions in a row | One native form, when every possible answer leads to the same next question and that question reads the same whatever was answered. See [Engine-chosen forms](#engine-chosen-forms). |
+| A choice that also accepts the person's own words | Buttons for one to three options, with a line saying they may type their own answer. With more options it is asked as text, since WhatsApp Web can't show lists. |
+| Multiple selections, group menus, explicit text or actual polls | The engine uses its existing input and delivery paths. |
+| Formal confirmation | One Confirm button wherever it can be sent; a typed `CONFIRM` always works too. Otherwise the person types `CONFIRM`. `confirmationMode` is deprecated and ignored. |
 | Form | The recipient gets a native ChoicePicker form. If no connected provider can send it, the flow asks for the same fields in order. |
-| Visual choice | Add `step.carousel.cards` with the source `imageId`, description and offered `optionIds`. Give the corresponding options stable `id` values. The linked Web provider must resolve the images in the destination chat. When preflight fails the ordinary choice menu runs. |
+| Options with pictures | Give every option an `imageId` (and optionally a `description`): two to ten such options appear as a carousel, one card per option. The linked Web provider must resolve the images in the destination chat; otherwise the ordinary choice menu runs. `step.carousel` still works but is deprecated. |
 
 A choice menu freezes its offered IDs, original values and destination before dispatch. The engine correlates the response to the runtime binding, sender, chat, parent stanza and current step delivery. Android may return a template-button response for a native quick reply. Late taps from a prior visit and archive replay cannot advance the flow. An uncertain send holds the existing prompt for reconciliation using its original parent or a validated recipient reply.
 
@@ -21,6 +25,12 @@ A choice menu freezes its offered IDs, original values and destination before di
 - **Refused by WhatsApp:** a choice is sent as a poll or numbered text instead, and a form or tap confirmation continues as typed replies.
 - **Form submitted with fields left empty:** WhatsApp can't make fields required, so the engine keeps the valid answers and asks for the rest as typed questions.
 - **Not displayed:** WhatsApp Web, for example, can't show native lists. The only sign is that the person types something the control doesn't accept. The engine then sends the step once more as text: numbered options for a choice (a late tap still counts), typed questions for a form, or a typed `CONFIRM` for a confirmation. The rest of that session uses text.
+
+## Engine-chosen forms
+
+When a private flow reaches a choice question, the engine looks ahead before sending it. It tries the possible answers to that question (each option, and for a multiple choice also all options together), then to each following one, and adds the next question to a single native form only if all those answers lead to it and it reads the same under each of them. It stops at a question with pictures, mentions or more than ten options, at one offering both Skip and Keep, after twenty questions, and wherever the next question depends on what was answered. Two or more questions are sent as one form; otherwise the question is asked as usual.
+
+On submit, the engine applies the answers in order exactly as separate taps would be applied, with the same values, navigation checkpoints and Back history. Before each answer it checks that the flow is at that question and that the question still reads as it was shown. An empty field means Skip or Keep where the question offers one. At the first missing or changed answer the engine keeps what it applied and asks the rest one question at a time, for the rest of the session. Every answer used was therefore given to exactly the question the flow would have asked at that moment.
 
 ## Forms and media
 
