@@ -18,16 +18,40 @@ export class ServiceError extends Error {
   }
 }
 
+/** Who holds the device: a UI journey of this sidecar, or the viewport (showing an account, or a person in control). */
+export type DeviceHolder = 'journey' | 'viewport-show' | 'viewport-control';
+
 /** One device, one UI journey at a time. Waiting is bounded: pairing codes expire. */
 class DeviceLock {
   private tail: Promise<void> = Promise.resolve();
-  private held = false;
+  private held: DeviceHolder | null = null;
+  private readonly listeners = new Set<(holder: DeviceHolder | null) => void>();
 
   get busy(): boolean {
+    return this.held !== null;
+  }
+
+  get holder(): DeviceHolder | null {
     return this.held;
   }
 
-  async run<T>(waitMs: number, task: () => Promise<T>): Promise<T> {
+  onChange(listener: (holder: DeviceHolder | null) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private set(holder: DeviceHolder | null): void {
+    this.held = holder;
+    for (const listener of this.listeners) {
+      try {
+        listener(holder);
+      } catch {
+        // A listener never decides whether the device step runs.
+      }
+    }
+  }
+
+  async run<T>(waitMs: number, task: () => Promise<T>, holder: DeviceHolder = 'journey'): Promise<T> {
     let release!: () => void;
     const previous = this.tail;
     this.tail = new Promise<void>((resolve) => { release = resolve; });
@@ -42,11 +66,11 @@ class DeviceLock {
       void previous.then(release);
       throw new ServiceError(409, 'busy', 'The primary device is busy with another step.');
     }
-    this.held = true;
+    this.set(holder);
     try {
       return await task();
     } finally {
-      this.held = false;
+      this.set(null);
       release();
     }
   }
@@ -75,12 +99,45 @@ export class PrimaryDeviceService {
   ) {}
 
   /** Holds the device for one step, after making sure adb reaches it. */
-  private device<T>(waitMs: number, task: () => Promise<T>): Promise<T> {
+  private device<T>(waitMs: number, task: () => Promise<T>, holder: DeviceHolder = 'journey'): Promise<T> {
     return this.lock.run(waitMs, async () => {
       const state = await this.adb.ensureConnected().catch(() => 'offline' as const);
       if (state !== 'device') throw new ServiceError(503, 'device-unreachable', `The primary device is ${state}.`);
       return task();
-    });
+    }, holder);
+  }
+
+  /** Who holds the device now, and when that changes (the viewport stops frames during other steps). */
+  deviceHolder(): DeviceHolder | null {
+    return this.lock.holder;
+  }
+
+  onDeviceHolder(listener: (holder: DeviceHolder | null) => void): () => void {
+    return this.lock.onChange(listener);
+  }
+
+  /**
+   * Brings the account of `number` to the front for the viewport and proves it on its profile page,
+   * ending on its chat list. Returns the slot that holds it.
+   */
+  async showAccount(number: string, waitMs = LINK_LOCK_WAIT_MS): Promise<Slot> {
+    const slot = this.inventory.holding(number);
+    if (!slot || slot.state !== 'registered') throw new ServiceError(404, 'not-held', 'No slot on the primary device holds this number.');
+    if (this.waitingJobFor(slot)) throw new ServiceError(409, 'busy', 'A registration is waiting in the same WhatsApp app.');
+    await this.device(waitMs, () => this.journeys.forApp(slot.app).present(slot.androidUser, number), 'viewport-show');
+    return slot;
+  }
+
+  /**
+   * Holds the device for a person in the viewport until `released` settles. Resolves once held;
+   * refuses with `busy` when another step keeps it past `waitMs`.
+   */
+  async holdForViewport(waitMs: number, released: Promise<void>): Promise<void> {
+    let acquired!: () => void;
+    const held = new Promise<void>((resolve) => { acquired = resolve; });
+    const run = this.lock.run(waitMs, async () => { acquired(); await released; }, 'viewport-control');
+    run.catch(() => undefined);
+    await Promise.race([held, run]);
   }
 
   journal(op: string, outcome: string, detail = ''): void {

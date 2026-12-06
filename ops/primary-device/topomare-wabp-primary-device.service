@@ -4,7 +4,7 @@ Requires=docker.service
 # An emergency stop or restart of WABP covers the sidecar too. The device itself
 # (wabp-primary-session.service) keeps running: linked providers do not need this sidecar.
 PartOf=topomare-wabp.service
-After=docker.service topomare-wabp.service wabp-primary-session.service
+After=docker.service topomare-wabp.service wabp-primary-session.service wabp-primary-viewport.service
 RequiresMountsFor=/etc/topomare
 
 [Service]
