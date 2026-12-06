@@ -10,6 +10,7 @@ import {
   registrationPinSchema,
   registrationRequestSchema,
   viewportControlRequestSchema,
+  viewportDisplayRequestSchema,
   viewportInputRequestSchema,
   viewportOpenRequestSchema
 } from '../../primary-device-protocol/src';
@@ -56,7 +57,7 @@ export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewpor
       const path = url.pathname;
       const method = request.method ?? 'GET';
       const registration = /^\/registrations\/([0-9a-f-]{36})(\/(code|pin|cancel))?$/.exec(path);
-      const viewportSession = /^\/viewport\/sessions\/([0-9a-f-]{36})(\/(control|input|stream))?$/.exec(path);
+      const viewportSession = /^\/viewport\/sessions\/([0-9a-f-]{36})(\/(control|input|stream|display))?$/.exec(path);
       try {
         // The container health check: the process answers. Never touches the device.
         if (method === 'GET' && path === '/health') return send(response, 200, { ok: true });
@@ -106,6 +107,10 @@ export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewpor
           if (method === 'POST' && action === 'input') {
             const input = parse(viewportInputRequestSchema, await body(request, MAX_INPUT_BODY));
             return send(response, 200, await viewport.input(id!, input.events));
+          }
+          if (method === 'POST' && action === 'display') {
+            const input = parse(viewportDisplayRequestSchema, await body(request));
+            return send(response, 200, viewport.setDisplay(id!, input));
           }
         }
         send(response, 404, { error: 'not-found', message: `No route ${method} ${path.replace(/\d{6,}/g, '<n>')}.` });

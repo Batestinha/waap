@@ -28,7 +28,11 @@ async function until(what: string, check: () => boolean, ms = 3_000, detail: () 
 /** The host bridge as the sidecar sees it: hello, frames while watched, input records collected. */
 class FakeBridge {
   readonly messages: Array<{ type: string; payload: Buffer }> = [];
+  /** Sizes asked for, in order; the output's size follows when resizable. */
+  readonly resizes: string[] = [];
   watching = false;
+  width = 720;
+  height = 1600;
   private client: Socket | null = null;
   private readonly server = createServer((socket) => {
     this.client = socket;
@@ -42,14 +46,28 @@ class FakeBridge {
         buffer = buffer.subarray(4 + length);
         if (type === 'W') this.watching = true;
         if (type === 'X') this.watching = false;
+        if (type === 'S') this.resized(payload.readUInt16LE(0), payload.readUInt16LE(2));
         this.messages.push({ type, payload });
       }
     });
     socket.on('error', () => undefined);
-    this.send('H', Buffer.from(JSON.stringify({ protocol: 1, width: 720, height: 1600, input: true })));
+    this.send('H', Buffer.from(JSON.stringify({ protocol: 1, width: this.width, height: this.height, input: true, ...(this.resizable ? { resize: true } : {}) })));
   });
 
-  constructor(readonly path: string) {}
+  constructor(readonly path: string, private readonly resizable = false) {}
+
+  private resized(width: number, height: number): void {
+    this.resizes.push(`${width}x${height}`);
+    if (this.resizable) {
+      this.width = width;
+      this.height = height;
+    }
+    const answer = Buffer.alloc(8);
+    answer.writeUInt16LE(this.width, 0);
+    answer.writeUInt16LE(this.height, 2);
+    answer.writeUInt32LE(this.resizable ? 0 : 1, 4);
+    this.send('R', answer);
+  }
 
   listen(): Promise<void> {
     return new Promise((resolve) => this.server.listen(this.path, resolve));
@@ -135,13 +153,13 @@ test('viewport: shows the proved account, relays frames, holds the device while 
     present: async (_user: number, number: string) => { await sleep(20); presented.push(number); },
     linkedDevices: async () => { linkedDevicesRan++; await sleep(50); return []; }
   };
-  const adb = { ensureConnected: async () => 'device' as const };
+  const adb = { ensureConnected: async () => 'device' as const, shellOk: async () => '' };
   const inventory = new Inventory(join(dir, 'inventory.json'), [0]);
   inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [{ name: 'Bot', digits: NUMBER }] });
   const service = new PrimaryDeviceService(adb as never, { forApp: () => journey } as never, inventory, 'test', join(dir, 'journal.log'));
   let viewport: Viewport | undefined;
   const relay = new ViewportBridge(bridge.path, Viewport.bridgeHandlers(() => viewport, () => undefined));
-  viewport = new Viewport(relay, service);
+  viewport = new Viewport(relay, service, { width: 720, height: 1600 }, 0);
   relay.start();
   const server = createPrimaryDeviceServer(service, viewport);
   const socket = join(dir, 'pd.sock');
@@ -149,7 +167,7 @@ test('viewport: shows the proved account, relays frames, holds the device while 
   try {
     await until('the bridge hello', () => relay.connected);
     const status = await call(socket, 'GET', '/viewport');
-    assert.deepEqual(status.json, { available: true, width: 720, height: 1600, input: true, session: null });
+    assert.deepEqual(status.json, { available: true, width: 720, height: 1600, input: true, resizable: false, session: null });
 
     assert.equal((await call(socket, 'POST', '/viewport/sessions', { number: '491519999999' })).status, 409, 'a number the device does not hold');
     const opened = await call(socket, 'POST', '/viewport/sessions', { number: NUMBER });
@@ -162,6 +180,12 @@ test('viewport: shows the proved account, relays frames, holds the device while 
     // Input before control is refused; nothing reaches the bridge.
     assert.deepEqual((await call(socket, 'POST', `/viewport/sessions/${id}/input`, { events: [{ kind: 'touch', action: 'down', x: 0.5, y: 0.5 }] })).json, { accepted: false });
     assert.equal(bridge.inputs().length, 0);
+
+    // A host whose Weston cannot resize keeps the display as it is.
+    const fixed = await call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 1280, height: 900, density: 160 });
+    assert.equal(fixed.status, 409);
+    assert.equal(fixed.json.error, 'fixed-size');
+    assert.deepEqual(bridge.resizes, []);
 
     const stream = await openStream(socket, id);
     await until('watch', () => bridge.watching);
@@ -221,6 +245,78 @@ test('viewport: shows the proved account, relays frames, holds the device while 
     stream.res.destroy();
     await until('unwatch', () => !bridge.watching);
     assert.equal((await call(socket, 'GET', '/viewport')).json.session, null);
+  } finally {
+    relay.stop();
+    server.closeAllConnections();
+    server.close();
+    bridge.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('viewport: the size a viewer asks for goes on the device while shown; device steps get the own size back', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pd-viewport-size-'));
+  const bridge = new FakeBridge(join(dir, 'viewport.sock'), true);
+  await bridge.listen();
+  const densities: string[] = [];
+  /** The display each step ran at: size and density. */
+  const seen: string[] = [];
+  const display = () => `${bridge.width}x${bridge.height}@${densities.at(-1) ?? 'own'}`;
+  const journey = {
+    present: async () => { seen.push(`present ${display()}`); await sleep(10); },
+    linkedDevices: async () => { seen.push(`journey ${display()}`); await sleep(30); return []; }
+  };
+  const adb = {
+    ensureConnected: async () => 'device' as const,
+    shellOk: async (args: string[]) => { assert.deepEqual(args.slice(0, 2), ['wm', 'density']); densities.push(args[2] === 'reset' ? 'own' : args[2]!); return ''; }
+  };
+  const inventory = new Inventory(join(dir, 'inventory.json'), [0]);
+  inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [{ name: 'Bot', digits: NUMBER }] });
+  const service = new PrimaryDeviceService(adb as never, { forApp: () => journey } as never, inventory, 'test', join(dir, 'journal.log'));
+  let viewport: Viewport | undefined;
+  const relay = new ViewportBridge(bridge.path, Viewport.bridgeHandlers(() => viewport, () => undefined));
+  viewport = new Viewport(relay, service, { width: 720, height: 1600 }, 0);
+  relay.start();
+  const server = createPrimaryDeviceServer(service, viewport);
+  const socket = join(dir, 'pd.sock');
+  await listen(server, socket);
+  try {
+    await until('the bridge hello', () => relay.connected);
+    // Connecting puts the display back as it starts, in case a previous run left it resized.
+    await until('the start-up restore', () => bridge.resizes.length === 1);
+    assert.deepEqual(bridge.resizes, ['720x1600']);
+    assert.equal((await call(socket, 'GET', '/viewport')).json.resizable, true);
+
+    const opened = await call(socket, 'POST', '/viewport/sessions', { number: NUMBER });
+    assert.equal(opened.json.state, 'shown');
+    const id = opened.json.id as string;
+    assert.deepEqual(seen, ['present 720x1600@own'], 'the account is proved at the own size');
+
+    assert.equal((await call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 2560, height: 1600, density: 160 })).status, 400, 'too many pixels');
+    const fitted = await call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 1280, height: 900, density: 160 });
+    assert.equal(fitted.status, 200);
+    await until('the size the viewer asked for', () => display() === '1280x900@160', 3_000, display);
+
+    // A device step gets the display's own size and density back before it runs, the viewer's after it.
+    await service.linkedDevices(NUMBER);
+    assert.equal(seen.at(-1), 'journey 720x1600@own');
+    await until('shown at the asked size again', () => viewport!.status().session?.state === 'shown' && display() === '1280x900@160', 3_000, display);
+    assert.equal(seen.at(-1), 'present 720x1600@own', 'the proof after the step ran at the own size too');
+
+    // Sizes asked for while busy wait for the account to be shown again; the latest wins.
+    const busyRun = service.linkedDevices(NUMBER);
+    await until('busy', () => viewport!.status().session?.state === 'busy');
+    await call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 800, height: 1000, density: 320 });
+    await call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 900, height: 1200, density: 320 });
+    assert.notEqual(display(), '900x1200@320');
+    await busyRun;
+    await until('the latest size', () => display() === '900x1200@320', 3_000, display);
+    assert.ok(!bridge.resizes.includes('800x1000'), 'a size replaced before it applied never reaches the host');
+
+    // The viewer closes: the display goes back to its own size and density.
+    assert.deepEqual((await call(socket, 'DELETE', `/viewport/sessions/${id}`)).json.state, 'closed');
+    await until('restored', () => display() === '720x1600@own', 3_000, display);
+    assert.equal((await call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 1280, height: 900, density: 160 })).status, 404);
   } finally {
     relay.stop();
     server.closeAllConnections();
