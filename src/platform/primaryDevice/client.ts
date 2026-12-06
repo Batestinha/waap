@@ -8,12 +8,19 @@ import {
   linkedDevicesSchema,
   registrationSchema,
   SUPPORTED_PRIMARY_DEVICE_PROTOCOLS,
+  viewportInputResultSchema,
+  viewportSessionSchema,
+  viewportStatusSchema,
+  ViewportStreamReader,
   type App,
   type Hello,
   type Inventory,
   type LinkCodeResult,
   type LinkedDevices,
-  type Registration
+  type Registration,
+  type ViewportInput,
+  type ViewportSession,
+  type ViewportStatus
 } from '../../../packages/primary-device-protocol/src';
 
 /** The sidecar answered with an error (it never echoes numbers or codes back). */
@@ -105,7 +112,72 @@ export class PrimaryDeviceClient {
     return this.request('POST', `/registrations/${encodeURIComponent(id)}/cancel`, registrationSchema, {}, 10_000);
   }
 
-  private request<T>(method: 'GET' | 'POST', path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, body?: unknown, timeoutMs = this.defaultTimeoutMs): Promise<T> {
+  /** The device's display for the console's viewer; null when this sidecar predates it. */
+  async viewport(): Promise<ViewportStatus | null> {
+    try {
+      return await this.request('GET', '/viewport', viewportStatusSchema, undefined, 5_000);
+    } catch (error) {
+      if (error instanceof PrimaryDeviceRequestError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  /** Brings the account of `number` to the front and proves it; takes as long as a device step. */
+  openViewport(number: string): Promise<ViewportSession> {
+    return this.request('POST', '/viewport/sessions', viewportSessionSchema, { number }, 150_000);
+  }
+
+  viewportControl(id: string, control: boolean): Promise<ViewportSession> {
+    return this.request('POST', `/viewport/sessions/${encodeURIComponent(id)}/control`, viewportSessionSchema, { control }, 20_000);
+  }
+
+  viewportInput(id: string, events: ViewportInput[]): Promise<{ accepted: boolean }> {
+    return this.request('POST', `/viewport/sessions/${encodeURIComponent(id)}/input`, viewportInputResultSchema, { events }, 20_000);
+  }
+
+  closeViewport(id: string): Promise<ViewportSession> {
+    return this.request('DELETE', `/viewport/sessions/${encodeURIComponent(id)}`, viewportSessionSchema, undefined, 10_000);
+  }
+
+  /**
+   * Frames, clipboard and session changes until the session ends (VIEWPORT_MESSAGE). The sidecar
+   * ends the session when this stream closes. Returns a function that closes it.
+   */
+  viewportStream(id: string, receive: (type: number, payload: Buffer) => void, ended: (error: Error | null) => void): () => void {
+    let done = false;
+    const finish = (error: Error | null) => {
+      if (done) return;
+      done = true;
+      ended(error);
+    };
+    const reader = new ViewportStreamReader(receive);
+    const req = http.request({ socketPath: this.socketPath, path: `/viewport/sessions/${encodeURIComponent(id)}/stream`, method: 'GET' }, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        finish(new PrimaryDeviceUnavailableError(`The primary device's display answered ${res.statusCode}.`));
+        return;
+      }
+      res.on('data', (chunk: Buffer) => {
+        try {
+          reader.push(chunk);
+        } catch (error) {
+          req.destroy();
+          finish(error as Error);
+        }
+      });
+      res.on('end', () => finish(null));
+      res.on('error', (error) => finish(error));
+      res.on('close', () => finish(null));
+    });
+    req.on('error', (error) => finish(new PrimaryDeviceUnavailableError(`The primary-device sidecar is not reachable: ${(error as NodeJS.ErrnoException).code ?? error.message}.`)));
+    req.end();
+    return () => {
+      done = true;
+      req.destroy();
+    };
+  }
+
+  private request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, body?: unknown, timeoutMs = this.defaultTimeoutMs): Promise<T> {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     return new Promise<T>((resolve, reject) => {
       const req = http.request({
