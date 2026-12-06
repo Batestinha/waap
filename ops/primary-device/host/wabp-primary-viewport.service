@@ -37,4 +37,6 @@ SystemCallArchitectures=native
 CapabilityBoundingSet=
 
 [Install]
-WantedBy=multi-user.target
+# Whatever starts the compositor (a boot, the session's Requires=, a restart) starts the bridge with it;
+# BindsTo= above stops it with the compositor. The backup job stops only the session and the container.
+WantedBy=multi-user.target wabp-primary-compositor.service
