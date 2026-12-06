@@ -31,8 +31,7 @@ function fake(options: { existingSession?: boolean } = {}): Fake {
     } as Fake['device'],
     providers: {
       whatsmeow: { linked: false, canUnlink: false },
-      baileys: { linked: false, canUnlink: false },
-      web: { linked: false, canUnlink: false }
+      baileys: { linked: false, canUnlink: false }
     } as Record<string, { linked: boolean; canUnlink: boolean }>
   };
   let now = Date.parse('2026-12-06T02:00:00Z');
@@ -151,11 +150,10 @@ describe('PrimaryDeviceOnboardingService', () => {
     expect(view.state).toBe('done');
     expect(view.providers).toEqual([
       { providerId: 'whatsmeow', state: 'linked' },
-      { providerId: 'baileys', state: 'linked' },
-      { providerId: 'web', state: 'linked' }
+      { providerId: 'baileys', state: 'linked' }
     ]);
     expect(view).toMatchObject({ whatsAppSessionId: 'session-new', whatsAppAccountId: 'account-1' });
-    expect(f.calls).toEqual(['new session whatsmeow', 'code whatsmeow on session-new', 'code baileys on session-new', 'code web on session-new']);
+    expect(f.calls).toEqual(['new session whatsmeow', 'code whatsmeow on session-new', 'code baileys on session-new']);
     expect(f.audits).toEqual(['operator_console.whatsapp.account.onboarded']);
     expect(f.logs.join('\n')).not.toContain(DIGITS);
   });
@@ -165,7 +163,7 @@ describe('PrimaryDeviceOnboardingService', () => {
     f.providers.whatsmeow = { linked: true, canUnlink: true };
     const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'Old bot' })).id, finished);
     expect(view.state).toBe('done');
-    expect(f.calls).toEqual(['code baileys on session-old', 'code web on session-old', 'start .env.old-bot']);
+    expect(f.calls).toEqual(['code baileys on session-old', 'start .env.old-bot']);
   });
 
   it('replaces stale primary credentials of an account it connected before', async () => {

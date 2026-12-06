@@ -80,7 +80,7 @@ describe('native WhatsApp controls', () => {
     for (const id of ['community.inviteLink.reset', 'group.inviteLink.reset', 'group.joinApproval',
       'community.generalChat.joinApproval', 'group.disappearingMessages', 'group.sendForAdminReview',
       'community.groupCreatePermission', 'community.memberAddPermission']) {
-      expect(nativeControlById(id)?.privateProbeId, id).toBeUndefined();
+      expect(nativeControlById(id), id).not.toHaveProperty('privateProbeId');
     }
   });
 

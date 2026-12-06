@@ -8,7 +8,6 @@ import {
   relinkDecision,
   type RelinkSupervisorDeps
 } from '../src/platform/operatorConsole/primaryDeviceRelinkSupervisor';
-import { webLoggedOutMessage } from '../src/platform/transport/providerLogout';
 
 const MINUTE = 60_000;
 const NUMBER = '+351 910 000 001';
@@ -24,10 +23,9 @@ describe('loggedOutProviders', () => {
       primaryProviderId: 'whatsmeow',
       session: { ...session, lastError: LOGGED_OUT_ERROR },
       runtimeProviders: [
-        { providerId: 'web', state: 'unavailable', message: webLoggedOutMessage('LOGOUT') },
         { providerId: 'baileys', state: 'unavailable', message: BAILEYS_401 }
       ]
-    })).toEqual(['whatsmeow', 'web', 'baileys']);
+    })).toEqual(['whatsmeow', 'baileys']);
   });
 
   it('ignores transient states and errors that relinking would not fix', () => {
@@ -35,8 +33,9 @@ describe('loggedOutProviders', () => {
       primaryProviderId: 'whatsmeow',
       session: { ...session, lastError: 'Connect failure: 503: service unavailable' },
       runtimeProviders: [
-        { providerId: 'web', state: 'disconnected' },
-        { providerId: 'web', state: 'starting', message: webLoggedOutMessage('LOGOUT') },
+        { providerId: 'baileys', state: 'disconnected' },
+        // Bots have no Web provider; the console viewer's Web device is never relinked through a bot.
+        { providerId: 'web', state: 'unavailable', message: 'WhatsApp Web was logged out by WhatsApp (LOGOUT). Link it again.' },
         { providerId: 'baileys', state: 'unavailable', message: 'Baileys connection cannot recover without operator action (440): replaced' },
         { providerId: 'baileys', state: 'starting', message: BAILEYS_401 }
       ]
@@ -88,7 +87,7 @@ function harness(options: { desiredRunning?: boolean } = {}): Harness {
     clock: { now: Date.parse('2026-12-06T01:00:00Z') },
     session: { wid: '351910000001@s.whatsapp.net', state: 'READY', lastError: null as string | null },
     runtimeProviders: [] as Harness['runtimeProviders'],
-    providers: { whatsmeow: { linked: true, canUnlink: true }, baileys: { linked: true, canUnlink: true }, web: { linked: true, canUnlink: true } } as Record<string, { linked: boolean; canUnlink: boolean }>,
+    providers: { whatsmeow: { linked: true, canUnlink: true }, baileys: { linked: true, canUnlink: true } } as Record<string, { linked: boolean; canUnlink: boolean }>,
     device: { reachable: true, slots: [{ number: DIGITS, state: 'registered' }], entry: 'entered' as 'entered' | 'refused' },
     logs: [] as string[],
     audits: [] as string[]
@@ -103,7 +102,7 @@ function harness(options: { desiredRunning?: boolean } = {}): Harness {
           envFile: '.env.bot-1',
           whatsAppSessionId: 'session-1',
           account: { id: 'account-1', phoneNumber: NUMBER },
-          whatsAppSession: { ...h.session, providerLinks: [{ providerId: 'whatsmeow', role: 'primary' }, { providerId: 'web', role: 'feature' }] }
+          whatsAppSession: { ...h.session, providerLinks: [{ providerId: 'whatsmeow', role: 'primary' }, { providerId: 'baileys', role: 'feature' }] }
         }])
       },
       botSetting: {
@@ -175,21 +174,21 @@ function harness(options: { desiredRunning?: boolean } = {}): Harness {
 describe('PrimaryDeviceRelinkSupervisor', () => {
   it('leaves linked accounts alone', async () => {
     const h = harness();
-    h.runtimeProviders = [{ providerId: 'web', role: 'feature', state: 'ready', ready: true, connected: true }];
+    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'ready', ready: true, connected: true }];
     expect(await h.supervisor.tick()).toEqual({ waiting: [], restarted: [] });
     expect(h.calls).toEqual([]);
   });
 
-  it('relinks a logged-out Web provider: clears its credentials, asks for a code, starts the bot again', async () => {
+  it('relinks a logged-out Baileys provider: clears its credentials, asks for a code, starts the bot again', async () => {
     const h = harness();
-    h.providers.web = { linked: false, canUnlink: true };
-    h.runtimeProviders = [{ providerId: 'web', role: 'feature', state: 'unavailable', message: webLoggedOutMessage('LOGOUT'), ready: false, connected: true }];
+    h.providers.baileys = { linked: false, canUnlink: true };
+    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
     const result = await h.supervisor.tick();
-    expect(result.relinked).toEqual({ sessionId: 'session-1', results: { web: 'linked' } });
-    expect(h.calls).toEqual(['unlink web', 'code web stop', 'start .env.bot-1']);
+    expect(result.relinked).toEqual({ sessionId: 'session-1', results: { baileys: 'linked' } });
+    expect(h.calls).toEqual(['unlink baileys', 'code baileys stop', 'start .env.bot-1']);
     const stored = parseRelinkState(h.settings.get(RELINK_STATE_KEY));
     expect(stored.pendingRestarts).toEqual([]);
-    expect(stored.providers['session-1|web']).toMatchObject({ streak: 1, lastResult: 'linked' });
+    expect(stored.providers['session-1|baileys']).toMatchObject({ streak: 1, lastResult: 'linked' });
     expect(h.logs.join('\n')).not.toContain(DIGITS);
     expect(h.audits).toEqual(['operator_console.whatsapp.provider.auto_relinked']);
   });
@@ -208,13 +207,13 @@ describe('PrimaryDeviceRelinkSupervisor', () => {
   it('backs off when the primary device refuses, and still starts the bot again', async () => {
     const h = harness();
     h.device.entry = 'refused';
-    h.providers.web = { linked: false, canUnlink: false };
-    h.runtimeProviders = [{ providerId: 'web', role: 'feature', state: 'unavailable', message: webLoggedOutMessage('UNPAIRED'), ready: false, connected: true }];
-    expect((await h.supervisor.tick()).relinked?.results).toEqual({ web: 'primary device refused (blocked)' });
-    expect(h.calls).toEqual(['code web stop', 'stop linker', 'start .env.bot-1']);
+    h.providers.baileys = { linked: false, canUnlink: false };
+    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
+    expect((await h.supervisor.tick()).relinked?.results).toEqual({ baileys: 'primary device refused (blocked)' });
+    expect(h.calls).toEqual(['code baileys stop', 'stop linker', 'start .env.bot-1']);
     h.calls.length = 0;
     h.clock.now += MINUTE;
-    expect(await h.supervisor.tick()).toMatchObject({ waiting: [{ sessionId: 'session-1', providers: ['web'], reason: 'backoff or daily limit' }] });
+    expect(await h.supervisor.tick()).toMatchObject({ waiting: [{ sessionId: 'session-1', providers: ['baileys'], reason: 'backoff or daily limit' }] });
     expect(h.calls).toEqual([]);
     h.clock.now += 5 * MINUTE;
     expect((await h.supervisor.tick()).relinked).toBeDefined();
@@ -222,7 +221,7 @@ describe('PrimaryDeviceRelinkSupervisor', () => {
 
   it('does nothing for numbers the primary device does not hold, or holds logged out', async () => {
     const h = harness();
-    h.runtimeProviders = [{ providerId: 'web', role: 'feature', state: 'unavailable', message: webLoggedOutMessage('LOGOUT'), ready: false, connected: true }];
+    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
     h.device.slots = [{ number: '351910000009', state: 'registered' }];
     expect(await h.supervisor.tick()).toEqual({ waiting: [], restarted: [] });
     h.device.slots = [{ number: DIGITS, state: 'logged-out' }];
@@ -234,20 +233,20 @@ describe('PrimaryDeviceRelinkSupervisor', () => {
 
   it('watches only bots that should be running', async () => {
     const h = harness({ desiredRunning: false });
-    h.runtimeProviders = [{ providerId: 'web', role: 'feature', state: 'unavailable', message: webLoggedOutMessage('LOGOUT'), ready: false, connected: true }];
+    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
     expect(await h.supervisor.tick()).toEqual({ waiting: [], restarted: [] });
   });
 
   it('waits while the compatibility monitor holds its lease', async () => {
     const h = harness();
-    h.runtimeProviders = [{ providerId: 'web', role: 'feature', state: 'unavailable', message: webLoggedOutMessage('LOGOUT'), ready: false, connected: true }];
-    h.providers.web = { linked: false, canUnlink: true };
+    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
+    h.providers.baileys = { linked: false, canUnlink: true };
     h.settings.set('whatsappWeb.compatibility.lease.v1', { owner: 'monitor', until: h.clock.now + MINUTE });
     expect(await h.supervisor.tick()).toEqual({ waiting: [], restarted: [] });
     expect(h.calls).toEqual([]);
     h.clock.now += 2 * MINUTE;
-    expect((await h.supervisor.tick()).relinked?.results).toEqual({ web: 'linked' });
-    expect(h.calls).toEqual(['unlink web', 'code web stop', 'start .env.bot-1']);
+    expect((await h.supervisor.tick()).relinked?.results).toEqual({ baileys: 'linked' });
+    expect(h.calls).toEqual(['unlink baileys', 'code baileys stop', 'start .env.bot-1']);
   });
 
   it('starts a bot that an interrupted relink left stopped', async () => {
