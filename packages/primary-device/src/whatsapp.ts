@@ -331,6 +331,23 @@ export class WhatsAppJourneys {
     throw new JourneyError('WhatsApp did not reach the verification screen.');
   }
 
+  /** One step of Business's profile setup (see the `business-setup` screen). */
+  private async businessSetupStep(action: 'category' | 'hours' | 'next' | 'skip' | 'done'): Promise<void> {
+    if (action === 'category') {
+      const { nodes } = await this.screen();
+      const other = nodes.find((n) => n.desc === 'Other Business' && n.checkable);
+      if (!other) throw new JourneyError('The business category step has no "Other Business" choice.');
+      if (!other.checked) await this.clickItem('desc', 'Other Business');
+      await this.ui.pause(600);
+    }
+    if (action === 'hours') {
+      await this.clickItem('id', this.app.ids + 'biz_hours_always_open_option');
+      await this.ui.pause(600);
+    }
+    const button = action === 'skip' ? 'skip_button' : action === 'done' ? 'done_button' : 'next_button';
+    await this.clickItem('id', this.app.ids + button);
+  }
+
   /** After Business verified the number on this device without a code: Continue, then `pin` or `profile` as after a code. */
   async continueVerified(): Promise<'pin' | 'profile'> {
     await this.expect(['verified'], 10_000, 'the verified dialog');
@@ -369,7 +386,8 @@ export class WhatsAppJourneys {
 
   /** Permissions, profile name (Business: business name and category), email and offers: then the chat list. */
   async finishRegistration(profileName: string): Promise<void> {
-    for (let step = 0; step < 12; step++) {
+    // Business's profile setup alone takes about ten screens.
+    for (let step = 0; step < 20; step++) {
       const { screen } = await this.screen(30_000);
       switch (screen.kind) {
         case 'home':
@@ -390,6 +408,9 @@ export class WhatsAppJourneys {
           break;
         case 'offer':
           await this.clickItem('text', screen.skip);
+          break;
+        case 'business-setup':
+          await this.businessSetupStep(screen.action);
           break;
         case 'email':
           await this.clickItem('id', this.app.ids + 'register_email_skip');

@@ -129,6 +129,27 @@ test('Business offering the number of WhatsApp on this device is a registration 
   assert.equal(classify(verified).kind, 'verified');
 });
 
+test("Business's profile setup after verification is a series of known steps", () => {
+  const w4b = (id: string, text = '', extra: Partial<UiNode> = {}) => node(id ? 'com.whatsapp.w4b:id/' + id : '', text, { pkg: 'com.whatsapp.w4b', ...extra });
+  const next = w4b('next_button', '', { clickable: true, cls: 'android.view.View' });
+  const skip = w4b('skip_button', 'Skip', { clickable: true });
+  const kinds = [
+    [w4b('smb_profile_biz_category_creation_screen'), w4b('', 'Select your business category'),
+      w4b('', '', { desc: 'Other Business', checkable: true, clickable: true, cls: 'android.widget.CheckBox' }), next],
+    [w4b('', 'Add your business hours'), w4b('biz_hours_always_open_option', '', { clickable: true }), next],
+    [w4b('profile_creation_select_hours_screen'), w4b('', 'Sunday'), w4b('', 'Open 24 hours'), next],
+    [w4b('', 'Add a profile picture'), next, skip],
+    [w4b('profile_creation_address_screen'), w4b('', 'https://', { editable: true, cls: 'android.widget.EditText' }), next, skip],
+    [w4b('', 'Add a business description'), w4b('description_field', '', { editable: true, cls: 'android.widget.EditText' }), next, skip],
+    [w4b('', 'Preview your profile'), w4b('', 'Test Bot 1'), w4b('done_button', '', { clickable: true })]
+  ].map((nodes) => { const screen = classify(nodes); return screen.kind === 'business-setup' ? screen.action : screen.kind; });
+  assert.deepEqual(kinds, ['category', 'hours', 'next', 'skip', 'skip', 'skip', 'done']);
+  // The catalogue offer after it is an ordinary offer.
+  const catalog = classify([w4b('top_container_title', 'Create a catalog'), w4b('onboarding_accept_button', 'Get started', { clickable: true, cls: 'android.widget.Button' }),
+    w4b('onboarding_decline_button', 'Not now', { clickable: true, cls: 'android.widget.Button' })]);
+  assert.deepEqual(catalog, { kind: 'offer', skip: 'Not now' });
+});
+
 test('a journey reads only its own app: the other WhatsApp in front is not its screen', () => {
   const consumerSettings = fixture('u10-settings').map((n) => ({ ...n, pkg: 'com.whatsapp' }));
   assert.equal(classify(ownNodes(consumerSettings, 'com.whatsapp')).kind, 'settings');

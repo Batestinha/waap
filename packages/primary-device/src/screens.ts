@@ -33,6 +33,12 @@ export type Screen =
   | { kind: 'profile-name' }
   /** Business only, after the code: the business name, and a category when `category` names its field. */
   | { kind: 'business-profile'; category: string | null }
+  /**
+   * A step of Business's profile setup after verification (12-06): `category` ticks Other Business, `hours` chooses
+   * Always open (a bot answers at any hour), `next` confirms, `skip` leaves the picture, address or description empty,
+   * `done` closes the preview. Each step ends with the button its action names.
+   */
+  | { kind: 'business-setup'; action: 'category' | 'hours' | 'next' | 'skip' | 'done' }
   /** A full screen that offers something optional (Business tools, a catalogue, a backup): `skip` is its way past. */
   | { kind: 'offer'; skip: string }
   | { kind: 'email' }
@@ -136,6 +142,13 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
   if (visible.some((n) => n.text === 'Verifying…' || n.text === 'Verifying...')) return { kind: 'verifying' };
   if (text(/two-step verification|enter your PIN/i) && visible.some((n) => n.editable)) return { kind: 'pin' };
   if (has('secondary_button') && visible.some((n) => n.text === 'Allow access')) return { kind: 'allow-access' };
+  // Business's profile setup after verification (Compose screens under RegisterName, 12-06).
+  const idStarts = (prefix: string) => visible.some((n) => n.id.startsWith(W + prefix));
+  if (idStarts('smb_profile_biz_category_creation')) return { kind: 'business-setup', action: 'category' };
+  if (has('biz_hours_always_open_option')) return { kind: 'business-setup', action: 'hours' };
+  if (idStarts('profile_creation_select_hours') && has('next_button')) return { kind: 'business-setup', action: 'next' };
+  if (has('done_button') && visible.some((n) => n.text === 'Preview your profile')) return { kind: 'business-setup', action: 'done' };
+  if (has('skip_button') && has('next_button')) return { kind: 'business-setup', action: 'skip' };
   const businessName = visible.find((n) => /business name/i.test(n.text) || /business name/i.test(n.desc));
   // Settings and the profile page of a registered Business show its name too, never as a form.
   const registered = ['me_tab_profile_info_name', 'profile_settings_row_text', 'fab', 'conversations_row_contact_name'].some(has);
