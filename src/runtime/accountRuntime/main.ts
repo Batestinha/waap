@@ -2426,6 +2426,8 @@ async function main(): Promise<void> {
         assistantPlatformContext,
         runRegistry: assistantRunRegistry,
         resolveQuoteThread: resolveAssistantQuoteThreadForRuntime,
+        // A private run sees its chat's latest messages (photos too), like a group run does.
+        resolveAmbientConversation: resolveAssistantAmbientConversationForRuntime,
         selfActivity: assistantSelfActivity,
         replyMedia: assistantReplyMedia,
         rememberQuoteThreadMessage: rememberAssistantQuoteThreadMessageForRuntime,
