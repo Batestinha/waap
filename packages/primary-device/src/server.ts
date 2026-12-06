@@ -67,7 +67,7 @@ export function createPrimaryDeviceServer(service: PrimaryDeviceService): Server
         }
         if (method === 'POST' && path === '/registrations') {
           const input = parse(registrationRequestSchema, await body(request));
-          return send(response, 202, service.register(input.number, input.displayName, input.slot));
+          return send(response, 202, service.register(input.number, input.displayName, input.slot, input.app));
         }
         if (registration) {
           const [, id, , action] = registration;

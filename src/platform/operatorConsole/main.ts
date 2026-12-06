@@ -109,6 +109,7 @@ async function main(): Promise<void> {
       runtimes: accountRuntimes,
       device: primaryDevice,
       workspace: linkWorkspace,
+      numberBusy: (number) => primaryDeviceOnboarding?.holds(number) ?? false,
       audit: new PrismaAuditLogger(prisma),
       log: (line) => accountRuntimes.appendLauncherLog(line)
     })

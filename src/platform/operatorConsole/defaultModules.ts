@@ -607,6 +607,10 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
         onboarding().cancel(onboardingIdParamsSchema.parse(request.params).onboardingId));
       // An account's console WhatsApp Web workspace, linked by the primary device instead of a QR.
       server.post('/api/v1/primary-device/workspace-link', async (request) => onboarding().linkWorkspaceNow(request.body));
+      // Which WhatsApp app holds an account on the primary device, and moving it to the other one.
+      server.get('/api/v1/primary-device/accounts/:sessionId/app', async (request) =>
+        onboarding().accountApp(decodeURIComponent(sessionIdParamsSchema.parse(request.params).sessionId)));
+      server.post('/api/v1/primary-device/move', async (request) => onboarding().move(request.body));
       server.get('/api/v1/primary-device/workspace-link/:sessionId', async (request) => ({
         link: onboarding().workspaceLink(decodeURIComponent(sessionIdParamsSchema.parse(request.params).sessionId))
       }));

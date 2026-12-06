@@ -1,3 +1,4 @@
+import type { App } from '../../primary-device-protocol/src';
 import { Adb, AdbError, shellQuote } from './adb';
 
 export interface UiNode {
@@ -26,6 +27,21 @@ export class UiError extends Error {
 
 const HELPER_CLASS = 'de.topomare.primarydevice.UiHelper';
 export const WHATSAPP = 'com.whatsapp';
+
+/** One of the two WhatsApp apps: its package, the prefix of its view ids and its launcher activity. */
+export interface AppSpec {
+  app: App;
+  pkg: string;
+  ids: string;
+  launcher: string;
+  label: string;
+}
+
+export const APPS: Record<App, AppSpec> = {
+  whatsapp: { app: 'whatsapp', pkg: WHATSAPP, ids: 'com.whatsapp:id/', launcher: 'com.whatsapp/.Main', label: 'WhatsApp' },
+  // Business keeps WhatsApp's class names: its launcher is com.whatsapp.Main, not .Main of its own package (12-06).
+  business: { app: 'business', pkg: 'com.whatsapp.w4b', ids: 'com.whatsapp.w4b:id/', launcher: 'com.whatsapp.w4b/com.whatsapp.Main', label: 'WhatsApp Business' }
+};
 
 /**
  * Screen access through the accessibility helper. Every step re-reads the screen: WhatsApp
@@ -103,8 +119,8 @@ export class Ui {
     await this.adb.shellOk(['input', 'tap', String(Math.floor((x1 + x2) / 2)), String(Math.floor((y1 + y2) / 2))]);
   }
 
-  async startWhatsApp(androidUser: number): Promise<void> {
-    await this.adb.shellOk(['am', 'start', '--user', String(androidUser), '-n', `${WHATSAPP}/.Main`], { timeoutMs: 15_000 });
+  async startApp(androidUser: number, app: AppSpec = APPS.whatsapp): Promise<void> {
+    await this.adb.shellOk(['am', 'start', '--user', String(androidUser), '-n', app.launcher], { timeoutMs: 15_000 });
   }
 
   /** The resumed activity's Android user and component, e.g. `{ user: 10, component: 'com.whatsapp/.HomeActivity' }`. */

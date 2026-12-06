@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuditLogger } from '../audit/auditLog';
 import { primaryDeviceNumber, type PrimaryDeviceClient } from '../primaryDevice/client';
+import { slotHolding, type Slot } from '../../../packages/primary-device-protocol/src';
 import { transportProviderLoggedOut } from '../transport/providerLogout';
 import type { TransportProviderStatus } from '../transport/transportTypes';
 import { LEASE_KEY as COMPATIBILITY_LEASE_KEY, leaseSchema as compatibilityLeaseSchema } from '../webCompatibility/runtime';
@@ -127,6 +128,8 @@ export interface RelinkSupervisorDeps {
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'linkCode'>;
   /** Links an account's console WhatsApp Web workspace; WhatsApp logs it out with the primary. */
   workspace?: WorkspaceLinker | undefined;
+  /** True while an onboarding or a move works on the number: it relinks the providers itself. */
+  numberBusy?: ((number: string) => boolean) | undefined;
   audit: AuditLogger;
   log: (line: string) => void;
   now?: () => number;
@@ -230,8 +233,12 @@ export class PrimaryDeviceRelinkSupervisor {
         result.waiting.push({ sessionId: target.sessionId, providers, reason: device });
         continue;
       }
-      const slot = number ? device.find((s) => s.number === number) : undefined;
+      const slot = number ? slotHolding(device, number) : undefined;
       if (!slot) continue; // Not an account of this primary device: nothing here can relink it.
+      if (number && this.deps.numberBusy?.(number)) {
+        result.waiting.push({ sessionId: target.sessionId, providers, reason: 'the primary device is connecting or moving the account' });
+        continue;
+      }
       if (slot.state !== 'registered') {
         // A number the device itself lost needs registering again, and that needs a person for the code.
         result.waiting.push({ sessionId: target.sessionId, providers, reason: `the primary device shows the account as ${slot.state}` });
@@ -402,9 +409,9 @@ export class PrimaryDeviceRelinkSupervisor {
   }
 
   /** The device's slots, or why the device cannot relink now. */
-  private async deviceSlots(): Promise<Array<{ number: string | null; state: string }> | string> {
+  private async deviceSlots(): Promise<Array<Pick<Slot, 'number' | 'state'>> | string> {
     let problem: string | undefined;
-    let slots: Array<{ number: string | null; state: string }> = [];
+    let slots: Array<Pick<Slot, 'number' | 'state'>> = [];
     try {
       const hello = await this.deps.device.hello();
       if (!hello.device.reachable) problem = 'the primary device is not reachable';

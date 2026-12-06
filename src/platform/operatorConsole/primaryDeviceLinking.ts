@@ -42,6 +42,11 @@ export async function linkProviderThroughPrimaryDevice(
     whatsAppAccountId: string;
     /** Replace the primary provider's saved credentials (relinking a device WhatsApp removed). */
     freshPrimary: boolean;
+    /**
+     * Every saved credential belongs to a registration that ended (the number moved to the other
+     * WhatsApp app): link anew even where the console still shows the provider linked.
+     */
+    replace?: boolean | undefined;
   },
   clock: PrimaryDeviceClock = systemClock,
   timings: PrimaryDeviceLinkTimings = DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS
@@ -49,7 +54,7 @@ export async function linkProviderThroughPrimaryDevice(
   const primary = input.providerId === input.primaryProviderId;
   if (!primary) {
     const view = providerView(await links.sessionState(input.sessionId), input.providerId);
-    if (view?.linked === true) return 'linked';
+    if (view?.linked === true && !input.replace) return 'linked';
     if (view?.canUnlink === true) {
       // Saved credentials of a removed device: whatsapp-web.js and Baileys must start clean to pair again.
       await links.unlinkProvider(input.sessionId, {
@@ -72,7 +77,7 @@ export async function linkProviderThroughPrimaryDevice(
     whatsAppAccountId: input.whatsAppAccountId,
     stopRunningRuntime: true,
     waitForResult: true,
-    ...(primary && input.freshPrimary ? { resetAuth: true } : {})
+    ...(primary && (input.freshPrimary || input.replace) ? { resetAuth: true } : {})
   });
   const deadline = clock.now() + timings.linkWaitMs;
   while (clock.now() < deadline) {

@@ -80,7 +80,7 @@ interface Harness {
   audits: string[];
 }
 
-function harness(options: { desiredRunning?: boolean; workspace?: boolean } = {}): Harness {
+function harness(options: { desiredRunning?: boolean; workspace?: boolean; numberBusy?: (number: string) => boolean } = {}): Harness {
   const h = {
     calls: [] as string[],
     settings: new Map<string, unknown>(),
@@ -173,6 +173,7 @@ function harness(options: { desiredRunning?: boolean; workspace?: boolean } = {}
         return { status: 'linked', detail: '' };
       }
     } : {}),
+    ...(options.numberBusy ? { numberBusy: options.numberBusy } : {}),
     audit: { record: async (entry) => { h.audits.push(entry.action); } },
     log: (line) => h.logs.push(line),
     now: () => h.clock.now,
@@ -283,6 +284,19 @@ describe('PrimaryDeviceRelinkSupervisor', () => {
     h.clock.now += 2 * MINUTE;
     expect((await h.supervisor.tick()).relinked?.results).toEqual({ baileys: 'linked' });
     expect(h.calls).toEqual(['unlink baileys', 'code baileys stop', 'start .env.bot-1']);
+  });
+
+  it('waits while onboarding or a move works on the number, then relinks it where it is registered now', async () => {
+    let busy = true;
+    const h = harness({ numberBusy: (number) => busy && number === DIGITS });
+    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
+    h.providers.baileys = { linked: false, canUnlink: true };
+    // After a move the number is listed twice: logged out where it was, registered where it went.
+    h.device.slots = [{ number: DIGITS, state: 'logged-out' }, { number: DIGITS, state: 'registered' }];
+    expect((await h.supervisor.tick()).waiting).toEqual([{ sessionId: 'session-1', providers: ['baileys'], reason: 'the primary device is connecting or moving the account' }]);
+    expect(h.calls).toEqual([]);
+    busy = false;
+    expect((await h.supervisor.tick()).relinked?.results).toEqual({ baileys: 'linked' });
   });
 
   it('starts a bot that an interrupted relink left stopped', async () => {

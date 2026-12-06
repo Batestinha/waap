@@ -28,6 +28,7 @@ services:
       PRIMARY_DEVICE_SERIAL: ${PRIMARY_DEVICE_SERIAL:-10.254.240.112:5555}
       # Android users whose WhatsApp holds accounts: the owner, then the work profile.
       PRIMARY_DEVICE_ANDROID_USERS: ${PRIMARY_DEVICE_ANDROID_USERS:-0}
+      PRIMARY_DEVICE_BUSINESS_USERS: ${PRIMARY_DEVICE_BUSINESS_USERS:-}
     healthcheck:
       test: ["CMD", "node", "/app/health.mjs"]
       interval: 30s
