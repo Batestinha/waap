@@ -86,7 +86,7 @@ await context.flowEngine.announceEvent?.({
 - **The card:** WABP posts a WhatsApp event card, then each extra as a reply to it. People answer on the card; read their answers with `getNativeEventAttendance`. `call` asks WhatsApp to add its own call link to the event. WhatsApp Web, which sends the cards, can't set an event reminder, so a card has none; say when to arrive in the description or an extra.
 - **No card:** when the account's "Event cards" control is off, or WhatsApp refuses the card, WABP sends `fallback` if given, or else the card's details as text followed by the extras.
 - **Keeping it current:** call `announceEvent` again with the new details after every change; a repeated call with the same details changes nothing. WABP edits the card, or replies to the announcement with the new details when it went out as text or WhatsApp won't edit it. `cancelEventAnnouncement` shows the card as cancelled. A cancelled key can't be announced again, and an announced event stays in its group.
-- **Delivery:** publishing runs as a job, so `announceEvent` returns `pending` at once. Every send is keyed, so a retried job never sends twice, and an hourly sweep (also run after a restart) picks up anything that failed. Extras go out once, with the first publication.
+- **Delivery:** publishing runs as a job, so `announceEvent` returns `pending` at once. Every send is keyed, so a retried job never sends twice, and an hourly sweep (also run after a restart) picks up anything that failed. Extras go out once, with the first publication. A card whose send outcome stays unknown for 15 minutes is announced as text instead.
 
 ## Pixel 7a fixture, 5 December 2026
 
