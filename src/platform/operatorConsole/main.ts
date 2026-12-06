@@ -10,6 +10,9 @@ import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { createDefaultOperatorConsoleModules } from './defaultModules';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
+import { PrimaryDeviceRelinkSupervisor } from './primaryDeviceRelinkSupervisor';
+import { PrimaryDeviceClient } from '../primaryDevice/client';
+import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
 import { installPrivateProbeBundles } from '../transport/privateProbeBundles';
 import { spawnSync } from 'node:child_process';
@@ -79,6 +82,19 @@ async function main(): Promise<void> {
   }
   console.log(`Operator console: ${config.publicOrigin}`);
   await accountRuntimes.startConfiguredRuntimesOnBoot();
+  // Providers that WhatsApp logs out are relinked through the accounts' primary device (when this install has one).
+  const primaryDevice = PrimaryDeviceClient.fromEnv();
+  const relinks = primaryDevice
+    ? new PrimaryDeviceRelinkSupervisor({
+      db: prisma,
+      links: whatsappLinks,
+      runtimes: accountRuntimes,
+      device: primaryDevice,
+      audit: new PrismaAuditLogger(prisma),
+      log: (line) => accountRuntimes.appendLauncherLog(line)
+    })
+    : null;
+  relinks?.start();
   const recoveredNativeControlOperations = await operations.recoverNativeControlOperations();
   if (recoveredNativeControlOperations) {
     accountRuntimes.appendLauncherLog(
@@ -92,6 +108,7 @@ async function main(): Promise<void> {
     }
     shuttingDown = true;
     clearInterval(catalogTimer);
+    await relinks?.stop();
     await compatibility.stop();
     await whatsappLinks.shutdown();
     await whatsappWeb.shutdown();

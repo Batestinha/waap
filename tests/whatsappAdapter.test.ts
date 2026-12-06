@@ -9,6 +9,7 @@ import { TRANSPORT_TEXT_CHUNK_CHARACTER_LIMIT } from '../src/platform/transport/
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 import { whatsappWebLibrary } from '../src/platform/transport/whatsappWebLibrary';
 import { WhatsappWebJsAdapter } from '../src/platform/transport/whatsappAdapter';
+import { transportProviderLoggedOut } from '../src/platform/transport/providerLogout';
 import { NativeGroupMutationPacer } from '../src/platform/transport/nativeGroupMutationPacer';
 import { consumeTransportRateLimitObservation } from '../src/platform/transport/transportRateLimitObservation';
 
@@ -73,6 +74,26 @@ describe('WhatsappWebJsAdapter', () => {
       expect(changeLabels).not.toHaveBeenCalled();
     }
   });
+  it('reports a linked device that WhatsApp removed until it is ready again', async () => {
+    fake.client = new FakeWhatsappClient();
+    const adapter = new WhatsappWebJsAdapter({} as AppConfig);
+    await adapter.start({});
+    await fake.client.emit('ready');
+    await fake.client.emit('disconnected', 'NAVIGATION');
+    const transient = (await adapter.getTransportStatus()).components[0]!;
+    expect(transient.state).not.toBe('unavailable');
+    expect(transportProviderLoggedOut(transient)).toBe(false);
+    await fake.client.emit('disconnected', 'LOGOUT');
+    const removed = (await adapter.getTransportStatus()).components[0]!;
+    expect(removed).toMatchObject({ providerId: 'web', ready: false, state: 'unavailable' });
+    expect(removed.message).toContain('(LOGOUT)');
+    expect(transportProviderLoggedOut(removed)).toBe(true);
+    await fake.client.emit('ready');
+    const linked = (await adapter.getTransportStatus()).components[0]!;
+    expect(linked.state).toBe('ready');
+    expect(linked.message).toBeUndefined();
+  });
+
   it('delivers pairing secrets to the handler without logging them', async () => {
     fake.client = new FakeWhatsappClient();
     const onPairingCode = vi.fn();
