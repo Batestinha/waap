@@ -133,9 +133,12 @@ describe('engine-chosen native forms', () => {
     expect(bundle.fields[1]).toMatchObject({ required: false, multiple: true });
     const kept = await replayFormBundle(definition, start(), bundle, { f1: 'c1', f2: ['keep-answer'], f3: 'c1' });
     expect(kept.state.data.place).toEqual(['b']);
+    // Skip, read back as a blank field, is applied exactly as typing /skip would be.
     const skipped = await replayFormBundle(definition, start(), bundle, { f1: 'c1', f3: 'c1' });
+    const alone = await resolveFlowStepInputForEngine(definition, await oneAtATime(definition, start(), [['span', ['day']]]), '/skip');
+    if (alone.status !== 'continue') throw new Error('skip failed');
+    expect(skipped.state).toEqual(await oneAtATime(definition, alone.state, [['style', ['sport']]]));
     expect(skipped.state.currentStepId).toBe('time');
-    expect(skipped.state.data.place).toBeUndefined();
     for (const contradictory of [['c1', 'keep-answer'], ['c1', 'skip-question']]) {
       const result = await replayFormBundle(definition, start(), bundle, { f1: 'c1', f2: contradictory, f3: 'c1' });
       expect(result.state.currentStepId).toBe('place');
