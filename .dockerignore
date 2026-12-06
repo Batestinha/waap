@@ -26,7 +26,6 @@ tests
 !tests/nativeCapabilityIntegration.test.ts
 !tests/nativeOperationReceipts.test.ts
 !tests/support/**
-!tests/whatsappAdapter.test.ts
 !tests/whatsappWeb*.test.ts
 !tests/operatorConsoleWhatsAppWebSessionService.test.ts
 !tests/whatsappClientFactory.test.ts
@@ -34,5 +33,4 @@ tests
 !tests/messageLedger.test.ts
 !tests/stickerPackConformance.test.ts
 !tests/transportFileLoader.test.ts
-!tests/transportRawErrorLog.test.ts
 ops/historical
