@@ -998,6 +998,10 @@ export interface ScheduledEventInput {
   startsAt: Date;
   endsAt?: Date | undefined;
   timezone: string;
+  /** A WhatsApp call link WhatsApp creates for the event. Absent: no call link. */
+  call?: 'voice' | 'video' | undefined;
+  /** Let the people going bring guests. */
+  extraGuestsAllowed?: boolean | undefined;
 }
 
 export interface PollVoteSelection {

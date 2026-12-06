@@ -1723,6 +1723,14 @@ model FlowNativeEvent {
   messageId String?
   stanzaId String?
   cancelled Boolean @default(false)
+  /// Declared announcements: the enrolled group, what the plugin wants shown and what WhatsApp shows now.
+  groupId String?
+  desiredJson Json?
+  publishedJson Json?
+  revision Int @default(0)
+  publishedRevision Int @default(0)
+  lastError String?
+  updatedAt DateTime @default(now()) @updatedAt
   responses FlowNativeRsvp[]
   @@unique([binding, owner, scopeId, eventKey])
   @@unique([binding, chatId, stanzaId])

@@ -1159,6 +1159,8 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     if(cancel && (!data.eventName || !data.eventStartTime))throw new Error('Original event details are unavailable.');
     const event=new WebScheduledEvent(cancel?data.eventName!:op.title,cancel?new Date(data.eventStartTime!*1000):new Date(op.startsAt),{
       messageSecret:undefined,isEventCanceled:cancel,
+      ...(!cancel&&op.call?{callType:op.call}:{}),
+      ...(!cancel?webEventExtras(op):{}),
       ...((cancel?data.eventEndTime:op.endsAt)?{endTime:cancel?new Date(data.eventEndTime!*1000):new Date(op.endsAt!)}:{}),
       ...((cancel?data.eventDescription:op.description)?{description:(cancel?data.eventDescription:op.description)!}:{}),
       ...((cancel?data.eventLocation?.name:op.location)?{location:(cancel?data.eventLocation?.name:op.location)!}:{})
@@ -2073,6 +2075,9 @@ export class WhatsappWebJsAdapter implements TransportAdapter {
     const scheduled = new WebScheduledEvent(event.title, event.startsAt, {
       // The public options type requires this key. WhatsApp generates a fresh 32-byte secret.
       messageSecret: undefined,
+      // whatsapp-web.js creates a call link unless the call type is 'none'.
+      callType: event.call ?? 'none',
+      ...webEventExtras(event),
       ...(event.description ? { description: event.description } : {}),
       ...(event.location ? { location: event.location } : {}),
       ...(event.endsAt ? { endTime: event.endsAt } : {})
@@ -3891,4 +3896,9 @@ function webTemplateMentionOptions(options?: SendTextOptions): Pick<import('what
     ...(options?.mentionedWids?.length ? { mentions: options.mentionedWids } : {}),
     ...(options?.groupMentions?.length ? { groupMentions: options.groupMentions.map(group => ({ id: group.groupJid, subject: group.groupSubject })) } : {})
   };
+}
+
+/** Whether guests may come reaches WhatsApp Web through patch 007; the stock library drops it. */
+function webEventExtras(event: { extraGuestsAllowed?: boolean | undefined }) {
+  return event.extraGuestsAllowed !== undefined ? { extraGuestsAllowed: event.extraGuestsAllowed } : {};
 }

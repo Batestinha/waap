@@ -3,9 +3,9 @@ import { z } from 'zod';
 /**
  * Which native WhatsApp controls the flow engine may send for an account. Every type is on unless an operator turns
  * it off. Turning one off changes only how a question appears: the engine asks the same question as a poll or as
- * text instead.
+ * text instead. `event` covers announced event cards: when off, an announcement is sent as text.
  */
-export const NATIVE_CONTROL_TYPES = ['buttons', 'list', 'form', 'carousel', 'confirmation'] as const;
+export const NATIVE_CONTROL_TYPES = ['buttons', 'list', 'form', 'carousel', 'confirmation', 'event'] as const;
 export type NativeControlType = (typeof NATIVE_CONTROL_TYPES)[number];
 export type NativeControlPolicy = Readonly<Record<NativeControlType, boolean>>;
 
@@ -14,7 +14,8 @@ export const DEFAULT_NATIVE_CONTROL_POLICY: NativeControlPolicy = Object.freeze(
   list: true,
   form: true,
   carousel: true,
-  confirmation: true
+  confirmation: true,
+  event: true
 });
 
 const nativeControlPolicySchema = z.object({
@@ -22,7 +23,8 @@ const nativeControlPolicySchema = z.object({
   list: z.boolean().optional(),
   form: z.boolean().optional(),
   carousel: z.boolean().optional(),
-  confirmation: z.boolean().optional()
+  confirmation: z.boolean().optional(),
+  event: z.boolean().optional()
 }).strict();
 
 export function nativeControlPolicyFromSetting(value: unknown): NativeControlPolicy {

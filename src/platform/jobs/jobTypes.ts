@@ -3,6 +3,7 @@ export const JOB_TYPES = [
   'flowSession.complete',
   'flowPrompt.expire',
   'flowPrompt.reconcile',
+  'eventAnnouncement.sync',
   'workflow.reconcile',
   'outbox.send',
   'group.capabilityCheck',
@@ -18,6 +19,7 @@ export interface BotJobPayloads {
   'flowSession.complete': { flowSessionId: string };
   'flowPrompt.expire': { flowPromptId: string };
   'flowPrompt.reconcile': { flowPromptId: string };
+  'eventAnnouncement.sync': { eventId: string };
   'workflow.reconcile': { runId: string; expectRevision?: number | undefined };
   'outbox.send': { limit?: number };
   'group.capabilityCheck': { chatId: string };

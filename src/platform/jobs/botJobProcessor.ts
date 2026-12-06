@@ -54,6 +54,9 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
       await deps.flowEngine.dispatchPromptObservationResults(results, deps.transport);
       break;
     }
+    case 'eventAnnouncement.sync':
+      await deps.flowEngine.syncEventAnnouncement(job.data.payload.eventId, deps.transport);
+      break;
     case 'group.capabilityCheck':
       await deps.groups.snapshotCapabilities(job.data.payload.chatId, deps.transport);
       break;

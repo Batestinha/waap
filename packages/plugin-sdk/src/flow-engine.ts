@@ -3,6 +3,7 @@ import type { FlowDefinition, FlowState } from './flow-types';
 import type { TranslateFn } from './i18n';
 import type { FlowPromptLock } from './flow-prompts';
 import type { NormalizedMessage, TransportAdapter, PrivateDeliveryFallback, PrivateDeliveryFallbackResult } from './transport';
+import type { ResolvedTemplateMessage } from './template-mentions';
 type FlowSessionStatus = 'ACTIVE' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED';
 
 /** Follow navigation links in a finite menu. Supply every visible destination before pagination. */
@@ -130,8 +131,55 @@ export type FlowIdentityStartInspection =
   | { kind: 'conflict'; session: FlowSessionSnapshot };
 
 
+/** Everything a WhatsApp event card can show. WABP draws it as a card, or as text when no card can be sent. */
+export interface EventAnnouncementCard {
+  name: string;
+  description?: string | undefined;
+  /** ISO 8601 with an offset. */
+  startsAt: string;
+  endsAt?: string | undefined;
+  /** IANA time zone the times are shown in when the event goes out as text. Default: the scope's time zone. */
+  timezone?: string | undefined;
+  location?: string | undefined;
+  /** Add a WhatsApp call link to the event; WhatsApp creates the link. */
+  call?: 'voice' | 'video' | undefined;
+  /** Let the people going bring guests. */
+  allowGuests?: boolean | undefined;
+}
+
+/**
+ * Announce an event in one enrolled group of the scope. Say what the announcement consists of; WABP decides how it
+ * appears and keeps it matching the event: call it again with the new details after every change.
+ */
+export interface EventAnnouncementInput {
+  scopeId: string;
+  /** The plugin's own stable key for this event. */
+  eventKey: string;
+  /** The WhatsApp ID (`…@g.us`) of the enrolled group that announces it. An announced event stays in its group. */
+  groupWid: string;
+  card: EventAnnouncementCard;
+  /**
+   * What the card can't show (links, mentions, answers). Sent once, after the card, as replies to it. Left out of a
+   * later call, the ones given before are kept.
+   */
+  extras?: ResolvedTemplateMessage[] | undefined;
+  /** The whole announcement in one message, sent instead of card and extras when no card can be sent. Kept like extras. */
+  fallback?: ResolvedTemplateMessage | undefined;
+}
+
+export interface EventAnnouncementStatus {
+  eventKey: string;
+  /** `pending` until WABP has published the latest details; it keeps retrying. */
+  state: 'pending' | 'published' | 'cancelled';
+  presentation?: 'card' | 'text' | undefined;
+}
+
 /** Durable flow operations supplied by the host, without exposing its database. */
 export interface PluginFlowEngine {
+  /** Announce the owning plugin's event, or bring its announcement up to date. Repeating a call changes nothing. */
+  announceEvent?(input: EventAnnouncementInput): Promise<EventAnnouncementStatus>;
+  /** Cancel the owning plugin's announced event (the card shows it cancelled). An event never announced: nothing to do. */
+  cancelEventAnnouncement?(scopeId: string, eventKey: string): Promise<EventAnnouncementStatus>;
   /** Attendance on the owning plugin's associated WhatsApp event. */
   getNativeEventAttendance?(scopeId: string, eventKey: string): Promise<{identityId: string; response: string; guests?: number; updatedAt: string}[]>;
   registerDefinitionResolver(registration: FlowDefinitionResolverRegistration): void;

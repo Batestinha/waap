@@ -210,6 +210,7 @@ still validates but no longer works.
 | 0.3.66 | `form` steps, a step's `introduction` and the flow's `completionOutput`, `completionAction`, choice `carousel`, `confirmationMode`, native workflow actions (event, channel, subgroup) and `getNativeEventAttendance`. |
 | 0.3.67 | Archived list prompts carry `actionLabel`, the text on the list's button. The `table` flow output is retired: it still validates, but the engine sends nothing. |
 | 0.3.68 | A flow option can carry an `imageId`: WABP shows options that all have pictures as a carousel. WABP decides how confirmations, open choices and runs of choice questions appear, sending several questions as one native form where every answer leads to the same next question; `confirmationMode` and `carousel` are deprecated. Operators can turn each native control type off per account. |
+| 0.3.69 | `flowEngine.announceEvent` and `cancelEventAnnouncement`: a plugin declares an event announcement (what a WhatsApp event card shows, extras the card can't show, and an optional whole-message fallback) for an enrolled group of its scope; WABP sends a card or text, then keeps it matching the event after every repeated call. `ScheduledEventInput` gains `call` and `extraGuestsAllowed`. |
 
 Earlier versions are noted where they appear above (for example archived
 stickers in 0.3.16 and sticker packs in 0.3.17). The SDK README lists the
