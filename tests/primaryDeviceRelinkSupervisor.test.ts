@@ -88,7 +88,7 @@ function harness(options: { desiredRunning?: boolean } = {}): Harness {
     clock: { now: Date.parse('2026-12-06T01:00:00Z') },
     session: { wid: '351910000001@s.whatsapp.net', state: 'READY', lastError: null as string | null },
     runtimeProviders: [] as Harness['runtimeProviders'],
-    providers: { whatsmeow: { linked: true, canUnlink: true }, baileys: { linked: true, canUnlink: true }, web: { linked: true, canUnlink: true } },
+    providers: { whatsmeow: { linked: true, canUnlink: true }, baileys: { linked: true, canUnlink: true }, web: { linked: true, canUnlink: true } } as Record<string, { linked: boolean; canUnlink: boolean }>,
     device: { reachable: true, slots: [{ number: DIGITS, state: 'registered' }], entry: 'entered' as 'entered' | 'refused' },
     logs: [] as string[],
     audits: [] as string[]
