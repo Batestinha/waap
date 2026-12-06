@@ -115,7 +115,7 @@ function OpenNativeUi(props: { status: WhatsAppWebStatus; handoff: boolean; onOp
       const choice = nativeUiChoice(props.status, place);
       const text = NATIVE_UI_PLACES[place];
       const watchOnly = interactLocked(choice);
-      const button = <Button key={place} type={choice?.recommended ? 'primary' : 'default'} icon={text.icon} disabled={!choice?.view}
+      const button = <Button key={place} type={choice?.recommended ? 'primary' : 'default'} icon={<text.Icon size={16} />} disabled={!choice?.view}
         onClick={() => props.onOpen(place)}>
         {watchOnly ? `Watch ${text.label}` : `Open ${text.label}`}{choice?.recommended ? ' (recommended)' : ''}
       </Button>;

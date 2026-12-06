@@ -1,12 +1,12 @@
 import type { ReactElement } from 'react';
 import { Button, Dropdown, Tooltip } from 'antd';
-import { ChevronDown, Globe, Lock, Smartphone } from 'lucide-react';
+import { ChevronDown, Globe, Lock, Smartphone, type LucideIcon } from 'lucide-react';
 import type { NativeUiChoice, NativeUiPlace, WhatsAppWebStatus } from '../../types';
 
-/** The operator's names for the two places an account's native UI shows. */
-export const NATIVE_UI_PLACES: Record<NativeUiPlace, { label: string; description: string; icon: ReactElement }> = {
-  'primary-device': { label: 'Primary', description: 'The primary device\'s own screen', icon: <Smartphone size={15} /> },
-  web: { label: 'Secondary', description: 'WhatsApp Web, a linked device', icon: <Globe size={15} /> }
+/** The operator's names for the two places an account's native UI shows. Icons are components: nothing renders on import. */
+export const NATIVE_UI_PLACES: Record<NativeUiPlace, { label: string; description: string; Icon: LucideIcon }> = {
+  'primary-device': { label: 'Primary', description: 'The primary device\'s own screen', Icon: Smartphone },
+  web: { label: 'Secondary', description: 'WhatsApp Web, a linked device', Icon: Globe }
 };
 
 export const NATIVE_UI_PLACE_ORDER: NativeUiPlace[] = ['primary-device', 'web'];
@@ -34,7 +34,7 @@ export function NativeUiPlacePicker(props: { status: WhatsAppWebStatus | null; b
     const text = NATIVE_UI_PLACES[place];
     return {
       key: place,
-      icon: interactLocked(choice) ? <Lock size={15} /> : text.icon,
+      icon: interactLocked(choice) ? <Lock size={15} /> : <text.Icon size={15} />,
       disabled: place !== current && !choice?.view,
       label: <span className="whatsapp-web-mode-menu-item">
         <strong>{text.label}{choice?.recommended ? ' · Recommended' : ''}</strong>
@@ -44,7 +44,7 @@ export function NativeUiPlacePicker(props: { status: WhatsAppWebStatus | null; b
   });
   const better = NATIVE_UI_PLACE_ORDER.find(place => place !== current && nativeUiChoice(status, place)?.recommended);
   const button = <Button className="whatsapp-web-mode-button" type="text" size="small" loading={props.busy}
-    icon={shown?.icon ?? <Globe size={15} />} aria-label={`Native UI place: ${shown?.label ?? 'not open'}`}>
+    icon={shown ? <shown.Icon size={15} /> : <Globe size={15} />} aria-label={`Native UI place: ${shown?.label ?? 'not open'}`}>
     {shown?.label ?? 'Choose a place'}<ChevronDown size={12} />
   </Button>;
   return <Dropdown trigger={['click']} menu={{
