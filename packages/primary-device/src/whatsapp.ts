@@ -208,6 +208,11 @@ export class WhatsAppJourneys {
 
   /** The accounts WhatsApp of this user holds, from the account switcher. */
   async accounts(androidUser: number): Promise<Array<{ name: string; digits: string }>> {
+    if (this.app.app === 'business') {
+      // One account per Business slot so far: the active profile is the whole list.
+      const profile = await this.activeProfile(androidUser);
+      return profile.phoneDigits ? [{ name: profile.name ?? '', digits: profile.phoneDigits }] : [];
+    }
     await this.toSettings(androidUser);
     await this.clickItem('id', this.app.ids + 'me_tab_profile_info_name_area');
     const switcher = await this.expect(['account-switcher'], 10_000, 'the account switcher');
