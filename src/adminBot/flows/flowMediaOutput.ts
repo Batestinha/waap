@@ -23,7 +23,8 @@ export async function sendFlowOutput(input: {
 }): Promise<void> {
   const { db, binding, key, chatId, transport, owner } = input;
   const output = flowOutputSchema.parse(input.output);
-  const part = async (id: string, fingerprint: unknown, send: () => Promise<OutboundSendResult>) => {
+  // `prepare` runs only when the part is about to be sent; its failure leaves the part retryable.
+  const part = async (id: string, fingerprint: unknown, send: () => Promise<OutboundSendResult>, prepare?: () => Promise<void>) => {
     const saved = (await executeNativeOnce(
       db,
       binding,
@@ -34,7 +35,8 @@ export async function sendFlowOutput(input: {
         if (!result.messageId) throw new Error('Missing flow output message receipt.');
         return { messageId: result.messageId };
       },
-      (result) => ({ messageId: (result as { messageId: string }).messageId })
+      (result) => ({ messageId: (result as { messageId: string }).messageId }),
+      prepare
     )) as { result?: { messageId: string } };
     if (!saved.result?.messageId) throw new Error('Flow output requires reconciliation.');
   };
@@ -87,17 +89,18 @@ export async function sendFlowOutput(input: {
     () => send(chatId, key, { kind: 'parent', images: files.length - videos, videos })
   );
   for (const [index, file] of files.entries()) {
-    await part(String(index), file.sha256, async () => {
+    let buffer: Buffer | undefined;
+    await part(String(index), file.sha256, async () => send(chatId, key, {
+      kind: 'item',
+      index,
+      filename: file.filename,
+      mimeType: file.mimeType,
+      buffer: buffer!
+    }), async () => {
       const current = await read(file.id);
       if (current.media.sha256 !== file.sha256 || current.media.mimeType !== file.mimeType)
         throw new Error('Staged album item changed.');
-      return send(chatId, key, {
-        kind: 'item',
-        index,
-        filename: file.filename,
-        mimeType: file.mimeType,
-        buffer: current.buffer
-      });
+      buffer = current.buffer;
     });
   }
 }

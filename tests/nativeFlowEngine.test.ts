@@ -18,6 +18,8 @@ import {
 import { resolveFlowFormSubmission, resolveFlowStepInput } from '../packages/plugin-sdk/src/flow-input';
 import type { FlowDefinition, FlowState } from '../packages/plugin-sdk/src/flow-types';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
+import { TransportDeliveryError } from '../src/platform/transport/transportErrors';
+import { PrivateMessageHeldError } from '../src/platform/transport/privateMessageSafety';
 
 const t = (key: string) => key;
 const fields: FlowFormField[] = [
@@ -71,6 +73,11 @@ function incoming(chat: string, parent: string, selectedId: string): NormalizedM
     payload: { version: 1, kind: 'interactive_response', response: { controlType: 'template', selectedId } }
   };
 }
+function typed(chat: string, body: string): NormalizedMessage {
+  const { replyTo: _replyTo, payload: _payload, ...message } = incoming(chat, 'unused', '');
+  return { ...message, body };
+}
+const refused = () => new TransportDeliveryError('Invalid prompt destination or content', 'not_sent', 'http_client_rejected');
 afterEach(() => vi.unstubAllEnvs());
 
 describe('native flow presentation and shared reducer', () => {
@@ -130,6 +137,18 @@ describe('native flow presentation and shared reducer', () => {
     );
     expect(resolveFlowStepInput(form, final.state, '1').status).toBe('error');
     expect(resolveFlowStepInput(form, final.state, 'CONFIRM').status).toBe('complete');
+  });
+  it('keeps a form WhatsApp sent with fields empty, restricted to this form\'s fields, for the engine to check', () => {
+    const content = nativeFlowPrompt({ binding: 'lab', spec: { kind: 'form', fields }, options: [{ id: 'submit', number: 1, label: 'Submit' }], question: 'Survey', t })!;
+    const submitted = (answers: unknown) => ({
+      ...incoming('123@lid', 'parent', ''), payload: undefined,
+      nativeContent: { kind: 'form-response', form: 'form_message', parentId: 'parent', answers }
+    }) as unknown as NormalizedMessage;
+    expect(nativeReplySelection(content, submitted(JSON.parse('{"many":["c"],"other":"x","__proto__":"y"}')))).toEqual({
+      optionId: 'submit', answers: { many: ['c'] }
+    });
+    expect(nativeReplySelection(content, submitted({ one: 'z', many: [1] }))).toEqual({ optionId: 'submit', answers: { one: 'z' } });
+    expect(nativeReplySelection(content, submitted('nope'))).toBeUndefined();
   });
   it('rejects unknown fields, missing answers, duplicate selections and dangerous field IDs', () => {
     for (const answers of [
@@ -295,5 +314,174 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     await manager.prompt(input, transport);
     expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
     expect((await db.flowPrompt.findUniqueOrThrow({ where: { id: parent.id } })).status).toBe('LOCKED');
+  });
+  it('sends a held native control once pacing admits it, under the same reserved parent', async () => {
+    const input = {
+      purpose: binding,
+      question: 'Held',
+      options: [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }],
+      recipientWids: [peer],
+      eligibleVoterIdentityIds: [actor],
+      questionSendOptions: { idempotencyKey: randomUUID() },
+      announceLock: false
+    };
+    transport.sendNativePrompt.mockReset()
+      .mockRejectedValueOnce(new PrivateMessageHeldError({ retryAt: new Date(Date.now() + 60_000), reason: 'spacing', audience: 'contact' }))
+      .mockImplementation(async (chat, _prompt, key) => ({ messageId: 'true_' + chat + '_' + nativeFlowStanza(key) }));
+    await expect(manager.prompt(input, transport)).rejects.toThrow(/held/);
+    await manager.prompt(input, transport);
+    expect(transport.sendNativePrompt).toHaveBeenCalledTimes(2);
+    expect(transport.sendNativePrompt.mock.calls[1]![2]).toBe(transport.sendNativePrompt.mock.calls[0]![2]);
+    const prompt = await db.flowPrompt.findFirstOrThrow({ where: { deliveryKey: input.questionSendOptions.idempotencyKey } });
+    expect(prompt.status).toBe('OPEN');
+    // The parent stays reserved, so the recipient's reply still finds this prompt.
+    expect(await manager.observeNativeReply(incoming(peer, prompt.nativeStanzaId!, 'w2'), transport)).toMatchObject({ handled: true, locked: true });
+  });
+  it('sends a refused native choice as the poll it would otherwise be, and never offers the refused control again', async () => {
+    const input = {
+      purpose: binding,
+      question: 'Refused',
+      options: [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }],
+      recipientWids: [peer],
+      eligibleVoterIdentityIds: [actor],
+      questionSendOptions: { idempotencyKey: randomUUID() },
+      announceLock: false
+    };
+    const before = transport.sentMessages.length;
+    transport.sendNativePrompt.mockReset().mockRejectedValue(refused());
+    await manager.prompt(input, transport);
+    await manager.prompt(input, transport);
+    expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
+    expect(transport.sentMessages.slice(before).map((message) => message.kind)).toEqual(['poll']);
+    const prompt = await db.flowPrompt.findFirstOrThrow({ where: { deliveryKey: input.questionSendOptions.idempotencyKey } });
+    expect(prompt).toMatchObject({ status: 'OPEN', nativeBindingId: null, nativeStanzaId: null });
+    expect(parseFlowPromptDeliveryPlan(prompt.deliveryPlanJson)?.presentationDecisions[0]).toMatchObject({ mode: 'poll', reason: 'native_content_limits' });
+  });
+  it('continues a refused native form as typed questions, and /back still leaves the typed form', async () => {
+    const def: FlowDefinition = {
+      ...form,
+      flowType: binding + '-form',
+      initialStepId: 'name',
+      steps: { name: { id: 'name', kind: 'text', prompt: 'Name', nextStepId: 'survey' }, ...form.steps }
+    };
+    engine.register(def);
+    transport.sendNativePrompt.mockReset().mockRejectedValue(refused());
+    await db.flowSession.deleteMany({ where: { runtimeBindingId: binding } });
+    const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
+    await engine.handleFlowInput(typed(peer, 'Ada'), 'Ada').catch(() => undefined);
+    expect(await engine.ensureSessionStepPromptDelivered(flowSessionId)).toBe(true);
+    expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
+    const session = async () => (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
+    expect(await session()).toMatchObject({ currentStepId: 'survey', formDraft: { mode: 'text', cursor: 0 } });
+    expect(await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'survey' } })).toMatchObject({ status: 'CANCELLED' });
+    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: expect.stringContaining('1. A') } });
+    await engine.handleFlowInput(typed(peer, '1'), '1');
+    expect(await session()).toMatchObject({ currentStepId: 'survey', formDraft: { mode: 'text', cursor: 1, answers: { one: 'a' } } });
+    await engine.handleFlowInput(typed(peer, '/back'), '/back');
+    await engine.handleFlowInput(typed(peer, '/back'), '/back');
+    expect(await session()).toMatchObject({ currentStepId: 'name' });
+  });
+  it('resends an unseen native list as numbered text once, keeps a late tap valid and uses text for the rest of the session', async () => {
+    const def: FlowDefinition = {
+      t, flowType: binding + '-unseen-list', initialStepId: 'pick', context: 'private', timeoutMinutes: 10,
+      steps: {
+        pick: { id: 'pick', kind: 'choice', prompt: 'Pick', nextStepId: 'next',
+          options: ['a', 'b', 'c', 'd'].map(value => ({ label: value.toUpperCase(), value })) },
+        next: { id: 'next', kind: 'choice', prompt: 'Next', nextStepId: 'done',
+          options: [{ label: 'E', value: 'e' }, { label: 'F', value: 'f' }] },
+        done: { id: 'done', kind: 'text', prompt: 'Done' }
+      }
+    };
+    engine.register(def);
+    let parent = '';
+    transport.sendNativePrompt.mockReset().mockImplementation(async (chat, _prompt, key) => {
+      parent = nativeFlowStanza(key);
+      return { messageId: 'true_' + chat + '_' + parent };
+    });
+    await db.flowSession.deleteMany({ where: { runtimeBindingId: binding } });
+    const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
+    expect(transport.sendNativePrompt.mock.calls[0]![1]).toMatchObject({ kind: 'list' });
+    const prompt = await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'pick' } });
+    const fallbacks = () => db.flowPromptMessage.count({ where: { flowPromptId: prompt.id, messageKind: 'native-text-fallback' } });
+
+    await engine.handleFlowInput(typed(peer, 'hello'), 'hello');
+    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: expect.stringMatching(/Pick[\s\S]*\*1\*\) A[\s\S]*\*4\*\) D/) } });
+    expect(await fallbacks()).toBe(1);
+    const session = async () => (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
+    expect(await session()).toMatchObject({ currentStepId: 'pick', data: { __coreTypedOnly: true } });
+    expect(await db.flowPrompt.findUniqueOrThrow({ where: { id: prompt.id } })).toMatchObject({ status: 'OPEN' });
+
+    // A second unreadable reply gets the ordinary correction, not another copy of the step.
+    await engine.handleFlowInput(typed(peer, 'what?'), 'what?');
+    expect(await fallbacks()).toBe(1);
+
+    // The native list may still display later: its tap answers the same prompt.
+    const tap = { ...incoming(peer, parent, 'w2'),
+      payload: { version: 1, kind: 'interactive_response', response: { controlType: 'list', selectedId: 'w2' } } } as NormalizedMessage;
+    const observed = await manager.observeNativeReply(tap, transport);
+    expect(observed).toMatchObject({ handled: true, locked: true });
+    if (observed.handled && observed.locked) expect(await engine.dispatchPromptLock(observed.lock, transport)).toBe(true);
+    expect(await session()).toMatchObject({ currentStepId: 'next', data: { pick: ['b'] } });
+
+    // Later steps of the session are numbered text, which this person can read.
+    expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
+    const next = await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'next' } });
+    expect(parseFlowPromptDeliveryPlan(next.deliveryPlanJson)?.presentationDecisions[0]).toMatchObject({ mode: 'text', reason: 'requested_text' });
+    // Back is option 1 now, so F is 3.
+    await engine.handleFlowInput(typed(peer, '3'), '3');
+    expect(await session()).toMatchObject({ currentStepId: 'done', data: { next: ['f'] } });
+  });
+  it('resends an unseen native form as typed questions, and a later tap confirmation as a typed one', async () => {
+    const def: FlowDefinition = {
+      ...form, flowType: binding + '-unseen-form',
+      steps: { ...form.steps, confirmation: { id: 'confirmation', kind: 'confirmation', prompt: 'Confirm', confirmationMode: 'tap' } }
+    };
+    engine.register(def);
+    transport.sendNativePrompt.mockReset().mockImplementation(async (chat, _prompt, key) => ({ messageId: 'true_' + chat + '_' + nativeFlowStanza(key) }));
+    await db.flowSession.deleteMany({ where: { runtimeBindingId: binding } });
+    const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
+    expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
+    const session = async () => (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
+    const first = (await session()).promptDelivery!.deliveryKey;
+
+    await engine.handleFlowInput(typed(peer, 'A please'), 'A please');
+    expect(await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'survey' } })).toMatchObject({ status: 'CANCELLED' });
+    const state = await session();
+    expect(state).toMatchObject({ currentStepId: 'survey', data: { __coreTypedOnly: true },
+      formDraft: { mode: 'text', cursor: 0 }, promptDelivery: { status: 'delivered' } });
+    expect(state.promptDelivery!.deliveryKey).not.toBe(first);
+    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: expect.stringContaining('1. A') } });
+
+    await engine.handleFlowInput(typed(peer, '1'), '1');
+    await engine.handleFlowInput(typed(peer, '2'), '2');
+    expect(await session()).toMatchObject({ currentStepId: 'confirmation', promptDelivery: { confirmationMode: 'typed' } });
+    expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
+    await engine.handleFlowInput(typed(peer, 'CONFIRM'), 'CONFIRM');
+    expect(await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).toMatchObject({ status: 'COMPLETED' });
+  });
+  it('continues a native form submitted with a required field empty as typed questions, keeping the other answers', async () => {
+    const def: FlowDefinition = { ...form, flowType: binding + '-partial' };
+    engine.register(def);
+    let parent = '';
+    transport.sendNativePrompt.mockReset().mockImplementation(async (chat, _prompt, key) => {
+      parent = nativeFlowStanza(key);
+      return { messageId: 'true_' + chat + '_' + parent };
+    });
+    await db.flowSession.deleteMany({ where: { runtimeBindingId: binding } });
+    const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
+    const submission = {
+      ...incoming(peer, parent, ''), payload: undefined,
+      nativeContent: { kind: 'form-response', form: 'form_message', parentId: parent, answers: { one: '', many: ['d'] } }
+    } as unknown as NormalizedMessage;
+    const observed = await manager.observeNativeReply(submission, transport);
+    expect(observed).toMatchObject({ handled: true, locked: true });
+    if (observed.handled && observed.locked) expect(await engine.dispatchPromptLock(observed.lock, transport)).toBe(true);
+    const state = (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
+    expect(state).toMatchObject({ currentStepId: 'survey', formDraft: { mode: 'text', cursor: 0, answers: { many: ['d'] } } });
+    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: expect.stringContaining('1. A') } });
+    await engine.handleFlowInput(typed(peer, '2'), '2');
+    await engine.handleFlowInput(typed(peer, '1'), '1');
+    expect((await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson)
+      .toMatchObject({ currentStepId: 'confirmation', data: { survey: { one: 'b', many: ['c'] } } });
   });
 });

@@ -16,6 +16,12 @@ Native controls are always on. The engine sends one whenever the chat, the quest
 
 A choice menu freezes its offered IDs, original values and destination before dispatch. The engine correlates the response to the runtime binding, sender, chat, parent stanza and current step delivery. Android may return a template-button response for a native quick reply. Late taps from a prior visit and archive replay cannot advance the flow. An uncertain send holds the existing prompt for reconciliation using its original parent or a validated recipient reply.
 
+**When a native control can't be used:**
+- **Not sent yet** (held by message pacing, or no provider ready): it is sent later under the same parent.
+- **Refused by WhatsApp:** a choice is sent as a poll or numbered text instead, and a form or tap confirmation continues as typed replies.
+- **Form submitted with fields left empty:** WhatsApp can't make fields required, so the engine keeps the valid answers and asks for the rest as typed questions.
+- **Not displayed:** WhatsApp Web, for example, can't show native lists. The only sign is that the person types something the control doesn't accept. The engine then sends the step once more as text: numbered options for a choice (a late tap still counts), typed questions for a form, or a typed `CONFIRM` for a confirmation. The rest of that session uses text.
+
 ## Forms and media
 
 ```ts
@@ -39,7 +45,7 @@ const survey: FlowStep = {
 
 A successful submission writes the complete field-ID map to `state.data.preferences` and creates one navigation checkpoint. The conversational renderer persists its cursor and partial answers. Back edits the preceding field and Skip omits an optional field. Preview and assistant handling share the same validation and branching. A published Business-app form requires a qualified published form ID. Official Meta Cloud Flows require a configured Cloud sender, a verified live send and a signed submission. Both are separate from the inline renderer.
 
-A plugin can set a step’s `introduction` or the flow’s `completionOutput` to `{ kind: 'album', mediaIds }` using two to ten staged items it owns. The engine verifies the bytes before sending, freezes a manifest and records the parent and each child separately. Keep the unsent staged items available until delivery completes. Image albums use `flow/album`. Video-only or mixed albums additionally require `flow/album.video` or `flow/album.mixed`. The `{ kind: 'table', rows }` output is retired (Core API 0.3.67): WhatsApp showed it as plain text, never as a table, so the engine now sends nothing for it. It still validates for plugins built against an older 0.3. Genuine incoming rich tables keep their existing display and forwarding paths.
+A plugin can set a step’s `introduction` or the flow’s `completionOutput` to `{ kind: 'album', mediaIds }` using two to ten staged items it owns. The engine verifies the bytes before sending, freezes a manifest and records the parent and each child separately. Keep the unsent staged items available until delivery completes. An album may hold images, videos or both. The `{ kind: 'table', rows }` output is retired (Core API 0.3.67): WhatsApp showed it as plain text, never as a table, so the engine now sends nothing for it. It still validates for plugins built against an older 0.3. Genuine incoming rich tables keep their existing display and forwarding paths.
 
 ## Completing an action
 

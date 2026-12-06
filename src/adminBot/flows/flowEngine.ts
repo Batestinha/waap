@@ -21,7 +21,7 @@ import { FlowCompletionService, FLOW_COMPLETION_APPROVAL, completionPayload } fr
 import { pluginFlowOwner } from './pluginFlowOwner';
 import { sendFlowOutput, type FlowMediaStores } from './flowMediaOutput';
 import { flowOutputSchema } from '../../../packages/plugin-sdk/src/flow-output';
-import { formFieldPrompt, flowFormDraftSchema, flowFormFieldsSchema } from '../../../packages/plugin-sdk/src/flow-form';
+import { formFieldPrompt, flowFormDraftSchema, flowFormFieldsSchema, validateFlowForm, type FlowFormAnswers } from '../../../packages/plugin-sdk/src/flow-form';
 import { resolveFlowFormSubmission } from '../../../packages/plugin-sdk/src/flow-input';
 import { nativeFlowPrompt, type HostFlowPromptInput } from './nativeFlowPrompt';
 import { isDeepStrictEqual } from 'node:util';
@@ -55,6 +55,7 @@ import { matchesChoiceReplyAlias, parseChoiceReply, renderChoiceReplyError } fro
 import {
   FLOW_PROMPT_BACK_OPTION_ID,
   FlowPromptManager,
+  isNativePresentationRefusedError,
   type FlowPromptExpirationResult,
   type FlowPromptLock,
   type FlowPromptObservationResult,
@@ -227,6 +228,7 @@ export class FlowEngine {
     this.completion = new FlowCompletionService(db, this, transport);
     this.registerPromptHandler(FLOW_COMPLETION_APPROVAL, lock => this.completion.decide(lock), { recoverLocked: true });
     this.prompts.onNativeLock = lock => { this.schedulePromptLockRetry(lock, this.transport, undefined); };
+    this.prompts.onNativeUnseen = prompt => this.leaveUnseenNativeMode(prompt);
   }
 
   register(definition: FlowDefinition): void {
@@ -2247,6 +2249,7 @@ export class FlowEngine {
       }
       return;
     }
+    if (await this.continueUnseenNativeStep(session.id, step, state, input)) return;
 
     const resolution = await resolveFlowStepInputForEngine(
       definition,
@@ -2427,8 +2430,9 @@ export class FlowEngine {
     if (step.kind === 'form') {
       if (!lock.formAnswers || state.formDraft?.mode !== 'native') return false;
       const resolved = resolveFlowFormSubmission(definition, state, step, lock.formAnswers);
-      if (resolved.status === 'error') return false;
-      await this.applyFlowResolution(session, definition, state, resolved);
+      await this.applyFlowResolution(session, definition, state, resolved.status === 'error'
+        ? continueIncompleteNativeForm(definition, state, step, lock.formAnswers, currentStepPromptDelivery(state)?.deliveryKey)
+        : resolved);
       return true;
     }
     if (step.kind === 'confirmation' && step.confirmationMode === 'tap') {
@@ -2491,8 +2495,9 @@ export class FlowEngine {
     return true;
   }
 
+  /** A lock used without leaving its step (rejected Keep or Skip, or an incomplete native form) is acknowledged here. */
   private async acknowledgeRejectedNavigationLock(lock: FlowPromptLock): Promise<boolean> {
-    if (!lock.flowSessionId || !lock.selectedOptions.some(option => option.control === 'keep' || option.control === 'skip')) return false;
+    if (!lock.flowSessionId || (!lock.formAnswers && !lock.selectedOptions.some(option => option.control === 'keep' || option.control === 'skip'))) return false;
     const session = await this.db.flowSession.findUnique({ where: { id: lock.flowSessionId } });
     if (!session || session.runtimeBindingId !== this.runtimeBindingId || session.identityId !== lock.voterIdentityId) return false;
     const prompt = await this.db.flowPrompt.findUnique({ where: { id: lock.flowPromptId } });
@@ -2916,7 +2921,7 @@ export class FlowEngine {
             if (acknowledged.count !== 1) {
               throw new BackNavigationConflictError();
             }
-          } else if (currentStep && usesManagedPrompt(currentStep)) {
+          } else if (currentStep && deliveryUsesManagedPrompt(currentStep, expectedState)) {
             const acknowledged = await transaction.flowPrompt.updateMany({
               where: {
                 flowSessionId: session.id,
@@ -3533,6 +3538,7 @@ export class FlowEngine {
       }
 
       const canUseNative = transport.sendNativePrompt && /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(session.chatId)
+        && state.data[TYPED_ONLY_DATA_KEY] !== true
         && !assistantFlowOwner(state.data) && !step.promptMessageForState && !step.promptSendOptionsForState && !step.mentionedWidsForState;
       if (step.kind === 'confirmation' && step.confirmationMode === 'tap' && !dispatchingState.promptDelivery!.confirmationMode) {
         const eligible = canUseNative && nativeFlowPrompt({ binding: this.runtimeBindingId, spec: { kind: 'confirm' },
@@ -3599,6 +3605,11 @@ export class FlowEngine {
         ...(sent.privateDeliveryFallback ? { privateDeliveryFallback: sent.privateDeliveryFallback } : {})
       };
     } catch (error) {
+      if (isNativePresentationRefusedError(error)) {
+        await this.leaveRefusedNativeMode(session.id, step).catch((failure: unknown) => {
+          logger.warn({ error: failure, flowSessionId: session.id }, 'Could not leave a refused native flow mode');
+        });
+      }
       // The dispatching state and delivery key are durable. Attach a live
       // retry to that record too, so a transient failure on any later step
       // does not require a process restart before the prompt is replayed.
@@ -3607,6 +3618,97 @@ export class FlowEngine {
     } finally {
       this.dispatchingPromptSessions.delete(session.id);
     }
+  }
+
+  /**
+   * WhatsApp refused this step's native form or tap confirmation before sending it. The step keeps its
+   * delivery key and continues in the typed mode it has without native controls; the scheduled recovery
+   * sends it. The never-sent prompt is cancelled in the same transaction so nothing replays it.
+   */
+  private async leaveRefusedNativeMode(sessionId: string, step: FlowStep): Promise<void> {
+    const session = await this.db.flowSession.findUnique({ where: { id: sessionId }, select: { status: true, stateJson: true } });
+    if (session?.status !== FlowSessionStatus.ACTIVE) return;
+    const state = parseFlowState(session.stateJson);
+    const delivery = currentStepPromptDelivery(state);
+    if (!delivery || state.currentStepId !== step.id) return;
+    let next: FlowState;
+    if (step.kind === 'form' && state.formDraft?.stepId === step.id && state.formDraft.mode === 'native') {
+      next = { ...state, formDraft: { ...state.formDraft, mode: 'text' } };
+    } else if (step.kind === 'confirmation' && delivery.confirmationMode === 'tap') {
+      next = { ...state, promptDelivery: { ...state.promptDelivery!, confirmationMode: 'typed' } };
+    } else {
+      return;
+    }
+    await this.db.$transaction(async (transaction) => {
+      const cancelled = await transaction.flowPrompt.updateMany({
+        where: { flowSessionId: sessionId, deliveryKey: delivery.deliveryKey, status: FlowPromptStatus.PENDING_DELIVERY, deliveryCompletedAt: null },
+        data: { status: FlowPromptStatus.CANCELLED }
+      });
+      const updated = await transaction.flowSession.updateMany({
+        where: { id: sessionId, status: FlowSessionStatus.ACTIVE, stateJson: { equals: state as unknown as Prisma.InputJsonValue } },
+        data: { stateJson: next as unknown as Prisma.InputJsonValue }
+      });
+      if (cancelled.count !== 1 || updated.count !== 1) throw new Error('The refused native step changed concurrently.');
+    });
+    logger.warn({ flowSessionId: sessionId, stepId: step.id }, 'WhatsApp refused a native flow control; continuing the step as typed replies');
+  }
+
+  /** A typed reply that a delivered native form or tap confirmation does not take: see leaveUnseenNativeMode. */
+  private async continueUnseenNativeStep(sessionId: string, step: FlowStep | undefined, state: FlowState, input: string): Promise<boolean> {
+    const normalized = input.trim();
+    if (!step || isFlowCancelCommand(normalized.toLowerCase()) || isFlowBackCommand(normalized.toLowerCase())) return false;
+    const delivery = currentStepPromptDelivery(state);
+    const nativeForm = step.kind === 'form' && state.formDraft?.stepId === step.id && state.formDraft.mode === 'native';
+    const tapConfirmation = step.kind === 'confirmation' && delivery?.confirmationMode === 'tap' && normalized !== 'CONFIRM';
+    if ((!nativeForm && !tapConfirmation) || delivery?.status !== 'delivered') return false;
+    const prompt = await this.db.flowPrompt.findFirst({ where: { flowSessionId: sessionId, deliveryKey: delivery.deliveryKey, status: FlowPromptStatus.OPEN } });
+    if (!prompt) return false;
+    return this.leaveUnseenNativeMode(prompt).catch((error: unknown) => {
+      logger.warn({ error, flowSessionId: sessionId }, 'Could not continue an unseen native flow control as typed replies');
+      return false;
+    });
+  }
+
+  /**
+   * The person typed instead of answering a native control, so it most likely did not display on their device
+   * (WhatsApp Web cannot show native lists). The rest of the session uses text. A native form or tap confirmation
+   * is cancelled and its step sent again under a new delivery as typed questions or a typed confirmation; a choice
+   * keeps its prompt, whose numbered options the prompt manager has sent. True when the step was sent again.
+   */
+  private async leaveUnseenNativeMode(prompt: { id: string; flowSessionId: string | null; stepId: string | null; deliveryKey: string | null }): Promise<boolean> {
+    if (!prompt.flowSessionId || !prompt.stepId || !prompt.deliveryKey) return false;
+    const sessionId = prompt.flowSessionId;
+    const session = await this.db.flowSession.findUnique({ where: { id: sessionId },
+      select: { status: true, stateJson: true, runtimeBindingId: true, flowType: true } });
+    if (session?.status !== FlowSessionStatus.ACTIVE || session.runtimeBindingId !== this.runtimeBindingId) return false;
+    const state = parseFlowState(session.stateJson);
+    const delivery = currentStepPromptDelivery(state);
+    if (!delivery || delivery.deliveryKey !== prompt.deliveryKey || state.currentStepId !== prompt.stepId) return false;
+    const typedOnly: FlowState = { ...state, data: { ...state.data, [TYPED_ONLY_DATA_KEY]: true } };
+    const form = state.formDraft?.stepId === prompt.stepId && state.formDraft.mode === 'native';
+    if (!form && delivery.confirmationMode !== 'tap') {
+      if (state.data[TYPED_ONLY_DATA_KEY] !== true) await this.compareAndSetFlowState(sessionId, state, typedOnly);
+      return false;
+    }
+    const fresh = withNewPromptDelivery(form ? { ...typedOnly, formDraft: { ...state.formDraft!, mode: 'text' } } : typedOnly, 'pending');
+    // The introduction went out with the native control; the typed resend must not repeat it.
+    const next: FlowState = { ...fresh, promptDelivery: { ...fresh.promptDelivery!, introduction: null } };
+    await this.db.$transaction(async (transaction) => {
+      const cancelled = await transaction.flowPrompt.updateMany({
+        where: { id: prompt.id, flowSessionId: sessionId, status: FlowPromptStatus.OPEN },
+        data: { status: FlowPromptStatus.CANCELLED }
+      });
+      const updated = await transaction.flowSession.updateMany({
+        where: { id: sessionId, status: FlowSessionStatus.ACTIVE, stateJson: { equals: state as unknown as Prisma.InputJsonValue } },
+        data: { stateJson: next as unknown as Prisma.InputJsonValue }
+      });
+      if (cancelled.count !== 1 || updated.count !== 1) throw new Error('The unseen native step changed concurrently.');
+    });
+    logger.info({ flowSessionId: sessionId, stepId: prompt.stepId }, 'A native flow control went unanswered by a typed reply; continuing the step as typed replies');
+    if (!await this.ensureSessionStepPromptDelivered(sessionId).catch(() => false)) {
+      this.scheduleRegisteredFlowRecovery(session.flowType, false);
+    }
+    return true;
   }
 
   private async ensureDirectStepPrefaceDelivered(
@@ -3740,6 +3842,7 @@ export class FlowEngine {
         }),
         subjectId: session.id,
         question: step.kind === 'choice' ? [prompt, flowNavigationHelp(step, state, definition.t)].filter(Boolean).join('\n\n') : prompt,
+        ...(step.kind === 'choice' && state.data[TYPED_ONLY_DATA_KEY] === true ? { presentation: 'text' as const } : {}),
         ...(step.kind === 'choice' && step.carousel ? { nativeSpec: { kind: 'carousel' as const, cards: step.carousel.cards } } : {}),
         ...(nativeConfirm ? { nativeSpec: { kind: 'confirm' as const } } : {}),
         ...(draft?.mode === 'native' ? { nativeSpec: { kind: 'form' as const, fields: draft.fields } } : {}),
@@ -4043,6 +4146,9 @@ const templateMentionsSchema = z.object({
 }).strict();
 const resolvedTemplateMessageSchema = templateMentionsSchema.extend({ text: z.string() });
 
+/** Set once a person typed at a native control: the rest of their session uses text, which their device shows. */
+const TYPED_ONLY_DATA_KEY = '__coreTypedOnly';
+
 function withNewPromptDelivery(
   state: FlowState,
   status: FlowStepPromptDelivery['status'],
@@ -4285,6 +4391,46 @@ function persistedPromptHasExactBackControl(options: unknown, lockedOptionIds: u
 
 function usesManagedPrompt(step: FlowStep): boolean {
   return step.kind === 'choice' || step.kind === 'form' || (step.kind === 'confirmation' && step.confirmationMode === 'tap');
+}
+
+/**
+ * A submitted form WhatsApp let through with fields empty or unreadable: keep every valid answer and continue
+ * the same form as typed questions from the first field still needing one. The person never has to resend it.
+ */
+function continueIncompleteNativeForm(
+  definition: FlowDefinition,
+  state: FlowState,
+  step: FlowStep,
+  raw: FlowFormAnswers,
+  deliveryKey: string | undefined
+): FlowInputResolution {
+  const draft = state.formDraft!;
+  const answers: FlowFormAnswers = {};
+  let cursor = -1;
+  for (const [index, field] of draft.fields.entries()) {
+    const checked = validateFlowForm([field], Object.hasOwn(raw, field.id) ? { [field.id]: raw[field.id] } : {});
+    const answer = checked?.[field.id];
+    if (answer !== undefined) answers[field.id] = answer;
+    else if (cursor < 0 && !checked) cursor = index;
+  }
+  if (cursor < 0) {
+    const complete = resolveFlowFormSubmission(definition, state, step, answers);
+    if (complete.status !== 'error') return complete;
+    cursor = 0;
+  }
+  // The submission was used although the step stays: its delivery is recorded like a rejected Keep or Skip, so the
+  // lock is acknowledged rather than retried.
+  const data = deliveryKey
+    ? { ...state.data, __coreRejectedNavigationDeliveries: [...rejectedNavigationDeliveries(state), deliveryKey] }
+    : state.data;
+  return { status: 'continue', nextStep: step, state: { ...state, data, formDraft: { ...draft, mode: 'text', cursor, answers } } };
+}
+
+/** Whether this delivery is a FlowPrompt: a form or tap confirmation that went typed is plain text with no prompt to close. */
+function deliveryUsesManagedPrompt(step: FlowStep, state: FlowState): boolean {
+  if (step.kind === 'choice') return true;
+  if (step.kind === 'form') return state.formDraft?.stepId === step.id && state.formDraft.mode === 'native';
+  return step.kind === 'confirmation' && currentStepPromptDelivery(state)?.confirmationMode === 'tap';
 }
 
 function flowPromptOptionsForStep(

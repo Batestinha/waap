@@ -80,6 +80,7 @@ export const FLOW_PROMPT_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 1
 const FLOW_PROMPT_MESSAGE_KIND_POLL = 'poll';
 const FLOW_PROMPT_MESSAGE_KIND_TEXT = 'text';
 const FLOW_PROMPT_MESSAGE_KIND_HELP_OFFER = 'flow-help-offer';
+const FLOW_PROMPT_MESSAGE_KIND_NATIVE_FALLBACK = 'native-text-fallback';
 
 export type FlowPromptTranslatorResolver = (
   flowSessionId: string
@@ -118,6 +119,8 @@ interface NormalizedFlowPromptPromptInput {
   maxSelections: number;
   maxOptionsPerPoll: number;
   presentation: 'auto' | 'text';
+  /** WhatsApp refused this prompt's native control before sending it; plan the same prompt without one. */
+  nativeRefused?: boolean | undefined;
   combineTextEntries: boolean;
   scheduleReconciliation: boolean;
   expiresAt?: Date | undefined;
@@ -325,13 +328,21 @@ export class FlowPromptManager {
     if (!flowPrompt.flowSessionId && flowPrompt.expiresAt) {
       await scheduleFlowPromptExpirationJob(this.queue, flowPrompt.id, flowPrompt.expiresAt);
     }
-    const plan = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson);
+    let plan = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson);
     if (!plan) {
       throw new Error(`FlowPrompt ${flowPrompt.id} is missing a valid durable delivery plan.`);
     }
     // Remember only a language the caller chose; the default must not outrank the voter's.
     if (input.t) this.promptTranslators.set(flowPrompt.id, input.t);
-    const delivery = await this.dispatchDeliveryPlan(flowPrompt, plan, transport);
+    let delivery: FlowPromptDeliveryDispatchResult;
+    try {
+      delivery = await this.dispatchDeliveryPlan(flowPrompt, plan, transport);
+    } catch (error) {
+      // A refused form or tap confirmation changes the step's own mode, which only the flow engine owns.
+      if (!isNativePresentationRefusedError(error) || (normalized.nativeSpec && normalized.nativeSpec.kind !== 'carousel')) throw error;
+      ({ flowPrompt, plan } = await this.replaceRefusedNativePlan(flowPrompt, normalized, deliveryKey, transport, error));
+      delivery = await this.dispatchDeliveryPlan(flowPrompt, plan, transport);
+    }
     if (delivery.completedNow) {
       await this.recordCompletedPromptDelivery(flowPrompt, plan, delivery).catch((error) => {
         logger.warn({ error, flowPromptId: flowPrompt.id }, 'FlowPrompt delivery completed but post-delivery bookkeeping failed');
@@ -543,7 +554,7 @@ export class FlowPromptManager {
     return this.db.flowPrompt.update({
       where: { id: flowPromptId },
       data: {
-        deliveryLastOutcome: error instanceof TransportDeliveryError ? error.certainty : 'unknown',
+        deliveryLastOutcome: error instanceof TransportDeliveryError ? error.certainty : isNativePresentationRefusedError(error) ? 'not_sent' : 'unknown',
         deliveryLastError: errorMessage(error),
         deliveryFailedAt: new Date()
       }
@@ -577,6 +588,36 @@ export class FlowPromptManager {
     });
   }
 
+  /** Replans a never-sent native prompt as the poll or text it would have been without native controls. */
+  private async replaceRefusedNativePlan(
+    flowPrompt: FlowPromptWithMessages,
+    normalized: NormalizedFlowPromptPromptInput,
+    deliveryKey: string,
+    transport: TransportAdapter,
+    refusal: NativePresentationRefusedError
+  ): Promise<{ flowPrompt: FlowPromptWithMessages; plan: FlowPromptDeliveryPlan }> {
+    const replacement = await buildFlowPromptDeliveryPlan({ ...normalized, nativeRefused: true }, deliveryKey, transport, this.identityAddresses);
+    await this.db.flowPrompt.updateMany({
+      where: {
+        id: flowPrompt.id,
+        status: FlowPromptStatus.PENDING_DELIVERY,
+        deliveryCompletedAt: null,
+        deliveryPlanJson: { equals: flowPrompt.deliveryPlanJson as unknown as Prisma.InputJsonValue }
+      },
+      data: {
+        deliveryPlanJson: flowPromptDeliveryPlanJson(replacement),
+        nativeBindingId: null,
+        nativeRecipientIdentityId: null,
+        nativeStanzaId: null
+      }
+    });
+    const current = await this.db.flowPrompt.findUniqueOrThrow({ where: { id: flowPrompt.id }, include: { messages: true } });
+    const plan = parseFlowPromptDeliveryPlan(current.deliveryPlanJson);
+    if (!plan || plan.primaryParts.some((part) => part.messageKind === 'native')) throw refusal;
+    logger.warn({ flowPromptId: flowPrompt.id, error: refusal.cause }, 'WhatsApp refused a native flow control; sending the prompt without it');
+    return { flowPrompt: current, plan };
+  }
+
   private async sendNativePart(prompt: FlowPrompt, part: Extract<FlowPromptDeliveryPart, {messageKind: 'native'}>, transport: TransportAdapter): Promise<import('../../platform/transport/transportTypes').OutboundSendResult> {
     const binding = prompt.nativeBindingId!;
     const parentMatches = async (id?: string) => {
@@ -591,7 +632,10 @@ export class FlowPromptManager {
       if (!result.messageId || !await parentMatches(result.messageId))
         throw new TransportDeliveryError('Native parent receipt requires reconciliation.', 'unknown', 'delivery_unknown');
       return { messageId: result.messageId };
-    }, result => ({ messageId: (result as {messageId: string}).messageId })) as { result?: {messageId: string} };
+    }, result => ({ messageId: (result as {messageId: string}).messageId })).catch((error: unknown) => {
+      // Nothing was sent (the intent stays retryable), but this control would be refused again.
+      throw nativeControlRefused(error) ? new NativePresentationRefusedError(prompt.id, error) : error;
+    }) as { result?: {messageId: string} };
     if (saved.result) return saved.result;
     // A validated recipient reply or the exact outbound message establishes a lost receipt.
     const current = await this.db.flowPrompt.findUniqueOrThrow({ where: { id: prompt.id } });
@@ -603,6 +647,11 @@ export class FlowPromptManager {
   }
 
   onNativeLock?: (lock: FlowPromptLock) => void;
+  /**
+   * The person typed instead of answering a native control. The engine continues the rest of the session as
+   * text, and resends a native form or tap confirmation as typed replies; true when it resent the step.
+   */
+  onNativeUnseen?: (prompt: FlowPrompt) => Promise<boolean>;
 
   async recoverNativeReplies(transport: TransportAdapter): Promise<void> {
     if (!this.runtimeBindingId || !this.db.flowPrompt?.findMany) return;
@@ -612,8 +661,12 @@ export class FlowPromptManager {
         ...(after ? { id: { gt: after } } : {}), nativeBindingId: this.runtimeBindingId, nativeReplyPending: true, status: FlowPromptStatus.OPEN
       }, select: { id: true }, orderBy: { id: 'asc' }, take: 50 });
       for (const row of rows) {
-        const result = await this.finishNativeReply(row.id, transport);
-        if (result.handled && result.locked) this.onNativeLock?.(result.lock);
+        // One unreadable saved reply must not keep every later reply from being applied.
+        const result = await this.finishNativeReply(row.id, transport).catch((error: unknown) => {
+          logger.warn({ error, flowPromptId: row.id }, 'Could not apply a saved native flow reply');
+          return undefined;
+        });
+        if (result?.handled && result.locked) this.onNativeLock?.(result.lock);
       }
       if (rows.length < 50) return;
       after = rows[rows.length - 1]!.id;
@@ -1329,6 +1382,9 @@ export class FlowPromptManager {
     if (!isEligibleVoterIdentity(input.flowPrompt, input.voterIdentityId)) {
       return { handled: true, locked: false, reason: 'ineligible_voter' };
     }
+    if (input.transport && await this.resendUnseenNativeAsText({ ...input, transport: input.transport })) {
+      return { handled: true, locked: false, reason: 'invalid_selection' };
+    }
     if (input.transport) {
       const t = await this.replyFeedbackTranslator(input.flowPrompt, input);
       const help = this.flowChoiceHelpInput({ ...input.message, flowPrompt: input.flowPrompt }, input.voterIdentityId, { ...input, t });
@@ -1358,6 +1414,52 @@ export class FlowPromptManager {
       }
     }
     return { handled: true, locked: false, reason: 'invalid_selection' };
+  }
+
+  /**
+   * A typed reply that answers nothing an open native control offers most likely means the control did not
+   * display (WhatsApp Web cannot show native lists). Once per prompt, the step is sent again as text: numbered
+   * options for a choice, whose native control stays valid for a late tap, or typed questions or a typed
+   * confirmation for a form or tap confirmation, which the engine sends.
+   */
+  private async resendUnseenNativeAsText(input: {
+    flowPrompt: FlowPrompt;
+    message: FlowPromptMessage;
+    error: ChoiceReplyError;
+    transport: TransportAdapter;
+    t?: TranslateFn | undefined;
+    resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
+  }): Promise<boolean> {
+    const { flowPrompt, message } = input;
+    const part = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson)?.primaryParts.find(p => p.messageKind === 'native');
+    if (part?.messageKind !== 'native' || part.chatId.endsWith('@g.us') || message.chatId.endsWith('@g.us')) return false;
+    const earlier = await this.db.flowPromptMessage.findFirst({
+      where: { flowPromptId: flowPrompt.id, messageKind: FLOW_PROMPT_MESSAGE_KIND_NATIVE_FALLBACK },
+      select: { id: true }
+    });
+    if (earlier) return false;
+    const unseen = async () => (await this.onNativeUnseen?.(flowPrompt).catch((error: unknown) => {
+      logger.warn({ error, flowPromptId: flowPrompt.id }, 'Could not continue an unseen native flow control as text');
+      return false;
+    })) ?? false;
+    if (part.content.fields || part.content.confirmation) return unseen();
+    const t = await this.replyFeedbackTranslator(flowPrompt, input);
+    const options = readOptions(flowPrompt).filter(option => !option.isFreeText);
+    const instruction = renderFlowPromptChoiceInstruction(flowPrompt, { chatId: message.chatId, messageKind: FLOW_PROMPT_MESSAGE_KIND_TEXT }, t);
+    const text = [renderChoiceReplyError(input.error, t), renderCombinedTextPrompt(flowPrompt.question, options, instruction)]
+      .filter(Boolean).join('\n\n');
+    const sent = await input.transport.sendText(message.chatId, text, {
+      idempotencyKey: `${flowPrompt.id}:native-text-fallback`,
+      requiredRemoteChatId: message.chatId
+    });
+    if (!sent.messageId) return false;
+    await this.db.flowPromptMessage.create({
+      data: { flowPromptId: flowPrompt.id, chatId: message.chatId, pollWaMsgId: sent.messageId, messageKind: FLOW_PROMPT_MESSAGE_KIND_NATIVE_FALLBACK }
+    }).catch((error: unknown) => {
+      logger.warn({ error, flowPromptId: flowPrompt.id }, 'Unable to persist the text fallback of a native flow prompt');
+    });
+    await unseen();
+    return true;
   }
 
   private flowChoiceHelpInput(
@@ -2142,7 +2244,7 @@ async function buildFlowPromptDeliveryPlan(
 
     const carousel = input.nativeSpec?.kind === 'carousel';
     const supportedTarget = /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(targetChatId) || (carousel && targetChatId.endsWith('@g.us'));
-    const nativeEligible = (carousel ? transport.sendNativeWebMessage : transport.sendNativePrompt) && input.presentation === 'auto' &&
+    const nativeEligible = !input.nativeRefused && (carousel ? transport.sendNativeWebMessage : transport.sendNativePrompt) && input.presentation === 'auto' &&
       supportedTarget && input.recipientWids.length === 1 && input.eligibleVoterIdentityIds.length === 1 &&
       !hasFreeText && !input.resultPrompt && input.selectionRule === PollSelectionRule.SINGLE &&
       !input.mentionedWids.length && Object.keys(input.questionSendOptions ?? {}).every(k => ['idempotencyKey','requiredRemoteChatId'].includes(k));
@@ -2160,7 +2262,7 @@ async function buildFlowPromptDeliveryPlan(
         messageKind: 'native', content, questionAnchor: true });
       continue;
     }
-    if (carousel || (nativeEligible && input.visibleOptions.length <= 10)) {
+    if (carousel || input.nativeRefused || (nativeEligible && input.visibleOptions.length <= 10)) {
       // Native controls are always on; 'native_unqualified' now only records a prompt without a runtime binding.
       const reason = carousel ? 'carousel_unavailable' : input.binding ? 'native_content_limits' : 'native_unqualified';
       presentationDecisions[presentationDecisions.length - 1] = { ...decision, reason };
@@ -2374,10 +2476,10 @@ async function sendFlowPromptDeliveryPart(
   }
   if (part.messageKind === 'native') {
     if (part.content.prompt.kind === 'carousel') {
-      if (!transport.sendNativeWebMessage) throw new Error('The carousel transport is unavailable.');
+      if (!transport.sendNativeWebMessage) throw new TransportDeliveryError('The carousel transport is unavailable.', 'not_sent', 'delivery_rejected');
       return transport.sendNativeWebMessage(part.chatId, part.content.prompt, nativeFlowStanza(part.idempotencyKey));
     }
-    if (!transport.sendNativePrompt) throw new Error('The native flow transport is unavailable.');
+    if (!transport.sendNativePrompt) throw new TransportDeliveryError('The native flow transport is unavailable.', 'not_sent', 'delivery_rejected');
     return transport.sendNativePrompt(part.chatId, part.content.prompt, part.idempotencyKey);
   }
   return transport.sendPoll(part.chatId, part.question, part.options, {
@@ -2385,6 +2487,29 @@ async function sendFlowPromptDeliveryPart(
     allowMultipleAnswers: part.allowMultipleAnswers,
     requiredRemoteChatId: part.chatId
   });
+}
+
+/** WhatsApp or the router refused a native control before sending it. Nothing was sent; the same control would be refused again. */
+export class NativePresentationRefusedError extends Error {
+  readonly cause: unknown;
+
+  constructor(readonly flowPromptId: string, cause: unknown) {
+    super(`FlowPrompt ${flowPromptId} native control was refused before sending: ${errorMessage(cause)}`);
+    this.name = 'NativePresentationRefusedError';
+    this.cause = cause;
+  }
+}
+
+export function isNativePresentationRefusedError(error: unknown): error is NativePresentationRefusedError {
+  return error instanceof NativePresentationRefusedError;
+}
+
+const REFUSED_NATIVE_CONTROL_CODES: ReadonlySet<string> = new Set(['http_client_rejected', 'poll_content_invalid', 'file_too_large', 'delivery_rejected']);
+
+/** A refusal of the control itself, unlike a pace hold, an unready provider or an unreachable address, which pass with time or by another route. */
+function nativeControlRefused(error: unknown): boolean {
+  return (isDefinitelyNotSentTransportError(error) && REFUSED_NATIVE_CONTROL_CODES.has(error.code))
+    || (error instanceof Error && error.name === 'TransportCapabilityError');
 }
 
 function assertMatchingFlowPromptDelivery(

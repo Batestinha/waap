@@ -11,7 +11,10 @@ import {
   nativeCapabilityCatalog,
   requireNativeOperation
 } from '../src/platform/whatsappControls/nativeCapabilityCatalog';
-import { executeNativeOnce } from '../src/platform/operatorConsole/nativeOperationReceipt';
+import { executeNativeOnce, nativeDispatchSentNothing } from '../src/platform/operatorConsole/nativeOperationReceipt';
+import { TransportDeliveryError, TransportProviderUnavailableError, TransportRateLimitError } from '../src/platform/transport/transportErrors';
+import { PrivateMessageHeldError } from '../src/platform/transport/privateMessageSafety';
+import { TransportCapabilityError } from '../src/platform/transport/router';
 import { registerCloudFlowRoutes } from '../src/platform/operatorConsole/cloudFlowRoutes';
 import { flowToken, type CloudFlowBinding } from '../src/platform/transport/cloudFlows';
 import { PRIVATE_MESSAGE_SAFETY_SETTING_KEY } from '../src/platform/config/configModel';
@@ -49,6 +52,21 @@ describe('native operation contracts', () => {
     expect(
       nativePromptSchema.safeParse({ ...prompt, fields: [...prompt.fields, ...prompt.fields] }).success
     ).toBe(false);
+  });
+  it('treats only failures that prove nothing reached WhatsApp as unsent', () => {
+    for (const error of [
+      new PrivateMessageHeldError({ retryAt: new Date(), reason: 'spacing', audience: 'contact' }),
+      new TransportDeliveryError('refused', 'not_sent', 'http_client_rejected'),
+      new TransportProviderUnavailableError('whatsmeow', 'not paired'),
+      new TransportRateLimitError({ providerId: 'whatsmeow', method: 'sendNativePrompt', source: 'local_cooldown', outcome: 'not_attempted' }),
+      new TransportCapabilityError('sendNativePrompt', ['whatsmeow'])
+    ]) expect(nativeDispatchSentNothing(error)).toBe(true);
+    for (const error of [
+      new TransportDeliveryError('lost', 'unknown', 'delivery_unknown'),
+      new TransportRateLimitError({ providerId: 'whatsmeow', method: 'sendNativePrompt', source: 'provider', outcome: 'unknown' }),
+      new Error('connection lost'),
+      undefined
+    ]) expect(nativeDispatchSentNothing(error)).toBe(false);
   });
   it('keeps Cloud, Web and socket controls independently scoped', () => {
     expect(() => requireNativeOperation('message', 'list')).not.toThrow();
@@ -105,6 +123,18 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
       expect(await executeNativeOnce(client, binding, failed, sig, send)).toMatchObject({
         state: 'reconciliation_required'
       });
+      // A send that provably did not leave stays the same intent and goes out later, exactly once.
+      const held = randomUUID();
+      await expect(
+        executeNativeOnce(client, binding, held, sig, async () => {
+          throw new PrivateMessageHeldError({ retryAt: new Date(), reason: 'spacing', audience: 'contact' });
+        })
+      ).rejects.toThrow(/held/);
+      expect(await executeNativeOnce(client, binding, held, sig, async () => ({ postId: 'later' }))).toMatchObject({
+        result: { postId: 'later' }
+      });
+      expect(await client.jobRecord.findUniqueOrThrow({ where: { id: (await executeNativeOnce(client, binding, held, sig, send) as { operationId: string }).operationId } }))
+        .toMatchObject({ status: 'COMPLETED', attempts: 2 });
     } finally {
       finish();
       await client.$disconnect();
