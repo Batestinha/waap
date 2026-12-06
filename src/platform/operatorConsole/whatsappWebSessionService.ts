@@ -925,28 +925,37 @@ export class OperatorConsoleWhatsAppWebSessionService {
 
   /** The account's WhatsApp Web workspace is linked and its profile is on disk. */
   private async webWorkspaceLinked(whatsAppSessionId: string): Promise<boolean> {
-    const session = await this.db.whatsAppSession.findUnique({
-      where: { id: whatsAppSessionId },
-      select: { account: { select: { id: true } } }
-    }).catch(() => null);
-    const accountId = session?.account?.id;
-    if (!accountId) return false;
-    const link = await this.db.whatsAppProviderLink.findUnique({
-      where: { whatsAppAccountId_providerId: { whatsAppAccountId: accountId, providerId: 'web' } },
-      select: { status: true, role: true }
-    }).catch(() => null);
-    if (link?.status !== WhatsAppProviderLinkStatus.LINKED || link.role !== 'operator-console-browser') return false;
-    return existsSync(path.join(await this.profilePath(whatsAppSessionId), 'Default'));
+    try {
+      const session = await this.db.whatsAppSession.findUnique({
+        where: { id: whatsAppSessionId },
+        select: { account: { select: { id: true } } }
+      });
+      const accountId = session?.account?.id;
+      if (!accountId) return false;
+      const link = await this.db.whatsAppProviderLink.findUnique({
+        where: { whatsAppAccountId_providerId: { whatsAppAccountId: accountId, providerId: 'web' } },
+        select: { status: true, role: true }
+      });
+      if (link?.status !== WhatsAppProviderLinkStatus.LINKED || link.role !== 'operator-console-browser') return false;
+      return existsSync(path.join(await this.profilePath(whatsAppSessionId), 'Default'));
+    } catch {
+      // Unknown means no: WhatsApp Web is offered only for a workspace known to be linked.
+      return false;
+    }
   }
 
   /** A readable name for the account a window shows, for refusals. */
   private async holderLabel(whatsAppSessionId: string | null): Promise<string | null> {
     if (!whatsAppSessionId) return null;
-    const session = await this.db.whatsAppSession.findUnique({
-      where: { id: whatsAppSessionId },
-      select: { displayName: true, account: { select: { displayName: true } } }
-    }).catch(() => null);
-    return session?.account?.displayName || session?.displayName || 'another account';
+    try {
+      const session = await this.db.whatsAppSession.findUnique({
+        where: { id: whatsAppSessionId },
+        select: { displayName: true, account: { select: { displayName: true } } }
+      });
+      return session?.account?.displayName || session?.displayName || 'another account';
+    } catch {
+      return 'another account';
+    }
   }
 
   /** A window gives way to another. Watched still (by the asking operator), it waits to open again. */
