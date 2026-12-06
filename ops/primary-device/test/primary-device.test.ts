@@ -13,7 +13,8 @@ import { Inventory } from '../../../packages/primary-device/src/inventory';
 import { classify, ownNodes } from '../../../packages/primary-device/src/screens';
 import { createPrimaryDeviceServer, listen } from '../../../packages/primary-device/src/server';
 import { PrimaryDeviceService } from '../../../packages/primary-device/src/service';
-import type { UiNode } from '../../../packages/primary-device/src/ui';
+import { Ui, type UiNode } from '../../../packages/primary-device/src/ui';
+import type { Adb } from '../../../packages/primary-device/src/adb';
 
 // Tests run bundled from dist/, always from ops/primary-device.
 const fixtures = join(process.cwd(), 'test', 'fixtures');
@@ -68,6 +69,20 @@ test('the linked devices list is read', () => {
 test('a key element below the display means WhatsApp is still animating', () => {
   const sliding = fixture('u10-settings').map((n) => ({ ...n, bounds: [n.bounds[0], n.bounds[1] + 1560, n.bounds[2], n.bounds[3] + 1560] as UiNode['bounds'] }));
   assert.deepEqual(classify(sliding), { kind: 'transition' });
+});
+
+test('the helper gets "any package" quoted, so the device shell does not expand it', async () => {
+  const calls: string[][] = [];
+  const adb = {
+    push: async () => undefined,
+    shell: async (args: string[]) => { calls.push(args); return { stdout: '{"ok":true}\n', stderr: '', code: 0 }; }
+  } as unknown as Adb;
+  const ui = new Ui(adb, '/helper.jar', '/data/local/tmp/helper.jar', async () => undefined);
+  assert.equal(await ui.act('*', 'id', 'android:id/button2', 'click'), 'done');
+  const act = calls.at(-1)!;
+  assert.equal(act[act.indexOf('act') + 1], "'*'");
+  await assert.rejects(ui.act('com.whatsapp; reboot', 'id', 'x', 'click'), /Package is not usable/);
+  assert.equal(calls.length, 1);
 });
 
 test('the custom ROM alert is known by its message, in WhatsApp and in Business', () => {

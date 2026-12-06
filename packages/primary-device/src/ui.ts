@@ -89,10 +89,12 @@ export class Ui {
    */
   async act(pkg: string, kind: SelectorKind, value: string, action: 'inspect' | 'click' | 'set', stdin?: string): Promise<ActResult> {
     if (value.length > 200 || /[\n\r]/.test(value)) throw new UiError('Selector value is not usable.');
+    if (!/^(\*|[a-z][a-z0-9_]*(\.[a-z0-9_]+)+)$/.test(pkg)) throw new UiError('Package is not usable.');
     if (stdin !== undefined && (stdin.length > 64 || /[\n\r]/.test(stdin))) throw new UiError('Text for a field must be one short line.');
     const remote = await this.helper();
     const result = await this.adb.shell(
-      [`CLASSPATH=${remote}`, 'app_process', '/', HELPER_CLASS, 'act', pkg, kind, shellQuote(value), action],
+      // adb runs this through the device's shell: quoted, '*' (any package) is not a file glob (12-06).
+      [`CLASSPATH=${remote}`, 'app_process', '/', HELPER_CLASS, 'act', shellQuote(pkg), kind, shellQuote(value), action],
       { input: stdin === undefined ? '' : `${stdin}\n`, timeoutMs: 20_000 }
     );
     const parsed = parseHelperLine(result.stdout);
