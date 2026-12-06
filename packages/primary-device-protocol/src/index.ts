@@ -165,6 +165,11 @@ export const errorSchema = z.object({ error: z.string(), message: z.string() }).
  * the account is proved again before they resume. Input needs control, which holds the device: other
  * steps wait until control ends or lapses after VIEWPORT_CONTROL_IDLE_MS without input.
  *
+ * Where the host can resize the display (`resizable`), the viewer asks for a size and a density
+ * (`POST /viewport/sessions/:id/display`) and Android lays WhatsApp out for it, as WhatsApp Web
+ * reflows in a browser window. The device's own steps (and the proof above) always run at the
+ * display's own size and density; the sidecar puts the viewer's back once they end.
+ *
  * Absent from sidecars before the viewport (`GET /viewport` answers 404 there), so the console
  * keeps the WhatsApp Web viewer for them.
  */
@@ -187,11 +192,27 @@ export const viewportStatusSchema = z.object({
   height: z.number().int().nonnegative(),
   /** Touches and keys reach the display (the Weston module is loaded). */
   input: z.boolean(),
+  /** The display can change its size for the viewer (the host's resizable Weston backend runs). */
+  resizable: z.boolean(),
   session: viewportSessionSchema.nullable()
 }).strict();
 export type ViewportStatus = z.infer<typeof viewportStatusSchema>;
 export const viewportOpenRequestSchema = z.object({ number: numberSchema }).strict();
 export const viewportControlRequestSchema = z.object({ control: z.boolean() }).strict();
+/**
+ * The display a viewer asks for, in device pixels, with the density Android lays out at (dpi; at
+ * 160 one Android dp is one pixel). The bounds keep a frame, its capture and Android's display small
+ * enough for the host; the host's own limits are wider.
+ */
+export const VIEWPORT_DISPLAY_LIMITS = { minSide: 320, maxSide: 2560, maxPixels: 2_304_000, minDensity: 120, maxDensity: 640 } as const;
+export const viewportDisplayRequestSchema = z.object({
+  width: z.number().int().min(VIEWPORT_DISPLAY_LIMITS.minSide).max(VIEWPORT_DISPLAY_LIMITS.maxSide),
+  height: z.number().int().min(VIEWPORT_DISPLAY_LIMITS.minSide).max(VIEWPORT_DISPLAY_LIMITS.maxSide),
+  density: z.number().int().min(VIEWPORT_DISPLAY_LIMITS.minDensity).max(VIEWPORT_DISPLAY_LIMITS.maxDensity)
+}).strict().refine((display) => display.width * display.height <= VIEWPORT_DISPLAY_LIMITS.maxPixels, {
+  message: 'The display has too many pixels.', path: ['width']
+});
+export type ViewportDisplayRequest = z.infer<typeof viewportDisplayRequestSchema>;
 const fraction = z.number().finite().min(0).max(1);
 /**
  * One input event. Points are fractions of the display (0..1). `key` takes Linux evdev codes;
@@ -275,6 +296,7 @@ export const routes = {
   viewportSession: { method: 'GET', path: '/viewport/sessions/:id', response: viewportSessionSchema },
   viewportControl: { method: 'POST', path: '/viewport/sessions/:id/control', request: viewportControlRequestSchema, response: viewportSessionSchema },
   viewportInput: { method: 'POST', path: '/viewport/sessions/:id/input', request: viewportInputRequestSchema, response: viewportInputResultSchema },
+  viewportDisplay: { method: 'POST', path: '/viewport/sessions/:id/display', request: viewportDisplayRequestSchema, response: viewportSessionSchema },
   closeViewport: { method: 'DELETE', path: '/viewport/sessions/:id', response: viewportSessionSchema }
   // GET /viewport/sessions/:id/stream: binary, see VIEWPORT_MESSAGE.
 } as const;

@@ -89,6 +89,7 @@ const LINK_LOCK_WAIT_MS = 60 * 1000;
 export class PrimaryDeviceService {
   private readonly lock = new DeviceLock();
   private readonly jobs = new Map<string, Job>();
+  private stepGuard: (() => Promise<void>) | null = null;
 
   constructor(
     private readonly adb: Adb,
@@ -98,13 +99,27 @@ export class PrimaryDeviceService {
     private readonly journalFile: string
   ) {}
 
-  /** Holds the device for one step, after making sure adb reaches it. */
+  /** Holds the device for one step, after making sure adb reaches it and the display is as steps expect. */
   private device<T>(waitMs: number, task: () => Promise<T>, holder: DeviceHolder = 'journey'): Promise<T> {
     return this.lock.run(waitMs, async () => {
       const state = await this.adb.ensureConnected().catch(() => 'offline' as const);
       if (state !== 'device') throw new ServiceError(503, 'device-unreachable', `The primary device is ${state}.`);
+      await this.stepGuard?.();
       return task();
     }, holder);
+  }
+
+  /**
+   * Runs `guard` before every step (after adb answers, inside the lock): the viewport puts the display
+   * back to the size and density the journeys read. A person's control (holdForViewport) skips it.
+   */
+  guardSteps(guard: () => Promise<void>): void {
+    this.stepGuard = guard;
+  }
+
+  /** Android's display density for the viewport's viewer; null puts back Android's own. */
+  async displayDensity(density: number | null): Promise<void> {
+    await this.adb.shellOk(['wm', 'density', density === null ? 'reset' : String(Math.round(density))], { timeoutMs: 15_000 });
   }
 
   /** Who holds the device now, and when that changes (the viewport stops frames during other steps). */

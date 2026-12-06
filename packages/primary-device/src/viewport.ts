@@ -8,6 +8,7 @@ import {
   VIEWPORT_MESSAGE,
   VIEWPORT_STREAM_TYPE,
   type Slot,
+  type ViewportDisplayRequest,
   type ViewportInput,
   type ViewportSession,
   type ViewportState,
@@ -20,7 +21,15 @@ import type { DeviceHolder } from './service';
  * The viewport relays the host's Wayland viewport (ops/primary-device/host/viewport) to the console.
  * The bridge's protocol is in host/viewport/viewport-protocol.h; these numbers mirror it.
  */
-const BRIDGE = { watch: 0x57, unwatch: 0x58, keyframe: 0x4b, input: 0x49, hello: 0x48, frame: 0x46, clipboard: 0x43, error: 0x45 } as const;
+const BRIDGE = {
+  watch: 0x57, unwatch: 0x58, keyframe: 0x4b, input: 0x49, resize: 0x53,
+  hello: 0x48, frame: 0x46, clipboard: 0x43, error: 0x45, resized: 0x52
+} as const;
+/** VP_RESIZE_* in the bridge's answer. */
+export const RESIZE_STATUS = { done: 0, unsupported: 1, failed: 2 } as const;
+const RESIZE_ANSWER_MS = 5_000;
+/** Android's relayout after the display goes back to its own size, before a step reads the screen. */
+const DISPLAY_SETTLE_MS = 1_000;
 const RECORD = { touch: 1, touchFrame: 2, key: 3, selection: 4, release: 5 } as const;
 const TOUCH = { down: 0, move: 1, up: 2 } as const;
 const MAX_BRIDGE_MESSAGE = 8 * 1024 * 1024;
@@ -93,15 +102,22 @@ export const touchFrameRecord = (): Buffer => record(RECORD.touchFrame);
 export const releaseRecord = (): Buffer => record(RECORD.release);
 export const selectionRecord = (text: string): Buffer => record(RECORD.selection, Buffer.from(text, 'utf8'));
 
+export interface ResizeAnswer { width: number; height: number; status: number }
+interface PendingResize { resolve(answer: ResizeAnswer): void; reject(error: Error): void; settled: boolean }
+
 /** The bridge on the host: frames out, input in. Reconnects on its own. */
 export class ViewportBridge {
   private socket: Socket | null = null;
   private buffer: Buffer = Buffer.alloc(0);
   private retry: NodeJS.Timeout | undefined;
   private stopped = false;
+  /** The bridge answers resizes in order, one each. */
+  private resizes: PendingResize[] = [];
   width = 0;
   height = 0;
   input = false;
+  /** The host can change the display's size (its resizable Weston backend runs). */
+  resizable = false;
   watching = false;
 
   constructor(
@@ -150,6 +166,11 @@ export class ViewportBridge {
       this.socket = null;
       this.width = this.height = 0;
       this.input = false;
+      this.resizable = false;
+      for (const pending of this.resizes.splice(0)) {
+        if (!pending.settled) pending.reject(new Error('The viewport bridge closed.'));
+        pending.settled = true;
+      }
       this.handlers.changed();
       this.schedule();
     });
@@ -177,14 +198,27 @@ export class ViewportBridge {
         this.handlers.frame(encodeViewportMessage(VIEWPORT_MESSAGE.frame, payload));
       } else if (type === BRIDGE.hello) {
         try {
-          const hello = JSON.parse(payload.toString('utf8')) as { width?: unknown; height?: unknown; input?: unknown };
+          const hello = JSON.parse(payload.toString('utf8')) as { width?: unknown; height?: unknown; input?: unknown; resize?: unknown };
           this.width = typeof hello.width === 'number' ? hello.width : 0;
           this.height = typeof hello.height === 'number' ? hello.height : 0;
           this.input = hello.input === true;
+          // Bridges before resizing say nothing: a fixed size.
+          this.resizable = hello.resize === true;
         } catch {
           this.width = this.height = 0;
         }
         this.handlers.changed();
+      } else if (type === BRIDGE.resized && payload.length === 8) {
+        const answer = { width: payload.readUInt16LE(0), height: payload.readUInt16LE(2), status: payload.readUInt32LE(4) };
+        if (answer.width && answer.height) {
+          this.width = answer.width;
+          this.height = answer.height;
+        }
+        const pending = this.resizes.shift();
+        if (pending && !pending.settled) {
+          pending.settled = true;
+          pending.resolve(answer);
+        }
       } else if (type === BRIDGE.clipboard) {
         this.handlers.clipboard(payload.toString('utf8'));
       } else if (type === BRIDGE.error) {
@@ -216,6 +250,104 @@ export class ViewportBridge {
   sendInput(record: Buffer): boolean {
     return this.send(BRIDGE.input, record);
   }
+
+  /** Resizes the display; answers with the size it has afterwards. */
+  resize(width: number, height: number): Promise<ResizeAnswer> {
+    const payload = Buffer.alloc(4);
+    payload.writeUInt16LE(width, 0);
+    payload.writeUInt16LE(height, 2);
+    return new Promise<ResizeAnswer>((resolve, reject) => {
+      if (!this.send(BRIDGE.resize, payload)) {
+        reject(new Error('The viewport bridge is not connected.'));
+        return;
+      }
+      // A late answer still belongs to this request: the entry stays queued, settled.
+      const pending: PendingResize = { resolve, reject, settled: false };
+      this.resizes.push(pending);
+      const timer = setTimeout(() => {
+        if (pending.settled) return;
+        pending.settled = true;
+        reject(new Error('The viewport bridge did not answer the resize.'));
+      }, RESIZE_ANSWER_MS);
+      timer.unref();
+    });
+  }
+}
+
+/** A display size and the density Android lays out at; null density is Android's own. */
+export interface DisplaySpec { width: number; height: number; density: number | null }
+
+/**
+ * The device's display: its size (the host's Weston output, which Waydroid follows) and Android's
+ * density. Changes run one at a time, in order. The device's own steps need it as it starts
+ * (canonical); a viewer may ask for another while it watches.
+ */
+export class DeviceDisplay {
+  private chain: Promise<unknown> = Promise.resolve();
+  /** The density set last; undefined until set once (a previous run may have left one). */
+  private density: number | null | undefined = undefined;
+  /** On the device: a viewer's display, 'own' (its own size and density), or null when not known. */
+  applied: DisplaySpec | 'own' | null = null;
+
+  constructor(
+    private readonly bridge: ViewportBridge,
+    readonly size: { width: number; height: number },
+    private readonly setDensity: (density: number | null) => Promise<void>,
+    private readonly settleMs = DISPLAY_SETTLE_MS
+  ) {}
+
+  /** The display's own size and density, which the device's steps expect. */
+  canonical(): Promise<void> {
+    return this.enqueue(async () => {
+      const was = this.applied;
+      this.applied = null;
+      const densityChanged = await this.densityTo(null);
+      await this.resize(this.size.width, this.size.height);
+      this.applied = 'own';
+      // Android lays its apps out again; the step that follows reads the screen.
+      if (densityChanged || (was !== 'own' && was !== null)) await sleep(this.settleMs);
+    });
+  }
+
+  fit(display: DisplaySpec): Promise<void> {
+    return this.enqueue(async () => {
+      this.applied = null;
+      await this.densityTo(display.density);
+      await this.resize(display.width, display.height);
+      this.applied = display;
+    });
+  }
+
+  /** Weston restarted (at its own size) or the bridge went away: what is on the device is not known. */
+  forget(): void {
+    this.applied = null;
+  }
+
+  private enqueue(step: () => Promise<void>): Promise<void> {
+    const run = this.chain.then(step);
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  /** True when Android was asked to change it (when not known, it is set anyway). */
+  private async densityTo(density: number | null): Promise<boolean> {
+    if (this.density === density) return false;
+    await this.setDensity(density);
+    this.density = density;
+    return true;
+  }
+
+  private async resize(width: number, height: number): Promise<void> {
+    // Weston answers a resize to the size it has at once, so it is always asked: the bridge's idea of
+    // the size can lag (it learns it from captures and answers).
+    if (!this.bridge.resizable) return;
+    const answer = await this.bridge.resize(width, height);
+    if (answer.status !== RESIZE_STATUS.done) {
+      throw new Error(answer.status === RESIZE_STATUS.unsupported
+        ? 'The host cannot resize the primary device display.'
+        : `The host kept the primary device display at ${answer.width}x${answer.height}.`);
+    }
+  }
 }
 
 /** What the viewport needs from the rest of the sidecar. */
@@ -224,6 +356,10 @@ export interface ViewportDevice {
   holdForViewport(waitMs: number, released: Promise<void>): Promise<void>;
   deviceHolder(): DeviceHolder | null;
   onDeviceHolder(listener: (holder: DeviceHolder | null) => void): () => void;
+  /** Runs `guard` inside the device lock before every step but a person's control. */
+  guardSteps(guard: () => Promise<void>): void;
+  /** Android's display density (`wm density`); null is Android's own. */
+  displayDensity(density: number | null): Promise<void>;
   journal(op: string, outcome: string, detail?: string): void;
 }
 
@@ -251,6 +387,11 @@ interface Session {
   showing: boolean;
   /** Input reached the display during this control: the account is proved again when it ends. */
   touched: boolean;
+  /** The display the viewer asked for. */
+  wanted: DisplaySpec | null;
+  /** A fit runs; another request during it runs once it ends, with the latest size. */
+  fitting: boolean;
+  refit: boolean;
 }
 
 const CONTROL_WAIT_MS = 10_000;
@@ -264,9 +405,22 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export class Viewport {
   private session: Session | null = null;
   private inputChain: Promise<unknown> = Promise.resolve();
+  private readonly display: DeviceDisplay;
+  private bridgeUp = false;
 
-  constructor(private readonly bridge: ViewportBridge, private readonly device: ViewportDevice) {
+  /** `display`: the size the device's own steps expect (the display's size when Weston starts). */
+  constructor(
+    private readonly bridge: ViewportBridge,
+    private readonly device: ViewportDevice,
+    display: { width: number; height: number },
+    settleMs?: number
+  ) {
+    this.display = new DeviceDisplay(bridge, display, (density) => device.displayDensity(density), settleMs);
     device.onDeviceHolder((holder) => this.holderChanged(holder));
+    // The device's steps read and tap the display as it starts: put it back before each of them.
+    device.guardSteps(() => this.display.canonical().catch((error: unknown) => {
+      this.device.journal('viewport', 'display-restore-failed', (error as Error).message);
+    }));
   }
 
   static bridgeHandlers(viewport: () => Viewport | undefined, log: (line: string) => void) {
@@ -284,6 +438,7 @@ export class Viewport {
       width: this.bridge.width,
       height: this.bridge.height,
       input: this.bridge.input,
+      resizable: this.bridge.resizable,
       session: this.session ? this.view(this.session) : null
     };
   }
@@ -312,7 +467,8 @@ export class Viewport {
     if (current) this.end(current, 'replaced');
     const session: Session = {
       id: randomUUID(), number, slot: '', state: 'showing', detail: null, control: false, stream: null, draining: false,
-      releaseControl: null, idle: undefined, shows: 0, showing: false, touched: false
+      releaseControl: null, idle: undefined, shows: 0, showing: false, touched: false,
+      wanted: current?.number === number ? current.wanted : null, fitting: false, refit: false
     };
     this.session = session;
     await this.show(session);
@@ -333,6 +489,9 @@ export class Viewport {
       const slot = await this.device.showAccount(session.number);
       if (this.session !== session || attempt !== session.shows) return;
       session.slot = slot.key;
+      // The account was proved at the display's own size; the viewer's comes back before frames flow.
+      if (session.state === 'showing' && this.device.deviceHolder() !== 'journey') await this.fit(session);
+      if (this.session !== session || attempt !== session.shows) return;
       // A step that took the device as the show let go has made the session busy; it shows again after.
       if (session.state !== 'showing' || this.device.deviceHolder() === 'journey') {
         if (session.state === 'showing') this.setState(session, 'busy', 'The primary device is running another step.');
@@ -341,6 +500,8 @@ export class Viewport {
       this.setState(session, 'shown', null);
       this.bridge.keyframe();
       this.device.journal('viewport', 'shown', `slot ${slot.key}`);
+      // The viewer may have asked for another size during the show.
+      if (session.wanted && session.wanted !== this.display.applied) this.fitLater(session);
     } catch (error) {
       if (this.session !== session || attempt !== session.shows) return;
       const message = (error as Error).message;
@@ -349,6 +510,47 @@ export class Viewport {
     } finally {
       if (attempt === session.shows) session.showing = false;
     }
+  }
+
+  /** Asks for the display the viewer wants; it goes on the device while the account is shown. */
+  setDisplay(id: string, display: ViewportDisplayRequest): ViewportSession {
+    const session = this.find(id);
+    if (!this.bridge.resizable) throw new ViewportError(409, 'fixed-size', 'The primary device display has a fixed size on this host.');
+    session.wanted = { width: display.width, height: display.height, density: display.density };
+    if (session.state === 'shown') this.fitLater(session);
+    return this.view(session);
+  }
+
+  /** The viewer's display, now; a failure is journaled and the display keeps what it had. */
+  private async fit(session: Session): Promise<void> {
+    const wanted = session.wanted;
+    if (!wanted || !this.bridge.resizable || wanted === this.display.applied) return;
+    try {
+      await this.display.fit(wanted);
+    } catch (error) {
+      this.device.journal('viewport', 'display-fit-failed', (error as Error).message);
+    }
+  }
+
+  /** Fits while the account stays shown and no other step holds the device; latest size wins. */
+  private fitLater(session: Session): void {
+    if (session.fitting) {
+      session.refit = true;
+      return;
+    }
+    session.fitting = true;
+    void (async () => {
+      try {
+        do {
+          session.refit = false;
+          const holder = this.device.deviceHolder();
+          if (this.session !== session || session.state !== 'shown' || holder === 'journey' || holder === 'viewport-show') break;
+          await this.fit(session);
+        } while (session.refit);
+      } finally {
+        session.fitting = false;
+      }
+    })();
   }
 
   private setState(session: Session, state: ViewportState, detail: string | null): void {
@@ -418,7 +620,15 @@ export class Viewport {
 
   changed(): void {
     const session = this.session;
-    if (!session) return;
+    const up = this.bridge.connected;
+    const cameUp = up && !this.bridgeUp;
+    if (up !== this.bridgeUp) this.display.forget();
+    this.bridgeUp = up;
+    if (!session) {
+      // A display left resized (this sidecar restarted mid-session) goes back to its own size.
+      if (cameUp) void this.restore('bridge connected');
+      return;
+    }
     if (!this.bridge.connected) {
       this.release(session, 'viewport stopped', true);
       this.setState(session, 'failed', 'The primary device viewport stopped on the host.');
@@ -570,5 +780,19 @@ export class Viewport {
     session.stream = null;
     stream?.end();
     this.updateWatch();
+    // Nobody watches: the display goes back to the size the device's own steps expect.
+    if (this.display.applied !== 'own' && !this.session) void this.restore(why);
+  }
+
+  private restore(why: string): Promise<void> {
+    return this.display.canonical().catch((error: unknown) => {
+      this.device.journal('viewport', 'display-restore-failed', `${why}: ${(error as Error).message}`);
+    });
+  }
+
+  /** The sidecar stops: end the session and leave the display as the device's steps expect it. */
+  shutdown(): Promise<void> {
+    if (this.session) this.end(this.session, 'stopping');
+    return this.restore('stopping');
   }
 }
