@@ -5,6 +5,7 @@ import type { ServerResponse } from 'node:http';
 import {
   encodeViewportMessage,
   VIEWPORT_CONTROL_IDLE_MS,
+  VIEWPORT_DISPLAY_LIMITS,
   VIEWPORT_MESSAGE,
   VIEWPORT_STREAM_TYPE,
   type Slot,
@@ -30,6 +31,11 @@ export const RESIZE_STATUS = { done: 0, unsupported: 1, failed: 2 } as const;
 const RESIZE_ANSWER_MS = 5_000;
 /** Android's relayout after the display goes back to its own size, before a step reads the screen. */
 const DISPLAY_SETTLE_MS = 1_000;
+/**
+ * After a density another run left is reset: SystemUI recreates its navigation bar, which a display
+ * change must not overlap (it crashed Android live, 12-06). Five times the size settle, so 0 in tests.
+ */
+const DENSITY_SETTLE_FACTOR = 5;
 const RECORD = { touch: 1, touchFrame: 2, key: 3, selection: 4, release: 5 } as const;
 const TOUCH = { down: 0, move: 1, up: 2 } as const;
 const MAX_BRIDGE_MESSAGE = 8 * 1024 * 1024;
@@ -277,22 +283,50 @@ export class ViewportBridge {
 /** A display size and the density Android lays out at; null density is Android's own. */
 export interface DisplaySpec { width: number; height: number; density: number | null }
 
+/** Android's display density, as the viewport needs it: read, and reset, never set. */
+export interface DisplayDensity {
+  /** What `wm density` reports: Android's own (physical) density, and one set over it, if any. */
+  read(): Promise<{ own: number; override: number | null }>;
+  /** Drops a density set over Android's own (`wm density reset`). */
+  reset(): Promise<void>;
+}
+
 /**
- * The device's display: its size (the host's Weston output, which Waydroid follows) and Android's
- * density. Changes run one at a time, in order. The device's own steps need it as it starts
- * (canonical); a viewer may ask for another while it watches.
+ * The size, in pixels at Android's own density, of a display asked for at another density: the same
+ * size in dp, so WhatsApp lays out for the viewer's box as asked. It stays within the limits the
+ * console's requests are held to, by scaling down whole.
+ */
+export function displayAtDensity(display: { width: number; height: number; density: number }, density: number): { width: number; height: number } {
+  const { minSide, maxSide, maxPixels } = VIEWPORT_DISPLAY_LIMITS;
+  const scale = Math.min(density / display.density, Math.sqrt(maxPixels / (display.width * display.height)),
+    maxSide / display.width, maxSide / display.height);
+  const side = (pixels: number) => Math.max(minSide, Math.min(maxSide, 2 * Math.floor((pixels * scale) / 2 + 1e-9)));
+  return { width: side(display.width), height: side(display.height) };
+}
+
+/**
+ * The device's display: its size (the host's Weston output, which Waydroid follows). The device's own
+ * steps need it as it starts (canonical); a viewer may ask for another while it watches.
+ *
+ * Android's density is never changed. Live on 12-06 a `wm density` change followed at once by a new
+ * display size crashed both SystemUI processes (recreating the navigation bar: "Adding window failed",
+ * "bad array lengths") and then system_server (Task.updateSurfaceSize during onDisplayChanged): Android
+ * restarted its framework and came back without a network until Waydroid's session was restarted. Size
+ * changes alone, at Android's own density, held through every size tried. So a viewer's display is
+ * applied as its size in dp at Android's own density (displayAtDensity). Before the display first changes
+ * size, a density an earlier sidecar left over Android's own is reset, on its own, and Android settles.
  */
 export class DeviceDisplay {
   private chain: Promise<unknown> = Promise.resolve();
-  /** The density set last; undefined until set once (a previous run may have left one). */
-  private density: number | null | undefined = undefined;
+  /** Android's own density, once read with no density left over it. */
+  private ownDensity: number | null = null;
   /** On the device: a viewer's display, 'own' (its own size and density), or null when not known. */
   applied: DisplaySpec | 'own' | null = null;
 
   constructor(
     private readonly bridge: ViewportBridge,
     readonly size: { width: number; height: number },
-    private readonly setDensity: (density: number | null) => Promise<void>,
+    private readonly density: DisplayDensity,
     private readonly settleMs = DISPLAY_SETTLE_MS
   ) {}
 
@@ -301,19 +335,23 @@ export class DeviceDisplay {
     return this.enqueue(async () => {
       const was = this.applied;
       this.applied = null;
-      const densityChanged = await this.densityTo(null);
+      // The device's steps need the own size even when Android cannot be asked about its density now;
+      // a size change with no density change near it is safe.
+      await this.ownDensityOnce().catch(() => undefined);
       await this.resize(this.size.width, this.size.height);
       this.applied = 'own';
       // Android lays its apps out again; the step that follows reads the screen.
-      if (densityChanged || (was !== 'own' && was !== null)) await sleep(this.settleMs);
+      if (was !== 'own' && was !== null) await sleep(this.settleMs);
     });
   }
 
+  /** A viewer's display: its size in dp, at Android's own density. */
   fit(display: DisplaySpec): Promise<void> {
     return this.enqueue(async () => {
       this.applied = null;
-      await this.densityTo(display.density);
-      await this.resize(display.width, display.height);
+      const own = await this.ownDensityOnce();
+      const size = display.density === null ? display : displayAtDensity({ ...display, density: display.density }, own);
+      await this.resize(size.width, size.height);
       this.applied = display;
     });
   }
@@ -329,12 +367,16 @@ export class DeviceDisplay {
     return run;
   }
 
-  /** True when Android was asked to change it (when not known, it is set anyway). */
-  private async densityTo(density: number | null): Promise<boolean> {
-    if (this.density === density) return false;
-    await this.setDensity(density);
-    this.density = density;
-    return true;
+  /** Android's own density; a density an earlier sidecar left over it goes first, and Android settles. */
+  private async ownDensityOnce(): Promise<number> {
+    if (this.ownDensity !== null) return this.ownDensity;
+    const { own, override } = await this.density.read();
+    if (override !== null && override !== own) {
+      await this.density.reset();
+      await sleep(this.settleMs * DENSITY_SETTLE_FACTOR);
+    }
+    this.ownDensity = own;
+    return own;
   }
 
   private async resize(width: number, height: number): Promise<void> {
@@ -360,8 +402,8 @@ export interface ViewportDevice {
   onJourneyWaiting(preempt: () => void): () => void;
   /** Runs `guard` inside the device lock before every step but a person's control. */
   guardSteps(guard: () => Promise<void>): void;
-  /** Android's display density (`wm density`); null is Android's own. */
-  displayDensity(density: number | null): Promise<void>;
+  /** Android's display density: its own, and a reset of one set before. */
+  readonly displayDensity: DisplayDensity;
   journal(op: string, outcome: string, detail?: string): void;
 }
 
@@ -419,7 +461,7 @@ export class Viewport {
     display: { width: number; height: number },
     settleMs?: number
   ) {
-    this.display = new DeviceDisplay(bridge, display, (density) => device.displayDensity(density), settleMs);
+    this.display = new DeviceDisplay(bridge, display, device.displayDensity, settleMs);
     device.onDeviceHolder((holder) => this.holderChanged(holder));
     device.onJourneyWaiting(() => this.preempted());
     // The device's steps read and tap the display as it starts: put it back before each of them.

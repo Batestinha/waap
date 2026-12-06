@@ -11,6 +11,7 @@ import {
 import { Adb } from './adb';
 import { Inventory, type AppInstance } from './inventory';
 import { JourneyError, WhatsAppJourneys } from './whatsapp';
+import type { DisplayDensity } from './viewport';
 
 export class ServiceError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -150,10 +151,19 @@ export class PrimaryDeviceService {
     this.stepGuard = guard;
   }
 
-  /** Android's display density for the viewport's viewer; null puts back Android's own. */
-  async displayDensity(density: number | null): Promise<void> {
-    await this.adb.shellOk(['wm', 'density', density === null ? 'reset' : String(Math.round(density))], { timeoutMs: 15_000 });
-  }
+  /** Android's display density, for the viewport: never set, only read and reset (DeviceDisplay). */
+  readonly displayDensity: DisplayDensity = {
+    read: async () => {
+      const said = await this.adb.shellOk(['wm', 'density'], { timeoutMs: 15_000 });
+      const physical = /Physical density: (\d+)/.exec(said);
+      if (!physical) throw new Error(`wm density said: ${said.trim().slice(0, 80)}`);
+      const override = /Override density: (\d+)/.exec(said);
+      return { own: Number(physical[1]), override: override ? Number(override[1]) : null };
+    },
+    reset: async () => {
+      await this.adb.shellOk(['wm', 'density', 'reset'], { timeoutMs: 15_000 });
+    }
+  };
 
   /** Who holds the device now, and when that changes (the viewport stops frames during other steps). */
   deviceHolder(): DeviceHolder | null {

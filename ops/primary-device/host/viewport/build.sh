@@ -6,6 +6,9 @@
 #                          which lets the output change size while it runs (the console's viewer picks it).
 #                          Weston loads it in place of its own through WESTON_MODULE_MAP; nothing installed
 #                          by the distribution is replaced.
+#   kiosk-shell.so         with WESTON_SRC: Weston 14.0.2's kiosk-shell plus weston-kiosk-shell/'s patch, which
+#                          keeps Waydroid's window on the output when that changes size and tells Waydroid
+#                          every new size (see the patch). Loaded the same way, next to the backend.
 #
 # Needs gcc and the headers of libweston-14, libwayland (with wayland-scanner), libjpeg-turbo, pixman,
 # xkbcommon and libdrm; the backend also needs cairo's headers, wayland-protocols and patch(1). The
@@ -79,6 +82,25 @@ if [ -n "${WESTON_SRC:-}" ]; then
   # wabp-primary-weston.sh loads it only for this exact Weston.
   echo 14.0.2 > "$out/headless-backend.so.weston-version"
   built="$built $out/headless-backend.so"
+
+  [ -e "$lib/weston/libexec_weston.so.0" ] || { echo "missing $lib/weston/libexec_weston.so.0" >&2; exit 1; }
+  shell=$out/weston-kiosk-shell
+  rm -rf "$shell" && mkdir -p "$shell/kiosk-shell"
+  for f in kiosk-shell.c kiosk-shell.h kiosk-shell-grab.c kiosk-shell-grab.h; do
+    cp "$src/kiosk-shell/$f" "$shell/kiosk-shell/"
+  done
+  patch -s -d "$shell" -p1 < "$here/weston-kiosk-shell/kiosk-shell-waydroid-resize.patch"
+  shell_includes="-I$here/weston-headless -I$shell/kiosk-shell -I$src -I$src/include \
+    -I$inc -I$inc/libweston-14 -I$inc/pixman-1 -I$inc/libdrm -I$inc/x86_64-linux-gnu"
+  # Weston's own kiosk-shell.so finds libexec_weston next to it ($ORIGIN); this one is elsewhere.
+  # shellcheck disable=SC2086
+  gcc -std=gnu11 -O2 -g -Wall -Wno-unused-parameter -Wno-missing-field-initializers -D_FORTIFY_SOURCE=2 \
+    -fstack-protector-strong -fPIC -shared -fvisibility=hidden $shell_includes \
+    -o "$out/kiosk-shell.so" "$shell/kiosk-shell/kiosk-shell.c" "$shell/kiosk-shell/kiosk-shell-grab.c" \
+    $ldflags -Wl,-rpath,"$lib/weston" "$lib/weston/libexec_weston.so.0" "$lib/libweston-14.so.0" \
+    "$lib/libwayland-server.so.0" -lm
+  echo 14.0.2 > "$out/kiosk-shell.so.weston-version"
+  built="$built $out/kiosk-shell.so"
 fi
 
 # shellcheck disable=SC2086
