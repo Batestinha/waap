@@ -233,6 +233,13 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
   the bridge then reports `input: false` and the console keeps WhatsApp Web. The patched headless
   backend is pinned to one exact Weston version: after an upgrade the wrapper falls back to the
   stock backend (fixed size) until it is rebuilt from the new source.
+- **Resizing is off on strongsidecar (12-06).** Live, Android re-laid out on a resize (WhatsApp
+  switched to its two-pane layout at 1280x900, 160 dpi), but Waydroid's frames came out garbled:
+  layers offset and clipped, with black areas, still 4 s after the new size. After a few size and
+  density changes WhatsApp was no longer in front, so the next proof failed ("home"). The patched
+  backend is installed, but its version file is moved aside, so the wrapper runs the stock backend
+  and the display keeps 720x1600. Before turning it on again, find out whether Waydroid's
+  composer settles (or needs the app recreated) and keep the device's own steps away from it.
 - **Persisted Waydroid sizes win.** Waydroid's composer ignores a new size when
   `persist.waydroid.width` or `persist.waydroid.height` is set; keep `waydroid.cfg [properties]`
   free of them.
