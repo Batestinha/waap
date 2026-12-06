@@ -178,6 +178,29 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
   - Text a US keyboard types goes as keys, other text through the clipboard. A wheel notch is a
     short swipe that stops before lifting, so Android does not fling. Keys that would leave
     WhatsApp or sleep the device (Meta, Home page, Search, Power) are dropped.
+- **Kept inside WhatsApp** (`appLock.ts`). Control pins the account's WhatsApp task with Android's
+  screen pinning (`am task lock <task>`). The adb shell user may start it without a device owner.
+  Android's stricter lock task mode with an allowlist needs a device owner, which Android refuses
+  while the work profile and the WhatsApp accounts exist.
+  - Pinned, Android refuses every new task: another app, the home screen, Recents, and WhatsApp's own
+    screens that open a task of their own (calls). The notification shade is disabled.
+  - Another app's activity that WhatsApp opens inside its own task is not refused: on the device the
+    notification tone picker opened inside the pinned task, while WhatsApp's web links were refused
+    (the browser starts a task of its own). A guard reads what is in front every 1.2 s while someone controls. Another app inside
+    WhatsApp's task gets Back, then a force-stop. Another task in front means the pinning ended:
+    WhatsApp starts again and is pinned again. When neither works, control ends and the account is
+    proved again. Permission prompts, the share sheet, the document picker and the notification tone
+    picker over WhatsApp pass.
+  - Touches that start on the status bar or the navigation bar never reach Android: the shade, Home,
+    Recents and pinning's own exit (touch and hold Back and Overview) live there. The toolbar's Back
+    still works. The bars' sizes come from `dumpsys window displays` at control and after a resize.
+  - A WhatsApp that cannot be pinned (not in front) refuses control: `409 not-locked`.
+  - Android unpins before control lets the device go, because the sidecar's steps start other apps
+    and users, which a pinned display refuses. The first step after a sidecar start unpins whatever a
+    previous run left.
+  - Waydroid's per-app mode (`waydroid app launch`, `waydroid.active_apps`) does not do this. It only
+    chooses what the composer shows: the whole of Android still runs, and an app that WhatsApp opens
+    shows as the next window.
 - **Resizing.** The display takes the size of the viewer's box, as WhatsApp Web's window does:
   - The console asks for device pixels and a density at which one dp is one CSS pixel, so WhatsApp
     lays out for the box. A box up to 760 CSS px wide gets twice the pixels (320 dpi), a larger one

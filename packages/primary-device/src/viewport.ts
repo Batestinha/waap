@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import type { ServerResponse } from 'node:http';
 import {
+  type App,
   encodeViewportMessage,
   VIEWPORT_CONTROL_IDLE_MS,
   VIEWPORT_DISPLAY_LIMITS,
@@ -16,7 +17,9 @@ import {
   type ViewportStatus,
   viewportKeyAllowed
 } from '../../primary-device-protocol/src';
+import { type AppLock, guardAction, type SystemBars } from './appLock';
 import type { DeviceHolder } from './service';
+import { APPS } from './ui';
 
 /*
  * The viewport relays the host's Wayland viewport (ops/primary-device/host/viewport) to the console.
@@ -404,6 +407,8 @@ export interface ViewportDevice {
   guardSteps(guard: () => Promise<void>): void;
   /** Android's display density: its own, and a reset of one set before. */
   readonly displayDensity: DisplayDensity;
+  /** Keeps the display inside one WhatsApp app while a person controls it. */
+  readonly appLock: Pick<AppLock, 'foreground' | 'pin' | 'unpin' | 'systemBars' | 'systemServer' | 'repair'>;
   journal(op: string, outcome: string, detail?: string): void;
 }
 
@@ -436,9 +441,31 @@ interface Session {
   /** A fit runs; another request during it runs once it ends, with the latest size. */
   fitting: boolean;
   refit: boolean;
+  /** The Android user and WhatsApp app of the shown account: the display stays inside it under control. */
+  app: { androidUser: number; app: App } | null;
+  /** Under control: the pinned task and its guard. */
+  lock: AppGuard | null;
+  /** The touch in progress started on the status or navigation bar: none of it reaches Android. */
+  barTouch: boolean;
+}
+
+interface AppGuard {
+  task: number;
+  /** Repairs in a row that did not bring the app back yet, for what is in front now (`intruder`). */
+  strikes: number;
+  intruder: string;
+  timer: NodeJS.Timeout;
+  checking: boolean;
+  bars: SystemBars | null;
+  /** system_server's pid when control started. */
+  server: number | null;
 }
 
 const CONTROL_WAIT_MS = 10_000;
+/** How often the app lock checks what is in front while a person controls. */
+export const APP_GUARD_MS = 1_200;
+/** The bars' share of the display when Android does not say (24 dp and 48 dp at 1600 px, 180 dpi). */
+const BAR_FALLBACK = { top: 0.02, bottom: 0.034 } as const;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -453,21 +480,30 @@ export class Viewport {
   private bridgeUp = false;
   /** A journey asked for the device while a person's control was being granted. */
   private preemptPending = false;
+  /** Whether Android has a task pinned: unknown until this sidecar unpins once (a previous run may have left one). */
+  private pinState: 'unknown' | 'unpinned' | 'pinned' = 'unknown';
+  private unpinning: Promise<void> = Promise.resolve();
 
   /** `display`: the size the device's own steps expect (the display's size when Weston starts). */
   constructor(
     private readonly bridge: ViewportBridge,
     private readonly device: ViewportDevice,
     display: { width: number; height: number },
-    settleMs?: number
+    settleMs?: number,
+    private readonly guardMs = APP_GUARD_MS
   ) {
     this.display = new DeviceDisplay(bridge, display, device.displayDensity, settleMs);
     device.onDeviceHolder((holder) => this.holderChanged(holder));
     device.onJourneyWaiting(() => this.preempted());
-    // The device's steps read and tap the display as it starts: put it back before each of them.
-    device.guardSteps(() => this.display.canonical().catch((error: unknown) => {
-      this.device.journal('viewport', 'display-restore-failed', (error as Error).message);
-    }));
+    // The device's steps start other apps, which a pinned display refuses, and read and tap the
+    // display as it starts: unpin and put it back before each of them.
+    device.guardSteps(async () => {
+      await this.unpinning;
+      if (this.pinState !== 'unpinned') await this.unpin('step');
+      await this.display.canonical().catch((error: unknown) => {
+        this.device.journal('viewport', 'display-restore-failed', (error as Error).message);
+      });
+    });
   }
 
   static bridgeHandlers(viewport: () => Viewport | undefined, log: (line: string) => void) {
@@ -515,7 +551,8 @@ export class Viewport {
     const session: Session = {
       id: randomUUID(), number, slot: '', state: 'showing', detail: null, control: false, stream: null, draining: false,
       releaseControl: null, idle: undefined, shows: 0, showing: false, touched: false,
-      wanted: current?.number === number ? current.wanted : null, fitting: false, refit: false
+      wanted: current?.number === number ? current.wanted : null, fitting: false, refit: false,
+      app: null, lock: null, barTouch: false
     };
     this.session = session;
     await this.show(session);
@@ -536,6 +573,7 @@ export class Viewport {
       const slot = await this.device.showAccount(session.number);
       if (this.session !== session || attempt !== session.shows) return;
       session.slot = slot.key;
+      session.app = { androidUser: slot.androidUser, app: slot.app };
       // The account was proved at the display's own size; the viewer's comes back before frames flow.
       if (session.state === 'showing' && this.device.deviceHolder() !== 'journey') await this.fit(session);
       if (this.session !== session || attempt !== session.shows) return;
@@ -577,6 +615,9 @@ export class Viewport {
     } catch (error) {
       this.device.journal('viewport', 'display-fit-failed', (error as Error).message);
     }
+    // Under control the bars that take no touches moved with the size.
+    const lock = session.lock;
+    if (lock) lock.bars = await this.device.appLock.systemBars().catch(() => lock.bars);
   }
 
   /** Fits while the account stays shown and no other step holds the device; latest size wins. */
@@ -724,9 +765,41 @@ export class Viewport {
       release();
       throw new ViewportError(409, 'not-shown', 'The viewer closed while waiting for the primary device.');
     }
+    // Control only with the display kept inside the account's app.
+    let task: number;
+    let bars: SystemBars | null = null;
+    let server: number | null = null;
+    try {
+      if (!session.app) throw new Error('The shown account has no app.');
+      this.pinState = 'unknown';
+      task = await this.device.appLock.pin(session.app.androidUser, session.app.app);
+      this.pinState = 'pinned';
+      bars = await this.device.appLock.systemBars().catch(() => null);
+      server = await this.device.appLock.systemServer().catch(() => null);
+    } catch (error) {
+      this.device.journal('viewport', 'app-lock-failed', (error as Error).message);
+      await this.unpin('control refused');
+      release();
+      throw new ViewportError(409, 'not-locked', 'The primary device could not be kept inside WhatsApp, so it cannot be controlled now. Try again, or use Secondary.');
+    }
+    if (this.session !== session || session.state !== 'shown') {
+      await this.unpin('viewer closed');
+      release();
+      throw new ViewportError(409, 'not-shown', 'The viewer closed while waiting for the primary device.');
+    }
+    // A step asked for the device while WhatsApp was being pinned: it goes first, unpinned.
+    if (this.preemptPending) {
+      this.preemptPending = false;
+      await this.unpin('preempted');
+      release();
+      throw new ViewportError(409, 'busy', 'A background step needs the primary device; try again when it ends.');
+    }
     session.control = true;
     session.touched = false;
+    session.barTouch = false;
     session.releaseControl = release;
+    session.lock = { task, strikes: 0, intruder: '', checking: false, bars, server, timer: setInterval(() => void this.guard(session), this.guardMs) };
+    session.lock.timer.unref();
     this.touchIdle(session);
     this.device.journal('viewport', 'control', `slot ${session.slot}`);
     this.write(session, encodeViewportMessage(VIEWPORT_MESSAGE.session, Buffer.from(JSON.stringify(this.view(session)))), true);
@@ -743,14 +816,96 @@ export class Viewport {
     if (!session.control) return;
     this.bridge.sendInput(releaseRecord());
     clearTimeout(session.idle);
+    if (session.lock) clearInterval(session.lock.timer);
+    session.lock = null;
     session.control = false;
     const release = session.releaseControl;
     session.releaseControl = null;
-    release?.();
+    // The device stays held until Android unpins: the next step may start another app.
+    this.unpinning = this.unpin(why).finally(() => release?.());
     this.device.journal('viewport', 'control-ended', why);
     this.write(session, encodeViewportMessage(VIEWPORT_MESSAGE.session, Buffer.from(JSON.stringify(this.view(session)))), true);
     // Whoever controlled could have switched accounts or apps: prove the account before frames resume.
     if (!ending && session.touched && this.session === session && session.state === 'shown') void this.show(session);
+  }
+
+  /** Ends Android's pinning; a failure leaves the state unknown, so the next step tries again. */
+  private async unpin(why: string): Promise<void> {
+    try {
+      await this.device.appLock.unpin();
+      this.pinState = 'unpinned';
+    } catch (error) {
+      this.pinState = 'unknown';
+      this.device.journal('viewport', 'app-unlock-failed', `${why}: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * While a person controls: the display shows the account's app, pinned. Another app inside its
+   * task (a settings page WhatsApp opened) gets Back, then a force-stop; another task in front means
+   * the pinning ended, so WhatsApp comes back and is pinned again. When nothing works, control ends
+   * and the account is proved again.
+   */
+  private async guard(session: Session): Promise<void> {
+    const lock = session.lock;
+    const app = session.app;
+    if (!lock || !app || lock.checking || !session.control || this.session !== session) return;
+    lock.checking = true;
+    try {
+      const front = await this.device.appLock.foreground();
+      if (session.lock !== lock) return;
+      const want = { user: app.androidUser, pkg: APPS[app.app].pkg };
+      // Something else in front starts its own count.
+      const intruder = front ? `${front.user}:${front.pkg}:${front.task}` : '';
+      if (intruder !== lock.intruder) lock.strikes = 0;
+      lock.intruder = intruder;
+      const action = guardAction(front, want, lock.task, lock.strikes);
+      if (action.kind === 'none') {
+        lock.strikes = 0;
+        return;
+      }
+      // The pinning ended. After a soft reboot of Android (its network may stay down) WhatsApp is not
+      // started again here: control ends, and the device's owner restarts the session if needed.
+      if ((action.kind === 'repin' || action.kind === 'reopen') && lock.server !== null) {
+        const server = await this.device.appLock.systemServer().catch(() => lock.server);
+        if (session.lock !== lock) return;
+        if (server !== lock.server) {
+          this.device.journal('viewport', 'app-lock-android-restarted', `system_server ${lock.server} -> ${server ?? 'none'}`);
+          session.touched = true;
+          this.release(session, 'Android restarted');
+          return;
+        }
+      }
+      this.device.journal('viewport', `app-lock-${action.kind}`, 'pkg' in action ? action.pkg : '');
+      if (action.kind === 'lost') {
+        session.touched = true;
+        this.release(session, 'left WhatsApp');
+        return;
+      }
+      if (action.kind === 'repin') {
+        this.pinState = 'unknown';
+        lock.task = await this.device.appLock.pin(app.androidUser, app.app);
+        this.pinState = 'pinned';
+        lock.strikes = 0;
+        return;
+      }
+      lock.strikes++;
+      await this.device.appLock.repair(action, app.androidUser, app.app);
+    } catch (error) {
+      if (session.lock === lock) this.device.journal('viewport', 'app-lock-check-failed', (error as Error).message);
+    } finally {
+      lock.checking = false;
+    }
+  }
+
+  /** The status bar (shade) and navigation bar (Home, Recents, unpinning) take no touches from the console. */
+  private onBar(session: Session, y: number): boolean {
+    const height = this.bridge.height || 1600;
+    const bars = session.lock?.bars;
+    const top = bars ? bars.top : height * BAR_FALLBACK.top;
+    const bottom = bars ? bars.bottom : height * BAR_FALLBACK.bottom;
+    const pixel = y * (height - 1);
+    return pixel < top || pixel >= height - bottom;
   }
 
   /** Input only from the session in control, in order. */
@@ -773,6 +928,11 @@ export class Viewport {
       let sent = true;
       switch (event.kind) {
         case 'touch':
+          if (event.action === 'down') session.barTouch = this.onBar(session, event.y);
+          if (session.barTouch) {
+            if (event.action === 'up') session.barTouch = false;
+            break;
+          }
           sent = this.bridge.sendInput(touchRecord(event.action, event.x, event.y)) && this.bridge.sendInput(touchFrameRecord());
           break;
         case 'key':
@@ -782,7 +942,7 @@ export class Viewport {
           sent = this.bridge.sendInput(releaseRecord());
           break;
         case 'scroll':
-          sent = await this.scroll(event.x, event.y, event.steps, live);
+          if (!this.onBar(session, event.y)) sent = await this.scroll(event.x, event.y, event.steps, live);
           break;
         case 'text':
           sent = await this.type(event.text, live);
@@ -856,8 +1016,8 @@ export class Viewport {
   }
 
   /** The sidecar stops: end the session and leave the display as the device's steps expect it. */
-  shutdown(): Promise<void> {
+  async shutdown(): Promise<void> {
     if (this.session) this.end(this.session, 'stopping');
-    return this.restore('stopping');
+    await Promise.all([this.restore('stopping'), this.unpinning]);
   }
 }
