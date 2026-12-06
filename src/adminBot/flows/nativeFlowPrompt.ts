@@ -38,6 +38,12 @@ export function nativeFlowStanza(key: string): string {
   return '3EB0' + createHash('sha256').update(key).digest('hex').slice(0, 18).toUpperCase();
 }
 
+/**
+ * The choice an optional form field gains: WhatsApp on Android won't submit a form with a field left blank, so
+ * leaving a question out has to be something the person can pick. Picked alone it reads as a blank field.
+ */
+export const FORM_SKIP_CHOICE_ID = 'skip-question';
+
 export function nativeRequestKey(binding: string, chat: string, deliveryKey: string): string {
   return (
     'flow-native-v1:' +
@@ -89,9 +95,16 @@ export function nativeFlowPrompt(input: {
       ? {
           ...common,
           kind,
-          fields: spec.fields.map(({ required: _required, ...field }) => ({ ...field, customAnswer: false }))
+          fields: spec.fields.map(({ required, ...field }) => ({
+            ...field,
+            customAnswer: false,
+            choices: required ? field.choices : [...field.choices, { id: FORM_SKIP_CHOICE_ID, title: t('core.flow.skipChoice') }]
+          }))
         }
       : { ...common, kind, format: 'native', choices, ...(kind === 'list' ? { openLabel: title } : {}) };
+  // A field that can't show its Skip choice (ten choices already, or one using its ID) is asked as text instead.
+  if (spec?.kind === 'form' && spec.fields.some((field) => !field.required
+    && (field.choices.length >= 10 || field.choices.some((choice) => choice.id === FORM_SKIP_CHOICE_ID)))) return;
   const parsed = nativePromptSchema.safeParse(proposal);
   if (!parsed.success) return;
   return {
@@ -115,13 +128,16 @@ export function nativeReplySelection(content: NativeFlowContent, incoming: Norma
   if (content.fields) {
     const response = incoming.nativeContent;
     if (response?.kind !== 'form-response' || response.form !== 'form_message') return;
-    // WhatsApp sends a form with fields left empty, since it cannot require them. Keep what was given for this
-    // form's fields; the engine checks each answer and asks for anything missing or unreadable.
+    // Keep what was given for this form's fields; the engine checks each answer and asks for anything missing or
+    // unreadable. WhatsApp Web may send a field left empty. Skip picked alone means the field was left out; picked
+    // together with answers it stays, so the answer is unreadable and the question is asked again.
     const raw: unknown = response.answers;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
     const answers: FlowFormAnswers = {};
     for (const field of content.fields) {
       const value: unknown = Object.hasOwn(raw, field.id) ? (raw as Record<string, unknown>)[field.id] : undefined;
+      if (!field.required && (value === FORM_SKIP_CHOICE_ID || (Array.isArray(value) && value.length === 1 && value[0] === FORM_SKIP_CHOICE_ID)))
+        continue;
       if (typeof value === 'string' || (Array.isArray(value) && value.every((item) => typeof item === 'string')))
         answers[field.id] = value;
     }

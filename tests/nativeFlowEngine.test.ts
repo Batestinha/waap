@@ -150,6 +150,18 @@ describe('native flow presentation and shared reducer', () => {
     });
     expect(nativeReplySelection(content, submitted({ one: 'z', many: [1] }))).toEqual({ optionId: 'submit', answers: { one: 'z' } });
     expect(nativeReplySelection(content, submitted('nope'))).toBeUndefined();
+    // Android won't submit a blank field: the optional field offers Skip, which reads back as left out.
+    const shown = content.prompt.kind === 'inline-form' ? content.prompt.fields : [];
+    expect(shown.map((field) => field.choices.map((choice) => choice.id))).toEqual([['a', 'b'], ['c', 'd', 'skip-question']]);
+    expect(shown[1]!.choices.at(-1)!.title).toBe(t('core.flow.skipChoice'));
+    expect(content.fields).toEqual(fields);
+    expect(nativeReplySelection(content, submitted({ one: 'a', many: ['skip-question'] }))).toEqual({ optionId: 'submit', answers: { one: 'a' } });
+    expect(nativeReplySelection(content, submitted({ one: 'a', many: ['c', 'skip-question'] }))).toEqual({
+      optionId: 'submit', answers: { one: 'a', many: ['c', 'skip-question'] }
+    });
+    // A field with no room for Skip is asked as text.
+    const crowded = [{ ...fields[1]!, choices: Array.from({ length: 10 }, (_, i) => ({ id: 'x' + i, title: 'X' + i })) }];
+    expect(nativeFlowPrompt({ binding: 'lab', spec: { kind: 'form', fields: crowded }, options: [], question: 'Survey', t })).toBeUndefined();
   });
   it('rejects unknown fields, missing answers, duplicate selections and dangerous field IDs', () => {
     for (const answers of [

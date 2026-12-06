@@ -7,6 +7,7 @@ import {
   resolveFlowStepInputForEngine
 } from '../../../packages/plugin-sdk/src/flow-input';
 import { flowFormFieldsSchema, type FlowFormAnswers, type FlowFormField } from '../../../packages/plugin-sdk/src/flow-form';
+import type { TranslateFn } from '../../../packages/plugin-sdk/src/i18n';
 
 /**
  * Engine-chosen forms. When several questions in a row would be asked whatever the person answers, the engine
@@ -36,9 +37,14 @@ const bundleSchema = z.object({
 }).strict();
 
 export type FormBundle = z.infer<typeof bundleSchema>;
-/** What an empty field means: the step's Skip or Keep control, applied exactly as tapping it would be. */
-type Blank = 'skip' | 'keep';
-type Answer = { kind: 'blank' } | { kind: 'choose'; indices: number[] };
+/** The step's Skip or Keep control, applied exactly as tapping it would be. */
+type Control = 'skip' | 'keep';
+type Answer = { kind: 'control'; control: Control } | { kind: 'choose'; indices: number[] };
+/**
+ * Keep is a choice of its own, labelled as the one-question list labels it: WhatsApp on Android won't submit a
+ * blank field. Skip is the optional field's Skip choice, which the form encoder adds and reads back as blank.
+ */
+const KEEP_CHOICE_ID = 'keep-answer';
 
 interface RenderedField {
   field: FlowFormField;
@@ -48,7 +54,7 @@ interface RenderedField {
   exclusive: boolean[];
   minSelections: number;
   maxSelections: number;
-  blank?: Blank | undefined;
+  controls: Control[];
 }
 
 /** The form decision recorded for this delivery: a bundle of two or more steps, an empty bundle for none, or nothing yet. */
@@ -75,7 +81,7 @@ function askAloneSteps(state: FlowState): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
 }
 
-function renderField(raw: FlowStep, state: FlowState, index: number): RenderedField | undefined {
+function renderField(raw: FlowStep, state: FlowState, index: number, t: TranslateFn): RenderedField | undefined {
   if (raw.kind !== 'choice' || raw.carousel || raw.introduction || raw.promptMessageForState || raw.mentionedWidsForState
     || raw.promptSendOptionsForState || raw.resolveInputAsync || raw.resolveKeptInputAsync) return undefined;
   const step = flowStepForState(raw, state);
@@ -86,27 +92,30 @@ function renderField(raw: FlowStep, state: FlowState, index: number): RenderedFi
   if (!label || label.length > 200) return undefined;
   const saved = flowSavedAnswer(step, state);
   const skip = Boolean(step.navigation?.skip);
-  // A blank field could mean either skip or keep: such a step is asked on its own.
-  if (skip && saved) return undefined;
+  const controls: Control[] = [...(saved ? ['keep' as const] : []), ...(skip ? ['skip' as const] : [])];
+  if (options.length + controls.length > 10) return undefined;
   const minSelections = step.minSelections ?? 1;
   const maxSelections = Math.min(step.maxSelections ?? 1, options.length);
   if (minSelections < 1 || maxSelections < minSelections) return undefined;
-  const blank: Blank | undefined = saved ? 'keep' : skip ? 'skip' : undefined;
+  const keepLabel = saved ? t('core.flow.keepChoice', { current: saved.label }).trim() : '';
   const field: FlowFormField = {
     id: `f${index + 1}`,
     label,
-    required: blank === undefined,
+    required: !skip,
     multiple: maxSelections > 1,
-    choices: options.map((option, i) => ({ id: `c${i + 1}`, title: option.label.trim() }))
+    choices: [
+      ...options.map((option, i) => ({ id: `c${i + 1}`, title: option.label.trim() })),
+      ...(saved ? [{ id: KEEP_CHOICE_ID, title: keepLabel.length > 100 ? keepLabel.slice(0, 99) + '…' : keepLabel }] : [])
+    ]
   };
   return {
     field,
-    key: JSON.stringify([label, field.choices.map((choice) => choice.title), blank ?? null, minSelections, maxSelections]),
+    key: JSON.stringify([label, field.choices.map((choice) => choice.title), controls, minSelections, maxSelections]),
     values: options.map((option) => option.value),
     exclusive: options.map((option) => option.exclusive === true),
     minSelections,
     maxSelections,
-    blank
+    controls
   };
 }
 
@@ -116,7 +125,7 @@ function possibleAnswers(rendered: RenderedField): Answer[] {
     const together = rendered.exclusive.flatMap((exclusive, index) => (exclusive ? [] : [index])).slice(0, rendered.maxSelections);
     if (together.length > 1) answers.push({ kind: 'choose', indices: together });
   }
-  if (rendered.blank) answers.push({ kind: 'blank' });
+  answers.push(...rendered.controls.map((control) => ({ kind: 'control' as const, control })));
   return answers;
 }
 
@@ -124,7 +133,7 @@ function possibleAnswers(rendered: RenderedField): Answer[] {
 async function applyAnswer(definition: FlowDefinition, state: FlowState, raw: FlowStep, rendered: RenderedField,
   answer: Answer): Promise<FlowInputResolution> {
   const step = flowStepForState(raw, state);
-  if (answer.kind === 'blank') return resolveFlowStepInputForEngine(definition, state, rendered.blank === 'keep' ? '/keep' : '/skip');
+  if (answer.kind === 'control') return resolveFlowStepInputForEngine(definition, state, '/' + answer.control);
   const values = answer.indices.map((index) => rendered.values[index]).filter((value) => value !== undefined);
   return recordStepAndAdvance(definition, state, step, values);
 }
@@ -145,7 +154,7 @@ export async function planFormBundle(definition: FlowDefinition, state: FlowStat
     while (fields.length < MAX_FIELDS) {
       const raw = definition.steps[stepId];
       if (!raw || alone.has(stepId) || stepIds.includes(stepId)) break;
-      const rendered = states.map((candidate) => renderField(raw, candidate, fields.length));
+      const rendered = states.map((candidate) => renderField(raw, candidate, fields.length, definition.t));
       const first = rendered[0];
       if (!first || rendered.some((entry) => entry?.key !== first.key)) break;
       stepIds.push(stepId);
@@ -174,13 +183,15 @@ export async function planFormBundle(definition: FlowDefinition, state: FlowStat
 }
 
 function readAnswer(rendered: RenderedField, raw: string | string[] | undefined): Answer | undefined {
+  // Blank is the Skip choice, read back by the form encoder, or a field WhatsApp Web let through empty.
   if (raw === undefined || raw === '' || (Array.isArray(raw) && raw.length === 0)) {
-    return rendered.blank ? { kind: 'blank' } : undefined;
+    return rendered.controls.includes('skip') ? { kind: 'control', control: 'skip' } : undefined;
   }
   const ids = Array.isArray(raw) ? raw : [raw];
   if (!rendered.field.multiple && ids.length !== 1) return undefined;
+  if (ids.includes(KEEP_CHOICE_ID)) return ids.length === 1 && rendered.controls.includes('keep') ? { kind: 'control', control: 'keep' } : undefined;
   const indices = ids.map((id) => rendered.field.choices.findIndex((choice) => choice.id === id));
-  if (indices.some((index) => index < 0) || new Set(indices).size !== indices.length) return undefined;
+  if (indices.some((index) => index < 0 || index >= rendered.values.length) || new Set(indices).size !== indices.length) return undefined;
   if (indices.length < rendered.minSelections || indices.length > rendered.maxSelections) return undefined;
   if (indices.length > 1 && indices.some((index) => rendered.exclusive[index])) return undefined;
   return { kind: 'choose', indices };
@@ -204,7 +215,7 @@ export async function replayFormBundle(definition: FlowDefinition, state: FlowSt
     };
     const raw = definition.steps[stepId];
     if (!raw || current.currentStepId !== stepId) return stop();
-    const rendered = renderField(raw, current, index);
+    const rendered = renderField(raw, current, index, definition.t);
     if (!rendered || rendered.key !== bundle.shown[index]) return stop();
     const answer = readAnswer(rendered, Object.hasOwn(answers, rendered.field.id) ? answers[rendered.field.id] : undefined);
     if (!answer) return stop();

@@ -100,28 +100,46 @@ describe('engine-chosen native forms', () => {
     expect(result.state.data.place).toBeUndefined();
   });
 
-  it('treats an empty optional field as the step\'s Skip, and never forms a step offering both Skip and Keep', async () => {
+  it('offers an optional question\'s Skip as a choice; picked alone, it is applied exactly as tapping Skip would be', async () => {
     const definition = trip({ place: { navigation: { skip: 'unreserved-symbols' } } });
     const bundle = await bundleFor(definition, start());
-    expect(bundle.fields[1]).toMatchObject({ id: 'f2', required: false });
+    // The form encoder adds the Skip choice to a field that isn't required, and reads it back as a blank field.
+    expect(bundle.fields[1]).toMatchObject({ id: 'f2', required: false, choices: [{ title: 'A' }, { title: 'B' }, { title: 'C' }] });
     const result = await replayFormBundle(definition, start(), bundle, { f1: 'c1', f3: 'c1' });
     const skipped = await resolveFlowStepInputForEngine(definition, await oneAtATime(definition, start(), [['span', ['day']]]), '/skip');
     if (skipped.status !== 'continue') throw new Error('skip failed');
     expect(result.state).toEqual(await oneAtATime(definition, skipped.state, [['style', ['sport']]]));
-    // An edit flow with a saved place: a blank field would be ambiguous, so the form ends before it.
-    const editing = trip({ place: { navigation: { skip: 'unreserved-symbols', keep: { label: 'B', value: ['b'] } } } });
-    expect(await planFormBundle(editing, start())).toBeUndefined();
   });
 
-  it('treats an empty field as Keep in an edit flow, exactly as tapping Keep would', async () => {
+  it('shows Keep as a choice of its own, since Android won\'t submit a blank field, and asks an empty one again', async () => {
     const definition = trip({ place: { navigation: { keep: { label: 'B', value: ['b'] } } } });
     const bundle = await bundleFor(definition, start());
-    expect(bundle.fields[1]).toMatchObject({ id: 'f2', required: false });
-    const result = await replayFormBundle(definition, start(), bundle, { f1: 'c2', f3: 'c1' });
+    expect(bundle.fields[1]).toMatchObject({ id: 'f2', required: true });
+    expect(bundle.fields[1]!.choices.at(-1)).toEqual({ id: 'keep-answer', title: 'core.flow.keepChoice' });
+    const result = await replayFormBundle(definition, start(), bundle, { f1: 'c2', f2: 'keep-answer', f3: 'c1' });
     const kept = await resolveFlowStepInputForEngine(definition, await oneAtATime(definition, start(), [['span', ['multi']]]), '/keep');
     if (kept.status !== 'continue') throw new Error('keep failed');
     expect(result.state).toEqual(await oneAtATime(definition, kept.state, [['style', ['sport']]]));
     expect(result.state.data.place).toEqual(['b']);
+    // Empty is no longer Keep: the question is asked on its own.
+    const empty = await replayFormBundle(definition, start(), bundle, { f1: 'c2', f3: 'c1' });
+    expect(empty.state.currentStepId).toBe('place');
+    expect(empty.state.data[ASK_ALONE_DATA_KEY]).toEqual(['place', 'style']);
+  });
+
+  it('forms a step offering both Skip and Keep, and asks again when Skip or Keep is picked with an answer', async () => {
+    const definition = trip({ place: { navigation: { skip: 'unreserved-symbols', keep: { label: 'B', value: ['b'] } }, maxSelections: 3 } });
+    const bundle = await bundleFor(definition, start());
+    expect(bundle.fields[1]).toMatchObject({ required: false, multiple: true });
+    const kept = await replayFormBundle(definition, start(), bundle, { f1: 'c1', f2: ['keep-answer'], f3: 'c1' });
+    expect(kept.state.data.place).toEqual(['b']);
+    const skipped = await replayFormBundle(definition, start(), bundle, { f1: 'c1', f3: 'c1' });
+    expect(skipped.state.currentStepId).toBe('time');
+    expect(skipped.state.data.place).toBeUndefined();
+    for (const contradictory of [['c1', 'keep-answer'], ['c1', 'skip-question']]) {
+      const result = await replayFormBundle(definition, start(), bundle, { f1: 'c1', f2: contradictory, f3: 'c1' });
+      expect(result.state.currentStepId).toBe('place');
+    }
   });
 
   it('ends the form at the questions found so far when a plugin function throws during the dry run', async () => {
