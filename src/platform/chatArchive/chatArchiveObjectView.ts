@@ -122,6 +122,21 @@ export interface ChatArchiveVideoNoteView {
   kind: 'video_note';
 }
 
+/**
+ * WhatsApp's native button kinds. Until c291c8e6 (12-05) the whatsmeow daemon stored a native button's kind in place of
+ * its text when it could not read the text, so older archived prompts can name these. WhatsApp never shows them to
+ * anyone, so the archive does not either. A form is still recognised by its kind (see the transcript's form card).
+ */
+export const NATIVE_BUTTON_KINDS: ReadonlySet<string> = new Set([
+  'quick_reply', 'single_select', 'form_message', 'galaxy_message', 'cta_url', 'cta_call', 'cta_copy', 'cta_catalog',
+  'send_location', 'review_and_pay', 'review_order', 'payment_info', 'open_webview', 'address_message', 'mpm'
+]);
+
+/** The options of a prompt that are text a person saw, without the button kinds older records hold. */
+export function promptOptionLabels(options: readonly string[]): string[] {
+  return options.filter((option) => !NATIVE_BUTTON_KINDS.has(option));
+}
+
 export interface ChatArchivePromptView {
   kind: 'prompt';
   controlType: 'buttons' | 'list' | 'template' | 'interactive';

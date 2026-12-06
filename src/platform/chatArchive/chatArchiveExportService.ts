@@ -18,7 +18,7 @@ import {
   type ChatArchiveTranscriptIdentity,
   type ChatArchiveTranscriptMessage
 } from './chatArchiveTranscript';
-import type { ChatArchiveLocationSummary, ChatArchiveObjectView } from './chatArchiveObjectView';
+import { promptOptionLabels, type ChatArchiveLocationSummary, type ChatArchiveObjectView } from './chatArchiveObjectView';
 import { isChatArchiveRowVisible } from './chatArchiveVisibility';
 import {
   archivedStickerPackActionLabel,
@@ -2108,8 +2108,14 @@ function renderNativeForm(message:ChatArchiveTranscriptMessage, pt:boolean, host
     return '<section class="native-card">'+head+'<div class="native-card-actions"><div class="native-action native-action-muted">'+NATIVE_FORM_ICON+'<span>'+(pt?'Detalhes do formulário indisponíveis':'Form details unavailable')+'</span></div></div></section>';
   if(view.controlType==='list')
     return '<section class="native-card">'+head+nativeSheet(NATIVE_LIST_ICON,view.actionLabel||(pt?'Ver opções':'View options'),nativeSheetRows(view.options),print)+'</section>';
+  // Older records may hold a button's kind instead of its text (see NATIVE_BUTTON_KINDS): draw the button, not the kind.
+  const labels=promptOptionLabels(view.options);
+  if(!labels.length&&view.options.includes('single_select'))
+    return '<section class="native-card">'+head+nativeSheet(NATIVE_LIST_ICON,view.actionLabel||(pt?'Ver opções':'View options'),'<p class="native-sheet-question native-action-muted">'+(pt?'Opções indisponíveis':'Options unavailable')+'</p>',print)+'</section>';
   const icon=view.controlType==='buttons'||view.controlType==='template'?NATIVE_REPLY_ICON:'';
-  const actions=view.options.length?'<div class="native-card-actions">'+view.options.map(o=>'<div class="native-action">'+icon+'<span>'+escapeHtml(o)+'</span></div>').join('')+'</div>':'';
+  const unknown=view.options.length-labels.length;
+  const actions=view.options.length?'<div class="native-card-actions">'+labels.map(o=>'<div class="native-action">'+icon+'<span>'+escapeHtml(o)+'</span></div>').join('')
+    +'<div class="native-action native-action-muted">'.concat(icon,'<span>',pt?'Texto do botão indisponível':'Button text unavailable','</span></div>').repeat(unknown)+'</div>':'';
   return '<section class="native-card">'+head+actions+'</section>';
 }
 
