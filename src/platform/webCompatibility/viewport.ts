@@ -24,7 +24,7 @@ export interface ViewportResult {
   /** Why the viewer's probe results were not counted, when it ran different probe code than the console. */
   probeNote?: string;
   /** What WhatsApp Web lacks for linking a workspace with a code (the primary device's workspace links), when it lacks something. */
-  linkCodeIssue?: string;
+  linkCodeIssue?: string | undefined;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 300);
