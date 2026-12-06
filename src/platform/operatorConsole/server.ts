@@ -58,6 +58,7 @@ type OperatorConsoleControlValue = Awaited<ReturnType<ControlCatalogService['con
 import { cloudFlowBinding } from '../transport/cloudFlows';
 import { composerCapabilities, nativeCapabilityCatalog } from '../whatsappControls/nativeCapabilityCatalog';
 import { registerCloudFlowRoutes, cloudFlowWebhookPath } from './cloudFlowRoutes';
+import type { PrimaryDeviceOnboardingService } from './primaryDeviceOnboarding';
 
 export interface OperatorConsoleServerDeps {
   config: OperatorConsoleConfig;
@@ -70,6 +71,7 @@ export interface OperatorConsoleServerDeps {
   controlCatalog?: ControlCatalogService | undefined;
   pluginPages?: OperatorConsolePluginPageProvider | undefined;
   notifications?: OperatorConsoleNotificationCenterProvider | undefined;
+  primaryDeviceOnboarding?: PrimaryDeviceOnboardingService | null | undefined;
 }
 
 export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): FastifyInstance {
@@ -381,7 +383,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     operations: deps.operations,
     whatsappLinks,
     whatsappWeb,
-    notifications
+    notifications,
+    primaryDeviceOnboarding: deps.primaryDeviceOnboarding ?? null
   });
 
   server.get('/', (_request, reply) => sendStatic(reply, staticRoot, 'index.html', { spaFallback: false }));

@@ -11,6 +11,7 @@ import { createDefaultOperatorConsoleModules } from './defaultModules';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { PrimaryDeviceRelinkSupervisor } from './primaryDeviceRelinkSupervisor';
+import { PrimaryDeviceOnboardingService } from './primaryDeviceOnboarding';
 import { PrimaryDeviceClient } from '../primaryDevice/client';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
@@ -51,7 +52,20 @@ async function main(): Promise<void> {
   }, accountRuntimes);
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
   const notifications = new OperatorConsoleNotificationCenterService({ accountRuntimes, operations });
-  const server = createOperatorConsoleServer({ config, auth, accountRuntimes, operations, registry, whatsappLinks, whatsappWeb, notifications });
+  // The accounts' primary device (Waydroid) types pairing codes, connects accounts from their number and relinks them.
+  const primaryDevice = PrimaryDeviceClient.fromEnv();
+  const primaryDeviceOnboarding = primaryDevice
+    ? new PrimaryDeviceOnboardingService({
+      db: prisma,
+      links: whatsappLinks,
+      device: primaryDevice,
+      audit: new PrismaAuditLogger(prisma),
+      log: (line) => accountRuntimes.appendLauncherLog(line)
+    })
+    : null;
+  const server = createOperatorConsoleServer({
+    config, auth, accountRuntimes, operations, registry, whatsappLinks, whatsappWeb, notifications, primaryDeviceOnboarding
+  });
 
   await server.listen({ host: config.host, port: config.port });
   const refreshModels = () => operations.assistantAccounts.discoverExistingTierModels().catch(() => console.warn('AI model inventory refresh deferred.'));
@@ -83,7 +97,6 @@ async function main(): Promise<void> {
   console.log(`Operator console: ${config.publicOrigin}`);
   await accountRuntimes.startConfiguredRuntimesOnBoot();
   // Providers that WhatsApp logs out are relinked through the accounts' primary device (when this install has one).
-  const primaryDevice = PrimaryDeviceClient.fromEnv();
   const relinks = primaryDevice
     ? new PrimaryDeviceRelinkSupervisor({
       db: prisma,

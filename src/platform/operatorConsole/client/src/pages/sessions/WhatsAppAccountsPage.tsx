@@ -1,4 +1,5 @@
 import {CloudConnectionPanel,appTypeLabel} from './CloudConnectionPanel';
+import { PrimaryDeviceConnect } from './PrimaryDeviceConnect';
 import { NativeActionsPanel } from '../whatsapp/NativeActionsPanel';
 import { SyncChatsAndContacts } from '../whatsapp/SyncChatsAndContacts';
 import { useAccountContext } from '../../app/AccountContext';
@@ -151,6 +152,14 @@ function AccountDetail(props: {
 }
 
 export function LinkPrimaryProviderForm(props: {
+  transportProviders: TransportProviderMetadata[];
+  onStarted: (sessionId: string) => void;
+}): ReactElement {
+  // With a primary device the number is enough; the manual form stays for QR codes and installs without one.
+  return <PrimaryDeviceConnect manualLink={<ManualLinkForm {...props} />} onOpenAccount={props.onStarted} />;
+}
+
+function ManualLinkForm(props: {
   transportProviders: TransportProviderMetadata[];
   onStarted: (sessionId: string) => void;
 }): ReactElement {

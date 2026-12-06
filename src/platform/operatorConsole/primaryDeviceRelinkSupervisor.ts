@@ -7,6 +7,14 @@ import { LEASE_KEY as COMPATIBILITY_LEASE_KEY, leaseSchema as compatibilityLease
 import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { whatsAppSessionLoggedOutReason } from './whatsappLoggedOut';
+import {
+  DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS,
+  linkProviderThroughPrimaryDevice,
+  redactedErrorMessage,
+  stopLinkerIfRunning,
+  type PrimaryDeviceClock,
+  type PrimaryDeviceLinks
+} from './primaryDeviceLinking';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -24,10 +32,7 @@ const HEALTHY_RESET_MS = 30 * MINUTE;
 const DEFAULT_TIMINGS = {
   firstTickMs: 90_000,
   tickMs: 2 * MINUTE,
-  /** From the pairing-code request until the provider is linked: the device types the code in about a minute. */
-  linkWaitMs: 4 * MINUTE,
-  unlinkWaitMs: 90_000,
-  pollMs: 3_000
+  ...DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS
 };
 
 export interface ProviderRelinkRecord {
@@ -113,10 +118,7 @@ function recentAttempts(record: ProviderRelinkRecord | undefined, now: number): 
 
 export interface RelinkSupervisorDeps {
   db: Pick<PrismaClient, 'runtimeBinding' | 'botSetting'>;
-  links: Pick<
-    OperatorConsoleWhatsAppLinkService,
-    'sessionState' | 'requestPairingCode' | 'unlinkProvider' | 'stopLinkSession' | 'isSessionLinking' | 'primaryDeviceEntry' | 'appendSessionLog'
-  >;
+  links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'appendSessionLog'>;
   runtimes: Pick<OperatorConsoleAccountRuntimeService, 'whatsappConnectionStatus' | 'startBot'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory'>;
   audit: AuditLogger;
@@ -156,7 +158,7 @@ export interface RelinkTickResult {
 export class PrimaryDeviceRelinkSupervisor {
   private readonly timings: typeof DEFAULT_TIMINGS;
   private readonly now: () => number;
-  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly clock: PrimaryDeviceClock;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private current: Promise<unknown> | undefined;
   private stopped = false;
@@ -165,7 +167,7 @@ export class PrimaryDeviceRelinkSupervisor {
   constructor(private readonly deps: RelinkSupervisorDeps) {
     this.timings = { ...DEFAULT_TIMINGS, ...deps.timings };
     this.now = deps.now ?? Date.now;
-    this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.clock = { now: this.now, sleep: deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))) };
   }
 
   start(): void {
@@ -183,7 +185,7 @@ export class PrimaryDeviceRelinkSupervisor {
   private schedule(delayMs: number): void {
     if (this.stopped) return;
     this.timer = setTimeout(() => {
-      const run = this.tick().catch((error) => this.deps.log(`[primary-device] Relink check failed: ${errorMessage(error)}`));
+      const run = this.tick().catch((error) => this.deps.log(`[primary-device] Relink check failed: ${redactedErrorMessage(error)}`));
       this.current = run;
       void run.finally(() => this.schedule(this.timings.tickMs));
     }, delayMs);
@@ -262,7 +264,7 @@ export class PrimaryDeviceRelinkSupervisor {
     const results: Record<string, string> = {};
     try {
       for (const providerId of providers) {
-        results[providerId] = await this.relinkProvider(target, providerId).catch((error) => `failed: ${errorMessage(error)}`);
+        results[providerId] = await this.relinkProvider(target, providerId).catch((error) => `failed: ${redactedErrorMessage(error)}`);
         if (providerId === target.primaryProviderId && results[providerId] !== 'linked') break;
       }
     } finally {
@@ -271,10 +273,7 @@ export class PrimaryDeviceRelinkSupervisor {
         if (record) record.lastResult = results[providerId] ?? 'skipped';
       }
       // The bot and a linker must never own the same credentials at once.
-      if (this.deps.links.isSessionLinking(target.sessionId)) {
-        await this.deps.links.stopLinkSession(target.sessionId).catch(() => undefined);
-        await this.waitUntil(() => !this.deps.links.isSessionLinking(target.sessionId), this.timings.unlinkWaitMs);
-      }
+      await stopLinkerIfRunning(this.deps.links, target.sessionId, this.clock, this.timings);
       await this.restart(state, target.envFile);
       await this.deps.audit.record({
         action: 'operator_console.whatsapp.provider.auto_relinked',
@@ -288,51 +287,15 @@ export class PrimaryDeviceRelinkSupervisor {
     return results;
   }
 
-  private async relinkProvider(target: RelinkTarget, providerId: string): Promise<string> {
-    const { links } = this.deps;
-    const primary = providerId === target.primaryProviderId;
-    if (!primary) {
-      const view = providerView(await links.sessionState(target.sessionId), providerId);
-      if (view?.linked === true) return 'linked';
-      if (view?.canUnlink === true) {
-        // Saved credentials of a removed device: whatsapp-web.js and Baileys must start clean to pair again.
-        await links.unlinkProvider(target.sessionId, {
-          providerId,
-          primaryProviderId: target.primaryProviderId,
-          confirm: true,
-          stopRunningRuntime: true
-        });
-        if (!(await this.waitUntil(() => !links.isSessionLinking(target.sessionId), this.timings.unlinkWaitMs))) {
-          await links.stopLinkSession(target.sessionId).catch(() => undefined);
-          return 'unlink timed out';
-        }
-      }
-    }
-    const requestedAt = this.now();
-    await links.requestPairingCode(target.sessionId, {
+  private relinkProvider(target: RelinkTarget, providerId: string): Promise<string> {
+    return linkProviderThroughPrimaryDevice(this.deps.links, {
+      sessionId: target.sessionId,
       providerId,
       primaryProviderId: target.primaryProviderId,
       phoneNumber: target.phoneNumber,
       whatsAppAccountId: target.whatsAppAccountId,
-      stopRunningRuntime: true,
-      waitForResult: true,
-      ...(primary ? { resetAuth: true } : {})
-    });
-    const deadline = this.now() + this.timings.linkWaitMs;
-    while (this.now() < deadline) {
-      const entry = links.primaryDeviceEntry(target.sessionId);
-      if (entry && entry.at >= requestedAt && (entry.outcome === 'refused' || entry.outcome === 'failed')) {
-        await links.stopLinkSession(target.sessionId).catch(() => undefined);
-        return `primary device ${entry.outcome}${entry.reason ? ` (${entry.reason})` : ''}`;
-      }
-      if (!links.isSessionLinking(target.sessionId)) {
-        const view = providerView(await links.sessionState(target.sessionId), providerId);
-        return view?.linked === true ? 'linked' : 'linker ended without a link';
-      }
-      await this.sleep(this.timings.pollMs);
-    }
-    await links.stopLinkSession(target.sessionId).catch(() => undefined);
-    return 'timed out';
+      freshPrimary: true
+    }, this.clock, this.timings);
   }
 
   private async compatibilityCheckRunning(): Promise<boolean> {
@@ -346,7 +309,7 @@ export class PrimaryDeviceRelinkSupervisor {
       await this.deps.runtimes.startBot(envFile);
       state.pendingRestarts = state.pendingRestarts.filter((p) => p.envFile !== envFile);
     } catch (error) {
-      this.deps.log(`[primary-device] Could not start ${envFile} again after a relink: ${errorMessage(error)} Trying at the next check.`);
+      this.deps.log(`[primary-device] Could not start ${envFile} again after a relink: ${redactedErrorMessage(error)} Trying at the next check.`);
     }
     await this.save(state);
   }
@@ -427,22 +390,13 @@ export class PrimaryDeviceRelinkSupervisor {
       if (!hello.device.reachable) problem = 'the primary device is not reachable';
       else slots = (await this.deps.device.inventory()).slots;
     } catch (error) {
-      problem = `the primary-device service did not answer (${errorMessage(error)})`;
+      problem = `the primary-device service did not answer (${redactedErrorMessage(error)})`;
     }
     if (problem !== this.lastDeviceProblem) {
       this.deps.log(problem ? `[primary-device] Relinks wait: ${problem}.` : '[primary-device] The primary device is reachable for relinks.');
       this.lastDeviceProblem = problem;
     }
     return problem ?? slots;
-  }
-
-  private async waitUntil(condition: () => boolean, timeoutMs: number): Promise<boolean> {
-    const deadline = this.now() + timeoutMs;
-    while (!condition()) {
-      if (this.now() >= deadline) return false;
-      await this.sleep(this.timings.pollMs);
-    }
-    return true;
   }
 
   private async load(): Promise<RelinkState> {
@@ -469,16 +423,6 @@ function recordKey(sessionId: string, providerId: string): string {
   return `${sessionId}|${providerId}`;
 }
 
-function providerView(state: unknown, providerId: string): { linked?: unknown; canUnlink?: unknown } | undefined {
-  if (!isRecord(state) || !isRecord(state.session) || !Array.isArray(state.session.providers)) return undefined;
-  const view = state.session.providers.find((p) => isRecord(p) && p.providerId === providerId);
-  return isRecord(view) ? view : undefined;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function errorMessage(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).replace(/\+?\d[\d ()-]{7,}\d/g, '[number]');
 }

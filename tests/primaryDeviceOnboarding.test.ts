@@ -1,0 +1,204 @@
+import { describe, expect, it } from 'vitest';
+import { PrimaryDeviceOnboardingService, type OnboardingView } from '../src/platform/operatorConsole/primaryDeviceOnboarding';
+
+const DIGITS = '351910000002';
+
+interface Fake {
+  service: PrimaryDeviceOnboardingService;
+  calls: string[];
+  audits: string[];
+  logs: string[];
+  device: {
+    slots: Array<{ key: string; number: string | null; state: string }>;
+    afterVerify?: Array<{ key: string; number: string | null; state: string }>;
+    registration: { state: string; channel: string | null; destination: string | null; automatic: boolean; error: string | null };
+    entry: 'entered' | 'refused';
+    wrongCodes: number;
+  };
+  providers: Record<string, { linked: boolean; canUnlink: boolean }>;
+}
+
+function fake(options: { existingSession?: boolean } = {}): Fake {
+  const f = {
+    calls: [] as string[],
+    audits: [] as string[],
+    logs: [] as string[],
+    device: {
+      slots: [{ key: 'u0a1', number: DIGITS, state: 'registered' }] as Fake['device']['slots'],
+      registration: { state: 'starting', channel: null, destination: null, automatic: false, error: null } as Fake['device']['registration'],
+      entry: 'entered' as 'entered' | 'refused',
+      wrongCodes: 0
+    } as Fake['device'],
+    providers: {
+      whatsmeow: { linked: false, canUnlink: false },
+      baileys: { linked: false, canUnlink: false },
+      web: { linked: false, canUnlink: false }
+    } as Record<string, { linked: boolean; canUnlink: boolean }>
+  };
+  let now = Date.parse('2026-12-06T02:00:00Z');
+  let linking: { providerId: string; polls: number } | undefined;
+  let entry: { providerId: string; at: number; outcome: 'entered' | 'refused'; reason?: string } | undefined;
+  let session: string | null = options.existingSession ? 'session-old' : null;
+  const registrationView = () => ({ id: '00000000-0000-4000-8000-000000000001', number: DIGITS, slot: 'u10a2', updatedAt: new Date(now).toISOString(), ...f.device.registration }) as never;
+  const service = new PrimaryDeviceOnboardingService({
+    db: {
+      whatsAppSession: {
+        findFirst: async () => (session ? { id: session, whatsAppAccountId: 'account-1' } : null),
+        findUnique: async () => ({ whatsAppAccountId: 'account-1' })
+      }
+    } as never,
+    links: {
+      linkNewSession: async (input: unknown) => {
+        const request = input as { phoneNumber: string; displayName: string; providerId: string };
+        f.calls.push(`new session ${request.providerId}`);
+        expect(request.phoneNumber).toBe(DIGITS);
+        session = 'session-new';
+        return { session: { whatsAppSessionId: session } };
+      },
+      sessionState: async () => ({ session: { providers: Object.entries(f.providers).map(([providerId, v]) => ({ providerId, ...v })) } }),
+      requestPairingCode: async (sessionId: string, input: unknown) => {
+        const request = input as { providerId: string; resetAuth?: boolean };
+        f.calls.push(`code ${request.providerId} on ${sessionId}${request.resetAuth ? ' reset' : ''}`);
+        linking = { providerId: request.providerId, polls: 2 };
+        entry = { providerId: request.providerId, at: now, outcome: f.device.entry, ...(f.device.entry === 'refused' ? { reason: 'blocked' } : {}) };
+        return {};
+      },
+      isSessionLinking: () => {
+        if (!linking) return false;
+        linking.polls -= 1;
+        if (linking.polls > 0) return true;
+        f.providers[linking.providerId] = { linked: f.device.entry === 'entered', canUnlink: true };
+        linking = undefined;
+        return false;
+      },
+      unlinkProvider: async () => ({}),
+      stopLinkSession: async () => {
+        f.calls.push('stop linker');
+        linking = undefined;
+        return {};
+      },
+      primaryDeviceEntry: () => (entry ? { ...entry } : undefined)
+    },
+    device: {
+      hello: async () => ({ protocols: [1], revision: 't', busy: false, device: { reachable: true, booted: true, androidUsers: [], whatsappVersion: null } }),
+      inventory: async () => ({ slots: f.device.slots }) as never,
+      verifyInventory: async () => {
+        f.calls.push('verify inventory');
+        return { slots: f.device.afterVerify ?? f.device.slots } as never;
+      },
+      register: async (number: string, displayName: string) => {
+        f.calls.push(`register ${displayName}`);
+        expect(number).toBe(DIGITS);
+        f.device.registration = { state: 'code-required', channel: 'sms', destination: null, automatic: false, error: null };
+        return registrationView();
+      },
+      registration: async () => registrationView(),
+      submitCode: async (_id: string, code: string) => {
+        f.calls.push(`submit code ${code.length}`);
+        if (f.device.wrongCodes > 0) {
+          f.device.wrongCodes -= 1;
+          throw new Error('WhatsApp did not accept the code.');
+        }
+        f.device.registration = { ...f.device.registration, state: 'registered' };
+        return registrationView();
+      },
+      submitPin: async () => registrationView(),
+      cancelRegistration: async () => {
+        f.calls.push('cancel registration');
+        f.device.registration = { ...f.device.registration, state: 'canceled' };
+        return registrationView();
+      }
+    },
+    audit: { record: async (record) => { f.audits.push(record.action); } },
+    log: (line) => f.logs.push(line),
+    clock: {
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    }
+  });
+  return Object.assign(f, { service });
+}
+
+async function until(f: Fake, id: string, done: (view: OnboardingView) => boolean): Promise<OnboardingView> {
+  for (let i = 0; i < 2000; i += 1) {
+    const view = f.service.get(id);
+    if (done(view)) return view;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  throw new Error(`stuck at ${f.service.get(id).state}`);
+}
+
+const finished = (view: OnboardingView) => ['done', 'failed', 'canceled'].includes(view.state);
+
+describe('PrimaryDeviceOnboardingService', () => {
+  it('links every provider of a number the primary device already holds', async () => {
+    const f = fake();
+    const started = await f.service.start({ phoneNumber: '+351 910 000 002', displayName: 'New bot' });
+    expect(started).toMatchObject({ state: 'checking', phoneNumber: '+351910000002', displayName: 'New bot' });
+    const view = await until(f, started.id, finished);
+    expect(view.state).toBe('done');
+    expect(view.providers).toEqual([
+      { providerId: 'whatsmeow', state: 'linked' },
+      { providerId: 'baileys', state: 'linked' },
+      { providerId: 'web', state: 'linked' }
+    ]);
+    expect(view).toMatchObject({ whatsAppSessionId: 'session-new', whatsAppAccountId: 'account-1' });
+    expect(f.calls).toEqual(['new session whatsmeow', 'code whatsmeow on session-new', 'code baileys on session-new', 'code web on session-new']);
+    expect(f.audits).toEqual(['operator_console.whatsapp.account.onboarded']);
+    expect(f.logs.join('\n')).not.toContain(DIGITS);
+  });
+
+  it('reuses the account session and skips providers that are already linked', async () => {
+    const f = fake({ existingSession: true });
+    f.providers.whatsmeow = { linked: true, canUnlink: true };
+    const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'Old bot' })).id, finished);
+    expect(view.state).toBe('done');
+    expect(f.calls).toEqual(['code baileys on session-old', 'code web on session-old']);
+  });
+
+  it('registers a number it does not hold, asking for the code WhatsApp sends', async () => {
+    const f = fake();
+    f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    f.device.wrongCodes = 1;
+    const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
+    let view = await until(f, id, (v) => v.state === 'code-required');
+    expect(view.code).toEqual({ channel: 'sms', destination: null });
+    await expect(f.service.submitPin(id, { pin: '123456' })).rejects.toThrow('No PIN is needed now.');
+    await expect(f.service.submitCode(id, { code: '12' })).rejects.toThrow('6-digit code');
+    await f.service.submitCode(id, { code: '123-456' });
+    view = await until(f, id, (v) => v.state === 'code-required' && Boolean(v.retryMessage));
+    expect(view.retryMessage).toContain('did not accept');
+    await f.service.submitCode(id, { code: '654321' });
+    view = await until(f, id, finished);
+    expect(view.state).toBe('done');
+    expect(f.calls.slice(0, 4)).toEqual(['verify inventory', 'register New bot', 'submit code 6', 'submit code 6']);
+  });
+
+  it('accepts one onboarding at a time and checks its input', async () => {
+    const f = fake();
+    f.device.slots = [];
+    await expect(f.service.start({ phoneNumber: 'abc', displayName: 'x' })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(f.service.start({ phoneNumber: DIGITS, displayName: '' })).rejects.toMatchObject({ statusCode: 400 });
+    const first = await f.service.start({ phoneNumber: DIGITS, displayName: 'First' });
+    await expect(f.service.start({ phoneNumber: '351910000003', displayName: 'Second' })).rejects.toMatchObject({ statusCode: 409 });
+    await until(f, first.id, (v) => v.state === 'code-required');
+    const canceled = await f.service.cancel(first.id);
+    expect(canceled.state).toBe('canceled');
+    expect(f.calls).toContain('cancel registration');
+    expect(f.service.latest()?.id).toBe(first.id);
+    await expect(f.service.start({ phoneNumber: '351910000003', displayName: 'Second' })).resolves.toMatchObject({ state: 'checking' });
+  });
+
+  it('stops when the primary device refuses the primary link', async () => {
+    const f = fake();
+    f.device.entry = 'refused';
+    const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
+    expect(view.state).toBe('failed');
+    expect(view.error).toContain('primary device refused (blocked)');
+    expect(view.providers.map((p) => p.state)).toEqual(['failed', 'waiting', 'waiting']);
+    expect(f.calls).toEqual(['new session whatsmeow', 'code whatsmeow on session-new', 'stop linker']);
+  });
+});

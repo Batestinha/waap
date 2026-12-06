@@ -21,6 +21,9 @@ const transportProviderParamsSchema = envFileParamsSchema.extend({
 const sessionIdParamsSchema = z.object({
   sessionId: z.string().min(1)
 });
+const onboardingIdParamsSchema = z.object({
+  onboardingId: z.string().uuid()
+});
 
 const notificationIdParamsSchema = z.object({
   id: z.string().trim().min(1)
@@ -582,6 +585,26 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
         return deps.accountRuntimes.runtimeContext();
       });
       server.post('/api/v1/whatsapp-sessions/link', async (request) => deps.whatsappLinks.linkNewSession(request.body));
+      // Number-only onboarding through the primary device (see primaryDeviceOnboarding.ts).
+      const onboarding = () => {
+        if (!deps.primaryDeviceOnboarding) {
+          throw Object.assign(new Error('This install has no primary device.'), { statusCode: 404 });
+        }
+        return deps.primaryDeviceOnboarding;
+      };
+      server.get('/api/v1/primary-device/onboarding', async () => ({
+        available: Boolean(deps.primaryDeviceOnboarding),
+        onboarding: deps.primaryDeviceOnboarding?.latest() ?? null
+      }));
+      server.post('/api/v1/primary-device/onboarding', async (request) => onboarding().start(request.body));
+      server.get('/api/v1/primary-device/onboarding/:onboardingId', async (request) =>
+        onboarding().get(onboardingIdParamsSchema.parse(request.params).onboardingId));
+      server.post('/api/v1/primary-device/onboarding/:onboardingId/code', async (request) =>
+        onboarding().submitCode(onboardingIdParamsSchema.parse(request.params).onboardingId, request.body));
+      server.post('/api/v1/primary-device/onboarding/:onboardingId/pin', async (request) =>
+        onboarding().submitPin(onboardingIdParamsSchema.parse(request.params).onboardingId, request.body));
+      server.post('/api/v1/primary-device/onboarding/:onboardingId/cancel', async (request) =>
+        onboarding().cancel(onboardingIdParamsSchema.parse(request.params).onboardingId));
       server.get('/api/v1/whatsapp-sessions/:sessionId/link', async (request) => {
         const { sessionId } = sessionIdParamsSchema.parse(request.params);
         return deps.whatsappLinks.sessionState(decodeURIComponent(sessionId));
