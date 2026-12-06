@@ -380,7 +380,12 @@
       "official.admin-assistant.warned": "{member} is warned ({count} active warning(s)).{dry}",
       "official.admin-assistant.warnings.header": "Active warnings for {member}:",
       "official.admin-assistant.warnings.item": "#{id} {date}: {reason}",
-      "official.admin-assistant.warnings.none": "{member} has no active warnings."
+      "official.admin-assistant.warnings.none": "{member} has no active warnings.",
+      "official.admin-assistant.door.promptPrivate": "The person you added to {target} is waiting to be let in. Send them this link to “{group}”, where newcomers start: {link}\nOnce they have joined it and had the welcome, they’ll be let in.",
+      "official.admin-assistant.door.promptPrivateMany": "The people you added are waiting to be let in:\n{people}\nSend them this link to “{group}”, where newcomers start: {link}\nOnce they have joined it and had the welcome, they’ll be let in.",
+      "official.admin-assistant.door.wrongDoorPrivate": "Hi {name}! You asked to join “{group}” in {scope}. Newcomers come in through “{welcome}” first: {link}\nYour request stays open, and once you have joined it and had the welcome you’ll be let in.",
+      "official.admin-assistant.door.wrongDoorAnnouncement": "Some people asked to join our groups with a link that is only for members:\n{people}\n\nNewcomers come in only through “{welcome}”: {link}\nIf you know them, please send them this link or add them to “{welcome}”. Their requests stay open until then.",
+      "official.admin-assistant.door.addedAnnouncement": "Some of you added people who are waiting to be let in:\n{people}\n\nNewcomers come in only through “{welcome}”: {link}\nPlease send the people you added this link. Once they have joined it and had the welcome, they’ll be let in."
     }
   },
   "official.archive-courier": {

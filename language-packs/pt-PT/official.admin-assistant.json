@@ -362,5 +362,10 @@
   "official.admin-assistant.native.suggestionList": "Sugestões pendentes de grupos do WhatsApp",
   "official.admin-assistant.native.unavailable": "Esta operação do WhatsApp não está disponível na ligação atual.",
   "official.admin-assistant.native.unconfirmed": "O WhatsApp aceitou o pedido. A ligação do grupo ou a sua visibilidade ainda aguarda confirmação.",
-  "official.admin-assistant.native.usage": "Usa {usage}."
+  "official.admin-assistant.native.usage": "Usa {usage}.",
+  "official.admin-assistant.door.promptPrivate": "A pessoa que adicionaste a {target} aguarda para entrar. Envia-lhe esta ligação para o grupo «{group}», onde os novos membros começam: {link}\nAssim que entrar e receber as boas-vindas, será aceite.",
+  "official.admin-assistant.door.promptPrivateMany": "As pessoas que adicionaste aguardam para entrar:\n{people}\nEnvia-lhes esta ligação para o grupo «{group}», onde os novos membros começam: {link}\nAssim que entrarem e receberem as boas-vindas, serão aceites.",
+  "official.admin-assistant.door.wrongDoorPrivate": "Olá {name}! Pediste para entrar em «{group}», em {scope}. Os novos membros entram primeiro por «{welcome}»: {link}\nO teu pedido continua aberto e, assim que entrares nesse grupo e receberes as boas-vindas, serás aceite.",
+  "official.admin-assistant.door.wrongDoorAnnouncement": "Algumas pessoas pediram para entrar nos nossos grupos com uma ligação que é só para membros:\n{people}\n\nOs novos membros entram apenas por «{welcome}»: {link}\nSe as conheces, envia-lhes esta ligação ou adiciona-as a «{welcome}». Os pedidos delas continuam abertos até lá.",
+  "official.admin-assistant.door.addedAnnouncement": "Alguns membros adicionaram pessoas que aguardam para entrar:\n{people}\n\nOs novos membros entram apenas por «{welcome}»: {link}\nSe estás nesta lista, envia esta ligação às pessoas que adicionaste. Assim que entrarem nesse grupo e receberem as boas-vindas, serão aceites."
 }
