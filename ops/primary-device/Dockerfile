@@ -48,13 +48,17 @@ RUN set -eux; \
   apt-get install -y --no-install-recommends adb dumb-init=1.2.5-2; \
   rm -rf /var/lib/apt/lists/*; \
   groupadd --gid 62003 topomare-wabp; \
-  useradd --uid 62003 --gid 62003 --home-dir /var/lib/wabp-primary-device --no-create-home --shell /usr/sbin/nologin topomare-wabp
+  useradd --uid 62003 --gid 62003 --home-dir /var/lib/wabp-primary-device --no-create-home --shell /usr/sbin/nologin topomare-wabp; \
+  # The state volume is new on a first install: Docker gives it this directory's owner, so the
+  # service can write its adb key and inventory. Without it the volume is root's and the service exits.
+  install -d -o 62003 -g 62003 -m 0700 /var/lib/wabp-primary-device /run/wabp-primary-device
 
 WORKDIR /app
 COPY --from=helper /build/ui-helper.jar ./ui-helper.jar
 COPY --from=service /build/ops/primary-device/dist/service.mjs ./service.mjs
 COPY ops/primary-device/health.mjs ./health.mjs
 RUN node --check service.mjs && node --check health.mjs && adb version \
+  && test "$(stat -c %u:%g:%a /var/lib/wabp-primary-device)" = 62003:62003:700 \
   && node -e "if (!require('fs').readFileSync('ui-helper.jar').includes('classes.dex')) process.exit(1)"
 
 ENV NODE_ENV=production \
