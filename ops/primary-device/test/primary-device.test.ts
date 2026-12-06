@@ -99,6 +99,17 @@ test('the custom ROM alert is known by its message, in WhatsApp and in Business'
   assert.equal(classify([node('android:id/message', 'Something else.'), node('android:id/button1', 'OK')]).kind, 'dialog');
 });
 
+test('Business offering the number of WhatsApp on this device is a registration screen of its own', () => {
+  const w4b = (id: string, text: string, extra: Partial<UiNode> = {}) => node('com.whatsapp.w4b:id/' + id, text, { pkg: 'com.whatsapp.w4b', ...extra });
+  const offer = [
+    w4b('active_consumer_app_found_title', 'Use +000 00 000 0000 for WhatsApp Business?'),
+    w4b('active_consumer_app_found_subtitle', 'Your chat history and media will automatically be moved to WhatsApp Business.'),
+    w4b('use_consumer_app_info_button', 'Use +000 00 000 0000', { clickable: true, cls: 'android.widget.Button' }),
+    w4b('use_a_different_number', 'Use a different number', { clickable: true, cls: 'android.widget.Button' })
+  ];
+  assert.equal(classify(offer).kind, 'other-app-found');
+});
+
 test('a journey reads only its own app: the other WhatsApp in front is not its screen', () => {
   const consumerSettings = fixture('u10-settings').map((n) => ({ ...n, pkg: 'com.whatsapp' }));
   assert.equal(classify(ownNodes(consumerSettings, 'com.whatsapp')).kind, 'settings');

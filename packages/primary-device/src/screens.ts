@@ -19,6 +19,8 @@ export type Screen =
   | { kind: 'menu'; items: string[] }
   | { kind: 'eula'; addAccount: boolean }
   | { kind: 'companion' }
+  /** Registration found the other WhatsApp on this device and offers its number ("Use … for WhatsApp Business?"). */
+  | { kind: 'other-app-found' }
   | { kind: 'phone-entry' }
   | { kind: 'verify'; channel: 'whatsapp-other-device' | 'sms' | 'voice' | 'unknown'; destination: string | null }
   | { kind: 'verifying' }
@@ -111,6 +113,10 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
   }
 
   if (has('eula_accept')) return { kind: 'eula', addAccount: visible.some((n) => n.text === 'Add an account') };
+  // Business, after its EULA, when WhatsApp on this device holds a number (12-06): it offers to move that account over
+  // with its chats. Moves leave the history where it is and register the number by code, so journeys take "Use a
+  // different number".
+  if (has('use_a_different_number')) return { kind: 'other-app-found' };
   if (has('registration_qr') || visible.some((n) => n.text === 'Link as companion device')) return { kind: 'companion' };
   if (has('registration_phone')) return { kind: 'phone-entry' };
   if (has('verify_sms_code_input')) return verifyScreen(visible);
