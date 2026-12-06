@@ -20,6 +20,12 @@ const roots = (process.env.WABP_WEB_PROFILE_ROOTS || '/app/data/wwebjs_auth:/app
 const execute = promisify(execFile);
 const browsers = new Map();
 const profiles = new Set();
+// Browsers open at once, windows and compatibility checks together: the console's WhatsApp Web
+// windows (WABP_WHATSAPP_WEB_WINDOWS) plus one for a check. Each costs up to ~1 GiB while in use.
+const maxBrowsers = (() => {
+  const value = Number(process.env.WEB_VIEWER_MAX_BROWSERS);
+  return Number.isInteger(value) && value >= 1 && value <= 9 ? value : 2;
+})();
 const maxBody = 128 * 1024;
 const closeGraceMs = 8000;
 const camera = '/dev/video71';
@@ -157,7 +163,8 @@ async function launch(input) {
   if (!roots.some(root => profile.startsWith(root + '/'))) throw new Error('Profile is outside the mounted LocalAuth roots');
   // A viewer reopened at once waits for the previous browser to finish saving.
   await Promise.allSettled([...browsers.values()].map(browser => browser.closing));
-  if (profiles.has(profile) || (input.media && interactive) || profiles.size >= 2) throw new Error('Browser profile is in use');
+  if (profiles.has(profile) || (input.media && interactive)) throw new Error('Browser profile is in use');
+  if (profiles.size >= maxBrowsers) throw new Error('Every viewer browser is in use');
   const protocol = input.protocol === undefined ? 1 : input.protocol;
   if (!protocols.includes(protocol)) throw new Error('Unsupported protocol');
   // A compatibility check (protocol 2): the engine runs the live journeys, without media.

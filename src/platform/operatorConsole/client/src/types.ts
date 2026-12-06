@@ -638,11 +638,17 @@ export interface WhatsAppWebStatus {
   chatOpen?: boolean;
   backAvailable?: boolean;
   navAvailable?: boolean;
-  /** Present while the viewer shows the primary device's display instead of WhatsApp Web. */
-  display?: 'primary-device';
+  /** Where the account's window opened: the primary device's display or WhatsApp Web. Absent until placed. */
+  display?: 'primary-device' | 'web';
   deviceState?: 'opening' | 'showing' | 'shown' | 'busy' | 'failed' | 'closed';
   deviceDetail?: string | null;
   deviceControl?: boolean;
+  /** Why the account's window waits instead of opening; it opens when a window is free. */
+  placementNotice?: string | null;
+  /** Where else the open window could show the account now, for the operator's switch. */
+  alternativeDisplay?: 'primary-device' | 'web' | null;
+  /** Every open window, of every account. */
+  windows?: { whatsAppSessionId: string; display: 'primary-device' | 'web'; viewerCount: number }[];
   files?: {
     chooser: { id: string; viewerId: string; multiple: boolean; accept: string } | null;
     downloads: { id: string; viewerId: string; name: string; bytes: number; ready: boolean }[];

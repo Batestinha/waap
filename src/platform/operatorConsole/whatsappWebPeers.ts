@@ -19,7 +19,8 @@ export class WhatsAppWebPeers {
   private temporary = new Set<{ viewerId: string; context: ViewerMediaContext; permission: Permission }>();
   private permissions = new WeakMap<PermissionTarget, Promise<void>>();
   constructor(private contextFor: (viewerId: string) => ViewerMediaContext | undefined,
-    private region: () => Promise<{ x: number; y: number; width: number; height: number }>,
+    /** The display region of the browser the viewer's window shows. */
+    private region: (viewerId: string) => Promise<{ x: number; y: number; width: number; height: number }>,
     private restoreJpeg: (viewerId: string) => void = () => {}) {}
 
   async create(raw: unknown) {
@@ -79,7 +80,7 @@ export class WhatsAppWebPeers {
     peer.state = 'answering';
     const route = this.route(peer);
     try {
-      const region = peer.kind === 'display' ? await this.region() : undefined;
+      const region = peer.kind === 'display' ? await this.region(viewerId) : undefined;
       this.check(id, viewerId);
       const result = z.object({ answer: z.string().max(65536) }).parse(await runtimeRequest('POST', route, {
         kind: peer.kind, relayOnly: peer.relayOnly, offer, iceServers: peer.iceServers, region
@@ -122,8 +123,9 @@ export class WhatsAppWebPeers {
   hasDecodedDisplay(viewerId: string) {
     return [...this.peers.values()].some(p => p.viewerId === viewerId && p.decoded);
   }
-  async resetDisplay(restart: (viewerId: string, id: string) => void) {
-    await Promise.all([...this.peers.values()].filter(peer => peer.kind === 'display').map(async peer => {
+  /** Ends the display peers of the viewers `only` picks (all by default) and asks each to start a new one. */
+  async resetDisplay(restart: (viewerId: string, id: string) => void, only: (viewerId: string) => boolean = () => true) {
+    await Promise.all([...this.peers.values()].filter(peer => peer.kind === 'display' && only(peer.viewerId)).map(async peer => {
       await this.remove(peer);
       if (this.contextFor(peer.viewerId)?.connection === peer.context.connection) restart(peer.viewerId, peer.id);
     }));
