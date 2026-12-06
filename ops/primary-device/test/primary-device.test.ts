@@ -306,6 +306,106 @@ test("an app whose only account moved away: Delete chats, acknowledged, leaves i
   assert.deepEqual(clicks, ['desc:Delete chats', 'id:delete_chat_acknowledgement_container', 'id:delete_chat_primary_button']);
 });
 
+test("Business's offer to take over WhatsApp's account names its number; the transfer is progress; its permission asks read as such", () => {
+  const b = (id: string, text = '', extra: Partial<UiNode> = {}) => node(`com.whatsapp.w4b:id/${id}`, text, { pkg: 'com.whatsapp.w4b', ...extra });
+  assert.deepEqual(classify([
+    b('active_consumer_app_found_title', 'Use +351 911 111 111 for WhatsApp Business?'),
+    b('use_consumer_app_info_button', 'Use +351 911 111 111', { clickable: true, cls: 'android.widget.Button', bounds: [80, 846, 640, 942] }),
+    b('use_a_different_number', 'Use a different number', { clickable: true, cls: 'android.widget.Button', bounds: [80, 942, 640, 1038] })
+  ]), { kind: 'other-app-found', digits: '351911111111' });
+  assert.equal(classify([b('restore_from_consumer_title', 'Transfer in progress'), b('restore_from_consumer_bottom_info', 'Transferring your chats and media…')]).kind,
+    'transition');
+  const ask = classify([
+    b('permission_message', 'To show contacts information in your chats, allow WhatsApp Business access to your contacts.'),
+    b('cancel', 'Not now', { clickable: true, cls: 'android.widget.Button', bounds: [214, 947, 391, 1043] }),
+    b('submit', 'Continue', { clickable: true, cls: 'android.widget.Button', bounds: [391, 947, 576, 1043] })
+  ]);
+  assert.equal(ask.kind, 'app-permission');
+});
+
+test("Business registering the number WhatsApp holds on its Android user takes the account over, after granting what the move needs", async () => {
+  // 12-06, GIZ: Business verifies that number only by taking WhatsApp's account over; typed, the number brings the offer back.
+  let state: 'eula' | 'offer' | 'profile' = 'eula';
+  const clicks: string[] = [];
+  const grants: string[] = [];
+  const b = (id: string, text = '', extra: Partial<UiNode> = {}) => node(`com.whatsapp.w4b:id/${id}`, text, { pkg: 'com.whatsapp.w4b', ...extra });
+  const nodes = (): UiNode[] => state === 'eula'
+    ? [b('eula_accept', 'Agree and continue', { clickable: true })]
+    : state === 'offer'
+      ? [b('use_consumer_app_info_button', 'Use +351 911 111 111', { clickable: true, cls: 'android.widget.Button', bounds: [80, 846, 640, 942] }),
+        b('use_a_different_number', 'Use a different number', { clickable: true, cls: 'android.widget.Button', bounds: [80, 942, 640, 1038] })]
+      : [b('', 'Business name', { bounds: [64, 773, 238, 805] }), b('biz_name_field', 'Giz', { editable: true, clickable: true, bounds: [32, 773, 688, 941] })];
+  const ui = {
+    startApp: async () => undefined,
+    pause: async () => undefined,
+    key: async () => undefined,
+    topActivity: async () => ({ user: 10, component: 'com.whatsapp.w4b/com.whatsapp.Main' }),
+    grant: async (user: number, app: { pkg: string }, permissions: string[]) => { grants.push(`${user} ${app.pkg} ${permissions.join(',')}`); },
+    waitFor: async <T>(probe: (all: UiNode[]) => T | null | undefined): Promise<T> => {
+      const value = probe(nodes());
+      if (value === null || value === undefined) throw new Error('timed out');
+      return value;
+    },
+    act: async (_pkg: string, kind: string, value: string, action: string) => {
+      assert.equal(action, 'click');
+      clicks.push(`${kind}:${value.split('/').pop()}`);
+      if (state === 'eula' && value.endsWith('/eula_accept')) state = 'offer';
+      else if (state === 'offer' && value.endsWith('/use_consumer_app_info_button')) {
+        // Without both grants Business returns to its offer (12-06).
+        if (grants.length < 2) return 'no-match';
+        state = 'profile';
+      } else return 'no-match';
+      return 'done';
+    }
+  };
+  const journeys = new WhatsAppJourneys(ui as unknown as Ui, undefined, undefined, APPS.business);
+  assert.deepEqual(await journeys.startRegistration(10, false, '351911111111'), { kind: 'migrated' });
+  assert.deepEqual(clicks, ['id:eula_accept', 'id:use_consumer_app_info_button']);
+  assert.deepEqual(grants, [
+    '10 com.whatsapp READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO,READ_EXTERNAL_STORAGE',
+    '10 com.whatsapp.w4b READ_CONTACTS,WRITE_CONTACTS'
+  ]);
+});
+
+test("the app a move took the number from is restarted first: until it talks to the server it shows the account as before", async () => {
+  // 12-06: WhatsApp kept showing GIZ's settings after Business took the account over; restarted, it showed the logout.
+  let state: 'stale' | 'logout' | 'sheet' | 'eula' = 'stale';
+  let acknowledged = false;
+  const stops: string[] = [];
+  const w = (id: string, text = '', extra: Partial<UiNode> = {}) => node(id, text, extra);
+  const nodes = (): UiNode[] => state === 'stale'
+    ? [w('fab', '', { desc: 'New chat', clickable: true }), w('conversations_row_contact_name', 'Someone')]
+    : state === 'logout'
+      ? [w('headline_text', "You've been logged out"), w('description_text', 'Your phone number is no longer registered with WhatsApp on this phone.'),
+        w('re_login_button', 'Log back in', { clickable: true }), w('', '', { id: '', desc: 'Delete chats', clickable: true })]
+      : state === 'sheet'
+        ? [w('delete_chat_acknowledgement_container', 'I understand', { clickable: true, checked: acknowledged }),
+          w('delete_chat_primary_button', 'Delete chats', { clickable: true, enabled: acknowledged })]
+        : [w('eula_accept', 'Agree and continue', { clickable: true })];
+  const ui = {
+    startApp: async () => undefined,
+    stopApp: async (user: number, app: { pkg: string }) => { stops.push(`${user} ${app.pkg}`); state = 'logout'; },
+    pause: async () => undefined,
+    key: async () => undefined,
+    topActivity: async () => ({ user: 10, component: 'com.whatsapp/.Main' }),
+    waitFor: async <T>(probe: (all: UiNode[]) => T | null | undefined): Promise<T> => {
+      const value = probe(nodes());
+      if (value === null || value === undefined) throw new Error('timed out');
+      return value;
+    },
+    act: async (_pkg: string, kind: string, value: string) => {
+      if (state === 'logout' && kind === 'desc' && value === 'Delete chats') state = 'sheet';
+      else if (state === 'sheet' && value.endsWith('/delete_chat_acknowledgement_container')) acknowledged = true;
+      else if (state === 'sheet' && value.endsWith('/delete_chat_primary_button') && acknowledged) state = 'eula';
+      else return 'no-match';
+      return 'done';
+    }
+  };
+  const journeys = new WhatsAppJourneys(ui as unknown as Ui, undefined, undefined, APPS.whatsapp);
+  assert.equal(await journeys.removeLoggedOutAccount(10, '351911111111', true), 'removed');
+  assert.deepEqual(stops, ['10 com.whatsapp']);
+});
+
 test("a multi-account app's logged-out account asks to be removed, naming its number", () => {
   const dialog = classify([
     node('dialog_title', 'Remove account from this device?'),

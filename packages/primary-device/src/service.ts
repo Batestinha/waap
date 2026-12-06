@@ -171,7 +171,7 @@ export class PrimaryDeviceService {
     const source = this.inventory.list().find((s) => s.key === key);
     if (!source) return;
     try {
-      const outcome = await this.device(LINK_LOCK_WAIT_MS, () => this.journeys.forApp(source.app).removeLoggedOutAccount(source.androidUser, number));
+      const outcome = await this.device(LINK_LOCK_WAIT_MS, () => this.journeys.forApp(source.app).removeLoggedOutAccount(source.androidUser, number, true));
       this.inventory.update(key, { number: null, profileName: null, state: 'free', checkedAt: new Date().toISOString() });
       this.journal('move-source', outcome, `slot ${key}`);
     } catch (error) {
@@ -316,6 +316,12 @@ export class PrimaryDeviceService {
       });
       if (verify.kind === 'verified') {
         await this.continueVerified(job, slot);
+        return;
+      }
+      if (verify.kind === 'migrated') {
+        this.set(job, { state: 'finishing', automatic: true });
+        this.journal('registration', 'taken-over-on-device', `slot ${job.slot}`);
+        await this.finish(job, slot);
         return;
       }
       this.set(job, { state: 'code-required', channel: verify.channel, destination: verify.destination, expiresAt: Date.now() + CODE_WAIT_MS });
