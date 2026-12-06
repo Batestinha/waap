@@ -432,7 +432,9 @@ export class WhatsAppJourneys {
     if (first) {
       // A registration that failed or was canceled leaves its verification screen behind (or the missed-call screen).
       for (let back = 0; back < 3 && (first.kind === 'verify' || first.kind === 'confirm-number' || first.kind === 'allow-access'); back++) {
-        await this.ui.key('KEYCODE_BACK');
+        // The missed-call screen ignores the Back key; its toolbar's Back returns to the number form (12-06).
+        if (first.kind === 'allow-access') await this.clickItem('desc', 'Back');
+        else await this.ui.key('KEYCODE_BACK');
         await this.ui.pause(1_200);
         first = (await this.screen()).screen;
       }
