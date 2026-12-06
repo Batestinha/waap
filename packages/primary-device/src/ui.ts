@@ -130,6 +130,19 @@ export class Ui {
     await this.adb.shellOk(['am', 'start', '--user', String(androidUser), '-n', app.launcher], { timeoutMs: 15_000 });
   }
 
+  /** Stops the app's process. Started again, WhatsApp checks its registration with the server. */
+  async stopApp(androidUser: number, app: AppSpec): Promise<void> {
+    await this.adb.shellOk(['am', 'force-stop', '--user', String(androidUser), app.pkg], { timeoutMs: 15_000 });
+  }
+
+  /** Grants runtime permissions (names after `android.permission.`); one the app does not ask for is skipped. */
+  async grant(androidUser: number, app: AppSpec, permissions: readonly string[]): Promise<void> {
+    for (const permission of permissions) {
+      await this.adb.shell(['pm', 'grant', '--user', String(androidUser), app.pkg, `android.permission.${permission}`], { timeoutMs: 15_000 })
+        .catch(() => undefined);
+    }
+  }
+
   /** The resumed activity's Android user and component, e.g. `{ user: 10, component: 'com.whatsapp/.HomeActivity' }`. */
   async topActivity(): Promise<{ user: number; component: string } | null> {
     const out = await this.adb.shell(['dumpsys', 'activity', 'activities'], { timeoutMs: 15_000 });

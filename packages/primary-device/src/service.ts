@@ -171,7 +171,7 @@ export class PrimaryDeviceService {
     const source = this.inventory.list().find((s) => s.key === key);
     if (!source) return;
     try {
-      const outcome = await this.device(LINK_LOCK_WAIT_MS, () => this.journeys.forApp(source.app).removeLoggedOutAccount(source.androidUser, number));
+      const outcome = await this.device(LINK_LOCK_WAIT_MS, () => this.journeys.forApp(source.app).removeLoggedOutAccount(source.androidUser, number, true));
       this.inventory.update(key, { number: null, profileName: null, state: 'free', checkedAt: new Date().toISOString() });
       this.journal('move-source', outcome, `slot ${key}`);
     } catch (error) {
@@ -307,10 +307,21 @@ export class PrimaryDeviceService {
 
   private async runStart(job: Job, slot: Slot): Promise<void> {
     try {
-      const verify = await this.device(5 * 60 * 1000,
-        () => this.journeys.forApp(slot.app).startRegistration(slot.androidUser, this.inventory.otherRegistered(slot), job.number));
+      const source = job.sourceSlot ? this.inventory.get(job.sourceSlot) : undefined;
+      const verify = await this.device(5 * 60 * 1000, async () => {
+        // The app a number leaves lets the other app verify it on this device only while it is that app's active account:
+        // MAG, behind TB1 in WhatsApp, got Business's missed-call screen instead (12-06).
+        if (source) await this.journeys.forApp(source.app).activate(source.androidUser, job.number);
+        return this.journeys.forApp(slot.app).startRegistration(slot.androidUser, this.inventory.otherRegistered(slot), job.number);
+      });
       if (verify.kind === 'verified') {
         await this.continueVerified(job, slot);
+        return;
+      }
+      if (verify.kind === 'migrated') {
+        this.set(job, { state: 'finishing', automatic: true });
+        this.journal('registration', 'taken-over-on-device', `slot ${job.slot}`);
+        await this.finish(job, slot);
         return;
       }
       this.set(job, { state: 'code-required', channel: verify.channel, destination: verify.destination, expiresAt: Date.now() + CODE_WAIT_MS });

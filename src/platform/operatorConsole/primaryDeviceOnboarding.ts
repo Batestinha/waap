@@ -124,6 +124,16 @@ export interface PrimaryDeviceOnboardingDeps {
  * types each pairing code itself. One onboarding runs at a time; the device does one thing at a
  * time. Creating a bot for the account stays a separate step.
  */
+/**
+ * The account of the bot a session runs: a session that lost its account (its runtime fell back to a QR code, as after
+ * every move) still runs that account's bot, so the console still offers to move or link it (12-06).
+ */
+const BOT_ACCOUNT = { select: { account: { select: { phoneNumber: true, displayName: true } } }, take: 1 } as const;
+
+function sessionPhoneNumber(session: { account: { phoneNumber: string | null } | null; runtimeBindings?: Array<{ account: { phoneNumber: string | null } | null }> } | null): string {
+  return session?.account?.phoneNumber ?? session?.runtimeBindings?.[0]?.account?.phoneNumber ?? '';
+}
+
 export class PrimaryDeviceOnboardingService {
   private readonly jobs = new Map<string, Job>();
   private readonly workspaceLinks = new Map<string, WorkspaceLinkView>();
@@ -161,12 +171,13 @@ export class PrimaryDeviceOnboardingService {
     if (!parsed.success) throw new OnboardingError(400, 'Choose the account and the WhatsApp app to move it to.');
     const session = await this.deps.db.whatsAppSession.findUnique({
       where: { id: parsed.data.whatsAppSessionId },
-      select: { account: { select: { phoneNumber: true, displayName: true } } }
+      select: { account: { select: { phoneNumber: true, displayName: true } }, runtimeBindings: BOT_ACCOUNT }
     });
-    const digits = normalizePhoneNumber(session?.account?.phoneNumber ?? '');
+    const account = session?.account ?? session?.runtimeBindings?.[0]?.account;
+    const digits = normalizePhoneNumber(account?.phoneNumber ?? '');
     const number = primaryDeviceNumber(digits);
     if (!digits || !number) throw new OnboardingError(404, 'The account has no number the primary device could move.');
-    const name = (session?.account?.displayName ?? '').trim().slice(0, 25) || 'WhatsApp account';
+    const name = (account?.displayName ?? '').trim().slice(0, 25) || 'WhatsApp account';
     return this.begin(digits, number, name, parsed.data.app);
   }
 
@@ -174,9 +185,9 @@ export class PrimaryDeviceOnboardingService {
   async accountApp(whatsAppSessionId: string): Promise<AccountAppView> {
     const session = await this.deps.db.whatsAppSession.findUnique({
       where: { id: whatsAppSessionId },
-      select: { account: { select: { phoneNumber: true } } }
+      select: { account: { select: { phoneNumber: true } }, runtimeBindings: BOT_ACCOUNT }
     });
-    const number = primaryDeviceNumber(normalizePhoneNumber(session?.account?.phoneNumber ?? ''));
+    const number = primaryDeviceNumber(normalizePhoneNumber(sessionPhoneNumber(session)));
     const moves = [...this.jobs.values()].filter((job) => job.moveTo && job.number === number);
     const move = moves.length ? view(moves[moves.length - 1]!) : null;
     if (!number) return { held: false, app: null, moveTo: [], move };
@@ -282,9 +293,9 @@ export class PrimaryDeviceOnboardingService {
     }
     const session = await this.deps.db.whatsAppSession.findUnique({
       where: { id: whatsAppSessionId },
-      select: { account: { select: { phoneNumber: true } } }
+      select: { account: { select: { phoneNumber: true } }, runtimeBindings: BOT_ACCOUNT }
     });
-    const number = primaryDeviceNumber(normalizePhoneNumber(session?.account?.phoneNumber ?? ''));
+    const number = primaryDeviceNumber(normalizePhoneNumber(sessionPhoneNumber(session)));
     if (!number) throw new OnboardingError(404, 'The account has no number the primary device could link.');
     const now = new Date(this.clock.now()).toISOString();
     const link: WorkspaceLinkView = { whatsAppSessionId, state: 'linking', startedAt: now, updatedAt: now };
@@ -506,12 +517,23 @@ export class PrimaryDeviceOnboardingService {
   }
 
   /**
-   * The account's session: the one bound to it, else the session its provider links name when that session lost its
-   * account since. A runtime that starts without usable primary credentials falls back to a QR code and unbinds its
-   * session (12-06: TB1's compatibility check). A new session would leave the account's bot and the console's
-   * fixtures on the old one, so the old one is linked again.
+   * The account's session: the one its bot runs (the account's runtime binding names it), else the one bound to it, else
+   * the session its provider links name when that session lost its account since. A runtime that starts without usable
+   * primary credentials falls back to a QR code and unbinds its session (12-06: TB1's compatibility check, and every
+   * move). An account can keep older sessions bound to it: MAG had five from earlier links, and linking the most recent
+   * of those (12-06) left MAG's bot with no credentials. A new session would leave the bot and the console's fixtures on
+   * the old one, so the old one is linked again.
    */
   private async accountSession(number: string): Promise<{ id: string; whatsAppAccountId: string; lostAccount: boolean } | null> {
+    const binding = await this.deps.db.runtimeBinding.findFirst({
+      where: { account: { phoneNumber: number } },
+      select: { whatsAppSessionId: true, whatsAppAccountId: true, whatsAppSession: { select: { whatsAppAccountId: true } } }
+    });
+    const held = binding?.whatsAppSession?.whatsAppAccountId ?? null;
+    // A bot session another account took since is not this account's to relink.
+    if (binding && (!held || held === binding.whatsAppAccountId)) {
+      return { id: binding.whatsAppSessionId, whatsAppAccountId: binding.whatsAppAccountId, lostAccount: !held };
+    }
     const bound = await this.deps.db.whatsAppSession.findFirst({
       where: { account: { phoneNumber: number } },
       orderBy: { updatedAt: 'desc' },

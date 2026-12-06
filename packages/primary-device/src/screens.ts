@@ -25,7 +25,8 @@ export type Screen =
   | { kind: 'eula'; addAccount: boolean }
   | { kind: 'companion' }
   /** Registration found the other WhatsApp on this device and offers its number ("Use … for WhatsApp Business?"). */
-  | { kind: 'other-app-found' }
+  | { kind: 'other-app-found'; digits: string }
+  | { kind: 'app-permission'; message: string }
   /** The number form's "Continue with" dialog, offering a number it found; Cancel leaves the form empty. */
   | { kind: 'number-hint' }
   /** "Verified: your number has been securely verified on this device": no code is needed; Continue goes on. */
@@ -100,6 +101,10 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
 
   // "Logging in…" while a new linked device finishes its first sync: progress, not a screen of its own (12-06).
   if (visible.some((n) => n.id === W + 'progress_dialog_message' && /(…|\.\.\.)\s*$/.test(n.text.trim()))) return { kind: 'transition' };
+  // Business copying the chats of the account it takes over from WhatsApp ("Transfer in progress", 12-06).
+  if (has('restore_from_consumer_title')) return { kind: 'transition' };
+  // Switching to an account, or to the one "Add account" creates, shows a placeholder chat list first (12-06).
+  if (has('conversation_list_shimmer') || visible.some((n) => n.id.startsWith(W + 'account_switching_shimmer'))) return { kind: 'transition' };
 
   // The number form opens a "Continue with <number> / Enter different number" dialog with no alert title (12-06).
   if (visible.some((n) => n.id.startsWith(W + 'phone_number_prefill_hint'))) return { kind: 'number-hint' };
@@ -149,10 +154,12 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
   }
 
   if (has('eula_accept')) return { kind: 'eula', addAccount: visible.some((n) => n.text === 'Add an account') };
-  // Business, after its EULA, when WhatsApp on this device holds a number (12-06): it offers to move that account over
-  // with its chats. Moves leave the history where it is and register the number by code, so journeys take "Use a
-  // different number".
-  if (has('use_a_different_number')) return { kind: 'other-app-found' };
+  // Business, after its EULA or after the number, when WhatsApp on the same Android user holds a number as its active
+  // account (12-06): "Use <number> for WhatsApp Business?" moves that account over with its chats. `digits` is the
+  // number it offers; a journey registering that number has to take it (typing it brings the offer back).
+  if (has('use_a_different_number')) {
+    return { kind: 'other-app-found', digits: digitsOf(visible.find((n) => n.id === W + 'use_consumer_app_info_button')?.text ?? '') };
+  }
   if (has('registration_qr') || visible.some((n) => n.text === 'Link as companion device')) return { kind: 'companion' };
   if (has('registration_phone')) return { kind: 'phone-entry' };
   if (has('verify_sms_code_input')) return verifyScreen(visible);
@@ -165,6 +172,8 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
   if (has('biz_hours_always_open_option')) return { kind: 'business-setup', action: 'hours' };
   if (idStarts('profile_creation_select_hours') && has('next_button')) return { kind: 'business-setup', action: 'next' };
   if (has('done_button') && visible.some((n) => n.text === 'Preview your profile')) return { kind: 'business-setup', action: 'done' };
+  // An account with a WhatsApp username: Business shows it to keep or edit (12-06, MAG). Next keeps it.
+  if (has('next_button') && visible.some((n) => n.text === 'Check your username')) return { kind: 'business-setup', action: 'next' };
   if (has('skip_button') && has('next_button')) return { kind: 'business-setup', action: 'skip' };
   const businessName = visible.find((n) => /business name/i.test(n.text) || /business name/i.test(n.desc));
   // Settings and the profile page of a registered Business show its name too, never as a form.
@@ -202,6 +211,10 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
   if (has('fab') || has('conversations_row_contact_name') || has('search_bar_inner_layout')) {
     return { kind: 'home', restricted: Boolean(text(/account (is )?restricted|restricted from/i)) };
   }
+  // The app's own request for a permission ("To show contacts information in your chats, allow…", or, before a move from
+  // WhatsApp, WhatsApp's storage): Not now and Continue or Settings. Not the system's permission dialog (12-06).
+  const permissionMessage = visible.find((n) => n.id === W + 'permission_message');
+  if (permissionMessage && has('submit') && has('cancel')) return { kind: 'app-permission', message: redactNumbers(permissionMessage.text).slice(0, 200) };
   // Only after the chat list: its banners say "Not now" too, and the chat list is no offer screen.
   const skip = visible.find((n) => SKIP_WORDS.includes(n.text.trim()) && (n.clickable || n.cls.endsWith('Button')));
   if (skip && !visible.some((n) => n.editable)) return { kind: 'offer', skip: skip.text.trim() };

@@ -19,7 +19,7 @@ export const LINKED_DEVICE_NAME = 'Bot platform';
  * Business keeps Save disabled while another linked device of the account has the name (12-06), and one account links
  * up to three bot devices: the next ones are numbered. Business links at most four devices.
  */
-export const LINKED_DEVICE_NAMES = [LINKED_DEVICE_NAME, ...[2, 3, 4].map((n) => `${LINKED_DEVICE_NAME} ${n}`)];
+export const LINKED_DEVICE_NAMES = [LINKED_DEVICE_NAME, ...[2, 3, 4, 5, 6].map((n) => `${LINKED_DEVICE_NAME} ${n}`)];
 
 type Kind = Screen['kind'];
 type ScreenOf<K extends Kind> = Extract<Screen, { kind: K }>;
@@ -30,6 +30,9 @@ type ScreenOf<K extends Kind> = Extract<Screen, { kind: K }>;
  * Android user to the front and finding where it is, so a journey can begin from any screen a
  * previous one (or a person) left behind.
  */
+/** Business took the number over from WhatsApp on the same Android user: registered, before its profile setup. */
+export type Migrated = { kind: 'migrated' };
+
 export class WhatsAppJourneys {
   private readonly others = new Map<App, WhatsAppJourneys>();
 
@@ -271,7 +274,15 @@ export class WhatsAppJourneys {
    * activity start, 12-06: a later click is aborted and the dialog returns), so each attempt opens the app afresh and
    * clicks at once. `absent`: the app does not hold the number.
    */
-  async removeLoggedOutAccount(androidUser: number, number: string): Promise<'removed' | 'absent'> {
+  async removeLoggedOutAccount(androidUser: number, number: string, restart = false): Promise<'removed' | 'absent'> {
+    if (restart) {
+      // The app a move took the number from learns so only when it next talks to the server: until then it shows the
+      // account as before (12-06, WhatsApp after GIZ moved to Business). Restarted, it shows the logout within seconds.
+      await this.ui.stopApp(androidUser, this.app);
+      await this.open(androidUser);
+      await this.ui.waitFor((nodes) => ['logged-out', 'account-logged-out'].includes(classify(ownNodes(nodes, this.app.pkg), this.display).kind) || null,
+        30_000, 'the app to show the logout').catch(() => null);
+    }
     let removing = false;
     for (let attempt = 0; attempt < 4; attempt++) {
       const screen = await this.open(androidUser);
@@ -280,6 +291,21 @@ export class WhatsAppJourneys {
           throw new JourneyError(`${this.app.label} of Android user ${androidUser} shows another account WhatsApp logged out.`, 'identity');
         }
         await this.clickItem('id', this.app.ids + 'remove_account_button');
+        removing = true;
+        await this.ui.pause(4_000);
+        continue;
+      }
+      if (screen.kind === 'logged-out') {
+        // An app whose only account was logged out shows "You've been logged out" instead, naming no number (12-06,
+        // Business after TB1 moved to WhatsApp). The caller moved the number away from this slot. "Delete chats" asks
+        // for an acknowledgement before its own Delete chats enables; the app then starts over at registration.
+        await this.clickItem('desc', 'Delete chats');
+        const acknowledgement = this.app.ids + 'delete_chat_acknowledgement_container';
+        const confirm = this.app.ids + 'delete_chat_primary_button';
+        await this.ui.waitFor((nodes) => nodes.some((n) => n.id === acknowledgement) || null, 10_000, 'the delete-chats sheet');
+        await this.clickItem('id', acknowledgement);
+        await this.ui.waitFor((nodes) => nodes.some((n) => n.id === confirm && n.enabled) || null, 5_000, 'Delete chats to enable');
+        await this.clickItem('id', confirm);
         removing = true;
         await this.ui.pause(4_000);
         continue;
@@ -370,9 +396,11 @@ export class WhatsAppJourneys {
 
   /**
    * On Business's device-name screen, whose field shows `fieldText`: gives the first of `LINKED_DEVICE_NAMES` that
-   * WhatsApp accepts and saves it. A click on the disabled Save does nothing, so the button's state decides.
+   * WhatsApp accepts and saves it. A click on the disabled Save does nothing, so the button's state decides. Business
+   * also refuses the names of devices removed lately (12-06: after three were removed by hand, only "Bot platform 4" was
+   * left). The device is linked already: when no name is accepted it keeps the one WhatsApp gave it (null).
    */
-  async nameLinkedDevice(fieldText: string): Promise<string> {
+  async nameLinkedDevice(fieldText: string): Promise<string | null> {
     const save = this.app.ids + 'save_device_name_btn';
     let current = fieldText;
     for (const name of LINKED_DEVICE_NAMES) {
@@ -385,36 +413,52 @@ export class WhatsAppJourneys {
         return name;
       }
     }
-    throw new JourneyError(`WhatsApp accepts none of the device names ${LINKED_DEVICE_NAMES.join(', ')}: every one is taken.`);
+    await this.ui.key('KEYCODE_BACK');
+    return null;
   }
 
   // ---- Registration -------------------------------------------------------------------
 
   /**
    * Starts registering `number` in WhatsApp of `androidUser`: as its first account when the
-   * app is fresh, or through "Add account" as its second. Ends on the verification screen.
+   * app is fresh, or through "Add account" as its second. Ends on the verification screen, or `migrated` when Business
+   * took the number over from WhatsApp on the same Android user (see `migrateFromWhatsApp`).
    */
-  async startRegistration(androidUser: number, asSecondAccount: boolean, number: string): Promise<ScreenOf<'verify'> | ScreenOf<'verified'>> {
+  async startRegistration(androidUser: number, asSecondAccount: boolean, number: string): Promise<ScreenOf<'verify'> | ScreenOf<'verified'> | Migrated> {
     const parts = splitCallingCode(number);
     if (!parts) throw new JourneyError('The number has no known country calling code.');
+    const fresh: Kind[] = ['eula', 'companion', 'phone-entry', 'other-app-found', 'number-hint'];
+    let first: Screen | null = asSecondAccount ? null : await this.open(androidUser);
     if (asSecondAccount) {
-      await this.toSettings(androidUser);
-      await this.clickItem('id', this.app.ids + 'settings_account_info');
-      await this.expect(['account-settings'], 10_000, 'account settings');
-      await this.clickItem('id', this.app.ids + 'add_account');
-      await this.expect(['account-switcher'], 10_000, 'the add-account sheet');
-      await this.clickItem('desc', 'Add WhatsApp account');
-    } else {
-      let first = await this.open(androidUser);
-      // A registration that failed or was canceled leaves its verification screen behind.
-      for (let back = 0; back < 3 && (first.kind === 'verify' || first.kind === 'confirm-number'); back++) {
-        await this.ui.key('KEYCODE_BACK');
+      // An "Add account" that stopped before the number form (12-06) leaves the new account's registration in front of
+      // the registered account: continue it. That screen has no Settings to start from.
+      const now = await this.open(androidUser);
+      if ([...fresh, 'verify', 'confirm-number', 'verified'].includes(now.kind)) {
+        first = now;
+      } else {
+        await this.toSettings(androidUser);
+        await this.clickItem('id', this.app.ids + 'settings_account_info');
+        await this.expect(['account-settings'], 10_000, 'account settings');
+        await this.clickItem('id', this.app.ids + 'add_account');
+        await this.expect(['account-switcher'], 10_000, 'the add-account sheet');
+        await this.clickItem('desc', 'Add WhatsApp account');
+      }
+    }
+    if (first) {
+      // A registration that failed or was canceled leaves its verification screen behind (or the missed-call screen, or a
+      // takeover's permission ask).
+      for (let back = 0; back < 3 && ['verify', 'confirm-number', 'allow-access', 'app-permission'].includes(first.kind); back++) {
+        // The missed-call screen ignores the Back key; its toolbar's Back returns to the number form (12-06).
+        if (first.kind === 'allow-access') await this.clickItem('desc', 'Back');
+        // A permission ask left by a takeover that stopped: Not now returns to Business's offer (12-06).
+        else if (first.kind === 'app-permission') await this.clickItem('id', this.app.ids + 'cancel');
+        else await this.ui.key('KEYCODE_BACK');
         await this.ui.pause(1_200);
         first = (await this.screen()).screen;
       }
       // An earlier try that submitted the number may have left Business's "Verified" dialog: finishing proves the account.
       if (first.kind === 'verified') return first;
-      if (!['eula', 'companion', 'phone-entry', 'other-app-found', 'number-hint'].includes(first.kind)) {
+      if (!fresh.includes(first.kind)) {
         throw new JourneyError(`${this.app.label} of Android user ${androidUser} is not fresh (${describe(first)}).`);
       }
     }
@@ -424,6 +468,7 @@ export class WhatsAppJourneys {
       if (screen.kind === 'rom-alert') await this.ui.actOk('*', 'id', 'android:id/button2', 'click');
       else if (screen.kind === 'eula') await this.clickItem('id', this.app.ids + 'eula_accept');
       else if (screen.kind === 'companion') await this.clickItem('desc', 'More options');
+      else if (screen.kind === 'other-app-found' && screen.digits === number) return this.migrateFromWhatsApp(androidUser);
       else if (screen.kind === 'other-app-found') await this.clickItem('id', this.app.ids + 'use_a_different_number');
       else if (screen.kind === 'number-hint') await this.ui.actOk('*', 'id', 'android:id/button2', 'click');
       else if (screen.kind === 'menu' && screen.items.includes('Register new account')) {
@@ -444,14 +489,45 @@ export class WhatsAppJourneys {
     // A tap on Next does not always submit; the accessibility click does.
     await this.clickItem('id', this.app.ids + 'button_view');
     for (let step = 0; step < 4; step++) {
-      const next = await this.expect(['confirm-number', 'verify', 'verified', 'dialog', 'banned'], 30_000, 'WhatsApp to ask for the code');
+      const next = await this.expect(['confirm-number', 'verify', 'verified', 'dialog', 'banned', 'allow-access', 'other-app-found'], 30_000, 'WhatsApp to ask for the code');
       if (next.kind === 'verify' || next.kind === 'verified') return next;
+      // Typed, a number WhatsApp here holds as its active account brings Business's offer back (12-06, GIZ).
+      if (next.kind === 'other-app-found' && next.digits === number) return this.migrateFromWhatsApp(androidUser);
+      if (next.kind === 'other-app-found') throw new JourneyError(`${this.app.label} offers to take over another number of WhatsApp on this device.`, 'blocked');
+      // "Allow access" to verify with a missed call: the only other ways are an SMS or a call to the number's own phone,
+      // and nothing on this device receives them (12-06). Nothing was sent; the next try backs out of it.
+      if (next.kind === 'allow-access') {
+        throw new JourneyError(`${this.app.label} offers only a missed call, an SMS or a call to verify the number: no WhatsApp on this device holds it as its active account.`, 'blocked');
+      }
       if (next.kind === 'banned') throw new JourneyError(next.message, 'banned');
       if (next.kind === 'dialog') throw new JourneyError(`WhatsApp refused the number: ${next.title} ${next.message}`.trim(), 'blocked');
       await this.ui.actOk('*', 'id', 'android:id/button1', 'click');
       await this.ui.pause(2_000);
     }
     throw new JourneyError('WhatsApp did not reach the verification screen.');
+  }
+
+  /**
+   * Business takes over the account WhatsApp holds on the same Android user ("Use <number>"), with its chats and media:
+   * no code, and the only way Business verifies that number here (12-06, GIZ: typing it brings the offer back, and a
+   * number WhatsApp holds behind its active account gets the missed-call screen). Both apps need media access to hand the
+   * chats and media over, and Business contacts access; without them it asks, and the offer comes back. Ends on the
+   * profile setup.
+   */
+  private async migrateFromWhatsApp(androidUser: number): Promise<Migrated> {
+    if (this.app.app !== 'business') throw new JourneyError('Only WhatsApp Business takes an account over from WhatsApp.');
+    const media = ['READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_EXTERNAL_STORAGE'];
+    await this.ui.grant(androidUser, APPS.whatsapp, media);
+    await this.ui.grant(androidUser, this.app, [...media, 'READ_CONTACTS', 'WRITE_CONTACTS']);
+    await this.clickItem('id', this.app.ids + 'use_consumer_app_info_button');
+    await this.ui.waitFor((nodes) => classify(ownNodes(nodes, this.app.pkg), this.display).kind !== 'other-app-found' || null, 15_000, 'the move to start');
+    const next = await this.expect(['business-profile', 'business-setup', 'profile-name', 'email', 'offer', 'home', 'app-permission', 'other-app-found', 'dialog', 'banned'],
+      180_000, 'WhatsApp Business to take the account over');
+    if (next.kind === 'banned') throw new JourneyError(next.message, 'banned');
+    if (next.kind === 'app-permission') throw new JourneyError(`${this.app.label} asks for a permission to take the account over: ${next.message}`, 'blocked');
+    if (next.kind === 'other-app-found') throw new JourneyError(`${this.app.label} came back to its offer without taking the account over.`, 'blocked');
+    if (next.kind === 'dialog') throw new JourneyError(`${this.app.label} did not take the account over: ${next.title} ${next.message}`.trim(), 'blocked');
+    return { kind: 'migrated' };
   }
 
   /** One step of Business's profile setup (see the `business-setup` screen). */
@@ -531,6 +607,9 @@ export class WhatsAppJourneys {
           break;
         case 'offer':
           await this.clickItem('text', screen.skip);
+          break;
+        case 'app-permission':
+          await this.clickItem('id', this.app.ids + 'cancel');
           break;
         case 'business-setup':
           await this.businessSetupStep(screen.action);
