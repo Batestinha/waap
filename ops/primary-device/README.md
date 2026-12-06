@@ -1,0 +1,111 @@
+# Primary-device sidecar
+
+WABP's WhatsApp accounts have their primary device on the host: WhatsApp for Android in
+Waydroid (Android 13). The bots' providers (whatsmeow, Baileys, whatsapp-web.js) are linked
+devices of those accounts. This sidecar drives WhatsApp on the primary device over adb. That lets
+the console register a new account from just its number, and link or relink providers without a
+person at a device.
+
+It is a standalone service (`release: sidecar`). A WhatsApp or Android change is fixed and
+released here without restarting the console or a bot. It holds no database URL, bot secret or
+WhatsApp session. It reaches only the device's adbd and answers only on its Unix socket.
+
+## What it does
+
+The HTTP API runs over `/run/wabp-primary-device/primary-device.sock`.
+`packages/primary-device-protocol` defines the schemas, which are protocol 1.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /health` | The process answers (container health check; never touches the device). |
+| `GET /hello` | Protocols, revision, device reachability, Android users, WhatsApp version, busy. |
+| `GET /inventory` | Slots and the numbers they hold, as last recorded. |
+| `POST /inventory/verify` | Re-reads every Android user's accounts from the device. |
+| `POST /link-code` | `{number, code}`: types a provider's 8-character pairing code into that account. |
+| `POST /linked-devices` | `{number}`: the account's linked devices as WhatsApp lists them. |
+| `POST /registrations` | `{number, displayName, slot?}`: starts registering a number; returns a job. |
+| `GET /registrations/:id` | The job: `starting`, `code-required`, `pin-required`, `finishing`, `registered`, `failed`, `canceled`. |
+| `POST /registrations/:id/code` | `{code}`: the 6-digit verification code. |
+| `POST /registrations/:id/pin` | `{pin}`: the two-step verification PIN, only when WhatsApp asks for it. |
+| `POST /registrations/:id/cancel` | Cancels a job that waits for a code or PIN. |
+
+**Slots.** WhatsApp holds two accounts per app and Android runs one app per user, so the slots
+are `u<user>a1` and `u<user>a2`. A second account can only be added to an app that already has a
+first one. The 12-05 layout:
+- user 0 (owner) holds MAG and Test Bot 1;
+- user 10 (work profile "GIZ") holds GIZ and has one free slot.
+
+**People are needed only for what WhatsApp sends to them.** That is the 6-digit code, by SMS, by
+call, or in WhatsApp on the number's previous device, and the PIN if one is set. When a number
+moves between two slots on this device, the sidecar reads the code itself
+(`automatic: true`).
+
+**Every step proves itself.**
+- A link code is typed only after the account's own profile page shows that number.
+- A registration is recorded only after the profile page shows the new number.
+- A screen the classifier does not know stops the journey (`unknown`) instead of guessing.
+- Nothing that may already have happened is retried. Pairing codes and verification codes are
+  single-use.
+
+**Privacy.**
+- Numbers, codes and PINs travel in request bodies and over adb's stdin, never in process
+  arguments.
+- Error messages and the journal (`journal.log` in the state volume, rotated at 5 MB) redact
+  numbers.
+- Invalid requests are refused without echoing their input.
+
+## Build and test
+
+```sh
+cd ops/primary-device && npm ci && npm run typecheck && npm test && npm run bundle
+docker build -f ops/primary-device/Dockerfile .    # from the repository root
+```
+
+The tests classify screens recorded read-only from the primary device (`test/fixtures`). Numbers
+are replaced by fake numbers of the same shape and profile names by placeholders. Screens that
+cannot be recorded without registering or linking are built in the test.
+
+The image compiles the accessibility helper (`android/UiHelper.java`, run by the shell user
+through `app_process`) against compile-only stubs, and dexes it with D8 from a pinned R8 release.
+`android/build.sh <d8.jar> <out.jar> --check <android.jar>` proves the stubs against a real
+`android.jar`: both dex outputs must be byte-identical.
+
+## Install
+
+1. **Host layer** (`host/`), as root:
+   - Copy `wabpdevice.slice`, `wabp-primary-compositor.service` and
+     `wabp-primary-session.service` to `/etc/systemd/system/`.
+   - Copy `waydroid-container.service.d/wabp.conf` to `/etc/systemd/system/`.
+   - Copy `wabp-primary-session.sh` to `/usr/local/libexec/`.
+   - The display and session run as the `wabp-primary` user, with state in `/var/lib/wabp-primary`.
+   - Then `systemctl enable --now wabp-primary-compositor waydroid-container wabp-primary-session`.
+   - Cap Android's memory in `/var/lib/waydroid/lxc/waydroid/config` with
+     `lxc.cgroup2.memory.high = 2560M` and `lxc.cgroup2.memory.max = 3G`.
+   - `waydroid init` or an upgrade rewrites that file, so add the caps again afterwards.
+2. **Image:**
+   - Build it, then write `/etc/topomare/wabp/primary-device.env` with `PRIMARY_DEVICE_IMAGE`
+     (digest), `PRIMARY_DEVICE_REVISION` and `PRIMARY_DEVICE_ANDROID_USERS=0,10`.
+   - Copy `compose.yaml` to `/etc/topomare/wabp/primary-device/` and
+     `topomare-wabp-primary-device.service` to `/etc/systemd/system/`.
+3. **Trust:**
+   - Start the unit once. adb creates its key in the state volume, and `GET /hello` reports
+     `reachable: false` until the device trusts it.
+   - Append `adbkey.pub` from the volume to the device's `/data/misc/adb/adb_keys`
+     (`sudo waydroid shell`), then restart the unit.
+   - Each install has its own key, which you can revoke by removing its line.
+4. **Inventory:** `POST /inventory/verify` once, so the slots hold the device's accounts.
+
+## Pitfalls
+
+- **Never use `lxc.cgroup2.devices.deny` in the Waydroid config.** On 12-05 one `c 81:* rwm` line
+  turned the device policy into deny-all, and Android did not boot.
+- **A fresh WhatsApp shows a "custom ROM" alert.** Journeys dismiss it with *Cancel*.
+- **A full app has no "Add WhatsApp account" row.** Its account sheet is recognised by the Dismiss
+  handle and the numbered account rows.
+- **A snapshot taken while WhatsApp animates shows key elements below the display.** The
+  classifier calls it `transition` and journeys wait.
+- **WhatsApp's QR scanner asks for the camera.** The link-code path refuses the camera and opens
+  "Link with phone number instead".
+- **After a number is registered again**, its old linked devices are logged out, and that
+  includes the console's WhatsApp Web workspaces. Restart the runtime before relinking whatsmeow
+  ("invalid use of deleted device" otherwise), and unpair Web before asking it for a new code.

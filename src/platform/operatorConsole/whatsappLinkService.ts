@@ -38,6 +38,7 @@ import {
   type TransportProviderMetadata
 } from '../transport/providerRegistry';
 import { transportFeatureMethodNames } from '../transport/capabilities';
+import { PrimaryDeviceClient, primaryDeviceNumber } from '../primaryDevice/client';
 
 const PAIRING_CODE_INTERVAL_MS = 180000;
 const PAIRING_CODE_REQUEST_TIMEOUT_MS = 45000;
@@ -160,6 +161,8 @@ export class OperatorConsoleWhatsAppLinkService {
     IdentityAddressService,
     'findByWid'
   >;
+  /** Types provider pairing codes on the accounts' primary device; null when this install has none. */
+  private readonly primaryDevice: Pick<PrimaryDeviceClient, 'linkCode'> | null;
 
   constructor(
     private readonly config: OperatorConsoleConfig,
@@ -168,9 +171,11 @@ export class OperatorConsoleWhatsAppLinkService {
     identityAddresses?: Pick<
       IdentityAddressService,
       'findByWid'
-    > | undefined
+    > | undefined,
+    primaryDevice?: Pick<PrimaryDeviceClient, 'linkCode'> | null | undefined
   ) {
     this.identityAddresses = identityAddresses ?? new IdentityAddressService(db);
+    this.primaryDevice = primaryDevice === undefined ? PrimaryDeviceClient.fromEnv() : primaryDevice;
   }
 
   async linkNewSession(rawInput: unknown): Promise<unknown> {
@@ -852,6 +857,8 @@ export class OperatorConsoleWhatsAppLinkService {
         if (message.requestId) {
           this.resolvePairingCodeRequest(message.requestId, message.code);
         }
+        // Not awaited: the provider's ready event arrives while the device is typing.
+        void this.enterPairingCodeOnPrimaryDevice(managed, message.providerId, message.code);
         return;
       case 'pairingCodeError':
         if (message.requestId && !this.pendingPairingCodeRequests.has(message.requestId)) {
@@ -1629,6 +1636,49 @@ export class OperatorConsoleWhatsAppLinkService {
       }
     }
     throw new Error('Unable to generate a unique WhatsApp session ID.');
+  }
+
+  /**
+   * Hands a provider's pairing code to the account's primary device, which types it into
+   * Linked devices after proving the account. The code stays on the page as before: when the
+   * device refuses or is unreachable, a person enters it by hand.
+   */
+  private async enterPairingCodeOnPrimaryDevice(
+    managed: ManagedProviderTarget,
+    providerId: TransportProviderRuntimeId | undefined,
+    code: string
+  ): Promise<void> {
+    const client = this.primaryDevice;
+    if (!client) return;
+    const label = providerId ?? 'WhatsApp';
+    try {
+      const session = await this.db.whatsAppSession.findUnique({
+        where: { id: managed.sessionId },
+        select: { whatsAppAccountId: true, account: { select: { phoneNumber: true } } }
+      });
+      let phoneNumber = session?.account?.phoneNumber ?? null;
+      const accountId = session?.whatsAppAccountId ?? managed.whatsAppAccountId;
+      if (!phoneNumber && accountId) {
+        phoneNumber = (await this.db.whatsAppAccount.findUnique({ where: { id: accountId }, select: { phoneNumber: true } }))?.phoneNumber ?? null;
+      }
+      const number = primaryDeviceNumber(phoneNumber);
+      if (!number) return;
+      await this.appendLog(managed.sessionId, `Entering the ${label} pairing code on the primary device.`);
+      const result = await client.linkCode(number, code);
+      if (result.result === 'entered') {
+        await this.appendLog(managed.sessionId, `The primary device entered the ${label} pairing code (${result.linkedDevices} linked devices listed).`);
+        return;
+      }
+      const detail = result.reason === 'not-held'
+        ? 'it does not hold this account'
+        : `${result.reason}: ${result.message}`;
+      await this.appendLog(managed.sessionId, `The primary device did not enter the ${label} pairing code (${detail}). Enter it on the account's primary device.`);
+    } catch (error) {
+      await this.appendLog(
+        managed.sessionId,
+        `The primary device could not enter the ${label} pairing code: ${errorMessage(error)} Enter it on the account's primary device.`
+      ).catch(() => undefined);
+    }
   }
 
   private async appendLog(sessionId: string, message: string): Promise<void> {

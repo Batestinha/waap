@@ -2093,6 +2093,73 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
   });
 });
 
+describe('OperatorConsoleWhatsAppLinkService with a primary device', () => {
+  async function linkingWithPrimaryDevice(primaryDevice: { linkCode: ReturnType<typeof vi.fn> } | null) {
+    vi.mocked(fork).mockClear();
+    const child = new EventEmitter() as EventEmitter & {
+      send: ReturnType<typeof vi.fn>;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+    };
+    child.send = vi.fn();
+    child.exitCode = null;
+    child.signalCode = null;
+    vi.mocked(fork).mockReturnValueOnce(child as never);
+    const db = linkDbFixture({ wid: null, whatsAppAccountId: 'account-a', accountPhoneNumber: '+351912345678' });
+    const profiles = {
+      runningRuntimesForSession: vi.fn(async () => []),
+      stopBot: vi.fn(async () => undefined)
+    };
+    const service = new OperatorConsoleWhatsAppLinkService(
+      { repoRoot: process.cwd() } as never, profiles as never, db as never, undefined, primaryDevice as never
+    );
+    await service.startSessionLink('session-a', { providerId: 'baileys', primaryProviderId: 'whatsmeow', whatsAppAccountId: 'account-a' });
+    child.emit('message', {
+      type: 'pairingCode',
+      providerId: 'baileys',
+      code: 'ABCD1234',
+      receivedAt: '2026-12-05T00:04:00.000Z',
+      expiresAt: '2026-12-05T00:07:00.000Z'
+    });
+    return { db, service };
+  }
+
+  it('hands a provider pairing code to the primary device for the account number', async () => {
+    const linkCode = vi.fn(async () => ({ result: 'entered' as const, linkedDevices: 3 }));
+    const { db, service } = await linkingWithPrimaryDevice({ linkCode });
+
+    await vi.waitFor(() => expect(db.rows.get('session-a')?.logs).toContain('The primary device entered the baileys pairing code'));
+    expect(linkCode).toHaveBeenCalledExactlyOnceWith('351912345678', 'ABCD1234');
+    // The code stays visible, so a person can still enter it.
+    await expect(service.sessionState('session-a')).resolves.toMatchObject({
+      session: { state: WhatsAppSessionState.PAIRING_CODE_WAITING, pairingCode: { code: 'ABCD1234' } }
+    });
+  });
+
+  it('logs a refusal and leaves the code for a person', async () => {
+    const linkCode = vi.fn(async () => ({ result: 'refused' as const, reason: 'not-held' as const, message: 'No slot on the primary device holds this number.' }));
+    const { db } = await linkingWithPrimaryDevice({ linkCode });
+
+    await vi.waitFor(() => expect(db.rows.get('session-a')?.logs).toContain('did not enter the baileys pairing code (it does not hold this account)'));
+    expect(db.rows.get('session-a')?.logs).not.toContain('351912345678');
+  });
+
+  it('logs an unreachable primary device without failing the link', async () => {
+    const linkCode = vi.fn(async () => { throw new Error('The primary-device sidecar is not reachable: ENOENT.'); });
+    const { db } = await linkingWithPrimaryDevice({ linkCode });
+
+    await vi.waitFor(() => expect(db.rows.get('session-a')?.logs).toContain('could not enter the baileys pairing code'));
+    expect(db.rows.get('session-a')?.state).toBe(WhatsAppSessionState.PAIRING_CODE_WAITING);
+  });
+
+  it('does nothing extra without a primary device', async () => {
+    const { db } = await linkingWithPrimaryDevice(null);
+
+    await flushPromises();
+    expect(db.rows.get('session-a')?.logs).not.toContain('primary device');
+  });
+});
+
 function identityAddressLookup(identities: Record<string, string>) {
   const resolveStableIdentity = vi.fn(async (wid: string, providerId = 'whatsmeow') => {
     const id = identities[wid];

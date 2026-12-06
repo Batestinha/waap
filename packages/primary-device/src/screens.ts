@@ -1,0 +1,186 @@
+import { digitsOf, redactNumbers } from '../../primary-device-protocol/src';
+import type { UiNode } from './ui';
+
+/**
+ * What WhatsApp for Android is showing, read from one snapshot. Pure, so recorded snapshots
+ * test it. Ids and wording come from WhatsApp 2.26 on Android 13 (12-05); when WhatsApp
+ * changes them, the screen becomes `unknown` and journeys stop instead of guessing.
+ */
+export type Screen =
+  | { kind: 'transition' }
+  | { kind: 'rom-alert' }
+  | { kind: 'permission' }
+  | { kind: 'code-sheet'; code: string | null }
+  | { kind: 'confirm-number' }
+  | { kind: 'dialog'; title: string; message: string; buttons: string[] }
+  | { kind: 'banned'; message: string }
+  | { kind: 'logged-out'; message: string }
+  | { kind: 'menu'; items: string[] }
+  | { kind: 'eula'; addAccount: boolean }
+  | { kind: 'companion' }
+  | { kind: 'phone-entry' }
+  | { kind: 'verify'; channel: 'whatsapp-other-device' | 'sms' | 'voice' | 'unknown'; destination: string | null }
+  | { kind: 'verifying' }
+  | { kind: 'pin' }
+  | { kind: 'allow-access' }
+  | { kind: 'profile-name' }
+  | { kind: 'email' }
+  | { kind: 'home'; restricted: boolean }
+  | { kind: 'settings'; activeName: string }
+  | { kind: 'account-settings' }
+  | { kind: 'account-switcher'; accounts: Array<{ name: string; digits: string }> }
+  | { kind: 'profile'; name: string | null; phoneDigits: string | null }
+  | { kind: 'linked-devices'; devices: Array<{ name: string; status: string }> }
+  | { kind: 'link-scanner' }
+  | { kind: 'enter-link-code'; filled: string[] }
+  | { kind: 'unknown'; summary: string };
+
+const W = 'com.whatsapp:id/';
+
+export interface Display {
+  width: number;
+  height: number;
+}
+
+export function classify(all: UiNode[], display: Display = { width: 720, height: 1600 }): Screen {
+  const visible = all.filter((n) => onDisplay(n, display));
+  const has = (id: string) => visible.some((n) => n.id === W + id);
+  const hidden = (id: string) => !has(id) && all.some((n) => n.id === W + id);
+  const text = (pattern: RegExp) => visible.find((n) => pattern.test(n.text));
+
+  // Key elements that exist but are not yet on the display: WhatsApp is still animating.
+  if (['me_tab_profile_info_name', 'profile_settings_row_text', 'link_device_button', 'verify_sms_code_input', 'registration_phone']
+    .some(hidden)) {
+    return { kind: 'transition' };
+  }
+
+  // Overlays first: they sit above whatever screen is underneath.
+  const alertTitle = visible.find((n) => n.id === 'android:id/alertTitle');
+  const alertMessage = visible.find((n) => n.id === 'android:id/message');
+  if (alertTitle && alertMessage && /custom ROM/i.test(alertMessage.text)) return { kind: 'rom-alert' };
+  if (visible.some((n) => /:id\/permission_allow_button$/.test(n.id))) return { kind: 'permission' };
+  const sheet = visible.findIndex((n) => n.text.startsWith('Enter this verification code on your new phone'));
+  if (sheet >= 0) {
+    const digits = visible.slice(sheet + 1, sheet + 14).filter((n) => /^\d$/.test(n.text)).map((n) => n.text);
+    return { kind: 'code-sheet', code: digits.length >= 6 ? digits.slice(0, 6).join('') : null };
+  }
+  if (has('confirm_phone_number_text_view')) return { kind: 'confirm-number' };
+
+  const banned = text(/not allowed to use WhatsApp|can no longer use WhatsApp|account (has been|is) banned/i);
+  if (banned) return { kind: 'banned', message: redactNumbers(banned.text).slice(0, 200) };
+  const loggedOut = text(/no longer registered with WhatsApp on this phone|logged out of this phone/i);
+  if (loggedOut) return { kind: 'logged-out', message: redactNumbers(loggedOut.text).slice(0, 200) };
+
+  if (alertMessage) {
+    const buttons = visible.filter((n) => /^android:id\/button[123]$/.test(n.id)).map((n) => n.text);
+    return {
+      kind: 'dialog',
+      title: redactNumbers(alertTitle?.text ?? ''),
+      message: redactNumbers(alertMessage.text).slice(0, 300),
+      buttons
+    };
+  }
+
+  // A popup menu: plain `title` rows without the screen's toolbar ids.
+  const menuItems = visible.filter((n) => n.id === W + 'title').map((n) => n.text);
+  if (menuItems.length >= 2 && !has('toolbar_title_text_v2') && !has('register_phone_toolbar_title')) {
+    return { kind: 'menu', items: menuItems };
+  }
+
+  if (has('eula_accept')) return { kind: 'eula', addAccount: visible.some((n) => n.text === 'Add an account') };
+  if (has('registration_qr') || visible.some((n) => n.text === 'Link as companion device')) return { kind: 'companion' };
+  if (has('registration_phone')) return { kind: 'phone-entry' };
+  if (has('verify_sms_code_input')) return verifyScreen(visible);
+  if (visible.some((n) => n.text === 'Verifying…' || n.text === 'Verifying...')) return { kind: 'verifying' };
+  if (text(/two-step verification|enter your PIN/i) && visible.some((n) => n.editable)) return { kind: 'pin' };
+  if (has('secondary_button') && visible.some((n) => n.text === 'Allow access')) return { kind: 'allow-access' };
+  if (has('registration_name')) return { kind: 'profile-name' };
+  if (has('register_email_skip')) return { kind: 'email' };
+
+  // The account sheet: "Add WhatsApp account" shows only while the app holds one account; a
+  // full app shows its two account rows (name plus number) under a Dismiss handle.
+  const accounts = switcherAccounts(visible);
+  if (visible.some((n) => n.desc === 'Add WhatsApp account') || (accounts.length && visible.some((n) => n.desc === 'Dismiss'))) {
+    return { kind: 'account-switcher', accounts };
+  }
+  if (has('me_tab_profile_info_name')) {
+    return { kind: 'settings', activeName: visible.find((n) => n.id === W + 'me_tab_profile_info_name')?.text ?? '' };
+  }
+  if (has('add_account') || has('two_step_verification_preference')) return { kind: 'account-settings' };
+  if (has('profile_settings_row_text')) return profileScreen(visible);
+  if (has('link_device_button')) return { kind: 'linked-devices', devices: linkedDevices(visible) };
+  if (visible.some((n) => /^Enter 8-character code, 1 of 8$/.test(n.desc))) {
+    const filled: string[] = [];
+    for (let i = 1; i <= 8; i++) filled.push(visible.find((n) => n.desc === `Enter 8-character code, ${i} of 8`)?.text.trim() ?? '');
+    return { kind: 'enter-link-code', filled };
+  }
+  if (has('bottom_banner') || visible.some((n) => /Link with phone number/i.test(n.text))) return { kind: 'link-scanner' };
+  if (has('fab') || has('conversations_row_contact_name') || has('search_bar_inner_layout')) {
+    return { kind: 'home', restricted: Boolean(text(/account (is )?restricted|restricted from/i)) };
+  }
+
+  const summary = visible
+    .filter((n) => n.text || n.id)
+    .slice(0, 12)
+    .map((n) => `${n.id.split('/').pop() ?? ''}:${redactNumbers(n.text).slice(0, 40)}`)
+    .join(' | ');
+  return { kind: 'unknown', summary };
+}
+
+function onDisplay(node: UiNode, display: Display): boolean {
+  const [x1, y1, x2, y2] = node.bounds;
+  return x2 > x1 && y2 > y1 && x1 >= 0 && y1 >= 0 && x2 <= display.width && y2 <= display.height;
+}
+
+function verifyScreen(visible: UiNode[]): Screen {
+  const words = visible.map((n) => n.text).filter(Boolean).join(' \n ');
+  const onDevice = /sent to WhatsApp on your (.+?)\./i.exec(words);
+  if (onDevice) return { kind: 'verify', channel: 'whatsapp-other-device', destination: redactNumbers(onDevice[1] ?? '').slice(0, 60) };
+  if (/registered on another phone|open WhatsApp on your other phone/i.test(words)) {
+    return { kind: 'verify', channel: 'whatsapp-other-device', destination: null };
+  }
+  if (/\bSMS\b|text message/i.test(words)) return { kind: 'verify', channel: 'sms', destination: null };
+  if (/\bcall(ed|ing)?\b/i.test(words)) return { kind: 'verify', channel: 'voice', destination: null };
+  return { kind: 'verify', channel: 'unknown', destination: null };
+}
+
+function within(inner: UiNode, outer: UiNode): boolean {
+  const [a1, b1, a2, b2] = inner.bounds;
+  const [c1, d1, c2, d2] = outer.bounds;
+  return a1 >= c1 && b1 >= d1 && a2 <= c2 && b2 <= d2;
+}
+
+function switcherAccounts(visible: UiNode[]): Array<{ name: string; digits: string }> {
+  const rows = visible.filter((n) => n.clickable && n.desc && n.desc !== 'Add WhatsApp account' && n.desc !== 'Dismiss');
+  const accounts: Array<{ name: string; digits: string }> = [];
+  for (const row of rows) {
+    const number = visible.find((n) => n !== row && within(n, row) && digitsOf(n.text).length >= 8);
+    if (number) accounts.push({ name: row.desc, digits: digitsOf(number.text) });
+  }
+  return accounts;
+}
+
+function profileScreen(visible: UiNode[]): Screen {
+  let name: string | null = null;
+  let phoneDigits: string | null = null;
+  for (let i = 0; i < visible.length; i++) {
+    const node = visible[i]!;
+    if (node.id !== W + 'profile_settings_row_text') continue;
+    const value = visible.slice(i + 1, i + 4).find((n) => n.id === W + 'profile_settings_row_subtext');
+    if (!value) continue;
+    if (node.text === 'Name') name = value.text;
+    if (node.text === 'Phone') phoneDigits = digitsOf(value.text) || null;
+  }
+  return { kind: 'profile', name, phoneDigits };
+}
+
+function linkedDevices(visible: UiNode[]): Array<{ name: string; status: string }> {
+  const devices: Array<{ name: string; status: string }> = [];
+  for (let i = 0; i < visible.length; i++) {
+    const node = visible[i]!;
+    if (node.id !== W + 'name') continue;
+    const status = visible.slice(i + 1, i + 4).find((n) => n.id === W + 'status');
+    devices.push({ name: redactNumbers(node.text).slice(0, 80), status: redactNumbers(status?.text ?? '').slice(0, 80) });
+  }
+  return devices;
+}

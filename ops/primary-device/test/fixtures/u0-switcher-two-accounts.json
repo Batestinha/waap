@@ -1,0 +1,882 @@
+[
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.FrameLayout",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 0,
+"bounds": [
+0,
+0,
+0,
+0
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.LinearLayout",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 1,
+"bounds": [
+0,
+0,
+720,
+1600
+]
+},
+{
+"id": "android:id/content",
+"text": "",
+"desc": "",
+"cls": "android.widget.FrameLayout",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 2,
+"bounds": [
+0,
+0,
+720,
+1600
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.FrameLayout",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 3,
+"bounds": [
+0,
+0,
+720,
+1600
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.FrameLayout",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 4,
+"bounds": [
+0,
+56,
+720,
+1504
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 5,
+"bounds": [
+0,
+56,
+720,
+1504
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.FrameLayout",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 6,
+"bounds": [
+0,
+912,
+720,
+1504
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.FrameLayout",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 7,
+"bounds": [
+0,
+912,
+720,
+1504
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "Dismiss",
+"cls": "android.widget.Button",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": true,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 7,
+"bounds": [
+312,
+912,
+408,
+944
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.FrameLayout",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 8,
+"bounds": [
+324,
+924,
+396,
+932
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.FrameLayout",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 7,
+"bounds": [
+0,
+944,
+720,
+1504
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.FrameLayout",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 8,
+"bounds": [
+0,
+944,
+720,
+944
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.FrameLayout",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 9,
+"bounds": [
+0,
+944,
+720,
+944
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.FrameLayout",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 8,
+"bounds": [
+0,
+944,
+720,
+1504
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.FrameLayout",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 9,
+"bounds": [
+0,
+944,
+720,
+1504
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 10,
+"bounds": [
+0,
+944,
+720,
+1504
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 11,
+"bounds": [
+0,
+944,
+720,
+944
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 11,
+"bounds": [
+0,
+944,
+720,
+1504
+]
+},
+{
+"id": "com.whatsapp:id/recycler_view_container_id",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": false,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 12,
+"bounds": [
+0,
+944,
+720,
+1504
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "androidx.recyclerview.widget.RecyclerView",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 13,
+"bounds": [
+0,
+944,
+720,
+1504
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 14,
+"bounds": [
+0,
+944,
+720,
+1110
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 15,
+"bounds": [
+0,
+944,
+720,
+1110
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "Account B",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": true,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 16,
+"bounds": [
+32,
+976,
+688,
+1110
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.ImageView",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 17,
+"bounds": [
+64,
+1000,
+144,
+1080
+]
+},
+{
+"id": "",
+"text": "Account B",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 17,
+"bounds": [
+168,
+1000,
+324,
+1041
+]
+},
+{
+"id": "",
+"text": "+492 222 222 222",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 17,
+"bounds": [
+168,
+1043,
+426,
+1086
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.ImageView",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 17,
+"bounds": [
+608,
+1019,
+656,
+1067
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 14,
+"bounds": [
+0,
+1110,
+720,
+1276
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 15,
+"bounds": [
+0,
+1110,
+720,
+1276
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "Account C",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": true,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 16,
+"bounds": [
+32,
+1110,
+688,
+1244
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.ImageView",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 17,
+"bounds": [
+64,
+1134,
+144,
+1214
+]
+},
+{
+"id": "",
+"text": "Account C",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 17,
+"bounds": [
+168,
+1134,
+308,
+1175
+]
+},
+{
+"id": "",
+"text": "+493 333 333 333",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 17,
+"bounds": [
+168,
+1177,
+433,
+1220
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 14,
+"bounds": [
+0,
+1276,
+720,
+1312
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 15,
+"bounds": [
+40,
+1276,
+205,
+1312
+]
+},
+{
+"id": "",
+"text": "Other profiles",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 16,
+"bounds": [
+40,
+1276,
+205,
+1312
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 14,
+"bounds": [
+0,
+1312,
+720,
+1504
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 15,
+"bounds": [
+0,
+1312,
+720,
+1504
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "Add Facebook",
+"cls": "android.widget.Button",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": true,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 16,
+"bounds": [
+32,
+1344,
+688,
+1472
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 17,
+"bounds": [
+64,
+1368,
+144,
+1448
+]
+},
+{
+"id": "",
+"text": "",
+"desc": "",
+"cls": "android.widget.ImageView",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 18,
+"bounds": [
+80,
+1384,
+128,
+1432
+]
+},
+{
+"id": "",
+"text": "Add Facebook",
+"desc": "",
+"cls": "android.view.ViewGroup",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 17,
+"bounds": [
+168,
+1387,
+371,
+1428
+]
+},
+{
+"id": "android:id/statusBarBackground",
+"text": "",
+"desc": "",
+"cls": "android.view.View",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 1,
+"bounds": [
+0,
+0,
+720,
+56
+]
+},
+{
+"id": "android:id/navigationBarBackground",
+"text": "",
+"desc": "",
+"cls": "android.view.View",
+"pkg": "com.whatsapp",
+"enabled": true,
+"clickable": false,
+"editable": false,
+"password": false,
+"checkable": false,
+"checked": false,
+"depth": 1,
+"bounds": [
+0,
+1504,
+720,
+1600
+]
+}
+]
