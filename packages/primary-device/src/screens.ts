@@ -21,6 +21,8 @@ export type Screen =
   | { kind: 'companion' }
   /** Registration found the other WhatsApp on this device and offers its number ("Use … for WhatsApp Business?"). */
   | { kind: 'other-app-found' }
+  /** The number form's "Continue with" dialog, offering a number it found; Cancel leaves the form empty. */
+  | { kind: 'number-hint' }
   | { kind: 'phone-entry' }
   | { kind: 'verify'; channel: 'whatsapp-other-device' | 'sms' | 'voice' | 'unknown'; destination: string | null }
   | { kind: 'verifying' }
@@ -77,6 +79,9 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
     .some(hidden)) {
     return { kind: 'transition' };
   }
+
+  // The number form opens a "Continue with <number> / Enter different number" dialog with no alert title (12-06).
+  if (visible.some((n) => n.id.startsWith(W + 'phone_number_prefill_hint'))) return { kind: 'number-hint' };
 
   // Overlays first: they sit above whatever screen is underneath. WhatsApp titles its dialogs with
   // android:id/alertTitle, Business with its own alertTitle id (12-06); the ROM alert is known by its message.

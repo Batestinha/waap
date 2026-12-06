@@ -128,6 +128,7 @@ export class WhatsAppJourneys {
         case 'eula':
         case 'companion':
         case 'other-app-found':
+        case 'number-hint':
         case 'phone-entry':
         case 'verify':
         case 'verifying':
@@ -287,7 +288,7 @@ export class WhatsAppJourneys {
         await this.ui.pause(1_200);
         first = (await this.screen()).screen;
       }
-      if (!['eula', 'companion', 'phone-entry', 'other-app-found'].includes(first.kind)) {
+      if (!['eula', 'companion', 'phone-entry', 'other-app-found', 'number-hint'].includes(first.kind)) {
         throw new JourneyError(`${this.app.label} of Android user ${androidUser} is not fresh (${describe(first)}).`);
       }
     }
@@ -298,6 +299,7 @@ export class WhatsAppJourneys {
       else if (screen.kind === 'eula') await this.clickItem('id', this.app.ids + 'eula_accept');
       else if (screen.kind === 'companion') await this.clickItem('desc', 'More options');
       else if (screen.kind === 'other-app-found') await this.clickItem('id', this.app.ids + 'use_a_different_number');
+      else if (screen.kind === 'number-hint') await this.ui.actOk('*', 'id', 'android:id/button2', 'click');
       else if (screen.kind === 'menu' && screen.items.includes('Register new account')) {
         await this.clickItem('text', 'Register new account');
       } else if (screen.kind === 'permission') await this.clickPermission('allow');

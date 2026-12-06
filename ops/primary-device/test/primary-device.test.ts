@@ -108,6 +108,15 @@ test('Business offering the number of WhatsApp on this device is a registration 
     w4b('use_a_different_number', 'Use a different number', { clickable: true, cls: 'android.widget.Button' })
   ];
   assert.equal(classify(offer).kind, 'other-app-found');
+  const hint = [
+    w4b('phone_number_prefill_hint_text_view', 'Continue with'),
+    w4b('phone_number_prefill_hint_radio_group', ''),
+    node('', '+000 00 000 0000', { pkg: 'com.whatsapp.w4b', clickable: true, checkable: true, checked: true, cls: 'android.widget.RadioButton' }),
+    node('', 'Enter different number', { pkg: 'com.whatsapp.w4b', clickable: true, checkable: true, cls: 'android.widget.RadioButton' }),
+    node('android:id/button2', 'Cancel', { pkg: 'com.whatsapp.w4b', clickable: true }),
+    node('android:id/button1', 'Continue', { pkg: 'com.whatsapp.w4b', clickable: true })
+  ];
+  assert.equal(classify(hint).kind, 'number-hint');
 });
 
 test('a journey reads only its own app: the other WhatsApp in front is not its screen', () => {
