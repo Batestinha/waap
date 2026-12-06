@@ -44,6 +44,15 @@ const W = 'com.whatsapp:id/';
 const BUSINESS_IDS = 'com.whatsapp.w4b:id/';
 const SKIP_WORDS = ['Not now', 'Skip', 'Maybe later', 'Later', 'No thanks'];
 
+/**
+ * The nodes of one WhatsApp app and of the system (permission dialogs). Both apps share view ids once
+ * `sameIds` maps them, so without this a journey in one app would read the other app's screen as its own
+ * when that app is in front (12-06: Business closed by BACK showed WhatsApp's Settings underneath).
+ */
+export function ownNodes(nodes: UiNode[], pkg: string): UiNode[] {
+  return nodes.filter((n) => n.pkg === pkg || !n.pkg.startsWith('com.whatsapp'));
+}
+
 /** WhatsApp Business uses WhatsApp's view ids under its own package: read both the same way. */
 export function sameIds(nodes: UiNode[]): UiNode[] {
   return nodes.map((n) => (n.id.startsWith(BUSINESS_IDS) ? { ...n, id: W + n.id.slice(BUSINESS_IDS.length) } : n));
@@ -67,10 +76,11 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
     return { kind: 'transition' };
   }
 
-  // Overlays first: they sit above whatever screen is underneath.
-  const alertTitle = visible.find((n) => n.id === 'android:id/alertTitle');
+  // Overlays first: they sit above whatever screen is underneath. WhatsApp titles its dialogs with
+  // android:id/alertTitle, Business with its own alertTitle id (12-06); the ROM alert is known by its message.
+  const alertTitle = visible.find((n) => n.id === 'android:id/alertTitle' || n.id === W + 'alertTitle');
   const alertMessage = visible.find((n) => n.id === 'android:id/message');
-  if (alertTitle && alertMessage && /custom ROM/i.test(alertMessage.text)) return { kind: 'rom-alert' };
+  if (alertMessage && /custom ROM/i.test(alertMessage.text)) return { kind: 'rom-alert' };
   if (visible.some((n) => /:id\/permission_allow_button$/.test(n.id))) return { kind: 'permission' };
   const sheet = visible.findIndex((n) => n.text.startsWith('Enter this verification code on your new phone'));
   if (sheet >= 0) {

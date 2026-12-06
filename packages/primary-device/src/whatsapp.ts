@@ -1,5 +1,5 @@
 import { splitCallingCode, digitsOf, type App } from '../../primary-device-protocol/src';
-import { classify, sameIds, type Display, type Screen } from './screens';
+import { classify, ownNodes, sameIds, type Display, type Screen } from './screens';
 import { APPS, onScreen, Ui, UiError, type AppSpec, type SelectorKind, type UiNode } from './ui';
 
 export class JourneyError extends Error {
@@ -60,14 +60,14 @@ export class WhatsAppJourneys {
   /** The current screen once WhatsApp has stopped animating. */
   async screen(timeoutMs = 10_000): Promise<{ screen: Screen; nodes: UiNode[] }> {
     return this.ui.waitFor((nodes) => {
-      const screen = classify(nodes, this.display);
+      const screen = classify(ownNodes(nodes, this.app.pkg), this.display);
       return screen.kind === 'transition' ? null : { screen, nodes };
     }, timeoutMs, 'WhatsApp to settle');
   }
 
   private async expect<K extends Kind>(kinds: K[], timeoutMs: number, what: string): Promise<ScreenOf<K>> {
     const found = await this.ui.waitFor((nodes) => {
-      const screen = classify(nodes, this.display);
+      const screen = classify(ownNodes(nodes, this.app.pkg), this.display);
       return (kinds as Kind[]).includes(screen.kind) ? screen : null;
     }, timeoutMs, what).catch(async (error: unknown) => {
       const now = await this.screen(3_000).catch(() => null);
@@ -143,8 +143,15 @@ export class WhatsAppJourneys {
         case 'rom-alert':
           await this.ui.actOk('*', 'id', 'android:id/button2', 'click');
           break;
-        default:
+        default: {
+          // BACK from this app's first screen closes it and shows whatever is underneath: start it again.
+          const top = await this.ui.topActivity();
+          if (!top || top.user !== androidUser || !top.component.startsWith(`${this.app.pkg}/`)) {
+            screen = await this.open(androidUser);
+            continue;
+          }
           await this.ui.key('KEYCODE_BACK');
+        }
       }
       await this.ui.pause(900);
       screen = (await this.screen()).screen;
@@ -238,7 +245,7 @@ export class WhatsAppJourneys {
       if (i === 8) break;
       // WhatsApp moves focus between fields; confirm this one took before the next.
       await this.ui.waitFor((nodes) => {
-        const screen = classify(nodes, this.display);
+        const screen = classify(ownNodes(nodes, this.app.pkg), this.display);
         if (screen.kind !== 'enter-link-code') return null;
         const ok = screen.filled.slice(0, i).join('') === code.slice(0, i) && !screen.filled.slice(i).some(Boolean);
         return ok ? true : null;

@@ -120,7 +120,10 @@ hand works as before.
 
 - **Never use `lxc.cgroup2.devices.deny` in the Waydroid config.** On 12-05 one `c 81:* rwm` line
   turned the device policy into deny-all, and Android did not boot.
-- **A fresh WhatsApp shows a "custom ROM" alert.** Journeys dismiss it with *Cancel*.
+- **A fresh WhatsApp shows a "custom ROM" alert.** Journeys dismiss it with its second button (*Cancel*;
+  *OK* in Business). Business titles it with its own `alertTitle` id, so the alert is known by its message.
+- **Both apps share view ids.** A journey reads only its own app's nodes, and starts the app again when BACK
+  closed it, so the other WhatsApp underneath is never taken for its screen.
 - **A full app has no "Add WhatsApp account" row.** Its account sheet is recognised by the Dismiss
   handle and the numbered account rows.
 - **A snapshot taken while WhatsApp animates shows key elements below the display.** The

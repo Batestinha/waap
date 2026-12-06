@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { redactNumbers, splitCallingCode } from '../../../packages/primary-device-protocol/src';
 import { Inventory } from '../../../packages/primary-device/src/inventory';
-import { classify } from '../../../packages/primary-device/src/screens';
+import { classify, ownNodes } from '../../../packages/primary-device/src/screens';
 import { createPrimaryDeviceServer, listen } from '../../../packages/primary-device/src/server';
 import { PrimaryDeviceService } from '../../../packages/primary-device/src/service';
 import type { UiNode } from '../../../packages/primary-device/src/ui';
@@ -68,6 +68,28 @@ test('the linked devices list is read', () => {
 test('a key element below the display means WhatsApp is still animating', () => {
   const sliding = fixture('u10-settings').map((n) => ({ ...n, bounds: [n.bounds[0], n.bounds[1] + 1560, n.bounds[2], n.bounds[3] + 1560] as UiNode['bounds'] }));
   assert.deepEqual(classify(sliding), { kind: 'transition' });
+});
+
+test('the custom ROM alert is known by its message, in WhatsApp and in Business', () => {
+  // Business titles it with its own alertTitle id and offers OK / More info (12-06).
+  const business = [
+    node('com.whatsapp.w4b:id/alertTitle', 'Alert', { pkg: 'com.whatsapp.w4b' }),
+    node('android:id/message', 'You have a custom ROM installed. Custom ROMs can cause problems with WhatsApp and are unsupported.', { pkg: 'com.whatsapp.w4b' }),
+    node('android:id/button2', 'OK', { pkg: 'com.whatsapp.w4b', clickable: true }),
+    node('android:id/button1', 'More info', { pkg: 'com.whatsapp.w4b', clickable: true })
+  ];
+  assert.equal(classify(business).kind, 'rom-alert');
+  assert.equal(classify([node('android:id/message', 'This phone runs a custom ROM.')]).kind, 'rom-alert');
+  // Another dialog without a title is still a dialog.
+  assert.equal(classify([node('android:id/message', 'Something else.'), node('android:id/button1', 'OK')]).kind, 'dialog');
+});
+
+test('a journey reads only its own app: the other WhatsApp in front is not its screen', () => {
+  const consumerSettings = fixture('u10-settings').map((n) => ({ ...n, pkg: 'com.whatsapp' }));
+  assert.equal(classify(ownNodes(consumerSettings, 'com.whatsapp')).kind, 'settings');
+  assert.notEqual(classify(ownNodes(consumerSettings, 'com.whatsapp.w4b')).kind, 'settings');
+  const permission = node('com.android.permissioncontroller:id/permission_allow_button', 'Allow', { pkg: 'com.android.permissioncontroller' });
+  assert.deepEqual(ownNodes([...consumerSettings, permission], 'com.whatsapp.w4b'), [permission]);
 });
 
 test('overlays win over the screen beneath them', () => {
