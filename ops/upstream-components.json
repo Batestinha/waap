@@ -70,7 +70,7 @@
         "packages/web-viewer-protocol/**",
       "packages/web-viewer/**"
       ],
-      "contract": "The runtime's control socket (GET /hello) and packages/web-viewer-protocol (protocol 2 over engine.sock); the WhatsAppWebEngine interface; OperatorConsoleWhatsAppWebSessionService.",
+      "contract": "The runtime's control socket (GET /hello) and packages/web-viewer-protocol (protocol 2 over engine.sock); the WhatsAppWebEngine interface; OperatorConsoleWhatsAppWebSessionService. Workspace links by the primary device call WhatsApp Web's WAWebAltDeviceLinkingApi (whatsappWebLinkCode.ts); every viewport check verifies it is there without calling it and reports the linkCode issue.",
       "offlineSuites": [
         "viewer contracts", "compact layout", "touch", "files and clipboard", "workspace", "Back navigation",
         "keyboard", "authenticated Chromium viewer"

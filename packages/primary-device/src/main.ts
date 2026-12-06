@@ -12,6 +12,8 @@ import { WhatsAppJourneys } from './whatsapp';
  * The primary-device sidecar. Configuration comes only from the environment:
  *   PRIMARY_DEVICE_SERIAL         host:port of the device's adbd (default 10.254.240.112:5555)
  *   PRIMARY_DEVICE_ANDROID_USERS  Android users that hold WhatsApp, e.g. "0,10"
+ *   PRIMARY_DEVICE_BUSINESS_USERS Android users on which WhatsApp Business is installed too, e.g. "0,10";
+ *                                 their Business slots come first for new accounts (default none)
  *   PRIMARY_DEVICE_STATE          persistent directory: adb key, inventory, journal
  *   PRIMARY_DEVICE_RUN            runtime directory holding only the socket (shared with the console)
  *   PRIMARY_DEVICE_ADB_SOCKET     adb's private server socket, never in the shared directory: whoever
@@ -24,6 +26,8 @@ function config() {
   const env = process.env;
   const users = (env.PRIMARY_DEVICE_ANDROID_USERS ?? '0').split(',').map((u) => Number(u.trim()));
   if (!users.length || users.some((u) => !Number.isInteger(u) || u < 0 || u > 999)) throw new Error('PRIMARY_DEVICE_ANDROID_USERS is not a list of Android user ids.');
+  const businessUsers = (env.PRIMARY_DEVICE_BUSINESS_USERS ?? '').split(',').filter((u) => u.trim()).map((u) => Number(u.trim()));
+  if (businessUsers.some((u) => !users.includes(u))) throw new Error('PRIMARY_DEVICE_BUSINESS_USERS must be among PRIMARY_DEVICE_ANDROID_USERS.');
   const [width, height] = (env.PRIMARY_DEVICE_DISPLAY ?? '720x1600').split('x').map(Number);
   if (!width || !height) throw new Error('PRIMARY_DEVICE_DISPLAY must look like 720x1600.');
   const run = env.PRIMARY_DEVICE_RUN ?? '/run/wabp-primary-device';
@@ -32,6 +36,7 @@ function config() {
   return {
     serial: env.PRIMARY_DEVICE_SERIAL ?? '10.254.240.112:5555',
     users,
+    businessUsers,
     state: env.PRIMARY_DEVICE_STATE ?? '/var/lib/wabp-primary-device',
     run,
     helper: env.PRIMARY_DEVICE_HELPER ?? '/app/ui-helper.jar',
@@ -50,7 +55,7 @@ async function main(): Promise<void> {
   const adb = new Adb({ binary: c.adb, serial: c.serial, androidHome, serverSocket: c.adbSocket });
   const ui = new Ui(adb, c.helper, `/data/local/tmp/wabp-primary-device-${c.revision.replace(/[^\w.-]/g, '').slice(0, 24)}.jar`);
   const journeys = new WhatsAppJourneys(ui, c.display, (line) => service.journal('journey', 'note', line));
-  const inventory = new Inventory(join(c.state, 'inventory.json'), c.users);
+  const inventory = new Inventory(join(c.state, 'inventory.json'), c.users, c.businessUsers);
   const service: PrimaryDeviceService = new PrimaryDeviceService(adb, journeys, inventory, c.revision, join(c.state, 'journal.log'));
   const server = createPrimaryDeviceServer(service);
   await listen(server, join(c.run, PRIMARY_DEVICE_SOCKET_NAME));

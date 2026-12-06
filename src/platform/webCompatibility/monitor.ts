@@ -81,6 +81,9 @@ async function checkAccount(account: AccountReport, checks: Checks, signal: Abor
       account.viewportLanguages = layout.languages ?? [];
       if (layout.status === 'failed') account.issues.viewport = 'Web build ' + (layout.build ?? 'unknown') + ' · ' + layout.detail;
       else delete account.issues.viewport;
+      // Its own issue, never a failed viewport: the viewer works, but the primary device could not link a logged-out workspace.
+      if (layout.linkCodeIssue) account.issues.linkCode = 'Web build ' + (layout.build ?? 'unknown') + ' · Workspace link codes: ' + layout.linkCodeIssue;
+      else delete account.issues.linkCode;
       if (layout.build) delete account.issues.viewportSession;
       else account.issues.viewportSession = 'The test viewer did not expose its Web build.';
     } else account.issues.viewportSession = layout.detail;

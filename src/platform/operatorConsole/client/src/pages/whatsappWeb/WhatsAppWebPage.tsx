@@ -12,6 +12,7 @@ import { EmptyState, StatusLabel } from '../../components/modern';
 import type { RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
 import { RemoteWhatsAppWeb, type NativeChatPanel } from './RemoteWhatsAppWeb';
 import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
+import { PrimaryDeviceWorkspaceLink } from './PrimaryDeviceWorkspaceLink';
 
 export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
   const selectedBot = selectedRuntimeBot(props.runtimeContext);
@@ -69,6 +70,7 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
             <span>{status.running ? 'Session open' : 'Session closed'}</span>
             <p>Messages sent here skip the bot's plugins, rules and speed limits.</p>
             <Button size="small" icon={<RefreshCw size={15} />} onClick={state.reload}>Refresh status</Button>
+            <PrimaryDeviceWorkspaceLink whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} />
             {open ? <Button size="small" icon={<Square size={15} />} aria-label="Close WhatsApp Web" onClick={() => { setOpen(false); setStreamStatus(null); }}>Close WhatsApp Web</Button> : null}
           </div>}>
             <Button type="text" size="small" icon={<Info size={16} />} aria-label="WhatsApp Web session information" />
@@ -78,6 +80,8 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
           {props.toolbarHost === undefined ? toolbar : props.toolbarHost ? createPortal(toolbar, props.toolbarHost) : null}
           {status.identityStatus === 'mismatched' ? <Alert type="error" showIcon message="WhatsApp Web is signed in to a different number"
             description={`Expected ${status.expectedAccountPhoneNumber ?? props.label}. Sign out of WhatsApp Web and link it to this account again.`} /> : null}
+          {open && !status.observedWid && status.identityStatus !== 'mismatched'
+            ? <PrimaryDeviceWorkspaceLink banner whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} /> : null}
           {open
             ? <RemoteWhatsAppWeb handoff={props.handoff} runtimeBindingId={props.runtimeBindingId} surface="page" compact whatsAppSessionId={props.whatsAppSessionId} defaultMode={status.settings.defaultMode} toolbarTarget={toolbarTarget} onStatus={setStreamStatus} />
             : <EmptyState icon={<WhatsAppQrIcon size={26} />} title={running ? 'A WhatsApp Web session is already open' : 'WhatsApp Web is closed'}

@@ -1,5 +1,6 @@
 import {CloudConnectionPanel,appTypeLabel} from './CloudConnectionPanel';
 import { PrimaryDeviceConnect } from './PrimaryDeviceConnect';
+import { PrimaryDeviceAppSwitch } from './PrimaryDeviceAppSwitch';
 import { NativeActionsPanel } from '../whatsapp/NativeActionsPanel';
 import { SyncChatsAndContacts } from '../whatsapp/SyncChatsAndContacts';
 import { useAccountContext } from '../../app/AccountContext';
@@ -608,6 +609,7 @@ function PrimaryWhatsAppLinkPanel(props: {
         { label: 'Connection method', value: providerLabel, technical: true },
         { label: 'Session', value: null, copy: props.session.session.whatsAppSessionId, technical: true }
       ]} />
+      <PrimaryDeviceAppSwitch sessionId={props.session.session.whatsAppSessionId} />
       <SettingRow label="Connection method" help="How the bot talks to WhatsApp. Changing it needs the primary device to be linked again.">
         <Select
           showSearch

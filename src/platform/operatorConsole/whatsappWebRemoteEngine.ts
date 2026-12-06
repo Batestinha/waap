@@ -24,6 +24,8 @@ const DESKTOP: EngineLayout = { compactLayout: 'desktop', chatOpen: false, backA
 const instanceSchema = z.object({ id: z.string().uuid(), endpoint: z.string(), files: z.string(), media: z.boolean(), protocol: z.literal(2) });
 /** Above the live journeys' longest run across four languages. */
 const CHECK_TIMEOUT_MS = 30 * 60 * 1000;
+/** Above the engine's own limits for a link: the page loading, the login with the code, the account check. */
+const LINK_TIMEOUT_MS = 7 * 60 * 1000;
 const NO_HOST: EngineHost = {
   frame: () => undefined, failed: () => undefined, error: () => undefined, changed: () => undefined, surfaceChanged: () => undefined,
   clipboard: () => undefined, link: () => undefined, location: () => undefined, notification: () => undefined,
@@ -47,6 +49,8 @@ export class RemoteWhatsAppWebEngine implements WhatsAppWebEngine {
   private closing: Promise<void> | null = null;
   /** During a check: the core's answer to the account the page shows. */
   private accountQueries: ((data: EventData<'accountQuery'>) => void) | null = null;
+  /** During a link: the code WhatsApp Web shows, for the primary device. */
+  private linkCodes: ((data: EventData<'linkCode'>) => void) | null = null;
 
   private constructor(private readonly socket: net.Socket, instance: z.infer<typeof instanceSchema>, private readonly host: EngineHost,
     private readonly ended?: () => void) {
@@ -100,6 +104,43 @@ export class RemoteWhatsAppWebEngine implements WhatsAppWebEngine {
     } finally {
       options.signal.removeEventListener('abort', abort);
       await realpath(engine.files).then(files => importViewerEvidence(path.join(files, 'evidence'))).catch(() => undefined);
+      await engine.close();
+    }
+  }
+
+  /**
+   * Links a logged-out profile in a browser of its own, with a link code instead of a QR. The
+   * engine sends the code WhatsApp Web shows; `enterCode` has the account's primary device enter
+   * it, and a refusal ends the link with that error. The engine then asks about the account that
+   * logged in; `matchesAccount` (the core) decides. Only for an engine whose `/hello` lists
+   * LINK_CODE_FEATURE.
+   */
+  static async link(options: {
+    profile: string; phone: string; signal: AbortSignal;
+    matchesAccount: (wid: string) => Promise<boolean>;
+    enterCode: (code: string) => Promise<void>;
+  }): Promise<CommandResult<'link'>> {
+    const engine = await RemoteWhatsAppWebEngine.launch({ profile: options.profile, media: false, host: NO_HOST, check: true });
+    let refused: Error | null = null;
+    engine.accountQueries = ({ query, wid }) => {
+      void options.matchesAccount(wid).catch(() => false)
+        .then(matches => engine.command('accountAnswer', { query, matches })).catch(() => undefined);
+    };
+    engine.linkCodes = ({ code }) => {
+      void options.enterCode(code).catch((error: unknown) => {
+        refused = error instanceof Error ? error : new Error(String(error));
+        void engine.close();
+      });
+    };
+    const abort = () => { void engine.close(); };
+    options.signal.addEventListener('abort', abort, { once: true });
+    try {
+      options.signal.throwIfAborted();
+      return await engine.command('link', { phone: options.phone }, LINK_TIMEOUT_MS);
+    } catch (error) {
+      throw refused ?? error;
+    } finally {
+      options.signal.removeEventListener('abort', abort);
       await engine.close();
     }
   }
@@ -236,6 +277,7 @@ export class RemoteWhatsAppWebEngine implements WhatsAppWebEngine {
       case 'location': host.location((data as EventData<'location'>).id); break;
       case 'displayReset': void host.displayReset().catch(() => undefined); break;
       case 'accountQuery': this.accountQueries?.(data as EventData<'accountQuery'>); break;
+      case 'linkCode': this.linkCodes?.(data as EventData<'linkCode'>); break;
     }
   }
 

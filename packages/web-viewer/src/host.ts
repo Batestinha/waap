@@ -15,6 +15,7 @@ import { builtInPrivateProbeRunner, usePrivateProbeRunner } from '../../../src/p
 import { receivedPrivateProbeRunner, type PrivateProbeRunner } from '../../../src/platform/transport/privateProbes/runner';
 import { evidenceDirectories } from '../../../src/platform/webCompatibility/viewerEvidence';
 import { checkLinkedViewport, viewportProtocolTimeoutMs } from '../../../src/platform/webCompatibility/viewport';
+import { linkWorkspaceWithCode } from '../../../src/platform/operatorConsole/whatsappWebLinkCode';
 
 /** The private-probe code the console sent with the check in progress; each check keeps its own. */
 const checkProbeRunner = new AsyncLocalStorage<PrivateProbeRunner>();
@@ -141,6 +142,7 @@ export async function hostEngine(hosted: HostedBrowser): Promise<void> {
     region: async () => engine.region(),
     account: async () => ({ wid: await engine.account() }),
     check: async () => { throw new Error('Checks run in a browser launched for a check.'); },
+    link: async () => { throw new Error('Links run in a browser launched for a check.'); },
     accountAnswer: async () => { throw new Error('No check is waiting for an account answer.'); }
   };
 
@@ -166,7 +168,8 @@ export async function hostEngine(hosted: HostedBrowser): Promise<void> {
 
 /**
  * A browser launched for a compatibility check: the live journeys run here, against the linked
- * profile. The core decides whether the account the page shows belongs to it.
+ * profile. The same kind of browser links a logged-out profile with a link code. The core decides
+ * whether the account the page shows belongs to it.
  */
 async function hostCheck(hosted: HostedBrowser): Promise<void> {
   const { client } = hosted;
@@ -210,9 +213,16 @@ async function hostCheck(hosted: HostedBrowser): Promise<void> {
     }
     // Answered first: the channel ends right after.
     if (command === 'close') { setImmediate(end); return {}; }
-    if (command !== 'check') throw new Error('This browser runs a compatibility check only.');
+    if (command !== 'check' && command !== 'link') throw new Error('This browser runs a compatibility check or a link only.');
     if (running) throw new Error('A check is already running in this browser.');
     running = true;
+    if (command === 'link') {
+      const { phone } = commandSchemas.link.parse(raw);
+      // The code goes to the core, which has the primary device enter it; it never reaches a log.
+      const result = await linkWorkspaceWithCode({ browser, phone, signal: stop.signal, matchesAccount,
+        sendCode: code => write({ event: 'linkCode', data: { code } }) });
+      return { status: result.status, detail: result.detail.slice(0, 1024) };
+    }
     const { phone, checkIdleProbes, groupName, probes } = commandSchemas.check.parse(raw);
     // The core's private-probe code, so both sides count the same code; without it the code built in here.
     const runner = probes ? receivedPrivateProbeRunner(probes) : undefined;

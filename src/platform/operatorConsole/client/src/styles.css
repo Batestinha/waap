@@ -3369,6 +3369,7 @@ button.m-row-main { cursor:pointer; }
 .whatsapp-web-session-info { display:flex; flex-direction:column; align-items:flex-start; gap:8px; max-width:260px; }
 .whatsapp-web-session-info p { margin:0; }
 .whatsapp-web-section > .m-empty { flex:1; min-height:0; }
+.whatsapp-web-section > .whatsapp-web-primary-device-banner { flex-shrink:0; border-radius:0; border-width:0 0 1px; }
 @media (max-width:767px) {
   .operator-shell:has(.whatsapp-web-workspace) .operator-header { min-height:44px; height:44px; padding:4px 8px; flex-wrap:nowrap; align-items:center; line-height:1.2; gap:4px; }
   .operator-shell:has(.whatsapp-web-workspace) .operator-header-main { flex:0 0 auto; max-width:none; align-items:center; }
@@ -3380,6 +3381,7 @@ button.m-row-main { cursor:pointer; }
   .whatsapp-web-workspace-toolbar { gap:2px; padding:0; }
   .whatsapp-web-workspace-label { display:none; }
   .whatsapp-web-workspace-controls { flex:0 1 auto; }
+  .whatsapp-web-section > .whatsapp-web-primary-device-banner { display:none; }
 }
 .runtime-panel .m-toolbar { padding-bottom:4px; }
 @media (max-width:900px) {

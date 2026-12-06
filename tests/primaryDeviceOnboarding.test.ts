@@ -9,8 +9,8 @@ interface Fake {
   audits: string[];
   logs: string[];
   device: {
-    slots: Array<{ key: string; number: string | null; state: string }>;
-    afterVerify?: Array<{ key: string; number: string | null; state: string }>;
+    slots: Array<{ key: string; number: string | null; state: string; app?: string; androidUser?: number; index?: number; profileName?: string | null }>;
+    afterVerify?: Fake['device']['slots'];
     registration: { state: string; channel: string | null; destination: string | null; automatic: boolean; error: string | null };
     entry: 'entered' | 'refused';
     wrongCodes: number;
@@ -18,7 +18,8 @@ interface Fake {
   providers: Record<string, { linked: boolean; canUnlink: boolean }>;
 }
 
-function fake(options: { existingSession?: boolean } = {}): Fake {
+/** `workspace`: the console workspace linker exists; `refused`: the device does not enter its code; `hang`: it waits for the abort. */
+function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refused' | 'hang' } = {}): Fake {
   const f = {
     calls: [] as string[],
     audits: [] as string[],
@@ -43,7 +44,7 @@ function fake(options: { existingSession?: boolean } = {}): Fake {
     db: {
       whatsAppSession: {
         findFirst: async () => (session ? { id: session, whatsAppAccountId: 'account-1' } : null),
-        findUnique: async () => ({ whatsAppAccountId: 'account-1' })
+        findUnique: async () => ({ whatsAppAccountId: 'account-1', account: { phoneNumber: `+${DIGITS}` } })
       },
       runtimeBinding: {
         findMany: async (query: { where: { whatsAppSessionId: string } }) =>
@@ -94,10 +95,13 @@ function fake(options: { existingSession?: boolean } = {}): Fake {
         f.calls.push('verify inventory');
         return { slots: f.device.afterVerify ?? f.device.slots } as never;
       },
-      register: async (number: string, displayName: string) => {
-        f.calls.push(`register ${displayName}`);
+      register: async (number: string, displayName: string, _slot?: string, app?: string) => {
+        f.calls.push(`register ${displayName}${app ? ` in ${app}` : ''}`);
         expect(number).toBe(DIGITS);
-        f.device.registration = { state: 'code-required', channel: 'sms', destination: null, automatic: false, error: null };
+        // A move: the device reads WhatsApp's code in the app the number leaves.
+        f.device.registration = app
+          ? { state: 'registered', channel: 'whatsapp-other-device', destination: null, automatic: true, error: null }
+          : { state: 'code-required', channel: 'sms', destination: null, automatic: false, error: null };
         return registrationView();
       },
       registration: async () => registrationView(),
@@ -111,12 +115,30 @@ function fake(options: { existingSession?: boolean } = {}): Fake {
         return registrationView();
       },
       submitPin: async () => registrationView(),
+      linkCode: async (number: string, code: string) => {
+        expect(number).toBe(DIGITS);
+        f.calls.push(`device enters ${code.length}-char code`);
+        return (options.workspace === 'refused'
+          ? { result: 'refused', reason: 'blocked', message: 'To link a new device, first log out from an existing one.' }
+          : { result: 'entered', linkedDevices: 3 }) as never;
+      },
       cancelRegistration: async () => {
         f.calls.push('cancel registration');
         f.device.registration = { ...f.device.registration, state: 'canceled' };
         return registrationView();
       }
     },
+    ...(options.workspace ? {
+      workspace: async (sessionId: string, enterCode: (code: string) => Promise<void>, signal: AbortSignal, linkOptions?: { closeOpenWorkspace?: boolean }) => {
+        f.calls.push(`workspace ${sessionId}${linkOptions?.closeOpenWorkspace ? ' (close open)' : ''}`);
+        if (options.workspace === 'hang') {
+          await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+          throw signal.reason;
+        }
+        await enterCode('ABCD1234');
+        return { status: 'linked', detail: 'The workspace is linked to the account.' };
+      }
+    } : {}),
     audit: { record: async (record) => { f.audits.push(record.action); } },
     log: (line) => f.logs.push(line),
     clock: {
@@ -205,6 +227,108 @@ describe('PrimaryDeviceOnboardingService', () => {
     expect(f.calls).toContain('cancel registration');
     expect(f.service.latest()?.id).toBe(first.id);
     await expect(f.service.start({ phoneNumber: '351910000003', displayName: 'Second' })).resolves.toMatchObject({ state: 'checking' });
+  });
+
+  it('links the console workspace last, after the bots run again', async () => {
+    const f = fake({ existingSession: true, workspace: 'linked' });
+    const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'Old bot' })).id, finished);
+    expect(view.state).toBe('done');
+    expect(view.providers).toEqual([
+      { providerId: 'whatsmeow', state: 'linked' },
+      { providerId: 'baileys', state: 'linked' },
+      { providerId: 'console-workspace', state: 'linked' }
+    ]);
+    expect(f.calls.slice(-3)).toEqual(['start .env.old-bot', 'workspace session-old', 'device enters 8-char code']);
+  });
+
+  it('reports a workspace the device could not link without failing the onboarding', async () => {
+    const f = fake({ workspace: 'refused' });
+    const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
+    expect(view.state).toBe('done');
+    const workspace = view.providers.find((p) => p.providerId === 'console-workspace');
+    expect(workspace).toMatchObject({ state: 'failed' });
+    expect(workspace?.detail).toContain('first log out from an existing one');
+    expect(f.audits).toEqual(['operator_console.whatsapp.account.onboarded']);
+  });
+
+  it('links a workspace on request, one device job at a time', async () => {
+    const f = fake({ existingSession: true, workspace: 'linked' });
+    await expect(f.service.linkWorkspaceNow({})).rejects.toMatchObject({ statusCode: 400 });
+    const started = await f.service.linkWorkspaceNow({ whatsAppSessionId: 'session-old' });
+    expect(started).toMatchObject({ whatsAppSessionId: 'session-old', state: 'linking' });
+    for (let i = 0; i < 50 && f.service.workspaceLink('session-old')?.state === 'linking'; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(f.service.workspaceLink('session-old')).toMatchObject({ state: 'linked' });
+    expect(f.calls).toEqual(['workspace session-old (close open)', 'device enters 8-char code']);
+    expect(f.service.workspaceLink('session-other')).toBeNull();
+  });
+
+  it('keeps onboarding and a workspace link from sharing the device', async () => {
+    const f = fake({ existingSession: true, workspace: 'hang' });
+    await f.service.linkWorkspaceNow({ whatsAppSessionId: 'session-old' });
+    await expect(f.service.start({ phoneNumber: DIGITS, displayName: 'Old bot' })).rejects.toMatchObject({ statusCode: 409 });
+    expect(await f.service.linkWorkspaceNow({ whatsAppSessionId: 'session-old' })).toMatchObject({ state: 'linking' });
+    await expect(f.service.linkWorkspaceNow({ whatsAppSessionId: 'session-other' })).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('refuses a workspace link without a workspace linker', async () => {
+    const f = fake();
+    await expect(f.service.linkWorkspaceNow({ whatsAppSessionId: 'session-old' })).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  const slot = (key: string, number: string | null, state: string, profileName: string | null = null) => ({
+    key, number, state, profileName, androidUser: Number(/^u(\d+)/.exec(key)![1]), app: key.includes('b') ? 'business' : 'whatsapp', index: Number(key.slice(-1))
+  });
+
+  it('moves an account to WhatsApp Business and links every provider and the workspace anew', async () => {
+    const f = fake({ existingSession: true, workspace: 'linked' });
+    f.device.slots = [slot('u0a1', '351910000009', 'registered'), slot('u0a2', DIGITS, 'registered', 'MAG bot'), slot('u0b1', null, 'free'), slot('u0b2', null, 'free')];
+    // The console still shows the old links: WhatsApp ended them with the old registration.
+    f.providers.whatsmeow = { linked: true, canUnlink: true };
+    f.providers.baileys = { linked: true, canUnlink: true };
+    expect(await f.service.accountApp('session-old')).toEqual({ held: true, app: 'whatsapp', moveTo: ['business'], move: null });
+    const started = await f.service.move({ whatsAppSessionId: 'session-old', app: 'business' });
+    expect(started).toMatchObject({ moveTo: 'business', state: 'checking' });
+    expect(f.service.holds(DIGITS)).toBe(true);
+    await expect(f.service.start({ phoneNumber: '+351 910 000 007', displayName: 'Other' })).rejects.toMatchObject({ statusCode: 409 });
+    const view = await until(f, started.id, finished);
+    expect(view).toMatchObject({ state: 'done', moveTo: 'business', displayName: 'MAG bot' });
+    expect(view.providers.map((p) => p.state)).toEqual(['linked', 'linked', 'linked']);
+    expect(f.calls).toEqual(['verify inventory', 'register MAG bot in business', 'code whatsmeow on session-old reset', 'code baileys on session-old',
+      'start .env.old-bot', 'workspace session-old (close open)', 'device enters 8-char code']);
+    expect(f.audits).toEqual(['operator_console.whatsapp.account.moved_app']);
+    expect(f.service.holds(DIGITS)).toBe(false);
+    expect((await f.service.accountApp('session-old')).move).toMatchObject({ state: 'done', moveTo: 'business' });
+  });
+
+  it('refuses a move the device cannot make', async () => {
+    const already = fake({ existingSession: true });
+    already.device.slots = [slot('u0b1', DIGITS, 'registered')];
+    const there = await until(already, (await already.service.move({ whatsAppSessionId: 'session-old', app: 'business' })).id, finished);
+    expect(there).toMatchObject({ state: 'failed', error: 'The account is already on WhatsApp Business.' });
+
+    const older = fake({ existingSession: true });
+    older.device.slots = [{ key: 'u0a1', number: DIGITS, state: 'registered' }];
+    const old = await until(older, (await older.service.move({ whatsAppSessionId: 'session-old', app: 'business' })).id, finished);
+    expect(old.error).toContain('no WhatsApp Business slots');
+    expect(older.calls).toEqual(['verify inventory']);
+
+    const full = fake({ existingSession: true });
+    full.device.slots = [slot('u0a1', DIGITS, 'registered'), slot('u0b1', null, 'logged-out'), slot('u0b2', null, 'free')];
+    expect(await full.service.accountApp('session-old')).toMatchObject({ held: true, app: 'whatsapp', moveTo: [] });
+    const none = await until(full, (await full.service.move({ whatsAppSessionId: 'session-old', app: 'business' })).id, finished);
+    expect(none.error).toBe('The primary device has no free WhatsApp Business slot.');
+
+    await expect(full.service.move({ whatsAppSessionId: 'session-old', app: 'telegram' })).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('finds a moved number where it is registered now', async () => {
+    const f = fake({ existingSession: true });
+    // Listed first: the WhatsApp slot the number left.
+    f.device.slots = [slot('u0a2', DIGITS, 'logged-out'), slot('u0b1', DIGITS, 'registered')];
+    const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'MAG bot' })).id, finished);
+    expect(view.state).toBe('done');
+    expect(f.calls).not.toContain('verify inventory');
+    expect(f.calls.some((call) => call.startsWith('register'))).toBe(false);
   });
 
   it('stops when the primary device refuses the primary link', async () => {

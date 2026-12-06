@@ -20,7 +20,8 @@ import type { WhatsAppWebViewport } from './whatsappWebViewport';
 import type { WhatsAppWebFilesStatus } from './whatsappWebFiles';
 import { Readable } from 'node:stream';
 import type { EngineAction, EngineHost, WhatsAppWebEngine } from './whatsappWebEngine';
-import { checkLinkedProfile, launchWhatsAppWebEngine } from './whatsappWebEngineLaunch';
+import { checkLinkedProfile, launchWhatsAppWebEngine, linkProfileWithCode, type ProfileLinkResult } from './whatsappWebEngineLaunch';
+import { withCompatibilityLease } from '../webCompatibility/runtime';
 
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
 export type WhatsAppWebSurface = 'page' | 'overlay';
@@ -147,6 +148,9 @@ const inputBodySchema = z.object({
   height: z.number().int().min(160).max(2160).optional()
 }).strict();
 
+/** What linking a workspace with the primary device found; `busy`: the workspace or a check has the profile open. */
+export type WorkspaceLinkResult = ProfileLinkResult | { status: 'busy'; detail: string };
+
 export class OperatorConsoleWhatsAppWebSessionService {
   private readonly settings: BotSettingsService;
   private readonly audit: PrismaAuditLogger;
@@ -192,6 +196,76 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const done = this.inspectTestViewport(sessionId, bounded, checkIdleProbes, groupName).finally(() => { this.compatibilityCheck = undefined; });
     this.compatibilityCheck = { sessionId, controller, done };
     return done;
+  }
+
+  /**
+   * Links the account's workspace profile with a link code that the account's primary device
+   * enters, in a browser of its own: operators have no device to scan the workspace's QR with.
+   * A profile already logged in is only checked. Refused while a compatibility check has the
+   * profile open, and while the workspace has it open unless `closeOpenWorkspace` (an operator
+   * asked): then an open workspace signed in to the account is left alone, any other is closed
+   * for the link and opened again after. A verified link is recorded like one an operator made.
+   */
+  async linkWorkspace(sessionId: string, enterCode: (code: string) => Promise<void>, signal: AbortSignal,
+    options: { closeOpenWorkspace?: boolean } = {}): Promise<WorkspaceLinkResult> {
+    if (this.compatibilityCheck?.sessionId === sessionId) {
+      return { status: 'busy', detail: 'A compatibility check is using the workspace. Try again when it finishes.' };
+    }
+    const open = Boolean(this.engine || this.starting) && this.currentWhatsAppSessionId() === sessionId;
+    if (open && !options.closeOpenWorkspace) {
+      return { status: 'busy', detail: 'The WhatsApp Web workspace is open. Close it, then link it again.' };
+    }
+    if (open) {
+      if ((await this.status({ whatsAppSessionId: sessionId })).identityStatus === 'matched') {
+        return { status: 'already-linked', detail: 'The open workspace is signed in to this account.' };
+      }
+      await this.stop({ whatsAppSessionId: sessionId }, 'primary-device-link');
+    }
+    try {
+      // The compatibility monitor must not start a journey on a profile sitting on its QR or mid-link.
+      const leased = await withCompatibilityLease(this.db, `workspace-link:${randomBytes(8).toString('hex')}`,
+        () => this.linkClosedWorkspace(sessionId, enterCode, signal));
+      return leased.held ? leased.value : { status: 'busy', detail: 'A compatibility check is running. Try again in a few minutes.' };
+    } finally {
+      if (open) await this.start({ whatsAppSessionId: sessionId }, 'manual').catch(() => undefined);
+    }
+  }
+
+  private async linkClosedWorkspace(sessionId: string, enterCode: (code: string) => Promise<void>, signal: AbortSignal): Promise<WorkspaceLinkResult> {
+    const session = await this.db.whatsAppSession.findUnique({ where: { id: sessionId },
+      select: { account: { select: { id: true, identityId: true, phoneNumber: true } } } });
+    const account = session?.account;
+    const phone = account?.phoneNumber?.replace(/\D/g, '') ?? '';
+    if (!account?.identityId || !/^\d{6,15}$/.test(phone)) {
+      return { status: 'unavailable', detail: 'The account has no number or identity to link a workspace to.' };
+    }
+    const profile = await this.profilePath(sessionId);
+    mkdirSync(profile, { recursive: true });
+    /** The account the page last showed, and whether it is this account's identity. */
+    const seen: { wid: string | null; matches: boolean } = { wid: null, matches: false };
+    const result = await linkProfileWithCode({ profile, phone, signal, enterCode, matchesAccount: async wid => {
+      if (wid !== seen.wid) {
+        seen.matches = (await this.identityAddresses.findByWid(wid))?.id === account.identityId;
+        seen.wid = wid;
+      }
+      return seen.matches;
+    } });
+    const observed = seen.wid;
+    // Recorded only when the core matched the account the page logged in to, never on the engine's word alone.
+    if ((result.status === 'linked' || result.status === 'already-linked') && observed && seen.matches) {
+      const now = new Date();
+      // The same address the status check records for a verified workspace.
+      const expected = await this.identityAddresses.resolveStableIdentityById(account.identityId, 'web').catch(() => null);
+      const link = { whatsAppSessionId: sessionId, role: 'operator-console-browser', status: WhatsAppProviderLinkStatus.LINKED,
+        linkedWid: expected?.addressBookWid ?? observed, lastReadyAt: now };
+      await this.db.whatsAppProviderLink.upsert({
+        where: { whatsAppAccountId_providerId: { whatsAppAccountId: account.id, providerId: 'web' } },
+        create: { whatsAppAccountId: account.id, providerId: 'web', ...link },
+        update: { ...link, lastError: null }
+      });
+    }
+    await this.auditEvent('operator_console.whatsapp_web.workspace_linked', { whatsAppSessionId: sessionId, status: result.status, via: 'primary-device' });
+    return result;
   }
 
   private async releaseTestViewport(sessionId?: string): Promise<void> {

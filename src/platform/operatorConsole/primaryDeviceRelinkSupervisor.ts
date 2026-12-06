@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuditLogger } from '../audit/auditLog';
 import { primaryDeviceNumber, type PrimaryDeviceClient } from '../primaryDevice/client';
+import { slotHolding, type Slot } from '../../../packages/primary-device-protocol/src';
 import { transportProviderLoggedOut } from '../transport/providerLogout';
 import type { TransportProviderStatus } from '../transport/transportTypes';
 import { LEASE_KEY as COMPATIBILITY_LEASE_KEY, leaseSchema as compatibilityLeaseSchema } from '../webCompatibility/runtime';
@@ -8,12 +9,16 @@ import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeServi
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { whatsAppSessionLoggedOutReason } from './whatsappLoggedOut';
 import {
+  CONSOLE_WORKSPACE_STEP,
   DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS,
   linkProviderThroughPrimaryDevice,
+  linkWorkspaceThroughPrimaryDevice,
   redactedErrorMessage,
+  WORKSPACE_LINK_TIMEOUT_MS,
   stopLinkerIfRunning,
   type PrimaryDeviceClock,
-  type PrimaryDeviceLinks
+  type PrimaryDeviceLinks,
+  type WorkspaceLinker
 } from './primaryDeviceLinking';
 
 const MINUTE = 60_000;
@@ -120,7 +125,11 @@ export interface RelinkSupervisorDeps {
   db: Pick<PrismaClient, 'runtimeBinding' | 'botSetting'>;
   links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'appendSessionLog'>;
   runtimes: Pick<OperatorConsoleAccountRuntimeService, 'whatsappConnectionStatus' | 'startBot'>;
-  device: Pick<PrimaryDeviceClient, 'hello' | 'inventory'>;
+  device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'linkCode'>;
+  /** Links an account's console WhatsApp Web workspace; WhatsApp logs it out with the primary. */
+  workspace?: WorkspaceLinker | undefined;
+  /** True while an onboarding or a move works on the number: it relinks the providers itself. */
+  numberBusy?: ((number: string) => boolean) | undefined;
   audit: AuditLogger;
   log: (line: string) => void;
   now?: () => number;
@@ -162,6 +171,8 @@ export class PrimaryDeviceRelinkSupervisor {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private current: Promise<unknown> | undefined;
   private stopped = false;
+  /** Ends a workspace link in progress when the console stops. */
+  private stopping = new AbortController();
   private lastDeviceProblem: string | undefined;
 
   constructor(private readonly deps: RelinkSupervisorDeps) {
@@ -172,11 +183,13 @@ export class PrimaryDeviceRelinkSupervisor {
 
   start(): void {
     this.stopped = false;
+    this.stopping = new AbortController();
     this.schedule(this.timings.firstTickMs);
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.stopping.abort();
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     await this.current?.catch(() => undefined);
@@ -220,8 +233,12 @@ export class PrimaryDeviceRelinkSupervisor {
         result.waiting.push({ sessionId: target.sessionId, providers, reason: device });
         continue;
       }
-      const slot = number ? device.find((s) => s.number === number) : undefined;
+      const slot = number ? slotHolding(device, number) : undefined;
       if (!slot) continue; // Not an account of this primary device: nothing here can relink it.
+      if (number && this.deps.numberBusy?.(number)) {
+        result.waiting.push({ sessionId: target.sessionId, providers, reason: 'the primary device is connecting or moving the account' });
+        continue;
+      }
       if (slot.state !== 'registered') {
         // A number the device itself lost needs registering again, and that needs a person for the code.
         result.waiting.push({ sessionId: target.sessionId, providers, reason: `the primary device shows the account as ${slot.state}` });
@@ -283,6 +300,16 @@ export class PrimaryDeviceRelinkSupervisor {
       const summary = providers.map((p) => `${p}: ${results[p] ?? 'skipped'}`).join('; ');
       this.deps.log(`[primary-device] Relink of session ${target.sessionId} finished (${summary}); bot started again.`);
       await this.deps.links.appendSessionLog(target.sessionId, `Relink through the primary device finished (${summary}).`).catch(() => undefined);
+    }
+    // Whatever logged the primary out (a restriction, a new registration) logged out every linked
+    // device, the console's workspace too. It links after the bot runs again: it never holds the bot up.
+    const number = primaryDeviceNumber(target.phoneNumber);
+    if (this.deps.workspace && number && !this.stopped && results[target.primaryProviderId] === 'linked') {
+      const workspace = await linkWorkspaceThroughPrimaryDevice(this.deps.workspace, this.deps.device, { sessionId: target.sessionId, number },
+        AbortSignal.any([this.stopping.signal, AbortSignal.timeout(WORKSPACE_LINK_TIMEOUT_MS)]));
+      results[CONSOLE_WORKSPACE_STEP] = workspace;
+      this.deps.log(`[primary-device] Workspace of session ${target.sessionId} after the relink: ${workspace}.`);
+      await this.deps.links.appendSessionLog(target.sessionId, `The console's WhatsApp Web workspace after the relink: ${workspace}.`).catch(() => undefined);
     }
     return results;
   }
@@ -382,9 +409,9 @@ export class PrimaryDeviceRelinkSupervisor {
   }
 
   /** The device's slots, or why the device cannot relink now. */
-  private async deviceSlots(): Promise<Array<{ number: string | null; state: string }> | string> {
+  private async deviceSlots(): Promise<Array<Pick<Slot, 'number' | 'state'>> | string> {
     let problem: string | undefined;
-    let slots: Array<{ number: string | null; state: string }> = [];
+    let slots: Array<Pick<Slot, 'number' | 'state'>> = [];
     try {
       const hello = await this.deps.device.hello();
       if (!hello.device.reachable) problem = 'the primary device is not reachable';

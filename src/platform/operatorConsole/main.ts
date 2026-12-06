@@ -12,6 +12,7 @@ import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { PrimaryDeviceRelinkSupervisor } from './primaryDeviceRelinkSupervisor';
 import { PrimaryDeviceOnboardingService } from './primaryDeviceOnboarding';
+import type { WorkspaceLinker } from './primaryDeviceLinking';
 import { PrimaryDeviceClient } from '../primaryDevice/client';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
@@ -54,11 +55,14 @@ async function main(): Promise<void> {
   const notifications = new OperatorConsoleNotificationCenterService({ accountRuntimes, operations });
   // The accounts' primary device (Waydroid) types pairing codes, connects accounts from their number and relinks them.
   const primaryDevice = PrimaryDeviceClient.fromEnv();
+  // The device also links the accounts' console WhatsApp Web workspaces: operators have no device to scan a QR with.
+  const linkWorkspace: WorkspaceLinker = (sessionId, enterCode, signal, options) => whatsappWeb.linkWorkspace(sessionId, enterCode, signal, options);
   const primaryDeviceOnboarding = primaryDevice
     ? new PrimaryDeviceOnboardingService({
       db: prisma,
       links: whatsappLinks,
       device: primaryDevice,
+      workspace: linkWorkspace,
       runtimes: accountRuntimes,
       audit: new PrismaAuditLogger(prisma),
       log: (line) => accountRuntimes.appendLauncherLog(line)
@@ -104,6 +108,8 @@ async function main(): Promise<void> {
       links: whatsappLinks,
       runtimes: accountRuntimes,
       device: primaryDevice,
+      workspace: linkWorkspace,
+      numberBusy: (number) => primaryDeviceOnboarding?.holds(number) ?? false,
       audit: new PrismaAuditLogger(prisma),
       log: (line) => accountRuntimes.appendLauncherLog(line)
     })

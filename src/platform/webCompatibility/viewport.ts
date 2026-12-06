@@ -9,6 +9,7 @@ import { buildSchema } from './report';
 import { checkGroupInfo } from './groupInfo';
 import { checkChatPanels, checkContactInfo, checkLanguage, fixtureLocales, viewerUrl } from './chatPanels';
 import { saveViewerEvidence, watchPageSignals } from './viewerEvidence';
+import { linkCodeIssue } from '../operatorConsole/whatsappWebLinkCode';
 import { checkLocalizedDocument, localizedNavigation } from './viewerLanguage';
 
 /** Above the journey's longest single wait (60 s), or the protocol ends a wait before its own timeout does. */
@@ -22,6 +23,8 @@ export interface ViewportResult {
   probeReport?: TransportPrivateProbeHealthReport;
   /** Why the viewer's probe results were not counted, when it ran different probe code than the console. */
   probeNote?: string;
+  /** What WhatsApp Web lacks for linking a workspace with a code (the primary device's workspace links), when it lacks something. */
+  linkCodeIssue?: string | undefined;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 300);
@@ -57,9 +60,10 @@ export async function checkLinkedViewport(input: {
   let stage = 'compact layout initialization';
   let matched = false;
   let probes: ViewportResult['probeReport'];
+  let linkCode: string | null = null;
   const languages: string[] = [];
   const result = (status: ViewportResult['status'], detail: string): ViewportResult =>
-    ({ build, status, detail, languages, ...(probes ? { probeReport: probes } : {}) });
+    ({ build, status, detail, languages, ...(probes ? { probeReport: probes } : {}), ...(linkCode ? { linkCodeIssue: linkCode.slice(0, 300) } : {}) });
   let health: CompactLayoutHealth | undefined;
   let adapter: WhatsAppWebCompactAdapter | undefined;
   let navigation: Awaited<ReturnType<typeof localizedNavigation>> | undefined;
@@ -92,6 +96,8 @@ export async function checkLinkedViewport(input: {
     const version = buildSchema.safeParse(await readWhatsAppWebVersion(page).catch(() => null));
     build = version.success ? version.data : null;
     if (input.checkIdleProbes) probes = await readViewerProbes(page).catch(() => undefined);
+    // Checked, never called: the link a primary device makes for a logged-out workspace depends on it.
+    linkCode = await linkCodeIssue(page).catch(() => null);
     if (!ready || health?.state !== 'ready' || !health.navAvailable) {
       const pending = await page.evaluate(() => {
         if (document.querySelector('[data-wabp-login], [data-ref] canvas, [data-testid="qrcode"]')) return 'link';

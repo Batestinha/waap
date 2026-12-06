@@ -132,20 +132,20 @@ test('inventory: slots, free-slot rules and what the device reports', () => {
     const inventory = new Inventory(file, [0, 10]);
     assert.deepEqual(inventory.list().map((s) => s.key), ['u0a1', 'u0a2', 'u10a1', 'u10a2']);
     assert.equal(inventory.freeSlot(), undefined, 'nothing is free before the device was read');
-    inventory.recordUser(0, { kind: 'accounts', accounts: [{ name: 'Account B', digits: '492222222222' }] });
-    inventory.recordUser(10, { kind: 'fresh' });
+    inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [{ name: 'Account B', digits: '492222222222' }] });
+    inventory.recordApp({ androidUser: 10, app: 'whatsapp' }, { kind: 'fresh' });
     assert.equal(inventory.get('u0a1')?.number, '492222222222');
     assert.equal(inventory.freeSlot()?.key, 'u0a2', 'a second account needs a registered first one');
     assert.equal(inventory.freeSlot('u10a2'), undefined, 'a2 of a fresh app is not usable');
     assert.equal(inventory.freeSlot('u10a1')?.key, 'u10a1');
     // The number disappears from the app: logged out, not forgotten.
-    inventory.recordUser(0, { kind: 'accounts', accounts: [] });
+    inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [] });
     assert.equal(inventory.get('u0a1')?.state, 'logged-out');
     assert.equal(inventory.holding('492222222222')?.key, 'u0a1');
     // The app no longer holds it, so the slot can take a number again, as the app's only account.
     assert.equal(inventory.freeSlot('u0a1')?.key, 'u0a1');
     assert.notEqual(inventory.freeSlot()?.key, 'u0a1', 'only when asked for by key');
-    assert.equal(inventory.otherRegistered({ key: 'u0a1', androidUser: 0 }), false);
+    assert.equal(inventory.otherRegistered({ key: 'u0a1', androidUser: 0, app: 'whatsapp' }), false);
     assert.equal(inventory.freeSlot('u0a2'), undefined, 'a2 needs another account in its app');
     // A restart forgets running jobs.
     inventory.update('u10a1', { state: 'registering', number: '491111111111' });
@@ -153,6 +153,54 @@ test('inventory: slots, free-slot rules and what the device reports', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('inventory: WhatsApp Business slots come first, and a moved number is found where it is registered', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pd-inventory-'));
+  try {
+    const file = join(dir, 'inventory.json');
+    const inventory = new Inventory(file, [0, 10], [0]);
+    assert.deepEqual(inventory.list().map((s) => s.key), ['u0a1', 'u0a2', 'u0b1', 'u0b2', 'u10a1', 'u10a2']);
+    assert.deepEqual(inventory.apps(), [{ androidUser: 0, app: 'whatsapp' }, { androidUser: 0, app: 'business' }, { androidUser: 10, app: 'whatsapp' }]);
+    inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [
+      { name: 'Account A', digits: '491111111111' }, { name: 'Account B', digits: '492222222222' }] });
+    inventory.recordApp({ androidUser: 0, app: 'business' }, { kind: 'fresh' });
+    inventory.recordApp({ androidUser: 10, app: 'whatsapp' }, { kind: 'fresh' });
+    assert.equal(inventory.freeSlot()?.key, 'u0b1', 'Business first for a new account');
+    assert.equal(inventory.freeSlot(undefined, 'whatsapp')?.key, 'u10a1');
+    assert.equal(inventory.freeSlot('u0b2'), undefined, 'b2 needs a registered b1');
+    assert.equal(inventory.otherRegistered({ key: 'u0b1', androidUser: 0, app: 'business' }), false, 'the other app does not count');
+    // The number moves to Business: registered there, logged out in WhatsApp.
+    inventory.update('u0b1', { state: 'registered', number: '492222222222', profileName: 'Account B' });
+    inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [{ name: 'Account A', digits: '491111111111' }] });
+    assert.equal(inventory.get('u0a2')?.state, 'logged-out');
+    assert.equal(inventory.holding('492222222222')?.key, 'u0b1');
+    assert.equal(inventory.get('u0b1')?.app, 'business');
+    // A record from before Business loads as WhatsApp slots.
+    const old = new Inventory(file, [0, 10]);
+    assert.ok(old.list().every((s) => s.app === 'whatsapp'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('screens: WhatsApp Business reads like WhatsApp under its own package', () => {
+  const b = (id: string, text = '', extra: Partial<UiNode> = {}) => node(`com.whatsapp.w4b:id/${id}`, text, { pkg: 'com.whatsapp.w4b', ...extra });
+  assert.equal(classify([b('eula_accept', 'Agree and continue', { clickable: true })]).kind, 'eula');
+  assert.equal(classify([b('registration_qr'), b('menuitem_overflow', '', { desc: 'More options', clickable: true })]).kind, 'companion');
+  // Business's popup rows are not clickable; they still read as a menu.
+  const menu = classify([b('title', 'Help', { bounds: [352, 211, 680, 254] }), b('title', 'Register new account', { bounds: [352, 307, 680, 350] })]);
+  assert.deepEqual(menu, { kind: 'menu', items: ['Help', 'Register new account'] });
+  assert.equal(classify([b('registration_cc', 'Country code, none selected', { editable: true }), b('registration_phone', 'Phone number', { editable: true })]).kind, 'phone-entry');
+  assert.deepEqual(classify([
+    b('', 'Business name', { editable: true, bounds: [40, 400, 680, 460] }),
+    b('', 'Choose a category', { clickable: true, bounds: [40, 500, 680, 560] }),
+    b('button_view', 'Next', { clickable: true, bounds: [32, 1376, 688, 1472] })
+  ]), { kind: 'business-profile', category: 'Choose a category' });
+  assert.deepEqual(classify([b('', 'Grow your business with a catalogue', { bounds: [40, 300, 680, 360] }),
+    b('', 'Not now', { clickable: true, cls: 'android.widget.Button', bounds: [40, 1300, 680, 1380] })]), { kind: 'offer', skip: 'Not now' });
+  // The chat list's own "Not now" banner leaves it the chat list.
+  assert.equal(classify([b('fab', '', { clickable: true }), b('', 'Not now', { clickable: true, bounds: [40, 900, 300, 960] })]).kind, 'home');
 });
 
 function call(socket: string, method: string, path: string, body?: string): Promise<{ status: number; text: string }> {

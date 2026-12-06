@@ -24,11 +24,22 @@ export const linkCodeSchema = z.string().transform((v) => v.replace(/[-\s]/g, ''
 export const verificationCodeSchema = z.string().transform((v) => v.replace(/[-\s]/g, '')).pipe(z.string().regex(/^\d{6}$/));
 export const pinSchema = z.string().regex(/^\d{6}$/);
 
-export const slotKeySchema = z.string().regex(/^u\d{1,3}a[12]$/);
+/** The app that holds a slot's account: WhatsApp (`com.whatsapp`) or WhatsApp Business (`com.whatsapp.w4b`). */
+export const appSchema = z.enum(['whatsapp', 'business']);
+export type App = z.infer<typeof appSchema>;
+/** The letter of the app in a slot key. */
+export const APP_KEY_LETTER: Record<App, 'a' | 'b'> = { whatsapp: 'a', business: 'b' };
+
+export const slotKeySchema = z.string().regex(/^u\d{1,3}[ab][12]$/);
 export const slotSchema = z.object({
-  /** `u<android user>a<account index>`: WhatsApp holds two accounts per app, one app per Android user. */
+  /**
+   * `u<android user><app><account index>`: `a` for WhatsApp, `b` for WhatsApp Business. Each app
+   * holds two accounts, and each Android user has its own copy of each app.
+   */
   key: slotKeySchema,
   androidUser: z.number().int().nonnegative(),
+  /** Absent from sidecars before WhatsApp Business: they had WhatsApp slots only. */
+  app: appSchema.default('whatsapp'),
   index: z.union([z.literal(1), z.literal(2)]),
   number: numberSchema.nullable(),
   profileName: z.string().nullable(),
@@ -38,6 +49,25 @@ export const slotSchema = z.object({
 }).strict();
 export type Slot = z.infer<typeof slotSchema>;
 
+const HOLDING_ORDER: ReadonlyArray<Slot['state']> = ['registered', 'registering', 'unknown', 'logged-out', 'banned'];
+
+/**
+ * The slot that holds `number`. After a move (to the other app, or another Android user) the
+ * number is recorded twice: registered where it went, logged out where it was. The registered
+ * slot wins, then one being registered.
+ */
+export function slotHolding<S extends Pick<Slot, 'number' | 'state'>>(slots: readonly S[], number: string): S | undefined {
+  return slots
+    .filter((s) => s.number === number && HOLDING_ORDER.includes(s.state))
+    .sort((a, b) => HOLDING_ORDER.indexOf(a.state) - HOLDING_ORDER.indexOf(b.state))[0];
+}
+
+/** Whether a free slot can take a new account: index 2 only beside a registered index 1 of the same app. */
+export function slotTakesAccount(slots: readonly Slot[], slot: Slot): boolean {
+  if (slot.state !== 'free') return false;
+  return slot.index === 1 || slots.some((s) => s.androidUser === slot.androidUser && s.app === slot.app && s.key !== slot.key && s.state === 'registered');
+}
+
 export const helloSchema = z.object({
   protocols: z.array(z.number().int()),
   revision: z.string(),
@@ -45,7 +75,9 @@ export const helloSchema = z.object({
     reachable: z.boolean(),
     booted: z.boolean(),
     androidUsers: z.array(z.object({ id: z.number().int(), running: z.boolean() }).strict()),
-    whatsappVersion: z.string().nullable()
+    whatsappVersion: z.string().nullable(),
+    /** WhatsApp Business, when installed. Absent from sidecars before Business support. */
+    businessVersion: z.string().nullable().optional()
   }).strict(),
   busy: z.boolean()
 }).strict();
@@ -107,8 +139,14 @@ export type Registration = z.infer<typeof registrationSchema>;
 export const registrationRequestSchema = z.object({
   number: numberSchema,
   displayName: displayNameSchema,
-  /** Optional: the slot to use; otherwise the first free one. */
-  slot: slotKeySchema.optional()
+  /**
+   * Optional: the slot to use; otherwise the first free one, a WhatsApp Business slot before a
+   * WhatsApp one. A registered number moves to the requested slot: WhatsApp logs it out of the
+   * slot that held it, and the sidecar reads the code where WhatsApp shows it there.
+   */
+  slot: slotKeySchema.optional(),
+  /** Optional, without `slot`: the app to register in when it has a free slot. */
+  app: appSchema.optional()
 }).strict();
 export const registrationCodeSchema = z.object({ code: verificationCodeSchema }).strict();
 export const registrationPinSchema = z.object({ pin: pinSchema }).strict();

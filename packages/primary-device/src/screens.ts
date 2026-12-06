@@ -2,9 +2,10 @@ import { digitsOf, redactNumbers } from '../../primary-device-protocol/src';
 import type { UiNode } from './ui';
 
 /**
- * What WhatsApp for Android is showing, read from one snapshot. Pure, so recorded snapshots
- * test it. Ids and wording come from WhatsApp 2.26 on Android 13 (12-05); when WhatsApp
- * changes them, the screen becomes `unknown` and journeys stop instead of guessing.
+ * What WhatsApp for Android (or WhatsApp Business) is showing, read from one snapshot. Pure, so
+ * recorded snapshots test it. Ids and wording come from WhatsApp 2.26 on Android 13 (12-05) and
+ * Business 2.26.48 (12-06, same ids under its own package); when WhatsApp changes them, the
+ * screen becomes `unknown` and journeys stop instead of guessing.
  */
 export type Screen =
   | { kind: 'transition' }
@@ -24,6 +25,10 @@ export type Screen =
   | { kind: 'pin' }
   | { kind: 'allow-access' }
   | { kind: 'profile-name' }
+  /** Business only, after the code: the business name, and a category when `category` names its field. */
+  | { kind: 'business-profile'; category: string | null }
+  /** A full screen that offers something optional (Business tools, a catalogue, a backup): `skip` is its way past. */
+  | { kind: 'offer'; skip: string }
   | { kind: 'email' }
   | { kind: 'home'; restricted: boolean }
   | { kind: 'settings'; activeName: string }
@@ -36,13 +41,21 @@ export type Screen =
   | { kind: 'unknown'; summary: string };
 
 const W = 'com.whatsapp:id/';
+const BUSINESS_IDS = 'com.whatsapp.w4b:id/';
+const SKIP_WORDS = ['Not now', 'Skip', 'Maybe later', 'Later', 'No thanks'];
+
+/** WhatsApp Business uses WhatsApp's view ids under its own package: read both the same way. */
+export function sameIds(nodes: UiNode[]): UiNode[] {
+  return nodes.map((n) => (n.id.startsWith(BUSINESS_IDS) ? { ...n, id: W + n.id.slice(BUSINESS_IDS.length) } : n));
+}
 
 export interface Display {
   width: number;
   height: number;
 }
 
-export function classify(all: UiNode[], display: Display = { width: 720, height: 1600 }): Screen {
+export function classify(raw: UiNode[], display: Display = { width: 720, height: 1600 }): Screen {
+  const all = sameIds(raw);
   const visible = all.filter((n) => onDisplay(n, display));
   const has = (id: string) => visible.some((n) => n.id === W + id);
   const hidden = (id: string) => !has(id) && all.some((n) => n.id === W + id);
@@ -94,6 +107,13 @@ export function classify(all: UiNode[], display: Display = { width: 720, height:
   if (visible.some((n) => n.text === 'Verifying…' || n.text === 'Verifying...')) return { kind: 'verifying' };
   if (text(/two-step verification|enter your PIN/i) && visible.some((n) => n.editable)) return { kind: 'pin' };
   if (has('secondary_button') && visible.some((n) => n.text === 'Allow access')) return { kind: 'allow-access' };
+  const businessName = visible.find((n) => /business name/i.test(n.text) || /business name/i.test(n.desc));
+  // Settings and the profile page of a registered Business show its name too, never as a form.
+  const registered = ['me_tab_profile_info_name', 'profile_settings_row_text', 'fab', 'conversations_row_contact_name'].some(has);
+  if (businessName && !registered && visible.some((n) => n.editable)) {
+    const category = visible.find((n) => n.clickable && /categor/i.test(`${n.text} ${n.desc}`));
+    return { kind: 'business-profile', category: category ? (category.text || category.desc) : null };
+  }
   if (has('registration_name')) return { kind: 'profile-name' };
   if (has('register_email_skip')) return { kind: 'email' };
 
@@ -118,6 +138,9 @@ export function classify(all: UiNode[], display: Display = { width: 720, height:
   if (has('fab') || has('conversations_row_contact_name') || has('search_bar_inner_layout')) {
     return { kind: 'home', restricted: Boolean(text(/account (is )?restricted|restricted from/i)) };
   }
+  // Only after the chat list: its banners say "Not now" too, and the chat list is no offer screen.
+  const skip = visible.find((n) => SKIP_WORDS.includes(n.text.trim()) && (n.clickable || n.cls.endsWith('Button')));
+  if (skip && !visible.some((n) => n.editable)) return { kind: 'offer', skip: skip.text.trim() };
 
   const summary = visible
     .filter((n) => n.text || n.id)

@@ -8,6 +8,7 @@ import {
   linkedDevicesSchema,
   registrationSchema,
   SUPPORTED_PRIMARY_DEVICE_PROTOCOLS,
+  type App,
   type Hello,
   type Inventory,
   type LinkCodeResult,
@@ -72,8 +73,12 @@ export class PrimaryDeviceClient {
     return this.request('POST', '/linked-devices', linkedDevicesSchema, { number });
   }
 
-  register(number: string, displayName: string, slot?: string): Promise<Registration> {
-    return this.request('POST', '/registrations', registrationSchema, { number, displayName, ...(slot ? { slot } : {}) }, 20_000);
+  /**
+   * `app` moves a number the device holds in the other app (or prefers that app for a new one).
+   * Send it only to a sidecar whose inventory has slots of that app: older ones refuse the field.
+   */
+  register(number: string, displayName: string, slot?: string, app?: App): Promise<Registration> {
+    return this.request('POST', '/registrations', registrationSchema, { number, displayName, ...(slot ? { slot } : {}), ...(app ? { app } : {}) }, 20_000);
   }
 
   registration(id: string): Promise<Registration> {

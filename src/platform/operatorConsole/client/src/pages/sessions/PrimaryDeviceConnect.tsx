@@ -6,10 +6,14 @@ import { api, errorMessage } from '../../api/client';
 import { FactList, SettingRow, StatusLabel, type Tone } from '../../components/modern';
 
 type OnboardingState = 'checking' | 'registering' | 'code-required' | 'pin-required' | 'linking' | 'done' | 'failed' | 'canceled';
+export type PrimaryDeviceApp = 'whatsapp' | 'business';
+export const APP_NAMES: Record<PrimaryDeviceApp, string> = { whatsapp: 'WhatsApp', business: 'WhatsApp Business' };
 
-interface OnboardingView {
+export interface OnboardingView {
   id: string;
   state: OnboardingState;
+  /** Set when the job moves the account to the other WhatsApp app. */
+  moveTo?: PrimaryDeviceApp;
   phoneNumber: string;
   displayName: string;
   code?: { channel: 'whatsapp-other-device' | 'sms' | 'voice' | 'unknown' | null; destination: string | null };
@@ -24,7 +28,8 @@ interface OnboardingInfo {
   onboarding: OnboardingView | null;
 }
 
-const BASE = '/api/v1/primary-device/onboarding';
+export const ONBOARDING_BASE = '/api/v1/primary-device/onboarding';
+const BASE = ONBOARDING_BASE;
 
 const STATE_TEXT: Record<OnboardingState, { text: string; tone: Tone }> = {
   checking: { text: 'Checking the primary device', tone: 'info' },
@@ -37,10 +42,19 @@ const STATE_TEXT: Record<OnboardingState, { text: string; tone: Tone }> = {
   canceled: { text: 'Canceled', tone: 'neutral' }
 };
 
-const PROVIDER_TEXT: Record<string, string> = { whatsmeow: 'whatsmeow (primary)', baileys: 'Baileys', web: 'WhatsApp Web' };
+const PROVIDER_TEXT: Record<string, string> = { whatsmeow: 'whatsmeow (primary)', baileys: 'Baileys', web: 'WhatsApp Web', 'console-workspace': 'WhatsApp Web in the console' };
 const PROVIDER_TONE: Record<OnboardingView['providers'][number]['state'], Tone> = { waiting: 'neutral', linking: 'info', linked: 'ok', failed: 'critical' };
 
-const finished = (state: OnboardingState) => state === 'done' || state === 'failed' || state === 'canceled';
+export const finished = (state: OnboardingState) => state === 'done' || state === 'failed' || state === 'canceled';
+
+function stateText(job: OnboardingView): { text: string; tone: Tone } {
+  if (!job.moveTo) return STATE_TEXT[job.state];
+  const app = APP_NAMES[job.moveTo];
+  if (job.state === 'registering') return { text: `Registering the number in ${app}`, tone: 'info' };
+  if (job.state === 'done') return { text: `Moved to ${app}`, tone: 'ok' };
+  if (job.state === 'failed') return { text: 'Not moved', tone: 'critical' };
+  return STATE_TEXT[job.state];
+}
 
 /**
  * Connects an account from its number when this install has a primary device: the device
@@ -53,7 +67,6 @@ export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccou
   const [job, setJob] = useState<OnboardingView | null>(null);
   const [phoneNumber, setPhoneNumber] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -69,25 +82,16 @@ export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccou
     return () => { live = false; };
   }, []);
 
-  useEffect(() => {
-    if (!job || finished(job.state)) return undefined;
-    const timer = setInterval(() => {
-      api<OnboardingView>(`${BASE}/${encodeURIComponent(job.id)}`).then(setJob).catch(() => undefined);
-    }, 2000);
-    return () => clearInterval(timer);
-  }, [job?.id, job?.state]);
-
-  const send = useCallback(async (path: string, body: Record<string, string>) => {
+  const start = useCallback(async () => {
     setBusy(true);
     try {
-      setJob(await api<OnboardingView>(path, { method: 'POST', bodyJson: body }));
-      setSecret('');
+      setJob(await api<OnboardingView>(BASE, { method: 'POST', bodyJson: { phoneNumber: phoneNumber.trim(), displayName: displayName.trim() } }));
     } catch (error) {
       message.error(errorMessage(error));
     } finally {
       setBusy(false);
     }
-  }, [message]);
+  }, [message, phoneNumber, displayName]);
 
   if (!info) return <Typography.Paragraph type="secondary">Checking for a primary device…</Typography.Paragraph>;
   if (!info.available) return <>{props.manualLink}</>;
@@ -107,20 +111,60 @@ export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccou
         <Input value={displayName} maxLength={25} onChange={(event) => setDisplayName(event.target.value)} placeholder="Topo & Maré bot" aria-label="Name" />
       </SettingRow>
       <Button type="primary" block icon={<Play size={15} />} loading={busy} disabled={!phoneNumber.trim() || !displayName.trim()}
-        onClick={() => void send(BASE, { phoneNumber: phoneNumber.trim(), displayName: displayName.trim() })}>
+        onClick={() => void start()}>
         Connect
       </Button>
       {manual}
     </div>;
   }
 
-  const status = STATE_TEXT[job.state];
+  return <div className="link-account-form">
+    <OnboardingJobPanel job={job} onJob={setJob} onOpenAccount={props.onOpenAccount}
+      reset={{ label: job.moveTo ? 'Connect an account' : 'Connect another', onReset: () => setJob(null) }} />
+  </div>;
+}
+
+/**
+ * A running or finished onboarding or move: its state, the code or PIN a person enters while
+ * WhatsApp needs one, and each provider's link. Polls the job until it finishes.
+ */
+export function OnboardingJobPanel(props: {
+  job: OnboardingView;
+  onJob: (job: OnboardingView) => void;
+  onOpenAccount?: ((sessionId: string) => void) | undefined;
+  reset?: { label: string; onReset: () => void } | undefined;
+}): ReactElement {
+  const { message } = App.useApp();
+  const { job, onJob } = props;
+  const [secret, setSecret] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (finished(job.state)) return undefined;
+    const timer = setInterval(() => {
+      api<OnboardingView>(`${BASE}/${encodeURIComponent(job.id)}`).then(onJob).catch(() => undefined);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [job.id, job.state, onJob]);
+
+  const send = useCallback(async (path: string, body: Record<string, string>) => {
+    setBusy(true);
+    try {
+      onJob(await api<OnboardingView>(path, { method: 'POST', bodyJson: body }));
+      setSecret('');
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }, [message, onJob]);
+
+  const status = stateText(job);
   const codeWhere = job.code?.channel === 'sms' ? 'by SMS to the number'
     : job.code?.channel === 'voice' ? 'by a voice call to the number'
       : job.code?.channel === 'whatsapp-other-device' ? `to WhatsApp on ${job.code.destination ?? 'the device that holds the number now'}`
         : 'to the number';
-  return <div className="link-account-form">
-    <Space direction="vertical" size="middle" className="full-width">
+  return <Space direction="vertical" size="middle" className="full-width">
       <div>
         <Typography.Text strong>{job.displayName}</Typography.Text>
         <Typography.Text type="secondary"> · {job.phoneNumber}</Typography.Text>
@@ -153,13 +197,12 @@ export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccou
         {!finished(job.state)
           ? <Button icon={<Square size={14} />} loading={busy} onClick={() => void send(`${BASE}/${encodeURIComponent(job.id)}/cancel`, {})}>Cancel</Button>
           : null}
-        {job.state === 'done' && job.whatsAppSessionId
-          ? <Button type="primary" icon={<ExternalLink size={14} />} onClick={() => props.onOpenAccount(job.whatsAppSessionId!)}>Open account</Button>
+        {job.state === 'done' && job.whatsAppSessionId && props.onOpenAccount
+          ? <Button type="primary" icon={<ExternalLink size={14} />} onClick={() => props.onOpenAccount?.(job.whatsAppSessionId!)}>Open account</Button>
           : null}
-        {finished(job.state)
-          ? <Button icon={<Plus size={14} />} onClick={() => { setJob(null); setSecret(''); }}>Connect another</Button>
+        {finished(job.state) && props.reset
+          ? <Button icon={<Plus size={14} />} onClick={props.reset.onReset}>{props.reset.label}</Button>
           : null}
       </Space>
-    </Space>
-  </div>;
+    </Space>;
 }

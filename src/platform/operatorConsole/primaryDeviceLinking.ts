@@ -1,3 +1,4 @@
+import type { PrimaryDeviceClient } from '../primaryDevice/client';
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 
 export type PrimaryDeviceLinks = Pick<
@@ -41,6 +42,11 @@ export async function linkProviderThroughPrimaryDevice(
     whatsAppAccountId: string;
     /** Replace the primary provider's saved credentials (relinking a device WhatsApp removed). */
     freshPrimary: boolean;
+    /**
+     * Every saved credential belongs to a registration that ended (the number moved to the other
+     * WhatsApp app): link anew even where the console still shows the provider linked.
+     */
+    replace?: boolean | undefined;
   },
   clock: PrimaryDeviceClock = systemClock,
   timings: PrimaryDeviceLinkTimings = DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS
@@ -48,7 +54,7 @@ export async function linkProviderThroughPrimaryDevice(
   const primary = input.providerId === input.primaryProviderId;
   if (!primary) {
     const view = providerView(await links.sessionState(input.sessionId), input.providerId);
-    if (view?.linked === true) return 'linked';
+    if (view?.linked === true && !input.replace) return 'linked';
     if (view?.canUnlink === true) {
       // Saved credentials of a removed device: whatsapp-web.js and Baileys must start clean to pair again.
       await links.unlinkProvider(input.sessionId, {
@@ -71,7 +77,7 @@ export async function linkProviderThroughPrimaryDevice(
     whatsAppAccountId: input.whatsAppAccountId,
     stopRunningRuntime: true,
     waitForResult: true,
-    ...(primary && input.freshPrimary ? { resetAuth: true } : {})
+    ...(primary && (input.freshPrimary || input.replace) ? { resetAuth: true } : {})
   });
   const deadline = clock.now() + timings.linkWaitMs;
   while (clock.now() < deadline) {
@@ -88,6 +94,45 @@ export async function linkProviderThroughPrimaryDevice(
   }
   await links.stopLinkSession(input.sessionId).catch(() => undefined);
   return 'timed out';
+}
+
+/**
+ * Links the console's WhatsApp Web workspace of an account (role operator-console-browser): the
+ * workspace browser asks WhatsApp Web for a link code and `enterCode` has the primary device enter it.
+ */
+export type WorkspaceLinker = (
+  sessionId: string,
+  enterCode: (code: string) => Promise<void>,
+  signal: AbortSignal,
+  /** `closeOpenWorkspace`: an operator asked, so a workspace they have open (showing its QR) is closed for the link. */
+  options?: { closeOpenWorkspace?: boolean }
+) => Promise<{ status: string; detail: string }>;
+
+/**
+ * The console's WhatsApp Web workspace of an account, the operators' native WhatsApp UI, as a
+ * step of onboarding and relinking. Not a bot provider: it links through its own path.
+ */
+export const CONSOLE_WORKSPACE_STEP = 'console-workspace';
+
+/** A link code entered, the page logging in and the account check, with room to spare. */
+export const WORKSPACE_LINK_TIMEOUT_MS = 8 * 60_000;
+
+/**
+ * Links an account's console WhatsApp Web workspace, the operators' native WhatsApp UI, through
+ * the primary device: no person scans a QR. Resolves `linked` (also when it already was), or why
+ * not; never throws.
+ */
+export async function linkWorkspaceThroughPrimaryDevice(
+  workspace: WorkspaceLinker,
+  device: Pick<PrimaryDeviceClient, 'linkCode'>,
+  input: { sessionId: string; number: string; closeOpenWorkspace?: boolean },
+  signal: AbortSignal = AbortSignal.timeout(WORKSPACE_LINK_TIMEOUT_MS)
+): Promise<string> {
+  const result = await workspace(input.sessionId, async (code) => {
+    const entered = await device.linkCode(input.number, code);
+    if (entered.result !== 'entered') throw new Error(`the primary device did not enter the code (${entered.reason}: ${entered.message})`);
+  }, signal, input.closeOpenWorkspace ? { closeOpenWorkspace: true } : {}).catch((error: unknown) => ({ status: 'failed', detail: redactedErrorMessage(error) }));
+  return result.status === 'linked' || result.status === 'already-linked' ? 'linked' : `${result.status}: ${result.detail}`;
 }
 
 /** Stops a linker that is still running for the session and waits until it has exited. */

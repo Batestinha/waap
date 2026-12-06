@@ -1,8 +1,6 @@
-import { splitCallingCode, digitsOf } from '../../primary-device-protocol/src';
-import { classify, type Display, type Screen } from './screens';
-import { Ui, UiError, WHATSAPP, type UiNode } from './ui';
-
-const W = 'com.whatsapp:id/';
+import { splitCallingCode, digitsOf, type App } from '../../primary-device-protocol/src';
+import { classify, sameIds, type Display, type Screen } from './screens';
+import { APPS, onScreen, Ui, UiError, type AppSpec, type SelectorKind, type UiNode } from './ui';
 
 export class JourneyError extends Error {
   constructor(message: string, readonly reason: 'identity' | 'blocked' | 'ui' | 'not-registered' | 'banned' | 'logged-out' = 'ui') {
@@ -14,16 +12,50 @@ type Kind = Screen['kind'];
 type ScreenOf<K extends Kind> = Extract<Screen, { kind: K }>;
 
 /**
- * WhatsApp journeys on one Android device. Every journey starts by bringing the app of the
- * right Android user to the front and finding where it is, so a journey can begin from any
- * screen a previous one (or a person) left behind.
+ * WhatsApp journeys on one Android device, in one of the two apps (WhatsApp or WhatsApp
+ * Business; `forApp` gives the other). Every journey starts by bringing the app of the right
+ * Android user to the front and finding where it is, so a journey can begin from any screen a
+ * previous one (or a person) left behind.
  */
 export class WhatsAppJourneys {
+  private readonly others = new Map<App, WhatsAppJourneys>();
+
   constructor(
     private readonly ui: Ui,
     private readonly display: Display = { width: 720, height: 1600 },
-    private readonly log: (line: string) => void = () => undefined
+    private readonly log: (line: string) => void = () => undefined,
+    readonly app: AppSpec = APPS.whatsapp
   ) {}
+
+  /** The same journeys in the given app. */
+  forApp(app: App): WhatsAppJourneys {
+    if (app === this.app.app) return this;
+    let journeys = this.others.get(app);
+    if (!journeys) {
+      journeys = new WhatsAppJourneys(this.ui, this.display, this.log, APPS[app]);
+      this.others.set(app, journeys);
+    }
+    return journeys;
+  }
+
+  /**
+   * Clicks a node; when Android says it is not clickable, taps its middle instead. WhatsApp
+   * Business marks no row of its popup menus clickable (12-06), WhatsApp does.
+   */
+  private async clickItem(kind: SelectorKind, value: string): Promise<void> {
+    const outcome = await this.ui.act(this.app.pkg, kind, value, 'click');
+    if (outcome === 'done') return;
+    if (outcome === 'refused') {
+      const { nodes } = await this.screen();
+      const node = nodes.find((n) => (kind === 'id' ? n.id : kind === 'desc' ? n.desc : n.text) === value
+        && onScreen(n, this.display.width, this.display.height));
+      if (node) {
+        await this.ui.tap(node);
+        return;
+      }
+    }
+    throw new UiError(`Could not click ${kind} "${value.split(':id/').pop()}": ${outcome}.`);
+  }
 
   /** The current screen once WhatsApp has stopped animating. */
   async screen(timeoutMs = 10_000): Promise<{ screen: Screen; nodes: UiNode[] }> {
@@ -47,11 +79,11 @@ export class WhatsAppJourneys {
 
   /** Brings the user's WhatsApp to the front and clears the overlays every fresh install shows. */
   async open(androidUser: number): Promise<Screen> {
-    await this.ui.startWhatsApp(androidUser);
+    await this.ui.startApp(androidUser, this.app);
     await this.ui.pause(1_500);
     const top = await this.ui.topActivity();
-    if (!top || top.user !== androidUser || !top.component.startsWith(`${WHATSAPP}/`)) {
-      throw new JourneyError(`WhatsApp of Android user ${androidUser} did not come to the front.`);
+    if (!top || top.user !== androidUser || !top.component.startsWith(`${this.app.pkg}/`)) {
+      throw new JourneyError(`${this.app.label} of Android user ${androidUser} did not come to the front.`);
     }
     for (let i = 0; i < 4; i++) {
       const { screen } = await this.screen();
@@ -83,13 +115,14 @@ export class WhatsAppJourneys {
         case 'settings':
           return screen;
         case 'home':
-          await this.ui.actOk(WHATSAPP, 'id', W + 'menuitem_overflow', 'click');
+          await this.clickItem('id', this.app.ids + 'menuitem_overflow');
           break;
         case 'menu':
           if (!screen.items.some((item) => item.startsWith('Settings'))) {
             await this.ui.key('KEYCODE_BACK');
           } else {
-            await this.ui.actOk(WHATSAPP, 'id', W + 'menuitem_settings', 'click');
+            // Business's menu rows may carry no id to click: then the row's text.
+            await this.clickItem('id', this.app.ids + 'menuitem_settings').catch(() => this.clickItem('text', 'Settings'));
           }
           break;
         case 'eula':
@@ -100,8 +133,9 @@ export class WhatsAppJourneys {
         case 'pin':
         case 'allow-access':
         case 'profile-name':
+        case 'business-profile':
         case 'email':
-          throw new JourneyError(`WhatsApp of Android user ${androidUser} is in registration (${screen.kind}).`, 'not-registered');
+          throw new JourneyError(`${this.app.label} of Android user ${androidUser} is in registration (${screen.kind}).`, 'not-registered');
         case 'banned':
           throw new JourneyError(screen.message, 'banned');
         case 'logged-out':
@@ -121,7 +155,7 @@ export class WhatsAppJourneys {
   /** The active account's profile name and phone digits (from its own profile page). */
   async activeProfile(androidUser: number): Promise<{ name: string | null; phoneDigits: string | null }> {
     await this.toSettings(androidUser);
-    await this.ui.actOk(WHATSAPP, 'id', W + 'menuitem_edit_profile', 'click');
+    await this.clickItem('id', this.app.ids + 'menuitem_edit_profile');
     const profile = await this.expect(['profile'], 12_000, 'the profile page');
     await this.ui.key('KEYCODE_BACK');
     await this.expect(['settings'], 10_000, 'settings after the profile page');
@@ -131,7 +165,7 @@ export class WhatsAppJourneys {
   /** The accounts WhatsApp of this user holds, from the account switcher. */
   async accounts(androidUser: number): Promise<Array<{ name: string; digits: string }>> {
     await this.toSettings(androidUser);
-    await this.ui.actOk(WHATSAPP, 'id', W + 'me_tab_profile_info_name_area', 'click');
+    await this.clickItem('id', this.app.ids + 'me_tab_profile_info_name_area');
     const switcher = await this.expect(['account-switcher'], 10_000, 'the account switcher');
     await this.ui.key('KEYCODE_BACK');
     await this.ui.pause(700);
@@ -145,18 +179,18 @@ export class WhatsAppJourneys {
   async activate(androidUser: number, number: string): Promise<void> {
     const before = await this.activeProfile(androidUser);
     if (before.phoneDigits === number) return;
-    await this.ui.actOk(WHATSAPP, 'id', W + 'me_tab_profile_info_name_area', 'click');
+    await this.clickItem('id', this.app.ids + 'me_tab_profile_info_name_area');
     const switcher = await this.expect(['account-switcher'], 10_000, 'the account switcher');
     const row = switcher.accounts.find((a) => a.digits === number);
     if (!row) {
       await this.ui.key('KEYCODE_BACK');
-      throw new JourneyError(`WhatsApp of Android user ${androidUser} does not hold this number.`, 'identity');
+      throw new JourneyError(`${this.app.label} of Android user ${androidUser} does not hold this number.`, 'identity');
     }
     if (switcher.accounts.filter((a) => a.name === row.name).length > 1) {
       await this.ui.key('KEYCODE_BACK');
       throw new JourneyError('Two accounts in one app share a profile name; rename one before switching.', 'identity');
     }
-    await this.ui.actOk(WHATSAPP, 'desc', row.name, 'click');
+    await this.clickItem('desc', row.name);
     await this.ui.pause(3_000);
     const after = await this.activeProfile(androidUser);
     if (after.phoneDigits !== number) throw new JourneyError('Switching accounts did not make this number active.', 'identity');
@@ -165,7 +199,7 @@ export class WhatsAppJourneys {
 
   async linkedDevices(androidUser: number, number: string): Promise<Array<{ name: string; status: string }>> {
     await this.activate(androidUser, number);
-    await this.ui.actOk(WHATSAPP, 'id', W + 'settings_linked_devices_row', 'click');
+    await this.clickItem('id', this.app.ids + 'settings_linked_devices_row');
     const screen = await this.expect(['linked-devices'], 15_000, 'the linked devices list');
     await this.ui.key('KEYCODE_BACK');
     return screen.devices;
@@ -178,9 +212,9 @@ export class WhatsAppJourneys {
   async enterLinkCode(androidUser: number, number: string, code: string): Promise<{ linkedDevices: number }> {
     if (!/^[A-Z0-9]{8}$/.test(code)) throw new JourneyError('A pairing code has eight letters or digits.');
     await this.activate(androidUser, number);
-    await this.ui.actOk(WHATSAPP, 'id', W + 'settings_linked_devices_row', 'click');
+    await this.clickItem('id', this.app.ids + 'settings_linked_devices_row');
     await this.expect(['linked-devices'], 15_000, 'the linked devices list');
-    await this.ui.actOk(WHATSAPP, 'id', W + 'link_device_button', 'click');
+    await this.clickItem('id', this.app.ids + 'link_device_button');
     for (let step = 0; step < 4; step++) {
       // The scanner activity draws an empty frame before its views; wait for a known screen.
       const screen = await this.expect(['enter-link-code', 'permission', 'link-scanner', 'dialog'], 20_000, 'the device-linking screen');
@@ -189,8 +223,8 @@ export class WhatsAppJourneys {
         // The QR scanner asks for the camera; the code path never needs it.
         await this.clickPermission('deny');
       } else if (screen.kind === 'link-scanner') {
-        const viaBanner = await this.ui.act(WHATSAPP, 'id', W + 'bottom_banner', 'click');
-        if (viaBanner !== 'done') await this.ui.actOk(WHATSAPP, 'text', 'Link with phone number instead', 'click');
+        const viaBanner = await this.ui.act(this.app.pkg, 'id', this.app.ids + 'bottom_banner', 'click');
+        if (viaBanner !== 'done') await this.clickItem('text', 'Link with phone number instead');
       } else {
         throw new JourneyError(`WhatsApp refused to link a device: ${screen.title} ${screen.message}`.trim(), 'blocked');
       }
@@ -200,7 +234,7 @@ export class WhatsAppJourneys {
     if (entry.filled.some(Boolean)) throw new JourneyError('The code fields are not empty; nothing was typed.');
     for (let i = 1; i <= 8; i++) {
       const character = code[i - 1]!;
-      await this.ui.actOk(WHATSAPP, 'desc', `Enter 8-character code, ${i} of 8`, 'set', character);
+      await this.ui.actOk(this.app.pkg, 'desc', `Enter 8-character code, ${i} of 8`, 'set', character);
       if (i === 8) break;
       // WhatsApp moves focus between fields; confirm this one took before the next.
       await this.ui.waitFor((nodes) => {
@@ -232,11 +266,11 @@ export class WhatsAppJourneys {
     if (!parts) throw new JourneyError('The number has no known country calling code.');
     if (asSecondAccount) {
       await this.toSettings(androidUser);
-      await this.ui.actOk(WHATSAPP, 'id', W + 'settings_account_info', 'click');
+      await this.clickItem('id', this.app.ids + 'settings_account_info');
       await this.expect(['account-settings'], 10_000, 'account settings');
-      await this.ui.actOk(WHATSAPP, 'id', W + 'add_account', 'click');
+      await this.clickItem('id', this.app.ids + 'add_account');
       await this.expect(['account-switcher'], 10_000, 'the add-account sheet');
-      await this.ui.actOk(WHATSAPP, 'desc', 'Add WhatsApp account', 'click');
+      await this.clickItem('desc', 'Add WhatsApp account');
     } else {
       let first = await this.open(androidUser);
       // A registration that failed or was canceled leaves its verification screen behind.
@@ -246,32 +280,32 @@ export class WhatsAppJourneys {
         first = (await this.screen()).screen;
       }
       if (!['eula', 'companion', 'phone-entry'].includes(first.kind)) {
-        throw new JourneyError(`WhatsApp of Android user ${androidUser} is not fresh (${describe(first)}).`);
+        throw new JourneyError(`${this.app.label} of Android user ${androidUser} is not fresh (${describe(first)}).`);
       }
     }
     for (let step = 0; step < 8; step++) {
       const { screen } = await this.screen(15_000);
       if (screen.kind === 'phone-entry') break;
       if (screen.kind === 'rom-alert') await this.ui.actOk('*', 'id', 'android:id/button2', 'click');
-      else if (screen.kind === 'eula') await this.ui.actOk(WHATSAPP, 'id', W + 'eula_accept', 'click');
-      else if (screen.kind === 'companion') await this.ui.actOk(WHATSAPP, 'desc', 'More options', 'click');
+      else if (screen.kind === 'eula') await this.clickItem('id', this.app.ids + 'eula_accept');
+      else if (screen.kind === 'companion') await this.clickItem('desc', 'More options');
       else if (screen.kind === 'menu' && screen.items.includes('Register new account')) {
-        await this.ui.actOk(WHATSAPP, 'text', 'Register new account', 'click');
+        await this.clickItem('text', 'Register new account');
       } else if (screen.kind === 'permission') await this.clickPermission('allow');
       else throw new JourneyError(`Unexpected screen before the number form: ${describe(screen)}.`, failureReason(screen));
       await this.ui.pause(1_500);
     }
     await this.expect(['phone-entry'], 10_000, 'the number form');
-    await this.ui.actOk(WHATSAPP, 'id', W + 'registration_cc', 'set', parts.countryCode);
+    await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'registration_cc', 'set', parts.countryCode);
     await this.ui.pause(800);
-    await this.ui.actOk(WHATSAPP, 'id', W + 'registration_phone', 'set', parts.nationalNumber);
+    await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'registration_phone', 'set', parts.nationalNumber);
     await this.ui.pause(800);
     const { nodes } = await this.screen();
-    const typed = digitsOf(nodes.find((n) => n.id === W + 'registration_cc')?.text ?? '')
-      + digitsOf(nodes.find((n) => n.id === W + 'registration_phone')?.text ?? '');
+    const typed = digitsOf(nodes.find((n) => n.id === this.app.ids + 'registration_cc')?.text ?? '')
+      + digitsOf(nodes.find((n) => n.id === this.app.ids + 'registration_phone')?.text ?? '');
     if (typed !== number) throw new JourneyError('The number form does not hold the number; nothing was submitted.');
     // A tap on Next does not always submit; the accessibility click does.
-    await this.ui.actOk(WHATSAPP, 'id', W + 'button_view', 'click');
+    await this.clickItem('id', this.app.ids + 'button_view');
     for (let step = 0; step < 4; step++) {
       const next = await this.expect(['confirm-number', 'verify', 'dialog', 'banned'], 30_000, 'WhatsApp to ask for the code');
       if (next.kind === 'verify') return next;
@@ -287,8 +321,9 @@ export class WhatsAppJourneys {
   async submitVerificationCode(code: string): Promise<'pin' | 'profile'> {
     if (!/^\d{6}$/.test(code)) throw new JourneyError('A verification code has six digits.');
     await this.expect(['verify'], 10_000, 'the verification screen');
-    await this.ui.actOk(WHATSAPP, 'id', W + 'verify_sms_code_input', 'set', code);
-    const next = await this.expect(['pin', 'allow-access', 'profile-name', 'email', 'home', 'dialog', 'banned'], 60_000, 'WhatsApp to accept the code');
+    await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'verify_sms_code_input', 'set', code);
+    const next = await this.expect(['pin', 'allow-access', 'profile-name', 'business-profile', 'offer', 'permission', 'email', 'home', 'dialog', 'banned'],
+      60_000, 'WhatsApp to accept the code');
     if (next.kind === 'pin') return 'pin';
     if (next.kind === 'banned') throw new JourneyError(next.message, 'banned');
     if (next.kind === 'dialog') throw new JourneyError(`WhatsApp did not accept the code: ${next.title} ${next.message}`.trim(), 'blocked');
@@ -298,33 +333,40 @@ export class WhatsAppJourneys {
   async submitPin(pin: string): Promise<void> {
     if (!/^\d{6}$/.test(pin)) throw new JourneyError('A two-step PIN has six digits.');
     const { nodes } = await this.screen();
-    const fields = nodes.filter((n) => n.editable && n.pkg === WHATSAPP);
+    const fields = nodes.filter((n) => n.editable && n.pkg === this.app.pkg);
     if (fields.length !== 1 || !fields[0]!.id) throw new JourneyError('The PIN screen has no single PIN field.');
-    await this.ui.actOk(WHATSAPP, 'id', fields[0]!.id, 'set', pin);
-    const next = await this.expect(['allow-access', 'profile-name', 'email', 'home', 'pin', 'dialog'], 60_000, 'WhatsApp to accept the PIN');
+    await this.ui.actOk(this.app.pkg, 'id', fields[0]!.id, 'set', pin);
+    const next = await this.expect(['allow-access', 'profile-name', 'business-profile', 'offer', 'permission', 'email', 'home', 'pin', 'dialog'],
+      60_000, 'WhatsApp to accept the PIN');
     if (next.kind === 'pin' || next.kind === 'dialog') throw new JourneyError('WhatsApp did not accept the PIN.', 'blocked');
   }
 
-  /** Permissions, profile name and email: then the chat list. */
+  /** Permissions, profile name (Business: business name and category), email and offers: then the chat list. */
   async finishRegistration(profileName: string): Promise<void> {
-    for (let step = 0; step < 8; step++) {
+    for (let step = 0; step < 12; step++) {
       const { screen } = await this.screen(30_000);
       switch (screen.kind) {
         case 'home':
           return;
         case 'allow-access':
-          await this.ui.actOk(WHATSAPP, 'id', W + 'secondary_button', 'click');
+          await this.clickItem('id', this.app.ids + 'secondary_button');
           break;
         case 'permission':
           await this.clickPermission('deny');
           break;
         case 'profile-name':
-          await this.ui.actOk(WHATSAPP, 'id', W + 'registration_name', 'set', profileName);
+          await this.ui.actOk(this.app.pkg, 'id', this.app.ids + 'registration_name', 'set', profileName);
           await this.ui.pause(600);
-          await this.ui.actOk(WHATSAPP, 'id', W + 'button_view', 'click');
+          await this.clickItem('id', this.app.ids + 'button_view');
+          break;
+        case 'business-profile':
+          await this.fillBusinessProfile(profileName, screen.category);
+          break;
+        case 'offer':
+          await this.clickItem('text', screen.skip);
           break;
         case 'email':
-          await this.ui.actOk(WHATSAPP, 'id', W + 'register_email_skip', 'click');
+          await this.clickItem('id', this.app.ids + 'register_email_skip');
           break;
         case 'verifying':
           break;
@@ -334,6 +376,32 @@ export class WhatsAppJourneys {
       await this.ui.pause(2_500);
     }
     throw new JourneyError('WhatsApp did not reach the chat list after registration.');
+  }
+
+  /**
+   * Business, after the code: the business name (the bot's display name) and, when the form asks
+   * for one, the first category offered whose name starts with "Other". Then Next.
+   */
+  private async fillBusinessProfile(name: string, category: string | null): Promise<void> {
+    const { nodes } = await this.screen();
+    const fields = nodes.filter((n) => n.editable && n.pkg === this.app.pkg && onScreen(n, this.display.width, this.display.height));
+    const field = fields.length === 1 ? fields[0] : fields.find((n) => /business name/i.test(`${n.text} ${n.desc}`));
+    if (!field?.id) throw new JourneyError('The business profile form has no single business-name field.');
+    await this.ui.actOk(this.app.pkg, 'id', field.id, 'set', name);
+    await this.ui.pause(600);
+    if (category) {
+      await this.clickItem('text', category);
+      const other = await this.ui.waitFor((all) => sameIds(all).find((n) => /^Other\b/.test(n.text) && onScreen(n, this.display.width, this.display.height)) ?? null,
+        10_000, 'the business categories');
+      await this.ui.tap(other);
+      await this.ui.pause(1_200);
+      const after = await this.screen();
+      // Some forms take the category on a list screen with its own Done or Save.
+      const done = after.nodes.find((n) => ['Done', 'Save', 'OK'].includes(n.text.trim()) && onScreen(n, this.display.width, this.display.height));
+      if (done && after.screen.kind !== 'business-profile') await this.ui.tap(done);
+      await this.ui.pause(800);
+    }
+    await this.clickItem('text', 'Next');
   }
 
   /**
