@@ -313,6 +313,9 @@ test("Business's offer to take over WhatsApp's account names its number; the tra
     b('use_consumer_app_info_button', 'Use +351 911 111 111', { clickable: true, cls: 'android.widget.Button', bounds: [80, 846, 640, 942] }),
     b('use_a_different_number', 'Use a different number', { clickable: true, cls: 'android.widget.Button', bounds: [80, 942, 640, 1038] })
   ]), { kind: 'other-app-found', digits: '351911111111' });
+  assert.deepEqual(classify([b('', 'Check your username', { bounds: [96, 224, 624, 379] }), b('', 'someone27', { bounds: [176, 568, 377, 606] }),
+    b('', '', { desc: 'Edit', clickable: true, bounds: [568, 539, 664, 635] }), b('next_button', '', { clickable: true, cls: 'android.view.View', bounds: [32, 1400, 688, 1496] })]),
+  { kind: 'business-setup', action: 'next' });
   assert.equal(classify([b('restore_from_consumer_title', 'Transfer in progress'), b('restore_from_consumer_bottom_info', 'Transferring your chats and media…')]).kind,
     'transition');
   const ask = classify([

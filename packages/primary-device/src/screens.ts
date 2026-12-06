@@ -172,6 +172,8 @@ export function classify(raw: UiNode[], display: Display = { width: 720, height:
   if (has('biz_hours_always_open_option')) return { kind: 'business-setup', action: 'hours' };
   if (idStarts('profile_creation_select_hours') && has('next_button')) return { kind: 'business-setup', action: 'next' };
   if (has('done_button') && visible.some((n) => n.text === 'Preview your profile')) return { kind: 'business-setup', action: 'done' };
+  // An account with a WhatsApp username: Business shows it to keep or edit (12-06, MAG). Next keeps it.
+  if (has('next_button') && visible.some((n) => n.text === 'Check your username')) return { kind: 'business-setup', action: 'next' };
   if (has('skip_button') && has('next_button')) return { kind: 'business-setup', action: 'skip' };
   const businessName = visible.find((n) => /business name/i.test(n.text) || /business name/i.test(n.desc));
   // Settings and the profile page of a registered Business show its name too, never as a form.
