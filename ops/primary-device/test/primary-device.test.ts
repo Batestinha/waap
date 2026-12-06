@@ -363,7 +363,7 @@ test("Business registering the number WhatsApp holds on its Android user takes t
   assert.deepEqual(clicks, ['id:eula_accept', 'id:use_consumer_app_info_button']);
   assert.deepEqual(grants, [
     '10 com.whatsapp READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO,READ_EXTERNAL_STORAGE',
-    '10 com.whatsapp.w4b READ_CONTACTS,WRITE_CONTACTS'
+    '10 com.whatsapp.w4b READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO,READ_EXTERNAL_STORAGE,READ_CONTACTS,WRITE_CONTACTS'
   ]);
 });
 

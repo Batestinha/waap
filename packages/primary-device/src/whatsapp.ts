@@ -442,10 +442,13 @@ export class WhatsAppJourneys {
       }
     }
     if (first) {
-      // A registration that failed or was canceled leaves its verification screen behind (or the missed-call screen).
-      for (let back = 0; back < 3 && (first.kind === 'verify' || first.kind === 'confirm-number' || first.kind === 'allow-access'); back++) {
+      // A registration that failed or was canceled leaves its verification screen behind (or the missed-call screen, or a
+      // takeover's permission ask).
+      for (let back = 0; back < 3 && ['verify', 'confirm-number', 'allow-access', 'app-permission'].includes(first.kind); back++) {
         // The missed-call screen ignores the Back key; its toolbar's Back returns to the number form (12-06).
         if (first.kind === 'allow-access') await this.clickItem('desc', 'Back');
+        // A permission ask left by a takeover that stopped: Not now returns to Business's offer (12-06).
+        else if (first.kind === 'app-permission') await this.clickItem('id', this.app.ids + 'cancel');
         else await this.ui.key('KEYCODE_BACK');
         await this.ui.pause(1_200);
         first = (await this.screen()).screen;
@@ -504,13 +507,15 @@ export class WhatsAppJourneys {
   /**
    * Business takes over the account WhatsApp holds on the same Android user ("Use <number>"), with its chats and media:
    * no code, and the only way Business verifies that number here (12-06, GIZ: typing it brings the offer back, and a
-   * number WhatsApp holds behind its active account gets the missed-call screen). WhatsApp needs storage access to hand
-   * the chats over and Business contacts access, or the offer comes back. Ends on the profile setup.
+   * number WhatsApp holds behind its active account gets the missed-call screen). Both apps need media access to hand the
+   * chats and media over, and Business contacts access; without them it asks, and the offer comes back. Ends on the
+   * profile setup.
    */
   private async migrateFromWhatsApp(androidUser: number): Promise<Migrated> {
     if (this.app.app !== 'business') throw new JourneyError('Only WhatsApp Business takes an account over from WhatsApp.');
-    await this.ui.grant(androidUser, APPS.whatsapp, ['READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_EXTERNAL_STORAGE']);
-    await this.ui.grant(androidUser, this.app, ['READ_CONTACTS', 'WRITE_CONTACTS']);
+    const media = ['READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_EXTERNAL_STORAGE'];
+    await this.ui.grant(androidUser, APPS.whatsapp, media);
+    await this.ui.grant(androidUser, this.app, [...media, 'READ_CONTACTS', 'WRITE_CONTACTS']);
     await this.clickItem('id', this.app.ids + 'use_consumer_app_info_button');
     await this.ui.waitFor((nodes) => classify(ownNodes(nodes, this.app.pkg), this.display).kind !== 'other-app-found' || null, 15_000, 'the move to start');
     const next = await this.expect(['business-profile', 'business-setup', 'profile-name', 'email', 'offer', 'home', 'app-permission', 'other-app-found', 'dialog', 'banned'],
