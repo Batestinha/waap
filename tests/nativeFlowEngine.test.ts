@@ -245,6 +245,10 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
         typed: { id: 'typed', kind: 'confirmation', prompt: 'Confirm' }
       }
     };
+    // The confirmation that follows is a native tap now: every later send gets a receipt.
+    transport.sendNativePrompt.mockReset().mockImplementation(async (chat, _prompt, key) => ({
+      messageId: 'true_' + chat + '_' + nativeFlowStanza(key)
+    }));
     transport.sendNativePrompt.mockImplementationOnce(async (chat, _prompt, key) => {
       response = incoming(chat, nativeFlowStanza(key), 'w1');
       expect(
@@ -388,7 +392,9 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
       steps: {
         pick: { id: 'pick', kind: 'choice', prompt: 'Pick', nextStepId: 'next',
           options: ['a', 'b', 'c', 'd'].map(value => ({ label: value.toUpperCase(), value })) },
+        // Its wording depends on the pick, so no form can predict it: the list goes alone.
         next: { id: 'next', kind: 'choice', prompt: 'Next', nextStepId: 'done',
+          promptForState: state => `Next after ${String(state.data.pick)}`,
           options: [{ label: 'E', value: 'e' }, { label: 'F', value: 'f' }] },
         done: { id: 'done', kind: 'text', prompt: 'Done' }
       }
