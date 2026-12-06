@@ -205,6 +205,9 @@ still validates but no longer works.
 | 0.3.61 | `privateDeliveryEstimate`; human pace: hourly and daily budgets on every native WhatsApp call (private and group messages, group changes, lookups). |
 | 0.3.62 | Archive documents expose `oldestSendableMessageAt`. An automatic archive document with `unlessHistoryBundleShared` is delivered unless WhatsApp confirmed a bundle of that size for the same recipient and group earlier in the batch. |
 | 0.3.63 | Group actions use current enrollment and scope coverage. Legacy SDK mode fields reflect coverage. Plugins that declare roles get a scoped People and roles panel. WhatsApp supplies per-group membership and administrator status. A plugin subscribed to `participant.promotion.authorize` can veto native and plugin promotions through `authorizeParticipantPromotion`. |
+| 0.3.64 | `whatsappAdministration` for managed-group plugins: WhatsApp group and community administration for an authorized command, limited to the command's scope. |
+| 0.3.65 | Native flow choices are persisted and inline forms resume after a restart. `releaseContext` reads published release evidence; console views gain `link` nodes; a role can be `humanOnly`; messages carry `fromPrimaryPhone`. |
+| 0.3.66 | `form` steps, a step's `introduction` and the flow's `completionOutput`, `completionAction`, choice `carousel`, `confirmationMode`, native workflow actions (event, channel, subgroup) and `getNativeEventAttendance`. |
 | 0.3.67 | Archived list prompts carry `actionLabel`, the text on the list's button. The `table` flow output is retired: it still validates, but the engine sends nothing. |
 
 Earlier versions are noted where they appear above (for example archived

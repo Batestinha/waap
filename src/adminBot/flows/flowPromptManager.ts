@@ -80,6 +80,7 @@ export const FLOW_PROMPT_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 1
 const FLOW_PROMPT_MESSAGE_KIND_POLL = 'poll';
 const FLOW_PROMPT_MESSAGE_KIND_TEXT = 'text';
 const FLOW_PROMPT_MESSAGE_KIND_HELP_OFFER = 'flow-help-offer';
+const FLOW_PROMPT_MESSAGE_KIND_NATIVE_FALLBACK = 'native-text-fallback';
 
 export type FlowPromptTranslatorResolver = (
   flowSessionId: string
@@ -646,6 +647,11 @@ export class FlowPromptManager {
   }
 
   onNativeLock?: (lock: FlowPromptLock) => void;
+  /**
+   * The person typed instead of answering a native control. The engine continues the rest of the session as
+   * text, and resends a native form or tap confirmation as typed replies; true when it resent the step.
+   */
+  onNativeUnseen?: (prompt: FlowPrompt) => Promise<boolean>;
 
   async recoverNativeReplies(transport: TransportAdapter): Promise<void> {
     if (!this.runtimeBindingId || !this.db.flowPrompt?.findMany) return;
@@ -1376,6 +1382,9 @@ export class FlowPromptManager {
     if (!isEligibleVoterIdentity(input.flowPrompt, input.voterIdentityId)) {
       return { handled: true, locked: false, reason: 'ineligible_voter' };
     }
+    if (input.transport && await this.resendUnseenNativeAsText({ ...input, transport: input.transport })) {
+      return { handled: true, locked: false, reason: 'invalid_selection' };
+    }
     if (input.transport) {
       const t = await this.replyFeedbackTranslator(input.flowPrompt, input);
       const help = this.flowChoiceHelpInput({ ...input.message, flowPrompt: input.flowPrompt }, input.voterIdentityId, { ...input, t });
@@ -1405,6 +1414,52 @@ export class FlowPromptManager {
       }
     }
     return { handled: true, locked: false, reason: 'invalid_selection' };
+  }
+
+  /**
+   * A typed reply that answers nothing an open native control offers most likely means the control did not
+   * display (WhatsApp Web cannot show native lists). Once per prompt, the step is sent again as text: numbered
+   * options for a choice, whose native control stays valid for a late tap, or typed questions or a typed
+   * confirmation for a form or tap confirmation, which the engine sends.
+   */
+  private async resendUnseenNativeAsText(input: {
+    flowPrompt: FlowPrompt;
+    message: FlowPromptMessage;
+    error: ChoiceReplyError;
+    transport: TransportAdapter;
+    t?: TranslateFn | undefined;
+    resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
+  }): Promise<boolean> {
+    const { flowPrompt, message } = input;
+    const part = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson)?.primaryParts.find(p => p.messageKind === 'native');
+    if (part?.messageKind !== 'native' || part.chatId.endsWith('@g.us') || message.chatId.endsWith('@g.us')) return false;
+    const earlier = await this.db.flowPromptMessage.findFirst({
+      where: { flowPromptId: flowPrompt.id, messageKind: FLOW_PROMPT_MESSAGE_KIND_NATIVE_FALLBACK },
+      select: { id: true }
+    });
+    if (earlier) return false;
+    const unseen = async () => (await this.onNativeUnseen?.(flowPrompt).catch((error: unknown) => {
+      logger.warn({ error, flowPromptId: flowPrompt.id }, 'Could not continue an unseen native flow control as text');
+      return false;
+    })) ?? false;
+    if (part.content.fields || part.content.confirmation) return unseen();
+    const t = await this.replyFeedbackTranslator(flowPrompt, input);
+    const options = readOptions(flowPrompt).filter(option => !option.isFreeText);
+    const instruction = renderFlowPromptChoiceInstruction(flowPrompt, { chatId: message.chatId, messageKind: FLOW_PROMPT_MESSAGE_KIND_TEXT }, t);
+    const text = [renderChoiceReplyError(input.error, t), renderCombinedTextPrompt(flowPrompt.question, options, instruction)]
+      .filter(Boolean).join('\n\n');
+    const sent = await input.transport.sendText(message.chatId, text, {
+      idempotencyKey: `${flowPrompt.id}:native-text-fallback`,
+      requiredRemoteChatId: message.chatId
+    });
+    if (!sent.messageId) return false;
+    await this.db.flowPromptMessage.create({
+      data: { flowPromptId: flowPrompt.id, chatId: message.chatId, pollWaMsgId: sent.messageId, messageKind: FLOW_PROMPT_MESSAGE_KIND_NATIVE_FALLBACK }
+    }).catch((error: unknown) => {
+      logger.warn({ error, flowPromptId: flowPrompt.id }, 'Unable to persist the text fallback of a native flow prompt');
+    });
+    await unseen();
+    return true;
   }
 
   private flowChoiceHelpInput(
