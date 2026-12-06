@@ -15,7 +15,7 @@
     },
     "waydroid-weston": {
       "kind": "pinned",
-      "title": "Waydroid's Wayland display: Weston 14 (libweston's private seat and input API, weston_capture_v1) and Waydroid's composer"
+      "title": "Waydroid's Wayland display: Weston 14 (libweston's private seat and input API, weston_capture_v1, the headless backend patched for switch_mode at 14.0.2) and Waydroid's composer (hotplug on a new window size)"
     },
     "chromium": { "kind": "pinned", "title": "Chromium, driven through Puppeteer", "packages": ["puppeteer"] },
     "whatsapp-web.js": { "kind": "pinned", "title": "whatsapp-web.js", "packages": ["whatsapp-web.js"] },
@@ -102,7 +102,7 @@
         "ops/primary-device/**", "packages/primary-device/**", "packages/primary-device-protocol/**", "src/platform/primaryDevice/**",
         "src/platform/operatorConsole/primaryDeviceViewportEngine.ts"
       ],
-      "contract": "packages/primary-device-protocol (protocol 1 over primary-device.sock); PrimaryDeviceClient. The sidecar acts only on the account it is named for and proves it on the device first. The viewport: ops/primary-device/host/viewport/viewport-protocol.h between the Weston module, the host bridge and the sidecar; GET /viewport and /viewport/sessions between the sidecar and the console; PrimaryDeviceViewportEngine implements the WhatsAppWebEngine interface. The Weston module is built for one Weston major (14) and does not load on another.",
+      "contract": "packages/primary-device-protocol (protocol 1 over primary-device.sock); PrimaryDeviceClient. The sidecar acts only on the account it is named for and proves it on the device first. The viewport: ops/primary-device/host/viewport/viewport-protocol.h between the Weston module, the host bridge and the sidecar; GET /viewport and /viewport/sessions between the sidecar and the console; PrimaryDeviceViewportEngine implements the WhatsAppWebEngine interface. The Weston module is built for one Weston major (14) and does not load on another. Resizing: VP_REC_RESIZE / VP_MSG_RESIZE between the same three, POST /viewport/sessions/:id/display between the sidecar and the console; the patched headless backend (host/viewport/weston-headless) matches one exact Weston version and the wrapper falls back to the stock backend (a fixed size) on any other.",
       "offlineSuites": [],
       "liveTests": [],
       "release": "sidecar",

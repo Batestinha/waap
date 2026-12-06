@@ -172,6 +172,25 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
   - Text a US keyboard types goes as keys, other text through the clipboard. A wheel notch is a
     short swipe that stops before lifting, so Android does not fling. Keys that would leave
     WhatsApp or sleep the device (Meta, Home page, Search, Power) are dropped.
+- **Resizing.** The display takes the size of the viewer's box, as WhatsApp Web's window does:
+  - The console asks for device pixels and a density at which one dp is one CSS pixel, so WhatsApp
+    lays out for the box. A box up to 760 CSS px wide gets twice the pixels (320 dpi), a larger one
+    one pixel each (160 dpi). Past 2.3 MP the box gets fewer pixels of the same shape, and below
+    120 dpi the layout is a little smaller than the box. A window being dragged sends the size it
+    settles on (400 ms), and touches wait for a frame of the new size.
+  - The sidecar (`POST /viewport/sessions/:id/display`) sets `wm density` and then asks the
+    bridge to resize. The module calls `weston_output_mode_set_native`, kiosk-shell reconfigures
+    Waydroid's window, and Waydroid's composer hotplugs Android to the new size.
+  - The device's own steps read and tap the display as Weston starts it (720x1600, Android's own
+    density). Before every step but a person's control, the sidecar puts that back inside the
+    device lock, and proves the account at it. The viewer's size returns once the account is shown
+    again. Closing the session, the bridge reconnecting and the sidecar stopping restore it too.
+  - Weston's stock headless backend cannot change its output's size (`switch_mode` is NULL, in
+    14.0.2 and on upstream main). `host/viewport/weston-headless/` patches that backend
+    (`headless-switch-mode.patch`) and builds it as `headless-backend.so`, which
+    `wabp-primary-weston.sh` loads through `WESTON_MODULE_MAP` only when its Weston version
+    matches. Otherwise the stock backend runs, the bridge says `resize: false`, `GET /viewport`
+    says `resizable: false`, and the display keeps its size: the console shows it scaled.
 - **Console** (`src/platform/operatorConsole/primaryDeviceViewportEngine.ts`) implements the
   viewer's engine interface. Mouse buttons become touches, a right click or a long touch becomes a
   long press, and the toolbar has Android's Back. WhatsApp Web's tools (files, the semantic tree,
@@ -192,10 +211,33 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
 5. Recreate the sidecar container so it mounts `/run/wabp-primary-viewport`.
    `GET /viewport` then answers `available: true, input: true`.
 
+**Install resizing** (as root; optional, the viewport works without it at a fixed size):
+1. Build with the Weston source as well: unpack the `-dev` packages of libweston-14, libwayland,
+   libjpeg, pixman, cairo and wayland-protocols into the sysroot, unpack Weston 14.0.2's source
+   (the tarball the host's package was built from), and run
+   `SYSROOT=<dir> WESTON_SRC=<weston-14.0.2> host/viewport/build.sh`. It refuses another Weston
+   version.
+2. Install `build/headless-backend.so` and `build/headless-backend.so.weston-version` to
+   `/usr/local/lib/wabp-primary/`, the rebuilt module and bridge as above, and
+   `host/wabp-primary-weston.sh` to `/usr/local/libexec/` (all root-owned, 0755 but the version
+   file 0644).
+3. Copy the changed `wabp-primary-compositor.service` (it starts Weston through the wrapper),
+   `daemon-reload`, and restart the compositor, the session and the bridge in an agreed window.
+   `weston.log` says `output resizable`; `GET /viewport` says `resizable: true`.
+4. Rollback: remove `headless-backend.so` (or its version file). The wrapper then starts the
+   stock backend at the next compositor restart.
+
 **Viewport pitfalls.**
 - **Rebuild the module on every Weston upgrade.** It uses libweston's private seat API and is
   compiled for one major version. On another it refuses to load, and Weston starts without it:
-  the bridge then reports `input: false` and the console keeps WhatsApp Web.
+  the bridge then reports `input: false` and the console keeps WhatsApp Web. The patched headless
+  backend is pinned to one exact Weston version: after an upgrade the wrapper falls back to the
+  stock backend (fixed size) until it is rebuilt from the new source.
+- **Persisted Waydroid sizes win.** Waydroid's composer ignores a new size when
+  `persist.waydroid.width` or `persist.waydroid.height` is set; keep `waydroid.cfg [properties]`
+  free of them.
+- **A sidecar that dies mid-session leaves the viewer's size.** It is put back as the sidecar's
+  bridge connects again, and before the next step runs in any case.
 - **Weston does not ignore SIGPIPE.** The module writes to clipboard pipes with SIGPIPE blocked,
   and it always reads a selection to the end, because Waydroid's composer dies of SIGPIPE when its
   reader closes early.

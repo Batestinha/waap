@@ -2,9 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { VIEWPORT_MESSAGE, type ViewportInput, type ViewportSession } from '../packages/primary-device-protocol/src';
+import { VIEWPORT_MESSAGE, type ViewportDisplayRequest, type ViewportInput, type ViewportSession } from '../packages/primary-device-protocol/src';
+import { PrimaryDeviceRequestError } from '../src/platform/primaryDevice/client';
 import type { EngineHost } from '../src/platform/operatorConsole/whatsappWebEngine';
-import { evdevCode, PrimaryDeviceViewportEngine, type PrimaryDeviceViewportClient } from '../src/platform/operatorConsole/primaryDeviceViewportEngine';
+import { deviceDisplayFor, evdevCode, PrimaryDeviceViewportEngine, type PrimaryDeviceViewportClient } from '../src/platform/operatorConsole/primaryDeviceViewportEngine';
 import { OperatorConsoleWhatsAppWebSessionService } from '../src/platform/operatorConsole/whatsappWebSessionService';
 
 const ID = '6d0f4b1e-3c55-4f6f-9e4e-1a2b3c4d5e6f';
@@ -18,17 +19,19 @@ function frame(seq: number, width = 720, height = 1600): Buffer {
 }
 
 /** The sidecar as the engine sees it, with the stream under the test's hand. */
-function fakeDevice() {
+function fakeDevice(resizable?: boolean) {
   let session: ViewportSession = { id: ID, slot: 'u0a1', state: 'shown', control: false, detail: null };
   const sent: ViewportInput[][] = [];
+  const displays: ViewportDisplayRequest[] = [];
   let receive: ((type: number, payload: Buffer) => void) | null = null;
   let ended: ((error: Error | null) => void) | null = null;
   const device = {
-    viewport: vi.fn(async () => ({ available: true, width: 720, height: 1600, input: true, session: null })),
+    viewport: vi.fn(async () => ({ available: true, width: 720, height: 1600, input: true, resizable: resizable === true, session: null })),
     inventory: vi.fn(async () => ({ slots: [] })),
     openViewport: vi.fn(async () => session),
     viewportControl: vi.fn(async (_id: string, control: boolean) => { session = { ...session, control }; return session; }),
     viewportInput: vi.fn(async (_id: string, events: ViewportInput[]) => { sent.push(events); return { accepted: true }; }),
+    viewportDisplay: vi.fn(async (_id: string, display: ViewportDisplayRequest) => { displays.push(display); return session; }),
     closeViewport: vi.fn(async () => ({ ...session, state: 'closed' as const })),
     viewportStream: vi.fn((_id: string, r: (type: number, payload: Buffer) => void, e: (error: Error | null) => void) => {
       receive = r;
@@ -37,7 +40,7 @@ function fakeDevice() {
     })
   } satisfies PrimaryDeviceViewportClient;
   return {
-    device, sent,
+    device, sent, displays,
     push: (type: number, payload: Buffer) => receive?.(type, payload),
     state: (patch: Partial<ViewportSession>) => {
       session = { ...session, ...patch };
@@ -165,6 +168,76 @@ describe('PrimaryDeviceViewportEngine', () => {
     expect(second.device.closeViewport).toHaveBeenCalledWith(ID);
     second.end(null);
     expect(quiet.failed).not.toHaveBeenCalled();
+  });
+});
+
+describe('the device display follows the viewers\' box', () => {
+  it('lays out one dp per CSS pixel, with twice the pixels in a phone-sized box, within the pixel budget', () => {
+    expect(deviceDisplayFor({ width: 390, height: 844 })).toEqual({ width: 780, height: 1688, density: 320 });
+    expect(deviceDisplayFor({ width: 761, height: 900 })).toEqual({ width: 760, height: 900, density: 160 });
+    expect(deviceDisplayFor({ width: 1281, height: 801 })).toEqual({ width: 1280, height: 800, density: 160 });
+    expect(deviceDisplayFor({ width: 700, height: 1000, layout: 'desktop' })).toEqual({ width: 700, height: 1000, density: 160 });
+    // Past the budget: fewer pixels of the same shape, and past the lowest density a smaller layout.
+    expect(deviceDisplayFor({ width: 2560, height: 1440 })).toEqual({ width: 2022, height: 1138, density: 126 });
+    expect(deviceDisplayFor({ width: 3840, height: 2160 })).toEqual({ width: 2022, height: 1138, density: 120 });
+    expect(deviceDisplayFor({ width: 100, height: 100 })).toEqual({ width: 320, height: 320, density: 320 });
+  });
+
+  it('sends the box as it opens and the size a resize settles on; points wait for a frame of the new size', async () => {
+    const fake = fakeDevice(true);
+    const host = fakeHost(() => 'viewer-a');
+    const engine = new PrimaryDeviceViewportEngine(fake.device, '491511234567', host);
+    await engine.control(1);
+    await engine.open({ width: 390, height: 844 });
+    expect(fake.displays).toEqual([{ width: 780, height: 1688, density: 320 }]);
+    // The size went before the stream: the sidecar fits as frames start.
+    expect(fake.device.viewportDisplay.mock.invocationCallOrder[0]).toBeLessThan(fake.device.viewportStream.mock.invocationCallOrder[0]!);
+
+    // A frame of the old size still shows: a tap now would land elsewhere on the resized display.
+    fake.push(VIEWPORT_MESSAGE.frame, frame(1));
+    expect(await engine.input(1, { kind: 'touch', type: 'start', x: 360, y: 800 })).toEqual({ accepted: true });
+    expect(fake.sent).toEqual([]);
+    expect(await engine.input(1, { kind: 'key', type: 'down', key: 'Enter', code: 'Enter' })).toEqual({ accepted: true });
+    expect(fake.sent).toEqual([[{ kind: 'key', code: 28, pressed: true }]]);
+    fake.push(VIEWPORT_MESSAGE.frame, frame(2, 780, 1688));
+    expect(await engine.input(1, { kind: 'touch', type: 'start', x: 390, y: 422 })).toEqual({ accepted: true });
+    expect(fake.sent.at(-1)).toEqual([{ kind: 'touch', action: 'down', x: 0.5, y: 0.25 }]);
+
+    // A window being dragged: only the size it settles on goes, once.
+    await engine.setViewport({ width: 1000, height: 800 });
+    await engine.setViewport({ width: 1200, height: 800 });
+    await engine.setViewport({ width: 1280, height: 800 });
+    await engine.setViewport({ width: 1280, height: 801 });
+    expect(fake.displays).toHaveLength(1);
+    await vi.waitFor(() => expect(fake.displays).toHaveLength(2), { timeout: 2_000 });
+    expect(fake.displays[1]).toEqual({ width: 1280, height: 800, density: 160 });
+    await engine.setViewport({ width: 1280, height: 800 });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(fake.displays).toHaveLength(2);
+    expect(host.error).not.toHaveBeenCalled();
+    await engine.close();
+  });
+
+  it('leaves a display the host cannot resize as it is', async () => {
+    const fixed = fakeDevice(false);
+    const engine = new PrimaryDeviceViewportEngine(fixed.device, '491511234567', fakeHost(() => 'viewer-a'));
+    await engine.open({ width: 390, height: 844 });
+    await engine.setViewport({ width: 1280, height: 800 });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(fixed.device.viewportDisplay).not.toHaveBeenCalled();
+    await engine.close();
+
+    // The bridge lost its resizable backend after the status was read: the sidecar's refusal says so, quietly.
+    const refusing = fakeDevice(true);
+    refusing.device.viewportDisplay.mockRejectedValue(new PrimaryDeviceRequestError(409, 'fixed-size', 'The primary device display has a fixed size on this host.'));
+    const host = fakeHost(() => 'viewer-a');
+    const second = new PrimaryDeviceViewportEngine(refusing.device, '491511234567', host);
+    await second.open({ width: 390, height: 844 });
+    await second.setViewport({ width: 1280, height: 800 });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(refusing.device.viewportDisplay).toHaveBeenCalledTimes(1);
+    expect(host.error).not.toHaveBeenCalled();
+    await second.close();
   });
 });
 
