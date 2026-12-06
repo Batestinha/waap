@@ -127,14 +127,10 @@ describe('archived sticker send', () => {
     expect(packs).toHaveLength(2);
   });
 
-  it('hides the action for an observe-only group and for a document that is not a sticker', async () => {
+  // Since ae8cef18 a group's management mode follows its enrollment and a covered group is enrolled, so the
+  // archive no longer refuses by mode: a covered chat is enough. Only a document that is not a sticker is hidden.
+  it('hides the action for a document that is not a sticker', async () => {
     clearArchivedStickerOfferCache();
-    const observe = host(['ada'], 'OBSERVE');
-    expect((await decideArchivedSticker(observe.host, {
-      message: sticker, archiveChatId: 'group@g.us', identityIds: ['ada'],
-      scopeIds: ['scope'], now: new Date(), intent: 'offer'
-    })).reason).toBe('observe-only');
-    expect(observe.calls).toEqual([]);
     const { host: gateway, calls } = host(['ada']);
     expect((await decideArchivedSticker(gateway, {
       message: { ...sticker, messageType: 'document' }, archiveChatId: 'group@g.us', identityIds: ['ada'],
