@@ -4,8 +4,7 @@ import type {
   GroupCapabilities,
   GroupControlReadOptions,
   GroupMetadataSnapshot,
-  TransportAdapter,
-  TransportPrivateProbeHealthReport
+  TransportAdapter
 } from '../../platform/transport/transportTypes';
 import {
   nativeControlStates,
@@ -25,7 +24,6 @@ type GroupLiveDetailTransport = Pick<TransportAdapter,
   | 'getGroupCapabilities'
   | 'getKnownContacts'
   | 'getCurrentBotWid'
-  | 'getPrivateProbeStatuses'
   | 'canSendGroupHistoryBundle'
 > & Partial<Pick<TransportAdapter, 'getCommunityLinkedGroups' | 'operateNativeGroupSettings'>>;
 
@@ -39,7 +37,6 @@ export interface GroupLiveDetailResult {
   contacts: NativeControlIdentitySnapshot['contacts'];
   botIdentityId?: string | undefined;
   nativeControls?: ReturnType<typeof nativeControlStates> | undefined;
-  privateProbes?: TransportPrivateProbeHealthReport | undefined;
   liveWarnings?: string[] | undefined;
   liveError?: string | undefined;
 }
@@ -52,7 +49,7 @@ export async function groupLiveDetail(input: {
   includeDirectory?: boolean | undefined;
 }): Promise<GroupLiveDetailResult> {
   // Keep optional enrichment from competing with fail-closed role evidence for
-  // the stable transport lane or host resources during Web degradation.
+  // the stable transport lane or host resources.
   const required = await resolveRequiredEvidence(
     input,
     Date.now() + REQUIRED_LIVE_DETAIL_TIMEOUT_MS
@@ -74,7 +71,6 @@ export async function groupLiveDetail(input: {
         identity,
         capabilities,
         parentRole: required.parent.role,
-        privateProbeStatuses: optional.privateProbes?.probes,
         targetFeatures: {
           groupHistoryBundleSend: optional.groupHistoryBundleSend,
           socketGroupWorkflow: Boolean(input.transport.operateNativeGroupSettings)
@@ -92,7 +88,6 @@ export async function groupLiveDetail(input: {
     contacts: optional.contacts,
     ...(identity?.botIdentityId ? { botIdentityId: identity.botIdentityId } : {}),
     ...(nativeControls ? { nativeControls } : {}),
-    ...(optional.privateProbes ? { privateProbes: optional.privateProbes } : {}),
     ...(warnings.length ? { liveWarnings: warnings } : {}),
     ...(required.errors.length ? { liveError: requiredLiveDetailError(required.errors) } : {})
   };
@@ -227,23 +222,13 @@ async function resolveOptionalEvidence(
 ): Promise<{
   status: GroupInspectionSummary | null;
   contacts: NativeControlIdentitySnapshot['contacts'];
-  privateProbes: TransportPrivateProbeHealthReport | undefined;
   groupHistoryBundleSend: boolean | undefined;
   warnings: string[];
 }> {
   const warnings: string[] = [];
   const contactIdentity = resolveOptionalContactIdentity(input, deadline, warnings);
-  const privateProbes = captureLiveDetailEvidence(
-    'private probes',
-    input.transport.getPrivateProbeStatuses
-      ? input.transport.getPrivateProbeStatuses()
-      : Promise.reject(new Error('the selected transport does not expose private WhatsApp Web probe status')),
-    deadline,
-    OPTIONAL_LIVE_DETAIL_TIMEOUT_MS,
-    warnings
-  );
-  const historyGate = resolveOptionalGroupHistoryGate(input, privateProbes, deadline, warnings);
-  const [statusResult, contacts, privateProbesResult, groupHistoryBundleSend] = await Promise.all([
+  const historyGate = resolveOptionalGroupHistoryGate(input, deadline, warnings);
+  const [statusResult, contacts, groupHistoryBundleSend] = await Promise.all([
     captureLiveDetailEvidence(
       'cached status',
       input.getCachedStatus(),
@@ -252,14 +237,12 @@ async function resolveOptionalEvidence(
       warnings
     ),
     contactIdentity,
-    privateProbes,
     historyGate
   ]);
 
   return {
     status: statusResult.ok ? statusResult.value : null,
     contacts,
-    privateProbes: privateProbesResult.ok ? privateProbesResult.value : undefined,
     groupHistoryBundleSend,
     warnings
   };
@@ -356,16 +339,12 @@ async function resolveOptionalStableContacts(
   };
 }
 
+/** Whether the account may send history to members it adds: WhatsApp's rollout flags and the group's share mode. */
 async function resolveOptionalGroupHistoryGate(
   input: Pick<Parameters<typeof resolveOptionalEvidence>[0], 'chatId' | 'transport'>,
-  privateProbes: Promise<LiveDetailEvidence<TransportPrivateProbeHealthReport>>,
   deadline: number,
   warnings: string[]
 ): Promise<boolean | undefined> {
-  const report = await privateProbes;
-  if (!report.ok || !groupHistoryPrivateProbesAvailable(report.value)) {
-    return undefined;
-  }
   const historyGate = await captureLiveDetailEvidence(
     'group history sender gate',
     input.transport.canSendGroupHistoryBundle(input.chatId),
@@ -374,15 +353,6 @@ async function resolveOptionalGroupHistoryGate(
     warnings
   );
   return historyGate.ok ? historyGate.value : undefined;
-}
-
-function groupHistoryPrivateProbesAvailable(report: TransportPrivateProbeHealthReport): boolean {
-  const available = new Set(
-    report.probes
-      .filter((probe) => probe.status === 'available')
-      .map((probe) => probe.id)
-  );
-  return available.has('group.historyBundle.check');
 }
 
 type LiveDetailEvidence<T> =

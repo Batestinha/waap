@@ -135,7 +135,7 @@ Whatsmeow device state is stored in the configured SQL store. WhatsApp Web Local
 /app/data/wwebjs_auth/sessions/<WHATSAPP_SESSION_ID>
 ```
 
-Custom `WA_LOCAL_AUTH_PATH` values are allowed for the Web feature provider, but they still belong to the selected linked-device session. There is no profile-scoped legacy LocalAuth path, and LocalAuth is not the owner of whatsmeow device state.
+Custom `WA_LOCAL_AUTH_PATH` values are allowed for the console viewer's WhatsApp Web profile, but they still belong to the selected linked-device session. There is no profile-scoped legacy LocalAuth path, and LocalAuth is not the owner of whatsmeow device state.
 
 ## Shared Database
 

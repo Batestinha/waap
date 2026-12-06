@@ -46,7 +46,7 @@ export async function operateOperatorChat(
     }
     if (!transport.operateChat) throw new Error('This account cannot vote in the selected poll with its available providers.');
   }
-  if (!transport.operateChat) throw new Error('This conversation operation requires a linked WhatsApp Web feature provider.');
+  if (!transport.operateChat) throw new Error('This account\'s WhatsApp session cannot run conversation operations.');
   return transport.operateChat(chatId, operation);
 }
 

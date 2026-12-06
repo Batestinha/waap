@@ -24,7 +24,9 @@ function checks() {
     restoreRuntime: vi.fn(async (_sessionId: string) => {}),
     probes: vi.fn(async (): Promise<unknown> => health()),
     viewport: vi.fn(async (_sessionId: string, ..._rest: unknown[]): Promise<ViewportResult> => ({ build: firstBuild, status: 'passed', detail: '' })),
-    probeReadyWait: { limitMs: 20, pollMs: 5 } };
+    probeReadyWait: { limitMs: 20, pollMs: 5 },
+    // The monitor's probe logic, exercised with the probe the bots' Web provider used to need.
+    probeIds: ['group.historyBundle.check'] as string[] | undefined };
 }
 
 function makeLiveChecksDue(state: ReturnType<typeof emptyReport>) {
@@ -32,6 +34,20 @@ function makeLiveChecksDue(state: ReturnType<typeof emptyReport>) {
 }
 
 describe('WABP WhatsApp Web compatibility checks', () => {
+  it('reads no runtime probes and clears old probe issues once no Web probe is monitored', async () => {
+    const runners = { ...checks(), probeIds: undefined };
+    const previous = emptyReport();
+    previous.accounts = [{ ...target('test'), expectedProbes: ['group.historyBundle.check'], viewportBuild: null, viewportLanguages: [],
+      probesBuild: firstBuild, probeSource: 'runtime', checkedAt: 0,
+      issues: { 'probe:group.historyBundle.check': 'missing', probeSession: 'stale' } }];
+    const state = await checkWebCompatibility(previous, [{ ...target('test'), designated: true }], runners, signal);
+    expect(runners.probes).not.toHaveBeenCalled();
+    expect(runners.prepareRuntime).toHaveBeenCalledOnce();
+    expect(runners.viewport).toHaveBeenCalledWith('test', signal, false, undefined);
+    expect(state.accounts[0]).toMatchObject({ expectedProbes: [], probesBuild: null, viewportBuild: firstBuild, issues: {} });
+    expect(compatibilityIncidents(state).filter(incident => incident.id.includes(':probe'))).toEqual([]);
+  });
+
   it('borrows only the designated bot around both live checks and returns it on cancellation', async () => {
     const runners = checks();
     const targets = [target('monitored'), { ...target('dedicated'), designated: true as const }];

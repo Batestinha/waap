@@ -4,16 +4,33 @@ import type { NormalizedMessage } from './transportTypes';
 type Baileys = typeof import('@whiskeysockets/baileys');
 export type ReadLinkedGroupHistory = (group: string, limit: number) => Promise<{ account: string; messages: NormalizedMessage[] }>;
 
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+/** The stanza ID of a serialized group message ID (fromMe_chat_stanza_participant). */
+function stanzaId(serialized: string, group: string): string | undefined {
+  const prefix = /^(true|false)_/.exec(serialized)?.[0];
+  if (!prefix || !serialized.startsWith(prefix + group + '_')) return undefined;
+  const id = serialized.slice(prefix.length + group.length + 1).split('_')[0];
+  return id && /^[A-Za-z0-9]+$/.test(id) ? id : undefined;
 }
 
-function wid(value: unknown): string | undefined {
-  const serialized = typeof value === 'string' ? value : record(value)?._serialized ?? record(value)?.$1;
-  return typeof serialized === 'string' ? serialized : undefined;
+/**
+ * Ordinary text the same account's native whatsmeow session received or sent live in the group. Only unedited,
+ * plain content messages qualify; history, media, edits and system notices do not.
+ */
+function nativeGroupTextMessage(baileys: Baileys, msg: NormalizedMessage, group: string, ownGroupJid: string): WAMessage | undefined {
+  if (msg.transportProviderId !== 'whatsmeow' || msg.chatId !== group || msg.type !== 'chat' || msg.hasMedia ||
+      msg.isHistoryMessage || msg.historyBundleMessageId || msg.historyBundleSenderWid || !msg.body ||
+      (msg.archive && (msg.archive.observationKind ?? 'content') !== 'content') || msg.archive?.mutation ||
+      !(msg.timestamp instanceof Date) || Number.isNaN(msg.timestamp.getTime())) return undefined;
+  const id = stanzaId(msg.id, group);
+  const participant = msg.fromMe ? ownGroupJid : msg.authorWid;
+  if (!id || !participant || (msg.id.startsWith('true_') !== msg.fromMe)) return undefined;
+  const author = baileys.jidNormalizedUser(participant.replace(/@c\.us$/, '@s.whatsapp.net'));
+  if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(author)) return undefined;
+  return { key: { remoteJid: group, id, fromMe: msg.fromMe, participant: author },
+    messageTimestamp: Math.floor(msg.timestamp.getTime() / 1000), status: 2, message: { conversation: msg.body } };
 }
 
-/** Recover ordinary text from the same account's live WhatsApp Web chat. Ignore partial/archive projections. */
+/** Recover ordinary text from the same account's live linked chat. Ignore partial/archive projections. */
 export function linkedGroupTextMessages(
   baileys: Baileys, socket: WASocket, group: string, source: Awaited<ReturnType<ReadLinkedGroupHistory>>, ownGroupJid: string
 ): WAMessage[] {
@@ -23,26 +40,8 @@ export function linkedGroupTextMessages(
   if (!source.account || !own.includes(normalized(source.account))) return [];
   const rows: WAMessage[] = [];
   for (const msg of source.messages) {
-    if (msg.transportProviderId !== 'web' || msg.chatId !== group || msg.type !== 'chat' ||
-        msg.isHistoryMessage || msg.historyBundleMessageId || msg.historyBundleSenderWid) continue;
-    const raw = record(msg.raw);
-    const data = record(raw?._data);
-    const key = record(raw?.id);
-    if (!raw || !data || !key || typeof key.id !== 'string' || !key.id || wid(key.remote) !== group ||
-        typeof key.fromMe !== 'boolean' || key.fromMe !== raw.fromMe || raw.fromMe !== msg.fromMe ||
-        wid(msg.fromMe ? raw.to : raw.from) !== group || raw.type !== 'chat' || data.type !== 'chat' ||
-        typeof raw.body !== 'string' || !raw.body || raw.body !== data.body || raw.body !== msg.body ||
-        !Number.isSafeInteger(raw.timestamp) || raw.timestamp !== data.t || (msg.fromMe && !(typeof raw.ack === 'number' && raw.ack >= 1)) ||
-        raw.isEphemeral || raw.hasMedia || raw.isStatus || data.isEphemeral || data.ephemeralDuration || data.ephemeralStartTimestamp ||
-        data.isViewOnce || data.viewOnce || data.isUnsentMedia || data.isRevoked || data.isHistoryMessage ||
-        data.groupHistoryIndividualMessageInfo || data.groupHistoryBundleMessageKey ||
-        data.latestEditMsgKey || data.lastEditTimestamp || data.isNewsletterMsg || data.messageAddOnDurationInSecs) continue;
-    const participant = msg.fromMe ? ownGroupJid : wid(key.participant) ?? wid(raw.author);
-    if (!participant) continue;
-    const author = normalized(participant);
-    if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(author)) continue;
-    rows.push({ key: { remoteJid: group, id: key.id, fromMe: msg.fromMe, participant: author },
-      messageTimestamp: Number(raw.timestamp), status: 2, message: { conversation: raw.body } });
+    const row = nativeGroupTextMessage(baileys, msg, group, ownGroupJid);
+    if (row) rows.push(row);
   }
   return rows;
 }

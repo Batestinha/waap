@@ -159,16 +159,6 @@ export const nativeAccountOperation = z
   });
 
 export type NativeAccountOperation = z.infer<typeof nativeAccountOperation>;
-export const isWebNativeAccountOperation = (op: NativeAccountOperation) =>
-  [
-    'about.legacySet',
-    'status.audience.saved',
-    'status.audience.set',
-    'channel.delete',
-    'channel.inviteAdmin',
-    'channel.revokeAdminInvite',
-    'channel.demoteAdmin'
-  ].includes(op.kind);
 export const nativeAccountReadOperations = new Set<NativeAccountOperation['kind']>([
   'status.audience.saved',
   'timer.read',

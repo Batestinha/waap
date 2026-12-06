@@ -16,7 +16,7 @@ An operator can turn each control type off for an account on its **Delivery** se
 | Multiple selections, group menus, explicit text or actual polls | The engine uses its existing input and delivery paths. |
 | Formal confirmation | One Confirm button wherever it can be sent; a typed `CONFIRM` always works too. Otherwise the person types `CONFIRM`. `confirmationMode` is deprecated and ignored. |
 | Form | The recipient gets a native ChoicePicker form. If no connected provider can send it, the flow asks for the same fields in order. |
-| Options with pictures | Give every option an `imageId` (and optionally a `description`): two to ten such options appear as a carousel, one card per option. The linked Web provider must resolve the images in the destination chat; otherwise the ordinary choice menu runs. `step.carousel` still works but is deprecated. |
+| Options with pictures | Give every option an `imageId` (and optionally a `description`): two to ten such options appear as a carousel, one card per option. The bot's native session must still hold the image messages it saw in the destination chat (they are kept in memory, so not across a bot restart); otherwise the ordinary choice menu runs. `step.carousel` still works but is deprecated. |
 
 A choice menu freezes its offered IDs, original values and destination before dispatch. The engine correlates the response to the runtime binding, sender, chat, parent stanza and current step delivery. Android may return a template-button response for a native quick reply. Late taps from a prior visit and archive replay cannot advance the flow. An uncertain send holds the existing prompt for reconciliation using its original parent or a validated recipient reply.
 

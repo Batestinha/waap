@@ -62,24 +62,31 @@ function directUser(baileys: Baileys, jid: string): string | undefined {
   return user;
 }
 
-// Read the current group's own server response, including join times and previous shares.
-// The general Baileys groupMetadata projection discards both fields.
-export async function readGroupHistoryAudience(
-  baileys: Baileys, socket: WASocket, group: string, requested: readonly string[], now: number, messages: readonly WAMessage[] = [], addStartedAt?: number
-): Promise<GroupHistoryAudience | null | undefined> {
-  if (!/^\d+(?:-\d+)?@g\.us$/.test(group) || !requested.length) return undefined;
-  const readProps = async (attrs: Record<string, string>) => properties(baileys, await socket.query({
+const GROUP_JID = /^\d+(?:-\d+)?@g\.us$/;
+
+function readHistoryProps(baileys: Baileys, socket: WASocket, attrs: Record<string, string>) {
+  return socket.query({
     tag: 'iq', attrs: { to: baileys.S_WHATSAPP_NET, xmlns: 'abt', type: 'get' },
     content: [{ tag: 'props', attrs }]
-  }, 10_000));
-  const account = await readProps({ protocol: '1' });
-  const accountFlag = addStartedAt === undefined ? POST_JOIN_ACCOUNT : ADD_ACCOUNT;
-  const groupFlag = addStartedAt === undefined ? POST_JOIN_GROUP : ADD_GROUP;
-  if (!enabled(account.get(accountFlag)) && !enabled((await readProps({ group })).get(groupFlag))) return null;
+  }, 10_000).then((result) => properties(baileys, result));
+}
+
+interface HistoryPolicy { maxMessages: number; windowSeconds: number; newMemberWindow: number }
+
+/** WhatsApp's rollout flags and limits for sending history to added (or, without `adding`, newly joined) members. */
+async function readHistoryPolicy(baileys: Baileys, socket: WASocket, group: string, adding: boolean): Promise<HistoryPolicy | null> {
+  const account = await readHistoryProps(baileys, socket, { protocol: '1' });
+  const accountFlag = adding ? ADD_ACCOUNT : POST_JOIN_ACCOUNT;
+  const groupFlag = adding ? ADD_GROUP : POST_JOIN_GROUP;
+  if (!enabled(account.get(accountFlag)) && !enabled((await readHistoryProps(baileys, socket, { group })).get(groupFlag))) return null;
   const maxMessages = Math.min(100, limit(account.get(MESSAGE_LIMIT), 100));
   const windowSeconds = Math.min(14 * DAY, limit(account.get(HISTORY_WINDOW), 30 * DAY));
   const newMemberWindow = limit(account.get(NEW_MEMBER_WINDOW), 30 * DAY);
-  if (!maxMessages || !windowSeconds || !newMemberWindow) return null;
+  return maxMessages && windowSeconds && newMemberWindow ? { maxMessages, windowSeconds, newMemberWindow } : null;
+}
+
+/** The group's own server record and this account's participant row, when the group can carry shared history. */
+async function readHistoryGroup(baileys: Baileys, socket: WASocket, group: string) {
   const iq: BinaryNode = await socket.query({ tag: 'iq', attrs: { to: group, xmlns: 'w:g2', type: 'get' },
     content: [{ tag: 'query', attrs: { request: 'interactive' } }] }, 10_000);
   const metadata = baileys.getBinaryNodeChild(iq, 'group');
@@ -89,12 +96,41 @@ export async function readGroupHistoryAudience(
   const own = new Set([socket.user?.id, socket.user?.lid, socket.authState.creds.me?.id, socket.authState.creds.me?.lid]
     .filter((id): id is string => !!id).map(id => baileys.jidNormalizedUser(id)));
   const participants = baileys.getBinaryNodeChildren(metadata, 'participant');
+  const sender = participants.find(node => [node.attrs.jid, node.attrs.phone_number, node.attrs.lid]
+    .some(id => id && own.has(baileys.jidNormalizedUser(id))));
+  // Members other than admins share history only where the group lets every member share it.
+  if (!sender || (!['admin', 'superadmin'].includes(sender.attrs.type ?? '') &&
+      (baileys.getBinaryNodeChild(metadata, 'default_sub_group') ||
+       baileys.getBinaryNodeChildString(metadata, 'member_share_group_history_mode') !== 'all_member_share'))) return undefined;
+  return { metadata, participants, own };
+}
+
+/**
+ * Whether this account may send recent history to members it adds to a group: WhatsApp has rolled the feature out
+ * to the account or the group, and the account is an admin or the group lets every member share history.
+ */
+export async function canSendAddedGroupHistory(baileys: Baileys, socket: WASocket, group: string): Promise<boolean> {
+  if (!GROUP_JID.test(group)) return false;
+  return Boolean(await readHistoryPolicy(baileys, socket, group, true) && await readHistoryGroup(baileys, socket, group));
+}
+
+// Read the current group's own server response, including join times and previous shares.
+// The general Baileys groupMetadata projection discards both fields.
+export async function readGroupHistoryAudience(
+  baileys: Baileys, socket: WASocket, group: string, requested: readonly string[], now: number, messages: readonly WAMessage[] = [], addStartedAt?: number
+): Promise<GroupHistoryAudience | null | undefined> {
+  if (!GROUP_JID.test(group) || !requested.length) return undefined;
+  const policy = await readHistoryPolicy(baileys, socket, group, addStartedAt !== undefined);
+  if (!policy) return null;
+  const { maxMessages, windowSeconds, newMemberWindow } = policy;
+  const record = await readHistoryGroup(baileys, socket, group);
+  if (!record) return undefined;
+  const { metadata, participants, own } = record;
   const aliases = new Map<string, string>();
   const members = new Map<string, BinaryNode>();
-  let sender: BinaryNode | undefined;
   for (const node of participants) {
     const ids = [node.attrs.jid, node.attrs.phone_number, node.attrs.lid].filter((id): id is string => !!id);
-    if (ids.some(id => own.has(baileys.jidNormalizedUser(id)))) { sender = node; continue; }
+    if (ids.some(id => own.has(baileys.jidNormalizedUser(id)))) continue;
     if (!ids.length || ids.some(id => !directUser(baileys, id))) continue;
     const primary = directUser(baileys, node.attrs.jid!)!;
     if (members.has(primary)) return undefined;
@@ -105,10 +141,6 @@ export async function readGroupHistoryAudience(
       aliases.set(alias, primary);
     }
   }
-  if (!sender) return undefined;
-  if (!['admin', 'superadmin'].includes(sender.attrs.type ?? '') &&
-      (baileys.getBinaryNodeChild(metadata, 'default_sub_group') ||
-       baileys.getBinaryNodeChildString(metadata, 'member_share_group_history_mode') !== 'all_member_share')) return undefined;
   const receivers = new Set<string>();
   let joinTime = now;
   for (const id of requested) {

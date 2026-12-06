@@ -134,6 +134,11 @@ var supportedMethods = []string{
 	"getGroupInviteCode",
 	"revokeGroupInvite",
 	"leaveGroup",
+	"operateChat",
+	"operateContact",
+	"canRenderNativeCarousel",
+	"sendNativeWebMessage",
+	"sendScheduledEvent",
 }
 
 type Config struct {
@@ -173,6 +178,7 @@ type Server struct {
 	started                bool
 	knownChats             *nativeChatList
 	messages               map[string][]journalMessage
+	receipts               messageReceiptLedger
 	messageObservations    map[string]*messageObservationState
 	groupSettingsMu        sync.Mutex
 	contactSaveMu          sync.Mutex
@@ -303,6 +309,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/account/native", s.handleNativeAccount)
 	mux.HandleFunc("POST /v1/contacts/settings", s.handleNativeContactSettings)
 	mux.HandleFunc("POST /v1/chats/settings", s.handleNativeChatSettings)
+	mux.HandleFunc("POST /v1/chats/operate", s.handleChatOperation)
+	mux.HandleFunc("POST /v1/send/event", s.handleSendEvent)
+	mux.HandleFunc("POST /v1/events/respond", s.handleEventResponse)
+	mux.HandleFunc("POST /v1/events/edit", s.handleEventEdit)
+	mux.HandleFunc("POST /v1/send/carousel", s.handleSendCarousel)
+	mux.HandleFunc("POST /v1/messages/carousel-images", s.handleCarouselImages)
 	mux.HandleFunc("POST /v1/groups/settings/workflow", s.handleNativeGroupWorkflow)
 	mux.HandleFunc("POST /v1/stickers/favorites", s.handleFavoriteStickers)
 	mux.HandleFunc("GET /v1/stickers/favorites", s.handleFavoriteStickerList)
@@ -3092,6 +3104,7 @@ func (s *Server) health(ctx context.Context) rpc.HealthResponse {
 		if !client.Store.LID.IsEmpty() {
 			response.LID = client.Store.LID.String()
 		}
+		response.BusinessAccount = isBusinessAccount(client)
 	}
 	s.mu.Unlock()
 	response.DisplayName = currentClientDisplayName(ctx, client)
@@ -3225,6 +3238,9 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
 	case *events.Message:
 		s.observeWhatsAppMessage(event)
+	case *events.Receipt:
+		s.receipts.note(event)
+		s.publish(rpc.Event{Type: "raw", RawType: reflect.TypeOf(evt).String()})
 	case *events.HistorySync:
 		s.storeHistorySync(event)
 		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})

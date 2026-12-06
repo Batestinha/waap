@@ -8,8 +8,7 @@ import type {
   GroupCapabilities,
   GroupControlReadOptions,
   GroupMetadataSnapshot,
-  TransportAdapter,
-  TransportPrivateProbeHealthReport
+  TransportAdapter
 } from '../src/platform/transport/transportTypes';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
@@ -28,7 +27,6 @@ describe('account runtime group live detail', () => {
     });
     const getGroupCapabilities = vi.fn(async () => capabilities());
     const getKnownContacts = vi.fn(async () => []);
-    const getPrivateProbeStatuses = vi.fn(async () => privateProbeReport());
     const canSendGroupHistoryBundle = vi.fn(async () => true);
     const detailPromise = groupLiveDetail({
       chatId: CHAT_ID,
@@ -40,7 +38,6 @@ describe('account runtime group live detail', () => {
         },
         getGroupCapabilities,
         getKnownContacts,
-        getPrivateProbeStatuses,
         canSendGroupHistoryBundle
       }),
       identities: identities()
@@ -50,7 +47,6 @@ describe('account runtime group live detail', () => {
     await Promise.resolve();
     expect(getGroupCapabilities).not.toHaveBeenCalled();
     expect(getKnownContacts).not.toHaveBeenCalled();
-    expect(getPrivateProbeStatuses).not.toHaveBeenCalled();
     expect(canSendGroupHistoryBundle).not.toHaveBeenCalled();
 
     releaseMetadata();
@@ -58,7 +54,6 @@ describe('account runtime group live detail', () => {
 
     expect(getGroupCapabilities).not.toHaveBeenCalled();
     expect(getKnownContacts).toHaveBeenCalled();
-    expect(getPrivateProbeStatuses).toHaveBeenCalled();
     expect(canSendGroupHistoryBundle).toHaveBeenCalledWith(CHAT_ID);
     expect(detail.capabilities).toMatchObject({
       botIsMember: true,
@@ -225,7 +220,7 @@ describe('account runtime group live detail', () => {
       isSuperAdmin: true,
       controlId: 'community.dismantle'
     }
-  ])('keeps the $name dismantle control usable when optional Web evidence hangs', async ({
+  ])('keeps the $name dismantle control usable when optional evidence hangs', async ({
     metadata: liveMetadata,
     isSuperAdmin,
     controlId
@@ -243,7 +238,6 @@ describe('account runtime group live detail', () => {
           isSuperAdmin
         }],
         getKnownContacts: async () => never,
-        getPrivateProbeStatuses: async () => never,
         canSendGroupHistoryBundle: async () => never
       }),
       identities: identities()
@@ -261,9 +255,6 @@ describe('account runtime group live detail', () => {
     expect(detail.liveError).toBeUndefined();
     expect(detail.liveWarnings).toEqual(expect.arrayContaining([
       expect.stringContaining('contacts:'),
-      expect.stringContaining('private probes:')
-    ]));
-    expect(detail.liveWarnings).not.toEqual(expect.arrayContaining([
       expect.stringContaining('group history sender gate:')
     ]));
     expect(controlState(detail, controlId)?.availability).toMatchObject({
@@ -361,7 +352,6 @@ function transport(overrides: Partial<TransportAdapter> = {}): TransportAdapter 
     getGroupCapabilities: async () => capabilities(),
     getKnownContacts: async () => [],
     getCurrentBotWid: async () => BOT_WID,
-    getPrivateProbeStatuses: async () => privateProbeReport(),
     canSendGroupHistoryBundle: async () => true,
     ...overrides
   } as TransportAdapter;
@@ -398,21 +388,6 @@ function capabilities(): GroupCapabilities {
     canManageInvite: true,
     canSetSubject: true,
     canSetDescription: true
-  };
-}
-
-function privateProbeReport(): TransportPrivateProbeHealthReport {
-  return {
-    generatedAt: '2026-09-01T00:00:00.000Z',
-    sessionReadyState: 'ready',
-    probes: ['group.historyBundle.check'].map((id) => ({
-      id,
-      risk: id.endsWith('.send') ? 'mutation' : 'read-only',
-      modules: ['mock'],
-      fallback: 'unsupported',
-      status: 'available',
-      lastCheckedAt: '2026-09-01T00:00:00.000Z'
-    }))
   };
 }
 

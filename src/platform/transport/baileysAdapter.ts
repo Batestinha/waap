@@ -7,6 +7,7 @@ import pino from 'pino';
 import type {
   AnyMessageContent,
   BaileysEventMap,
+  BinaryNode,
   ConnectionState,
   GroupMetadata,
   WASocket,
@@ -50,6 +51,7 @@ import {
 import type {
   AddParticipantsWithHistoryOptions,
   AddParticipantsWithHistoryResult,
+  AddParticipantWithHistoryResult,
   AddParticipantResult,
   RequiredGroupCreatorAddResult,
   RequiredGroupCreatorAddClaim,
@@ -127,11 +129,18 @@ import {
 import { readBaileysTrustedContactPrivacyToken } from './baileysTrustedContactToken';
 import type { ReadLinkedGroupHistory } from './baileysGroupHistorySource';
 import { sendBaileysGroupHistory } from './baileysGroupHistorySender';
-import { groupHistoryMessageCount, skippedGroupHistoryBundle, type PrepareAddedGroupHistory, type SendGroupHistoryBundleOptions } from './groupHistoryBundle';
+import { canSendAddedGroupHistory } from './baileysGroupHistory';
+import { observeTransportRateLimit } from './transportRateLimitObservation';
+import {
+  groupHistoryMessageCount, skippedGroupHistoryBundle, type PrepareAddedGroupHistory, type SendGroupHistoryBundleOptions,
+  type SendGroupHistoryBundleResult
+} from './groupHistoryBundle';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 import { observeCreatedGroupParticipantRateLimit } from './transportRateLimitObservation';
 
 type BaileysModule = typeof import('@whiskeysockets/baileys');
+/** One participant row of a Baileys group participant update; `content` is the server's participant node. */
+type BaileysParticipantMutationRow = { status?: string | number | undefined; content?: BinaryNode | undefined };
 type BaileysSocketConfig = Parameters<BaileysModule['makeWASocket']>[0];
 type BaileysPasskeyAssertionSigner = NonNullable<BaileysSocketConfig['signPasskeyAssertion']>;
 type BaileysPairingUpdate = BaileysEventMap['pairing.update'];
@@ -1260,8 +1269,10 @@ export class BaileysAdapter implements TransportAdapter {
     return this.unsupported('addRequiredGroupCreatorOnce (owned by whatsmeow)');
   }
 
-  async canSendGroupHistoryBundle(_chatId: string): Promise<boolean> {
-    return false;
+  async canSendGroupHistoryBundle(chatId: string): Promise<boolean> {
+    if (!chatId.endsWith('@g.us')) return false;
+    const socket = await this.requireReadySocket();
+    return canSendAddedGroupHistory(await this.importBaileys(), socket, requireBaileysGroupJid(chatId));
   }
 
   readonly prepareAddedGroupHistory: PrepareAddedGroupHistory = async (accountWid) => {
@@ -1290,8 +1301,92 @@ export class BaileysAdapter implements TransportAdapter {
     ));
   }
 
-  addParticipantsWithHistory(_chatId: string, _participantWids: string[], _options: AddParticipantsWithHistoryOptions): Promise<AddParticipantsWithHistoryResult> {
-    return this.unsupported('addParticipantsWithHistory');
+  /**
+   * Adds members and sends them the group's recent messages, as WhatsApp does when an admin adds someone with history.
+   * A member who cannot be added directly (403) gets an invitation instead, and no history.
+   */
+  async addParticipantsWithHistory(
+    chatId: string,
+    participantWids: string[],
+    options: AddParticipantsWithHistoryOptions
+  ): Promise<AddParticipantsWithHistoryResult> {
+    const requested = [...new Set(participantWids)];
+    if (!requested.length) return { chatId, participants: [] };
+    if (!await this.canSendGroupHistoryBundle(chatId)) throw new Error('WhatsApp group-history sender is not enabled for this group.');
+    const count = groupHistoryMessageCount(options.selectedMessageCount);
+    // Check the sender before the first membership change.
+    const share = await this.prepareAddedGroupHistory(await this.getCurrentBotWid());
+    const addedAfter = Math.floor(Date.now() / 1000);
+    const participants: AddParticipantWithHistoryResult[] = [];
+    let rateLimit: TransportRateLimitError | undefined;
+    for (const participantWid of requested) {
+      let row: BaileysParticipantMutationRow | undefined;
+      try {
+        row = (await this.updateParticipants(chatId, [participantWid], 'add', true))[0];
+      } catch (error) {
+        rateLimit = findTransportRateLimitError(error) ?? undefined;
+        if (!rateLimit) throw error;
+        participants.push({ participantWid, code: 429, message: rateLimit.message, isInviteV4Sent: false, historyRequested: false });
+        break;
+      }
+      const code = Number(row?.status ?? 200);
+      const result: AddParticipantWithHistoryResult = { participantWid, code: Number.isFinite(code) ? code : 200, isInviteV4Sent: false, historyRequested: false };
+      if (result.code === 403 && options.autoSendInviteV4 !== false) {
+        try {
+          result.isInviteV4Sent = await this.sendGroupInviteV4(chatId, participantWid, row?.content, options.comment);
+        } catch (error) {
+          result.message = `Not added. The invitation was not sent: ${errorMessage(error)}`;
+        }
+      }
+      participants.push(result);
+    }
+    for (const participantWid of requested.slice(participants.length)) {
+      participants.push({ participantWid, isInviteV4Sent: false, historyRequested: false });
+    }
+    const added = participants.filter((participant) => participant.code === 200).map((participant) => participant.participantWid);
+    let history: SendGroupHistoryBundleResult | undefined;
+    let historyFailure: string | undefined;
+    if (added.length && !rateLimit) {
+      try {
+        // The audience check reads the group's server record, so it only counts members the add really joined.
+        const delivered = await share(chatId, added, count, addedAfter);
+        if (!delivered.skippedReason && delivered.historyReceiverCount === added.length) {
+          history = { ...delivered, requestedParticipantWids: added };
+        } else {
+          historyFailure = delivered.skippedReason ?? 'incomplete recipient confirmation';
+        }
+      } catch (error) {
+        // The members were added; report that even when the history could not be confirmed.
+        rateLimit = findTransportRateLimitError(error) ?? undefined;
+        historyFailure = errorMessage(error);
+      }
+    }
+    const result: AddParticipantsWithHistoryResult = {
+      chatId,
+      participants: participants.map((participant) => ({
+        ...participant,
+        ...(participant.code === 200 && historyFailure ? { message: `Added. History delivery unconfirmed: ${historyFailure}` } : {}),
+        historyRequested: history !== undefined && added.includes(participant.participantWid)
+      })),
+      ...(history ? { history } : {})
+    };
+    return rateLimit ? observeTransportRateLimit(result, rateLimit) : result;
+  }
+
+  /** Sends the invitation WhatsApp offers when a member's privacy settings refuse a direct add. */
+  private async sendGroupInviteV4(chatId: string, participantWid: string, content: BinaryNode | undefined, comment?: string): Promise<boolean> {
+    const baileys = await this.importBaileys();
+    const request = content ? baileys.getBinaryNodeChild(content, 'add_request') : undefined;
+    const inviteCode = request?.attrs.code;
+    const inviteExpiration = Number(request?.attrs.expiration);
+    if (!inviteCode || !Number.isSafeInteger(inviteExpiration)) return false;
+    const socket = await this.requireReadySocket();
+    const group = requireBaileysGroupJid(chatId);
+    const subject = (await socket.groupMetadata(group)).subject;
+    await socket.sendMessage(requireBaileysJid(participantWid), {
+      groupInvite: { jid: group, inviteCode, inviteExpiration, subject, text: comment ?? '' }
+    });
+    return true;
   }
 
   async removeParticipant(chatId: string, participantWid: string): Promise<void> {
@@ -2122,15 +2217,17 @@ export class BaileysAdapter implements TransportAdapter {
     return metadata;
   }
 
+  /** `keepRefusals` returns refused rows (such as a 403 for a member who must be invited) instead of throwing. */
   private async updateParticipants(
     chatId: string,
     participantWids: string[],
-    action: 'add' | 'remove' | 'promote' | 'demote'
-  ): Promise<Array<{ status?: string | number | undefined }>> {
+    action: 'add' | 'remove' | 'promote' | 'demote',
+    keepRefusals = false
+  ): Promise<BaileysParticipantMutationRow[]> {
     const participantJids = participantWids.map(requireBaileysGroupParticipantJid);
     const socket = await this.requireReadySocket();
     const method = baileysParticipantMutationMethod(action);
-    let results: Array<{ status?: string | number | undefined }>;
+    let results: BaileysParticipantMutationRow[];
     try {
       results = await socket.groupParticipantsUpdate(
         requireBaileysJid(chatId),
@@ -2140,7 +2237,7 @@ export class BaileysAdapter implements TransportAdapter {
     } catch (error) {
       throw normalizeBaileysRateLimitCause(method, error, 'rejected');
     }
-    validateBaileysParticipantMutationResults(method, results, participantJids.length);
+    validateBaileysParticipantMutationResults(method, results, participantJids.length, keepRefusals);
     return results;
   }
 
@@ -4376,7 +4473,8 @@ function baileysParticipantMutationMethod(
 function validateBaileysParticipantMutationResults(
   method: BaileysParticipantMutationMethod,
   results: Array<{ status?: string | number | undefined }>,
-  expectedResultCount: number
+  expectedResultCount: number,
+  keepRefusals = false
 ): void {
   if (results.length !== expectedResultCount) {
     throw new Error(
@@ -4397,7 +4495,7 @@ function validateBaileysParticipantMutationResults(
     throw new Error(`Baileys returned an invalid participant result for ${method}.`);
   }
   const rejected = statuses.find(({ statusCode }) => statusCode !== 200);
-  if (rejected) {
+  if (rejected && !keepRefusals) {
     throw new Error(
       `WhatsApp rejected ${method} with status ${rejected.statusCode}.`
     );

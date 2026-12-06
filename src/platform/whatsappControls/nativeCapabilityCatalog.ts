@@ -352,6 +352,7 @@ export function nativeCapabilityCatalog(language: Lang, account: NativeAccountCa
   }));
 }
 export function composerMethod(route: string, id: string) {
+  // The 'web' route keeps its name for API stability; the native session sends these messages now.
   if (route === 'web') return 'sendNativeWebMessage';
   if (id === 'album') return 'sendNativeAlbumPart';
   return 'sendNativePrompt';
@@ -375,9 +376,7 @@ export function composerCapabilities(
     } else if (!caps.canSend) {
       unavailableReason = local('This account cannot currently send to this chat.', 'Neste momento, esta conta não pode enviar mensagens para esta conversa.');
     } else if (!caps.nativeMethods.includes(composerMethod(control.route, control.id))) {
-      unavailableReason = control.route === 'web'
-        ? local('Connect WhatsApp Web and enable this action under Transport Providers.', 'Liga o WhatsApp Web e ativa esta ação em Fornecedores de transporte.')
-        : local('No connected provider has this sending method enabled.', 'Nenhum fornecedor ligado tem este método de envio ativo.');
+      unavailableReason = local('No connected provider has this sending method enabled.', 'Nenhum fornecedor ligado tem este método de envio ativo.');
     }
     return { ...control, enabled: !unavailableReason, ...(privateForm ? { requirement: 'private-chat' } : {}), ...(unavailableReason ? { unavailableReason } : {}) };
   });

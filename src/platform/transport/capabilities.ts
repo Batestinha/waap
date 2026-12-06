@@ -6,18 +6,18 @@ export type TransportMethodName = {
   [K in keyof TransportAdapter]-?: NonNullable<TransportAdapter[K]> extends (...args: never[]) => unknown ? K : never;
 }[keyof TransportAdapter] & string;
 
-const WHATSMEOW_SETTINGS_METHODS = ['sendNativeAlbumPart', 'sendNativePrompt', 'operateNativeAccount', 'operateNativeContact', 'operateNativeChatSettings', 'operateNativeGroupSettings'] as const;
-
-const WEB_NATIVE_OPERATIONS = ['operateNativeWebAccount','canRenderNativeCarousel','sendNativeWebMessage'] as const;
+/** Native operations only the whatsmeow daemon implements (it once shared some with the retired WhatsApp Web provider). */
+const WHATSMEOW_NATIVE_METHODS = [
+  'sendNativeAlbumPart', 'sendNativePrompt', 'operateNativeAccount', 'operateNativeContact', 'operateNativeChatSettings',
+  'operateNativeGroupSettings', 'canRenderNativeCarousel', 'sendNativeWebMessage', 'operateContact', 'operateChat'
+] as const;
 
 export const TRANSPORT_METHOD_NAMES = [
-  ...WEB_NATIVE_OPERATIONS,
   'getBusinessCatalog',
   'operateCommunitySuggestions',
-  ...WHATSMEOW_SETTINGS_METHODS,
+  ...WHATSMEOW_NATIVE_METHODS,
   'voteInPoll',
   'getGroupMembershipRequests', 'joinGroupByInvite',
-  'operateContact', 'operateChat',
   'start',
   'stop',
   'requestPairingCode',
@@ -151,13 +151,11 @@ void TRANSPORT_METHOD_CLASSIFICATION_IS_EXHAUSTIVE;
 void TRANSPORT_METHOD_CLASSIFICATION_HAS_NO_OVERLAP;
 
 export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
-  ...WEB_NATIVE_OPERATIONS,
   'getBusinessCatalog',
   'operateCommunitySuggestions',
-  ...WHATSMEOW_SETTINGS_METHODS,
+  ...WHATSMEOW_NATIVE_METHODS,
   'voteInPoll',
   'getGroupMembershipRequests', 'joinGroupByInvite',
-  'operateContact', 'operateChat',
   'markMessageRead',
   'editMessage',
   'requestPairingCode',
@@ -186,22 +184,6 @@ export const TRANSPORT_LIFECYCLE_METHOD_NAMES = [
   'stop'
 ] as const satisfies readonly TransportMethodName[];
 
-export const WEB_FEATURE_TRANSPORT_METHOD_NAMES = [
-  ...WEB_NATIVE_OPERATIONS,
-  'operateContact', 'operateChat',
-  'start',
-  'stop',
-  'getPrivateProbeStatuses',
-  'getPollVotes',
-  'getChatMessages',
-  'getKnownChats',
-  'downloadProfilePicture',
-  'canSendGroupHistoryBundle',
-  'addParticipantsWithHistory',
-  'setAccountDisplayName',
-  'sendScheduledEvent'
-] as const satisfies readonly TransportMethodName[];
-
 export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'getBusinessCatalog',
   'operateCommunitySuggestions',
@@ -212,7 +194,9 @@ export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES = [
   'sendText',
   'sendPoll',
   'getChatMessages',
+  'canSendGroupHistoryBundle',
   'sendGroupHistoryBundle',
+  'addParticipantsWithHistory',
   'sendMedia',
   'sendDocument',
   'downloadMedia',
@@ -262,9 +246,10 @@ export const WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAMES = [
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
-  ...WHATSMEOW_SETTINGS_METHODS,
+  ...WHATSMEOW_NATIVE_METHODS,
   'voteInPoll',
   'deleteChat',
+  'sendScheduledEvent',
   'getGroupMembershipRequests', 'joinGroupByInvite',
   'start',
   'stop',
@@ -345,9 +330,10 @@ export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES = [
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
-  ...WHATSMEOW_SETTINGS_METHODS,
+  ...WHATSMEOW_NATIVE_METHODS,
   'voteInPoll',
   'deleteChat',
+  'sendScheduledEvent',
   'getGroupMembershipRequests', 'joinGroupByInvite',
   'start',
   'stop',
@@ -428,9 +414,10 @@ export const WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES = [
 ] as const satisfies readonly TransportMethodName[];
 
 export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
-  ...WHATSMEOW_SETTINGS_METHODS,
+  ...WHATSMEOW_NATIVE_METHODS,
   'voteInPoll',
   'deleteChat',
+  'sendScheduledEvent',
   'getGroupMembershipRequests', 'joinGroupByInvite',
   'start',
   'stop',
@@ -513,7 +500,6 @@ export const WHATSMEOW_TARGET_TRANSPORT_METHOD_NAMES = [
 export const TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(TRANSPORT_METHOD_NAMES);
 export const OPTIONAL_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(OPTIONAL_TRANSPORT_METHOD_NAMES);
 export const TRANSPORT_LIFECYCLE_METHOD_NAME_SET = new Set<TransportMethodName>(TRANSPORT_LIFECYCLE_METHOD_NAMES);
-export const WEB_FEATURE_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WEB_FEATURE_TRANSPORT_METHOD_NAMES);
 export const BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES);
 export const WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_BOOTSTRAP_TRANSPORT_METHOD_NAMES);
 export const WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodName>(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES);
@@ -538,7 +524,7 @@ export const BAILEYS_OWNED_TRANSPORT_METHOD_NAME_SET = new Set<TransportMethodNa
 );
 
 export const WHATSMEOW_OWNED_TRANSPORT_METHOD_NAMES = [
-  ...WHATSMEOW_SETTINGS_METHODS,
+  ...WHATSMEOW_NATIVE_METHODS,
   'voteInPoll',
   'deleteChat',
   'getGroupMembershipRequests', 'joinGroupByInvite',

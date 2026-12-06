@@ -3,7 +3,6 @@ import path from 'node:path';
 import {
   BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET,
   TRANSPORT_METHOD_NAME_SET,
-  WEB_FEATURE_TRANSPORT_METHOD_NAME_SET,
   WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET,
   type TransportMethodName
 } from './capabilities';
@@ -54,14 +53,19 @@ type MethodMatcher = Record<string, readonly string[]>;
 
 const PROVIDER_CAPABILITIES: Record<string, ReadonlySet<TransportMethodName>> = {
   whatsmeow: WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAME_SET,
-  baileys: BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET,
-  web: WEB_FEATURE_TRANSPORT_METHOD_NAME_SET
+  baileys: BAILEYS_FEATURE_TRANSPORT_METHOD_NAME_SET
 };
 
 const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
   PairPhone: ['requestPairingCode'],
   Logout: ['unpair'],
-  SendMessage: ['sendText', 'sendPoll', 'sendMedia', 'sendStickerPack', 'sendDocument'],
+  SendMessage: ['sendText', 'sendPoll', 'sendMedia', 'sendStickerPack', 'sendDocument', 'sendScheduledEvent', 'sendNativeWebMessage', 'operateChat'],
+  BuildReaction: ['operateChat'],
+  SendAppState: ['operateChat', 'operateNativeAccount'],
+  SendAppStateAtVersion: ['operateChat'],
+  EncryptEventResponse: ['sendNativeWebMessage'],
+  BuildEventEdit: ['sendNativeWebMessage'],
+  GetStatusPrivacy: ['operateNativeAccount'],
   BuildPollCreation: ['sendPoll'],
   DecryptPollVote: ['getPollVotes'],
   Download: ['downloadMedia'],
@@ -75,7 +79,7 @@ const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
     'getGroupCapabilities',
     'reconcileGroupSettings'
   ],
-  GetJoinedGroups: ['getKnownGroups'],
+  GetJoinedGroups: ['getKnownGroups', 'operateContact'],
   GetSubGroups: ['getCommunityLinkedGroups'],
   GetLinkedGroupsParticipants: ['getCommunityLinkedGroups'],
   IsOnWhatsApp: ['isKnownContact', 'getKnownContacts'],
@@ -114,7 +118,7 @@ const WHATSMEOW_PLATFORM_METHODS: MethodMatcher = {
   MarkRead: ['markMessageRead'],
   SendPresence: [],
   SubscribePresence: [],
-  SendChatPresence: []
+  SendChatPresence: ['operateChat']
 };
 
 const BAILEYS_PLATFORM_METHODS: MethodMatcher = {
@@ -176,39 +180,9 @@ const BAILEYS_PLATFORM_METHODS: MethodMatcher = {
   newsletterFetchMessages: []
 };
 
-const WEB_PLATFORM_METHODS: MethodMatcher = {
-  'Contact.block':['operateContact'], 'Contact.unblock':['operateContact'], 'Contact.getAbout':['operateContact'], 'Contact.getCommonGroups':['operateContact'],
-  'Chat.archive':['operateChat'], 'Chat.unarchive':['operateChat'], 'Chat.pin':['operateChat'], 'Chat.unpin':['operateChat'], 'Chat.mute':['operateChat'], 'Chat.unmute':['operateChat'],
-  'Chat.clearMessages':['operateChat'], 'Chat.delete':['deleteChat'], 'Chat.sendSeen':['operateChat'], 'Chat.markUnread':['operateChat'], 'Chat.changeLabels':['operateChat'], 'Chat.getPinnedMessages':['operateChat'],
-  'Message.react':['operateChat'], 'Message.forward':['operateChat'], 'Message.star':['operateChat'], 'Message.unstar':['operateChat'], 'Message.getInfo':['operateChat'], 'Message.getReactions':['operateChat'], 'Message.vote':['operateChat'],
-  requestPairingCode: ['requestPairingCode'],
-  logout: ['unpair'],
-  sendMessage: ['sendText', 'sendPoll', 'sendMedia', 'sendDocument', 'sendScheduledEvent'],
-  getPollVotes: ['getPollVotes'],
-  syncHistory: ['syncChatHistory'],
-  getChatById: ['getChatMessages', 'getGroupMetadataSnapshot', 'getGroupParticipants', 'getGroupCapabilities'],
-  getChats: ['getKnownChats', 'getKnownGroups'],
-  getContacts: ['getKnownContacts'],
-  getProfilePicUrl: ['downloadProfilePicture'],
-  isRegisteredUser: ['isKnownContact'],
-  createGroup: ['createGroup'],
-  setDisplayName: ['setAccountDisplayName'],
-  setProfilePicture: ['setGroupPicture'],
-  deleteProfilePicture: ['deleteGroupPicture'],
-  getGroupMembershipRequests: [],
-  approveGroupMembershipRequests: ['approveMembershipRequest'],
-  rejectGroupMembershipRequests: ['rejectMembershipRequest'],
-  pinChat: ['operateChat'],
-  unpinChat: ['operateChat'],
-  archiveChat: ['operateChat'],
-  unarchiveChat: ['operateChat'],
-  sendResponseToScheduledEvent: ['sendScheduledEvent']
-};
-
 const PROVIDER_METHOD_MAP: Record<string, MethodMatcher> = {
   whatsmeow: WHATSMEOW_PLATFORM_METHODS,
-  baileys: BAILEYS_PLATFORM_METHODS,
-  web: WEB_PLATFORM_METHODS
+  baileys: BAILEYS_PLATFORM_METHODS
 };
 
 const NOT_APPLICABLE_METHODS: Record<string, ReadonlySet<string>> = {
@@ -255,19 +229,11 @@ const NOT_APPLICABLE_METHODS: Record<string, ReadonlySet<string>> = {
     'upsertMessage',
     'waitForConnectionUpdate',
     'waitForSocketOpen'
-  ]),
-  web: new Set([
-    'destroy',
-    'initialize',
-    'resetState',
-    'getState',
-    'getWWebVersion',
-    'cancelPairingCode'
   ])
 };
 
 export function buildProviderMethodCatalog(repoRoot = process.cwd()): ProviderMethodCatalog {
-  const providers = ['whatsmeow', 'baileys', 'web'].map((providerId) => {
+  const providers = ['whatsmeow', 'baileys'].map((providerId) => {
     const methods = upstreamMethodsForProvider(repoRoot, providerId)
       .map((method) => decorateMethod(method))
       .sort((left, right) => left.upstreamMethod.localeCompare(right.upstreamMethod));
@@ -317,9 +283,6 @@ function upstreamMethodsForProvider(repoRoot: string, providerId: string): Provi
   if (providerId === 'baileys') {
     return parseBaileysSocketMethods(repoRoot);
   }
-  if (providerId === 'web') {
-    return parseWhatsappWebJsClientMethods(repoRoot);
-  }
   return [];
 }
 
@@ -360,27 +323,6 @@ function decorateMethod(method: ProviderUpstreamMethod): ProviderUpstreamMethod 
       ? `Mapped platform methods are only partly exposed by ${method.providerId}.`
       : `Mapped platform methods are not exposed by ${method.providerId}.`
   };
-}
-
-function parseWhatsappWebJsClientMethods(repoRoot: string): ProviderUpstreamMethod[] {
-  const sourcePath = path.join(repoRoot, 'node_modules/whatsapp-web.js/index.d.ts');
-  if (!existsSync(sourcePath)) {
-    return [];
-  }
-  const lines = readFileSync(sourcePath, 'utf8').split(/\r?\n/);
-  let owner = '';
-  const methods: ProviderUpstreamMethod[] = [];
-  for (let index=0;index<lines.length;index++) {
-    const line=lines[index] ?? '';
-    const header=line.match(/^    export (?:abstract )?(?:class|interface) (Client|Contact|Chat|GroupChat|Message)\b/);
-    if(header){owner=header[1] ?? '';continue;}
-    if(owner && /^    }/.test(line)){owner='';continue;}
-    if(!owner)continue;
-    const match=line.match(/^\s{8}([A-Za-z_][A-Za-z0-9_]*)(?:\(|:\s*\()/);
-    if(!match?.[1] || match[1] === 'constructor' || match[1] === 'on')continue;
-    methods.push(methodEntry('web',owner === 'Client' ? match[1] : `${owner}.${match[1]}`,line.trim(),sourcePath,index+1));
-  }
-  return uniqueMethods(methods);
 }
 
 function parseBaileysSocketMethods(repoRoot: string): ProviderUpstreamMethod[] {

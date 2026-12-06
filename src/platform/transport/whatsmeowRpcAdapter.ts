@@ -98,6 +98,8 @@ import type {
   TransportStatusSnapshot,
   WhatsAppUserProfileNames
 } from './transportTypes';
+import type { ChatOperation, ContactOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
+import type { NativeWebMessage } from '../whatsappControls/nativeWebMessages';
 import { comparePollVoteRevisions } from './pollVoteOrdering';
 import {
   MAX_STICKER_PACK_STICKERS,
@@ -171,6 +173,7 @@ interface HealthResponse {
   userJid?: string | undefined;
   lid?: string | undefined;
   displayName?: string | undefined;
+  businessAccount?: boolean | undefined;
 }
 
 interface PairingCodeResponse {
@@ -508,6 +511,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
               ...(health.lastCallbackAt ? { lastCallbackAt: health.lastCallbackAt } : {})
             } } : {}),
             ...(userWid ? { userWid } : {}),
+            // Conversation labels exist only on WhatsApp Business accounts.
+            accountFeatures: { chatLabels: health.businessAccount === true },
             ...(message ? { message } : {})
           }
         ]
@@ -1234,6 +1239,60 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.request('POST', '/v1/account/native', operation);
   }
 
+  async operateContact(wid: string, operation: ContactOperation): Promise<unknown> {
+    if (operation.kind === 'common-groups') return this.request('POST', '/v1/contacts/settings', { wid, kind: 'common-groups' });
+    if (operation.kind === 'save') return this.saveContactToAddressBook(wid, operation.name).then(() => ({ completed: true }));
+    return this.operateNativeContact(wid, operation.kind);
+  }
+
+  operateChat(chatId: string, operation: ChatOperation): Promise<unknown> {
+    switch (operation.kind) {
+      case 'delete':
+        return this.deleteChat(chatId).then((completed) => ({ completed }));
+      case 'mute':
+        return this.operateNativeChatSettings(chatId, { kind: 'mute', until: operation.until });
+      case 'unmute':
+        return this.operateNativeChatSettings(chatId, { kind: 'unmute' });
+      case 'pinned-messages':
+        return Promise.reject(new Error('Pinned messages are read from the chat archive.'));
+      case 'location':
+      case 'contacts':
+        // A location or contact card is a send: a refusal means nothing was sent.
+        return this.request('POST', '/v1/chats/operate', { chatId, ...operation }, 60_000, true, 'operateChat');
+      case 'message':
+        if (operation.action === 'reactions') return Promise.reject(new Error('Reactions are read from the chat archive.'));
+        if (operation.action === 'vote') {
+          return Promise.reject(new Error('Poll votes are cast with voteInPoll.'));
+        }
+        return this.request('POST', '/v1/chats/operate', { chatId, ...operation });
+      default:
+        return this.request('POST', '/v1/chats/operate', { chatId, ...operation });
+    }
+  }
+
+  async canRenderNativeCarousel(chatId: string, imageIds: string[]): Promise<boolean> {
+    const response = await this.request<{ available?: boolean }>('POST', '/v1/messages/carousel-images', { chatId, imageIds });
+    return response.available === true;
+  }
+
+  sendNativeWebMessage(chatId: string, operation: NativeWebMessage, stanzaId?: string): Promise<OutboundSendResult> {
+    switch (operation.kind) {
+      case 'carousel':
+        return this.request('POST', '/v1/send/carousel', {
+          chatId, body: operation.body, cards: operation.cards, ...(stanzaId ? { stanzaId } : {})
+        }, 90_000, true, 'sendNativeWebMessage');
+      case 'event.rsvp':
+        return this.request('POST', '/v1/events/respond', { messageId: operation.messageId, response: operation.response },
+          30_000, true, 'sendNativeWebMessage');
+      case 'event.cancel':
+        return this.request('POST', '/v1/events/edit', { messageId: operation.messageId, cancel: true }, 30_000, true, 'sendNativeWebMessage');
+      case 'event.edit': {
+        const { kind: _kind, messageId, ...details } = operation;
+        return this.request('POST', '/v1/events/edit', { messageId, ...details }, 60_000, true, 'sendNativeWebMessage');
+      }
+    }
+  }
+
   operateNativeChatSettings(chatId: string, operation: NativeChatSettingsOperation): Promise<unknown> {
     return this.request('POST', '/v1/chats/settings', { chatId, ...operation });
   }
@@ -1793,8 +1852,15 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return true;
   }
 
-  sendScheduledEvent(_chatId: string, _event: ScheduledEventInput): Promise<OutboundSendResult | null> {
-    return this.unsupported('sendScheduledEvent');
+  sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null> {
+    return this.request('POST', '/v1/send/event', {
+      chatId,
+      title: event.title,
+      startsAt: event.startsAt.toISOString(),
+      ...(event.endsAt ? { endsAt: event.endsAt.toISOString() } : {}),
+      ...(event.description ? { description: event.description } : {}),
+      ...(event.location ? { location: event.location } : {})
+    }, 60_000, true, 'sendScheduledEvent');
   }
 
   private sendTextOnce(chatId: string, text: string, options?: SendTextOptions): Promise<OutboundSendResult> {

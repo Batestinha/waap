@@ -1,4 +1,4 @@
-import { nativeAccountOperation, isWebNativeAccountOperation } from '../../platform/whatsappControls/accountOperations';
+import { nativeAccountOperation } from '../../platform/whatsappControls/accountOperations';
 import { prepareLanguageRevision, scheduleLanguageRevisions } from '../../platform/i18n/languagePackRevisions';
 import { AssistantCommandDiscovery } from '../../platform/nlAssistant/discoveryCache';
 import { knownGroupSettingsStore } from '../../platform/pluginRuntime/runtime/groupSettingsInEffect';
@@ -255,7 +255,6 @@ import {
 } from '../../platform/chatArchive';
 import { PrismaAuditLogger } from '../../platform/audit/auditLog';
 import { prisma } from '../../platform/db/prisma';
-import { installPrivateProbeBundles } from '../../platform/transport/privateProbeBundles';
 import { bindMessageSlotDelivery } from '../../platform/delivery/deliverMessageSlot';
 import { MessageAttachmentStore } from '../../platform/delivery/messageAttachmentStore';
 import { pluginAi } from '../../platform/pluginRuntime/runtime/pluginAi';
@@ -296,7 +295,6 @@ import { replayTargetChats } from './chatArchiveReplayTargets';
 import { cleanWhatsAppAccountDisplayName, formattedPhoneNumber } from '../../platform/whatsapp/accountService';
 import { createDeploymentIntegrations, prepareDeploymentIntegrations } from '../../platform/integrations/deploymentIntegrations';
 import { resolveArchiveAccess } from '../../platform/chatArchive/archiveAccessResolution';
-import { isWhatsappWebFeatureProviderNavigationRace } from './webFeatureProviderErrors';
 
 const PRIMARY_TRANSPORT_PROVIDER_REFRESH_INTERVAL_MS = 10_000;
 // Participant changes (join, leave, add, remove, promote, demote) refresh the affected group at once;
@@ -341,8 +339,6 @@ async function main(): Promise<void> {
     where: { id: config.WHATSAPP_ACCOUNT_ID },
     select: { phoneNumber: true }
   });
-  // Private-probe page code can be released on its own; see privateProbeBundles.ts.
-  installPrivateProbeBundles(prisma);
   const runtimeTransport = createRuntimeTransport(config, {
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     isIngressOpen: () => inboundIngress.isOpen(),
@@ -1478,14 +1474,6 @@ async function main(): Promise<void> {
     }
   };
   process.on('unhandledRejection', (reason) => {
-    if (isWhatsappWebFeatureProviderNavigationRace(reason)) {
-      runtimeStatus.whatsappReady = false;
-      if (runtimeStatus.state === 'ready') {
-        runtimeStatus.state = 'disconnected';
-      }
-      logger.warn({ error: describeRuntimeError(reason) }, 'WhatsApp Web feature provider navigation changed');
-      return;
-    }
     logger.error({ error: describeRuntimeError(reason) }, 'Unhandled runtime promise rejection');
     process.exit(1);
   });
@@ -3989,10 +3977,6 @@ function createRuntimeAdminActions(input: {
         }
         case 'operator.nativeAccount': {
           const operation = nativeAccountOperation.parse(body);
-          if (isWebNativeAccountOperation(operation)) {
-            if (!input.transport.operateNativeWebAccount) throw httpError(501, 'A linked Web provider is required.');
-            return input.transport.operateNativeWebAccount(operation);
-          }
           if (!input.transport.operateNativeAccount) throw httpError(501, 'Native account operations are unavailable.');
           return input.transport.operateNativeAccount(operation);
         }
@@ -4030,7 +4014,7 @@ function createRuntimeAdminActions(input: {
             const commonGroups = await input.transport.operateContact?.(chatId, { kind: 'common-groups' }).catch(() => undefined);
             return { ...profile, ...(Array.isArray(commonGroups) ? { commonGroups } : {}) };
           }
-          if(!input.transport.operateContact) throw new Error('The contact operation requires a linked WhatsApp Web feature provider.');
+          if(!input.transport.operateContact) throw new Error('This account\'s WhatsApp session cannot run contact operations.');
           const result = await input.transport.operateContact(chatId,operation);
           if(operation.kind === 'remove') await input.accounts.forgetSavedContact(chatId);
           return result;
@@ -4119,9 +4103,12 @@ function createRuntimeAdminActions(input: {
               return {completed:true};
             }
           }
+          // Reactions and pins are read from the archive, which records every reaction and pin notice.
+          if(operation.kind === 'pinned-messages') return input.chatArchive.getPinnedMessages(chatId);
           if(operation.kind === 'message') {
             const archived = await input.db.waMessage.findFirst({where:{runtimeBindingId:input.config.RUNTIME_BINDING_ID,chatId,waMsgId:operation.messageId}});
             if(!archived) throw new Error('Select a message recorded in this conversation.');
+            if(operation.action === 'reactions') return input.chatArchive.getMessageReactions(chatId, operation.messageId);
             if (operation.action === 'react') {
               const result = await operateOperatorChat(input.transport, chatId, operation as ChatOperation);
               if (archived.fromMe && chatId.endsWith('@g.us')) {
@@ -4660,7 +4647,6 @@ async function executeNativeControlMutation(
     throw httpError(400, `Unknown native control runtime action: ${actionId}`);
   }
   const value = parseNativeControlValue(descriptor, parsed.value);
-  await assertNativeControlPrivateProbeAvailable(descriptor, deps.transport);
 
   switch (actionId) {
     case 'native.community.name.set':
@@ -4966,28 +4952,6 @@ async function assertDestructiveNativeControlTargets(
     });
   } catch (error) {
     throw httpError(409, errorMessage(error));
-  }
-}
-
-async function assertNativeControlPrivateProbeAvailable(
-  descriptor: NonNullable<ReturnType<typeof nativeControlByRuntimeActionId>>,
-  transport: TransportAdapter
-): Promise<void> {
-  if (!descriptor.privateProbeId) {
-    return;
-  }
-  if (!transport.getPrivateProbeStatuses) {
-    throw httpError(503, `Private WhatsApp Web probe status is unavailable: ${descriptor.privateProbeId}.`);
-  }
-  const report = await transport.getPrivateProbeStatuses();
-  const probe = report.probes.find((entry) => entry.id === descriptor.privateProbeId);
-  if (!probe) {
-    throw httpError(503, `Private WhatsApp Web probe status is unavailable: ${descriptor.privateProbeId}.`);
-  }
-  if (probe.status !== 'available') {
-    const detail = probe.detail ? `: ${probe.detail}` : '';
-    const code = probe.status === 'unsupported' ? 501 : 503;
-    throw httpError(code, `Private WhatsApp Web probe ${descriptor.privateProbeId} is ${probe.status}${detail}.`);
   }
 }
 

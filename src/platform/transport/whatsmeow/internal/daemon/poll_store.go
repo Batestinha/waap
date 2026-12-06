@@ -433,6 +433,14 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 			ON wabp_object_state_events(account_id, chat_id, occurred_at, source_wa_msg_id)`,
 		`CREATE INDEX IF NOT EXISTS wabp_object_state_events_target_idx
 			ON wabp_object_state_events(account_id, target_wa_msg_id)`,
+		`CREATE TABLE IF NOT EXISTS wabp_sent_events (
+			account_id TEXT NOT NULL,
+			stanza_id TEXT NOT NULL,
+			chat_id TEXT NOT NULL,
+			event_proto BYTEA NOT NULL,
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+			PRIMARY KEY (account_id, stanza_id)
+		)`,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,7 +12,11 @@ import (
 
 	"go.mau.fi/util/jsontime"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
+	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waServerSync"
+	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
@@ -32,6 +37,9 @@ type nativeAccountRequest struct {
 	PostID      string `json:"postId"`
 	ServerID    int    `json:"serverId"`
 	Reaction    string `json:"reaction"`
+	Mode        string   `json:"mode"`
+	Contacts    []string `json:"contacts"`
+	Contact     string   `json:"contact"`
 }
 
 func (s *Server) handleNativeAccount(w http.ResponseWriter, r *http.Request) {
@@ -142,6 +150,21 @@ func (s *Server) nativeAccount(ctx context.Context, client *whatsmeow.Client, op
 	case "status.audience.inspect":
 		lists, err := client.GetStatusPrivacy(ctx)
 		return map[string]any{"source": "legacy-status-lists", "effectiveAudienceVerified": false, "lists": lists}, err
+	case "status.audience.saved":
+		lists, err := client.GetStatusPrivacy(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, list := range lists {
+			if list.IsDefault {
+				return map[string]any{"savedMode": statusAudienceMode(list.Type), "effectiveAudienceVerified": false}, nil
+			}
+		}
+		return map[string]any{"savedMode": "contact", "effectiveAudienceVerified": false}, nil
+	case "status.audience.set":
+		return s.setStatusAudience(ctx, client, op)
+	case "about.legacySet":
+		return nil, setLegacyAbout(ctx, client, op.Text)
 	case "channel.list":
 		return client.GetSubscribedNewsletters(ctx)
 	case "channel.create":
@@ -161,6 +184,10 @@ func (s *Server) nativeAccount(ctx context.Context, client *whatsmeow.Client, op
 		return nil, client.FollowNewsletter(ctx, channel)
 	case "channel.unfollow":
 		return nil, client.UnfollowNewsletter(ctx, channel)
+	case "channel.delete":
+		return nil, channelMutation(ctx, client, queryDeleteNewsletter, map[string]any{"newsletter_id": channel.String()})
+	case "channel.inviteAdmin", "channel.revokeAdminInvite", "channel.demoteAdmin":
+		return s.channelAdmin(ctx, client, op, channel)
 	case "channel.react":
 		if op.ServerID <= 0 {
 			return nil, fmt.Errorf("a numeric publication server ID is required")
@@ -187,4 +214,141 @@ func (s *Server) nativeAccount(ctx context.Context, client *whatsmeow.Client, op
 		return map[string]any{"postId": receipt.ID, "serverId": receipt.ServerID, "channel": channel.String()}, nil
 	}
 	return nil, fmt.Errorf("unknown native account operation")
+}
+
+// WhatsApp Web's GraphQL documents for Channel administration.
+const (
+	queryCreateNewsletterAdminInvite = "9387141988078609"
+	queryRevokeNewsletterAdminInvite = "9656078347839416"
+	queryDemoteNewsletterAdmin       = "9880997548630971"
+	queryDeleteNewsletter            = "30062808666639665"
+)
+
+func channelMutation(ctx context.Context, client *whatsmeow.Client, queryID string, variables map[string]any) error {
+	_, err := client.DangerousInternals().SendMexIQ(ctx, queryID, variables)
+	return err
+}
+
+// channelAdminLID is the LID WhatsApp addresses Channel admins by.
+func channelAdminLID(ctx context.Context, client *whatsmeow.Client, raw string) (types.JID, error) {
+	contact, err := types.ParseJID(raw)
+	if err != nil || contact.User == "" {
+		return types.EmptyJID, fmt.Errorf("a contact is required")
+	}
+	contact = contact.ToNonAD()
+	if contact.Server == types.HiddenUserServer {
+		return contact, nil
+	}
+	pn := pnLookupJID(contact)
+	if pn.IsEmpty() {
+		return types.EmptyJID, fmt.Errorf("a contact is required")
+	}
+	if lid, err := client.Store.LIDs.GetLIDForPN(ctx, pn); err == nil && !lid.IsEmpty() {
+		return lid, nil
+	}
+	if users, err := client.GetUserInfo(ctx, []types.JID{pn}); err == nil && !users[pn].LID.IsEmpty() {
+		return users[pn].LID.ToNonAD(), nil
+	}
+	return types.EmptyJID, fmt.Errorf("WhatsApp has no LID for this contact")
+}
+
+func (s *Server) channelAdmin(ctx context.Context, client *whatsmeow.Client, op nativeAccountRequest, channel types.JID) (any, error) {
+	lid, err := channelAdminLID(ctx, client, op.Contact)
+	if err != nil {
+		return nil, err
+	}
+	variables := map[string]any{"newsletter_id": channel.String(), "user_id": lid.String()}
+	switch op.Kind {
+	case "channel.revokeAdminInvite":
+		return nil, channelMutation(ctx, client, queryRevokeNewsletterAdminInvite, variables)
+	case "channel.demoteAdmin":
+		return nil, channelMutation(ctx, client, queryDemoteNewsletterAdmin, variables)
+	}
+	raw, err := client.DangerousInternals().SendMexIQ(ctx, queryCreateNewsletterAdminInvite, variables)
+	if err != nil {
+		return nil, err
+	}
+	var created struct {
+		Invite struct {
+			Expiration json.Number `json:"invite_expiration_time"`
+		} `json:"xwa2_newsletter_admin_invite_create"`
+	}
+	if err := json.Unmarshal(raw, &created); err != nil {
+		return nil, fmt.Errorf("unexpected Channel admin invite response: %w", err)
+	}
+	expiration, _ := created.Invite.Expiration.Int64()
+	name := ""
+	if info, err := client.GetNewsletterInfo(ctx, channel); err == nil && info != nil {
+		name = info.ThreadMeta.Name.Text
+	}
+	// The invitee sees the invitation as a message from this account, as WhatsApp sends it.
+	invite := &waE2E.NewsletterAdminInviteMessage{
+		NewsletterJID: proto.String(channel.String()), NewsletterName: proto.String(name),
+		Caption: proto.String(""),
+	}
+	if expiration > 0 {
+		invite.InviteExpiration = proto.Int64(expiration)
+	}
+	if _, err := s.mutateTextSend(ctx, client, lid, &waE2E.Message{NewsletterAdminInviteMessage: invite}, whatsmeow.SendRequestExtra{}); err != nil {
+		return nil, err
+	}
+	return map[string]any{"requested": true, "inviteExpiration": expiration}, nil
+}
+
+func statusAudienceMode(kind types.StatusPrivacyType) string {
+	switch kind {
+	case types.StatusPrivacyTypeWhitelist:
+		return "allow-list"
+	case types.StatusPrivacyTypeBlacklist:
+		return "deny-list"
+	}
+	return "contact"
+}
+
+// setStatusAudience saves who this account's Status updates go to by default.
+func (s *Server) setStatusAudience(ctx context.Context, client *whatsmeow.Client, op nativeAccountRequest) (any, error) {
+	modes := map[string]waSyncAction.StatusPrivacyAction_StatusDistributionMode{
+		"contact": waSyncAction.StatusPrivacyAction_CONTACTS, "allow-list": waSyncAction.StatusPrivacyAction_ALLOW_LIST,
+		"deny-list": waSyncAction.StatusPrivacyAction_DENY_LIST,
+	}
+	mode, known := modes[op.Mode]
+	if !known || (op.Mode == "contact") != (len(op.Contacts) == 0) || len(op.Contacts) > 256 {
+		return nil, fmt.Errorf("choose contacts for a list, or none for all contacts")
+	}
+	users := make([]string, 0, len(op.Contacts))
+	for _, raw := range op.Contacts {
+		contact, err := types.ParseJID(raw)
+		if err != nil || contact.User == "" {
+			return nil, fmt.Errorf("invalid Status audience contact")
+		}
+		if pn := pnLookupJID(contact); !pn.IsEmpty() {
+			contact = pn
+		}
+		users = append(users, contact.ToNonAD().String())
+	}
+	patch := appstate.PatchInfo{Type: appstate.WAPatchRegularHigh, Mutations: []appstate.MutationInfo{{
+		Index:     []string{"status_privacy"},
+		Version:   7,
+		Operation: waServerSync.SyncdMutation_SET,
+		Value:     &waSyncAction.SyncActionValue{StatusPrivacy: &waSyncAction.StatusPrivacyAction{Mode: mode.Enum(), UserJID: users}},
+	}}}
+	if err := client.SendAppState(ctx, patch); err != nil {
+		return nil, err
+	}
+	return map[string]any{"requestedMode": op.Mode, "effectiveAudienceVerified": false}, nil
+}
+
+// setLegacyAbout sets the plain profile About text, which older WhatsApp versions show.
+func setLegacyAbout(ctx context.Context, client *whatsmeow.Client, text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" || utf8.RuneCountInString(text) > 139 {
+		return fmt.Errorf("invalid profile About")
+	}
+	_, err := client.DangerousInternals().SendIQ(ctx, whatsmeow.DangerousInfoQuery{
+		Namespace: "status",
+		Type:      "set",
+		To:        types.ServerJID,
+		Content:   []waBinary.Node{{Tag: "status", Content: []byte(text)}},
+	})
+	return err
 }

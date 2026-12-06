@@ -6,8 +6,7 @@ import type {
   GroupParticipant,
   JsonValue,
   KnownContact,
-  TransportProviderRuntimeId,
-  TransportPrivateProbeStatus
+  TransportProviderRuntimeId
 } from '../transport/transportTypes';
 import type {
   PersistedStableIdentityMatch,
@@ -71,7 +70,6 @@ export interface NativeControlDescriptor {
   bulkSupported: boolean;
   dangerous: boolean;
   runtimeActionId?: string | undefined;
-  privateProbeId?: string | undefined;
   currentValuePaths?: string[] | undefined;
   memberOptionRules?: NativeControlMemberOptionRule[] | undefined;
   unsupportedReason?: string | undefined;
@@ -84,7 +82,6 @@ export interface NativeControlAvailability {
   targetKind: NativeControlTargetKind;
   requiredRole: NativeControlRequiredRole;
   implementation: NativeControlImplementation;
-  privateProbe?: Pick<TransportPrivateProbeStatus, 'id' | 'status' | 'detail'> | undefined;
 }
 
 export interface NativeControlRoleSnapshot {
@@ -404,7 +401,6 @@ const CONTROL_INPUTS: NativeControlInput[] = [
   control('group.messageHistoryOnAdd', 'Join control', 'Add members with history', 'Add members and send recent message history to newly added participants.', 'Join Control', 380, ['group', 'community_child', 'general_chat'], 'member', 'members', ADD_WITH_HISTORY_SCHEMA, { widget: 'builder' }, {
     runtimeActionId: 'native.group.members.addWithHistory',
     dangerous: true,
-    privateProbeId: 'group.historyBundle.check',
     requiredCapabilities: ['canAddMembers'],
     memberOptionRules: memberOptionRules('known-non-participants', 'participantWids'),
     unsupportedReason: 'Requires group-history eligibility and a linked native history sender.'
@@ -589,7 +585,6 @@ export function nativeControlStates(input: {
   identity: NativeControlIdentitySnapshot;
   capabilities?: GroupCapabilities | undefined;
   parentRole?: NativeControlRoleSnapshot['botCommunityRole'] | undefined;
-  privateProbeStatuses?: TransportPrivateProbeStatus[] | undefined;
   targetFeatures?: NativeControlTargetFeatures | undefined;
 }): { targetKind: NativeControlTargetKind; role: NativeControlRoleSnapshot; controls: NativeControlState[] } {
   const role = nativeControlRoleSnapshot(input);
@@ -608,7 +603,6 @@ export function nativeControlStates(input: {
           targetKind: input.targetKind,
           role,
           capabilities: input.capabilities,
-          privateProbeStatuses: input.privateProbeStatuses,
           targetFeatures: {
             ...input.targetFeatures,
             groupMemberInviteLink: valueAtPath(input.metadata, 'raw.memberLinkMode') === 'all_member_link',
@@ -743,7 +737,6 @@ export function nativeControlAvailability(descriptor: NativeControlDescriptor, i
   targetKind: NativeControlTargetKind;
   role: NativeControlRoleSnapshot;
   capabilities?: GroupCapabilities | undefined;
-  privateProbeStatuses?: TransportPrivateProbeStatus[] | undefined;
   targetFeatures?: NativeControlTargetFeatures | undefined;
 }): NativeControlAvailability {
   if (!descriptor.targetKinds.includes(input.targetKind)) {
@@ -793,20 +786,6 @@ export function nativeControlAvailability(descriptor: NativeControlDescriptor, i
   }
   if (descriptor.implementation !== 'implemented' || !descriptor.runtimeActionId) {
     return disabled(descriptor, input.targetKind, descriptor.unsupportedReason ?? 'Runtime mutation is not implemented yet.');
-  }
-  if (descriptor.privateProbeId) {
-    const probe = input.privateProbeStatuses?.find((entry) => entry.id === descriptor.privateProbeId);
-    if (!probe) {
-      return disabled(descriptor, input.targetKind, `Private WhatsApp Web probe status is unavailable: ${descriptor.privateProbeId}.`);
-    }
-    if (probe.status !== 'available') {
-      return disabled(
-        descriptor,
-        input.targetKind,
-        `Private WhatsApp Web probe ${descriptor.privateProbeId} is ${probe.status}${probe.detail ? `: ${probe.detail}` : '.'}`,
-        probe
-      );
-    }
   }
   return {
     visible: true,
@@ -868,8 +847,7 @@ function selectUi(options: Array<[string, string]>): ControlUiHint {
 function disabled(
   descriptor: NativeControlDescriptor,
   targetKind: NativeControlTargetKind,
-  reason: string,
-  privateProbe?: TransportPrivateProbeStatus | undefined
+  reason: string
 ): NativeControlAvailability {
   return {
     visible: true,
@@ -877,8 +855,7 @@ function disabled(
     reason,
     targetKind,
     requiredRole: descriptor.requiredRole,
-    implementation: descriptor.implementation,
-    ...(privateProbe ? { privateProbe: { id: privateProbe.id, status: privateProbe.status, ...(privateProbe.detail ? { detail: privateProbe.detail } : {}) } } : {})
+    implementation: descriptor.implementation
   };
 }
 

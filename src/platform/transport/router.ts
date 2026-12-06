@@ -1,5 +1,4 @@
 import type {
-  AddParticipantsWithHistoryResult,
   GroupControlReadOptions,
   NormalizedMessage,
   PollVoteReadback,
@@ -102,13 +101,7 @@ export type TransportProviderEventMode = 'full' | 'silent';
 
 export interface TransportProviderBinding {
   id: TransportProviderId;
-  adapter: TransportAdapter & {
-    groupHistoryWithoutWeb?(
-      chatId: string,
-      participantWids?: string[],
-      postJoin?: boolean
-    ): false | AddParticipantsWithHistoryResult | undefined;
-  };
+  adapter: TransportAdapter;
   capabilities: ReadonlySet<TransportMethodName>;
   label?: string | undefined;
   kind?: TransportProviderKind | undefined;
@@ -629,7 +622,7 @@ class TransportRouterCore {
     let emptyPrimaryPrivateResult: NormalizedMessage[] | undefined;
     for (const provider of providers) {
       const index = this.providers.indexOf(provider);
-      if (emptyPrimaryPrivateResult && !this.privateChatReadbackProvider(provider, index)) {
+      if (emptyPrimaryPrivateResult && !this.privateChatReadbackProvider(provider)) {
         continue;
       }
       try {
@@ -670,12 +663,12 @@ class TransportRouterCore {
   private hasPrivateChatReadbackProvider(providers: readonly TransportProviderBinding[]): boolean {
     return providers.some((provider) => {
       const index = this.providers.indexOf(provider);
-      return this.providerRole(provider, index) !== 'primary' && this.privateChatReadbackProvider(provider, index);
+      return this.providerRole(provider, index) !== 'primary' && this.privateChatReadbackProvider(provider);
     });
   }
 
-  private privateChatReadbackProvider(provider: TransportProviderBinding, index: number): boolean {
-    return (provider.kind ?? transportProviderKind(provider.id)) === 'web' || this.startedProviders.includes(provider);
+  private privateChatReadbackProvider(provider: TransportProviderBinding): boolean {
+    return this.startedProviders.includes(provider);
   }
 
   private async createGroupWithSocketFallback(args: readonly unknown[]): Promise<unknown> {
@@ -1096,24 +1089,13 @@ class TransportRouterCore {
     if (typeof method !== 'function') {
       throw new TransportCapabilityError(methodName, this.providers.map((entry) => entry.id));
     }
-    // Ordinary health reads are passive. Only an explicitly requested live check wakes Web.
+    // Ordinary health reads are passive. Only an explicitly requested live check starts a lazy provider.
     const passiveSnapshot = methodName === 'getPrivateProbeStatuses' &&
       !(isRecord(args[0]) && args[0].startIfIdle === true);
     const startsLazyProvider = this.shouldStartLazily(provider, index) && !passiveSnapshot;
     const canUseStartingProvider = STARTING_PROVIDER_SAFE_METHODS.has(methodName) &&
       this.startingProviders.has(provider);
     if (startsLazyProvider) {
-      if (provider.id === 'web' && typeof args[0] === 'string' &&
-          (methodName === 'canSendGroupHistoryBundle' ||
-            (methodName === 'addParticipantsWithHistory' && Array.isArray(args[1])))) {
-        const cached = provider.adapter.groupHistoryWithoutWeb?.(
-          args[0],
-          methodName === 'addParticipantsWithHistory' ? args[1] as string[] : undefined
-        );
-        if (cached !== undefined) {
-          return cached as T;
-        }
-      }
       this.clearLazyProviderIdleTimer(provider);
       this.noteProviderInvocationStarted(provider);
     }
@@ -1386,7 +1368,7 @@ function normalizePrimaryProviderId(
   }
   const provider = providers.find((entry) => providerPrimaryEligible(entry));
   if (!provider) {
-    throw new Error('A non-Web socket transport provider is required as primary.');
+    throw new Error('A primary-eligible socket transport provider is required.');
   }
   return provider.id;
 }

@@ -7,7 +7,7 @@ import { acceptPrivateProbeBundle, PRIVATE_PROBE_BUNDLE_KEY, type PrivateProbeRu
 export const PRIVATE_PROBE_BUNDLE_REFRESH_MS = 60_000;
 
 /**
- * Runs the private probes of this process (a bot's WhatsApp Web page, the console's checks) with the
+ * Runs the private probes of this process (the console's viewer and compatibility checks) with the
  * released bundle when one fits this build, and with the built-in code otherwise. Only the release
  * controller writes the bundle row, after checking its signature; anyone who can write that table can
  * already read the account's session keys from the same database.

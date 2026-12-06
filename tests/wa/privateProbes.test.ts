@@ -10,8 +10,8 @@ import {
 } from '../../src/platform/transport/privateProbes';
 
 describe('WhatsApp private probes', () => {
-  it('keeps only the eligibility check active and excludes the eight library operations from signed dispatch', () => {
-    expect(ACTIVE_WEB_PRIVATE_PROBES.map(p => p.id)).toEqual(['group.historyBundle.check']);
+  it('monitors no probe since the bots left Web and excludes the eight library operations from signed dispatch', () => {
+    expect(ACTIVE_WEB_PRIVATE_PROBES.map(p => p.id)).toEqual([]);
     const ids = PRIVATE_PROBES.map(p => p.id);
     for (const id of ['session.webVersion.read', 'session.pairingCode.request', 'poll.votes.read', 'chat.list.read', 'chat.messages.read',
       'group.participant.add', 'group.participant.inviteV4.send', 'group.historyBundle.send']) expect(ids).not.toContain(id);

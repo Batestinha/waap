@@ -84,7 +84,7 @@ describe('session linker target readiness', () => {
         mode: 'hybrid' as const,
         fallbackActive: false,
         components: [{
-          providerId: 'web',
+          providerId: 'baileys',
           role: 'feature' as const,
           ready: false,
           connected: true,
@@ -96,7 +96,7 @@ describe('session linker target readiness', () => {
     await expect(waitForSessionLinkerProviderCommand({
       transport,
       transportStart,
-      providerId: 'web',
+      providerId: 'baileys',
       timeoutMs: 100
     })).resolves.toBeUndefined();
   });
@@ -113,7 +113,7 @@ describe('session linker target readiness', () => {
     await expect(waitForSessionLinkerProviderCommand({
       transport,
       transportStart: Promise.reject(new Error('provider startup failed')),
-      providerId: 'web',
+      providerId: 'baileys',
       timeoutMs: 100,
       pollIntervalMs: 1
     })).rejects.toThrow('provider startup failed');
