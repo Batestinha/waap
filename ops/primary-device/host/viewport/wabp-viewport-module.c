@@ -9,6 +9,10 @@
  *   as that user; Waydroid's composer does not.
  * - The clipboard. Text from the socket becomes the seat's selection, so Android can paste it. A selection
  *   that another client sets (Android copying) is read to the end and sent back.
+ * - The display's size. On request it resizes the output through weston_output_mode_set_native(); the kiosk
+ *   shell then reconfigures Waydroid's fullscreen window, and Waydroid resizes Android's display. Weston 14's
+ *   headless backend cannot do that by itself: weston-headless/ patches it (loaded with WESTON_MODULE_MAP).
+ *   Without the patch the module says so (VP_FEATURE_RESIZE unset) and the size stays as Weston started.
  *
  * It declares a few libweston 14 functions that libweston-14.so exports for its backends but whose headers
  * libweston-14-dev does not install, so it is built for libweston 14 only and refuses to start on another
@@ -117,6 +121,8 @@ struct viewport {
 	uint32_t held[VP_HELD_KEYS];
 	int held_count;
 	struct wl_list readers;
+	/* The mode last asked for: Weston keeps a pointer to it as the output's native mode. */
+	struct weston_mode mode;
 };
 
 /* --- small helpers ------------------------------------------------------------------------------------ */
@@ -131,6 +137,20 @@ static uint32_t
 get_u32(const uint8_t *p)
 {
 	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void
+put_u16(uint8_t *p, uint16_t v)
+{
+	p[0] = v & 0xff;
+	p[1] = v >> 8;
+}
+
+static void
+put_u32(uint8_t *p, uint32_t v)
+{
+	put_u16(p, v & 0xffff);
+	put_u16(p + 2, v >> 16);
 }
 
 static float
@@ -274,6 +294,64 @@ handle_key(struct viewport *vp, const uint8_t *p, uint16_t len)
 	return true;
 }
 
+/* --- the display's size ------------------------------------------------------------------------------- */
+
+static void send_record(struct viewport *vp, uint16_t type, const void *payload, size_t len);
+
+static bool
+can_resize(struct weston_output *output)
+{
+	return output && output->switch_mode && output->current_mode;
+}
+
+static uint32_t
+features(struct viewport *vp)
+{
+	return can_resize(first_output(vp->compositor)) ? VP_FEATURE_RESIZE : 0;
+}
+
+static bool
+handle_resize(struct viewport *vp, const uint8_t *p, uint16_t len)
+{
+	struct weston_output *output = first_output(vp->compositor);
+	uint32_t status = VP_RESIZE_DONE;
+	uint8_t reply[VP_RESIZED_PAYLOAD];
+	uint16_t width, height;
+
+	if (len != VP_RESIZE_PAYLOAD)
+		return false;
+	width = get_u16(p);
+	height = get_u16(p + 2);
+	if (width < VP_RESIZE_MIN || height < VP_RESIZE_MIN || width > VP_RESIZE_MAX || height > VP_RESIZE_MAX ||
+	    (uint32_t)width * height > VP_RESIZE_MAX_AREA)
+		return false;
+	if (!can_resize(output)) {
+		status = VP_RESIZE_UNSUPPORTED;
+	} else if (output->current_mode->width != width || output->current_mode->height != height) {
+		/* A touch held across the change would land elsewhere: lift everything first. */
+		release_all(vp);
+		vp->mode = (struct weston_mode){
+			.flags = WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
+			.width = width,
+			.height = height,
+			.refresh = output->current_mode->refresh,
+		};
+		if (weston_output_mode_set_native(output, &vp->mode, output->current_scale) < 0 ||
+		    output->current_mode->width != width || output->current_mode->height != height)
+			status = VP_RESIZE_FAILED;
+		if (status == VP_RESIZE_DONE)
+			weston_log(LOG_PREFIX "output resized to %ux%u\n", width, height);
+		else
+			weston_log(LOG_PREFIX "output kept at %dx%d (asked for %ux%u)\n", output->current_mode->width,
+				   output->current_mode->height, width, height);
+	}
+	put_u16(reply, output && output->current_mode ? (uint16_t)output->current_mode->width : 0);
+	put_u16(reply + 2, output && output->current_mode ? (uint16_t)output->current_mode->height : 0);
+	put_u32(reply + 4, status);
+	send_record(vp, VP_REC_RESIZED, reply, sizeof reply);
+	return true;
+}
+
 /* --- our selection ------------------------------------------------------------------------------------ */
 
 static void
@@ -411,8 +489,6 @@ handle_selection(struct viewport *vp, const uint8_t *p, uint16_t len)
 }
 
 /* --- other clients' selections ---------------------------------------------------------------------- */
-
-static void send_record(struct viewport *vp, uint16_t type, const void *payload, size_t len);
 
 static void
 reader_done(struct vp_reader *reader)
@@ -552,6 +628,8 @@ handle_record(struct viewport *vp, uint16_t type, const uint8_t *payload, uint16
 			return false;
 		release_all(vp);
 		return true;
+	case VP_REC_RESIZE:
+		return handle_resize(vp, payload, len);
 	default:
 		return false;
 	}
@@ -602,6 +680,7 @@ client_arrived(int fd, uint32_t mask, void *data)
 	struct wl_event_loop *loop = wl_display_get_event_loop(vp->compositor->wl_display);
 	struct ucred peer;
 	socklen_t peer_len = sizeof peer;
+	uint8_t offer[4];
 	int client;
 
 	client = accept4(fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
@@ -621,6 +700,8 @@ client_arrived(int fd, uint32_t mask, void *data)
 	}
 	vp->client_fd = client;
 	weston_log(LOG_PREFIX "bridge connected (pid %d)\n", (int)peer.pid);
+	put_u32(offer, features(vp));
+	send_record(vp, VP_REC_FEATURES, offer, sizeof offer);
 	return 0;
 }
 
@@ -735,6 +816,7 @@ wet_module_init(struct weston_compositor *compositor, int *argc, char *argv[])
 	if (!open_socket(vp))
 		weston_log(LOG_PREFIX "could not open the input socket; the display stays view-only\n");
 	weston_compositor_add_destroy_listener_once(compositor, &vp->destroy_listener, viewport_destroy);
-	weston_log(LOG_PREFIX "seat ready, input socket %s\n", vp->listen_fd >= 0 ? vp->socket_path : "(none)");
+	weston_log(LOG_PREFIX "seat ready, input socket %s, output %s\n", vp->listen_fd >= 0 ? vp->socket_path : "(none)",
+		   features(vp) & VP_FEATURE_RESIZE ? "resizable" : "of fixed size (or not created yet)");
 	return 0;
 }

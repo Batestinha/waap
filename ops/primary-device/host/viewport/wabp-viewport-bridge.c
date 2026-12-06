@@ -7,6 +7,8 @@
  *   nothing changes for a while it captures less often, until something changes or input arrives.
  * - It forwards the client's input records to wabp-viewport.so after checking their framing.
  * - It passes back the clipboard text the module reports.
+ * - It asks the module to resize the output, when the module says it can, and answers with the size that
+ *   resulted. Frames then come at the new size (the capture reports it before the next one).
  *
  * One client at a time, on a socket only the uids in WABP_VIEWPORT_CLIENT_UIDS may use. A crash here
  * never touches Weston or Android: systemd restarts the bridge.
@@ -89,6 +91,7 @@ struct bridge {
 	long long module_retry_ms;
 	uint8_t module_in[VP_RECORD_HEADER + VP_MAX_TEXT];
 	size_t module_in_len;
+	uint32_t module_features;
 };
 
 static void
@@ -130,6 +133,13 @@ static uint16_t
 get_u16(const uint8_t *p)
 {
 	return (uint16_t)(p[0] | (p[1] << 8));
+}
+
+static void
+put_u16(uint8_t *p, uint16_t v)
+{
+	p[0] = v & 0xff;
+	p[1] = v >> 8;
 }
 
 /* --- the client --------------------------------------------------------------------------------------- */
@@ -194,10 +204,12 @@ queue_message(struct bridge *b, uint8_t type, const void *a, size_t a_len, const
 static void
 send_hello(struct bridge *b)
 {
-	char json[160];
-	int len = snprintf(json, sizeof json, "{\"protocol\":%d,\"width\":%d,\"height\":%d,\"input\":%s}",
+	char json[192];
+	int len = snprintf(json, sizeof json,
+			   "{\"protocol\":%d,\"width\":%d,\"height\":%d,\"input\":%s,\"resize\":%s}",
 			   VP_PROTOCOL, b->have_size ? b->width : 0, b->have_size ? b->height : 0,
-			   b->module_fd >= 0 ? "true" : "false");
+			   b->module_fd >= 0 ? "true" : "false",
+			   b->module_fd >= 0 && (b->module_features & VP_FEATURE_RESIZE) ? "true" : "false");
 
 	queue_message(b, VP_MSG_HELLO, json, (size_t)len, NULL, 0);
 }
@@ -473,6 +485,8 @@ connect_module(struct bridge *b)
 	}
 	b->module_fd = fd;
 	b->module_in_len = 0;
+	/* Until the module's first record says otherwise. */
+	b->module_features = 0;
 	log_line("input reaches Weston");
 	send_hello(b);
 }
@@ -482,6 +496,7 @@ lose_module(struct bridge *b)
 {
 	close(b->module_fd);
 	b->module_fd = -1;
+	b->module_features = 0;
 	b->module_retry_ms = now_ms() + RETRY_MS;
 	log_line("lost the input socket");
 	send_hello(b);
@@ -511,8 +526,19 @@ read_module(struct bridge *b)
 		}
 		if (b->module_in_len - offset - VP_RECORD_HEADER < len)
 			break;
-		if (type == VP_REC_CLIPBOARD)
+		if (type == VP_REC_CLIPBOARD) {
 			queue_message(b, VP_MSG_CLIPBOARD, b->module_in + offset + VP_RECORD_HEADER, len, NULL, 0);
+		} else if (type == VP_REC_FEATURES && len == 4) {
+			b->module_features = get_u32(b->module_in + offset + VP_RECORD_HEADER);
+			log_line("the output %s", b->module_features & VP_FEATURE_RESIZE ? "can be resized" : "has a fixed size");
+			send_hello(b);
+		} else if (type == VP_REC_RESIZED && len == VP_RESIZED_PAYLOAD) {
+			queue_message(b, VP_MSG_RESIZED, b->module_in + offset + VP_RECORD_HEADER, len, NULL, 0);
+			/* The next capture is at the new size: send it even if Android has not redrawn yet. */
+			b->keyframe = true;
+			b->unchanged = 0;
+			b->next_capture_ms = now_ms();
+		}
 		offset += VP_RECORD_HEADER + len;
 	}
 	memmove(b->module_in, b->module_in + offset, b->module_in_len - offset);
@@ -543,8 +569,28 @@ valid_record(const uint8_t *record, size_t len)
 	case VP_REC_RELEASE:
 		return payload == 0;
 	default:
+		/* Resizing has its own message, answered once. */
 		return false;
 	}
+}
+
+static bool
+valid_size(unsigned width, unsigned height)
+{
+	return width >= VP_RESIZE_MIN && height >= VP_RESIZE_MIN && width <= VP_RESIZE_MAX && height <= VP_RESIZE_MAX &&
+	       width * height <= VP_RESIZE_MAX_AREA;
+}
+
+/* Answers a resize the module will not see, with the size the output has. */
+static void
+refuse_resize(struct bridge *b, uint32_t status)
+{
+	uint8_t reply[VP_RESIZED_PAYLOAD];
+
+	put_u16(reply, b->have_size ? (uint16_t)b->width : 0);
+	put_u16(reply + 2, b->have_size ? (uint16_t)b->height : 0);
+	put_u32(reply + 4, status);
+	queue_message(b, VP_MSG_RESIZED, reply, sizeof reply, NULL, 0);
 }
 
 static bool
@@ -571,6 +617,23 @@ handle_client_message(struct bridge *b, uint8_t type, const uint8_t *payload, si
 		b->unchanged = 0;
 		b->next_capture_ms = now_ms();
 		return len == 0;
+	case VP_MSG_RESIZE: {
+		uint8_t record[VP_RECORD_HEADER + VP_RESIZE_PAYLOAD] = { VP_REC_RESIZE, 0, VP_RESIZE_PAYLOAD, 0 };
+
+		if (len != VP_RESIZE_PAYLOAD || !valid_size(get_u16(payload), get_u16(payload + 2)))
+			return false;
+		if (b->module_fd < 0 || !(b->module_features & VP_FEATURE_RESIZE)) {
+			refuse_resize(b, VP_RESIZE_UNSUPPORTED);
+			return true;
+		}
+		memcpy(record + VP_RECORD_HEADER, payload, VP_RESIZE_PAYLOAD);
+		sent = send(b->module_fd, record, sizeof record, MSG_NOSIGNAL | MSG_DONTWAIT);
+		if (sent < 0 && errno != EAGAIN)
+			lose_module(b);
+		if (sent < (ssize_t)sizeof record)
+			refuse_resize(b, VP_RESIZE_FAILED);
+		return true;
+	}
 	case VP_MSG_INPUT:
 		if (!valid_record(payload, len))
 			return false;
