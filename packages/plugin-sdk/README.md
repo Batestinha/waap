@@ -5,7 +5,7 @@ plugin contracts, types and pure helpers; runtime services, account ownership
 and persistence stay in WABP and are passed to plugins through their contexts.
 The SDK never imports WABP's source, production configuration or other plugins.
 
-- **Version:** SDK 0.3.79, for **Core API 0.3.68** (`PLUGIN_CORE_API_VERSION`
+- **Version:** SDK 0.3.80, for **Core API 0.3.69** (`PLUGIN_CORE_API_VERSION`
   in `src/version.ts`).
 - **Compatibility:** a package declares the Core API range it needs in
   `wa-plugin.json` (`coreApiRange`, for example `^0.3.52`).

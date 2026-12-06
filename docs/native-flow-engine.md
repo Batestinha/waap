@@ -6,7 +6,7 @@ WABP core API 0.3.65 and plugin SDK 0.3.76 add native presentations to the exist
 
 The engine sends a native control whenever the chat, the question and a connected provider allow it, and otherwise uses the paths in the table below. Native sends follow the selected account's message pacing settings.
 
-An operator can turn each control type off for an account on its **Delivery** settings page, under **Native WhatsApp controls**: buttons, lists, forms, picture cards and the confirm button. All are on by default. Turning one off changes only how questions look: the engine asks the same question as a poll, as numbered text, one question at a time, or with a typed `CONFIRM`.
+An operator can turn each control type off for an account on its **Delivery** settings page, under **Native WhatsApp controls**: buttons, lists, forms, picture cards, the confirm button and event cards. All are on by default. Turning one off changes only how things look: the engine asks the same question as a poll, as numbered text, one question at a time, or with a typed `CONFIRM`, and announces events as text.
 
 | What the plugin asks | How WABP presents it |
 |---|---|
@@ -68,6 +68,25 @@ A plugin can return `{ actionId, version, input }` from `completionAction(state)
 | Admin Assistant | From the parent community, `/admin subgroup-create` and `/admin subgroup-link` collect the subgroup and its visibility. Linking requires the enrolled child in the same scope. The operation reads back membership and visibility. |
 
 These actions are available on every account. Each one still checks the actor's rights and the bot's current rights when it runs. Readers for delivered controls and persisted version-one text and poll plans stay available. Account privacy, QR codes, usernames, disappearing defaults, Status audiences and About are managed by the account controls.
+
+## Announcing events
+
+A plugin says what announcing an event consists of; WABP decides how it appears and keeps it matching the event.
+
+```ts
+await context.flowEngine.announceEvent?.({
+  scopeId, eventKey: event.id, groupId,           // an enrolled group of the scope
+  card: { name, description, startsAt, endsAt, timezone, location,
+          call: 'video', reminderOffsetSeconds: 3600, allowGuests: true },
+  extras: [creatorMention, joinLink],             // only what the card can't show
+  fallback: wholeAnnouncement                     // optional: sent instead when no card can be sent
+});
+```
+
+- **The card:** WABP posts a WhatsApp event card, then each extra as a reply to it. People answer on the card; read their answers with `getNativeEventAttendance`. `call` asks WhatsApp to add its own call link to the event.
+- **No card:** when the account's "Event cards" control is off, or WhatsApp refuses the card, WABP sends `fallback` if given, or else the card's details as text followed by the extras.
+- **Keeping it current:** call `announceEvent` again with the new details after every change; a repeated call with the same details changes nothing. WABP edits the card, or replies to the announcement with the new details when it went out as text or WhatsApp won't edit it. `cancelEventAnnouncement` shows the card as cancelled. A cancelled key can't be announced again, and an announced event stays in its group.
+- **Delivery:** publishing runs as a job, so `announceEvent` returns `pending` at once. Every send is keyed, so a retried job never sends twice, and an hourly sweep (also run after a restart) picks up anything that failed. Extras go out once, with the first publication.
 
 ## Pixel 7a fixture, 5 December 2026
 

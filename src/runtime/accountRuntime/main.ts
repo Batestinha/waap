@@ -1099,6 +1099,11 @@ async function main(): Promise<void> {
     identityAddresses
   );
   flowEngine.useNativeControlPolicy(() => runtimeConfig.cachedNativeControlPolicy());
+  // Announced events whose card lags the plugin's latest details are published again after a restart and hourly.
+  const sweepEventAnnouncements = () => void flowEngine.sweepEventAnnouncements()
+    .catch((error) => logger.warn({ error: describeRuntimeError(error) }, 'Event announcement sweep failed'));
+  setTimeout(sweepEventAnnouncements, 2 * 60_000).unref();
+  setInterval(sweepEventAnnouncements, 60 * 60_000).unref();
   flowEngine.flowMediaStores = pluginMediaStore;
   flowEngine.configureWorkflowActions({
     native: new NativeWorkflowActions({ db: prisma, transport, identities: identityAddresses,

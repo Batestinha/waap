@@ -22,6 +22,8 @@ import { pluginFlowOwner } from './pluginFlowOwner';
 import { sendFlowOutput, type FlowMediaStores } from './flowMediaOutput';
 import { DEFAULT_NATIVE_CONTROL_POLICY, type NativeControlPolicy } from '../../platform/whatsappControls/nativeControlPolicy';
 import { FORM_BUNDLE_DATA_KEY, currentFormBundle, planFormBundle, recordedFormBundle, replayFormBundle, withoutFormBundle } from './formBundles';
+import { EventAnnouncements } from './eventAnnouncements';
+import type { EventAnnouncementInput, EventAnnouncementStatus } from '../../../packages/plugin-sdk/src/flow-engine';
 import { flowOutputSchema } from '../../../packages/plugin-sdk/src/flow-output';
 import { formFieldPrompt, flowFormDraftSchema, flowFormFieldsSchema, validateFlowForm, type FlowFormAnswers } from '../../../packages/plugin-sdk/src/flow-form';
 import { resolveFlowFormSubmission } from '../../../packages/plugin-sdk/src/flow-input';
@@ -236,6 +238,7 @@ export class FlowEngine {
   /** Reads the account's native control setting (one toggle per control type) before each native decision. */
   useNativeControlPolicy(read: () => Promise<NativeControlPolicy>): void {
     this.prompts.nativeControlPolicy = read;
+    this.nativeControlsReader = read;
   }
 
   register(definition: FlowDefinition): void {
@@ -825,6 +828,46 @@ export class FlowEngine {
     await this.transport.sendText(chatId, text, { idempotencyKey: key, requiredRemoteChatId: chatId });
   }
   deliverCompletion(id: string) { return this.completion.deliver(id); }
+
+  private eventAnnouncementsService?: EventAnnouncements | undefined;
+  private nativeControlsReader?: (() => Promise<NativeControlPolicy>) | undefined;
+  private get eventAnnouncements(): EventAnnouncements {
+    this.eventAnnouncementsService ??= new EventAnnouncements({
+      db: this.db,
+      runtimeBindingId: this.runtimeBindingId,
+      t: this.fallbackT,
+      nativeControls: () => this.nativeControlsReader?.() ?? Promise.resolve(DEFAULT_NATIVE_CONTROL_POLICY),
+      enqueueSync: async (eventId, reason) => {
+        if (!this.queue) throw new Error('Event announcements need the job queue.');
+        await enqueueJob(this.queue, 'eventAnnouncement.sync', { eventId }, { jobId: `event-announcement-${eventId}-${reason}` });
+      }
+    });
+    return this.eventAnnouncementsService;
+  }
+
+  private async eventOwner(scopeId: string): Promise<string> {
+    const owner = pluginFlowOwner.getStore();
+    if (!owner || !this.workflowActions || !await this.workflowActions.isOwnerEnabled(owner, scopeId))
+      throw new Error('Enabled flow owner required to announce events.');
+    return owner;
+  }
+
+  async announceEvent(input: EventAnnouncementInput): Promise<EventAnnouncementStatus> {
+    return this.eventAnnouncements.declare(await this.eventOwner(input.scopeId), input);
+  }
+
+  async cancelEventAnnouncement(scopeId: string, eventKey: string): Promise<EventAnnouncementStatus> {
+    return this.eventAnnouncements.cancel(await this.eventOwner(scopeId), scopeId, eventKey);
+  }
+
+  syncEventAnnouncement(eventId: string, transport: TransportAdapter): Promise<void> {
+    return this.eventAnnouncements.sync(eventId, transport);
+  }
+
+  /** Re-enqueue every announcement whose published state lags: the sweep runs this hourly and at startup. */
+  async sweepEventAnnouncements(): Promise<number> {
+    return this.eventAnnouncements.sweep();
+  }
 
   async getNativeEventAttendance(scopeId: string, eventKey: string) {
     const owner = pluginFlowOwner.getStore();
