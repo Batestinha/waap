@@ -1,15 +1,15 @@
 {
   "official.address-book-sync": {
-    "version": "0.3.11",
-    "packageSha256": "c47eab653540f5356b435a45ee158ee4cb64346eafe244dcec1a9f2b1371314b",
-    "sourceCommit": "95735b8d795966d8e07efe1cd23fe0902472ff8a",
+    "version": "0.3.12",
+    "packageSha256": "a26ad91921d2c18bd7d98fd3eebf798b7913a636b2f2bdec16f911ffc5476ce5",
+    "sourceCommit": "b03588c395a96926ce07d3f56d2e550a5acd780c",
     "messages": {
-      "official.address-book-sync.description": "Saves group members to the bot’s WhatsApp contacts when it learns their names. Retries pending contacts and can repair phone-number labels or duplicate names it previously saved.",
-      "official.address-book-sync.help.feature.summary": "Saves contacts once a member’s name is available and lets administrators review and repair contacts saved by the plugin.",
+      "official.address-book-sync.description": "Saves group members to the bot’s WhatsApp contacts when it learns their names. Retries pending contacts and can repair contacts it saved under a bare number, or duplicate names it previously saved.",
       "official.address-book-sync.help.feature.title": "Address book sync",
-      "official.address-book-sync.help.sync.instruction": "This feature runs automatically when enabled, waits for missing names, and repairs recorded plugin-created phone fallbacks or duplicated surnames while preserving manual edits. Administrators can reconcile members from the operator console.",
+      "official.address-book-sync.help.feature.summary": "Saves contacts once a member’s name is available and lets administrators review and repair contacts saved by the plugin.",
+      "official.address-book-sync.help.sync.title": "Sync arriving members",
       "official.address-book-sync.help.sync.summary": "Choose the best available profile name and apply the configured suffix when eligible members arrive.",
-      "official.address-book-sync.help.sync.title": "Sync arriving members"
+      "official.address-book-sync.help.sync.instruction": "This feature runs automatically when enabled, waits for missing names, and repairs recorded plugin-created number fallbacks or duplicated surnames while preserving manual edits. Administrators can reconcile members from the operator console."
     }
   },
   "official.admin-assistant": {
