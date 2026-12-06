@@ -159,7 +159,7 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     for (const probe of sample.probes) probe.status = 'available';
     runners.probes.mockResolvedValue({ sessionReadyState: provider, probes: [] });
     runners.viewport.mockResolvedValue({ build: secondBuild, status: 'unavailable', detail: 'Viewer is syncing',
-      probeReport: sample as unknown as ViewportResult['probeReport'] });
+      probeReport: sample as unknown as NonNullable<ViewportResult['probeReport']> });
     const state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal);
     expect(runners.viewport).toHaveBeenCalledWith('test', signal, true, undefined);
     expect(state.accounts[0]).toMatchObject({ probesBuild: secondBuild, probeSource: 'viewer', issues: { viewportSession: 'Viewer is syncing' } });

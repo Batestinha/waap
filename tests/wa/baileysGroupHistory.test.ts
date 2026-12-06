@@ -179,7 +179,7 @@ describe('Baileys group history', () => {
     for (let offset = 0; offset < decoded.length;) {
       expect(decoded[offset++]).toBe(10);
       const length = decoded[offset++]!;
-      decodedIds.push(baileys.proto.WebMessageInfo.decode(decoded.subarray(offset, offset + length)).key.id!);
+      decodedIds.push(baileys.proto.WebMessageInfo.decode(decoded.subarray(offset, offset + length)).key!.id!);
       offset += length;
     }
     expect(decodedIds).toEqual(['two', 'one']);

@@ -3332,6 +3332,8 @@ function config(): AppConfig {
     NODE_ENV: 'test',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
     REDIS_URL: 'redis://localhost:6379',
+    WABP_ARCHIVE_PUBLIC_URL: undefined,
+    WABP_DEFAULT_SEARXNG_URL: undefined,
     WHATSAPP_SESSION_ID: 'test-account',
     RUNTIME_BINDING_ID: 'test-binding',
     WHATSAPP_ACCOUNT_ID: 'test-bot',
