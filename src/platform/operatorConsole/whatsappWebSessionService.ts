@@ -419,6 +419,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
       this.broadcastStatus();
       return this.status({ whatsAppSessionId });
     }
+    // Whoever controlled the window keeps control where it opens next.
+    const control = { controllerViewerId: current?.controllerViewerId ?? null, interactiveSurface: current?.interactiveSurface ?? null };
     if (current?.engine?.isOpen) {
       // A switch keeps the open window unless the other place can take it.
       const decision = await this.placementFor(whatsAppSessionId, preference, requester);
@@ -431,9 +433,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
     }
 
     const lane: Lane = {
-      whatsAppSessionId, preference, display: 'web', placed: false, engine: null, epoch: current?.epoch ?? 0, starting: null,
-      controllerViewerId: current?.controllerViewerId ?? null, interactiveSurface: current?.interactiveSurface ?? null,
-      lastFrame: null, lastError: null, locationRequest: null, waiting: null, alternative: null
+      whatsAppSessionId, preference, display: 'web', placed: false, engine: null, epoch: (current?.epoch ?? 0) + (current ? 1 : 0),
+      starting: null, ...control, lastFrame: null, lastError: null, locationRequest: null, waiting: null, alternative: null
     };
     this.lanes.set(whatsAppSessionId, lane);
     lane.starting = this.launchLane(lane, source, viewport, requester)

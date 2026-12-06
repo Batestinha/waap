@@ -69,3 +69,20 @@ units, so a linked unit is missing after a reboot.
 
 The console reads the revision and Chromium version from `GET /hello` on the
 control socket, and reruns the live journeys when either changes.
+
+## How many browsers
+
+The viewer runs one Chromium per open WhatsApp Web window, plus one for a compatibility check.
+`WEB_VIEWER_MAX_BROWSERS` (default 2) caps them all together. The console's
+`WABP_WHATSAPP_WEB_WINDOWS` (default 1) must stay one below it. A browser beyond the cap is
+refused with "Every viewer browser is in use", and a profile already open with "Browser profile is
+in use".
+
+With a primary device that shows its display in the console, WhatsApp Web is the overflow. It
+takes the accounts whose window cannot use the display at that moment (see
+`ops/primary-device/README.md`), so a browser runs only while two accounts of the device are open
+at once. This viewer stays even when every account is on the device.
+
+**Memory.** One WhatsApp Web session filled the container's 2 GiB limit within a minute
+(strongsidecar, 12-06), mostly page cache. Measure before raising the caps, and raise `mem_limit`
+and `memswap_limit` in `compose.yaml` with them.
