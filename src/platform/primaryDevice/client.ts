@@ -18,6 +18,7 @@ import {
   type LinkCodeResult,
   type LinkedDevices,
   type Registration,
+  type ViewportDisplayRequest,
   type ViewportInput,
   type ViewportSession,
   type ViewportStatus
@@ -133,6 +134,11 @@ export class PrimaryDeviceClient {
 
   viewportInput(id: string, events: ViewportInput[]): Promise<{ accepted: boolean }> {
     return this.request('POST', `/viewport/sessions/${encodeURIComponent(id)}/input`, viewportInputResultSchema, { events }, 20_000);
+  }
+
+  /** The display size and density the viewer wants; the device takes it while the account is shown. */
+  viewportDisplay(id: string, display: ViewportDisplayRequest): Promise<ViewportSession> {
+    return this.request('POST', `/viewport/sessions/${encodeURIComponent(id)}/display`, viewportSessionSchema, display, 10_000);
   }
 
   closeViewport(id: string): Promise<ViewportSession> {

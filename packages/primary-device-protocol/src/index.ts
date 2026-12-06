@@ -193,9 +193,11 @@ export const viewportStatusSchema = z.object({
   /** Touches and keys reach the display (the Weston module is loaded). */
   input: z.boolean(),
   /** The display can change its size for the viewer (the host's resizable Weston backend runs). */
-  resizable: z.boolean(),
+  resizable: z.boolean().default(false),
   session: viewportSessionSchema.nullable()
-}).strict();
+});
+// Not strict: the sidecar and the core are released apart, so a field a newer sidecar adds to its status
+// must not make an older core lose the display (as the hello's strict schema would).
 export type ViewportStatus = z.infer<typeof viewportStatusSchema>;
 export const viewportOpenRequestSchema = z.object({ number: numberSchema }).strict();
 export const viewportControlRequestSchema = z.object({ control: z.boolean() }).strict();

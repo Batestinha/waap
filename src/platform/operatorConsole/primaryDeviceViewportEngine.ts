@@ -1,17 +1,20 @@
 import type { Readable } from 'node:stream';
 import {
+  VIEWPORT_DISPLAY_LIMITS,
   VIEWPORT_MESSAGE,
   viewportKeyAllowed,
   viewportSessionSchema,
+  type ViewportDisplayRequest,
   type ViewportInput,
   type ViewportSession
 } from '../../../packages/primary-device-protocol/src';
-import type { PrimaryDeviceClient } from '../primaryDevice/client';
+import { PrimaryDeviceRequestError, type PrimaryDeviceClient } from '../primaryDevice/client';
 import type { EngineAction, EngineHost, EngineInput, EngineLayout, ViewportPatch, WhatsAppWebEngine } from './whatsappWebEngine';
 import type { WhatsAppWebFilesStatus } from './whatsappWebFiles';
+import { WHATSAPP_WEB_COMPACT_BREAKPOINT, type WhatsAppWebViewport } from './whatsappWebViewport';
 
 export type PrimaryDeviceViewportClient = Pick<PrimaryDeviceClient,
-  'viewport' | 'inventory' | 'openViewport' | 'viewportControl' | 'viewportInput' | 'closeViewport' | 'viewportStream'>;
+  'viewport' | 'inventory' | 'openViewport' | 'viewportControl' | 'viewportInput' | 'viewportDisplay' | 'closeViewport' | 'viewportStream'>;
 
 /** What the console's status adds while the viewer shows the primary device. */
 export interface PrimaryDeviceDisplayStatus {
@@ -48,6 +51,40 @@ const KEY_C = 46;
 /** A wheel notch in pixels, as browsers report it. */
 const WHEEL_NOTCH = 100;
 const LONG_PRESS_MS = 650;
+/** A window being dragged sends many sizes: the device gets the one it settles on. */
+const DISPLAY_SETTLE_MS = 400;
+/** After a new size, pointer input waits for a frame of that size (the old frame maps elsewhere), at most this long. */
+const DISPLAY_FRAME_WAIT_MS = 4_000;
+/** Android lays out in dp; at this density one dp is one pixel. */
+const BASE_DENSITY = 160;
+
+/** Down to an even number: the device's video planes want even sides, and the budget is never overshot. */
+const even = (value: number) => 2 * Math.floor(value / 2);
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+/**
+ * The device display for a viewer's frame box (CSS pixels): Android lays out one dp per CSS pixel, so
+ * WhatsApp reflows for the box as WhatsApp Web does in a browser window. Like that viewer, a phone-sized
+ * box gets twice the pixels (sharp text where it is small) and a larger one one pixel per CSS pixel.
+ * A box past the pixel budget gets fewer pixels of the same shape; past the lowest density the layout
+ * is a little smaller than the box rather than blurrier.
+ */
+export function deviceDisplayFor(viewport: WhatsAppWebViewport): ViewportDisplayRequest {
+  const { minSide, maxSide, maxPixels, minDensity, maxDensity } = VIEWPORT_DISPLAY_LIMITS;
+  const cssWidth = Math.max(1, Math.round(viewport.width));
+  const cssHeight = Math.max(1, Math.round(viewport.height));
+  const compact = viewport.layout === 'phone' || (viewport.layout !== 'desktop' && cssWidth <= WHATSAPP_WEB_COMPACT_BREAKPOINT);
+  const scale = Math.min(compact ? 2 : 1, maxDensity / BASE_DENSITY,
+    Math.sqrt(maxPixels / (cssWidth * cssHeight)), maxSide / cssWidth, maxSide / cssHeight);
+  return {
+    width: clamp(even(cssWidth * scale), minSide, maxSide),
+    height: clamp(even(cssHeight * scale), minSide, maxSide),
+    density: clamp(Math.round(BASE_DENSITY * scale), minDensity, maxDensity)
+  };
+}
+
+const sameDisplay = (a: ViewportDisplayRequest | null, b: ViewportDisplayRequest | null) =>
+  a !== null && b !== null && a.width === b.width && a.height === b.height && a.density === b.density;
 
 export function evdevCode(code: string | undefined): number | null {
   const value = code ? EVDEV[code] : undefined;
@@ -82,6 +119,15 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   /** Requests to the sidecar in the order they were issued. */
   private chain: Promise<unknown> = Promise.resolve();
   private wantControl = false;
+  /** The display the viewers' box asks for, the one the sidecar has, and the one being sent. */
+  private wantedDisplay: ViewportDisplayRequest | null = null;
+  private sentDisplay: ViewportDisplayRequest | null = null;
+  private displayTimer: NodeJS.Timeout | undefined;
+  private sendingDisplay: Promise<void> | null = null;
+  /** The host cannot resize: the display keeps its size and the box shows it scaled. */
+  private fixedSize = false;
+  /** Pointer input waits for a frame of this size, until the deadline. */
+  private awaitingFrame: { width: number; height: number; until: number } | null = null;
 
   constructor(private readonly device: PrimaryDeviceViewportClient, private readonly number: string, private readonly host: EngineHost) {}
 
@@ -111,14 +157,20 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
     return this.session?.state === 'shown';
   }
 
-  async open(_viewport: ViewportPatch): Promise<void> {
+  async open(viewport: ViewportPatch): Promise<void> {
     if (this.closed) throw new Error('The primary device display closed.');
+    // A host without the resizable Weston backend keeps the display's size; the box shows it scaled.
+    const status = await this.device.viewport().catch(() => null);
+    this.fixedSize = status?.resizable !== true;
+    this.wantDisplay(viewport);
     const session = await this.device.openViewport(this.number);
     if (this.closed) {
       await this.device.closeViewport(session.id).catch(() => undefined);
       throw new Error('The primary device display closed.');
     }
     this.session = session;
+    // The viewers' size goes first: the sidecar puts it on the device as the stream starts.
+    await this.flushDisplay();
     this.stopStream = this.device.viewportStream(session.id, (type, payload) => this.receive(session.id, type, payload), (error) => {
       if (this.closed || this.session?.id !== session.id) return;
       this.closed = true;
@@ -134,6 +186,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
     if (type === VIEWPORT_MESSAGE.frame && payload.length > 8) {
       this.width = payload.readUInt16LE(4) || this.width;
       this.height = payload.readUInt16LE(6) || this.height;
+      if (this.awaitingFrame && this.awaitingFrame.width === this.width && this.awaitingFrame.height === this.height) this.awaitingFrame = null;
       this.host.frame({ data: payload.subarray(8).toString('base64'), width: this.width, height: this.height });
     } else if (type === VIEWPORT_MESSAGE.clipboard) {
       this.host.clipboard(payload.toString('utf8'));
@@ -159,11 +212,57 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
     this.stopStream = null;
     this.session = null;
     if (old) await this.device.closeViewport(old.id).catch(() => undefined);
+    this.sentDisplay = null;
     await this.open({});
   }
 
-  async setViewport(_viewport: ViewportPatch): Promise<void> {
-    // The device's display has one size.
+  /** The viewers' box changed size: the device follows once it settles. */
+  async setViewport(viewport: ViewportPatch): Promise<void> {
+    if (!this.wantDisplay(viewport) || !this.session) return;
+    clearTimeout(this.displayTimer);
+    this.displayTimer = setTimeout(() => { void this.flushDisplay(); }, DISPLAY_SETTLE_MS);
+    this.displayTimer.unref?.();
+  }
+
+  /** True when the box asks for another display than the one wanted so far. */
+  private wantDisplay(viewport: ViewportPatch): boolean {
+    if (this.fixedSize || !viewport.width || !viewport.height) return false;
+    const next = deviceDisplayFor({ width: viewport.width, height: viewport.height, ...(viewport.layout ? { layout: viewport.layout } : {}) });
+    if (sameDisplay(next, this.wantedDisplay)) return false;
+    this.wantedDisplay = next;
+    return true;
+  }
+
+  /** Sends the wanted display, one request at a time; sizes wanted meanwhile follow. */
+  private async flushDisplay(): Promise<void> {
+    clearTimeout(this.displayTimer);
+    if (this.sendingDisplay) return this.sendingDisplay;
+    this.sendingDisplay = (async () => {
+      while (!this.closed && !this.fixedSize && this.session && this.wantedDisplay && !sameDisplay(this.wantedDisplay, this.sentDisplay)) {
+        const display = this.wantedDisplay;
+        const session = this.session;
+        try {
+          await this.device.viewportDisplay(session.id, display);
+          this.sentDisplay = display;
+          if (display.width !== this.width || display.height !== this.height) {
+            this.awaitingFrame = { width: display.width, height: display.height, until: Date.now() + DISPLAY_FRAME_WAIT_MS };
+          }
+        } catch (error) {
+          if (error instanceof PrimaryDeviceRequestError && error.code === 'fixed-size') this.fixedSize = true;
+          else this.host.error(`The primary device display could not change its size: ${(error as Error).message}`);
+          return;
+        }
+      }
+    })().finally(() => { this.sendingDisplay = null; });
+    return this.sendingDisplay;
+  }
+
+  /** A new size is on its way: the frame on screen no longer maps to the device. */
+  private pointerHeld(): boolean {
+    if (!this.awaitingFrame) return false;
+    if (Date.now() < this.awaitingFrame.until) return true;
+    this.awaitingFrame = null;
+    return false;
   }
 
   layout(_running: boolean): EngineLayout {
@@ -210,6 +309,11 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
       if (!this.wantControl) return { accepted: false };
       await this.syncControl();
       if (epoch !== this.epoch || !this.session?.control || this.session.state !== 'shown') return { accepted: false };
+    }
+    if ((input.kind === 'touch' || input.kind === 'mouse' || input.kind === 'wheel') && this.pointerHeld()) {
+      // The host lifted every touch as it resized; until the new frame shows, points map onto the old one.
+      this.pointerDown = false;
+      return { accepted: true };
     }
     const events = this.translate(input);
     if (events === null) return { accepted: false };
@@ -375,6 +479,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    clearTimeout(this.displayTimer);
     const session = this.session;
     this.session = null;
     this.stopStream?.();

@@ -688,7 +688,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
       this.activeWhatsAppSessionId = whatsAppSessionId;
       await device.control(this.epoch);
       try {
-        await device.open(viewport);
+        // The device's display takes the viewers' size, as WhatsApp Web's window does.
+        await device.open(this.preferredViewportForSession(whatsAppSessionId, viewport));
       } catch (error) {
         if (this.engine === device) this.detachBrowser();
         await device.close();
