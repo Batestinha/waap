@@ -1,6 +1,25 @@
 import type { Page } from 'puppeteer';
 import { browserViewportForDisplay } from '../operatorConsole/whatsappWebViewport';
-import { atCompactSizes, checkControl, compactSizes } from './panelControls';
+import { atCompactSizes, checkControl, closeWhatsNew, compactSizes } from './panelControls';
+
+/**
+ * Click a chat in the search results until it opens, at most three times. The results can still re-lay out as the
+ * row is clicked (12-06 ar_AR: the row moved from 279 to 205 px while the list settled), and a click that lands
+ * beside it opens nothing. A chat that never opens still fails, after the last click's full wait.
+ */
+export async function openSearchedChat(page: Page, row: string, opened: (timeout?: number) => Promise<unknown>,
+  retryWaitMs = 8_000): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    // A slow chat may have opened just after the previous wait; the compact layout then hides the results.
+    if (attempt > 1 && await opened(1).then(() => true, () => false)) return;
+    await page.locator(row).click();
+    if (attempt === 3) {
+      await opened();
+      return;
+    }
+    if (await opened(retryWaitMs).then(() => true, () => false)) return;
+  }
+}
 
 /** Follow the native controls of the configured fixture chat. Record geometry only. */
 export async function checkGroupInfo(page: Page, groupName: string, setStage?: (name: string) => void): Promise<void> {
@@ -8,6 +27,7 @@ export async function checkGroupInfo(page: Page, groupName: string, setStage?: (
   // Search also lists individual matching messages with the same chat title.
   const row = '#pane-side [data-testid="cell-frame-container"] [data-testid="cell-frame-title"] ' + title;
   setStage?.('chat list search');
+  await closeWhatsNew(page);
   if (setStage || !await page.$(row)) {
     const searchBox = '#side input[type="text"], #side [contenteditable="true"][role="textbox"], #side [contenteditable="true"][role="searchbox"]';
     await page.locator(searchBox).fill(groupName);
@@ -19,11 +39,10 @@ export async function checkGroupInfo(page: Page, groupName: string, setStage?: (
   }
   setStage?.('opening the fixture group');
   if (await page.$$eval(row, entries => entries.length) !== 1) throw new Error('Ambiguous compatibility group');
-  const waitForGroup = () => page.waitForFunction(name =>
+  const waitForGroup = (timeout?: number) => page.waitForFunction(name =>
     document.querySelector('#main header [data-testid="conversation-info-header-chat-title"]')?.textContent === name,
-  {}, groupName);
-  await page.locator(row).click();
-  await waitForGroup();
+  { ...(timeout ? { timeout } : {}) }, groupName);
+  await openSearchedChat(page, row, waitForGroup);
   setStage?.('opening Group info');
   const infoButton = '#main header [data-testid="conversation-info-header-button"]';
   await page.waitForFunction(selector => {

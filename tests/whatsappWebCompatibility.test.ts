@@ -5,6 +5,7 @@ import { checkLinkedViewport, type ViewportResult } from '../src/platform/webCom
 import { WhatsAppWebCompactAdapter } from '../src/platform/operatorConsole/whatsappWebCompact';
 import type { Browser, Page } from 'puppeteer';
 import { checkLocalizedDocument } from '../src/platform/webCompatibility/viewerLanguage';
+const quick = { settleMs: 0, readMs: 50, pollMs: 1 };
 import { getPrivateProbeHealthReport } from '../src/platform/transport/privateProbes';
 
 const signal = new AbortController().signal;
@@ -236,18 +237,36 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     const run = vi.fn().mockRejectedValueOnce(new Error('reloading')).mockResolvedValueOnce(undefined);
     page.evaluate.mockResolvedValueOnce(1).mockResolvedValue(2);
     const url = 'https://web.whatsapp.com/?locale=pt_PT&lang=pt';
-    await checkLocalizedDocument(page as unknown as Page, url, signal, run);
+    await checkLocalizedDocument(page as unknown as Page, url, signal, run, quick);
     expect(run).toHaveBeenCalledTimes(2);
     expect(page.goto).toHaveBeenCalledTimes(1);
     const broken = vi.fn().mockRejectedValue(new Error('covered control'));
-    await expect(checkLocalizedDocument(page as unknown as Page, url, signal, broken)).rejects.toThrow('covered control');
+    await expect(checkLocalizedDocument(page as unknown as Page, url, signal, broken, quick)).rejects.toThrow('covered control');
     expect(broken).toHaveBeenCalledOnce();
+  });
+
+  it('waits for a document that is still being replaced, and replays after each of several reloads', async () => {
+    // 12-06 ar_AR: the read right after a failure hit "Execution context was destroyed", and a second reload followed.
+    const page = { goto: vi.fn(), evaluate: vi.fn(), $: vi.fn(async (): Promise<unknown> => null) };
+    const destroyed = new Error('Execution context was destroyed, most likely because of a navigation.');
+    page.evaluate.mockResolvedValueOnce(1).mockRejectedValueOnce(destroyed).mockResolvedValueOnce(2)
+      .mockResolvedValueOnce(2).mockRejectedValueOnce(destroyed).mockRejectedValueOnce(destroyed).mockResolvedValue(3);
+    const run = vi.fn().mockRejectedValueOnce(new Error('Ambiguous compatibility group'))
+      .mockRejectedValueOnce(new Error('Ambiguous compatibility group')).mockResolvedValueOnce(undefined);
+    await checkLocalizedDocument(page as unknown as Page, 'https://web.whatsapp.com/?locale=ar_AR&lang=ar', signal, run, quick);
+    expect(run).toHaveBeenCalledTimes(3);
+    // A document that cannot be read at all is no evidence of a reload: the failure stands.
+    const gone = { goto: vi.fn(), evaluate: vi.fn().mockResolvedValueOnce(1).mockRejectedValue(destroyed), $: vi.fn(async () => null) };
+    const failing = vi.fn().mockRejectedValue(new Error('covered control'));
+    await expect(checkLocalizedDocument(gone as unknown as Page, 'https://web.whatsapp.com/?locale=ar_AR&lang=ar', signal, failing, quick))
+      .rejects.toThrow('covered control');
+    expect(failing).toHaveBeenCalledOnce();
   });
 
   it('reopens the chat list before replaying a journey that stopped inside a chat', async () => {
     const page = { goto: vi.fn(), evaluate: vi.fn().mockResolvedValueOnce(1).mockResolvedValue(2), $: vi.fn(async () => ({})) };
     const run = vi.fn().mockRejectedValueOnce(new Error('sticker picker')).mockResolvedValueOnce(undefined);
-    await checkLocalizedDocument(page as unknown as Page, 'https://web.whatsapp.com/?locale=pt_PT&lang=pt', signal, run);
+    await checkLocalizedDocument(page as unknown as Page, 'https://web.whatsapp.com/?locale=pt_PT&lang=pt', signal, run, quick);
     expect(page.$).toHaveBeenCalledWith('#main');
     expect(page.goto).toHaveBeenCalledTimes(2);
     expect(page.goto.mock.invocationCallOrder[1]).toBeLessThan(run.mock.invocationCallOrder[1]!);

@@ -7,8 +7,8 @@ import { describe, expect, it } from 'vitest';
 // uses can live on any primary device. Everything the console can show is checked: JSX text, and strings
 // or template parts that read as prose (a space in them, or a capital first letter). Lower-case single
 // words such as the 'phone' layout key or `phoneNumber` fields are identifiers, and comments are skipped.
-// The compatibility monitor's journeys and issues are shown on a console page too.
-const ROOTS = ['src/platform/operatorConsole', 'src/platform/webCompatibility'];
+// The compatibility monitor's journeys and issues are shown on a console page too, and so are private-probe results.
+const ROOTS = ['src/platform/operatorConsole', 'src/platform/webCompatibility', 'src/platform/transport/privateProbes'];
 const PHONE = /\b(phones?|smartphones?|telem[oó]ve(l|is)|telefones?)\b/i;
 
 function consoleSourceFiles(dir: string): string[] {
