@@ -135,6 +135,75 @@ hand works as before.
 start the session and the sidecar again, then `POST /inventory/verify`. A snapshot from before a registration or a
 move holds that number's old registration: the account must be registered again.
 
+## The viewport: the device's display in the console
+
+The console's viewer shows the primary device's own display for every account the device holds,
+instead of a WhatsApp Web browser. Frames are captured from Waydroid's Wayland compositor and
+touches and keys go back in through Wayland, so nothing on the device changes and Android sees
+an ordinary touchscreen and keyboard. Accounts the device does not hold, and every account while
+the viewport is not installed, still open WhatsApp Web.
+
+```
+Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket ─┐
+                │ weston_capture_v1                                │ touch, keys, clipboard
+                └── wabp-viewport-bridge ── viewport.sock ── sidecar ── primary-device.sock ── console
+                     JPEG frames, only while watched        (proves the account, holds the device)
+```
+
+- **Host** (`host/viewport/`, built on the host against its Weston 14):
+  - `wabp-viewport.so` is a Weston module. It gives the display a touch and keyboard seat fed
+    from a private socket, lets only Weston's own user capture the output, and carries the
+    clipboard both ways. Waydroid serves Android's clipboard over Wayland, so pasting is "set the
+    selection, then Ctrl+V".
+  - `wabp-viewport-bridge` (unit `wabp-primary-viewport.service`) captures the display while
+    someone watches, drops unchanged frames, sends JPEG at up to 8 fps (2 fps while nothing
+    changes), and forwards input. It is the only client of the module's socket and accepts only
+    the containers' uid (62003) on `/run/wabp-primary-viewport/viewport.sock`.
+  - Measured on a throwaway headless Weston (pixman), 720x1600: a screen that changes every frame
+    costs the bridge 7.6 % and Weston 1.9 % of one core at 8 fps; a still screen 0.2 % + 0.3 %.
+- **Sidecar** (`viewport.ts`): one session at a time, because the display shows one account.
+  - A session brings the account to the front and proves it on its profile page before any frame
+    is relayed.
+  - While another device step runs (`busy`), frames stop. The account is proved again before
+    they resume.
+  - Control holds the device, so the sidecar's own steps wait. It lapses after 3 minutes without
+    input. When it ends after any input, the account is proved again, because whoever controlled
+    could have switched accounts or apps.
+  - Text a US keyboard types goes as keys, other text through the clipboard. A wheel notch is a
+    short swipe that stops before lifting, so Android does not fling. Keys that would leave
+    WhatsApp or sleep the device (Meta, Home page, Search, Power) are dropped.
+- **Console** (`src/platform/operatorConsole/primaryDeviceViewportEngine.ts`) implements the
+  viewer's engine interface. Mouse buttons become touches, a right click or a long touch becomes a
+  long press, and the toolbar has Android's Back. WhatsApp Web's tools (files, the semantic tree,
+  panels, media) are not offered. The status says `display: 'primary-device'` with the session's
+  state; identity is what the sidecar proved, and no WhatsApp Web connection is recorded for it.
+
+**Install** (as root, after the sidecar):
+1. Build on the host: unpack the `-dev` packages of libweston-14, libwayland and libjpeg into a
+   sysroot and run `SYSROOT=<dir> host/viewport/build.sh`. It links against the host's own
+   libraries and prints both checksums.
+2. Install `build/wabp-viewport.so` and `build/wabp-viewport-bridge` to
+   `/usr/local/lib/wabp-primary/` (root-owned, 0755).
+3. Copy the changed `wabp-primary-compositor.service` (it loads the module with `--modules=`) and
+   `wabp-primary-viewport.service` to `/etc/systemd/system/`, then `daemon-reload`.
+4. Restarting the compositor restarts the session, and with it Android. Agree on a window with
+   whoever drives the device, then
+   `systemctl restart wabp-primary-compositor wabp-primary-session && systemctl enable --now wabp-primary-viewport`.
+5. Recreate the sidecar container so it mounts `/run/wabp-primary-viewport`.
+   `GET /viewport` then answers `available: true, input: true`.
+
+**Viewport pitfalls.**
+- **Rebuild the module on every Weston upgrade.** It uses libweston's private seat API and is
+  compiled for one major version. On another it refuses to load, and Weston starts without it:
+  the bridge then reports `input: false` and the console keeps WhatsApp Web.
+- **Weston does not ignore SIGPIPE.** The module writes to clipboard pipes with SIGPIPE blocked,
+  and it always reads a selection to the end, because Waydroid's composer dies of SIGPIPE when its
+  reader closes early.
+- **The seat has a keyboard, so Android may hide its on-screen keyboard** while the viewport's
+  keyboard is attached. Typing in the console still works.
+- **Capture is for Weston's own user only** (`wabp-primary`, which the bridge runs as). Weston
+  refuses capture to clients of any other uid.
+
 ## Pitfalls
 
 - **Never use `lxc.cgroup2.devices.deny` in the Waydroid config.** On 12-05 one `c 81:* rwm` line

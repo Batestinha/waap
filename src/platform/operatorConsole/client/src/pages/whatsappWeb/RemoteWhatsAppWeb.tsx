@@ -321,6 +321,12 @@ export function RemoteWhatsAppWeb(props: {
   };
 
   const controlledElsewhere = mode === 'interactive' && Boolean(status?.controllerViewerId) && !controlledHere;
+  // The primary device's display (Waydroid) instead of WhatsApp Web: Android's Back, no Web tools.
+  const onDevice = status?.display === 'primary-device';
+  const deviceNotice = !onDevice ? null
+    : status?.deviceState === 'opening' || status?.deviceState === 'showing' ? 'Bringing this account to the front on the primary device and checking it.'
+    : status?.deviceState === 'busy' ? status.deviceDetail ?? 'The primary device is running another step.'
+    : null;
   const modeOptions = [
     { key: 'view_only', icon: <Eye size={15} />, label: 'View only', description: 'Watch without sending input' },
     { key: 'interactive', icon: <MousePointer2 size={15} />, label: 'Interact', description: 'Click and type in WhatsApp' },
@@ -329,6 +335,7 @@ export function RemoteWhatsAppWeb(props: {
   const currentMode = modeOptions.find(option => option.key === mode)!;
   const modeSwitch = (
     <div className="whatsapp-web-mode-group">
+      {onDevice ? <Tooltip title="Back on the primary device"><Button type="text" size="small" icon={<ArrowLeft size={16} />} aria-label="Back on the primary device" disabled={!canSendInput} onClick={() => sendInput({ kind: 'compactBack' })} /></Tooltip> : null}
       {status?.compactLayout === 'active' ? <>
         {status.navAvailable ? <Tooltip title="WhatsApp navigation"><Button type="text" size="small" icon={<Menu size={16} />} aria-label="WhatsApp navigation" disabled={!canSendInput} onClick={() => void sendInput({kind:'compactNav'})} /></Tooltip> : null}
         {backAvailable ? <Tooltip title="Back in WhatsApp"><Button type="text" size="small" icon={<ArrowLeft size={16} />} aria-label="Back in WhatsApp" disabled={!canSendInput} onClick={() => sendInput({ kind: 'compactBack' })} /></Tooltip> : null}
@@ -393,6 +400,7 @@ export function RemoteWhatsAppWeb(props: {
           }}>Open requested WhatsApp panel</Button>
         {!canSendInput ? <Typography.Text type="secondary">Take control of this window to open the panel.</Typography.Text> : null}
       </div> : null}
+      {deviceNotice ? <Alert className="whatsapp-web-alert" type="info" showIcon message={deviceNotice} /> : null}
       {status?.lastError ? <Alert className="whatsapp-web-alert" type="error" showIcon message={status.lastError} /> : null}
       {streamError ? <Alert className="whatsapp-web-alert" type="warning" showIcon message={streamError} /> : null}
       <div
@@ -574,11 +582,13 @@ export function RemoteWhatsAppWeb(props: {
           }}
         />
         {frame ? (
-          <img data-viewport-width={frame.width} data-viewport-height={frame.height} src={frame.dataUrl} alt="WhatsApp Web remote browser" className="whatsapp-web-frame" draggable={false} />
+          <img data-viewport-width={frame.width} data-viewport-height={frame.height} src={frame.dataUrl} alt={onDevice ? 'Primary device display' : 'WhatsApp Web remote browser'} className="whatsapp-web-frame" draggable={false} />
         ) : (
           <div className="whatsapp-web-frame-empty" role="status">
             {status?.state === 'stopped' || status?.state === 'failed' ? <MonitorOff size={28} /> : <Spin />}
-            <span>{status?.state === 'stopped' ? 'WhatsApp Web is stopped' : status?.state === 'failed' ? 'WhatsApp Web failed to start' : status?.starting ? 'Starting WhatsApp Web' : 'Waiting for WhatsApp Web frame'}</span>
+            <span>{onDevice
+              ? status?.state === 'failed' ? 'The primary device display failed to open' : 'Waiting for the primary device display'
+              : status?.state === 'stopped' ? 'WhatsApp Web is stopped' : status?.state === 'failed' ? 'WhatsApp Web failed to start' : status?.starting ? 'Starting WhatsApp Web' : 'Waiting for WhatsApp Web frame'}</span>
           </div>
         )}
       </div>

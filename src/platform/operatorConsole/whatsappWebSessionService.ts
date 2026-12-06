@@ -22,6 +22,10 @@ import { Readable } from 'node:stream';
 import type { EngineAction, EngineHost, WhatsAppWebEngine } from './whatsappWebEngine';
 import { checkLinkedProfile, launchWhatsAppWebEngine, linkProfileWithCode, type ProfileLinkResult } from './whatsappWebEngineLaunch';
 import { withCompatibilityLease } from '../webCompatibility/runtime';
+import { slotHolding } from '../../../packages/primary-device-protocol/src';
+import { PrimaryDeviceClient, primaryDeviceNumber } from '../primaryDevice/client';
+import { normalizePhoneNumber } from '../whatsapp/accountService';
+import { PrimaryDeviceViewportEngine, type PrimaryDeviceDisplayStatus, type PrimaryDeviceViewportClient } from './primaryDeviceViewportEngine';
 
 export type WhatsAppWebControlMode = 'view_only' | 'interactive' | 'locked';
 export type WhatsAppWebSurface = 'page' | 'overlay';
@@ -56,6 +60,11 @@ export interface WhatsAppWebStatus {
   navAvailable: boolean;
   mediaAvailable?: boolean;
   files?: WhatsAppWebFilesStatus;
+  /** Present while the viewer shows the primary device's display instead of WhatsApp Web. */
+  display?: PrimaryDeviceDisplayStatus['display'];
+  deviceState?: PrimaryDeviceDisplayStatus['deviceState'];
+  deviceDetail?: string | null;
+  deviceControl?: boolean;
 }
 
 export interface WhatsAppWebInputResult {
@@ -175,7 +184,9 @@ export class OperatorConsoleWhatsAppWebSessionService {
   constructor(
     private readonly config: OperatorConsoleConfig,
     private readonly db: PrismaClient = prisma,
-    private readonly chromium: Pick<typeof puppeteer, 'launch'> & { preparePage?: (page: Page) => Promise<void> } = puppeteer
+    private readonly chromium: Pick<typeof puppeteer, 'launch'> & { preparePage?: (page: Page) => Promise<void> } = puppeteer,
+    /** The primary device, whose display the viewer shows for the accounts it holds. */
+    private readonly primaryDevice: PrimaryDeviceViewportClient | null = PrimaryDeviceClient.fromEnv()
   ) {
     this.settings = new BotSettingsService(db);
     this.audit = new PrismaAuditLogger(db);
@@ -667,6 +678,26 @@ export class OperatorConsoleWhatsAppWebSessionService {
   }
 
   private async launchBrowser(whatsAppSessionId: string, source: WhatsAppWebSurface | 'manual', viewport: ViewportPatch): Promise<void> {
+    const deviceNumber = await this.primaryDeviceDisplayFor(whatsAppSessionId);
+    if (deviceNumber && this.primaryDevice) {
+      let device: PrimaryDeviceViewportEngine | null = null;
+      device = new PrimaryDeviceViewportEngine(this.primaryDevice, deviceNumber,
+        this.engineHost(() => device !== null && this.engine === device));
+      this.engine = device;
+      this.browserWhatsAppSessionId = whatsAppSessionId;
+      this.activeWhatsAppSessionId = whatsAppSessionId;
+      await device.control(this.epoch);
+      try {
+        await device.open(viewport);
+      } catch (error) {
+        if (this.engine === device) this.detachBrowser();
+        await device.close();
+        throw error;
+      }
+      if (this.engine !== device) throw new Error(this.lastError ?? 'The primary device display stopped during startup.');
+      await this.auditEvent('operator_console.whatsapp_web.started', { source, whatsAppSessionId, display: 'primary-device' });
+      return;
+    }
     const profilePath = await this.profilePath(whatsAppSessionId);
     expireQuarantinedProfiles(profilePath);
     const media = process.env.WABP_WEB_RUNTIME_SOCKET ? await this.mediaAllowed(whatsAppSessionId) : false;
@@ -680,6 +711,28 @@ export class OperatorConsoleWhatsAppWebSessionService {
     await engine.open(this.preferredViewportForSession(whatsAppSessionId, viewport));
     if (this.engine !== engine) throw new Error(this.lastError ?? 'WhatsApp Web stopped during startup.');
     await this.auditEvent('operator_console.whatsapp_web.started', { source, whatsAppSessionId });
+  }
+
+  /**
+   * The number to show on the primary device's display, when the device holds this session's
+   * account and its sidecar offers the display with input; otherwise null and the viewer opens WhatsApp Web.
+   */
+  private async primaryDeviceDisplayFor(whatsAppSessionId: string): Promise<string | null> {
+    if (!this.primaryDevice) return null;
+    const session = await this.db.whatsAppSession.findUnique({
+      where: { id: whatsAppSessionId },
+      select: { account: { select: { phoneNumber: true } } }
+    }).catch(() => null);
+    const number = primaryDeviceNumber(normalizePhoneNumber(session?.account?.phoneNumber ?? ''));
+    if (!number) return null;
+    try {
+      const [display, inventory] = await Promise.all([this.primaryDevice.viewport(), this.primaryDevice.inventory()]);
+      // Without input (the compositor runs without the Weston module) nobody could act on the device.
+      if (!display?.available || !display.input) return null;
+      return slotHolding(inventory.slots, number)?.state === 'registered' ? number : null;
+    } catch {
+      return null;
+    }
   }
 
   /** What the engine reports, applied only while it is still this service's engine. */
@@ -866,6 +919,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       ...identity,
       mediaAvailable: Boolean(running && this.engine?.media),
       ...(this.engine?.layout(running) ?? { compactLayout: 'desktop' as const, chatOpen: false, backAvailable: false, navAvailable: false }),
+      ...(selectedSessionIsActive && this.engine instanceof PrimaryDeviceViewportEngine ? this.engine.status() : {}),
       ...(selectedSessionIsActive && files ? { files } : {}),
       settings
     };
@@ -941,6 +995,16 @@ export class OperatorConsoleWhatsAppWebSessionService {
       }
     }).catch(() => null);
     const account = session?.account ?? null;
+    if (this.engine instanceof PrimaryDeviceViewportEngine && this.browserWhatsAppSessionId === whatsAppSessionId) {
+      // The device sidecar proved the account on the display itself. This is not a WhatsApp Web
+      // connection, so nothing is recorded for the Web provider.
+      return {
+        expectedAccountWid: account?.wid ?? null,
+        expectedAccountPhoneNumber: account?.phoneNumber ?? null,
+        observedWid: null,
+        identityStatus: running && this.engine.proved() ? 'matched' : 'unknown'
+      };
+    }
     const observedWid = running
       ? await (this.engine?.account() ?? Promise.resolve(null)).then((wid) => {
         if (wid) {
