@@ -6,7 +6,7 @@ import { browserViewportForDisplay } from '../operatorConsole/whatsappWebViewpor
 import type { TransportPrivateProbeHealthReport } from '../transport/transportTypes';
 import { readWhatsAppWebVersion } from '../transport/whatsappWebVersion';
 import { buildSchema } from './report';
-import { checkGroupInfo } from './groupInfo';
+import { checkGroupInfo, checkOpenChatFits } from './groupInfo';
 import { checkChatPanels, checkContactInfo, checkLanguage, fixtureLocales, viewerUrl } from './chatPanels';
 import { saveViewerEvidence, watchPageSignals } from './viewerEvidence';
 import { linkCodeIssue } from '../operatorConsole/whatsappWebLinkCode';
@@ -172,6 +172,7 @@ export async function checkLinkedViewport(input: {
               composer.left >= 0 && composer.right <= innerWidth + 2;
           });
         }
+        await checkOpenChatFits(page, 'self chat', setStage);
         if (locale) {
           setStage('contact information');
           if (!await verifyIdentity(15_000)) throw new Error(stage);

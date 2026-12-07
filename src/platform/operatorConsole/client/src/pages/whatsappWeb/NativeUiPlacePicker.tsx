@@ -45,7 +45,7 @@ export function NativeUiPlacePicker(props: { status: WhatsAppWebStatus | null; b
   const better = NATIVE_UI_PLACE_ORDER.find(place => place !== current && nativeUiChoice(status, place)?.recommended);
   const button = <Button className="native-ui-place-button" type="text" size="small" loading={props.busy}
     icon={shown ? <shown.Icon size={15} /> : <Globe size={15} />} aria-label={`Native UI place: ${shown?.label ?? 'not open'}`}>
-    {shown?.label ?? 'Choose a place'}<ChevronDown size={12} />
+    <span className="whatsapp-web-tool-label">{shown?.label ?? 'Choose a place'}</span><ChevronDown size={12} />
   </Button>;
   return <Dropdown trigger={['click']} menu={{
     selectable: true,

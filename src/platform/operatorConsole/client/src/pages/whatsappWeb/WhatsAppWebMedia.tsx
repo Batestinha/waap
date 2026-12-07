@@ -174,7 +174,7 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events }: {
       {channels.has('sound') && <Button onClick={() => void audio.current?.play().then(() => setError('')).catch(() => setError('Playback is unavailable.'))}>Play sound</Button>}
       {error && <Alert type="warning" message={error} />}
     </Space>}><Button size="small" type="text" icon={<AudioLines size={16}/>} aria-label="Viewer media">
-      {active.length ? active.join(', ') : 'Media'}</Button></Popover>
+      <span className="whatsapp-web-tool-label">{active.length ? active.join(', ') : 'Media'}</span></Button></Popover>
     <audio ref={audio} autoPlay />
     {target && createPortal(<video ref={video} autoPlay muted playsInline aria-hidden="true"
       className={'whatsapp-web-media-video' + (videoVisible ? ' decoded' : '')} />, target)}

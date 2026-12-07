@@ -133,6 +133,14 @@ if (out)
         await page.waitForSelector('.whatsapp-web-overlay-button');
         await page.click('.whatsapp-web-overlay-button');
         await page.waitForSelector('.whatsapp-web-floating');
+        // The production row of tools: the place picker on Secondary, then media, tools and connected events.
+        await page.evaluate(() => {
+            Object.assign(fixture.status, { display: 'web', mediaAvailable: true, choices: {
+                primary: { open: false, view: true, interact: true, recommended: false, notice: null },
+                secondary: { open: true, view: true, interact: true, recommended: false, notice: null } } });
+            emitStatus();
+        });
+        await page.waitForSelector('.whatsapp-web-floating-tools .native-ui-place-button');
         // Both presets reflow to the exact content box, including tiny final
         // drag steps, narrow screens and short landscape screens.
         for (const [width, height] of [[1440,1000], [320,600], [390,844], [740,360]]) {
@@ -158,6 +166,17 @@ if (out)
                         return r.top >= bar.top && r.bottom <= bar.bottom && r.left >= bar.left && r.right <= bar.right;
                     });
                 }), 'floating identity and controls stay inside the title bar');
+                // Each tool, not only their row: on 12-07 a phone-width row ended at the right edge and its place
+                // picker sat past the left one.
+                const tools = await page.$eval('.whatsapp-web-floating-tools', n => {
+                    const row=n.getBoundingClientRect();
+                    const items=[...n.querySelectorAll('button')].filter(b => b.getBoundingClientRect().width > 0);
+                    return { count: items.length, names: items.map(b => b.getAttribute('aria-label') || b.textContent), outside: items.filter(b => { const r=b.getBoundingClientRect(); return r.left < row.left - 0.5 || r.right > row.right + 0.5; })
+                        .map(b => b.getAttribute('aria-label') || b.textContent), place: n.querySelector('.native-ui-place-button')?.getAttribute('aria-label') };
+                });
+                assert.ok(tools.count >= 5, 'the full tool row is shown: ' + tools.names.join(', '));
+                assert.equal(tools.place, 'Native UI place: Secondary');
+                assert.deepEqual(tools.outside, [], 'every tool fits the window at ' + width + ' × ' + height + ' (' + preset + ')');
                 await windowOption('Restore size');
                 const grip=await page.$('.corner-se'), rect=await grip.boundingBox();
                 await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);

@@ -5,7 +5,7 @@ import path from 'node:path';
 import puppeteer from 'puppeteer';
 import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from '../src/platform/operatorConsole/whatsappWebCompact';
 import { checkBusinessAttachments, checkBusinessContactInfo, checkBusinessTools, readWhatsAppApp } from '../src/platform/webCompatibility/businessTools';
-import { checkGroupInfo } from '../src/platform/webCompatibility/groupInfo';
+import { checkGroupInfo, checkOpenChatFits } from '../src/platform/webCompatibility/groupInfo';
 import { atCompactSizes, checkControl, fits } from '../src/platform/webCompatibility/panelControls';
 
 // Offline fixture only. All requests are intercepted; never navigate a linked account here.
@@ -272,6 +272,14 @@ async function main(): Promise<void> {
     await checkGroupInfo(page, 'Fixture group');
     await page.keyboard.press('Escape');
     await page.waitForSelector('html[data-wabp-chat="false"]');
+    // Right to left, as in the live journey's Arabic pass: the sender's picture and the buttons change sides.
+    await page.$eval('html', n => { n.dir = 'rtl'; });
+    await page.click('#open-group');
+    await page.waitForSelector('html[data-wabp-chat="true"]');
+    await checkOpenChatFits(page, 'fixture group, right to left');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('html[data-wabp-chat="false"]');
+    await page.$eval('html', n => { n.removeAttribute('dir'); });
     // WhatsApp Business. The app comes from the connection model; a page without one is unknown, never personal.
     assert.equal(await readWhatsAppApp(page), null);
     await page.$eval('body', n => { n.dataset.platform = 'android'; });

@@ -105,7 +105,9 @@ covers the Business journey: Tools below the fold of a short rail, its panels,
 the profile editor's column stacking and width, and the Business attachment items. The workspace test renders the actual Accounts page and
 console shell at desktop, phone, keyboard-height, and landscape sizes, verifies
 there is no workspace scrolling, and holds a resize response to check client
-backpressure. The touch test sends real mobile pointer gestures through the
+backpressure. In the floating Native UI window it checks that each tool of the
+title bar's row stays inside the window; narrow windows show the place, mode and
+Media tools as icons. The touch test sends real mobile pointer gestures through the
 production viewer and service into a second browser with synthetic content. It
 checks taps, long presses, flick momentum, stopping inertia, cancellation, IME
 text, and a delayed connection without workspace scrolling. The Back test uses
@@ -128,6 +130,18 @@ each test account that should run this journey. A designated account without
 a configured group raises a setup incident. Keep at least one shared image
 in the fixture so each run exercises the inline gallery. The message menu check
 uses a mounted message in the same group.
+
+Before Group info, and again in the account's own chat, the journey checks the
+open chat at 390 × 740 and 240 × 340. The chat's name must show (at least 96 CSS
+pixels of it, uncovered), and every header button must sit inside the pane and
+take a click. No message bubble may leave the pane, no reply-button label may be
+clipped, and no bubble may cover its sender's picture. A WhatsApp Business chat
+header keeps about 280 pixels for its buttons. In one pane, the adapter gives the
+name its own row when both do not fit, and lets the buttons wrap. Message rows
+lose the desktop's side gutters (62 and 57 pixels), keeping 58 on the left in
+chats that show sender pictures. Fixed-width bubbles (an image, reply buttons:
+336 pixels) shrink to the pane, and reply-button labels wrap. The fixture
+group's shared image is a fixed-width bubble, so each run exercises this check.
 
 For each configured fixture, the live monitor searches the chat list, opens
 in-chat search, checks the poll composer and sticker picker, and previews a

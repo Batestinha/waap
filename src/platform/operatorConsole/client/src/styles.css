@@ -898,7 +898,7 @@ select {
   display:grid; grid-template-columns:26px minmax(0,1fr) auto; flex:0 0 76px; height:76px; align-content:center; gap:4px 8px;
 }
 .whatsapp-web-floating.layout-phone:not(.minimized) .whatsapp-web-floating-tools {
-  order:3; grid-column:1 / -1; justify-content:flex-end;
+  order:3; grid-column:1 / -1; justify-content:safe flex-end; min-width:0; overflow-x:auto; scrollbar-width:thin;
 }
 .whatsapp-web-floating.layout-phone .whatsapp-web-floating-heading strong { font-size: 12px; }
 @container whatsapp-floating (max-width: 640px) {
@@ -906,9 +906,15 @@ select {
     display:grid; grid-template-columns:26px minmax(0,1fr) auto; flex:0 0 76px; height:76px; align-content:center; gap:4px 8px;
   }
   .whatsapp-web-floating:not(.minimized) .whatsapp-web-floating-tools {
-    order:3; grid-column:1 / -1; justify-content:flex-end;
+    order:3; grid-column:1 / -1; justify-content:safe flex-end; min-width:0; overflow-x:auto; scrollbar-width:thin;
   }
   .whatsapp-web-floating-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* A phone-width window's row of tools did not fit with their labels and, aligned to the end, lost its first
+   controls past the left edge (12-07: the place picker). Narrow windows show those tools as icons; their names
+   stay in aria-label and the menus. Anything still too wide stays reachable at the row's end. */
+@container whatsapp-floating (max-width: 480px) {
+  .whatsapp-web-floating-tools .whatsapp-web-tool-label { display: none; }
 }
 .whatsapp-web-frame-shell.interactive { touch-action: none; }
 .whatsapp-web-floating .whatsapp-web-frame-shell { flex: 1 1 auto; }

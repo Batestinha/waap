@@ -30,6 +30,22 @@
   .notice { width:500px;padding:32px;background:#202c33;border-radius:18px }
   .notice-content { width:436px } .notice p { line-height:1.5 }
   svg { width:24px; height:24px; fill:currentColor; vertical-align:middle }
+  /* The group chat as WhatsApp Business draws it: a header whose buttons keep their width while the name shrinks, and
+     message rows with desktop side gutters around fixed-width bubbles (an image, reply buttons). Synthetic content. */
+  .chat-header { justify-content:flex-start;padding:0 16px }
+  .chat-info { position:relative;display:flex;align-items:center;gap:15px;flex:1 1 auto;width:9px;min-width:0;padding-inline-start:16px;margin-inline-start:-16px }
+  .chat-avatar { flex:none;width:40px;height:40px;border-radius:50%;background:#53bdeb }
+  .chat-names { display:flex;flex-direction:column;min-width:0;white-space:nowrap } .chat-names span { overflow:hidden;text-overflow:ellipsis }
+  .chat-info > button { position:absolute;inset:0;opacity:0 }
+  .chat-tools > div { display:flex;align-items:center;gap:8px } .chat-tools > div > div, .chat-tools span > div { margin-inline-start:8px }
+  .chat-tools button { min-width:max-content;width:40px;height:40px;padding:0 } .chat-tools .pill { width:74px;padding:0 8px;border-radius:20px }
+  .chat-tools .gap { width:1px;height:24px;background:#40515b }
+  .chat-rows { padding:12px 0 } .msg-row { display:flex;flex-direction:column;padding-block:2px;padding-inline:62px 57px } .msg-row.out { align-items:flex-end }
+  .msg-wrap { position:relative } .msg-avatar { position:absolute;inset-inline-start:22px;top:2px } .msg-avatar [role="button"] { width:28px;height:28px;border-radius:50%;background:#53bdeb }
+  .msg { position:relative;background:#005c4b;border-radius:8px;overflow:hidden } .msg p { margin:0;padding:8px 12px } .msg-wide { width:336px }
+  .msg [data-testid="image-thumb"] { max-width:100%;background:#2a3942 }
+  .msg button { display:flex;justify-content:center;width:100%;padding:12px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:0;border-width:1px 0 0 }
+  .msg button > div { display:flex;align-items:center;flex:0 1 auto;min-width:0;margin:0 4px } .msg button svg { flex:none;margin:0 5px }
   #biz-drawer .biz-columns { position:absolute;left:64px;top:0;height:100%;display:flex }
   #biz-drawer [data-testid="drawer-left"] { position:relative;z-index:300;width:420px;height:100%;background:#111b21;display:flex;flex-direction:column }
   #biz-drawer [data-testid="drawer-middle"] { position:relative;z-index:200;width:520px;height:100%;background:#0b141a }
@@ -66,7 +82,20 @@
   };
   function closeDrawer(){drawer.innerHTML='';drawer.classList.remove('open');}
   document.querySelector('#open-group').onclick = () => {
-    pane.innerHTML = '<div id="main"><header><button data-testid="conversation-info-header-button"><span data-testid="conversation-info-header-chat-title">Fixture group</span></button></header><div class="messages"></div><footer><textarea></textarea></footer></div>';
+    const reply = label => '<button role="button">' + '<div>' + icon('ic-reply') + label + '</div></button>';
+    pane.innerHTML = '<div id="main"><header data-testid="conversation-header" class="chat-header"><div data-testid="conversation-info-header" class="chat-info">' +
+      '<div data-testid="conversation-header-avatar" class="chat-avatar"></div><div class="chat-names"><span data-testid="conversation-info-header-chat-title">Fixture group</span><span>Synthetic member, You</span></div>' +
+      '<button data-testid="conversation-info-header-button" aria-label="Group info"></button></div>' +
+      '<div class="chat-tools"><div><span><div><button data-testid="label-chat-header-button" class="pill" aria-label="Add to list">' + icon('ic-switch-account') + '▾</button></div></span>' +
+      '<button class="pill" aria-label="Group video call" style="width:72px;padding:0 12px">' + icon('ic-videocam') + '▾</button><div class="gap"></div>' +
+      '<div><button aria-label="Search">' + icon('ic-search') + '</button></div><div><button aria-label="Menu">' + icon('ic-more-vert') + '</button></div></div></div></header>' +
+      '<div class="messages chat-rows">' +
+      '<div role="row"><div data-testid="conv-msg-fixture-photo"><div class="msg-wrap"><div class="msg-avatar"><div data-testid="group-chat-profile-picture" role="button" aria-label="Open chat details for Synthetic member"></div></div>' +
+      '<div class="msg-row"><div data-testid="msg-container" class="msg msg-wide">' +
+      '<div data-testid="image-thumb" role="button" aria-label="Open picture" style="width:330px;height:200px;margin:3px"></div><p>A synthetic photo.</p></div></div></div></div></div>' +
+      '<div role="row"><div data-testid="conv-msg-fixture-choice"><div class="msg-row out"><div data-testid="msg-container" class="msg msg-wide">' +
+      '<p><b>Choose</b><br>How should the synthetic walk be planned?</p>' + reply('Ask the group first') + reply('Skip the question and plan the whole walk now') + reply('Go back') +
+      '</div></div></div></div></div><footer><textarea></textarea></footer></div>';
     pane.querySelector('header button').onclick = () => {
       drawer.classList.add('open');
       drawer.dataset.testid = 'drawer-right';

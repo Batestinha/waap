@@ -369,7 +369,7 @@ export function RemoteWhatsAppWeb(props: {
           label: <span className="whatsapp-web-mode-menu-item"><strong>{option.label}</strong><small>{option.description}</small></span> }))
       }}>
         <Button className="whatsapp-web-mode-button" type="text" size="small" icon={currentMode.icon} aria-label={`WhatsApp interaction mode: ${currentMode.label}`}>
-          {currentMode.label}<ChevronDown size={12} />
+          <span className="whatsapp-web-tool-label">{currentMode.label}</span><ChevronDown size={12} />
         </Button>
       </Dropdown> : <Segmented className="whatsapp-web-mode-switch" size="small" value={mode}
         onChange={value => setMode(value as WhatsAppWebControlMode)}

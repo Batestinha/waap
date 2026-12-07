@@ -165,6 +165,38 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
   html[data-wabp-compact="ready"] [data-testid="media-hub-modal"] [role="tab"] {
     white-space: nowrap !important; overflow-wrap: normal !important; min-width: max-content !important;
   }
+  /* A chat header's buttons (on WhatsApp Business: Add to list, the call menu, Search, Menu) keep ~280px and left
+     the title 9px of a phone-width pane: no chat name, the avatar under the buttons (12-07). The name keeps ~100px
+     beside the avatar or takes its own row; the buttons wrap instead of leaving the pane. */
+  html[data-wabp-compact="ready"] #main header[data-testid="conversation-header"] {
+    flex-wrap: wrap !important; height: auto !important; min-height: 64px !important; row-gap: 0 !important;
+  }
+  html[data-wabp-compact="ready"] #main header [data-testid="conversation-info-header"] {
+    flex: 1 0 auto !important; min-width: 176px !important; min-height: 52px !important;
+  }
+  html[data-wabp-compact="ready"] #main header[data-testid="conversation-header"] > :last-child {
+    margin-inline-start: auto !important; max-width: 100% !important;
+  }
+  html[data-wabp-compact="ready"] #main header[data-testid="conversation-header"] > :last-child > * {
+    flex-wrap: wrap !important; justify-content: flex-end !important; gap: 0 !important;
+  }
+  html[data-wabp-compact="ready"] #main header[data-testid="conversation-header"] > :last-child > * > * {
+    margin-inline: 0 !important;
+  }
+  /* Message rows keep the desktop's side gutters (62px and 57px), ~220px for a bubble in a phone-width pane.
+     Fixed-width bubbles (images, reply buttons: 336px) then left the pane, an outgoing one past its left edge. */
+  html[data-wabp-compact="ready"] #main [role="row"] :has(> [data-testid="msg-container"]) {
+    padding-left: 12px !important; padding-right: 12px !important;
+  }
+  /* A group shows each sender's picture in the leading gutter (22px to 50px): keep room for it and the bubble's tail. */
+  html[data-wabp-compact="ready"] #main:has([data-testid="group-chat-profile-picture"]) [role="row"] :has(> [data-testid="msg-container"]) {
+    padding-inline-start: 58px !important;
+  }
+  html[data-wabp-compact="ready"] #main [data-testid="msg-container"] { max-width: 100% !important; }
+  /* Reply buttons keep a label on one line and clip it at the bubble's edge: wrap it in a narrower bubble. */
+  html[data-wabp-compact="ready"] #main [data-testid="msg-container"] button > div {
+    white-space: normal !important; overflow-wrap: anywhere !important;
+  }
   html[data-wabp-compact="ready"][data-wabp-chat="true"] [data-wabp-part="side"],
   html[data-wabp-compact="ready"]:not([data-wabp-chat="true"]) [data-wabp-part="main"] {
     visibility: hidden !important; pointer-events: none !important;
