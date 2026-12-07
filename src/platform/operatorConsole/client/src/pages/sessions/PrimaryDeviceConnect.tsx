@@ -139,9 +139,9 @@ function DeviceRoomNote(props: { app: PrimaryDeviceApp | 'policy' }): ReactEleme
   const room = status.capacity.filter((app) => app.free > 0).map((app) => `${app.free} in ${app.name}`);
   if (status.placement && props.app === 'policy') {
     const next = status.placement.next;
-    return <Alert type={next.slot ? 'info' : 'warning'} showIcon
-      message={next.slot ? `The next account goes to ${nextPlacementText(next)}.` : 'By the placement policy, no place can take another account.'}
-      description={[next.slot ? null : next.reason,
+    return <Alert type={next.slot === null ? 'warning' : 'info'} showIcon
+      message={next.slot === null ? 'By the placement policy, no place can take another account.' : `The next account goes to ${nextPlacementText(next)}.`}
+      description={[next.slot === null ? next.reason : null,
         status.job ? `It is ${status.job.moveTo ? 'moving' : 'connecting'} ${status.job.displayName} now: connect this account when that finishes.` : null]
         .filter(Boolean).join(' ') || undefined} />;
   }

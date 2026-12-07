@@ -176,7 +176,7 @@ export function androidUserLabel(id: number, label?: string | undefined): string
 
 /** Where a placement goes, or why it cannot, in a sentence. */
 export function nextPlacementText(next: NextPlacement): string {
-  return next.slot ? next.label : next.reason;
+  return next.slot === null ? next.reason : next.label;
 }
 
 const SLOT_STATE: Record<SlotState, { text: string; tone: Tone }> = {

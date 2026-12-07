@@ -242,7 +242,8 @@ describe('primary device management', () => {
     const placement = await service.updatePolicy({ appPreference: 'whatsapp', accountsPerApp: 1, revision: 0 });
     // One WhatsApp account per app: the owner's WhatsApp holds TB1, and user 10's has no usable place.
     expect(placement).toMatchObject({ appPreference: 'whatsapp', accountsPerApp: 1, revision: 1, next: { slot: null } });
-    expect(placement?.next.slot ? '' : placement?.next.reason).toContain('WhatsApp on Android user 0 (owner) holds 1 of the 1 account the policy allows.');
+    const next = placement?.next;
+    expect(next && next.slot === null ? next.reason : '').toContain('WhatsApp on Android user 0 (owner) holds 1 of the 1 account the policy allows.');
     await expect(service.updatePolicy({ appPreference: 'business', accountsPerApp: 2, revision: 0 })).rejects.toMatchObject({ statusCode: 409 });
     await expect(service.updatePolicy({ appPreference: 'telegram', accountsPerApp: 2, revision: 1 })).rejects.toMatchObject({ statusCode: 400 });
     const tb1 = await service.updateAccountPlacement('session-tb1', { app: 'business', otherApp: true, critical: '  Member sign-in codes ', revision: 1 });
