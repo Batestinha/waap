@@ -1,6 +1,7 @@
 import { CHAT_ARCHIVE_NOTICE_TEMPLATE_UI } from '../../chatArchive/chatArchiveNoticeTemplate';
 import { DEFAULT_WABS_INDEX_URL } from '../../pluginRuntime/manager/wabsIndex';
 import { defineControl } from './define';
+import { DEPLOYMENT_BOOTSTRAP_ENV } from '../../integrations/deploymentControls';
 import type { ControlDescriptor, ControlSchemaMetadata, ControlUiHint } from './types';
 import { DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID, primaryEligibleTransportProviders } from '../../transport/providerRegistry';
 import {
@@ -477,7 +478,7 @@ export const builtinControls: ControlDescriptor[] = [
   internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT', reason: 'Account OTP admission limit bound into the reviewed sender release receipt.', order: 974, schema: { type: 'number', min: 1, max: 10000 }, defaultValue: 60 }),
   internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS', reason: 'OTP admission window bound into the reviewed sender release receipt.', order: 975, schema: { type: 'number', unit: 'seconds', min: 60, max: 3600 }, defaultValue: 600 }),
   internalRuntimeBindingConfig({ key: 'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS', reason: 'Provider sub-deadline bound into the reviewed sender release receipt.', order: 976, schema: { type: 'number', unit: 'milliseconds', min: 500, max: 3000 }, defaultValue: 2500 }),
-  internalBootstrapEnv({ key: 'TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY', reason: 'The login-code sender is one of a crew\'s, on its own port behind the host\'s crew relay (which holds the attested loopback port); set together with the sender\'s port and its own release receipt.', order: 976.5, schema: { type: 'boolean' }, defaultValue: false }),
+  ...DEPLOYMENT_BOOTSTRAP_ENV.map(internalBootstrapEnv),
   internalAppConfig('PLUGIN_ALLOW_SIDELOAD', 'Compatibility key only. Sideloading is always available to the operator console and is guarded by per-action warnings.', 980),
   internalAppConfig('PLUGIN_ALLOW_UNVERIFIED_LOAD', 'Compatibility key only. Unverified plugin code is warned at install or sideload time instead of being blocked by runtime policy.', 990),
   internalAppConfig('CHAT_ARCHIVE_RETENTION_DAYS', 'Bootstrap default for chatArchive.policy retention; normal edits use RuntimeSetting.', 1010)
