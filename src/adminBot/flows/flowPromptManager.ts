@@ -81,7 +81,6 @@ export const FLOW_PROMPT_RECONCILE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 1
 const FLOW_PROMPT_MESSAGE_KIND_POLL = 'poll';
 const FLOW_PROMPT_MESSAGE_KIND_TEXT = 'text';
 const FLOW_PROMPT_MESSAGE_KIND_HELP_OFFER = 'flow-help-offer';
-const FLOW_PROMPT_MESSAGE_KIND_NATIVE_FALLBACK = 'native-text-fallback';
 
 export type FlowPromptTranslatorResolver = (
   flowSessionId: string
@@ -653,11 +652,6 @@ export class FlowPromptManager {
   }
 
   onNativeLock?: (lock: FlowPromptLock) => void;
-  /**
-   * The person typed instead of answering a native control. The engine continues the rest of the session as
-   * text, and resends a native form or tap confirmation as typed replies; true when it resent the step.
-   */
-  onNativeUnseen?: (prompt: FlowPrompt) => Promise<boolean>;
   /** The account's native control setting; every type is on when none is wired. */
   nativeControlPolicy?: () => Promise<NativeControlPolicy>;
 
@@ -1433,7 +1427,7 @@ export class FlowPromptManager {
     if (!isEligibleVoterIdentity(input.flowPrompt, input.voterIdentityId)) {
       return { handled: true, locked: false, reason: 'ineligible_voter' };
     }
-    if (input.transport && await this.resendUnseenNativeAsText({ ...input, transport: input.transport })) {
+    if (input.transport && await this.pointToNativeControl({ ...input, transport: input.transport })) {
       return { handled: true, locked: false, reason: 'invalid_selection' };
     }
     if (input.transport) {
@@ -1468,12 +1462,11 @@ export class FlowPromptManager {
   }
 
   /**
-   * A typed reply that answers nothing an open native control offers most likely means the control did not
-   * display (WhatsApp Web cannot show native lists). Once per prompt, the step is sent again as text: numbered
-   * options for a choice, whose native control stays valid for a late tap, or typed questions or a typed
-   * confirmation for a form or tap confirmation, which the engine sends.
+   * A typed reply that a native form or tap confirmation does not take. It is often not an answer at all (the person
+   * is talking to someone in the chat), so the control stays open and nothing about the flow changes: the reply only
+   * points to the control. A typed reply never submits a form; a confirmation still takes a typed CONFIRM.
    */
-  private async resendUnseenNativeAsText(input: {
+  private async pointToNativeControl(input: {
     flowPrompt: FlowPrompt;
     message: FlowPromptMessage;
     error: ChoiceReplyError;
@@ -1481,35 +1474,14 @@ export class FlowPromptManager {
     t?: TranslateFn | undefined;
     resolveT?: (() => Promise<TranslateFn | undefined>) | undefined;
   }): Promise<boolean> {
-    const { flowPrompt, message } = input;
-    const part = parseFlowPromptDeliveryPlan(flowPrompt.deliveryPlanJson)?.primaryParts.find(p => p.messageKind === 'native');
-    if (part?.messageKind !== 'native' || part.chatId.endsWith('@g.us') || message.chatId.endsWith('@g.us')) return false;
-    const earlier = await this.db.flowPromptMessage.findFirst({
-      where: { flowPromptId: flowPrompt.id, messageKind: FLOW_PROMPT_MESSAGE_KIND_NATIVE_FALLBACK },
-      select: { id: true }
+    const part = parseFlowPromptDeliveryPlan(input.flowPrompt.deliveryPlanJson)?.primaryParts.find(p => p.messageKind === 'native');
+    if (part?.messageKind !== 'native' || (!part.content.fields && !part.content.confirmation)) return false;
+    const t = await this.replyFeedbackTranslator(input.flowPrompt, input);
+    const hint = part.content.fields ? t('core.flow.native.formHelp') : t('core.flow.native.confirmHelp');
+    await input.transport.sendText(input.message.chatId, [renderChoiceReplyError(input.error, t), hint].join('\n\n'), {
+      quotedMessageId: input.message.pollWaMsgId,
+      requiredRemoteChatId: input.message.chatId
     });
-    if (earlier) return false;
-    const unseen = async () => (await this.onNativeUnseen?.(flowPrompt).catch((error: unknown) => {
-      logger.warn({ error, flowPromptId: flowPrompt.id }, 'Could not continue an unseen native flow control as text');
-      return false;
-    })) ?? false;
-    if (part.content.fields || part.content.confirmation) return unseen();
-    const t = await this.replyFeedbackTranslator(flowPrompt, input);
-    const options = readOptions(flowPrompt).filter(option => !option.isFreeText);
-    const instruction = renderFlowPromptChoiceInstruction(flowPrompt, { chatId: message.chatId, messageKind: FLOW_PROMPT_MESSAGE_KIND_TEXT }, t);
-    const text = [renderChoiceReplyError(input.error, t), renderCombinedTextPrompt(flowPrompt.question, options, instruction)]
-      .filter(Boolean).join('\n\n');
-    const sent = await input.transport.sendText(message.chatId, text, {
-      idempotencyKey: `${flowPrompt.id}:native-text-fallback`,
-      requiredRemoteChatId: message.chatId
-    });
-    if (!sent.messageId) return false;
-    await this.db.flowPromptMessage.create({
-      data: { flowPromptId: flowPrompt.id, chatId: message.chatId, pollWaMsgId: sent.messageId, messageKind: FLOW_PROMPT_MESSAGE_KIND_NATIVE_FALLBACK }
-    }).catch((error: unknown) => {
-      logger.warn({ error, flowPromptId: flowPrompt.id }, 'Unable to persist the text fallback of a native flow prompt');
-    });
-    await unseen();
     return true;
   }
 
@@ -2127,7 +2099,7 @@ function parseFlowPromptReply(
   if (native?.messageKind === 'native') {
     if (native.content.fields) {
       // A typed reply never submits a form. Where the prompt also takes free text (an assistant question says "Or type
-      // your own answer"), the reply is that text; otherwise it is not recognized and the typed fallback takes over.
+      // your own answer"), the reply is that text; otherwise it is not recognized and the form stays open.
       const freeText = options.find((option) => option.isFreeText);
       const typed = body.trim();
       return freeText && typed && !isSlashPrefixedReply(typed)

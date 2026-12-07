@@ -442,9 +442,9 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     await engine.handleFlowInput(typed(peer, '/back'), '/back');
     expect(await session()).toMatchObject({ currentStepId: 'name' });
   });
-  it('resends an unseen native list as numbered text once, keeps a late tap valid and uses text for the rest of the session', async () => {
+  it('keeps a native list open when the person types something else: the usual correction, and later questions stay native', async () => {
     const def: FlowDefinition = {
-      t, flowType: binding + '-unseen-list', initialStepId: 'pick', context: 'private', timeoutMinutes: 10,
+      t, flowType: binding + '-typed-list', initialStepId: 'pick', context: 'private', timeoutMinutes: 10,
       steps: {
         pick: { id: 'pick', kind: 'choice', prompt: 'Pick', nextStepId: 'next',
           options: ['a', 'b', 'c', 'd'].map(value => ({ label: value.toUpperCase(), value })) },
@@ -456,69 +456,76 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
       }
     };
     engine.register(def);
-    let parent = '';
-    transport.sendNativePrompt.mockReset().mockImplementation(async (chat, _prompt, key) => {
-      parent = nativeFlowStanza(key);
+    const sent: Array<{ kind: string; parent: string }> = [];
+    transport.sendNativePrompt.mockReset().mockImplementation(async (chat, prompt, key) => {
+      const parent = nativeFlowStanza(key);
+      sent.push({ kind: prompt.kind, parent });
       return { messageId: 'true_' + chat + '_' + parent };
     });
     await db.flowSession.deleteMany({ where: { runtimeBindingId: binding } });
     const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
-    expect(transport.sendNativePrompt.mock.calls[0]![1]).toMatchObject({ kind: 'list' });
+    expect(sent.map(({ kind }) => kind)).toEqual(['list']);
     const prompt = await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'pick' } });
-    const fallbacks = () => db.flowPromptMessage.count({ where: { flowPromptId: prompt.id, messageKind: 'native-text-fallback' } });
-
-    await engine.handleFlowInput(typed(peer, 'hello'), 'hello');
-    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: expect.stringMatching(/Pick[\s\S]*\*1\*\) A[\s\S]*\*4\*\) D/) } });
-    expect(await fallbacks()).toBe(1);
     const session = async () => (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
-    expect(await session()).toMatchObject({ currentStepId: 'pick', data: { __coreTypedOnly: true } });
+
+    // Someone in the chat asked whether the list shows; the answer to them is not a choice.
+    const before = transport.sentMessages.length;
+    await engine.handleFlowInput(typed(peer, 'Ya'), 'Ya');
+    const replies = transport.sentMessages.slice(before);
+    expect(replies).toEqual([expect.objectContaining({ kind: 'text', payload: expect.objectContaining({ text: expect.stringContaining('core.flow.choice.unrecognized') }) })]);
+    expect(JSON.stringify(replies)).not.toMatch(/\*1\*\) A/);
     expect(await db.flowPrompt.findUniqueOrThrow({ where: { id: prompt.id } })).toMatchObject({ status: 'OPEN' });
+    expect((await session()).data.__coreTypedOnly).toBeUndefined();
 
-    // A second unreadable reply gets the ordinary correction, not another copy of the step.
-    await engine.handleFlowInput(typed(peer, 'what?'), 'what?');
-    expect(await fallbacks()).toBe(1);
-
-    // The native list may still display later: its tap answers the same prompt.
-    const tap = { ...incoming(peer, parent, 'w2'),
-      payload: { version: 1, kind: 'interactive_response', response: { controlType: 'list', selectedId: 'w2' } } } as NormalizedMessage;
-    const observed = await manager.observeNativeReply(tap, transport);
-    expect(observed).toMatchObject({ handled: true, locked: true });
-    if (observed.handled && observed.locked) expect(await engine.dispatchPromptLock(observed.lock, transport)).toBe(true);
+    // A typed answer still counts, and the next question is native again.
+    await engine.handleFlowInput(typed(peer, '2'), '2');
     expect(await session()).toMatchObject({ currentStepId: 'next', data: { pick: ['b'] } });
-
-    // Later steps of the session are numbered text, which this person can read.
-    expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
-    const next = await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'next' } });
-    expect(parseFlowPromptDeliveryPlan(next.deliveryPlanJson)?.presentationDecisions[0]).toMatchObject({ mode: 'text', reason: 'requested_text' });
-    // Back is option 1 now, so F is 3.
-    await engine.handleFlowInput(typed(peer, '3'), '3');
+    expect(sent.map(({ kind }) => kind)).toEqual(['list', 'buttons']);
+    // Back is the first button, so F is the third.
+    const tap = await manager.observeNativeReply(incoming(peer, sent[1]!.parent, 'w3'), transport);
+    expect(tap).toMatchObject({ handled: true, locked: true });
+    if (tap.handled && tap.locked) expect(await engine.dispatchPromptLock(tap.lock, transport)).toBe(true);
     expect(await session()).toMatchObject({ currentStepId: 'done', data: { next: ['f'] } });
   });
-  it('resends an unseen native form as typed questions, and a later tap confirmation as a typed one', async () => {
+  it('keeps a native form and a tap confirmation open when the person types something else, pointing to them', async () => {
     const def: FlowDefinition = {
-      ...form, flowType: binding + '-unseen-form',
+      ...form, flowType: binding + '-typed-form',
       steps: { ...form.steps, confirmation: { id: 'confirmation', kind: 'confirmation', prompt: 'Confirm', confirmationMode: 'tap' } }
     };
     engine.register(def);
-    transport.sendNativePrompt.mockReset().mockImplementation(async (chat, _prompt, key) => ({ messageId: 'true_' + chat + '_' + nativeFlowStanza(key) }));
+    const sent: Array<{ kind: string; parent: string }> = [];
+    transport.sendNativePrompt.mockReset().mockImplementation(async (chat, prompt, key) => {
+      const parent = nativeFlowStanza(key);
+      sent.push({ kind: prompt.kind, parent });
+      return { messageId: 'true_' + chat + '_' + parent };
+    });
     await db.flowSession.deleteMany({ where: { runtimeBindingId: binding } });
     const { flowSessionId } = await engine.startFlow({ definition: def, message: typed(peer, 'start') });
-    expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
+    expect(sent.map(({ kind }) => kind)).toEqual(['inline-form']);
     const session = async () => (await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).stateJson as unknown as FlowState;
     const first = (await session()).promptDelivery!.deliveryKey;
 
     await engine.handleFlowInput(typed(peer, 'A please'), 'A please');
-    expect(await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'survey' } })).toMatchObject({ status: 'CANCELLED' });
+    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: 'core.flow.native.formHelp' } });
+    expect(await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId, stepId: 'survey' } })).toMatchObject({ status: 'OPEN' });
     const state = await session();
-    expect(state).toMatchObject({ currentStepId: 'survey', data: { __coreTypedOnly: true },
-      formDraft: { mode: 'text', cursor: 0 }, promptDelivery: { status: 'delivered' } });
-    expect(state.promptDelivery!.deliveryKey).not.toBe(first);
-    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: expect.stringContaining('1. A') } });
+    expect(state).toMatchObject({ currentStepId: 'survey', formDraft: { mode: 'native' }, promptDelivery: { deliveryKey: first } });
+    expect(state.data.__coreTypedOnly).toBeUndefined();
 
-    await engine.handleFlowInput(typed(peer, '1'), '1');
-    await engine.handleFlowInput(typed(peer, '2'), '2');
-    expect(await session()).toMatchObject({ currentStepId: 'confirmation', promptDelivery: { confirmationMode: 'typed' } });
-    expect(transport.sendNativePrompt).toHaveBeenCalledTimes(1);
+    // The form still takes its answers, and the confirmation that follows is still a tap.
+    const submission = {
+      ...incoming(peer, sent[0]!.parent, ''), payload: undefined,
+      nativeContent: { kind: 'form-response', form: 'form_message', parentId: sent[0]!.parent, answers: { one: 'b', many: ['c'] } }
+    } as unknown as NormalizedMessage;
+    const observed = await manager.observeNativeReply(submission, transport);
+    expect(observed).toMatchObject({ handled: true, locked: true });
+    if (observed.handled && observed.locked) expect(await engine.dispatchPromptLock(observed.lock, transport)).toBe(true);
+    expect(await session()).toMatchObject({ currentStepId: 'confirmation', promptDelivery: { confirmationMode: 'tap' } });
+    expect(sent.map(({ kind }) => kind)).toEqual(['inline-form', 'buttons']);
+
+    await engine.handleFlowInput(typed(peer, 'ok'), 'ok');
+    expect(transport.sentMessages.at(-1)).toMatchObject({ kind: 'text', payload: { text: 'core.flow.native.confirmHelpWithBack' } });
+    expect(await session()).toMatchObject({ currentStepId: 'confirmation', promptDelivery: { confirmationMode: 'tap' } });
     await engine.handleFlowInput(typed(peer, 'CONFIRM'), 'CONFIRM');
     expect(await db.flowSession.findUniqueOrThrow({ where: { id: flowSessionId } })).toMatchObject({ status: 'COMPLETED' });
   });
@@ -623,6 +630,20 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     await run.answer({ ...incoming(peer, run.sent[2]!.parent, 'w3'),
       payload: { version: 1, kind: 'interactive_response', response: { controlType: 'list', selectedId: 'w3' } } } as NormalizedMessage);
     expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { span: ['day'], place: ['b'] } });
+  });
+  it('keeps an engine form open when the person types something else, and still applies the form', async () => {
+    const run = await startCapturing(bundled('-bundle-typed'));
+    const prompt = await db.flowPrompt.findFirstOrThrow({ where: { flowSessionId: run.flowSessionId, stepId: 'span' } });
+    // The person answers someone else in the chat while the form is open.
+    const before = transport.sentMessages.length;
+    await engine.handleFlowInput(typed(peer, 'Ya'), 'Ya');
+    expect(transport.sentMessages.slice(before)).toEqual([expect.objectContaining({ kind: 'text',
+      payload: expect.objectContaining({ text: 'core.flow.choice.unrecognized\n\ncore.flow.native.formHelp' }) })]);
+    expect(await db.flowPrompt.findUniqueOrThrow({ where: { id: prompt.id } })).toMatchObject({ status: 'OPEN' });
+    expect((await run.state()).data.__coreTypedOnly).toBeUndefined();
+    expect(run.sent.map(({ prompt }) => prompt.kind)).toEqual(['inline-form']);
+    await run.answer(formReply(run.sent[0]!.parent, { f1: 'c1', f2: 'c3' }));
+    expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { span: ['day'], place: ['c'] } });
   });
   it('lets WABP choose a tap confirmation, unless the account turned the confirm button off', async () => {
     const def: FlowDefinition = {

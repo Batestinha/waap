@@ -58,6 +58,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'flow.native.typeOwn': 'Or type your own answer.',
   'flow.native.confirmHelp': 'Tap Confirm, or reply CONFIRM, /cancel, or /stop.',
   'flow.native.confirmHelpWithBack': 'Tap Confirm, or reply CONFIRM, /back, /cancel, or /stop.',
+  'flow.native.formHelp': 'Answer in the form above, then tap Submit. Or reply /cancel or /stop.',
   'flow.form.single': 'Reply with one option.',
   'flow.form.multiple': 'Reply with the option numbers, separated by commas.',
   'flow.form.omit': 'Use /skip to leave this field empty.',
