@@ -43,6 +43,22 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
   html[data-wabp-compact="ready"] [data-wabp-part="main"] { z-index: 4 !important; }
   html[data-wabp-compact="ready"] [data-wabp-part="drawer"] { z-index: 6 !important; }
   html[data-wabp-compact="ready"] [data-wabp-part="drawer"][data-wabp-drawer-top] { z-index: 7 !important; }
+  /* A drawer's later column holds what its earlier column opened (Business tools → Business profile). Desktop shows
+     both; in one pane it goes above the list, whose native z-index is higher. */
+  html[data-wabp-compact="ready"] [data-wabp-part="drawer-frame"][data-wabp-column-top] { z-index: 1000 !important; }
+  /* WhatsApp Business's profile editor lays its form out in a 440px card with 100px side padding and fixed-width
+     rows. Let the body follow the viewer (containers only: icon wrappers keep their native padding box), and keep
+     the header's title on one line beside Close and Save. */
+  html[data-wabp-compact="ready"] [data-testid="profile-drawer"] > :not(header) * {
+    min-width: 0 !important; max-width: 100% !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="profile-drawer"] > :not(header) div:has(> div) { box-sizing: border-box !important; }
+  html[data-wabp-compact="ready"] [data-testid="profile-drawer"] div:has([data-testid="profile-business-information"]) {
+    padding-inline: 0 !important;
+  }
+  html[data-wabp-compact="ready"] [data-testid="profile-drawer-header"] > span {
+    white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important;
+  }
   /* Group info centers native fixed-width quick actions in a padded card.
      Wrap the row when its buttons no longer fit inside the viewer. */
   html[data-wabp-compact="ready"] [data-testid="group-info-top-card-subtitle"] ~ div > [dir]:has(button) {
@@ -157,6 +173,8 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
     position: absolute !important; inset: 0 auto 0 0 !important; width: 64px !important;
     min-width: 64px !important; height: 100% !important; z-index: 31 !important;
     transform: translateX(-100%) !important; visibility: hidden !important;
+    /* A short viewer cuts off the rail's footer (Media, Settings, Profile): let it scroll instead. */
+    overflow-x: hidden !important; overflow-y: auto !important;
   }
   html[data-wabp-compact="ready"][data-wabp-nav-open] [data-wabp-part="nav"] {
     transform: none !important; visibility: visible !important;
@@ -185,6 +203,7 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
     let sidePane, panes, nav, mainPane, topDrawer, lastHealth = '', timer, pending, hadAnchors = false;
     const tagged = new Map();
+    const columnTops = new Set();
     const shells = new Set();
     const scrim = document.createElement('button');
     scrim.setAttribute('data-wabp-scrim', '');
@@ -328,6 +347,18 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
           }
         }
       }
+      // One drawer can hold several desktop columns side by side: Business tools keeps its list in the first column
+      // (native z-index 300) and opens the Business profile editor in the next (200). In one pane, the last column
+      // with content (a native header) is what the operator opened, so it goes on top; closing it removes its header.
+      const nextColumnTops = new Set();
+      for (const node of keep) {
+        if (tagged.get(node) !== 'drawer-frame' || !node.parentElement) continue;
+        const columns = [...node.parentElement.children].filter(child => keep.has(child) && tagged.get(child) === 'drawer-frame');
+        if (columns.length > 1) nextColumnTops.add(columns.at(-1));
+      }
+      for (const node of columnTops) if (!nextColumnTops.has(node)) node.removeAttribute('data-wabp-column-top');
+      for (const node of nextColumnTops) if (!columnTops.has(node)) node.setAttribute('data-wabp-column-top', '');
+      columnTops.clear(); for (const node of nextColumnTops) columnTops.add(node);
       // Desktop can show a new left-hand flow beside an existing right-hand
       // inspector. In one pane, WhatsApp's focused drawer must be on top even
       // when it precedes the inspector in DOM order.

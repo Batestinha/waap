@@ -1,6 +1,6 @@
 import type { Page } from 'puppeteer';
 import { browserViewportForDisplay } from '../operatorConsole/whatsappWebViewport';
-import { atCompactSizes, checkControl, closeWhatsNew, compactSizes } from './panelControls';
+import { atCompactSizes, checkControl, closeWhatsNew, compactSizes, steadyClick } from './panelControls';
 
 /**
  * Click a chat in the search results until it opens, at most three times. The results can still re-lay out as the
@@ -44,14 +44,7 @@ export async function checkGroupInfo(page: Page, groupName: string, setStage?: (
   { ...(timeout ? { timeout } : {}) }, groupName);
   await openSearchedChat(page, row, waitForGroup);
   setStage?.('opening Group info');
-  const infoButton = '#main header [data-testid="conversation-info-header-button"]';
-  await page.waitForFunction(selector => {
-    const button = document.querySelector(selector);
-    if (!button) return false;
-    const rect = button.getBoundingClientRect();
-    return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-  }, {}, infoButton);
-  await page.locator(infoButton).click();
+  await steadyClick(page, { selector: '#main header [data-testid="conversation-info-header-button"]' });
   const drawer = '[data-testid="chat-info-drawer"]';
   await page.waitForSelector(drawer + ' [data-testid="group-info-drawer-body"]', { visible: true });
   setStage?.('Group info media gallery');

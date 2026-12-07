@@ -110,7 +110,12 @@ export const checkResultSchema = z.object({
    * What WhatsApp Web lacks for linking a workspace with a code, when it lacks something. Older cores refuse
    * unknown fields: release the core that knows it before a viewer that sends it.
    */
-  linkCodeIssue: z.string().max(300).optional()
+  linkCodeIssue: z.string().max(300).optional(),
+  /**
+   * The WhatsApp app the checked account is registered in, as the page reports it: `business` accounts also get the
+   * Business tools journey. Older cores refuse unknown fields: release the core that knows it before a viewer that sends it.
+   */
+  app: z.enum(['business', 'personal']).optional()
 }).strict();
 
 /**

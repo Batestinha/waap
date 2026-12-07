@@ -21,6 +21,93 @@ export async function control(page: Page, selector: string, icon?: string): Prom
   return handle.asElement() as ElementHandle<Element>;
 }
 
+/** A control to click: the first match of `selector` (whose first icon is one of `icons`, when given). */
+export interface ClickTarget {
+  selector: string;
+  icons?: readonly string[];
+}
+
+/** How long a control's box must stay the same before it is clicked, and how many clicks may land elsewhere. */
+const steadyClickTiming = { steadyMs: 600, pollMs: 100, attempts: 3 };
+
+/**
+ * Clicks a control once it has stopped moving, with a native pointer at its centre. WhatsApp keeps laying out a
+ * drawer, the rail or a chat header for a moment after it opens (12-07: a row moved under the pointer, so the click
+ * for Tools opened Status, the one for Business profile opened Meta One, and the one for a group's header opened
+ * the call menu WhatsApp Business adds there). A click that would still land on another control is stopped before
+ * WhatsApp sees it, and the control is clicked again once steady. `show` runs whenever the control is out of reach,
+ * to bring it back (the rail, which WhatsApp's own re-render closes).
+ */
+export async function steadyClick(page: Page, target: ClickTarget, show?: () => Promise<void>): Promise<void> {
+  // The page's own wait limit, as for any other control the journey waits for.
+  const deadline = Date.now() + page.getDefaultTimeout();
+  let seen = false;
+  for (let attempt = 1; ; attempt += 1) {
+    let box: string | null = null;
+    let since = Date.now();
+    for (;;) {
+      if (Date.now() > deadline) throw new Error((seen ? 'Control did not hold still: ' : 'Control unreachable: ') + target.selector);
+      const at = await page.evaluate(({ selector, icons }) => {
+        for (const node of Array.from(document.querySelectorAll(selector))) {
+          if (icons && !icons.includes(node.querySelector('svg title')?.textContent ?? '')) continue;
+          const r = node.getBoundingClientRect();
+          const x = r.x + r.width / 2, y = r.y + r.height / 2;
+          if (r.width > 0 && r.height > 0 && r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 &&
+              r.bottom <= innerHeight + 1 && node.contains(document.elementFromPoint(x, y))) {
+            return { x, y, box: [r.x, r.y, r.width, r.height].join() };
+          }
+        }
+        return null;
+      }, target);
+      if (at && at.box === box && Date.now() - since >= steadyClickTiming.steadyMs) {
+        const landed = await guardedClick(page, target, at);
+        if (landed) return;
+        break;
+      }
+      if (at) seen = true;
+      else if (show) await show();
+      if (!at || at.box !== box) { box = at?.box ?? null; since = Date.now(); }
+      await new Promise(resolve => setTimeout(resolve, steadyClickTiming.pollMs));
+    }
+    if (attempt >= steadyClickTiming.attempts) throw new Error('Click kept landing beside the control: ' + target.selector);
+  }
+}
+
+/** One native click at `at`; the page drops it (every pointer and mouse event of it) unless it lands in the target. */
+async function guardedClick(page: Page, target: ClickTarget, at: { x: number; y: number }): Promise<boolean> {
+  await page.evaluate(({ selector, icons }) => {
+    const state: { landed: boolean | null; guard?: (event: Event) => void } = { landed: null };
+    // Assigned to a member, never named: tsx wraps a named function in a __name helper the page lacks.
+    state.guard = event => {
+      if (state.landed === null) {
+        const hit = event.target instanceof Element ? event.target : null;
+        state.landed = Array.from(document.querySelectorAll(selector)).some(node =>
+          (!icons || icons.includes(node.querySelector('svg title')?.textContent ?? '')) && Boolean(hit && node.contains(hit)));
+      }
+      if (!state.landed) { event.preventDefault(); event.stopImmediatePropagation(); }
+    };
+    const guard = state.guard;
+    const types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+    for (const type of types) window.addEventListener(type, guard, true);
+    (window as unknown as { __wabpClickGuard?: () => boolean | null }).__wabpClickGuard = () => {
+      for (const type of types) window.removeEventListener(type, guard, true);
+      return state.landed;
+    };
+  }, target);
+  let landed: boolean | null = null;
+  try {
+    await page.mouse.click(at.x, at.y);
+  } finally {
+    landed = await page.evaluate(() => {
+      const end = (window as unknown as { __wabpClickGuard?: () => boolean | null }).__wabpClickGuard;
+      delete (window as unknown as { __wabpClickGuard?: unknown }).__wabpClickGuard;
+      return end ? end() : null;
+    }).catch(() => null);
+  }
+  // A click that started a navigation leaves nothing to ask: it reached the page, so count it as landed.
+  return landed !== false;
+}
+
 export async function checkControl(page: Page, selector: string, click = false, icon?: string): Promise<void> {
   const handle = await control(page, selector, icon);
   try { if (click) await handle.click(); } finally { await handle.dispose(); }

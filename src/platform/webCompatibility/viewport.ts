@@ -11,6 +11,8 @@ import { checkChatPanels, checkContactInfo, checkLanguage, fixtureLocales, viewe
 import { saveViewerEvidence, watchPageSignals } from './viewerEvidence';
 import { linkCodeIssue } from '../operatorConsole/whatsappWebLinkCode';
 import { checkLocalizedDocument, localizedNavigation } from './viewerLanguage';
+import { checkBusinessTools, readWhatsAppApp, type WhatsAppApp } from './businessTools';
+import { closeWhatsNew } from './panelControls';
 
 /** Above the journey's longest single wait (60 s), or the protocol ends a wait before its own timeout does. */
 export const viewportProtocolTimeoutMs = 75_000;
@@ -25,6 +27,8 @@ export interface ViewportResult {
   probeNote?: string;
   /** What WhatsApp Web lacks for linking a workspace with a code (the primary device's workspace links), when it lacks something. */
   linkCodeIssue?: string | undefined;
+  /** The app the account is registered in; a WhatsApp Business account also runs the Business tools journey. */
+  app?: WhatsAppApp | undefined;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 300);
@@ -44,6 +48,18 @@ async function readViewerProbes(page: Page) {
   return getPrivateProbeHealthReport({ page, sessionReadyState: 'ready', whatsappWebJsVersion: installedWhatsappWebJsVersion() });
 }
 
+/**
+ * The account's app: what its Web client reports, else whether the navigation rail offers Business Tools (only
+ * WhatsApp Business has it), so a renamed upstream module cannot quietly turn the Business checks off.
+ */
+async function whatsAppApp(page: Page): Promise<WhatsAppApp> {
+  const reported = await readWhatsAppApp(page);
+  if (reported) return reported;
+  const tools = await page.evaluate(() => Array.from(document.querySelectorAll('[data-wabp-part="nav"] button'))
+    .some(n => ['ic-store', 'ic-store-filled'].includes(n.querySelector('svg title')?.textContent ?? ''))).catch(() => false);
+  return tools ? 'business' : 'personal';
+}
+
 export async function checkLinkedViewport(input: {
   browser: Browser; phone: string; matchesAccount: (page: Page) => Promise<boolean>; signal: AbortSignal; checkIdleProbes?: boolean;
   groupName?: string | undefined;
@@ -61,9 +77,11 @@ export async function checkLinkedViewport(input: {
   let matched = false;
   let probes: ViewportResult['probeReport'];
   let linkCode: string | null = null;
+  let app: WhatsAppApp | null = null;
   const languages: string[] = [];
   const result = (status: ViewportResult['status'], detail: string): ViewportResult =>
-    ({ build, status, detail, languages, ...(probes ? { probeReport: probes } : {}), ...(linkCode ? { linkCodeIssue: linkCode.slice(0, 300) } : {}) });
+    ({ build, status, detail, languages, ...(probes ? { probeReport: probes } : {}), ...(linkCode ? { linkCodeIssue: linkCode.slice(0, 300) } : {}),
+      ...(app ? { app } : {}) });
   let health: CompactLayoutHealth | undefined;
   let adapter: WhatsAppWebCompactAdapter | undefined;
   let navigation: Awaited<ReturnType<typeof localizedNavigation>> | undefined;
@@ -108,6 +126,7 @@ export async function checkLinkedViewport(input: {
         'WhatsApp Web is still loading or syncing the chat list in this viewer.' : 'Relink this account in its WhatsApp Web viewer.');
       throw new Error(stage);
     }
+    app = await whatsAppApp(page);
     if (input.groupName) {
       page.on('dialog', leaveDraft);
       navigation = await localizedNavigation(page);
@@ -125,9 +144,14 @@ export async function checkLinkedViewport(input: {
           await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
           await checkLanguage(page, locale);
           if (!await verifyIdentity(15_000)) throw new Error(stage);
+          if (app === 'business') {
+            await closeWhatsNew(page);
+            await checkBusinessTools(page, adapter!, setStage);
+            await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
+          }
           await checkGroupInfo(page, group, setStage);
           await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
-          await checkChatPanels(page, locale, setStage);
+          await checkChatPanels(page, locale, setStage, app === 'business');
           await checkLanguage(page, locale);
         });
       }
@@ -152,7 +176,7 @@ export async function checkLinkedViewport(input: {
           setStage('contact information');
           if (!await verifyIdentity(15_000)) throw new Error(stage);
           await page.setViewport(browserViewportForDisplay({ width: 390, height: 740 }));
-          await checkContactInfo(page);
+          await checkContactInfo(page, app === 'business');
           await checkLanguage(page, locale);
         }
       };

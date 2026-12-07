@@ -47,6 +47,17 @@ async function documentOrigin(page: Page, signal: AbortSignal, timing: typeof do
 }
 
 /**
+ * Opens `url` in a new renderer process. A renderer keeps the memory of every WhatsApp Web document it replaced
+ * (12-07: 200–280 MB more on each reload, until the journey's renderer reached 1.8 GB and was killed at the
+ * viewer's 2 GiB limit in its third language). Leaving for about:blank first ends that renderer, and the next
+ * document starts in a new one.
+ */
+export async function openInNewRenderer(page: Page, url: string): Promise<void> {
+  await page.goto('about:blank', { timeout: 30_000 });
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+}
+
+/**
  * Restart a native journey only when WhatsApp replaced its document while running it. A failed control in the
  * same document remains a regression. WhatsApp can reload more than once after a language change (12-06, ar_AR:
  * twice within a few seconds), and a reload may still be starting when a step fails, so the document gets a
@@ -54,7 +65,7 @@ async function documentOrigin(page: Page, signal: AbortSignal, timing: typeof do
  */
 export async function checkLocalizedDocument(page: Page, url: string, signal: AbortSignal, run: () => Promise<void>,
   timing = documentTiming): Promise<void> {
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await openInNewRenderer(page, url);
   for (let attempt = 0; ; attempt++) {
     const started = await documentOrigin(page, signal, timing);
     try {
@@ -70,9 +81,7 @@ export async function checkLocalizedDocument(page: Page, url: string, signal: Ab
       // A deep link must be reopened to guarantee the same self-chat. So must a
       // journey that stopped inside a chat: the compact layout hides the chat list
       // there, and the search text would be typed into the message box.
-      if (new URL(url).pathname === '/send' || await page.$('#main').catch(() => null)) {
-        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-      }
+      if (new URL(url).pathname === '/send' || await page.$('#main').catch(() => null)) await openInNewRenderer(page, url);
     }
   }
 }

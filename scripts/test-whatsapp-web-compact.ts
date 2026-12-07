@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import puppeteer from 'puppeteer';
 import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from '../src/platform/operatorConsole/whatsappWebCompact';
+import { checkBusinessAttachments, checkBusinessContactInfo, checkBusinessTools, readWhatsAppApp } from '../src/platform/webCompatibility/businessTools';
 import { checkGroupInfo } from '../src/platform/webCompatibility/groupInfo';
 import { atCompactSizes, checkControl, fits } from '../src/platform/webCompatibility/panelControls';
 
@@ -271,6 +272,40 @@ async function main(): Promise<void> {
     await checkGroupInfo(page, 'Fixture group');
     await page.keyboard.press('Escape');
     await page.waitForSelector('html[data-wabp-chat="false"]');
+    // WhatsApp Business. The app comes from the connection model; a page without one is unknown, never personal.
+    assert.equal(await readWhatsAppApp(page), null);
+    await page.$eval('body', n => { n.dataset.platform = 'android'; });
+    assert.equal(await readWhatsAppApp(page), 'personal');
+    await page.$eval('body', n => { n.dataset.platform = 'smba'; });
+    assert.equal(await readWhatsAppApp(page), 'business');
+    // The live journey's Tools stages against the synthetic Business drawer: Tools sits below the fold of a short
+    // rail, the profile editor opens in the drawer's next column under the list's higher native z-index, and a
+    // Meta One row arrives above Business profile after the list.
+    const stages: string[] = [];
+    await checkBusinessTools(page, adapter, stage => stages.push(stage));
+    assert.deepEqual(stages, ['Business tools', 'Business quick replies', 'Business lists', 'Business catalog', 'Business profile', 'Business tools back to chats']);
+    assert.equal(await page.$('#biz-drawer'), null, 'Chats closes Tools');
+    assert.equal(await page.$('#meta-one'), null, 'no click landed on the Meta One row that arrives after the list');
+    await adapter.toggleNavigation();
+    await page.click('#tools');
+    await page.click('[data-testid="biz-tools-biz-profile"]');
+    await page.waitForSelector('[data-testid="drawer-middle"][data-wabp-column-top]');
+    assert.equal(await page.$('[data-testid="drawer-left"][data-wabp-column-top]'), null, 'only the opened column goes on top');
+    await page.click('#profile-close');
+    await page.waitForFunction(() => !document.querySelector('[data-wabp-column-top]'));
+    await page.$eval('#biz-drawer', n => n.remove());
+    await page.$eval('#tools title', n => { n.textContent = 'ic-store'; });
+    await page.click('#open-chat');
+    await page.waitForSelector('html[data-wabp-chat="true"]');
+    await checkBusinessAttachments(page);
+    assert.ok(await page.$('#main'), 'closing the attachment menu keeps the chat open');
+    await page.click('#info');
+    await page.waitForSelector('[data-wabp-part="drawer"]');
+    await checkBusinessContactInfo(page, '[data-wabp-part="drawer"]');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('[data-wabp-part="drawer"]'));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('html[data-wabp-chat="false"]');
     await page.$eval('#layout', element => element.remove());
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-wabp-compact'));
     const deadline = Date.now()+18000;
@@ -278,7 +313,7 @@ async function main(): Promise<void> {
     assert.equal(health.at(-1)?.state,'unavailable','lost anchors trigger the server fallback beacon');
     assert.ok(health.every(value=>Object.keys(value).sort().join(',')==='backAvailable,chatOpen,navAvailable,state'),'beacons contain no content');
     adapter.close();
-    console.log('PASS compact list, dialogs, pinned message, chat, composer, navigation, drawers, Group info controls and return, portrait/landscape, desktop, isolated world, and anchor-loss fallback');
+    console.log('PASS compact list, dialogs, pinned message, chat, composer, navigation, drawers, Group info controls and return, Business tools, profile and attachments, portrait/landscape, desktop, isolated world, and anchor-loss fallback');
   } finally { await browser.close(); rmSync(profile,{recursive:true,force:true}); }
 }
 void main().catch(error=>{console.error(error);process.exitCode=1;});

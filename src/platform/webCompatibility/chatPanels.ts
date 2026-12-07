@@ -6,6 +6,7 @@ import type { ElementHandle, Page } from 'puppeteer';
 import { runtimeBrowsers } from '../operatorConsole/whatsappWebRuntime';
 import { atCompactSizes, checkControl, control, fits, waitForDismissal } from './panelControls';
 import { saveViewerEvidence, watchPageSignals } from './viewerEvidence';
+import { checkBusinessAttachments, checkBusinessContactInfo } from './businessTools';
 
 export const fixtureLocales = [
   { language: 'en', locale: 'en_GB', all: 'All', discard: 'Discard' },
@@ -218,15 +219,16 @@ async function attachmentPreview(page: Page, locale: FixtureLocale, stage: (name
   }
 }
 
-export async function checkChatPanels(page: Page, locale: FixtureLocale, stage: (s: string) => void): Promise<void> {
+export async function checkChatPanels(page: Page, locale: FixtureLocale, stage: (s: string) => void, business = false): Promise<void> {
   stage('message context menu'); await messageMenu(page);
   stage('conversation search'); await conversationSearch(page);
   stage('poll composer'); await poll(page);
+  if (business) { stage('Business attachments'); await checkBusinessAttachments(page); }
   stage('sticker picker'); await stickers(page);
   stage('attachment preview'); await attachmentPreview(page, locale, stage);
 }
 
-export async function checkContactInfo(page: Page): Promise<void> {
+export async function checkContactInfo(page: Page, business = false): Promise<void> {
   await checkControl(page, '#main header [data-testid="conversation-info-header-button"]', true);
   const drawer = '[data-testid="chat-info-drawer"]:has([data-testid="contact-info-header"])';
   await atCompactSizes(page, async () => {
@@ -235,6 +237,7 @@ export async function checkContactInfo(page: Page): Promise<void> {
     const starred = drawer + ' [data-testid="block-starred-messages"]';
     await page.$eval(starred, n => n.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await checkControl(page, starred);
+    if (business) await checkBusinessContactInfo(page, drawer);
   });
   await checkControl(page, drawer + ' header button', true);
   await waitForDismissal(page, drawer);

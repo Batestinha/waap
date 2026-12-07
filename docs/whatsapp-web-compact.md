@@ -100,7 +100,9 @@ The browser test intercepts every request and uses synthetic chats. It checks
 the isolated world, navigation, composer, contact drawer, Escape, portrait and
 landscape sizing, uncropped dialogs, nested settings scrolling, Calls duplicate
 IDs, focused-drawer stacking, Media tabs, switch hit targets, empty panel borders,
-desktop layout, and anchor-loss fallback. The workspace test renders the actual Accounts page and
+desktop layout, and anchor-loss fallback. A synthetic WhatsApp Business drawer
+covers the Business journey: Tools below the fold of a short rail, its panels,
+the profile editor's column stacking and width, and the Business attachment items. The workspace test renders the actual Accounts page and
 console shell at desktop, phone, keyboard-height, and landscape sizes, verifies
 there is no workspace scrolling, and holds a resize response to check client
 backpressure. The touch test sends real mobile pointer gestures through the
@@ -132,10 +134,30 @@ in-chat search, checks the poll composer and sticker picker, and previews a
 local one-pixel PNG through the native file chooser. It opens Contact info in
 the account’s own chat. It checks viewport bounds and pointer targets at
 390 × 740 and 240 × 340, dismisses drafts, and returns to the composer.
+
+A fixture registered in WhatsApp Business also runs the Business journey. The
+monitor reads the app from the account's Web client (falling back to the Tools
+item in the navigation rail) and records it per account. The journey opens
+Tools from the rail, reaches its rows, then opens Quick replies, Lists and
+Catalog and returns from each. It opens the Business profile editor and closes
+it unchanged. It checks the Catalog and Quick replies items in the attachment
+menu and the business card in Contact info. It never adds, edits or saves.
+WhatsApp Business opens the profile editor in a second column of the Tools
+drawer. In one pane, the adapter puts the last column with a header on top. It
+also lets the editor's form follow the viewer width. In short viewers, the rail
+scrolls so its lower items stay reachable. Keep one fixture on WhatsApp
+Business and one on WhatsApp: the report shows each fixture's app, and nothing
+else warns when no fixture is a Business account.
+
 The language matrix covers English (UK), Portuguese (Portugal), Spanish
 (Spain) and right-to-left Arabic. The test tab requests each native locale on
 navigation and checks WhatsApp’s translated chat filter. The monitor records
-each completed locale and identifies the locale and panel on failure.
+each completed locale and identifies the locale and panel on failure. Each
+localized document opens in a new renderer process, by way of `about:blank`:
+a renderer keeps the memory of every WhatsApp document it replaced, and one tab
+reloaded eight times outgrew the viewer's memory limit. The journeys click a
+control only once it holds still under the pointer, and drop a click that would
+land on another control.
 
 The console checks the published Web build hourly. It reruns live journeys
 daily and on viewer or Web build changes, and the offline suites daily and on
