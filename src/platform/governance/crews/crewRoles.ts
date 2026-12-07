@@ -124,7 +124,7 @@ export class CrewRoleServingRecorder {
     const key = `${CREW_ROLE_SERVING_KEY_PREFIX}${this.bindingId}`;
     const row = await this.db.botSetting.findUnique({ where: { key } });
     const roles = row?.valueJson && typeof row.valueJson === 'object' && !Array.isArray(row.valueJson)
-      ? { ...(row.valueJson as Record<string, CrewRoleServing>) } : {};
+      ? { ...(row.valueJson as unknown as Record<string, CrewRoleServing>) } : {};
     const current = roles[role];
     const lastAt = current ? Date.parse(current.lastAt) : Number.NaN;
     const newStretch = !current || !Number.isFinite(lastAt) || at.getTime() - lastAt > 10 * 60_000

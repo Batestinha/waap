@@ -91,6 +91,7 @@ export type TopomareDeploymentConfig = TopomareDeploymentSecrets & {
   TOPOMARE_CHATARCHIVE_PUBLIC_URL?: string | undefined;
   TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID?: string | undefined;
   TOPOMARE_CHATARCHIVE_SCOPE_IDS?: string[] | undefined;
+  TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY?: boolean | undefined;
 };
 
 /** Reads and checks the deployment's secret files (moved unchanged from runtimeConfig.ts). */
