@@ -3579,6 +3579,7 @@ button.m-row-main { cursor:pointer; }
 .primary-device-confirm { max-width:340px; }
 .primary-device-linked-devices, .primary-device-relinks { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
 .primary-device-relinks .ant-typography { margin-bottom:0; }
+.primary-device-relink { display:flex; flex-direction:column; gap:2px; }
 .link-by-hand { margin-top:8px; }
 .link-by-hand .ant-collapse-header { padding-left:0 !important; }
 @media (max-width: 767px) {

@@ -151,7 +151,10 @@ function AutomaticRelinks(props: { view: DeviceAccountView }): ReactElement | nu
   return <div className="primary-device-relinks">
     <Typography.Text strong>Automatic relinks</Typography.Text>
     <Typography.Paragraph type="secondary">When WhatsApp logs a connection out, the console links it again through the primary device, at most {props.view.relinks[0]?.limit ?? 6} times a day each.</Typography.Paragraph>
-    <FactList facts={props.view.relinks.map((relink) => ({ label: providerName(relink.providerId), value: relinkText(relink) }))} />
+    {props.view.relinks.map((relink) => <div key={relink.providerId} className="primary-device-relink">
+      <Typography.Text>{providerName(relink.providerId)}</Typography.Text>
+      <Typography.Text type="secondary">{relinkText(relink)}</Typography.Text>
+    </div>)}
   </div>;
 }
 

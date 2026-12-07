@@ -680,7 +680,7 @@ function PrimaryWhatsAppLinkPanel(props: {
         { label: 'Connection method', value: providerLabel, technical: true },
         { label: 'Session', value: null, copy: props.session.session.whatsAppSessionId, technical: true }
       ]} />
-      <SettingRow label="Connection method" help="How the bot talks to WhatsApp. Changing it needs the primary device to be linked again.">
+      <SettingRow label="Connection method" help="How the bot talks to WhatsApp. Changing it needs this connection to be linked again.">
         <Select
           showSearch
           optionFilterProp="label"
@@ -742,7 +742,7 @@ function PrimaryWhatsAppLinkPanel(props: {
             ) : null}
             <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
             {props.provider.canUnlink ? (
-              <Button danger icon={<ShieldAlert size={15} />} onClick={props.onUnlinkProvider}>Unlink primary device</Button>
+              <Button danger icon={<ShieldAlert size={15} />} onClick={props.onUnlinkProvider}>Unlink this connection</Button>
             ) : null}
           </Space>
         </>

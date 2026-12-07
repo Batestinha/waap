@@ -60,7 +60,7 @@ function PrimaryDeviceContent(props: { status: DeviceStatusView; reload: () => v
         detail={device ? `${runningUsers} of ${device.androidUsers.length} Android ${device.androidUsers.length === 1 ? 'user' : 'users'} running` : undefined}
         tone={!device || !device.reachable ? 'critical' : device.booted ? 'ok' : 'warning'} />
       <MetricTile icon={<Activity size={15} />} label="Now" value={status.activity?.kind === 'idle' ? 'Idle' : 'Busy'}
-        detail={status.activity?.text} tone={activityTone(status.activity?.kind)} />
+        detail={status.activity?.kind === 'idle' ? undefined : status.activity?.text} tone={activityTone(status.activity?.kind)} />
       {(status.capacity ?? []).map((app) => <MetricTile key={app.app} icon={<AppWindow size={15} />} label={app.name}
         value={`${app.used} of ${app.total}`} detail={app.free ? `${app.free} free ${app.free === 1 ? 'place' : 'places'}` : 'Full'}
         tone={app.free ? 'ok' : 'warning'} />)}
@@ -143,7 +143,8 @@ function SlotRow(props: { slot: SlotView }): ReactElement {
     if (group) context.selectAccount(group, true);
   };
   const title = slot.account?.displayName ?? slot.profileName ?? (slot.state === 'free' ? `Free place ${slot.index}` : slot.phoneNumber ?? 'Unknown account');
-  const subtitle = [appName(slot.app), slot.state === 'free' ? (slot.takesAccount ? 'Takes the next account' : `Needs place 1 used first`) : slot.phoneNumber,
+  const subtitle = [appName(slot.app), slot.state === 'free' ? (slot.takesAccount ? 'Can take an account' : 'Needs place 1 used first')
+    : slot.phoneNumber !== title ? slot.phoneNumber : null,
     slot.state !== 'free' && !slot.account ? 'Not an account of this console' : null].filter(Boolean).join(' · ');
   return <EntityRow
     leading={<RowIcon tone={state.tone}><Smartphone size={16} /></RowIcon>}
