@@ -145,7 +145,15 @@ export class ActivePrivateFlowConflictError extends Error {
   }
 }
 
-interface FlowSessionStartInput extends FlowStartOptions {
+/**
+ * The message that invoked a flow, when a person started it (a command or a reply). A plugin's automatic start
+ * (a hook, a job, a WhatsApp suggestion) has none: nobody asked for it in the origin chat.
+ */
+interface FlowInvocation {
+  invocationMessageId?: string | undefined;
+}
+
+interface FlowSessionStartInput extends FlowStartOptions, FlowInvocation {
   origin: FlowStartOrigin;
   conversationChatId: string;
   conversationContext: 'private' | 'group';
@@ -1551,7 +1559,8 @@ export class FlowEngine {
     if (input.definition.context !== 'group' && policy?.kind === 'guided' && policy.conversationAudience === 'requester') {
       return this.startFlowForIdentity({ ...input, actorIdentityId: actorAddress.identityId,
         externalIdempotencyKey: `command-flow:${conversation?.id ?? input.message.id}:${input.definition.flowType}`,
-        origin: { chatId: input.message.chatId, context: input.message.context }
+        origin: { chatId: input.message.chatId, context: input.message.context },
+        invocationMessageId: input.message.id
       });
     }
     const requestedConversationChatId = input.conversationChatId ?? input.message.chatId;
@@ -1571,6 +1580,7 @@ export class FlowEngine {
         chatId: input.message.chatId,
         context: input.message.context
       },
+      invocationMessageId: input.message.id,
       conversationChatId,
       conversationContext: input.conversationContext ?? input.message.context,
       identityId: actorAddress.identityId,
@@ -1609,7 +1619,7 @@ export class FlowEngine {
       : { kind: 'available' };
   }
 
-  async startFlowForIdentity(input: FlowIdentityStartInput): Promise<FlowStartResult> {
+  async startFlowForIdentity(input: FlowIdentityStartInput & FlowInvocation): Promise<FlowStartResult> {
     assertContext(input.definition, 'private');
     const actorIdentityId = requireIdentityId(input.actorIdentityId);
     const externalIdempotencyKey = requireExternalFlowIdempotencyKey(input.externalIdempotencyKey);
@@ -1650,7 +1660,7 @@ export class FlowEngine {
   }
 
   private async startIdentityFlow(
-    input: FlowIdentityStartInput & { actorIdentityId: string; externalIdempotencyKey: string }
+    input: FlowIdentityStartInput & FlowInvocation & { actorIdentityId: string; externalIdempotencyKey: string }
   ): Promise<FlowStartResult> {
     const duplicate = await this.findFlowByExternalIdempotencyKey(
       input.actorIdentityId,
@@ -1685,6 +1695,7 @@ export class FlowEngine {
           ? { initialPromptPreface: input.initialPromptPreface, initialPromptPrefaceMentions: input.initialPromptPrefaceMentions }
           : {}),
         origin: input.origin,
+        ...(input.invocationMessageId ? { invocationMessageId: input.invocationMessageId } : {}),
         conversationChatId: recipientWid,
         conversationContext: 'private',
         identityId: input.actorIdentityId,
@@ -1759,6 +1770,7 @@ export class FlowEngine {
           chatId: input.originMessage.chatId,
           context: input.originMessage.context
         },
+        invocationMessageId: input.originMessage.id,
         conversationChatId: recipientWid,
         conversationContext: 'private',
         identityId: recipientAddress.identityId,
@@ -1888,6 +1900,8 @@ export class FlowEngine {
         actorIdentityId: input.identityId,
         originChatId: input.origin.chatId,
         originContext: input.origin.context,
+        // Only a flow someone invoked has a message in its origin chat; that message is what a move to PM announces.
+        ...(input.invocationMessageId ? { originMessageId: input.invocationMessageId } : {}),
         targetGroupWid: input.origin.context === 'group' ? input.origin.chatId : undefined,
         requesterChatId: address.deliveryChatId,
         requesterMentionWid: address.mentionWid,
@@ -3477,11 +3491,17 @@ export class FlowEngine {
     if (!expired) {
       return false;
     }
+    const expiredState = parseFlowState(session.stateJson);
+    // Nobody asked for an automatic flow whose first question never reached them: "the flow expired" would be news
+    // of something they never saw, so it ends quietly.
+    if (expiredState.initialPromptDelivery?.status === 'pending' && !await this.personInvokedFlow(session.id)) {
+      return true;
+    }
     const notice = await this.flowExpiryNotice(session, (t ?? this.fallbackT)('core.flow.expired'));
     const sent = await this.transport.sendText(
       chatId,
       notice.text,
-      flowSendTextOptions(parseFlowState(session.stateJson), notice.mentionedWids)
+      flowSendTextOptions(expiredState, notice.mentionedWids)
     );
     await this.applyPrivateDeliveryFallbackResult(session.id, sent);
     return true;
@@ -3518,6 +3538,20 @@ export class FlowEngine {
       expectedState: failedState,
       cancelledState
     });
+  }
+
+  /**
+   * Whether a person asked for this flow. A flow started from their message has no external idempotency key; a plugin's
+   * start has one, and was asked for only inside a command conversation, which keeps the invoking message.
+   */
+  private async personInvokedFlow(sessionId: string): Promise<boolean> {
+    const session = await this.db.flowSession.findUnique({ where: { id: sessionId },
+      select: { externalIdempotencyKey: true, commandConversationId: true } });
+    if (!session) return true;
+    if (!session.externalIdempotencyKey) return true;
+    if (!session.commandConversationId) return false;
+    const conversation = await this.commandConversations.load(session.commandConversationId, this.runtimeBindingId);
+    return Boolean(conversation?.originMessageId);
   }
 
   private async flowExpiryNotice(

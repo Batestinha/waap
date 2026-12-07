@@ -104,8 +104,13 @@ export class CommandConversationService {
     });
   }
 
+  /**
+   * Announces in the group that a conversation invoked there continues in private, before its first private message.
+   * A conversation without an invoking message (a plugin's automatic start, e.g. a converted community group
+   * suggestion) was never asked for in that group, so nothing is announced there.
+   */
   async beforePrivateDelivery(context: CommandConversationContext, chatId: string, transport: TransportAdapter, t: TranslateFn): Promise<void> {
-    if (context.originContext !== 'group' || chatId.endsWith('@g.us')) return;
+    if (context.originContext !== 'group' || !context.originMessageId || chatId.endsWith('@g.us')) return;
     await this.ensure(context);
     const row = await this.db.commandConversation.findUniqueOrThrow({ where: { id: context.id } });
     if (row.noticeDeliveredAt) return;
@@ -114,10 +119,8 @@ export class CommandConversationService {
     await transport.sendText(context.originChatId, t('core.conversation.continuePrivate'), {
       idempotencyKey: `command-conversation:${context.id}:private-notice`,
       waitForServerAck: true, requiredRemoteChatId: context.originChatId,
-      ...(context.originMessageId ? {
-        quotedMessageId: context.originMessageId,
-        quotePolicy: requiredQuotePolicy(context.originMessageId, context.originChatId, 'command-private-handoff')
-      } : {}),
+      quotedMessageId: context.originMessageId,
+      quotePolicy: requiredQuotePolicy(context.originMessageId, context.originChatId, 'command-private-handoff'),
       ...(context.requesterMentionWid ? { mentionedWids: [context.requesterMentionWid] } : {})
     });
     await this.db.commandConversation.updateMany({ where: { id: context.id, noticeDeliveredAt: null }, data: { noticeDeliveredAt: new Date() } });
