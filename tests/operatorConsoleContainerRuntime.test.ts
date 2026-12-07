@@ -3512,7 +3512,7 @@ function fakeDb(seed: {
             groupId: group.id,
             directlyAttached: true,
             inheritedFromCommunityGroupId: null,
-            group: groupRecord(group, { includeScopes: false, includeCommunityPolicy: true })
+            group: groupRecord(group, { includeScopes: false })
           })))
           .filter((row) => !input.where.scopeId || row.scopeId === input.where.scopeId)
           .filter((row) => !input.where.groupId || row.groupId === input.where.groupId)
@@ -3524,12 +3524,12 @@ function fakeDb(seed: {
     groupRegistry: {
       findFirst: async (input: { where?: Record<string, unknown>; orderBy?: unknown; select?: Record<string, boolean> }) => {
         const group = state.groups.find((candidate) => matchesGroupWhere(candidate, input.where ?? {}));
-        return group ? groupRecord(group, { select: input.select, includeScopes: true, includeCommunityPolicy: true }) : null;
+        return group ? groupRecord(group, { select: input.select, includeScopes: true }) : null;
       },
       findMany: async (input?: { where?: Record<string, unknown>; orderBy?: unknown; select?: Record<string, boolean> }) =>
         state.groups
           .filter((candidate) => matchesGroupWhere(candidate, input?.where ?? {}))
-          .map((group) => groupRecord(group, { select: input?.select, includeScopes: true, includeCommunityPolicy: true })),
+          .map((group) => groupRecord(group, { select: input?.select, includeScopes: true })),
       findUnique: async (input: {
         where: { runtimeBindingId_chatId?: { runtimeBindingId: string; chatId: string } };
         include?: Record<string, unknown>;
