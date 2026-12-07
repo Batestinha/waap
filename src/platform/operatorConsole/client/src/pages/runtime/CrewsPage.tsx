@@ -21,7 +21,11 @@ type Readiness = { running: boolean; lastReadyAt: string | null; ready: boolean;
 type Worker = { bindingId: string; duties: string[]; addedAt: string; binding: Binding | null; readiness: Readiness; ownsCommunities: number };
 type Community = { id: string; name: string; kind: string };
 type Activity = { since: string; expiredToGroup: number; workers: Array<{ bindingId: string; sent: number; waiting: number; backWithEmployer: number }> };
-type Crew = { id: string; employerBindingId: string; employer: Binding | null; workers: Worker[]; communities: Community[]; activity: Activity; createdAt: string };
+type RelayMember = { bindingId: string; standing: 'employer' | 'standby'; running: boolean; ready: boolean; readySince: string | null;
+  expectedSender: boolean; drained: { roles: string[]; at: string; by: string; reason: string } | null; relayCheckedAt: string | null; relayedAt: string | null };
+type RelayRole = { role: string; members: RelayMember[] };
+type Crew = { id: string; employerBindingId: string; employer: Binding | null; workers: Worker[]; communities: Community[]; activity: Activity; createdAt: string;
+  relay?: RelayRole[] };
 type Overview = { crews: Crew[]; available: Binding[]; duties: string[] };
 
 const ACTION = (id: string) => `/api/v1/operator-console/actions/${id}`;
@@ -41,6 +45,34 @@ async function run<T>(id: string, body: Record<string, unknown>): Promise<T> {
 
 const ROLE_NAMES: Record<string, string> = { 'login-codes': 'login codes' };
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const ago = (iso: string) => {
+  const seconds = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  return seconds < 90 ? `${seconds} s ago` : seconds < 5_400 ? `${Math.round(seconds / 60)} min ago` : when(iso);
+};
+/** The relay checks every bot on its list every 2 s; each bot records that at most once a minute. */
+const RELAY_CHECK_STALE_MS = 3 * 60_000;
+const relayChecked = (member: RelayMember) => Boolean(member.relayCheckedAt && Date.now() - Date.parse(member.relayCheckedAt) < RELAY_CHECK_STALE_MS);
+
+/** How the crew relay stands with one crew bot for one role: what it does now, and when the relay was last in touch. */
+function RelayStatus(props: { member: RelayMember; roleName: string }): ReactElement {
+  const { member, roleName } = props;
+  const tag = member.drained ? <Tag>Taken out</Tag>
+    : !member.running ? <Tag>Not running</Tag>
+    : member.expectedSender ? <Tooltip title={`The relay sends the ${roleName} from this bot: the employer while it is ready, otherwise a ready standby.`}><Tag color="green">Sending {roleName}</Tag></Tooltip>
+    : member.ready ? <Tooltip title={member.standing === 'employer' ? 'Back and ready: the relay gives it the role again once it has been ready for 30 s.' : 'Ready to stand in while the employer is down.'}>
+      <Tag color="blue">{member.standing === 'employer' ? 'Ready, takes over again shortly' : 'Ready to stand in'}</Tag></Tooltip>
+    : <Tag color="orange">Not ready</Tag>;
+  const contact = relayChecked(member)
+    ? `Relay checked it ${ago(member.relayCheckedAt!)}`
+    : `The relay has not checked it${member.relayCheckedAt ? ` since ${when(member.relayCheckedAt)}` : ''}: it is not on the relay's list, or the relay is stopped`;
+  return <Space direction="vertical" size={2}>
+    {tag}
+    <Typography.Text type={relayChecked(member) || !member.running ? 'secondary' : 'warning'}>
+      {contact}{member.relayedAt ? ` · last request through the relay ${ago(member.relayedAt)}` : ''}
+    </Typography.Text>
+    {member.drained ? <Typography.Text type="secondary">Taken out by {member.drained.by} on {when(member.drained.at)}: {member.drained.reason}</Typography.Text> : null}
+  </Space>;
+}
 
 function BotTags(props: { binding: Binding | null | undefined; running?: boolean | undefined; standby?: boolean | undefined }): ReactElement {
   const running = props.running ?? props.binding?.desiredRunning ?? false;
@@ -107,6 +139,52 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
     void apply();
   };
 
+  /** Takes a crew bot out of a relayed role, or puts it back: dangerous, so confirmed with a reason. */
+  const setDrained = (crew: Crew, role: RelayRole, member: RelayMember, drained: boolean) => {
+    const binding = member.standing === 'employer' ? crew.employer : crew.workers.find(worker => worker.bindingId === member.bindingId)?.binding;
+    const name = nameOf(binding, member.bindingId);
+    const roleName = ROLE_NAMES[role.role] ?? role.role;
+    const others = role.members.filter(other => other.bindingId !== member.bindingId && other.ready).map(other => nameOf(
+      other.standing === 'employer' ? crew.employer : crew.workers.find(worker => worker.bindingId === other.bindingId)?.binding, other.bindingId));
+    const content = !drained
+      ? `The relay may send the ${roleName} from ${name} again once it is ready${member.standing === 'employer' ? ' (after 30 s ready, it takes them back from the standby)' : ''}.`
+      : member.expectedSender
+        ? others.length
+          ? `The relay sends the ${roleName} from ${others.join(', ')} instead, within a few seconds.`
+          : `No other bot of this crew can send the ${roleName} now: they stop until you put ${name} back or another bot is ready.`
+        : `The relay sends no ${roleName} from ${name} until you put it back, not even while the others are down.`;
+    confirmWithReason('crew.role.drain', { bindingId: member.bindingId, role: role.role, drained },
+      drained ? `Take ${name} out of the ${roleName}?` : `Put ${name} back into the ${roleName}?`, content);
+  };
+
+  const relaySection = (crew: Crew, role: RelayRole) => {
+    const roleName = ROLE_NAMES[role.role] ?? role.role;
+    const nameFor = (member: RelayMember) => label(member.standing === 'employer' ? crew.employer
+      : crew.workers.find(worker => worker.bindingId === member.bindingId)?.binding, member.bindingId);
+    return <div key={role.role} className="crew-relay">
+      <Typography.Text strong>{roleName.charAt(0).toUpperCase() + roleName.slice(1)} through the crew relay</Typography.Text><br />
+      <Typography.Text type="secondary">The host's crew relay sends them from the employer while it is ready, and from a ready standby while it is not.</Typography.Text>
+      {!role.members.some(member => member.ready) ? <Alert className="crew-relay-alert" type="error" showIcon message={`No bot of this crew can send the ${roleName} now.`} /> : null}
+      {role.members.some(member => member.running) && !role.members.some(relayChecked)
+        ? <Alert className="crew-relay-alert" type="warning" showIcon message="The crew relay has not checked any of these bots for a few minutes: it may be stopped." /> : null}
+      <List size="small" dataSource={role.members} renderItem={member => <List.Item>
+        <Space direction="vertical" className="full-width" size={4}>
+          <Space wrap>
+            <Typography.Text>{nameFor(member)}</Typography.Text>
+            <Tag {...(member.standing === 'employer' ? { color: 'blue' } : {})}>{member.standing === 'employer' ? 'Employer' : 'Standby'}</Tag>
+          </Space>
+          <RelayStatus member={member} roleName={roleName} />
+          <Space align="start">
+            <Switch size="small" checked={!member.drained} loading={busy === 'crew.role.drain'} aria-label={`The relay may use it for the ${roleName}`}
+              onChange={on => setDrained(crew, role, member, !on)} />
+            <span><Typography.Text>The relay may use it</Typography.Text><br />
+              <Typography.Text type="secondary">Off takes it out of the {roleName} by hand, for maintenance or a bot that misbehaves.</Typography.Text></span>
+          </Space>
+        </Space>
+      </List.Item>} />
+    </div>;
+  };
+
   const crews = overview?.crews ?? [];
   const available = (overview?.available ?? []).map(binding => ({ value: binding.id, label: label(binding) }));
 
@@ -121,6 +199,7 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
         <Typography.Text type="secondary">Runs {crew.communities.length} {crew.communities.length === 1 ? 'community' : 'communities'}</Typography.Text>
         <div className="crew-tags">{crew.communities.map(community => <Tag key={community.id}>{community.name}</Tag>)}</div>
       </div>
+      {(crew.relay ?? []).map(role => relaySection(crew, role))}
       <List itemLayout="vertical" dataSource={crew.workers} locale={{ emptyText: 'No workers yet. Add one below.' }}
         renderItem={worker => {
           const readiness = worker.readiness;

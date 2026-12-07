@@ -82,7 +82,7 @@ import {
 } from '../../platform/outbox/outboxDeliveryQueue';
 import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivateDelivery';
 import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
-import { cachedCrewStanding, CrewRoleServingRecorder } from '../../platform/governance/crews/crewRoles';
+import { cachedCrewRoleDrain, cachedCrewStanding, CrewRoleServingRecorder } from '../../platform/governance/crews/crewRoles';
 import { CrewRecycleTurn, CrewRoleReadinessPublisher } from '../../platform/governance/crews/crewRecycleTurn';
 import { commandsLeftToAnotherBot } from '../../platform/governance/commandsLeftToAnotherBot';
 import { operatorBotsOf } from '../../platform/governance/operatorBots';
@@ -999,9 +999,11 @@ async function main(): Promise<void> {
   // has one of them (crewRecycleTurn.ts).
   const crewRoleChecks: Record<string, () => Promise<boolean>> = {};
   for (const integration of deploymentIntegrations) Object.assign(crewRoleChecks, integration.crewRoles ?? {});
+  // An operator can take this bot out of a crew role by hand (Bot crews page): the relay then sends it nothing.
+  const crewRoleDrain = cachedCrewRoleDrain(prisma, config.RUNTIME_BINDING_ID);
   const crewRoleReadiness = new CrewRoleReadinessPublisher({
     db: prisma, bindingId: config.RUNTIME_BINDING_ID, processInstanceId: activePluginRuntime.snapshot().processInstanceId,
-    roles: crewRoleChecks, standing: crewStanding
+    roles: crewRoleChecks, standing: crewStanding, drained: crewRoleDrain
   });
   const crewRecycleTurn = new CrewRecycleTurn({ db: prisma, bindingId: config.RUNTIME_BINDING_ID, roles: Object.keys(crewRoleChecks) });
   const chatArchiveWeb = chatArchiveWebConfig ? {
@@ -1549,7 +1551,9 @@ async function main(): Promise<void> {
     crew: {
       bindingId: config.RUNTIME_BINDING_ID,
       standing: crewStanding,
-      serving: new CrewRoleServingRecorder(prisma, new PrismaAuditLogger(prisma), config.RUNTIME_BINDING_ID)
+      serving: new CrewRoleServingRecorder(prisma, new PrismaAuditLogger(prisma), config.RUNTIME_BINDING_ID),
+      drained: crewRoleDrain,
+      contact: crewRoleReadiness
     },
     runtimeStatus: () => runtimeStatusSnapshot({
       current: runtimeStatus,

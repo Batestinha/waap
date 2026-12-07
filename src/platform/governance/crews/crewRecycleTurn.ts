@@ -1,8 +1,14 @@
 import type { PrismaClient } from '@prisma/client';
-import { PLUGIN_RUNTIME_HEARTBEAT_FRESHNESS_MS } from '../../pluginRuntime/manager/pluginRemovalState';
-import { accountRuntimePluginConsumerKey } from '../../pluginRuntime/runtime/pluginRuntimeRevisionService';
 import { crewRoleOf, readCrews, type Crew } from './crewRegistry';
 import { crewRoleStatus, type CrewStanding } from './crewRoles';
+import {
+  CREW_READY_SETTLE_MS,
+  crewRoleReadinessKey,
+  readCrewRoleStates,
+  type CrewRoleReadiness
+} from './crewRoleState';
+
+export { CREW_PEER_GONE_MS, CREW_READY_SETTLE_MS, CREW_ROLE_READINESS_KEY_PREFIX } from './crewRoleState';
 
 /**
  * Crew failover (USER 12-07): the crew relay keeps a crew role (sign-in codes) answered while one bot is down, but only
@@ -10,50 +16,22 @@ import { crewRoleStatus, type CrewStanding } from './crewRoles';
  * all of them down together. So bots that serve a crew role restart one at a time: standby workers first, the employer
  * last, each only once another crew member can serve the role, and each after the ones before it are back.
  *
- * Every bot that serves a crew role records whether it can serve it now (one row, written only on a change); a bot
- * about to restart reads its crew members' rows and their plugin runtime activations (who is running, and on which
- * plugin revision).
+ * Every bot that serves a crew role records whether it can serve it now (crewRoleState.ts; written on a change, and
+ * at most once a minute for the relay's contact); a bot about to restart reads its crew members' records and their
+ * plugin runtime activations (who is running, and on which plugin revision).
  */
-export const CREW_ROLE_READINESS_KEY_PREFIX = 'runtime.crewRoleReadiness.v1.';
-/** How long a crew member must have been ready before another may restart: the relay checks every 2 s. */
-export const CREW_READY_SETTLE_MS = 5_000;
 /** A restart never waits longer than this for its turn: a crew member that does not come back must not block updates. */
 export const CREW_RECYCLE_WAIT_LIMIT_MS = 5 * 60_000;
-/**
- * A crew member whose plugin runtime wrote nothing (heartbeat, drain, stop, start) for this long is gone, not
- * restarting: a restarting runtime writes its stop and, seconds later, its start.
- */
-export const CREW_PEER_GONE_MS = 2 * PLUGIN_RUNTIME_HEARTBEAT_FRESHNESS_MS;
-
-interface CrewRoleReadiness {
-  processInstanceId: string;
-  /** The crew roles this bot serves. */
-  roles: string[];
-  /** The roles it can serve now. */
-  ready: string[];
-  /** When `ready` last changed. */
-  since: string;
-}
+/** The relay checks every bot every 2 s and forwards requests all the time: record its contact at most this often. */
+export const CREW_RELAY_CONTACT_WRITE_MS = 60_000;
 
 type ReadinessDb = Pick<PrismaClient, 'botSetting'>;
 
-function readinessKey(bindingId: string): string {
-  return `${CREW_ROLE_READINESS_KEY_PREFIX}${bindingId}`;
-}
-
-function parseReadiness(value: unknown): CrewRoleReadiness | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const entry = value as Partial<CrewRoleReadiness>;
-  const texts = (list: unknown) => (Array.isArray(list) && list.every((item) => typeof item === 'string') ? list as string[] : undefined);
-  const roles = texts(entry.roles);
-  const ready = texts(entry.ready);
-  return typeof entry.processInstanceId === 'string' && roles && ready && typeof entry.since === 'string'
-    ? { processInstanceId: entry.processInstanceId, roles, ready, since: entry.since } : undefined;
-}
-
-/** Records, for this process, which crew roles the bot can serve now. */
+/** Records, for this process, which crew roles the bot can serve now and when the crew relay was last in touch. */
 export class CrewRoleReadinessPublisher {
-  private written: string | undefined;
+  private written: { signature: string; since: string; relayCheckedAt: number | undefined; relayedAt: number | undefined } | undefined;
+  private relayCheckedAt: number | undefined;
+  private relayedAt: number | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   private inFlight: Promise<void> | undefined;
 
@@ -63,10 +41,29 @@ export class CrewRoleReadinessPublisher {
     processInstanceId: string;
     roles: Readonly<Record<string, () => Promise<boolean>>>;
     standing: () => Promise<CrewStanding>;
+    /** Roles an operator took this bot out of by hand (crewRoles.ts cachedCrewRoleDrain). */
+    drained?: (() => Promise<readonly string[]>) | undefined;
     now?: (() => Date) | undefined;
   }) {}
 
-  /** One check; writes only when this process's roles or their readiness changed, and only while the bot is in a crew. */
+  private nowMs(): number {
+    return (this.input.now?.() ?? new Date()).getTime();
+  }
+
+  /** The crew relay checked whether this bot can serve one of its roles (the role endpoint). */
+  relayChecked(): void {
+    this.relayCheckedAt = this.nowMs();
+  }
+
+  /** The crew relay sent this bot one of a role's requests. */
+  relayed(): void {
+    this.relayedAt = this.nowMs();
+  }
+
+  /**
+   * One check; writes when this process's roles or their readiness changed, or the relay's contact is due to be
+   * recorded, and only while the bot is in a crew.
+   */
   async check(): Promise<void> {
     const roles = Object.keys(this.input.roles).sort();
     if (!roles.length) return;
@@ -75,7 +72,8 @@ export class CrewRoleReadinessPublisher {
     const ready: string[] = [];
     for (const role of roles) {
       const status = await crewRoleStatus({
-        bindingId: this.input.bindingId, role, standing: async () => standing, roleReady: this.input.roles[role]!
+        bindingId: this.input.bindingId, role, standing: async () => standing, roleReady: this.input.roles[role]!,
+        ...(this.input.drained ? { drained: this.input.drained } : {})
       });
       if (status.ready) ready.push(role);
     }
@@ -111,13 +109,22 @@ export class CrewRoleReadinessPublisher {
 
   private async write(roles: string[], ready: string[]): Promise<void> {
     const signature = JSON.stringify([roles, ready]);
-    if (signature === this.written) return;
+    const last = this.written;
+    const changed = signature !== last?.signature;
+    const due = (at: number | undefined, written: number | undefined) =>
+      at !== undefined && (written === undefined || at - written >= CREW_RELAY_CONTACT_WRITE_MS);
+    if (!changed && !due(this.relayCheckedAt, last?.relayCheckedAt) && !due(this.relayedAt, last?.relayedAt)) return;
+    const since = changed || !last ? new Date(this.nowMs()).toISOString() : last.since;
+    const relayCheckedAt = this.relayCheckedAt;
+    const relayedAt = this.relayedAt;
     const value: CrewRoleReadiness = {
-      processInstanceId: this.input.processInstanceId, roles, ready, since: (this.input.now?.() ?? new Date()).toISOString()
+      processInstanceId: this.input.processInstanceId, roles, ready, since,
+      ...(relayCheckedAt !== undefined ? { relayCheckedAt: new Date(relayCheckedAt).toISOString() } : {}),
+      ...(relayedAt !== undefined ? { relayedAt: new Date(relayedAt).toISOString() } : {})
     };
-    const key = readinessKey(this.input.bindingId);
+    const key = crewRoleReadinessKey(this.input.bindingId);
     await this.input.db.botSetting.upsert({ where: { key }, create: { key, valueJson: value as object }, update: { valueJson: value as object } });
-    this.written = signature;
+    this.written = { signature, since, relayCheckedAt, relayedAt };
   }
 }
 
@@ -129,7 +136,7 @@ export interface CrewRecycleDecision {
 type TurnDb = Pick<PrismaClient, 'botSetting' | 'pluginRuntimeActivation'>;
 
 /** 0: the employer, 1: a standby worker, null: serves no crew role (crewRolePreference). */
-function preferenceIn(crew: Crew, bindingId: string): number | null {
+export function crewRolePreferenceIn(crew: Crew, bindingId: string): number | null {
   if (crew.employerBindingId === bindingId) return 0;
   return crew.workers.find((worker) => worker.bindingId === bindingId)?.duties.includes('standby') ? 1 : null;
 }
@@ -158,31 +165,26 @@ export class CrewRecycleTurn {
     const { db, bindingId, roles } = this.input;
     if (!roles.length) return go('serves no crew role');
     const found = crewRoleOf(await readCrews(db), bindingId);
-    const own = found ? preferenceIn(found.crew, bindingId) : null;
+    const own = found ? crewRolePreferenceIn(found.crew, bindingId) : null;
     if (!found || own === null) return go('serves no crew role for a crew');
     const crew = found.crew;
     const members = [crew.employerBindingId, ...crew.workers.map((worker) => worker.bindingId)]
-      .filter((id) => id !== bindingId && preferenceIn(crew, id) !== null);
+      .filter((id) => id !== bindingId && crewRolePreferenceIn(crew, id) !== null);
     if (!members.length) return go('no other crew member serves its roles');
-    const [readinessRows, activations] = await Promise.all([
-      db.botSetting.findMany({ where: { key: { in: members.map(readinessKey) } } }),
-      db.pluginRuntimeActivation.findMany({ where: { consumerKey: { in: members.map(accountRuntimePluginConsumerKey) } } })
-    ]);
-    const readiness = new Map<string, CrewRoleReadiness | undefined>(readinessRows.map((row) => [row.key, parseReadiness(row.valueJson)]));
-    const activationOf = new Map<string, (typeof activations)[number]>(activations.map((row) => [row.consumerKey, row]));
     const now = this.input.now?.() ?? Date.now();
+    const states = await readCrewRoleStates(db, [bindingId, ...members], now);
+    // Taken out of its roles by hand: the relay sends it nothing, so its restart takes nothing away.
+    if (roles.every((role) => states.get(bindingId)?.drained?.roles.includes(role))) return go('taken out of its crew roles by hand');
     const peers = members.flatMap((id) => {
-      const record = readiness.get(readinessKey(id));
-      const activation = activationOf.get(accountRuntimePluginConsumerKey(id));
+      const state = states.get(id);
       // Only crew members that serve one of the same roles and are running or restarting (draining, stopped and
-      // started again within seconds). A bot stopped for longer comes back on the new revision anyway.
-      if (!record?.roles.some((role) => roles.includes(role)) || !activation) return [];
-      if (now - activation.heartbeatAt.getTime() > CREW_PEER_GONE_MS) return [];
-      const ready = (activation.state === 'LOADING' || activation.state === 'ACTIVE')
-        && record.processInstanceId === activation.processInstanceId
-        && record.ready.some((role) => roles.includes(role))
-        && now - Date.parse(record.since) >= CREW_READY_SETTLE_MS;
-      return [{ id, preference: preferenceIn(crew, id)!, ready, current: activation.targetRevision >= revision }];
+      // started again within seconds). A bot stopped for longer comes back on the new revision anyway, and one
+      // taken out of the roles by hand is neither waited for nor counted on.
+      const shared = state?.roles.filter((role) => roles.includes(role)) ?? [];
+      if (!state?.present || !shared.length || shared.every((role) => state.drained?.roles.includes(role))) return [];
+      const ready = state.ready.some((role) => roles.includes(role))
+        && state.readySince !== null && now - Date.parse(state.readySince) >= CREW_READY_SETTLE_MS;
+      return [{ id, preference: crewRolePreferenceIn(crew, id)!, ready, current: (state.targetRevision ?? -1) >= revision }];
     });
     if (!peers.length) return go('no other crew member serving its roles is running or restarting');
     // Standby workers restart before the employer; among equals, the lower binding id first.

@@ -3509,6 +3509,8 @@ button.m-row-main { cursor:pointer; }
 .crews-page .crew-worker { padding-left:12px !important; border-left:2px solid var(--m-border); }
 .crews-page .crew-activity { display:flex; flex-direction:column; gap:6px; padding:8px 0; border-bottom:1px solid var(--m-border); }
 .crews-page .crew-activity:last-of-type { border-bottom:0; }
+.crews-page .crew-relay { padding:8px 12px; border:1px solid var(--m-border); border-radius:8px; }
+.crews-page .crew-relay-alert { margin-top:8px; }
 @media (max-width: 640px) {
   .crews-page .crew-select { max-width:none; }
   .crews-page .ant-statistic-content { font-size:20px; }

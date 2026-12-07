@@ -175,3 +175,88 @@ describe('CrewRegistry', () => {
       .toMatchObject({ crews: [{ id: 'c2', workers: [{ bindingId: GIZ, duties: ['standby'] }] }] });
   });
 });
+
+describe('crew roles behind the crew relay', () => {
+  const NOW = Date.parse('2026-12-07T20:00:00.000Z');
+  const iso = (agoMs: number) => new Date(NOW - agoMs).toISOString();
+
+  /** The registry's fake database, plus what the relay view and the drain action read and write. */
+  function relayDb() {
+    const { db, settings } = fakeDb();
+    const activations = new Map<string, { consumerKey: string; processInstanceId: string; state: string; targetRevision: number; heartbeatAt: Date }>();
+    const extended = Object.assign(db, {
+      botSetting: Object.assign(db.botSetting, {
+        findMany: vi.fn(async ({ where }: { where: { key: { in: string[] } } }) =>
+          where.key.in.filter((key) => settings.has(key)).map((key) => ({ key, valueJson: settings.get(key) }))),
+        deleteMany: vi.fn(async ({ where }: { where: { key: string } }) => ({ count: settings.delete(where.key) ? 1 : 0 }))
+      }),
+      pluginRuntimeActivation: {
+        findMany: vi.fn(async ({ where }: { where: { consumerKey: { in: string[] } } }) =>
+          where.consumerKey.in.flatMap((key) => (activations.has(key) ? [activations.get(key)!] : [])))
+      }
+    });
+    const running = (id: string, ready: boolean, readyForMs = 60_000, extra: Record<string, unknown> = {}) => {
+      activations.set(`account-runtime:${id}`, { consumerKey: `account-runtime:${id}`, processInstanceId: `${id}-p`, state: 'ACTIVE', targetRevision: 3, heartbeatAt: new Date(NOW - 5_000) });
+      settings.set(`runtime.crewRoleReadiness.v1.${id}`, { processInstanceId: `${id}-p`, roles: ['login-codes'], ready: ready ? ['login-codes'] : [], since: iso(readyForMs), ...extra });
+    };
+    return { db: extended, settings, running };
+  }
+
+  async function crewOf(db: unknown) {
+    const crews = new CrewRegistry(db as never, { record: vi.fn(async () => undefined) }, () => new Date(NOW));
+    const { crewId } = await crews.create({ employerBindingId: MAG, actor });
+    await crews.addWorker({ crewId, workerBindingId: GIZ, actor });
+    return crews;
+  }
+
+  it('shows each crew bot\'s state for the role and who the relay should be sending from', async () => {
+    const { db, running } = relayDb();
+    const crews = await crewOf(db);
+    running(MAG, true, 60_000, { relayCheckedAt: iso(20_000), relayedAt: iso(40_000) });
+    running(GIZ, true);
+    let relay = (await crews.overview()).crews[0]!.relay;
+    expect(relay).toEqual([{ role: 'login-codes', members: [
+      expect.objectContaining({ bindingId: MAG, standing: 'employer', running: true, ready: true, expectedSender: true, drained: null,
+        relayCheckedAt: iso(20_000), relayedAt: iso(40_000) }),
+      expect.objectContaining({ bindingId: GIZ, standing: 'standby', ready: true, expectedSender: false, relayCheckedAt: null })
+    ] }]);
+    // The employer is back but not ready for 30 s yet: the relay keeps the standby until then.
+    running(MAG, true, 10_000);
+    relay = (await crews.overview()).crews[0]!.relay;
+    expect(relay[0]!.members.map((member) => [member.bindingId, member.expectedSender])).toEqual([[MAG, false], [GIZ, true]]);
+    running(GIZ, false);
+    relay = (await crews.overview()).crews[0]!.relay;
+    expect(relay[0]!.members.map((member) => [member.bindingId, member.expectedSender])).toEqual([[MAG, true], [GIZ, false]]);
+  });
+
+  it('takes a crew bot out of a role by hand and puts it back, audited, and shows it taken out', async () => {
+    const { db, settings, running } = relayDb();
+    const audit = { record: vi.fn(async () => undefined) };
+    const crews = new CrewRegistry(db as never, audit, () => new Date(NOW));
+    const { crewId } = await crews.create({ employerBindingId: MAG, actor });
+    await crews.addWorker({ crewId, workerBindingId: GIZ, actor });
+    running(MAG, true);
+    running(GIZ, true);
+    await crews.setRoleDrain({ bindingId: MAG, role: 'login-codes', drained: true, reason: 'maintenance', actor });
+    expect(settings.get(`runtime.crewRoleDrain.v1.${MAG}`)).toEqual({ roles: ['login-codes'], at: new Date(NOW).toISOString(), by: actor, reason: 'maintenance' });
+    const members = (await crews.overview()).crews[0]!.relay[0]!.members;
+    expect(members[0]).toMatchObject({ bindingId: MAG, ready: false, expectedSender: false, drained: { reason: 'maintenance' } });
+    expect(members[1]).toMatchObject({ bindingId: GIZ, expectedSender: true });
+    await crews.setRoleDrain({ bindingId: MAG, role: 'login-codes', drained: false, reason: 'done', actor });
+    expect(settings.has(`runtime.crewRoleDrain.v1.${MAG}`)).toBe(false);
+    expect(audit.record.mock.calls.map(([call]) => (call as { action: string }).action).slice(-2))
+      .toEqual(['runtime.crew.role_drained', 'runtime.crew.role_restored']);
+    expect(audit.record).toHaveBeenLastCalledWith(expect.objectContaining({
+      targetJson: { bindingId: MAG, crewId, role: 'login-codes' }, metadataJson: { actor, reason: 'done' }
+    }));
+  });
+
+  it('only takes a crew employer or standby out of a crew role', async () => {
+    const { db } = relayDb();
+    const crews = await crewOf(db);
+    await expect(crews.setRoleDrain({ bindingId: TB1, role: 'login-codes', drained: true, reason: 'x', actor }))
+      .rejects.toThrow('Only a crew employer or a standby worker serves crew roles.');
+    await expect(crews.setRoleDrain({ bindingId: MAG, role: 'Login Codes', drained: true, reason: 'x', actor }))
+      .rejects.toThrow('Unknown crew role');
+  });
+});

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { deploymentBindingRoles } from '../../integrations/deploymentIntegrations';
 import { readCrewRoleServing } from './crewRoleServing';
+import { crewRoleDrainKey, parseCrewRoleDrain, readCrewRoleStates, type CrewRoleDrain, type CrewRoleMemberState } from './crewRoleState';
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 /**
@@ -38,7 +39,76 @@ export interface CrewDocument {
   crews: Crew[];
 }
 
-type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'identityAccessRecord' | 'scope' | 'outboxMessage' | 'auditLog' | '$transaction'>;
+type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'identityAccessRecord' | 'scope' | 'outboxMessage' | 'auditLog'
+  | 'pluginRuntimeActivation' | '$transaction'>;
+
+/** A crew role name as the deployment and the crew relay know it (login-codes). */
+const CREW_ROLE_NAME = /^[a-z][a-z0-9-]{0,40}$/;
+/** The relay gives a role back to a more preferred bot only once it has been ready this long (crewrelay FailbackAfter). */
+const RELAY_FAILBACK_MS = 30_000;
+
+/** One crew bot as the crew relay sees it for one role (Bot crews page). */
+export interface CrewRelayMember {
+  bindingId: string;
+  standing: 'employer' | 'standby';
+  running: boolean;
+  /** It can serve the role now (and is not taken out of it). */
+  ready: boolean;
+  readySince: string | null;
+  /**
+   * The bot the relay should be sending the role's requests to: the most preferred ready bot, except that a bot that
+   * came back gets them only after 30 s ready while another serves. Inferred from the records, not read from the relay.
+   */
+  expectedSender: boolean;
+  drained: CrewRoleDrain | null;
+  relayCheckedAt: string | null;
+  relayedAt: string | null;
+}
+
+export interface CrewRelayRole {
+  role: string;
+  members: CrewRelayMember[];
+}
+
+/** 0: the employer, 1: a standby worker, null: serves no crew role. */
+function rolePreference(crew: Crew, bindingId: string): number | null {
+  if (crew.employerBindingId === bindingId) return 0;
+  return crew.workers.find((worker) => worker.bindingId === bindingId)?.duties.includes('standby') ? 1 : null;
+}
+
+/**
+ * The crew's roles behind the crew relay, from each bot's own record (crewRoleState.ts): the employer and its standby
+ * workers, in the relay's order of preference (the employer first, then standbys in crew order).
+ */
+export function crewRelayRoles(crew: Crew, states: ReadonlyMap<string, CrewRoleMemberState>, now: number = Date.now()): CrewRelayRole[] {
+  const members = [crew.employerBindingId, ...crew.workers.map((worker) => worker.bindingId)]
+    .filter((id) => rolePreference(crew, id) !== null);
+  const roles = [...new Set(members.flatMap((id) => states.get(id)?.roles ?? []))].sort();
+  return roles.map((role) => {
+    const serving = members.filter((id) => states.get(id)?.roles.includes(role));
+    const ready = serving.filter((id) => states.get(id)?.ready.includes(role));
+    const settled = (id: string) => now - Date.parse(states.get(id)?.readySince ?? '') >= RELAY_FAILBACK_MS;
+    const sender = ready.length > 1 && !settled(ready[0]!) ? ready.find((id) => settled(id)) ?? ready[0] : ready[0];
+    return {
+      role,
+      members: serving.map((id): CrewRelayMember => {
+        const state = states.get(id)!;
+        const ready = state.ready.includes(role);
+        return {
+          bindingId: id,
+          standing: id === crew.employerBindingId ? 'employer' : 'standby',
+          running: state.running,
+          ready,
+          readySince: ready ? state.readySince : null,
+          expectedSender: id === sender,
+          drained: state.drained?.roles.includes(role) ? state.drained : null,
+          relayCheckedAt: state.relayCheckedAt,
+          relayedAt: state.relayedAt
+        };
+      })
+    };
+  });
+}
 type Audit = { record(input: { action: string; targetJson?: unknown; metadataJson?: unknown }): Promise<unknown> };
 
 export class CrewError extends Error {
@@ -127,6 +197,11 @@ export class CrewRegistry {
     const bindings = await this.bindings();
     const byId = new Map(bindings.map((binding) => [binding.id, binding]));
     const since = new Date(Date.now() - 86_400_000);
+    // Crew roles behind the crew relay (login codes): nothing to show before any crew bot recorded one.
+    const relayStates = await readCrewRoleStates(this.db, document.crews.flatMap((crew) =>
+      [crew.employerBindingId, ...crew.workers.map((worker) => worker.bindingId)]), this.now().getTime())
+      .catch(() => new Map<string, CrewRoleMemberState>());
+    const at = this.now().getTime();
     const crews = await Promise.all(document.crews.map(async (crew) => {
       const workerIds = crew.workers.map((worker) => worker.bindingId);
       const [communities, workerScopes, activity, expired] = await Promise.all([
@@ -147,6 +222,7 @@ export class CrewRegistry {
         ...crew,
         employer: byId.get(crew.employerBindingId) ?? null,
         communities,
+        relay: crewRelayRoles(crew, relayStates, at),
         activity: {
           since: since.toISOString(),
           expiredToGroup: expired,
@@ -220,6 +296,44 @@ export class CrewRegistry {
    * After a worker took over the employer's communities ("Move a community"), it becomes the employer and the
    * old employer becomes a standby worker. Refused while the old employer still owns a community.
    */
+  /**
+   * Takes a crew bot out of a crew role by hand, or puts it back (Bot crews page). While out, it answers the crew
+   * relay not ready for the role, so the relay sends the role's requests to another ready crew bot, or to none.
+   */
+  async setRoleDrain(input: { bindingId: string; role: string; drained: boolean; reason: string; actor: string }) {
+    if (!CREW_ROLE_NAME.test(input.role)) throw new CrewError(`Unknown crew role ${input.role}.`);
+    const found = crewRoleOf(await readCrews(this.db), input.bindingId);
+    if (!found || rolePreference(found.crew, input.bindingId) === null) {
+      throw new CrewError('Only a crew employer or a standby worker serves crew roles.');
+    }
+    const key = crewRoleDrainKey(input.bindingId);
+    const result = await this.db.$transaction(async (tx) => {
+      await tx.$executeRaw`select pg_advisory_xact_lock(hashtext(${key}))`;
+      const current = parseCrewRoleDrain((await tx.botSetting.findUnique({ where: { key } }))?.valueJson);
+      const roles = input.drained
+        ? [...new Set([...(current?.roles ?? []), input.role])].sort()
+        : (current?.roles ?? []).filter((role) => role !== input.role);
+      if (!roles.length) {
+        await tx.botSetting.deleteMany({ where: { key } });
+      } else {
+        const value: CrewRoleDrain = input.drained || !current
+          ? { roles, at: this.now().toISOString(), by: input.actor, reason: input.reason }
+          : { ...current, roles };
+        const valueJson = value as unknown as Prisma.InputJsonValue;
+        await tx.botSetting.upsert({ where: { key },
+          create: { key, valueJson, description: 'Crew roles an operator took this bot out of (crew relay).' },
+          update: { valueJson } });
+      }
+      return { bindingId: input.bindingId, crewId: found.crew.id, role: input.role, drained: input.drained, roles };
+    });
+    await this.audit.record({
+      action: input.drained ? 'runtime.crew.role_drained' : 'runtime.crew.role_restored',
+      targetJson: { bindingId: input.bindingId, crewId: found.crew.id, role: input.role },
+      metadataJson: { actor: input.actor, reason: input.reason }
+    }).catch(() => undefined);
+    return result;
+  }
+
   async swapEmployer(input: { crewId: string; workerBindingId: string; reason: string; actor: string }) {
     const document = await readCrews(this.db);
     const crew = this.requireCrew(document, input.crewId);

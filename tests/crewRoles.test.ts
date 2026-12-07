@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CREWS_SETTING_KEY } from '../src/platform/governance/crews/crewRegistry';
 import {
+  cachedCrewRoleDrain,
   CREW_RELAY_HEADER,
   CREW_ROLE_ENDPOINT_PATH,
   CREW_ROLE_SERVING_KEY_PREFIX,
@@ -84,6 +85,31 @@ describe('crew standing for crew roles', () => {
     });
     expect(failing).toMatchObject({ ready: false, preference: 1 });
   });
+
+  it('answers not ready, and why, for a role an operator took the bot out of by hand', async () => {
+    const roleReady = vi.fn(async () => true);
+    const employer = async () => ({ kind: 'employer' as const, crewId: 'crew-1' });
+    const status = await crewRoleStatus({ bindingId: EMPLOYER, role: 'login-codes', roleReady, standing: employer, drained: async () => ['login-codes'] });
+    expect(status).toEqual({ schemaVersion: 1, bindingId: EMPLOYER, role: 'login-codes', ready: false, preference: 0, standing: 'employer', drained: true });
+    expect(roleReady).not.toHaveBeenCalled();
+    // Another role, or a failing read, takes nothing out.
+    expect(await crewRoleStatus({ bindingId: EMPLOYER, role: 'login-codes', roleReady, standing: employer, drained: async () => ['archive'] }))
+      .toEqual({ schemaVersion: 1, bindingId: EMPLOYER, role: 'login-codes', ready: true, preference: 0, standing: 'employer' });
+    expect((await crewRoleStatus({ bindingId: EMPLOYER, role: 'login-codes', roleReady, standing: employer,
+      drained: async () => { throw new Error('database unavailable'); } })).ready).toBe(true);
+  });
+
+  it('reads the roles taken out by hand from the bot\'s own row, cached for a few seconds', async () => {
+    const crews = db();
+    crews.settings.set(`runtime.crewRoleDrain.v1.${EMPLOYER}`, { roles: ['login-codes'], at: 'x', by: 'operator', reason: 'maintenance' });
+    let now = 0;
+    const drained = cachedCrewRoleDrain(crews as never, EMPLOYER, 5_000, () => now);
+    expect(await drained()).toEqual(['login-codes']);
+    crews.settings.delete(`runtime.crewRoleDrain.v1.${EMPLOYER}`);
+    expect(await drained()).toEqual(['login-codes']);
+    now = 5_000;
+    expect(await drained()).toEqual([]);
+  });
 });
 
 describe('a standby serving its employer', () => {
@@ -147,6 +173,25 @@ describe('the crew-role endpoint on the account runtime', () => {
     expect(unknown.statusCode).toBe(404);
     await server.inject({ method: 'GET', url: '/health', headers: { [CREW_RELAY_HEADER]: 'login-codes' } });
     await vi.waitFor(() => expect(served).toHaveBeenCalledWith('login-codes', expect.objectContaining({ kind: 'standby' })));
+    await server.close();
+  });
+
+  it('notes the relay\'s checks and requests, and answers not ready while taken out by hand', async () => {
+    const contact = { relayChecked: vi.fn(), relayed: vi.fn() };
+    const server = createServer({
+      config,
+      deploymentIntegrations: [{ id: 'deployment', crewRoles: { 'login-codes': async () => true } }],
+      crew: { bindingId: STANDBY, standing: async () => ({ kind: 'standby', crewId: 'crew-1', employerBindingId: EMPLOYER }),
+        drained: async () => ['login-codes'], contact }
+    });
+    const check = await server.inject({ method: 'GET', url: `${CREW_ROLE_ENDPOINT_PATH}?role=login-codes` });
+    expect(check.json()).toMatchObject({ ready: false, drained: true, preference: 1 });
+    expect(contact.relayChecked).toHaveBeenCalledTimes(1);
+    expect(contact.relayed).not.toHaveBeenCalled();
+    await server.inject({ method: 'GET', url: '/health', headers: { [CREW_RELAY_HEADER]: 'login-codes' } });
+    expect(contact.relayed).toHaveBeenCalledTimes(1);
+    await server.inject({ method: 'GET', url: '/health', headers: { [CREW_RELAY_HEADER]: 'archive' } });
+    expect(contact.relayed).toHaveBeenCalledTimes(1);
     await server.close();
   });
 });

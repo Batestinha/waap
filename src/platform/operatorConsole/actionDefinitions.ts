@@ -123,6 +123,28 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   }),
   action({
+    id: 'crew.role.drain',
+    title: 'Take a bot out of a crew role',
+    description: "Take a crew bot out of a role the host's crew relay fails over (such as login codes), or put it back. While it is out, the relay sends the role's requests to another ready bot of the crew; if none is ready, nothing serves the role.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        bindingId: { type: 'string', min: 1, required: true },
+        role: { type: 'string', min: 1, required: true },
+        drained: { type: 'boolean', required: true },
+        reason: { type: 'string', min: 1, required: true },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+  action({
     id: 'crew.remove',
     title: 'Remove a crew',
     description: "Remove a crew that has no workers left.",

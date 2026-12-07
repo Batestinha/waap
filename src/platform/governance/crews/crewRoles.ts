@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { crewRoleOf, readCrews } from './crewRegistry';
 import { CREW_ROLE_SERVING_KEY_PREFIX, type CrewRoleServing } from './crewRoleServing';
+import { crewRoleDrainKey, parseCrewRoleDrain } from './crewRoleState';
 
 export { CREW_ROLE_SERVING_KEY_PREFIX, readCrewRoleServing, type CrewRoleServing } from './crewRoleServing';
 
@@ -56,6 +57,24 @@ export function cachedCrewStanding(db: CrewDb, bindingId: string, ttlMs = 5_000,
 }
 
 /**
+ * The crew roles an operator took this bot out of by hand (Bot crews page): the relay must not send it their requests.
+ * Read for every relay health check, so cached like the standing.
+ */
+export function cachedCrewRoleDrain(db: CrewDb, bindingId: string, ttlMs = 5_000, now: () => number = Date.now): () => Promise<readonly string[]> {
+  let cached: { at: number; value: Promise<readonly string[]> } | undefined;
+  return () => {
+    const at = now();
+    if (!cached || at - cached.at >= ttlMs) {
+      const value = db.botSetting.findUnique({ where: { key: crewRoleDrainKey(bindingId) } })
+        .then((row) => parseCrewRoleDrain(row?.valueJson)?.roles ?? []);
+      cached = { at, value };
+      value.catch(() => { if (cached?.value === value) cached = undefined; });
+    }
+    return cached.value;
+  };
+}
+
+/**
  * The accounts whose communities this bot serves crew roles for: a standby worker serves its employer's (only
  * for crew roles such as sign-in codes and registration; plugin background work stays with each account).
  */
@@ -78,6 +97,8 @@ export interface CrewRoleStatus {
   ready: boolean;
   preference: number | null;
   standing: CrewStanding['kind'];
+  /** Present (true) when an operator took this bot out of the role by hand: it answers not ready. */
+  drained?: true;
 }
 
 /** The answer to the relay's health check: whether this bot can serve the role now, and how much it is preferred. */
@@ -86,18 +107,24 @@ export async function crewRoleStatus(input: {
   role: string;
   standing: () => Promise<CrewStanding>;
   roleReady: () => Promise<boolean>;
+  /** Roles an operator took this bot out of by hand. A failing read takes nothing out. */
+  drained?: (() => Promise<readonly string[]>) | undefined;
 }): Promise<CrewRoleStatus> {
   const standing = await input.standing();
   const preference = crewRolePreference(standing);
+  const drained = input.drained ? (await input.drained().catch(() => [] as readonly string[])).includes(input.role) : false;
   let ready = false;
-  if (preference !== null) {
+  if (preference !== null && !drained) {
     try {
       ready = await input.roleReady();
     } catch {
       ready = false;
     }
   }
-  return { schemaVersion: 1, bindingId: input.bindingId, role: input.role, ready, preference, standing: standing.kind };
+  return {
+    schemaVersion: 1, bindingId: input.bindingId, role: input.role, ready, preference, standing: standing.kind,
+    ...(drained ? { drained: true as const } : {})
+  };
 }
 
 /**

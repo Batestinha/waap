@@ -9,6 +9,7 @@ import {
   CrewRoleReadinessPublisher
 } from '../src/platform/governance/crews/crewRecycleTurn';
 import type { CrewStanding } from '../src/platform/governance/crews/crewRoles';
+import { CREW_ROLE_DRAIN_KEY_PREFIX } from '../src/platform/governance/crews/crewRoleState';
 import { PluginRuntimeActivationSession } from '../src/platform/pluginRuntime/runtime/pluginRuntimeActivationSession';
 import { accountRuntimePluginConsumerKey } from '../src/platform/pluginRuntime/runtime/pluginRuntimeRevisionService';
 
@@ -77,6 +78,11 @@ function member(db: Db, bindingId: string, input: {
   });
 }
 
+/** An operator took this bot out of the role by hand (Bot crews page). */
+function drain(db: Db, bindingId: string) {
+  db.settings.set(`${CREW_ROLE_DRAIN_KEY_PREFIX}${bindingId}`, { roles: [ROLE], at: new Date(NOW).toISOString(), by: 'operator', reason: 'maintenance' });
+}
+
 function turn(db: Db, bindingId: string, now = () => NOW, roles: string[] = [ROLE]) {
   return new CrewRecycleTurn({ db: db as never, bindingId, roles, now });
 }
@@ -113,6 +119,48 @@ describe('crew role readiness record', () => {
     await alone.check();
     await alone.stop();
     expect(solo.botSetting.upsert).not.toHaveBeenCalled();
+  });
+
+  it('records the relay\'s contact at most once a minute, keeping when the bot became ready', async () => {
+    const db = crewDb();
+    let now = NOW;
+    const publisher = new CrewRoleReadinessPublisher({
+      db: db as never, bindingId: EMPLOYER, processInstanceId: 'p-1', roles: { [ROLE]: async () => true },
+      standing: async () => ({ kind: 'employer', crewId: 'crew-1' }), now: () => new Date(now)
+    });
+    const key = `${CREW_ROLE_READINESS_KEY_PREFIX}${EMPLOYER}`;
+    await publisher.check();
+    publisher.relayChecked();
+    await publisher.check();
+    expect(db.settings.get(key)).toEqual({ processInstanceId: 'p-1', roles: [ROLE], ready: [ROLE], since: new Date(NOW).toISOString(),
+      relayCheckedAt: new Date(NOW).toISOString() });
+    now += 30_000;
+    publisher.relayChecked();
+    publisher.relayed();
+    await publisher.check();
+    expect(db.settings.get(key)).toMatchObject({ relayCheckedAt: new Date(NOW + 30_000).toISOString(), relayedAt: new Date(NOW + 30_000).toISOString() });
+    now += 20_000;
+    publisher.relayChecked();
+    publisher.relayed();
+    await publisher.check();
+    expect(db.botSetting.upsert).toHaveBeenCalledTimes(3);
+    now += 45_000;
+    publisher.relayChecked();
+    await publisher.check();
+    expect(db.botSetting.upsert).toHaveBeenCalledTimes(4);
+    expect(db.settings.get(key)).toMatchObject({ since: new Date(NOW).toISOString(), relayCheckedAt: new Date(NOW + 95_000).toISOString() });
+  });
+
+  it('never reports a role it was taken out of by hand as ready', async () => {
+    const db = crewDb();
+    const roleReady = vi.fn(async () => true);
+    const publisher = new CrewRoleReadinessPublisher({
+      db: db as never, bindingId: EMPLOYER, processInstanceId: 'p-1', roles: { [ROLE]: roleReady },
+      standing: async () => ({ kind: 'employer', crewId: 'crew-1' }), drained: async () => [ROLE]
+    });
+    await publisher.check();
+    expect(db.settings.get(`${CREW_ROLE_READINESS_KEY_PREFIX}${EMPLOYER}`)).toMatchObject({ roles: [ROLE], ready: [] });
+    expect(roleReady).not.toHaveBeenCalled();
   });
 
   it('never reports a worker without the standby duty as ready', async () => {
@@ -183,6 +231,18 @@ describe('crew restart turns for a plugin update', () => {
     member(worker, WORKER, { ready: false });
     expect(await turn(worker, EMPLOYER).decide(REVISION)).toEqual({ go: true, reason: 'no other crew member serves its roles' });
     expect(await turn(worker, WORKER).decide(REVISION)).toEqual({ go: true, reason: 'serves no crew role for a crew' });
+  });
+
+  it('neither waits for nor counts on a crew member taken out by hand, and restarts a drained bot at once', async () => {
+    const db = crewDb();
+    member(db, EMPLOYER, {});
+    // Not restarted yet: the employer would wait for it, but it serves nothing.
+    member(db, STANDBY, { revision: REVISION - 1 });
+    drain(db, STANDBY);
+    expect(await turn(db, EMPLOYER).decide(REVISION))
+      .toEqual({ go: true, reason: 'no other crew member serving its roles is running or restarting' });
+    drain(db, EMPLOYER);
+    expect(await turn(db, EMPLOYER).decide(REVISION)).toEqual({ go: true, reason: 'taken out of its crew roles by hand' });
   });
 
   it('restarts anyway after waiting its limit, counted per revision', async () => {

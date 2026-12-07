@@ -32,6 +32,10 @@ export interface RuntimeCrewInput {
   bindingId: string;
   standing: () => Promise<CrewStanding>;
   serving?: Pick<CrewRoleServingRecorder, 'served'> | undefined;
+  /** Roles an operator took this bot out of by hand (Bot crews page): it answers the relay not ready for them. */
+  drained?: (() => Promise<readonly string[]>) | undefined;
+  /** Notes the relay's contact (its checks and the requests it sends) for the Bot crews page. */
+  contact?: { relayChecked(): void; relayed(): void } | undefined;
 }
 
 const runtimeActionParamsSchema = z.object({
@@ -212,14 +216,18 @@ function registerCrewRoleRoutes(
     const roleReady = typeof role === 'string' ? roles.get(role) : undefined;
     void reply.header('cache-control', 'no-store');
     if (!crew || typeof role !== 'string' || !roleReady) return reply.code(404).send({ error: 'unknown_role' });
-    return reply.code(200).send(await crewRoleStatus({ bindingId: crew.bindingId, role, standing: crew.standing, roleReady }));
+    crew.contact?.relayChecked();
+    return reply.code(200).send(await crewRoleStatus({
+      bindingId: crew.bindingId, role, standing: crew.standing, roleReady, ...(crew.drained ? { drained: crew.drained } : {})
+    }));
   });
-  if (!crew?.serving) return;
-  const serving = crew.serving;
+  if (!crew || (!crew.serving && !crew.contact)) return;
+  const { serving, contact, standing } = crew;
   server.addHook('onRequest', async (request) => {
     const role = request.headers[CREW_RELAY_HEADER];
     if (typeof role !== 'string' || !roles.has(role)) return;
-    void crew.standing().then((standing) => serving.served(role, standing)).catch(() => undefined);
+    contact?.relayed();
+    if (serving) void standing().then((current) => serving.served(role, current)).catch(() => undefined);
   });
 }
 

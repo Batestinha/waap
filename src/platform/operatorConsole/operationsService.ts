@@ -389,6 +389,8 @@ const actionSchemas = {
     duties: z.array(z.enum(CREW_DUTIES as unknown as [CrewDuty, ...CrewDuty[]])).max(10) }),
   crewWorkerReason: z.object({ crewId: z.string().trim().min(1), workerBindingId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   crewRemove: z.object({ crewId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+  crewRoleDrain: z.object({ bindingId: z.string().trim().min(1), role: z.string().trim().regex(/^[a-z][a-z0-9-]{0,40}$/),
+    drained: z.boolean(), reason: z.string().trim().min(1) }),
   scopeTransferOverview: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1).optional() }),
   scopeTransferApply: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1), fingerprint: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   scopeTransferJobs: z.object({ transferId: z.string().trim().min(1), drop: z.array(z.string().trim().min(1)).max(50).default([]) }),
@@ -2132,6 +2134,8 @@ export class OperatorConsoleOperationsService {
         return this.crews.swapEmployer({ ...actionSchemas.crewWorkerReason.parse(body), actor: this.crewActor });
       case 'crew.remove':
         return this.crews.remove({ ...actionSchemas.crewRemove.parse(body), actor: this.crewActor });
+      case 'crew.role.drain':
+        return this.crews.setRoleDrain({ ...actionSchemas.crewRoleDrain.parse(body), actor: this.crewActor });
       case 'scope.transfer.overview':
         return this.scopeTransfer.overview(actionSchemas.scopeTransferOverview.parse(body));
       case 'scope.transfer.apply':
