@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { messageMenu, reopenChat } from '../src/platform/webCompatibility/chatPanels';
 
 // A small stand-in for WhatsApp's compact chat: Escape closes an open menu, and closes the chat when no menu is open.
-const fixture = (options: { menuClosesOnFocus?: boolean }) => `<!doctype html><html><body style="margin:0">
+const fixture = (options: { menuClosesOnFocus?: boolean; coverMs?: number; tall?: boolean }) => `<!doctype html><html><body style="margin:0">
 <div id="pane-side" style="position:fixed;inset:0;z-index:1;background:#eee">
   <div data-testid="cell-frame-container" style="position:absolute;top:10px;left:10px;width:200px;height:40px">
     <div data-testid="cell-frame-title"><span id="row" title="Fixture group" style="display:block;width:200px;height:40px">Fixture group</span></div>
@@ -18,8 +18,9 @@ const fixture = (options: { menuClosesOnFocus?: boolean }) => `<!doctype html><h
     main.style.cssText = 'position:fixed;inset:0;z-index:2;background:white';
     main.innerHTML = '<header style="position:absolute;top:0;left:0;right:0;height:40px">' +
       '<span data-testid="conversation-info-header-chat-title">Fixture group</span></header>' +
-      '<div data-testid="msg-container" style="position:absolute;top:60px;left:10px;width:150px;height:80px">' +
-      '<div data-testid="image-thumb" style="width:150px;height:80px;background:#ccc"></div></div>' +
+      '<div role="row"><div data-testid="conv-msg-fixture-image">' +
+      '<div data-testid="msg-container" style="position:absolute;left:10px;width:150px;' + (options.tall ? 'top:100px;height:440px' : 'top:60px;height:80px') + '">' +
+      '<div data-testid="image-thumb" style="width:150px;height:100%;background:#ccc"></div></div></div></div>' +
       '<footer style="position:absolute;bottom:0;left:0;right:0;height:40px">' +
       '<div contenteditable="true" role="textbox" style="height:40px"></div></footer>';
     main.querySelector('[data-testid="msg-container"]').addEventListener('contextmenu', event => {
@@ -40,6 +41,14 @@ const fixture = (options: { menuClosesOnFocus?: boolean }) => `<!doctype html><h
       document.body.append(menu);
     });
     document.body.append(main);
+    // Something over the bubble for a moment, outside it (12-07: one live right-click landed on such a span).
+    if (options.coverMs) {
+      const cover = document.createElement('span');
+      cover.style.cssText = 'position:fixed;top:50px;left:0;width:200px;height:100px;z-index:4';
+      cover.addEventListener('contextmenu', event => { event.preventDefault(); window.stats.missed = (window.stats.missed || 0) + 1; });
+      document.body.append(cover);
+      setTimeout(() => cover.remove(), options.coverMs);
+    }
   }
   document.getElementById('row').addEventListener('click', () => { if (!document.getElementById('main')) { window.stats.reopened++; openChat(); } });
   document.addEventListener('keydown', event => {
@@ -82,6 +91,15 @@ async function run(options: Parameters<typeof fixture>[0], step: (page: Page) =>
 describe('message context menu stage', () => {
   it('opens and closes the menu at each compact size and leaves the chat open', async () => {
     expect(await run({})).toEqual({ menus: 2, escapesWithoutMenu: 0, reopened: 0, open: true });
+  }, 30_000);
+
+  it('waits for the bubble to be reachable and still, and never right-clicks what covers it', async () => {
+    expect(await run({ coverMs: 1500 })).toEqual({ menus: 2, escapesWithoutMenu: 0, reopened: 0, open: true });
+  }, 30_000);
+
+  it('right-clicks the visible part of a bubble whose centre the composer covers', async () => {
+    // The newest image bubble at 240 × 340 (12-07): 454px tall, its centre under the composer at the list's end.
+    expect(await run({ tall: true })).toEqual({ menus: 2, escapesWithoutMenu: 0, reopened: 0, open: true });
   }, 30_000);
 
   it('never sends Escape to a menu that already closed, which would close the chat', async () => {

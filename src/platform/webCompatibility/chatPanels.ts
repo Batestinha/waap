@@ -4,7 +4,7 @@ import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import type { ElementHandle, Page } from 'puppeteer';
 import { runtimeBrowsers } from '../operatorConsole/whatsappWebRuntime';
-import { atCompactSizes, checkControl, control, fits, waitForDismissal } from './panelControls';
+import { atCompactSizes, checkControl, control, fits, steadyClick, waitForDismissal } from './panelControls';
 import { saveViewerEvidence, watchPageSignals } from './viewerEvidence';
 import { checkBusinessAttachments, checkBusinessContactInfo } from './businessTools';
 
@@ -60,10 +60,15 @@ export async function messageMenu(page: Page): Promise<void> {
       return bubbles.reverse().find(n => n.querySelector('[data-testid="image-thumb"]')) ?? bubbles[0] ?? false;
     });
     const bubble = message.asElement() as ElementHandle<Element>;
+    let row: string | null;
     try {
       await bubble.scrollIntoView();
-      await bubble.click({ button: 'right' });
+      row = await bubble.evaluate(n => n.closest('[data-testid^="conv-msg-"]')?.getAttribute('data-testid') ?? null);
     } finally { await bubble.dispose(); }
+    // Once the bubble holds still, and only if the click reaches it (12-07: one right-click landed on something
+    // over the bubble and no menu opened).
+    if (!row || !/^conv-msg-[\w-]+$/.test(row)) throw new Error('Message row unavailable');
+    await steadyClick(page, { selector: '#main [data-testid="' + row + '"] [data-testid="msg-container"]', button: 'right', visiblePart: true });
     await fits(page, menu);
     await checkControl(page, menu + ' [role="menuitem"]');
     const actions = await page.$$(menu + ' [role="menuitem"]');

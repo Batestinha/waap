@@ -25,6 +25,11 @@ export async function control(page: Page, selector: string, icon?: string): Prom
 export interface ClickTarget {
   selector: string;
   icons?: readonly string[];
+  /** The right button: WhatsApp opens a message's menu on it. */
+  button?: 'left' | 'right';
+  /** Click the first reachable point of its part in view (its centre, then above and below), not its centre: the
+   * newest image bubble is taller than a 240 × 340 viewer, and the composer covers its centre (12-07). */
+  visiblePart?: boolean;
 }
 
 /** How long a control's box must stay the same before it is clicked, and how many clicks may land elsewhere. */
@@ -47,14 +52,24 @@ export async function steadyClick(page: Page, target: ClickTarget, show?: () => 
     let since = Date.now();
     for (;;) {
       if (Date.now() > deadline) throw new Error((seen ? 'Control did not hold still: ' : 'Control unreachable: ') + target.selector);
-      const at = await page.evaluate(({ selector, icons }) => {
+      const at = await page.evaluate(({ selector, icons, visiblePart }) => {
         for (const node of Array.from(document.querySelectorAll(selector))) {
           if (icons && !icons.includes(node.querySelector('svg title')?.textContent ?? '')) continue;
           const r = node.getBoundingClientRect();
-          const x = r.x + r.width / 2, y = r.y + r.height / 2;
-          if (r.width > 0 && r.height > 0 && r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 &&
-              r.bottom <= innerHeight + 1 && node.contains(document.elementFromPoint(x, y))) {
-            return { x, y, box: [r.x, r.y, r.width, r.height].join() };
+          if (!(r.width > 0 && r.height > 0)) continue;
+          const box = [r.x, r.y, r.width, r.height].join();
+          if (!visiblePart) {
+            const x = r.x + r.width / 2, y = r.y + r.height / 2;
+            const inView = r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1;
+            if (inView && node.contains(document.elementFromPoint(x, y))) return { x, y, box };
+            continue;
+          }
+          const top = Math.max(r.top, 0), bottom = Math.min(r.bottom, innerHeight);
+          const x = (Math.max(r.left, 0) + Math.min(r.right, innerWidth)) / 2;
+          if (bottom - top < 4 || x < 0 || x > innerWidth) continue;
+          for (const share of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+            const y = top + (bottom - top) * share;
+            if (node.contains(document.elementFromPoint(x, y))) return { x, y, box };
           }
         }
         return null;
@@ -87,7 +102,7 @@ async function guardedClick(page: Page, target: ClickTarget, at: { x: number; y:
       if (!state.landed) { event.preventDefault(); event.stopImmediatePropagation(); }
     };
     const guard = state.guard;
-    const types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+    const types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'contextmenu'];
     for (const type of types) window.addEventListener(type, guard, true);
     (window as unknown as { __wabpClickGuard?: () => boolean | null }).__wabpClickGuard = () => {
       for (const type of types) window.removeEventListener(type, guard, true);
@@ -96,7 +111,7 @@ async function guardedClick(page: Page, target: ClickTarget, at: { x: number; y:
   }, target);
   let landed: boolean | null = null;
   try {
-    await page.mouse.click(at.x, at.y);
+    await page.mouse.click(at.x, at.y, { button: target.button ?? 'left' });
   } finally {
     landed = await page.evaluate(() => {
       const end = (window as unknown as { __wabpClickGuard?: () => boolean | null }).__wabpClickGuard;

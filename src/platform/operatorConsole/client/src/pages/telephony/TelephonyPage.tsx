@@ -254,6 +254,7 @@ function ProfileSettings(props: { profile: TelephonyProfileView; carriers: Carri
     <Form.Item name="inactivityDays" label="Days of inactivity before the carrier acts"><InputNumber min={1} max={3650} /></Form.Item>
     <Form.Item name="marginDays" label="Act this many days before"><InputNumber min={0} max={3650} /></Form.Item>
     <Form.Item name="visitEveryDays" label="Visit every (days)"><InputNumber min={1} max={365} /></Form.Item>
+    {/* StringListInput exception: a fixed set of carrier events, picked from the list in the order they are tried. */}
     <Form.Item name="qualifyingEvents" label="Activity that counts, in order">
       <Select mode="multiple" allowClear placeholder="The carrier rule's" options={eventOptions()} />
     </Form.Item>
@@ -574,6 +575,7 @@ function CarrierEditor(props: { carrierId: string | null; rule: CarrierRuleBody;
         <InputNumber min={1} max={365} />
       </Form.Item>
       <Typography.Title level={5}>What counts</Typography.Title>
+      {/* StringListInput exception: a fixed set of carrier events, picked from the list in the order they are tried. */}
       <Form.Item name="qualifyingEvents" label="Activity that counts, tried in this order" rules={[{ required: true }]}>
         <Select mode="multiple" options={eventOptions()} />
       </Form.Item>
