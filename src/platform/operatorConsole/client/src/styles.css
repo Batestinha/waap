@@ -3586,3 +3586,12 @@ button.m-row-main { cursor:pointer; }
   .primary-device-page .m-row-heading { flex-direction:column; align-items:flex-start; gap:4px; }
   .primary-device-page .m-row-meta { justify-content:flex-start; }
 }
+
+/* Telephony (Operations): the eSIM card's profiles, carrier rules, SMS and calls. */
+.telephony-page .m-row-meta { flex-wrap:wrap; justify-content:flex-end; }
+.telephony-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.telephony-subform { border-left:2px solid var(--ant-color-border-secondary, rgba(255,255,255,0.12)); padding-left:12px; margin:0 0 16px; }
+@media (max-width: 767px) {
+  .telephony-page .m-row-heading { flex-direction:column; align-items:flex-start; gap:4px; }
+  .telephony-page .m-row-meta { justify-content:flex-start; }
+}

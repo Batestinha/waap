@@ -33,6 +33,7 @@ const STATE_TEXT: Record<OnboardingState, { text: string; tone: Tone }> = {
 const PROVIDER_TONE: Record<OnboardingView['providers'][number]['state'], Tone> = { waiting: 'neutral', linking: 'info', linked: 'ok', failed: 'critical' };
 
 function stateText(job: OnboardingView): { text: string; tone: Tone } {
+  if (job.state === 'code-required' && job.code?.source === 'sim') return { text: 'Reading the code from the SIM…', tone: 'info' };
   if (!job.moveTo) return STATE_TEXT[job.state];
   const app = APP_NAMES[job.moveTo];
   if (job.state === 'registering') return { text: `Registering the number in ${app}`, tone: 'info' };
@@ -183,7 +184,11 @@ export function OnboardingJobPanel(props: {
       {job.state === 'code-required' || job.state === 'pin-required' ? <>
         {job.retryMessage ? <Alert type="warning" showIcon message={job.retryMessage} /> : null}
         <SettingRow label={job.state === 'code-required' ? '6-digit code' : 'Two-step verification PIN'}
-          help={job.state === 'code-required' ? `WhatsApp sent it ${codeWhere}.` : 'The PIN set for this account in WhatsApp.'} stacked>
+          help={job.state === 'code-required'
+            ? job.code?.source === 'sim'
+              ? `WhatsApp sent it ${codeWhere}. The number's SIM is on this install's card, which enters the code by itself; type it here only if you have it sooner.`
+              : `WhatsApp sent it ${codeWhere}.`
+            : 'The PIN set for this account in WhatsApp.'} stacked>
           <Space.Compact className="full-width">
             {job.state === 'code-required'
               ? <Input value={secret} onChange={(event) => setSecret(event.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={7} aria-label="6-digit code" />

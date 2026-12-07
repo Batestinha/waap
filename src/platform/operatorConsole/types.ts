@@ -920,7 +920,8 @@ export type OperatorConsolePageRenderer =
   | 'whatsAppWeb'
   | 'activity'
   | 'statistics'
-  | 'primaryDevice';
+  | 'primaryDevice'
+  | 'telephony';
 
 
 export interface PluginUpdateResult {

@@ -20,7 +20,8 @@ export interface OnboardingView {
   moveTo?: PrimaryDeviceApp;
   phoneNumber: string;
   displayName: string;
-  code?: { channel: 'whatsapp-other-device' | 'sms' | 'voice' | 'unknown' | null; destination: string | null };
+  /** source 'sim': the number's SIM is on this install's eSIM card, which reads the code itself (a person's still counts). */
+  code?: { channel: 'whatsapp-other-device' | 'sms' | 'voice' | 'unknown' | null; destination: string | null; source?: 'sim' };
   retryMessage?: string;
   providers: Array<{ providerId: string; state: 'waiting' | 'linking' | 'linked' | 'failed'; detail?: string }>;
   whatsAppSessionId?: string;

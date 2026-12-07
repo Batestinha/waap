@@ -25,7 +25,8 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'operator-statistics': { workspace: 'operations', label: 'Statistics', order: 43 },
   'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40 },
   'operator-overview': { workspace: 'operations', label: 'Diagnostics', order: 41 },
-  'primary-device': { workspace: 'operations', label: 'Primary device', order: 41.5 }
+  'primary-device': { workspace: 'operations', label: 'Primary device', order: 41.5 },
+  telephony: { workspace: 'operations', label: 'Telephony', order: 41.6 }
 };
 
 /** Runtime and WhatsApp Web are tabs of each account; their old pages redirect there. */
