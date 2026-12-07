@@ -198,7 +198,7 @@ export class PrimaryDeviceManagementService {
   startCheck(): DeviceCheckView {
     if (this.check?.state === 'checking') return this.checkView()!;
     this.refuseWhileBusy();
-    const check: DeviceCheckView & { run?: Promise<void> } = { state: 'checking', startedAt: this.iso() };
+    const check: DeviceCheckView & { run?: Promise<void> | undefined } = { state: 'checking', startedAt: this.iso() };
     this.check = check;
     check.run = this.deps.device.verifyInventory()
       .then(() => {
