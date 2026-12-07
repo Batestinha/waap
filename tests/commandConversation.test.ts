@@ -107,6 +107,14 @@ describe('command interaction policy', () => {
     expect(sendText).not.toHaveBeenCalled();
   });
 
+  it('never announces a conversation that no message invoked, such as a plugin\'s automatic start', async () => {
+    const sendText = vi.fn();
+    const { originMessageId: _invocation, ...automatic } = context;
+    const service = new CommandConversationService(database());
+    await service.beforePrivateDelivery({ ...automatic, originChatId: 'community@g.us' }, 'alice@lid', { sendText } as unknown as TransportAdapter, t);
+    expect(sendText).not.toHaveBeenCalled();
+  });
+
   it('gates plugin direct PM sends and removes private-to-group fallback', async () => {
     const sendText = vi.fn().mockResolvedValue({ messageId: 'sent' });
     const wrapped = commandConversationTransport({ sendText } as unknown as TransportAdapter,

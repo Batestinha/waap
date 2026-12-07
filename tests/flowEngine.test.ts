@@ -145,6 +145,21 @@ describe('flow step resolution', () => {
     expect(fixture.session.originChatId).toBe('group@g.us');
   });
 
+  it('sends an automatic start straight to PM: nobody invoked it in its group origin, so nothing is announced there', async () => {
+    // A converted community group suggestion starts from the community itself, which takes no messages at all.
+    const fixture = createChoiceFlowEngineFixture();
+    const addresses = (fixture.engine as unknown as { identityAddresses: IdentityAddressTestDouble }).identityAddresses;
+    const actor = await addresses.resolveStableIdentity('owner@c.us');
+    const flow: FlowDefinition = { ...definition,
+      interactionPolicy: { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' } };
+    await fixture.engine.startFlowForIdentity({ definition: flow, actorIdentityId: actor.identityId, externalIdempotencyKey: 'suggestion-1',
+      origin: { chatId: 'community@g.us', context: 'group' }, initialPromptPreface: 'Your suggestion was declined' });
+    expect(fixture.transport.sentMessages.length).toBeGreaterThan(0);
+    expect(fixture.transport.sentMessages.every(item => item.chatId === 'owner@c.us')).toBe(true);
+    expect(fixture.session.originChatId).toBe('community@g.us');
+    expect(fixture.session.stateJson.promptDelivery).toMatchObject({ status: 'delivered' });
+  });
+
   it('keeps a group-only flow in the group under a declared guided command conversation', async () => {
     const fixture = createChoiceFlowEngineFixture();
     const conversation = { id: 'guided-command', runtimeBindingId: 'runtime', actorIdentityId: 'owner',
@@ -1629,6 +1644,45 @@ describe('flow step resolution', () => {
       chatId: 'owner@c.us',
       payload: expect.objectContaining({ text: 'Flow expired localized.' })
     }));
+  });
+
+  it.each([
+    ['ends an automatic flow whose first question never went out without a notice', 'suggestion-1', undefined, false],
+    ['still tells someone who invoked the flow that it expired', null, undefined, true],
+    ['still tells someone whose command started the flow that it expired', 'command-start-1', 'invocation', true]
+  ] as const)('%s', async (_name, externalIdempotencyKey, originMessageId, noticed) => {
+    // A converted community group suggestion whose question could not be delivered sent a lone "the flow expired" (12-07).
+    const transport = new MockTransportAdapter();
+    const conversations = commandConversationDatabase();
+    const conversation = { id: 'conversation-1', runtimeBindingId: 'runtime-1', actorIdentityId: 'identity:owner@c.us',
+      originChatId: 'community@g.us', originContext: 'group' as const, ...(originMessageId ? { originMessageId } : {}),
+      requesterChatId: 'owner@c.us', policy: { kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' } as const };
+    await conversations.commandConversation.upsert({ where: { id: conversation.id }, update: {}, create: { ...conversation,
+      originContext: 'GROUP', originMessageId: originMessageId ?? null, policyJson: conversation.policy } } as never);
+    const session = {
+      id: 'flow-session-1', runtimeBindingId: 'runtime-1', flowType: definition.flowType, status: FlowSessionStatus.ACTIVE,
+      chatId: 'owner@c.us', identityId: 'identity:owner@c.us', externalIdempotencyKey,
+      commandConversationId: externalIdempotencyKey ? conversation.id : null,
+      stateJson: { ...state, initialPromptDelivery: { deliveryKey: 'flow-step:1', stepId: 'menu', status: 'pending', updatedAt: '2026-07-07T11:30:00.000Z' } },
+      expiresAt: new Date('2026-07-07T12:00:00.000Z')
+    };
+    const db: any = {
+      commandConversation: conversations.commandConversation,
+      flowSession: {
+        findUnique: async () => session,
+        updateMany: async ({ data }: { data: Record<string, unknown> }) => { Object.assign(session, data); return { count: 1 }; }
+      },
+      flowPrompt: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) }
+    };
+    db.$transaction = async (operation: (transaction: typeof db) => Promise<unknown>) => operation(db);
+    const engine = new FlowEngine(transport, db as never, undefined, undefined, 'runtime-1', undefined, undefined,
+      new IdentityAddressTestDouble());
+    engine.register(definition);
+
+    await expect(engine.expireSessionIfDue('flow-session-1', { now: new Date('2026-07-07T12:31:00.000Z') }))
+      .resolves.toEqual({ status: 'expired', flowSessionId: 'flow-session-1' });
+    expect(session.status).toBe(FlowSessionStatus.EXPIRED);
+    expect(transport.sentMessages.some(item => (item.payload as { text?: string }).text === 'Flow expired localized.')).toBe(noticed);
   });
 
   it('mentions the flow starter in a group expiry notice', async () => {
