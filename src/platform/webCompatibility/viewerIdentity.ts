@@ -19,7 +19,7 @@ export const ENGINE_DRIVER = 'viewer-engine-2';
 const driverFiles: Array<[directory: string, name: RegExp]> = [
   ['operatorConsole', /^whatsappWeb\w*\.[jt]s$/],
   ['transport/privateProbes', /^\w+\.[jt]s$/],
-  ['webCompatibility', /^(?:chatPanels|groupInfo|panelControls|viewerEvidence|viewerLanguage|viewport)\.[jt]s$/]
+  ['webCompatibility', /^(?:businessTools|chatPanels|groupInfo|panelControls|viewerEvidence|viewerLanguage|viewport)\.[jt]s$/]
 ];
 const driverPackages = ['puppeteer', 'whatsapp-web.js'];
 

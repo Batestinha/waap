@@ -22,6 +22,8 @@ const probeReportSchema = z.object({
 const accountSchema = targetSchema.extend({
   expectedProbes: z.array(z.string()), probeSource: z.enum(['runtime', 'viewer']).optional(), viewportBuild: z.string().nullable(), probesBuild: z.string().nullable(),
   viewportLanguages: z.array(z.string()).default([]),
+  /** The app the last live journey found the account registered in; Business accounts also run the Business tools journey. */
+  viewportApp: z.enum(['business', 'personal']).optional(),
   checkedAt: z.number().default(0),
   issues: z.record(z.string())
 });

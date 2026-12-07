@@ -72,7 +72,7 @@
       "paths": [
         "src/platform/operatorConsole/whatsappWeb*.ts",
         "src/platform/operatorConsole/client/src/pages/whatsappWeb/**",
-        "src/platform/webCompatibility/{chatPanels,groupInfo,panelControls,viewerEvidence,viewerLanguage,viewport}.ts",
+        "src/platform/webCompatibility/{businessTools,chatPanels,groupInfo,panelControls,viewerEvidence,viewerLanguage,viewport}.ts",
         "scripts/whatsapp-web-runtime/**",
         "ops/web-viewer/**",
         "packages/web-viewer-protocol/**",

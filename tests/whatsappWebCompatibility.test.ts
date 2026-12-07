@@ -58,6 +58,30 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     expect(again.accounts[0]?.issues).toEqual({});
   });
 
+  it('records the app each journey saw, as information that raises no issue', async () => {
+    const runners = { ...checks(), probeIds: undefined };
+    const targets = [target('business'), target('personal')];
+    runners.viewport.mockImplementation(async (sessionId: string) =>
+      ({ build: firstBuild, status: 'passed', detail: '', app: sessionId === 'business' ? 'business' : 'personal' }));
+    const state = await checkWebCompatibility(emptyReport(), targets, runners, signal);
+    expect(state.accounts.map(account => account.viewportApp)).toEqual(['business', 'personal']);
+    expect(state.issues).toEqual({});
+    // The Business account was moved to WhatsApp. Report-level issues fail the maintainers' release qualification,
+    // so the missing Business coverage stays information (viewportApp) until that gate treats it as such.
+    makeLiveChecksDue(state);
+    runners.viewport.mockImplementation(async () => ({ build: firstBuild, status: 'passed', detail: '', app: 'personal' }));
+    const moved = await checkWebCompatibility(state, targets, runners, signal);
+    expect(moved.accounts.map(account => account.viewportApp)).toEqual(['personal', 'personal']);
+    expect(moved.issues).toEqual({});
+    // A viewer that does not report the app yet leaves it unknown, and asks for nothing.
+    makeLiveChecksDue(moved);
+    runners.viewport.mockImplementation(async () => ({ build: firstBuild, status: 'passed', detail: '' }));
+    const older = await checkWebCompatibility(moved, targets, runners, signal);
+    expect(older.accounts.map(account => account.viewportApp)).toEqual([undefined, undefined]);
+    expect(older.issues).toEqual({});
+    expect(reportSchema.parse(JSON.parse(JSON.stringify(moved))).accounts[0]?.viewportApp).toBe('personal');
+  });
+
   it('borrows only the designated bot around both live checks and returns it on cancellation', async () => {
     const runners = checks();
     const targets = [target('monitored'), { ...target('dedicated'), designated: true as const }];

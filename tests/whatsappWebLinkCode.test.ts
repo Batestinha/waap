@@ -119,5 +119,7 @@ describe('web viewer link protocol', () => {
     const check = { status: 'passed', build: null, detail: '', probeCode: '0'.repeat(64) };
     expect(resultSchemas.check.parse({ ...check, linkCodeIssue: 'Missing module: X.' })).toMatchObject({ linkCodeIssue: 'Missing module: X.' });
     expect(resultSchemas.check.parse(check)).not.toHaveProperty('linkCodeIssue');
+    expect(resultSchemas.check.parse({ ...check, app: 'business' })).toMatchObject({ app: 'business' });
+    expect(() => resultSchemas.check.parse({ ...check, app: 'enterprise' })).toThrow();
   });
 });

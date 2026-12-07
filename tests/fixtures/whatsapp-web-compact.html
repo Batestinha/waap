@@ -29,11 +29,16 @@
   .modal-host { position:absolute;inset:0;left:64px;min-width:700px;display:flex;align-items:center;justify-content:center;z-index:500;background:#0008 }
   .notice { width:500px;padding:32px;background:#202c33;border-radius:18px }
   .notice-content { width:436px } .notice p { line-height:1.5 }
+  svg { width:24px; height:24px; fill:currentColor; vertical-align:middle }
+  #biz-drawer .biz-columns { position:absolute;left:64px;top:0;height:100%;display:flex }
+  #biz-drawer [data-testid="drawer-left"] { position:relative;z-index:300;width:420px;height:100%;background:#111b21;display:flex;flex-direction:column }
+  #biz-drawer [data-testid="drawer-middle"] { position:relative;z-index:200;width:520px;height:100%;background:#0b141a }
+  #biz-drawer .biz-scroll { flex:1;min-height:0;overflow:auto } #biz-drawer .biz-scroll button { display:block;width:100%;height:72px;text-align:left;border-radius:0 }
 </style>
 <div id="app"><div class="shell"><div id="layout">
-  <header id="rail"><nav><button data-navbar-item-index="0" aria-label="Chats">C</button><button data-navbar-item-index="1" aria-label="Status">S</button><button data-navbar-item-index="2" aria-label="Settings">⚙</button></nav></header>
+  <header id="rail"><nav><button data-navbar-item-index="0" aria-label="Chats">C</button><button data-navbar-item-index="1" aria-label="Status">S</button><button data-navbar-item-index="2" aria-label="Settings">⚙</button><button id="tools" aria-label="Tools" style="margin-top:200px"><svg viewBox="0 0 24 24"><title>ic-store</title><path d="M2 2h20v20H2z"/></svg></button></nav></header>
   <div class="animated-columns"><div class="empty-column"><span></span></div><div class="empty-column"><span></span></div></div>
-  <div class="side"><header><h1>Chats</h1><button id="show-notice" aria-label="Show update notice">+</button></header><div id="side"><input aria-label="Search chats" placeholder="Search chats"><div id="pane-side"><button id="open-chat">Weekend walk<small>Synthetic conversation for layout testing</small></button><button id="open-group" data-testid="cell-frame-container"><span data-testid="cell-frame-title"><span title="Fixture group">Fixture group</span></span></button><button data-testid="chatlist-message-fixture"><span data-testid="cell-frame-title"><span title="Fixture group">Fixture group</span></span></button></div></div></div>
+  <div class="side"><header><h1>Chats</h1><button id="show-notice" aria-label="Show update notice">+</button></header><div id="side"><input aria-label="Search chats" placeholder="Search chats"><div data-testid="chat_list_filters_row"><button>All</button></div><div id="pane-side"><button id="open-chat">Weekend walk<small>Synthetic conversation for layout testing</small></button><button id="open-group" data-testid="cell-frame-container"><span data-testid="cell-frame-title"><span title="Fixture group">Fixture group</span></span></button><button data-testid="chatlist-message-fixture"><span data-testid="cell-frame-title"><span title="Fixture group">Fixture group</span></span></button></div></div></div>
   <div class="conversation"></div><div class="drawer"></div>
 </div></div></div>
 <script>
@@ -46,9 +51,17 @@
   document.querySelector('#show-notice').onclick=()=>showNotice(document.querySelector('#layout'));
   for (let n=0;n<20;n++) { const row=document.createElement('button');row.textContent='Example conversation '+(n+1);document.querySelector('#pane-side').append(row); }
   document.querySelector('#open-chat').onclick = () => {
-    pane.innerHTML='<div id="main"><header><h1>Weekend walk</h1><button id="chat-notice">Notice</button><button id="info">Info</button></header><span class="pinned-host"><div id="pinned-message" role="dialog" aria-label="Pinned message"><button>📌 Meeting point: the station</button></div></span><div class="messages"><div class="bubble">Meet at the station at 10:00?<br>This is synthetic test content.</div><div class="bubble">Yes, see you there.</div></div><footer><textarea aria-label="Message" placeholder="Type a message"></textarea><button id="send">Send</button></footer></div>';
+    pane.innerHTML='<div id="main"><header><h1>Weekend walk</h1><button id="chat-notice">Notice</button><button id="info">Info</button></header><span class="pinned-host"><div id="pinned-message" role="dialog" aria-label="Pinned message"><button>📌 Meeting point: the station</button></div></span><div class="messages"><div class="bubble">Meet at the station at 10:00?<br>This is synthetic test content.</div><div class="bubble">Yes, see you there.</div></div><footer><button id="attach" aria-label="Attach">'+icon('ic-attach-file')+'</button><textarea aria-label="Message" placeholder="Type a message"></textarea><button id="send">Send</button></footer></div>';
     document.querySelector('#chat-notice').onclick=()=>showNotice(document.querySelector('#main'));
-    document.querySelector('#info').onclick=()=>{drawer.classList.add('open');drawer.innerHTML='<header><h1>Contact info</h1><button id="close-info">Close</button></header><p>Example contact</p>';document.querySelector('#close-info').onclick=closeDrawer;};
+    document.querySelector('#info').onclick=()=>{drawer.classList.add('open');drawer.innerHTML='<header><h1>Contact info</h1><button id="close-info">Close</button></header><p>Example contact</p><div data-testid="business-title">Business account</div>';document.querySelector('#close-info').onclick=closeDrawer;};
+    document.querySelector('#attach').onclick=()=>{
+      const host=document.createElement('div');host.id='attach-menu';host.style.cssText='position:fixed;left:8px;bottom:70px;z-index:100';
+      host.innerHTML='<div role="menu" style="width:210px;background:#233138">'+['Document','Photos and videos','Camera','Contact','Poll','Event','New sticker']
+        .map(label=>'<button role="menuitem" style="display:block;width:100%;height:48px">'+label+'</button>').join('')+
+        '<button role="menuitem" style="display:block;width:100%;height:48px">'+icon('ic-store-filled')+' Catalog</button>'+
+        '<button role="menuitem" style="display:block;width:100%;height:48px">'+icon('ic-bolt-filled')+' Quick replies</button></div>';
+      document.body.append(host);
+    };
     document.querySelector('#send').onclick=()=>{document.body.dataset.sent=document.querySelector('textarea').value;};
   };
   function closeDrawer(){drawer.innerHTML='';drawer.classList.remove('open');}
@@ -69,5 +82,41 @@
       drawer.querySelector('header button').onclick = closeDrawer;
     };
   };
-  document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(drawer.children.length)closeDrawer();else pane.innerHTML='';}});
+  function icon(name){return '<svg viewBox="0 0 24 24"><title>'+name+'</title><path d="M4 4h16v16H4z"/></svg>';}
+  // WhatsApp Business: Tools keeps its list in the drawer's first column (native z-index 300) and opens the profile
+  // editor in the next one (200), a desktop-width card. Synthetic content only.
+  const toolsList='<div data-testid="biz-tools-drawer" style="display:flex;flex-direction:column;height:100%"><header><h1>Business tools</h1></header><div class="biz-scroll">'+
+    '<p>Grow your business</p><button data-testid="biz-tools-biz-profile">Business profile</button><button data-testid="biz-tools-catalog">Catalog</button>'+
+    '<div style="height:240px"></div><button data-testid="biz-tools-quick-replies">Quick replies</button><button data-testid="biz-tools-labels">Lists</button><div style="height:160px"></div></div></div>';
+  const toolsPanels={
+    'biz-tools-quick-replies':'<header><button class="back">'+icon('ic-arrow-back')+'</button><h1>Quick replies</h1><button>'+icon('ic-add')+'</button></header><p>No quick replies</p>',
+    'biz-tools-labels':'<header><button class="back">'+icon('ic-arrow-back')+'</button><h1>Lists</h1><button>'+icon('ic-add-circle')+'</button></header><p>No lists</p>',
+    'biz-tools-catalog':'<header><button class="back">'+icon('ic-arrow-back')+'</button><h1>Catalog</h1></header><div data-testid="add-item"><button>Add new item</button></div>'
+  };
+  function showTools(){
+    const left=document.querySelector('#biz-drawer [data-testid="drawer-left"]');left.innerHTML=toolsList;
+    for(const id of Object.keys(toolsPanels)) left.querySelector('[data-testid="'+id+'"]').onclick=()=>{left.innerHTML=toolsPanels[id];left.querySelector('.back').onclick=showTools;};
+    left.querySelector('[data-testid="biz-tools-biz-profile"]').onclick=()=>{
+      const middle=document.querySelector('#biz-drawer [data-testid="drawer-middle"]');
+      middle.innerHTML='<div data-testid="profile-drawer" style="display:flex;flex-direction:column;height:100%">'+
+        '<header data-testid="profile-drawer-header"><button id="profile-close">'+icon('ic-close')+'</button><span>Profile</span><button disabled>Save</button></header>'+
+        '<div style="flex:1;min-height:0;overflow:auto;display:flex;padding:24px"><div style="display:flex;width:100%"><div style="flex:1 1 auto;min-width:440px;padding:0 100px">'+
+        '<div style="width:440px;height:200px">Cover photo</div><div data-testid="profile-business-information" style="width:420px;padding:0 20px"><span>Business information</span></div>'+
+        '<input type="file" hidden><div style="display:flex;width:424px"><span style="width:40px">≡</span><input role="textbox" placeholder="Description" style="width:348px"></div>'+
+        '<div style="height:400px"></div></div></div></div></div>';
+      middle.querySelector('#profile-close').onclick=()=>{middle.innerHTML='';};
+    };
+  }
+  document.querySelector('#tools').onclick=()=>{
+    document.querySelector('#tools title').textContent='ic-store-filled';
+    if(document.querySelector('#biz-drawer')) return showTools();
+    const biz=document.createElement('div');biz.id='biz-drawer';
+    biz.innerHTML='<div class="biz-columns"><div data-testid="drawer-left"></div><div data-testid="drawer-middle"></div></div>';
+    document.querySelector('#layout').append(biz);showTools();
+  };
+  for(const item of document.querySelectorAll('[data-navbar-item-index]')) item.addEventListener('click',()=>{
+    document.querySelector('#tools title').textContent='ic-store';document.querySelector('#biz-drawer')?.remove();
+  });
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(document.querySelector('#attach-menu'))document.querySelector('#attach-menu').remove();else if(drawer.children.length)closeDrawer();else pane.innerHTML='';}});
+  window.require=name=>{if(name==='WAWebConnModel'&&document.body.dataset.platform)return {Conn:{platform:document.body.dataset.platform}};throw new Error('unknown module '+name);};
 </script>
