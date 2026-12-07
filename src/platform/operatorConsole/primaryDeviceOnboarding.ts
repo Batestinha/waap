@@ -3,7 +3,9 @@ import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import type { AuditLogger } from '../audit/auditLog';
 import { primaryDeviceNumber, PrimaryDeviceRequestError, type PrimaryDeviceClient } from '../primaryDevice/client';
-import { slotHolding, slotTakesAccount, type App, type Registration, type Slot } from '../../../packages/primary-device-protocol/src';
+import { slotHolding, slotTakesAccount, VERIFY_BY_SMS_FEATURE, type App, type Registration, type Slot } from '../../../packages/primary-device-protocol/src';
+import type { Lease } from '../../../packages/telephony-protocol/src';
+import { TelephonyRequestError, type TelephonyClient } from '../telephony/client';
 import { formattedPhoneNumber, normalizePhoneNumber } from '../whatsapp/accountService';
 import {
   DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS,
@@ -31,6 +33,8 @@ export const ONBOARDING_PROVIDERS = ['whatsmeow', 'baileys'] as const;
 const PRIMARY_PROVIDER = 'whatsmeow';
 /** How long a registration may wait for the person who receives WhatsApp's code. */
 const CODE_WAIT_MS = 30 * 60_000;
+/** How long the number's SIM stays reachable for a registration: the code wait and some slack (the sidecar's most is 40 min). */
+const SIM_LEASE_MS = CODE_WAIT_MS + 5 * 60_000;
 const KEEP_FINISHED = 20;
 
 export type OnboardingState = 'checking' | 'registering' | 'code-required' | 'pin-required' | 'linking' | 'done' | 'failed' | 'canceled';
@@ -52,8 +56,11 @@ export interface OnboardingView {
   moveTo?: App | undefined;
   phoneNumber: string;
   displayName: string;
-  /** Where WhatsApp sent the 6-digit code, while one is needed. */
-  code?: { channel: Registration['channel']; destination: string | null } | undefined;
+  /**
+   * Where WhatsApp sent the 6-digit code, while one is needed. `source: 'sim'`: the number's SIM is in the telephony
+   * modem and the console enters the code from its SMS itself; a person may still type it.
+   */
+  code?: { channel: Registration['channel']; destination: string | null; source?: 'sim' | undefined } | undefined;
   /** The PIN was wrong or the code was refused: the person may try again. */
   retryMessage?: string | undefined;
   providers: Array<{ providerId: string; state: OnboardingProviderState; detail?: string | undefined }>;
@@ -71,6 +78,11 @@ interface Job extends OnboardingView {
   registrationId?: string | undefined;
   /** A code or PIN handed to the device, still being checked by WhatsApp. */
   submitting?: Promise<void> | undefined;
+  /** The telephony sidecar's lease that keeps the number's SIM reachable while it registers, and whether it is ready. */
+  simLeaseId?: string | undefined;
+  simReady?: boolean | undefined;
+  /** Reading the SIM's code failed once already: logged once, the person types the code. */
+  simCodeProblem?: boolean | undefined;
   cancel: AbortController;
 }
 
@@ -108,13 +120,18 @@ export interface PrimaryDeviceOnboardingDeps {
   db: Pick<PrismaClient, 'whatsAppSession' | 'runtimeBinding' | 'whatsAppProviderLink' | 'whatsAppAccount'>;
   links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'linkNewSession'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'register' | 'registration' | 'submitCode' | 'submitPin' | 'cancelRegistration' | 'linkCode'>;
+  /**
+   * The modem and eSIM card that hold the bots' numbers (ops/telephony). With it, a number on the card registers
+   * without a person: its SIM is made reachable first, and WhatsApp's SMS code is entered from it.
+   */
+  telephony?: Pick<TelephonyClient, 'requestLease' | 'lease' | 'leaseCode' | 'releaseLease'> | null | undefined;
   /** Links the account's console WhatsApp Web workspace; without it onboarding links bot providers only. */
   workspace?: WorkspaceLinker | undefined;
   runtimes: Pick<OperatorConsoleAccountRuntimeService, 'startBot'>;
   audit: AuditLogger;
   log: (line: string) => void;
   clock?: PrimaryDeviceClock | undefined;
-  timings?: Partial<PrimaryDeviceLinkTimings & { registrationPollMs: number; workspaceLinkMs: number }> | undefined;
+  timings?: Partial<PrimaryDeviceLinkTimings & { registrationPollMs: number; workspaceLinkMs: number; simReadyMs: number }> | undefined;
 }
 
 /**
@@ -144,11 +161,12 @@ export class PrimaryDeviceOnboardingService {
    */
   private readonly relinkAfterMove = new Set<string>();
   private readonly clock: PrimaryDeviceClock;
-  private readonly timings: PrimaryDeviceLinkTimings & { registrationPollMs: number; workspaceLinkMs: number };
+  private readonly timings: PrimaryDeviceLinkTimings & { registrationPollMs: number; workspaceLinkMs: number; simReadyMs: number };
 
   constructor(private readonly deps: PrimaryDeviceOnboardingDeps) {
     this.clock = deps.clock ?? systemClock;
-    this.timings = { ...DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS, registrationPollMs: 3_000, workspaceLinkMs: WORKSPACE_LINK_TIMEOUT_MS, ...deps.timings };
+    // simReadyMs: switching the modem to the number's profile, and its network registering it, take up to a few minutes.
+    this.timings = { ...DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS, registrationPollMs: 3_000, workspaceLinkMs: WORKSPACE_LINK_TIMEOUT_MS, simReadyMs: 5 * 60_000, ...deps.timings };
   }
 
   async start(raw: unknown): Promise<OnboardingView> {
@@ -456,12 +474,22 @@ export class PrimaryDeviceOnboardingService {
       if (slot?.state === 'registered') return;
       if (slot?.state === 'banned') throw new OnboardingError(409, 'WhatsApp has banned this number on the primary device.');
     }
+    try {
+      await this.takeSimLease(job);
+      await this.registerAndWait(job, slot, Boolean(job.simReady && hello.features?.includes(VERIFY_BY_SMS_FEATURE)));
+    } finally {
+      await this.releaseSimLease(job);
+    }
+  }
+
+  private async registerAndWait(job: Job, slot: Slot | undefined, verifyBySms: boolean): Promise<void> {
     this.update(job, { state: 'registering' });
     let registration: Registration;
     try {
+      // A move reads WhatsApp's code in the app the number leaves: no SMS to ask for.
       registration = job.moveTo
         ? await this.deps.device.register(job.number, job.displayName, undefined, job.moveTo)
-        : await this.deps.device.register(job.number, job.displayName, slot?.state === 'logged-out' ? slot.key : undefined);
+        : await this.deps.device.register(job.number, job.displayName, slot?.state === 'logged-out' ? slot.key : undefined, undefined, verifyBySms ? 'sms' : undefined);
       if (job.moveTo) this.relinkAfterMove.add(job.number);
     } catch (error) {
       if (error instanceof PrimaryDeviceRequestError && error.status === 409) {
@@ -479,7 +507,9 @@ export class PrimaryDeviceOnboardingService {
       if (registration.state === 'canceled') throw new OnboardingError(409, 'The registration was canceled on the primary device.');
       if (!job.submitting) {
         if (registration.state === 'code-required' && !registration.automatic) {
-          this.update(job, { state: 'code-required', code: { channel: registration.channel, destination: registration.destination } });
+          const fromSim = this.simReadsCode(job, registration);
+          this.update(job, { state: 'code-required', code: { channel: registration.channel, destination: registration.destination, ...(fromSim ? { source: 'sim' as const } : {}) } });
+          if (fromSim) await this.enterSimCode(job, registration);
         } else if (registration.state === 'pin-required') {
           this.update(job, { state: 'pin-required', code: undefined });
         } else if (job.state !== 'registering') {
@@ -489,6 +519,91 @@ export class PrimaryDeviceOnboardingService {
       if (this.clock.now() > deadline) throw new OnboardingError(408, 'No code was entered within 30 minutes. Start again when the code can be read.');
       await this.clock.sleep(this.timings.registrationPollMs);
     }
+  }
+
+  /**
+   * Makes the number's eSIM profile the modem's active one before WhatsApp sends its code: an SMS to a profile that is
+   * not active waits at the carrier until it is. Never stops onboarding: without the telephony sidecar, for a number not
+   * on its card, or when the switch fails, a person enters the code as before.
+   */
+  private async takeSimLease(job: Job): Promise<void> {
+    const telephony = this.deps.telephony;
+    if (!telephony) return;
+    let lease: Lease;
+    try {
+      lease = await telephony.requestLease(job.number, 'registration', SIM_LEASE_MS);
+    } catch (error) {
+      if (!(error instanceof TelephonyRequestError && error.code === 'not-on-card')) {
+        this.deps.log(`[telephony] ${job.displayName}'s SIM could not be made reachable (${redactedErrorMessage(error)}); WhatsApp's code is entered by hand.`);
+      }
+      return;
+    }
+    job.simLeaseId = lease.id;
+    const deadline = this.clock.now() + this.timings.simReadyMs;
+    for (;;) {
+      this.abortIfCanceled(job);
+      if (lease.state === 'ready') {
+        job.simReady = true;
+        return;
+      }
+      if (lease.state === 'failed' || lease.state === 'released' || lease.state === 'expired') {
+        this.deps.log(`[telephony] ${job.displayName}'s SIM did not come up (${lease.detail ?? lease.state}); WhatsApp's code is entered by hand.`);
+        await this.releaseSimLease(job);
+        return;
+      }
+      if (this.clock.now() > deadline) {
+        this.deps.log(`[telephony] ${job.displayName}'s SIM was not reachable within ${Math.round(this.timings.simReadyMs / 60_000)} min; WhatsApp's code is entered by hand.`);
+        await this.releaseSimLease(job);
+        return;
+      }
+      await this.clock.sleep(this.timings.registrationPollMs);
+      try {
+        lease = await telephony.lease(lease.id);
+      } catch (error) {
+        this.deps.log(`[telephony] Lost the SIM lease of ${job.displayName} (${redactedErrorMessage(error)}); WhatsApp's code is entered by hand.`);
+        await this.releaseSimLease(job);
+        return;
+      }
+    }
+  }
+
+  private async releaseSimLease(job: Job): Promise<void> {
+    const id = job.simLeaseId;
+    job.simLeaseId = undefined;
+    job.simReady = false;
+    if (!id || !this.deps.telephony) return;
+    await this.deps.telephony.releaseLease(id).catch((error) => {
+      this.deps.log(`[telephony] Could not release the SIM lease of ${job.displayName}: ${redactedErrorMessage(error)}`);
+    });
+  }
+
+  /** The SIM receives the code when WhatsApp sends an SMS: not when it calls, or shows the code on another device. */
+  private simReadsCode(job: Job, registration: Registration): boolean {
+    return Boolean(job.simLeaseId && job.simReady) && registration.channel !== 'voice' && registration.channel !== 'whatsapp-other-device';
+  }
+
+  /** Enters the code the number's SIM received, once it arrives; a person's code entered first wins. */
+  private async enterSimCode(job: Job, registration: Registration): Promise<void> {
+    const telephony = this.deps.telephony;
+    const leaseId = job.simLeaseId;
+    if (!telephony || !leaseId) return;
+    let code: string | null;
+    try {
+      code = (await telephony.leaseCode(leaseId)).code;
+    } catch (error) {
+      if (!job.simCodeProblem) this.deps.log(`[telephony] Could not read ${job.displayName}'s code from its SIM (${redactedErrorMessage(error)}); it can be entered by hand.`);
+      job.simCodeProblem = true;
+      return;
+    }
+    if (!code || job.submitting || job.state !== 'code-required' || job.cancel.signal.aborted) return;
+    const simCode = code;
+    this.submit(job, () => this.deps.device.submitCode(registration.id, simCode));
+    this.deps.log(`[telephony] Entered WhatsApp's code for ${job.displayName} from its SIM.`);
+    await this.deps.audit.record({
+      action: 'operator_console.telephony.code_entered',
+      targetJson: { onboardingId: job.id },
+      metadataJson: { via: 'sim', channel: registration.channel ?? 'unknown', ...(job.moveTo ? { moveTo: job.moveTo } : {}) }
+    }).catch(() => undefined);
   }
 
   private checkMove(job: Job, app: App, slots: Slot[], slot: Slot | undefined): void {

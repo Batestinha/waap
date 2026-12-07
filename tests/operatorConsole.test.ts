@@ -248,6 +248,15 @@ describe('operator console', () => {
     expect(withDevice.find(page => page.id === 'primary-device')).toMatchObject({
       renderer: 'primaryDevice', path: '/operations/primary-device', apiPath: '/api/v1/primary-device/status', runtimeContext: 'hidden'
     });
+    // And one with a telephony sidecar (the modem and eSIM card) lists Telephony after it.
+    const withTelephony = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true, telephony: true })).manifest(config)
+      .modules.flatMap(module => module.pages)
+      .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
+      .sort((left, right) => left.order - right.order);
+    expect(withTelephony.map(page => page.navLabel)).toEqual(['Attention', 'Activity', 'Diagnostics', 'Primary device', 'Telephony', 'Language packs', 'Archive management', 'Statistics']);
+    expect(withTelephony.find(page => page.id === 'telephony')).toMatchObject({
+      renderer: 'telephony', path: '/operations/telephony', apiPath: '/api/v1/telephony/status', runtimeContext: 'hidden'
+    });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-overview',
       'operator-statistics',
@@ -265,6 +274,7 @@ describe('operator console', () => {
       'container-runtime',
       'primary-device',
       'whatsapp-web',
+      'telephony',
       'scopes',
       'crews',
       'groups',

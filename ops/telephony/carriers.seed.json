@@ -1,0 +1,38 @@
+{
+  "carriers": {
+    "uzo": {
+      "name": "UZO (MEO network)",
+      "status": "unconfirmed",
+      "source": "Third-party (Selectra, read 2026-12-07): the 'sem carregamentos obrigatórios' plan stays active with one paid call every 120 days. Confirm in UZO's terms or at 16205, then set the balance USSD code and patterns and switch the proof to balance-drop.",
+      "inactivityDays": 120,
+      "marginDays": 30,
+      "visitEveryDays": 7,
+      "qualifyingEvents": ["call", "topup"],
+      "call": { "minConnectedSeconds": 30, "answerTimeoutSeconds": 45, "target": { "kind": "configured-default" } },
+      "sms": null,
+      "ussd": { "balanceCode": null, "balanceRegex": null, "validityRegex": null, "ownNumberCode": null },
+      "data": null,
+      "chargeSms": { "senders": [], "regex": null },
+      "proof": "event-completed",
+      "lowBalance": 1,
+      "topUp": null
+    },
+    "lyca": {
+      "name": "Lyca Mobile PT",
+      "status": "unconfirmed",
+      "source": "A DECO complaint quoting Lyca Mobile PT's FAQ (read 2026-12-07): services are deactivated after 60 days of inactivity; what counts as activity is not stated. Confirm in Lyca's terms, then set the balance USSD code and patterns.",
+      "inactivityDays": 60,
+      "marginDays": 20,
+      "visitEveryDays": 7,
+      "qualifyingEvents": ["call", "sms", "topup"],
+      "call": { "minConnectedSeconds": 30, "answerTimeoutSeconds": 45, "target": { "kind": "configured-default" } },
+      "sms": { "target": { "kind": "next-profile" }, "text": "ok" },
+      "ussd": { "balanceCode": null, "balanceRegex": null, "validityRegex": null, "ownNumberCode": null },
+      "data": null,
+      "chargeSms": { "senders": [], "regex": null },
+      "proof": "event-completed",
+      "lowBalance": 1,
+      "topUp": null
+    }
+  }
+}

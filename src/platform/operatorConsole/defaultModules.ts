@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { aiRoutingModule } from './aiRoutingModule';
 import { primaryDeviceModule } from './primaryDeviceModule';
+import { telephonyModule } from './telephonyModule';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { PluginInlineImage } from './pluginInlineImage';
 import type { OperatorConsoleModule } from './moduleRegistry';
@@ -159,8 +160,8 @@ function fallbackPagePath(id: string): string {
   return `/pages/${encodeURIComponent(id)}`;
 }
 
-/** `primaryDevice`: this install has a primary device, so its page is listed. */
-export function createDefaultOperatorConsoleModules(options: { primaryDevice?: boolean } = {}): OperatorConsoleModule[] {
+/** `primaryDevice` / `telephony`: this install has a primary device / a telephony sidecar, so its page is listed. */
+export function createDefaultOperatorConsoleModules(options: { primaryDevice?: boolean; telephony?: boolean } = {}): OperatorConsoleModule[] {
   return [
     overviewModule(),
     platformSettingsModule(),
@@ -168,6 +169,7 @@ export function createDefaultOperatorConsoleModules(options: { primaryDevice?: b
     containerRuntimeModule(),
     whatsAppAccountsProvidersModule(),
     primaryDeviceModule(options),
+    telephonyModule(options),
     whatsAppWebModule(),
     groupsModule(),
     scopesModule(),

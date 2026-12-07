@@ -274,15 +274,15 @@ export function notificationSourceFromAudit(event: AuditEventRecord): Notificati
   const key = [rule.category, rule.resourceId, event.action, ...(rule.problem ? [] : [event.actorWid ?? 'system', String(bucket)])].join(':');
   const actor = event.actorDisplayName || event.actorWid || 'System';
   const metadata = asRecord(event.metadataJson);
-  const detail = rule.problem ? stringValue(metadata.error ?? metadata.reason ?? metadata.message) || `${rule.title} for ${rule.targetLabel}.`
-    : `${actor}: ${event.action} for ${rule.targetLabel}.`;
+  const detail = rule.detail ?? (rule.problem ? stringValue(metadata.error ?? metadata.reason ?? metadata.message) || `${rule.title} for ${rule.targetLabel}.`
+    : `${actor}: ${event.action} for ${rule.targetLabel}.`);
   const target=asRecord(event.targetJson);
   const params=new URLSearchParams();
   const runtimeId=stringValue(target.runtimeBindingId ?? metadata.runtimeBindingId);if(runtimeId)params.set('runtimeBindingId',runtimeId);
   const pluginId=stringValue(target.pluginId ?? metadata.pluginId);if(pluginId)params.set('plugin',pluginId);
   const chatId=stringValue(target.chatId ?? target.targetWid ?? metadata.chatId);if(chatId)params.set('chatId',chatId);
   const basePath = rule.domain === 'plugins' ? '/plugins/wabs' : rule.domain === 'security' ? '/bot/access' : rule.domain === 'whatsapp' && chatId ? '/whatsapp/archive' : '/operator-console/overview';
-  const path=basePath+(params.size ? `?${params}` : '');
+  const path=rule.path ?? basePath+(params.size ? `?${params}` : '');
   return { sourceKind: rule.problem ? 'audit.problem.v2' : 'audit.event.v2', sourceId: createHash('sha256').update(key).digest('hex'),
     category: rule.category, domain: rule.domain, severity: rule.severity, title: rule.title, detail,
     primaryLabel: rule.targetLabel, referenceId: event.id, actions: [{ kind: 'navigate', label: 'Inspect', path, icon: 'eye' }],

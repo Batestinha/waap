@@ -10,6 +10,7 @@
     "packages/workspace-connector-contracts/src",
     "packages/web-viewer-protocol/src",
     "packages/primary-device-protocol/src",
+    "packages/telephony-protocol/src",
     "packages/web-viewer/src",
     "packages/plugin-sdk/src"
   ],

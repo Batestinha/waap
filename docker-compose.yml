@@ -276,6 +276,9 @@ services:
       # The primary-device sidecar (ops/primary-device), e.g. /run/wabp-primary-device/primary-device.sock.
       # Empty: no primary device; pairing codes are entered by hand.
       WABP_PRIMARY_DEVICE_SOCKET: ${WABP_PRIMARY_DEVICE_SOCKET:-}
+      # The telephony sidecar (ops/telephony), e.g. /run/wabp-telephony/telephony.sock: the modem and eSIM card that
+      # hold the bots' numbers. Empty: WhatsApp's codes are entered by hand, and no retention runs.
+      WABP_TELEPHONY_SOCKET: ${WABP_TELEPHONY_SOCKET:-}
       # WhatsApp Web windows open at once, beside the primary device's display. The viewer
       # (WEB_VIEWER_MAX_BROWSERS) must allow one browser more, for a compatibility check.
       WABP_WHATSAPP_WEB_WINDOWS: ${WABP_WHATSAPP_WEB_WINDOWS:-1}
@@ -370,6 +373,7 @@ services:
     volumes:
       - whatsapp-web-ipc:/run/wabp-web
       - primary-device-ipc:/run/wabp-primary-device
+      - telephony-ipc:/run/wabp-telephony
       - whatsapp-auth:/app/data/wwebjs_auth
       - baileys-auth:/app/data/baileys_auth
       - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web
@@ -474,6 +478,14 @@ volumes:
       type: tmpfs
       device: tmpfs
       o: "size=1m,uid=62003,gid=62003,mode=0700,nosuid,nodev,noexec"
+  # The telephony sidecar's socket. The sidecar runs as its own user (62004) in WABP's group: it owns the directory, the
+  # console (62003) reaches the socket through the group and can create nothing there.
+  telephony-ipc:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,uid=62004,gid=62003,mode=0750,nosuid,nodev,noexec"
   postgres-data:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_postgres-data
   redis-data:

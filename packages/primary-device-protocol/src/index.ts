@@ -84,9 +84,16 @@ export const helloSchema = z.object({
    * Who holds the device: one of the sidecar's own steps (`journey`), the viewport bringing an account to the front
    * (`viewport-show`), or a person in the viewport (`viewport-control`). Absent from sidecars before 12-06.
    */
-  holder: z.enum(['journey', 'viewport-show', 'viewport-control']).nullable().optional()
+  holder: z.enum(['journey', 'viewport-show', 'viewport-control']).nullable().optional(),
+  /**
+   * What this sidecar can do beyond protocol 1, e.g. `verify-by-sms` (registrationRequestSchema.verifyBy). Absent from
+   * sidecars before 12-07. A core that does not know a feature ignores it; send a request field only when it is listed.
+   */
+  features: z.array(z.string().max(40)).max(32).optional()
 }).strict();
 export type Hello = z.infer<typeof helloSchema>;
+/** The sidecar takes WhatsApp's "Verify another way" → SMS when a registration asks for it (verifyBy: 'sms'). */
+export const VERIFY_BY_SMS_FEATURE = 'verify-by-sms';
 
 export const inventorySchema = z.object({ slots: z.array(slotSchema) }).strict();
 export type Inventory = z.infer<typeof inventorySchema>;
@@ -151,7 +158,13 @@ export const registrationRequestSchema = z.object({
    */
   slot: slotKeySchema.optional(),
   /** Optional, without `slot`: the app to register in when it has a free slot. */
-  app: appSchema.optional()
+  app: appSchema.optional(),
+  /**
+   * Optional: the number's SIM is ready to receive WhatsApp's SMS (the telephony sidecar holds it), so a screen that
+   * offers a missed call or another device should take the SMS instead. Send only to a sidecar whose hello lists
+   * VERIFY_BY_SMS_FEATURE: older ones refuse the field.
+   */
+  verifyBy: z.literal('sms').optional()
 }).strict();
 export const registrationCodeSchema = z.object({ code: verificationCodeSchema }).strict();
 export const registrationPinSchema = z.object({ pin: pinSchema }).strict();

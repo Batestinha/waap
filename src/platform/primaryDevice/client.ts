@@ -92,9 +92,11 @@ export class PrimaryDeviceClient {
   /**
    * `app` moves a number the device holds in the other app (or prefers that app for a new one).
    * Send it only to a sidecar whose inventory has slots of that app: older ones refuse the field.
+   * `verifyBy` only to a sidecar whose hello lists VERIFY_BY_SMS_FEATURE.
    */
-  register(number: string, displayName: string, slot?: string, app?: App): Promise<Registration> {
-    return this.request('POST', '/registrations', registrationSchema, { number, displayName, ...(slot ? { slot } : {}), ...(app ? { app } : {}) }, 20_000);
+  register(number: string, displayName: string, slot?: string, app?: App, verifyBy?: 'sms'): Promise<Registration> {
+    return this.request('POST', '/registrations', registrationSchema,
+      { number, displayName, ...(slot ? { slot } : {}), ...(app ? { app } : {}), ...(verifyBy ? { verifyBy } : {}) }, 20_000);
   }
 
   registration(id: string): Promise<Registration> {

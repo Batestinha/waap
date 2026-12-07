@@ -15,6 +15,8 @@ import { PrimaryDeviceOnboardingService } from './primaryDeviceOnboarding';
 import { PrimaryDeviceManagementService } from './primaryDeviceManagement';
 import type { WorkspaceLinker } from './primaryDeviceLinking';
 import { PrimaryDeviceClient } from '../primaryDevice/client';
+import { TelephonyClient } from '../telephony/client';
+import { TelephonyManagementService } from './telephonyManagement';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
 import { installPrivateProbeBundles } from '../transport/privateProbeBundles';
@@ -54,7 +56,11 @@ async function main(): Promise<void> {
   }, accountRuntimes);
   // The accounts' primary device (Waydroid) types pairing codes, connects accounts from their number and relinks them.
   const primaryDevice = PrimaryDeviceClient.fromEnv();
-  const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: Boolean(primaryDevice) }));
+  // The modem and eSIM card that hold the bots' numbers (ops/telephony), when this install has them.
+  const telephonyClient = TelephonyClient.fromEnv();
+  const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({
+    primaryDevice: Boolean(primaryDevice), telephony: Boolean(telephonyClient)
+  }));
   const notifications = new OperatorConsoleNotificationCenterService({ accountRuntimes, operations });
   // The device also links the accounts' console WhatsApp Web workspaces: operators have no device to scan a QR with.
   const linkWorkspace: WorkspaceLinker = (sessionId, enterCode, signal, options) => whatsappWeb.linkWorkspace(sessionId, enterCode, signal, options);
@@ -63,6 +69,8 @@ async function main(): Promise<void> {
       db: prisma,
       links: whatsappLinks,
       device: primaryDevice,
+      // With the number's SIM on the card, WhatsApp's SMS code needs no person.
+      telephony: telephonyClient,
       workspace: linkWorkspace,
       runtimes: accountRuntimes,
       audit: new PrismaAuditLogger(prisma),
@@ -77,9 +85,17 @@ async function main(): Promise<void> {
       log: (line) => accountRuntimes.appendLauncherLog(line)
     })
     : null;
+  const telephony = telephonyClient
+    ? new TelephonyManagementService({
+      telephony: telephonyClient,
+      db: prisma,
+      audit: new PrismaAuditLogger(prisma),
+      log: (line) => accountRuntimes.appendLauncherLog(line)
+    })
+    : null;
   const server = createOperatorConsoleServer({
     config, auth, accountRuntimes, operations, registry, whatsappLinks, whatsappWeb, notifications, primaryDeviceOnboarding,
-    primaryDevice: primaryDeviceManagement
+    primaryDevice: primaryDeviceManagement, telephony
   });
 
   await server.listen({ host: config.host, port: config.port });
@@ -125,6 +141,8 @@ async function main(): Promise<void> {
     })
     : null;
   relinks?.start();
+  // The sidecar's warnings (a WhatsApp code nobody here asked for, a number about to lapse) become audit rows: the bell.
+  telephony?.start();
   const recoveredNativeControlOperations = await operations.recoverNativeControlOperations();
   if (recoveredNativeControlOperations) {
     accountRuntimes.appendLauncherLog(
@@ -139,6 +157,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     clearInterval(catalogTimer);
     await relinks?.stop();
+    telephony?.stop();
     await compatibility.stop();
     await whatsappLinks.shutdown();
     await whatsappWeb.shutdown();

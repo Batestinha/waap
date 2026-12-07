@@ -10,6 +10,7 @@ export const NOTIFICATION_CATEGORIES = [
   { id: 'security-problems', label: 'Security problems', description: 'Security failures. Expected policy denials remain in routine activity.', enabled: true },
   { id: 'security-changes', label: 'Security changes', description: 'Changes to owners, permissions and plugin trust, grouped in five-minute windows.', enabled: true },
   { id: 'plugin-updates', label: 'Plugin updates', description: 'One notification per plugin and available version.', enabled: true },
+  { id: 'telephony-problems', label: 'Numbers and SIM card', description: 'WhatsApp codes nobody here asked for, numbers that may lapse, low balances and the modem going missing.', enabled: true },
   { id: 'routine-activity', label: 'Routine activity', description: 'Successful console operations, settings changes and expected policy denials. Always retained in the audit history.', enabled: false }
 ] as const;
 export type NotificationCategory = typeof NOTIFICATION_CATEGORIES[number]['id'];
@@ -39,12 +40,40 @@ const FAILURE_RULES: Record<string, { category: NotificationCategory; domain: Op
   'security.authentication.failed': { category: 'security-problems', domain: 'security', title: 'Authentication failed' }
 };
 
+/** The telephony sidecar's warnings (ops/telephony), audited by TelephonyManagementService as `telephony.event.<kind>`. */
+const TELEPHONY_TITLES: Record<string, string> = {
+  'unsolicited-code': 'WhatsApp code nobody here asked for',
+  'retention-failed': 'A number may lapse: its carrier activity failed',
+  'retention-unproven': 'Carrier activity ran but nothing proves it counted',
+  'balance-low': 'A number\'s balance is low',
+  'top-up-due': 'A number needs a top-up',
+  'expiry-near': 'A number\'s validity ends soon',
+  'modem-missing': 'The telephony modem is missing',
+  'card-missing': 'The eSIM card does not answer'
+};
+
 export function classifyNotificationAudit(event: AuditEventRecord): {
   category: NotificationCategory; domain: OperatorConsoleNotificationDomain; severity: OperatorConsoleNotificationSeverity;
   title: string; resourceId: string; targetLabel: string; problem: boolean;
+  /** Set when the event carries its own text and page. */
+  detail?: string | undefined; path?: string | undefined;
 } | null {
   const target = record(event.targetJson);
   const metadata = record(event.metadataJson);
+  const telephony = /^telephony\.event\.([a-z-]+)$/.exec(event.action);
+  if (telephony) {
+    // An event, not a problem: it stays until read, instead of resolving after a quiet quarter of an hour.
+    return {
+      category: 'telephony-problems', domain: 'whatsapp',
+      severity: metadata.severity === 'critical' ? 'critical' : metadata.severity === 'info' ? 'info' : 'warning',
+      title: TELEPHONY_TITLES[telephony[1]!] ?? 'Telephony needs attention',
+      resourceId: typeof target.profileId === 'string' && target.profileId ? target.profileId : 'telephony',
+      targetLabel: typeof target.label === 'string' && target.label ? target.label : 'Telephony',
+      problem: false,
+      ...(typeof metadata.message === 'string' && metadata.message ? { detail: metadata.message } : {}),
+      path: '/operations/telephony'
+    };
+  }
   const resourceId = [target.runtimeBindingId, target.chatId, target.pluginId, metadata.pluginId, event.scopeId, event.groupId, target.targetWid, target.wid, target.id, target.controlId]
     .filter((value) => typeof value === 'string' && value).join(':') || 'platform';
   const targetLabel = [target.displayName, target.label, target.name, event.groupDisplayName, event.scopeName, target.pluginId, target.targetWid, target.wid]
