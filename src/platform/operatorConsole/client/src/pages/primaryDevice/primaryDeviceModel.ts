@@ -55,6 +55,42 @@ export interface SlotView {
 
 export type ActivityKind = 'idle' | 'step' | 'showing' | 'operator' | 'offline' | 'unknown';
 
+/** Client copies of primaryDevicePlacement.ts's views. */
+export type AndroidUserKind = 'owner' | 'work-profile' | 'clone-profile' | 'secondary' | 'other' | 'unknown';
+
+export interface AccountPlacement {
+  app?: PrimaryDeviceApp | undefined;
+  otherApp?: boolean | undefined;
+  critical?: string | undefined;
+}
+
+export interface CapacityUserView {
+  id: number;
+  label: string;
+  kind: AndroidUserKind;
+  running: boolean;
+  startsWithAndroid: boolean | null;
+  apps: Array<{ app: PrimaryDeviceApp; name: string; installed: boolean | null; used: number; free: number; limit: number; refusal?: string | undefined }>;
+}
+
+export type NextPlacement = { slot: string; app: PrimaryDeviceApp; androidUser: number; label: string } | { slot: null; reason: string };
+
+export interface PlacementView {
+  appPreference: PrimaryDeviceApp;
+  accountsPerApp: 1 | 2;
+  revision: number;
+  updatedAt: string | null;
+  accounts: Array<AccountPlacement & { whatsAppAccountId: string; displayName: string }>;
+  users: CapacityUserView[];
+  next: NextPlacement;
+  nextCritical: NextPlacement;
+}
+
+export interface AccountPlacementView extends AccountPlacement {
+  effectiveApp: PrimaryDeviceApp;
+  revision: number;
+}
+
 export interface DeviceCheckView {
   state: 'checking' | 'done' | 'failed';
   startedAt: string;
@@ -69,13 +105,15 @@ export interface DeviceStatusView {
   device?: {
     reachable: boolean;
     booted: boolean;
-    androidUsers: Array<{ id: number; running: boolean }>;
+    androidUsers: Array<{ id: number; running: boolean; label?: string | undefined }>;
     apps: Array<{ app: PrimaryDeviceApp; name: string; version: string | null }>;
   } | null | undefined;
   activity?: { kind: ActivityKind; text: string; account?: SlotAccount | undefined } | undefined;
   viewport?: { available: boolean; input: boolean; resizable: boolean; width: number; height: number } | null | undefined;
   slots?: SlotView[] | undefined;
   capacity?: Array<{ app: PrimaryDeviceApp; name: string; free: number; used: number; total: number }> | undefined;
+  /** Absent from consoles before the placement policy (12-07). */
+  placement?: PlacementView | null | undefined;
   job?: OnboardingView | null | undefined;
   workspaceLink?: { whatsAppSessionId: string; state: string } | null | undefined;
   recent?: OnboardingView[] | undefined;
@@ -107,6 +145,10 @@ export interface DeviceAccountView {
   slot: SlotView | null;
   app: PrimaryDeviceApp | null;
   moveTo: PrimaryDeviceApp[];
+  /** Absent from consoles before the placement policy (12-07). */
+  placement?: AccountPlacementView | null | undefined;
+  /** The Android user that holds the account, with its kind. */
+  androidUserLabel?: string | undefined;
   job: OnboardingView | null;
   busyWith?: string | undefined;
   relinks: ProviderRelinkView[];
@@ -127,8 +169,14 @@ export function appName(app: PrimaryDeviceApp): string {
   return APP_NAMES[app] ?? app;
 }
 
-export function androidUserLabel(id: number): string {
-  return id === 0 ? 'Android user 0 (owner)' : `Android user ${id}`;
+/** The service's label for the user (with its kind) when it sent one. */
+export function androidUserLabel(id: number, label?: string | undefined): string {
+  return label ?? (id === 0 ? 'Android user 0 (owner)' : `Android user ${id}`);
+}
+
+/** Where a placement goes, or why it cannot, in a sentence. */
+export function nextPlacementText(next: NextPlacement): string {
+  return next.slot ? next.label : next.reason;
 }
 
 const SLOT_STATE: Record<SlotState, { text: string; tone: Tone }> = {

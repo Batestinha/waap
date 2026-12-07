@@ -1,12 +1,12 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, App, Button, Collapse, Input, Space, Typography } from 'antd';
+import { Alert, App, Button, Collapse, Input, Select, Space, Typography } from 'antd';
 import { ExternalLink, Play, Plus, Square } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { FactList, SettingRow, StatusLabel, type Tone } from '../../components/modern';
 import {
-  APP_NAMES, finished, isDeviceStatusView, ONBOARDING_BASE, PRIMARY_DEVICE_API, providerName,
-  type DeviceStatusView, type OnboardingState, type OnboardingView
+  APP_NAMES, finished, isDeviceStatusView, nextPlacementText, ONBOARDING_BASE, PRIMARY_DEVICE_API, providerName,
+  type DeviceStatusView, type OnboardingState, type OnboardingView, type PrimaryDeviceApp
 } from '../primaryDevice/primaryDeviceModel';
 
 export { APP_NAMES, finished, ONBOARDING_BASE, type OnboardingView, type PrimaryDeviceApp } from '../primaryDevice/primaryDeviceModel';
@@ -53,6 +53,7 @@ export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccou
   const [job, setJob] = useState<OnboardingView | null>(null);
   const [phoneNumber, setPhoneNumber] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [app, setApp] = useState<PrimaryDeviceApp | 'policy'>('policy');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -71,13 +72,15 @@ export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccou
   const start = useCallback(async () => {
     setBusy(true);
     try {
-      setJob(await api<OnboardingView>(BASE, { method: 'POST', bodyJson: { phoneNumber: phoneNumber.trim(), displayName: displayName.trim() } }));
+      setJob(await api<OnboardingView>(BASE, { method: 'POST', bodyJson: {
+        phoneNumber: phoneNumber.trim(), displayName: displayName.trim(), ...(app === 'policy' ? {} : { app })
+      } }));
     } catch (error) {
       message.error(errorMessage(error));
     } finally {
       setBusy(false);
     }
-  }, [message, phoneNumber, displayName]);
+  }, [message, phoneNumber, displayName, app]);
 
   if (!info) return <Typography.Paragraph type="secondary">Checking for a primary device…</Typography.Paragraph>;
   if (!info.available) return <>{props.manualLink}</>;
@@ -90,12 +93,19 @@ export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccou
         Enter the account's number. The primary device registers it if it does not hold it yet, then links every connection method by itself.
         You only type the code WhatsApp sends when it registers a new number.
       </Typography.Paragraph>
-      <DeviceRoomNote />
+      <DeviceRoomNote app={app} />
       <SettingRow label="WhatsApp number" help="With country code." stacked>
         <Input value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+351 912 345 678" inputMode="tel" aria-label="WhatsApp number" />
       </SettingRow>
       <SettingRow label="Name" help="The account's WhatsApp profile name, up to 25 characters." stacked>
         <Input value={displayName} maxLength={25} onChange={(event) => setDisplayName(event.target.value)} placeholder="Topo & Maré bot" aria-label="Name" />
+      </SettingRow>
+      <SettingRow label="WhatsApp app" help="Where the primary device registers a number it does not hold yet." stacked>
+        <Select value={app} onChange={setApp} aria-label="WhatsApp app" options={[
+          { value: 'policy', label: 'As the placement policy says' },
+          { value: 'business', label: 'WhatsApp Business' },
+          { value: 'whatsapp', label: 'WhatsApp' }
+        ]} />
       </SettingRow>
       <Button type="primary" block icon={<Play size={15} />} loading={busy} disabled={!phoneNumber.trim() || !displayName.trim()}
         onClick={() => void start()}>
@@ -112,10 +122,10 @@ export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccou
 }
 
 /**
- * Room for a new account on the primary device, and whether it can take one now: a new number goes to a free
- * WhatsApp Business place first. Says nothing when the device's record cannot be read.
+ * Room for a new account on the primary device, and where the placement policy puts the next one. Says nothing when
+ * the device's record cannot be read.
  */
-function DeviceRoomNote(): ReactElement | null {
+function DeviceRoomNote(props: { app: PrimaryDeviceApp | 'policy' }): ReactElement | null {
   const [status, setStatus] = useState<DeviceStatusView | null>(null);
   useEffect(() => {
     let live = true;
@@ -127,6 +137,14 @@ function DeviceRoomNote(): ReactElement | null {
     return <Alert type="warning" showIcon message="The primary device is offline" description={status.activity.text} />;
   }
   const room = status.capacity.filter((app) => app.free > 0).map((app) => `${app.free} in ${app.name}`);
+  if (status.placement && props.app === 'policy') {
+    const next = status.placement.next;
+    return <Alert type={next.slot ? 'info' : 'warning'} showIcon
+      message={next.slot ? `The next account goes to ${nextPlacementText(next)}.` : 'By the placement policy, no place can take another account.'}
+      description={[next.slot ? null : next.reason,
+        status.job ? `It is ${status.job.moveTo ? 'moving' : 'connecting'} ${status.job.displayName} now: connect this account when that finishes.` : null]
+        .filter(Boolean).join(' ') || undefined} />;
+  }
   if (!room.length) {
     return <Alert type="warning" showIcon message="The primary device has no free place for another account."
       description="Each WhatsApp app holds two accounts on each Android user. Link this account by hand, or free a place first." />;

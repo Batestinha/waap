@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PrimaryDeviceManagementService } from '../src/platform/operatorConsole/primaryDeviceManagement';
 import { OnboardingError, type OnboardingView, type WorkspaceLinkView } from '../src/platform/operatorConsole/primaryDeviceOnboarding';
+import { PLACEMENT_POLICY_KEY, PlacementPolicyStore } from '../src/platform/operatorConsole/primaryDevicePlacement';
 import { RELINK_STATE_KEY } from '../src/platform/operatorConsole/primaryDeviceRelinkSupervisor';
 
 const MAG = '351910000001';
@@ -25,8 +26,15 @@ function fake(options: {
   relinkState?: unknown;
   helloFails?: boolean;
   reachable?: boolean;
+  policy?: unknown;
 } = {}) {
   const calls: string[] = [];
+  let policyRow: { valueJson: unknown } | null = options.policy ? { valueJson: options.policy } : null;
+  const botSetting = {
+    findUnique: async (query: { where: { key: string } }) => (query.where.key === RELINK_STATE_KEY && options.relinkState ? { valueJson: options.relinkState }
+      : query.where.key === PLACEMENT_POLICY_KEY ? policyRow : null),
+    upsert: async (query: { update: { valueJson: unknown } }) => { policyRow = { valueJson: query.update.valueJson }; return {}; }
+  };
   let verify: { resolve: () => void; reject: (error: Error) => void } | undefined;
   let linked: { resolve: (devices: Array<{ name: string; status: string }>) => void } | undefined;
   const slots = (options.slots ?? [
@@ -48,15 +56,13 @@ function fake(options: {
       },
       whatsAppSession: {
         findUnique: async (query: { where: { id: string } }) => ({
-          'session-mag': { account: { phoneNumber: MAG }, runtimeBindings: [] },
-          'session-tb1': { account: null, runtimeBindings: [{ account: { phoneNumber: TB1 } }] },
+          'session-mag': { whatsAppAccountId: 'account-mag', account: { phoneNumber: MAG }, runtimeBindings: [] },
+          'session-tb1': { whatsAppAccountId: null, account: null, runtimeBindings: [{ whatsAppAccountId: 'account-tb1', account: { phoneNumber: TB1 } }] },
           'session-none': { account: null, runtimeBindings: [] }
         } as Record<string, unknown>)[query.where.id] ?? null
       },
       runtimeBinding: {},
-      botSetting: {
-        findUnique: async (query: { where: { key: string } }) => (query.where.key === RELINK_STATE_KEY && options.relinkState ? { valueJson: options.relinkState } : null)
-      }
+      botSetting
     } as never,
     device: {
       hello: async () => {
@@ -84,8 +90,10 @@ function fake(options: {
       running: () => options.running ?? null,
       latestFor: (number: string) => (options.running && number === TB1 ? options.running : null),
       recent: () => (options.running ? [options.running] : []),
-      workspaceLinking: () => options.workspaceLink ?? null
+      workspaceLinking: () => options.workspaceLink ?? null,
+      placement: new PlacementPolicyStore({ botSetting } as never, () => NOW)
     },
+    audit: { record: async (entry: { action: string }) => { calls.push(`audit ${entry.action}`); } },
     log: (line) => calls.push(`log ${line}`),
     now: () => NOW
   });
@@ -203,5 +211,49 @@ describe('primary device management', () => {
     await tick();
     expect((await f.service.account('session-mag')).linkedDevices).toMatchObject({ state: 'done', devices: [{ name: 'Bot platform', status: 'Active now' }] });
     await expect(f.service.startLinkedDevices('session-none')).rejects.toThrow('no number');
+  });
+
+  it('shows where new accounts go and what each Android user can still take (12-07)', async () => {
+    const { service } = fake({ policy: { appPreference: 'business', accountsPerApp: 2, accounts: { 'account-mag': { critical: 'Sign-in codes' } }, revision: 2, updatedAt: '2026-12-07T00:00:00.000Z' } });
+    const status = await service.status();
+    expect(status.device?.androidUsers).toEqual([
+      { id: 0, running: true, label: 'Android user 0 (owner)' },
+      { id: 10, running: true, label: 'Android user 10' }
+    ]);
+    expect(status.placement).toMatchObject({
+      appPreference: 'business', accountsPerApp: 2, revision: 2,
+      accounts: [{ whatsAppAccountId: 'account-mag', displayName: 'MAG', critical: 'Sign-in codes' }],
+      next: { slot: 'u0b2', label: 'WhatsApp Business on Android user 0 (owner)' },
+      nextCritical: { slot: 'u0b2' }
+    });
+    expect(status.placement?.users.map((user) => [user.id, user.apps.map((app) => `${app.app} ${app.used}/${app.limit} free ${app.free}`)])).toEqual([
+      [0, ['whatsapp 1/2 free 1', 'business 1/2 free 1']],
+      [10, ['whatsapp 0/2 free 0']]
+    ]);
+    const mag = await service.account('session-mag');
+    expect(mag.placement).toEqual({ critical: 'Sign-in codes', effectiveApp: 'business', revision: 2 });
+    expect(mag.androidUserLabel).toBe('Android user 0 (owner)');
+    // A critical account moves only to a user known to start with Android: user 0's WhatsApp has room.
+    expect(mag.moveTo).toEqual(['whatsapp']);
+  });
+
+  it("saves the policy and one account's placement, and refuses a save over a newer revision", async () => {
+    const { service, calls } = fake();
+    const placement = await service.updatePolicy({ appPreference: 'whatsapp', accountsPerApp: 1, revision: 0 });
+    // One WhatsApp account per app: the owner's WhatsApp holds TB1, and user 10's has no usable place.
+    expect(placement).toMatchObject({ appPreference: 'whatsapp', accountsPerApp: 1, revision: 1, next: { slot: null } });
+    expect(placement?.next.slot ? '' : placement?.next.reason).toContain('WhatsApp on Android user 0 (owner) holds 1 of the 1 account the policy allows.');
+    await expect(service.updatePolicy({ appPreference: 'business', accountsPerApp: 2, revision: 0 })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.updatePolicy({ appPreference: 'telegram', accountsPerApp: 2, revision: 1 })).rejects.toMatchObject({ statusCode: 400 });
+    const tb1 = await service.updateAccountPlacement('session-tb1', { app: 'business', otherApp: true, critical: '  Member sign-in codes ', revision: 1 });
+    expect(tb1.placement).toEqual({ app: 'business', otherApp: true, critical: 'Member sign-in codes', effectiveApp: 'business', revision: 2 });
+    const cleared = await service.updateAccountPlacement('session-tb1', { app: null, otherApp: false, critical: null, revision: 2 });
+    expect(cleared.placement).toEqual({ effectiveApp: 'whatsapp', revision: 3 });
+    await expect(service.updateAccountPlacement('session-none', { app: null, otherApp: false, critical: null, revision: 3 })).rejects.toMatchObject({ statusCode: 404 });
+    expect(calls.filter((call) => call.startsWith('audit'))).toEqual([
+      'audit operator_console.primary_device.placement_changed',
+      'audit operator_console.primary_device.account_placement_changed',
+      'audit operator_console.primary_device.account_placement_changed'
+    ]);
   });
 });

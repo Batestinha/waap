@@ -3,7 +3,7 @@ import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import type { AuditLogger } from '../audit/auditLog';
 import { primaryDeviceNumber, PrimaryDeviceRequestError, type PrimaryDeviceClient } from '../primaryDevice/client';
-import { slotHolding, slotTakesAccount, VERIFY_BY_SMS_FEATURE, type App, type Registration, type Slot } from '../../../packages/primary-device-protocol/src';
+import { slotHolding, VERIFY_BY_SMS_FEATURE, type App, type Hello, type Registration, type Slot } from '../../../packages/primary-device-protocol/src';
 import type { Lease } from '../../../packages/telephony-protocol/src';
 import { TelephonyRequestError, type TelephonyClient } from '../telephony/client';
 import { formattedPhoneNumber, normalizePhoneNumber } from '../whatsapp/accountService';
@@ -24,6 +24,7 @@ import {
   type WorkspaceLinker
 } from './primaryDeviceLinking';
 import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
+import { accountRequest, APP_NAMES, moveTargets, placeAccount, placementUsers, PlacementPolicyStore } from './primaryDevicePlacement';
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 
 /**
@@ -55,6 +56,8 @@ export interface OnboardingView {
   state: OnboardingState;
   /** Set when the job moves an account the device holds to the other WhatsApp app. */
   moveTo?: App | undefined;
+  /** The app an operator chose for this connection, instead of the placement policy's. */
+  app?: App | undefined;
   phoneNumber: string;
   displayName: string;
   /**
@@ -89,14 +92,21 @@ interface Job extends OnboardingView {
 
 const startSchema = z.object({
   phoneNumber: z.string().trim().min(6).max(32),
-  displayName: z.string().trim().min(1).max(25)
+  displayName: z.string().trim().min(1).max(25),
+  /** The app for this connection, instead of the placement policy's (or the account's own). */
+  app: z.enum(['whatsapp', 'business']).optional()
 }).strict();
 const codeSchema = z.object({ code: z.string().trim().regex(/^\d{3}[ -]?\d{3}$/) }).strict();
 const pinSchema = z.object({ pin: z.string().trim().regex(/^\d{6}$/) }).strict();
 const workspaceLinkSchema = z.object({ whatsAppSessionId: z.string().trim().min(1).max(128) }).strict();
-const moveSchema = z.object({ whatsAppSessionId: z.string().trim().min(1).max(128), app: z.enum(['whatsapp', 'business']) }).strict();
+const moveSchema = z.object({
+  whatsAppSessionId: z.string().trim().min(1).max(128),
+  app: z.enum(['whatsapp', 'business']),
+  /** The operator saw what depends on a critical account and moves it anyway. */
+  confirmCritical: z.boolean().optional()
+}).strict();
 
-export const APP_NAMES: Record<App, string> = { whatsapp: 'WhatsApp', business: 'WhatsApp Business' };
+export { APP_NAMES };
 
 /** Which WhatsApp app holds an account on the primary device, and where it could move. */
 export interface AccountAppView {
@@ -118,7 +128,9 @@ export class OnboardingError extends Error {
 }
 
 export interface PrimaryDeviceOnboardingDeps {
-  db: Pick<PrismaClient, 'whatsAppSession' | 'runtimeBinding' | 'whatsAppProviderLink' | 'whatsAppAccount'>;
+  db: Pick<PrismaClient, 'whatsAppSession' | 'runtimeBinding' | 'whatsAppProviderLink' | 'whatsAppAccount' | 'botSetting'>;
+  /** Where new and moving accounts go (primaryDevicePlacement.ts); shared with the device page. */
+  placement?: PlacementPolicyStore | undefined;
   links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'linkNewSession'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'register' | 'registration' | 'submitCode' | 'submitPin' | 'cancelRegistration' | 'linkCode'>;
   /**
@@ -163,9 +175,11 @@ export class PrimaryDeviceOnboardingService {
   private readonly relinkAfterMove = new Set<string>();
   private readonly clock: PrimaryDeviceClock;
   private readonly timings: PrimaryDeviceLinkTimings & { registrationPollMs: number; workspaceLinkMs: number; simReadyMs: number };
+  readonly placement: PlacementPolicyStore;
 
   constructor(private readonly deps: PrimaryDeviceOnboardingDeps) {
     this.clock = deps.clock ?? systemClock;
+    this.placement = deps.placement ?? new PlacementPolicyStore(deps.db, () => this.clock.now());
     // simReadyMs: switching the modem to the number's profile, and its network registering it, take up to a few minutes.
     this.timings = { ...DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS, registrationPollMs: 3_000, workspaceLinkMs: WORKSPACE_LINK_TIMEOUT_MS, simReadyMs: 5 * 60_000, ...deps.timings };
   }
@@ -176,7 +190,7 @@ export class PrimaryDeviceOnboardingService {
     const digits = normalizePhoneNumber(parsed.data.phoneNumber);
     const number = primaryDeviceNumber(digits);
     if (!digits || !number) throw new OnboardingError(400, 'Enter the account number with its country code, e.g. +351 912 345 678.');
-    return this.begin(digits, number, parsed.data.displayName);
+    return this.begin(digits, number, parsed.data.displayName, undefined, parsed.data.app);
   }
 
   /**
@@ -196,6 +210,11 @@ export class PrimaryDeviceOnboardingService {
     const digits = normalizePhoneNumber(account?.phoneNumber ?? '');
     const number = primaryDeviceNumber(digits);
     if (!digits || !number) throw new OnboardingError(404, 'The account has no number the primary device could move.');
+    const accountId = (await this.accountSession(number))?.whatsAppAccountId;
+    const critical = accountId ? (await this.placement.read()).accounts[accountId]?.critical : undefined;
+    if (critical && !parsed.data.confirmCritical) {
+      throw new OnboardingError(409, `This account is critical: ${critical}. It is offline for some minutes while it moves. Confirm the move to go on.`);
+    }
     const name = (account?.displayName ?? '').trim().slice(0, 25) || 'WhatsApp account';
     return this.begin(digits, number, name, parsed.data.app);
   }
@@ -218,8 +237,10 @@ export class PrimaryDeviceOnboardingService {
     }
     const slot = slotHolding(slots, number);
     if (!slot || slot.state !== 'registered') return { held: false, app: null, moveTo: [], move };
-    const moveTo = (['business', 'whatsapp'] as const).filter((app) => app !== slot.app && slots.some((s) => s.app === app && slotTakesAccount(slots, s)));
-    return { held: true, app: slot.app, moveTo, move };
+    const hello = await this.deps.device.hello().catch(() => null);
+    const policy = await this.placement.read();
+    const request = accountRequest(policy, (await this.accountSession(number))?.whatsAppAccountId);
+    return { held: true, app: slot.app, moveTo: moveTargets(slots, placementUsers(hello, slots), policy, slot, request.critical), move };
   }
 
   /**
@@ -283,7 +304,7 @@ export class PrimaryDeviceOnboardingService {
     return link ? { ...link } : null;
   }
 
-  private begin(digits: string, number: string, displayName: string, moveTo?: App): OnboardingView {
+  private begin(digits: string, number: string, displayName: string, moveTo?: App, app?: App): OnboardingView {
     const active = [...this.jobs.values()].find((job) => !isFinished(job.state));
     if (active) throw new OnboardingError(409, `The primary device is ${active.moveTo ? 'moving' : 'connecting'} ${active.displayName}. Wait until it finishes or cancel it.`);
     if (this.linkingWorkspace()) throw new OnboardingError(409, 'The primary device is linking a WhatsApp Web workspace. Wait until it finishes.');
@@ -292,6 +313,7 @@ export class PrimaryDeviceOnboardingService {
       id: randomUUID(),
       state: 'checking',
       ...(moveTo ? { moveTo } : {}),
+      ...(app ? { app } : {}),
       phoneNumber: formattedPhoneNumber(digits) ?? digits,
       number,
       displayName,
@@ -478,26 +500,43 @@ export class PrimaryDeviceOnboardingService {
       if (slot?.state === 'registered') return;
       if (slot?.state === 'banned') throw new OnboardingError(409, 'WhatsApp has banned this number on the primary device.');
     }
+    const target = await this.target(job, hello, slots, slot);
     try {
       await this.takeSimLease(job);
-      await this.registerAndWait(job, slot, Boolean(job.simReady && hello.features?.includes(VERIFY_BY_SMS_FEATURE)));
+      await this.registerAndWait(job, target, Boolean(job.simReady && hello.features?.includes(VERIFY_BY_SMS_FEATURE)));
     } finally {
       await this.releaseSimLease(job);
     }
   }
 
-  private async registerAndWait(job: Job, slot: Slot | undefined, verifyBySms: boolean): Promise<void> {
+  /**
+   * The slot the number registers in: where WhatsApp logged it out (it registers there again), else the one the
+   * placement policy picks for the account (a move: in the app it moves to, the Android user it leaves first).
+   */
+  private async target(job: Job, hello: Hello, slots: Slot[], held: Slot | undefined): Promise<Slot> {
+    if (!job.moveTo && held?.state === 'logged-out') return held;
+    const policy = await this.placement.read();
+    const request = accountRequest(policy, (await this.accountSession(job.number))?.whatsAppAccountId, job.moveTo ?? job.app);
+    const placed = placeAccount(slots, placementUsers(hello, slots), policy, {
+      ...request,
+      ...(job.moveTo ? { otherApp: false, nearUser: held?.androidUser } : {})
+    });
+    if (!placed.slot) throw new OnboardingError(409, placed.reason);
+    return placed.slot;
+  }
+
+  private async registerAndWait(job: Job, slot: Slot, verifyBySms: boolean): Promise<void> {
     this.update(job, { state: 'registering' });
     let registration: Registration;
     try {
       // A move reads WhatsApp's code in the app the number leaves: no SMS to ask for.
       registration = job.moveTo
-        ? await this.deps.device.register(job.number, job.displayName, undefined, job.moveTo)
-        : await this.deps.device.register(job.number, job.displayName, slot?.state === 'logged-out' ? slot.key : undefined, undefined, verifyBySms ? 'sms' : undefined);
+        ? await this.deps.device.register(job.number, job.displayName, slot.key)
+        : await this.deps.device.register(job.number, job.displayName, slot.key, undefined, verifyBySms ? 'sms' : undefined);
       if (job.moveTo) this.relinkAfterMove.add(job.number);
     } catch (error) {
       if (error instanceof PrimaryDeviceRequestError && error.status === 409) {
-        throw new OnboardingError(409, job.moveTo ? `The primary device has no free ${APP_NAMES[job.moveTo]} slot.` : 'The primary device has no free WhatsApp slot for another account.');
+        throw new OnboardingError(409, `The primary device refused ${APP_NAMES[slot.app]} place ${slot.key} (${redactedErrorMessage(error)}). Check the device, then try again.`);
       }
       throw error;
     }
@@ -619,7 +658,6 @@ export class PrimaryDeviceOnboardingService {
     if (!slots.some((s) => s.app === app)) {
       throw new OnboardingError(409, `The primary device has no ${APP_NAMES[app]} slots. Install the app there and release a sidecar that supports it.`);
     }
-    if (!slots.some((s) => s.app === app && slotTakesAccount(slots, s))) throw new OnboardingError(409, `The primary device has no free ${APP_NAMES[app]} slot.`);
     // The business name is the account's WhatsApp name now.
     if (slot.profileName?.trim()) this.update(job, { displayName: slot.profileName.trim().slice(0, 25) });
   }

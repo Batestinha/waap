@@ -1,7 +1,8 @@
 # Primary device pool: placement, density and app preference
 
-Status: proposal (2026-12-06). Nothing here is built yet. The measurements are real; the open questions at
-the end list what is still unverified.
+Status: build step 1 is built (2026-12-07): the placement policy, its console page, the app preference with
+a per-account override, critical accounts and the capacity view (see "What step 1 builds" below). Steps 2-4
+wait for the open questions at the end. The measurements are real.
 
 The primary device (`ops/primary-device`) holds the WhatsApp registration of every bot account. The bots
 themselves run as linked devices, so the primary only has to be up for linking, relinking and WhatsApp's
@@ -122,6 +123,26 @@ memory used against the budget. Placement refusals appear there with their reaso
    stopped user holding a spare test account, checked daily.
 5. Where does `fw.max_users` persist on Waydroid? Waydroid's base properties file is the likely place; verify it
    survives a restart.
+
+## What step 1 builds
+
+- The policy is one console setting (`primaryDevice.placement.v1`), edited on the Primary device page under
+  "Where new accounts go": `appPreference` and `accountsPerApp`. An account's own entry (its app, whether it
+  may go to the other app when its own is full, and whether it is critical with what depends on it) is edited
+  on the account's Primary device panel. Saves carry a revision, so two operators cannot overwrite each other.
+- The console picks the slot of every new connection and move, and names it to the sidecar. A number WhatsApp
+  logged out registers again where it was. Connect account may choose the app for one connection.
+- Users are tried owner, work profile, clone profile, then running secondary users; a move tries the user the
+  number leaves first. Stopped users take no account yet (step 3).
+- The sidecar reports each Android user's kind (from `pm list users` flags) and installed apps (from
+  `dumpsys package`), and adds slots for apps it finds; `PRIMARY_DEVICE_BUSINESS_USERS` is only a first guess.
+  Until it does, user 0 counts as the owner and other users' kind is unknown, so a critical account stays on
+  user 0.
+- The capacity view lists each user's kind, whether it runs and starts with Android, and per app the accounts
+  held against the policy's limit, with the reason when it takes no more. Memory is not shown: there is no
+  budget to show it against until users are started and created (step 3).
+- Not in step 1: `usersPerDevice`, `runningUsersPerDevice`, the memory budget, `hostMemoryFloor` and
+  `maxDevices`, which only matter once the service starts and creates users and devices.
 
 ## Build order
 

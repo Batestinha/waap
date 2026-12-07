@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, renameSync, statSync } from 'node:fs';
 import {
+  androidUserKind,
   redactNumbers,
   type App,
   type Hello,
@@ -235,10 +236,17 @@ export class PrimaryDeviceService {
     if (reachable) {
       booted = (await this.adb.shell(['getprop', 'sys.boot_completed']).catch(() => null))?.stdout.trim() === '1';
       const users = (await this.adb.shell(['pm', 'list', 'users']).catch(() => null))?.stdout ?? '';
-      androidUsers = [...users.matchAll(/UserInfo\{(\d+):[^}]*\}( running)?/g)].map((m) => ({ id: Number(m[1]), running: Boolean(m[2]) }));
-      const version = async (pkg: string) => /versionName=(\S+)/.exec((await this.adb.shell(['dumpsys', 'package', pkg]).catch(() => null))?.stdout ?? '')?.[1] ?? null;
-      whatsappVersion = await version('com.whatsapp');
-      businessVersion = await version('com.whatsapp.w4b');
+      const packages = {
+        whatsapp: (await this.adb.shell(['dumpsys', 'package', 'com.whatsapp']).catch(() => null))?.stdout ?? null,
+        business: (await this.adb.shell(['dumpsys', 'package', 'com.whatsapp.w4b']).catch(() => null))?.stdout ?? null
+      };
+      const version = (dump: string | null) => /versionName=(\S+)/.exec(dump ?? '')?.[1] ?? null;
+      whatsappVersion = version(packages.whatsapp);
+      businessVersion = version(packages.business);
+      const installed = installedApps(packages);
+      androidUsers = parseAndroidUsers(users).map((user) => ({ ...user, ...(installed ? { apps: installed.get(user.id) ?? [] } : {}) }));
+      // A user the device shows with WhatsApp Business (or WhatsApp) installed gets its slots.
+      if (installed) this.inventory.addApps([...installed].flatMap(([androidUser, apps]) => apps.map((app) => ({ androidUser, app }))));
     }
     return {
       protocols: [1],
@@ -565,4 +573,29 @@ export class PrimaryDeviceService {
     this.journal('registration', 'canceled', `slot ${job.slot}`);
     return this.view(job);
   }
+}
+
+/** `pm list users`: UserInfo{<id>:<name>:<hex flags>} [running]. The name may hold colons; the flags are the last field. */
+export function parseAndroidUsers(output: string): Hello['device']['androidUsers'] {
+  return [...output.matchAll(/UserInfo\{(\d+):.*?:([0-9a-fA-F]+)\}( running)?/g)].map((m) => {
+    const id = Number(m[1]);
+    return { id, running: Boolean(m[3]), kind: androidUserKind(id, Number.parseInt(m[2]!, 16)) };
+  });
+}
+
+/**
+ * The WhatsApp apps installed for each Android user, from `dumpsys package`'s per-user lines (`User 10: … installed=true`).
+ * Null when either package could not be read: the inventory then keeps what it has.
+ */
+export function installedApps(dumps: Record<App, string | null>): Map<number, App[]> | null {
+  if (dumps.whatsapp === null || dumps.business === null) return null;
+  const result = new Map<number, App[]>();
+  for (const app of ['whatsapp', 'business'] as const) {
+    for (const m of dumps[app]!.matchAll(/^\s*User (\d+): [^\n]*?\binstalled=(true|false)/gm)) {
+      const user = Number(m[1]);
+      if (m[2] === 'true') result.set(user, [...(result.get(user) ?? []), app]);
+      else if (!result.has(user)) result.set(user, []);
+    }
+  }
+  return result;
 }

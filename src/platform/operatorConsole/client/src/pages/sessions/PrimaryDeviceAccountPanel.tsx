@@ -5,6 +5,7 @@ import { ArrowRightLeft, Link2, List } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';
 import { OnboardingJobPanel } from './PrimaryDeviceConnect';
+import { AccountPlacementBlock } from '../primaryDevice/PlacementSection';
 import {
   androidUserLabel, appName, finished, PRIMARY_DEVICE_API, providerName, relinkText, slotState,
   type DeviceAccountView, type OnboardingView, type PrimaryDeviceApp
@@ -70,7 +71,11 @@ export function PrimaryDeviceAccountPanel(props: {
   const move = async (app: PrimaryDeviceApp) => {
     setMoving(true);
     try {
-      props.onJob(await api<OnboardingView>(`${PRIMARY_DEVICE_API}/move`, { method: 'POST', bodyJson: { whatsAppSessionId: props.sessionId, app } }));
+      props.onJob(await api<OnboardingView>(`${PRIMARY_DEVICE_API}/move`, {
+        method: 'POST',
+        // The confirmation named what depends on a critical account.
+        bodyJson: { whatsAppSessionId: props.sessionId, app, ...(view.placement?.critical ? { confirmCritical: true } : {}) }
+      }));
     } catch (error) {
       message.error(errorMessage(error));
     } finally {
@@ -95,7 +100,7 @@ export function PrimaryDeviceAccountPanel(props: {
     {view.problem ? <Alert type="warning" showIcon message={view.problem} /> : null}
     {slot ? <FactList facts={[
       { label: 'WhatsApp app', value: appName(slot.app) },
-      { label: 'Android user', value: androidUserLabel(slot.androidUser) },
+      { label: 'Android user', value: androidUserLabel(slot.androidUser, view.androidUserLabel) },
       { label: 'On the device', value: state.text },
       { label: 'Last read from the device', value: slot.checkedAt ? formatWhen(slot.checkedAt) : 'Never' },
       { label: 'Place', value: slot.key, technical: true }
@@ -113,6 +118,8 @@ export function PrimaryDeviceAccountPanel(props: {
       {view.moveTo.map((app) => <Popconfirm key={app}
         title={`Move the account to ${appName(app)}?`}
         description={<div className="primary-device-confirm">
+          {view.placement?.critical ? <Alert type="warning" showIcon message={`Critical account: ${view.placement.critical}.`}
+            description="It is offline for some minutes while it moves." className="primary-device-confirm-critical" /> : null}
           The primary device registers the number in {appName(app)}. WhatsApp then logs out every linked device:
           the bots and the console's WhatsApp Web are offline for some minutes while the primary device links them again.
           The chat history on the primary device stays in {view.app ? appName(view.app) : 'the app it leaves'}.
@@ -128,6 +135,7 @@ export function PrimaryDeviceAccountPanel(props: {
         </Button>
       </Popconfirm>
     </Space> : null}
+    {view.placement ? <AccountPlacementBlock sessionId={props.sessionId} placement={view.placement} reload={props.reload} /> : null}
     <LinkedDevices view={view} />
     <AutomaticRelinks view={view} />
   </Section>;
