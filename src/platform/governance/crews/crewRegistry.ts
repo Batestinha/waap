@@ -293,10 +293,6 @@ export class CrewRegistry {
   }
 
   /**
-   * After a worker took over the employer's communities ("Move a community"), it becomes the employer and the
-   * old employer becomes a standby worker. Refused while the old employer still owns a community.
-   */
-  /**
    * Takes a crew bot out of a crew role by hand, or puts it back (Bot crews page). While out, it answers the crew
    * relay not ready for the role, so the relay sends the role's requests to another ready crew bot, or to none.
    */
@@ -334,6 +330,10 @@ export class CrewRegistry {
     return result;
   }
 
+  /**
+   * After a worker took over the employer's communities ("Move a community"), it becomes the employer and the
+   * old employer becomes a standby worker. Refused while the old employer still owns a community.
+   */
   async swapEmployer(input: { crewId: string; workerBindingId: string; reason: string; actor: string }) {
     const document = await readCrews(this.db);
     const crew = this.requireCrew(document, input.crewId);
