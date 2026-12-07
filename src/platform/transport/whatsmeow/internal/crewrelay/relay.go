@@ -90,11 +90,12 @@ func New(role RoleConfig, options Options) (*Relay, error) {
 	}
 	transport := options.Transport
 	if transport == nil {
+		// A fresh loopback connection for every request: a bot that is gone then always shows as a refused dial
+		// (safe to send elsewhere), never as a pooled connection that dies after the request was written.
 		transport = &http.Transport{
 			Proxy:                 nil,
-			DialContext:           (&net.Dialer{Timeout: time.Second, KeepAlive: 30 * time.Second}).DialContext,
-			MaxIdleConnsPerHost:   8,
-			IdleConnTimeout:       60 * time.Second,
+			DialContext:           (&net.Dialer{Timeout: time.Second}).DialContext,
+			DisableKeepAlives:     true,
 			ResponseHeaderTimeout: 60 * time.Second,
 			DisableCompression:    true,
 		}
@@ -353,6 +354,10 @@ func (r *Relay) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			dialFailed := isDialError(err)
 			if dialFailed {
 				r.markDown(candidate, "refused a connection")
+			} else {
+				// It took the connection and then failed (a container port whose app is not listening drops it):
+				// the request may have reached it, so it is not sent elsewhere, but the next one is.
+				r.markDown(candidate, "failed a request")
 			}
 			// Nothing reached the bot (or the request is a read): another bot may take it.
 			if !last && (dialFailed || idempotent) && request.Context().Err() == nil {

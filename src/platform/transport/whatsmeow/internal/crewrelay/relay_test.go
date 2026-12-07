@@ -24,6 +24,7 @@ type fakeBot struct {
 	answerAs   string
 	status     int
 	unclaimed  bool
+	hangUp     bool
 	received   []receivedRequest
 	server     *httptest.Server
 }
@@ -57,6 +58,14 @@ func (b *fakeBot) serve(writer http.ResponseWriter, request *http.Request) {
 	body, _ := io.ReadAll(request.Body)
 	b.received = append(b.received, receivedRequest{request.Method, request.URL.RequestURI(), string(body),
 		request.Header.Get(RelayHeader), request.Host})
+	if b.hangUp {
+		// Like a published container port whose app is not listening: the connection is taken, then dropped.
+		connection, _, err := writer.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = connection.Close()
+		}
+		return
+	}
 	if b.unclaimed {
 		writer.Header().Set(RetryHeader, "unclaimed")
 	}
@@ -184,6 +193,25 @@ func TestADownEmployerIsSkippedAtOnce(t *testing.T) {
 	}
 	if relay.Status().Serving != "bot-standby" {
 		t.Fatalf("a refused connection must switch at once")
+	}
+}
+
+func TestADroppedRequestIsNotResentButTheNextGoesToTheStandby(t *testing.T) {
+	employer := newFakeBot(t, "bot-employer", 0)
+	standby := newFakeBot(t, "bot-standby", 1)
+	relay, _ := newRelay(t, []*fakeBot{employer, standby}, "")
+	employer.set(func(b *fakeBot) { b.hangUp = true })
+
+	response := send(t, relay, http.MethodPost, "/v1/codes", `{"code":"a"}`)
+	if response.Code != http.StatusBadGateway || len(standby.requests()) != 0 {
+		t.Fatalf("a request the employer may have taken must not be sent again (status %d)", response.Code)
+	}
+	if relay.Status().Serving != "bot-standby" {
+		t.Fatalf("after a dropped request the standby must serve")
+	}
+	response = send(t, relay, http.MethodPost, "/v1/codes", `{"code":"b"}`)
+	if response.Code != http.StatusNoContent || len(standby.requests()) != 1 {
+		t.Fatalf("the next request must go to the standby (status %d)", response.Code)
 	}
 }
 

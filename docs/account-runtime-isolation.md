@@ -228,7 +228,8 @@ loopback port and asks every listed bot every 2 seconds:
 - it tries the next bot only when a request was certainly not taken: the
   connection was refused, or the bot answered 503 with
   `wabp-crew-retry: unclaimed`. Any other answer is passed on as it is, so a
-  login code is never sent twice;
+  login code is never sent twice. A bot that fails a request in any other way
+  is taken out at once, so the next request goes to the standby;
 - it answers `/health` and `/.well-known/wabp-crew-relay` (who serves now)
   itself, and refuses `/internal/`;
 - a file named after a bot's binding id in its drain directory takes that bot
