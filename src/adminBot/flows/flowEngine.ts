@@ -4228,8 +4228,6 @@ const templateMentionsSchema = z.object({
 }).strict();
 const resolvedTemplateMessageSchema = templateMentionsSchema.extend({ text: z.string() });
 
-/** Set once a person typed at a native control: the rest of their session uses text, which their device shows. */
-
 function withNewPromptDelivery(
   state: FlowState,
   status: FlowStepPromptDelivery['status'],
