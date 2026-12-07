@@ -137,11 +137,24 @@ pixels of it, uncovered), and every header button must sit inside the pane and
 take a click. No message bubble may leave the pane, no reply-button label may be
 clipped, and no bubble may cover its sender's picture. A WhatsApp Business chat
 header keeps about 280 pixels for its buttons. In one pane, the adapter gives the
-name its own row when both do not fit, and lets the buttons wrap. Message rows
-lose the desktop's side gutters (62 and 57 pixels), keeping 58 on the left in
-chats that show sender pictures. Fixed-width bubbles (an image, reply buttons:
+name its own row when both do not fit, and lets the buttons wrap. Below 300
+pixels it narrows the header's side padding and draws the buttons at 90%, so
+WhatsApp Business's group and 1:1 headers (235 and 242 pixels of buttons) keep
+them in one row under the name. Message rows lose the desktop's side gutters (62
+and 57 pixels), keeping 58 on the left in chats that show sender pictures. The
+list mounts only the pictures in view, so once a chat has shown one, the adapter
+keeps that gutter until another chat opens; otherwise every bubble moved 46
+pixels sideways while scrolling. Fixed-width bubbles (an image, reply buttons:
 336 pixels) shrink to the pane, and reply-button labels wrap. The fixture
 group's shared image is a fixed-width bubble, so each run exercises this check.
+
+At each size the journey also hovers the newest bubble in view. WhatsApp shows
+React and Forward beside the bubble, past the edge of a phone-width pane. The
+adapter moves them just inside the pane, onto the bubble's top edge and below
+the header. They stay part of the bubble, so the pointer keeps them open on its
+way there. The check needs each React button inside the pane, below the header,
+and taking a click. A chat that shows no such buttons within three seconds is
+not checked.
 
 For each configured fixture, the live monitor searches the chat list, opens
 in-chat search, checks the poll composer and sticker picker, and previews a

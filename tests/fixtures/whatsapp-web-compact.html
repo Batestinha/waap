@@ -45,8 +45,14 @@
   .chat-tools .gap { width:1px;height:24px;background:#40515b }
   .chat-rows { padding:12px 0 } .msg-row { display:flex;flex-direction:column;padding-block:2px;padding-inline:62px 57px } .msg-row.out { align-items:flex-end }
   .msg-wrap { position:relative } .msg-avatar { position:absolute;inset-inline-start:22px;top:2px } .msg-avatar [role="button"] { width:28px;height:28px;border-radius:50%;background:#53bdeb }
-  .msg { position:relative;background:#005c4b;border-radius:8px;overflow:hidden } .msg p { margin:0;padding:8px 12px } .msg-wide { width:336px }
+  .msg { position:relative;background:#005c4b;border-radius:8px } .msg p { margin:0;padding:8px 12px } .msg-wide { width:336px }
   .msg [data-testid="image-thumb"] { max-width:100%;background:#2a3942 }
+  /* A message's hover actions as WhatsApp mounts them (12-07): beside the bubble's free side, centred on it. */
+  .hover-bar { position:absolute;top:calc(50% - 13px);inset-inline-start:calc(100% - 1px);width:109px;height:26px;display:flex;gap:6px;padding-inline:4px;box-sizing:border-box }
+  .out .hover-bar { inset-inline:auto calc(100% - 1px);flex-direction:row-reverse }
+  /* WhatsApp draws a bubble's body at z-index 200 (12-07), over anything else the bubble holds. */
+  .msg > :not(.hover-bar) { position:relative;z-index:200 }
+  .hover-bar > [role="button"] { width:26px;height:26px;border-radius:50%;background:#2a3942 }
   .msg button { display:flex;justify-content:center;width:100%;padding:12px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:0;border-width:1px 0 0 }
   .msg button > div { display:flex;align-items:center;flex:0 1 auto;min-width:0;margin:0 4px } .msg button svg { flex:none;margin:0 5px }
   #biz-drawer .biz-columns { position:absolute;left:64px;top:0;height:100%;display:flex }
@@ -99,6 +105,15 @@
       '<div role="row"><div data-testid="conv-msg-fixture-choice"><div class="msg-row out"><div data-testid="msg-container" class="msg msg-wide">' +
       '<p><b>Choose</b><br>How should the synthetic walk be planned?</p>' + reply('Ask the group first') + reply('Skip the question and plan the whole walk now') + reply('Go back') +
       '</div></div></div></div></div><footer><textarea></textarea></footer></div>';
+    for (const bubble of pane.querySelectorAll('[data-testid="msg-container"]')) {
+      bubble.onmouseenter = () => {
+        if (bubble.querySelector('.hover-bar')) return;
+        bubble.insertAdjacentHTML('beforeend', '<div class="hover-bar"><div role="button" aria-label="Forward media"></div>' +
+          '<div data-testid="reaction-entry-point" role="button" aria-label="React"></div></div>');
+        bubble.querySelector('[data-testid="reaction-entry-point"]').onclick = () => { document.body.dataset.reacted = 'yes'; };
+      };
+      bubble.onmouseleave = () => bubble.querySelector('.hover-bar')?.remove();
+    }
     pane.querySelector('header button').onclick = () => {
       drawer.classList.add('open');
       drawer.dataset.testid = 'drawer-right';

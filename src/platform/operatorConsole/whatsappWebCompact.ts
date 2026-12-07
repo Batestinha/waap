@@ -183,14 +183,32 @@ html[data-wabp-compact="ready"] [data-wabp-part="panes"] {
   html[data-wabp-compact="ready"] #main header[data-testid="conversation-header"] > :last-child > * > * {
     margin-inline: 0 !important;
   }
+  /* At 240px those buttons (235px on WhatsApp Business, 242px in a 1:1 Business chat) took two rows under the name:
+     a 132px header in a 340px viewer (12-07). Narrower side padding and slightly smaller buttons keep them in one row;
+     a header with even more buttons still wraps. */
+  @media (max-width: 300px) {
+    html[data-wabp-compact="ready"] #main header[data-testid="conversation-header"] { padding-inline: 4px !important; }
+    html[data-wabp-compact="ready"] #main header [data-testid="conversation-info-header"] {
+      margin-inline-start: -4px !important; padding-inline-start: 4px !important;
+    }
+    html[data-wabp-compact="ready"] #main header[data-testid="conversation-header"] > :last-child { zoom: 0.9; }
+  }
   /* Message rows keep the desktop's side gutters (62px and 57px), ~220px for a bubble in a phone-width pane.
      Fixed-width bubbles (images, reply buttons: 336px) then left the pane, an outgoing one past its left edge. */
   html[data-wabp-compact="ready"] #main [role="row"] :has(> [data-testid="msg-container"]) {
     padding-left: 12px !important; padding-right: 12px !important;
   }
-  /* A group shows each sender's picture in the leading gutter (22px to 50px): keep room for it and the bubble's tail. */
-  html[data-wabp-compact="ready"] #main:has([data-testid="group-chat-profile-picture"]) [role="row"] :has(> [data-testid="msg-container"]) {
+  /* A group shows each sender's picture in the leading gutter (22px to 50px): keep room for it and the bubble's tail.
+     The script keeps data-wabp-senders while that chat stays open: a stretch with no picture mounted (only your own
+     messages) would otherwise move every bubble 46px sideways. */
+  html[data-wabp-compact="ready"] #main:is([data-wabp-senders], :has([data-testid="group-chat-profile-picture"])) [role="row"] :has(> [data-testid="msg-container"]) {
     padding-inline-start: 58px !important;
+  }
+  /* A message's hover actions (React, Forward) sit beside its bubble, past the pane's edge beside a phone-width bubble
+     (12-07). The script measures them and moves them just inside, onto the bubble's top edge. There they overlap the
+     bubble, whose body WhatsApp draws at z-index 200; the list still clips them below the header. */
+  html[data-wabp-compact="ready"] #main [data-testid="msg-container"] > [data-wabp-bar-fit] {
+    translate: var(--wabp-bar-shift, 0px) var(--wabp-bar-drop, 0px) !important; z-index: 1000 !important;
   }
   html[data-wabp-compact="ready"] #main [data-testid="msg-container"] { max-width: 100% !important; }
   /* Reply buttons keep a label on one line and clip it at the bubble's edge: wrap it in a narrower bubble. */
@@ -303,6 +321,33 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
         menu.style.setProperty('--wabp-menu-drop', (top < 0 ? 4 - top : 0) + 'px');
       }
     };
+    // A message's hover actions are a child of its bubble, placed past the bubble's free edge: outside a phone-width
+    // pane. Move them just inside the pane, onto the bubble's top edge (above it, below the chat header). They stay
+    // part of the bubble, so the pointer keeps them open on its way there.
+    const fitBars = main => {
+      if (!main) return;
+      const pane = main.getBoundingClientRect();
+      const header = main.querySelector('header')?.getBoundingClientRect();
+      for (const entry of main.querySelectorAll('[data-testid="msg-container"] > * [data-testid="reaction-entry-point"]')) {
+        const bar = entry.closest('[data-testid="msg-container"] > *');
+        const rect = bar.getBoundingClientRect();
+        if (!rect.width) continue;
+        const fitted = bar.hasAttribute('data-wabp-bar-fit');
+        const shifted = fitted ? getComputedStyle(bar).translate.split(' ').map(value => parseFloat(value) || 0) : [0, 0];
+        const left = rect.left - shifted[0], top = rect.top - (shifted[1] || 0);
+        if (innerWidth > 760 || (left >= pane.left - 1 && left + rect.width <= pane.right + 1)) {
+          if (fitted) bar.removeAttribute('data-wabp-bar-fit');
+          continue;
+        }
+        const bubble = bar.parentElement.getBoundingClientRect();
+        const x = Math.max(pane.left + 4, Math.min(left, pane.right - rect.width - 4));
+        const y = Math.max(header ? header.bottom + 2 : pane.top, bubble.top - rect.height + 6);
+        bar.style.setProperty('--wabp-bar-shift', (x - left) + 'px');
+        bar.style.setProperty('--wabp-bar-drop', (y - top) + 'px');
+        if (!fitted) bar.setAttribute('data-wabp-bar-fit', '');
+      }
+    };
+    let senderChat = null;
     // The decision is kept: once tagged, this stylesheet itself stretches the host.
     const modals = new WeakSet();
     const nativeModal = (dialog, content) => {
@@ -436,6 +481,11 @@ export const WHATSAPP_WEB_COMPACT_SOURCE = String.raw`
       root.setAttribute('data-wabp-chat', String(Boolean(main)));
       root.setAttribute('data-wabp-compact', 'ready');
       fitMenus();
+      fitBars(main);
+      // Once a chat has shown a sender's picture, keep its gutter until another chat opens.
+      const chatName = main && main.querySelector('header [data-testid="conversation-info-header-chat-title"]')?.textContent;
+      if (chatName && main.querySelector('[data-testid="group-chat-profile-picture"]')) senderChat = chatName;
+      if (main) main.toggleAttribute('data-wabp-senders', Boolean(chatName) && senderChat === chatName);
       send('ready', Boolean(main));
     };
     const schedule = () => { if (!pending) pending = setTimeout(inspect, 120); };

@@ -24,48 +24,124 @@ export async function openSearchedChat(page: Page, row: string, opened: (timeout
 /**
  * The open chat at the compact sizes: its name shows beside the header's buttons, each button is inside the pane and
  * takes a click there, no message bubble or reply-button label leaves the pane, and a bubble never covers its
- * sender's picture. On 12-07 a WhatsApp Business header left its title 9px at phone width, and 336px bubbles (an
- * image, reply buttons) left the pane past both edges.
+ * sender's picture, and a message's hover actions are inside the pane. On 12-07 a WhatsApp Business header left its
+ * title 9px at phone width, 336px bubbles (an image, reply buttons) left the pane past both edges, and React and
+ * Forward appeared past the pane's edge.
  */
 export async function checkOpenChatFits(page: Page, chat: string, setStage?: (name: string) => void): Promise<void> {
   for (const size of compactSizes) {
     setStage?.(chat + ' at ' + size.width + ' × ' + size.height);
     await page.setViewport(browserViewportForDisplay(size));
-    // No named functions in page code: tsx wraps them in a __name helper the page lacks.
-    await page.waitForFunction(() => {
-      const pane = document.querySelector('#main')?.getBoundingClientRect();
-      const header = document.querySelector('#main header');
-      const title = header?.querySelector('[data-testid="conversation-info-header-chat-title"]');
-      if (!pane || !header || !(title instanceof HTMLElement)) return false;
-      const name = title.getBoundingClientRect();
-      const buttons = Array.from(header.querySelectorAll('button, [role="button"]'))
-        .filter(el => !el.closest('[data-testid="conversation-info-header"]') && el.getBoundingClientRect().width > 0);
-      const bubbles = Array.from(document.querySelectorAll('#main [data-testid="msg-container"]'))
-        .map(el => el.getBoundingClientRect()).filter(r => r.width > 0);
-      return [name, ...buttons.map(el => el.getBoundingClientRect()), ...bubbles]
-        .every(r => r.width > 0 && r.left >= pane.left - 1 && r.right <= pane.right + 1) &&
-        // The whole name or enough of it to read, not covered by the buttons. scrollWidth is rounded: a name drawn
-        // 90.59px wide has 91 (the live viewer's dark theme, 12-07), so allow the same pixel as the bounds above.
-        name.width + 1 >= Math.min(96, title.scrollWidth) && Boolean(title.closest('[data-testid="conversation-info-header"]')
-          ?.contains(document.elementFromPoint(name.x + Math.min(name.width / 2, 24), name.y + name.height / 2))) &&
-        buttons.length > 0 && buttons.every(el => {
-          const r = el.getBoundingClientRect();
-          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-        }) &&
-        Array.from(document.querySelectorAll('#main [data-testid="msg-container"] button'))
-          .filter(el => Array.from(el.querySelectorAll('svg title')).some(icon => icon.textContent === 'ic-reply'))
-          .every(el => el.scrollWidth <= el.clientWidth + 1) &&
-        Array.from(document.querySelectorAll('#main [data-testid="group-chat-profile-picture"]')).every(el => {
-          const r = el.getBoundingClientRect();
-          const x = r.x + r.width / 2, y = r.y + r.height / 2;
-          // Only the pictures in view can be hit; the others scrolled away.
-          return r.width === 0 || y < pane.top || y > pane.bottom || el.contains(document.elementFromPoint(x, y)) ||
-            !document.elementFromPoint(x, y)?.closest('[data-testid="msg-container"]');
-        });
-    });
+    await waitWithReason(page, openChatProblem, 'Open chat');
+    await checkHoverActions(page);
   }
   await page.setViewport(browserViewportForDisplay(compactSizes[0]));
 }
+
+/** Wait until `problem` (page code) finds nothing wrong; on timeout, fail with the problem it names. */
+async function waitWithReason(page: Page, problem: (explain: boolean) => string | boolean, label: string): Promise<void> {
+  await page.waitForFunction(problem, {}, false).catch(async (error: Error) => {
+    const reason = await page.evaluate(problem, true).catch(() => '');
+    throw new Error(reason ? label + ': ' + String(reason) : error.message);
+  });
+}
+
+// Page code: with explain false, whether the open chat fits; with explain true, the first thing that does not, or ''.
+// Geometry, test ids and roles only, never text. No named functions inside: tsx wraps a named function, even an
+// arrow assigned to a const, in a __name helper the page lacks, so the helpers are taken from array literals.
+const openChatProblem = (explain: boolean): string | boolean => {
+  const done = ([(problem: string) => explain ? problem : problem === ''] as const)[0];
+  const what = ([(el: Element | null | undefined) => !el ? 'nothing' : el.tagName.toLowerCase() +
+    (el.getAttribute('data-testid') ? '[' + el.getAttribute('data-testid') + ']' : '') +
+    (el.getAttribute('role') ? '{' + el.getAttribute('role') + '}' : '')] as const)[0];
+  const box = ([(r: DOMRect) => [r.x, r.y, r.width, r.height].map(Math.round).join(',')] as const)[0];
+  const pane = document.querySelector('#main')?.getBoundingClientRect();
+  const header = document.querySelector('#main header');
+  const title = header?.querySelector('[data-testid="conversation-info-header-chat-title"]');
+  if (!pane || !header || !(title instanceof HTMLElement)) return done('no open chat with a header and a name');
+  const name = title.getBoundingClientRect();
+  const buttons = Array.from(header.querySelectorAll('button, [role="button"]'))
+    .filter(el => !el.closest('[data-testid="conversation-info-header"]') && el.getBoundingClientRect().width > 0);
+  const boxes: [string, DOMRect][] = [['the name', name],
+    ...buttons.map((el, i): [string, DOMRect] => ['header button ' + i + ' ' + what(el), el.getBoundingClientRect()]),
+    ...Array.from(document.querySelectorAll('#main [data-testid="msg-container"]'))
+      .map((el, i): [string, DOMRect] => ['bubble ' + i, el.getBoundingClientRect()]).filter(([, r]) => r.width > 0)];
+  for (const [label, r] of boxes) {
+    if (!(r.width > 0 && r.left >= pane.left - 1 && r.right <= pane.right + 1)) return done(label + ' at ' + box(r) + ' leaves the pane ' + box(pane));
+  }
+  // The whole name or enough of it to read, not covered by the buttons. scrollWidth is rounded: a name drawn
+  // 90.59px wide has 91 (the live viewer's dark theme, 12-07), so allow the same pixel as the bounds above.
+  if (name.width + 1 < Math.min(96, title.scrollWidth)) return done('the name shows ' + Math.round(name.width) + ' of ' + title.scrollWidth + 'px');
+  const nameHit = document.elementFromPoint(name.x + Math.min(name.width / 2, 24), name.y + name.height / 2);
+  if (!title.closest('[data-testid="conversation-info-header"]')?.contains(nameHit)) return done('the name is covered by ' + what(nameHit));
+  if (!buttons.length) return done('no header buttons');
+  for (const [i, el] of buttons.entries()) {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!el.contains(hit)) return done('header button ' + i + ' ' + what(el) + ' at ' + box(r) + ' is covered by ' + what(hit));
+  }
+  for (const el of Array.from(document.querySelectorAll('#main [data-testid="msg-container"] button'))) {
+    if (Array.from(el.querySelectorAll('svg title')).some(icon => icon.textContent === 'ic-reply') && el.scrollWidth > el.clientWidth + 1) {
+      return done('a reply button is clipped: ' + el.scrollWidth + ' of ' + el.clientWidth + 'px');
+    }
+  }
+  for (const el of Array.from(document.querySelectorAll('#main [data-testid="group-chat-profile-picture"]'))) {
+    const r = el.getBoundingClientRect();
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    // Only the pictures in view can be hit; the others scrolled away.
+    if (r.width === 0 || y < pane.top || y > pane.bottom) continue;
+    const hit = document.elementFromPoint(x, y);
+    if (!el.contains(hit) && hit?.closest('[data-testid="msg-container"]')) return done('a sender picture at ' + box(r) + ' is covered by a bubble');
+  }
+  return done('');
+};
+
+/** A message's hover actions (React, Forward) sit beside its bubble: past the edge of a phone-width pane, unless the
+ * adapter moves them in (12-07). Hover the newest bubble in view; a chat that shows no such actions is not checked. */
+async function checkHoverActions(page: Page): Promise<void> {
+  const point = await page.evaluate(() => {
+    const top = document.querySelector('#main header')?.getBoundingClientRect().bottom ?? 0;
+    const bottom = document.querySelector('#main footer')?.getBoundingClientRect().top ?? innerHeight;
+    for (const bubble of Array.from(document.querySelectorAll('#main [data-testid="msg-container"]')).reverse()) {
+      const r = bubble.getBoundingClientRect();
+      const x = r.x + r.width / 2, y = Math.min(Math.max(r.y + r.height / 2, top + 12), bottom - 12);
+      if (r.width > 0 && r.bottom > top + 12 && r.top < bottom - 12 && bubble.contains(document.elementFromPoint(x, y))) return { x, y, top };
+    }
+    return null;
+  });
+  if (!point) return;
+  await page.mouse.move(point.x, point.y);
+  const shown = await page.waitForFunction(() => Array.from(document.querySelectorAll('#main [data-testid="reaction-entry-point"]'))
+    .some(el => el.getBoundingClientRect().width > 0), { timeout: 3000 }).then(() => true, () => false);
+  if (shown) await waitWithReason(page, hoverProblem, 'Hover actions');
+  // Leave the hover, onto the list's leading edge just below the header.
+  await page.mouse.move(2, point.top + 2);
+}
+
+// Page code, as openChatProblem: each React button shown must be inside the pane, below the header, and take a click.
+const hoverProblem = (explain: boolean): string | boolean => {
+  const done = ([(problem: string) => explain ? problem : problem === ''] as const)[0];
+  const what = ([(el: Element | null | undefined) => !el ? 'nothing' : el.tagName.toLowerCase() +
+    (el.getAttribute('data-testid') ? '[' + el.getAttribute('data-testid') + ']' : '') +
+    (el.getAttribute('role') ? '{' + el.getAttribute('role') + '}' : '')] as const)[0];
+  const pane = document.querySelector('#main')?.getBoundingClientRect();
+  const top = document.querySelector('#main header')?.getBoundingClientRect().bottom ?? 0;
+  if (!pane) return done('no open chat');
+  for (const el of Array.from(document.querySelectorAll('#main [data-testid="reaction-entry-point"]'))) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0) continue;
+    const at = [r.x, r.y, r.width, r.height].map(Math.round).join(',');
+    if (r.left < pane.left - 1 || r.right > pane.right + 1 || r.top < top - 1) {
+      return done('React at ' + at + ' is outside the pane below the header (' + Math.round(pane.left) + '-' + Math.round(pane.right) + ', from ' + Math.round(top) + ')');
+    }
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!el.contains(hit)) {
+      const style = getComputedStyle(el);
+      return done('React at ' + at + ' is covered by ' + what(hit) + ' (visibility ' + style.visibility + ', pointer-events ' + style.pointerEvents + ')');
+    }
+  }
+  return done('');
+};
 
 /** Follow the native controls of the configured fixture chat. Record geometry only. */
 export async function checkGroupInfo(page: Page, groupName: string, setStage?: (name: string) => void): Promise<void> {

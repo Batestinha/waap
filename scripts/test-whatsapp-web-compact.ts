@@ -270,6 +270,59 @@ async function main(): Promise<void> {
     await page.waitForSelector('html[data-wabp-chat="false"]');
     await page.setViewport({width:380,height:780,deviceScaleFactor:2});
     await checkGroupInfo(page, 'Fixture group');
+    // React and Forward: moved inside the pane onto the bubble's top edge, and reachable from the bubble. When the top
+    // edge is under the header, at the top of the list, over the bubble's body (WhatsApp draws it at z-index 200).
+    const photo = '[data-testid="conv-msg-fixture-photo"] [data-testid="msg-container"]';
+    for (const [size, hiddenTop] of [[{width:390,height:740},false],[{width:240,height:340},false],[{width:390,height:740},true],[{width:240,height:340},true]] as const) {
+      const where = size.width + (hiddenTop ? ', top edge under the header' : '');
+      await page.setViewport({...size,deviceScaleFactor:2});
+      // Its top edge 40px into the list, or 60px above it.
+      await page.$eval(photo, (n, hidden) => { n.scrollIntoView({block:'start'}); n.closest('.messages')!.scrollTop += hidden ? 60 : -40; }, hiddenTop);
+      const bubble = await bounds(photo);
+      const listTop = (await bounds('#main header')).y + (await bounds('#main header')).height;
+      const hover = {x: bubble.x + bubble.width / 2, y: Math.max(bubble.y, listTop) + 8};
+      await page.mouse.move(hover.x, hover.y);
+      await page.waitForSelector('[data-wabp-bar-fit] [data-testid="reaction-entry-point"]');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      const react = await bounds(photo + ' [data-testid="reaction-entry-point"]');
+      assert.ok(react.x >= 0 && react.x + react.width <= size.width, 'React is inside the pane at ' + where + ': ' + JSON.stringify(react));
+      if (hiddenTop) assert.ok(react.y >= listTop, 'React is below the header at ' + where + ': ' + JSON.stringify({react, listTop}));
+      else assert.ok(react.y + react.height > bubble.y && react.y < bubble.y, 'React straddles the bubble\'s top edge: ' + JSON.stringify({react, bubble}));
+      const centre = {x: react.x + react.width / 2, y: react.y + react.height / 2};
+      assert.ok(await page.$eval(photo + ' [data-testid="reaction-entry-point"]', (n, c) => n.contains(document.elementFromPoint(c.x, c.y)), centre),
+        'nothing covers React at ' + where);
+      await page.mouse.move(centre.x, hover.y, {steps:4});
+      await page.mouse.click(centre.x, centre.y);
+      assert.equal(await page.$eval('body', n => n.dataset.reacted), 'yes', 'the pointer reaches React without the actions closing at ' + where);
+      await page.$eval('body', n => { delete n.dataset.reacted; });
+      await page.mouse.move(2, 200);
+      await page.waitForFunction(() => !document.querySelector('.hover-bar'));
+    }
+    // At 240px the header's buttons share one row under the name: WhatsApp Business's group header (235px of buttons)
+    // and a 1:1 Business chat's (Add to list and four 40px buttons: 242px).
+    const headerRows = () => page.$eval('#main header', header => {
+      const tops = new Set(Array.from(header.querySelectorAll('.chat-tools button')).map(el => Math.round(el.getBoundingClientRect().top)));
+      return {rows: tops.size, height: Math.round(header.getBoundingClientRect().height)};
+    });
+    await page.setViewport({width:240,height:340,deviceScaleFactor:2});
+    await page.waitForFunction(() => document.querySelector('#main header')!.getBoundingClientRect().height < 100);
+    { const h = await headerRows(); assert.ok(h.rows === 1 && h.height < 100, JSON.stringify(h)); }
+    await page.$eval('#main .chat-tools button[aria-label="Group video call"]', n => {
+      n.outerHTML = ['ic-videocam','ic-call','ic-search'].map(name => '<div><button aria-label="' + name + '"><svg viewBox="0 0 24 24"><title>' + name + '</title></svg></button></div>').join('');
+    });
+    await page.$eval('#main .chat-tools .gap', n => n.remove());
+    await page.$eval('#main .chat-tools > div > div:has(button[aria-label="Search"])', n => n.remove());
+    { const h = await headerRows(); assert.ok(h.rows === 1 && h.height < 100, JSON.stringify(h)); }
+    await checkOpenChatFits(page, 'fixture group with a 1:1 Business header');
+    // Once a sender's picture has shown, the chat keeps its gutter: the list unmounts pictures out of view, and the
+    // bubbles of a stretch with none would move 46px sideways.
+    await page.setViewport({width:390,height:740,deviceScaleFactor:2});
+    await page.waitForFunction(selector => Math.round(document.querySelector(selector)!.getBoundingClientRect().x) === 58, {}, photo);
+    const before = await bounds(photo);
+    await page.$eval('[data-testid="group-chat-profile-picture"]', n => n.remove());
+    await new Promise(resolve => setTimeout(resolve, 400));
+    assert.equal((await bounds(photo)).x, before.x, 'the gutter stays when the picture unmounts');
+    assert.equal(before.x, 58);
     await page.keyboard.press('Escape');
     await page.waitForSelector('html[data-wabp-chat="false"]');
     // Right to left, as in the live journey's Arabic pass: the sender's picture and the buttons change sides.

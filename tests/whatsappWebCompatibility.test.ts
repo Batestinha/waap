@@ -391,7 +391,7 @@ describe('WABP WhatsApp Web compatibility checks', () => {
       return { close() {} } as WhatsAppWebCompactAdapter;
     });
     let initialized = false;
-    const page = { setDefaultTimeout() {}, setUserAgent: vi.fn(), setViewport: vi.fn(), goto: vi.fn(),
+    const page = { setDefaultTimeout() {}, setUserAgent: vi.fn(), setViewport: vi.fn(), goto: vi.fn(), mouse: { move: vi.fn() },
       waitForFunction: vi.fn(async () => { initialized = true; }),
       evaluate: vi.fn(async (fn: Function) => fn.toString().includes('Debug.VERSION') ? (initialized ? firstBuild : null) : 'sync')
     };
