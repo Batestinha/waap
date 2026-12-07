@@ -1,8 +1,18 @@
-import type { BaileysEventMap, WASocket, WAMessage } from '@whiskeysockets/baileys';
+import { unlink } from 'node:fs/promises';
+import type { BaileysEventMap, MediaType, WASocket, WAMessage, proto } from '@whiskeysockets/baileys';
 import type { NormalizedMessage } from './transportTypes';
+import type { ArchivedGroupHistoryMediaKind, ArchivedGroupHistoryMessage, ReadArchivedGroupHistory } from './groupHistoryBundle';
 
 type Baileys = typeof import('@whiskeysockets/baileys');
 export type ReadLinkedGroupHistory = (group: string, limit: number) => Promise<{ account: string; messages: NormalizedMessage[] }>;
+
+/** Where a native history share may look beyond this session's own cache. */
+export interface GroupHistoryReaders {
+  /** Live group text the same account's other session holds. Lost when that session restarts. */
+  readLinked?: ReadLinkedGroupHistory | undefined;
+  /** The chat archive. It outlives restarts of both sessions. */
+  readArchived?: ReadArchivedGroupHistory | undefined;
+}
 
 /** The stanza ID of a serialized group message ID (fromMe_chat_stanza_participant). */
 function stanzaId(serialized: string, group: string): string | undefined {
@@ -96,4 +106,104 @@ export async function fetchPreJoinGroupMessages(
     anchor = oldest;
   }
   return result;
+}
+
+/** The key of an archived record, with its participant in the group's own addressing when the member is still there. */
+function archivedKey(
+  baileys: Baileys, row: ArchivedGroupHistoryMessage, group: string, ownGroupJid: string, aliases: ReadonlyMap<string, string>
+): { key: WAMessage['key'] & { id: string; participant: string }; timestamp: number } | undefined {
+  const id = stanzaId(row.id, group);
+  const timestamp = Math.floor(row.timestamp.getTime() / 1000);
+  if (!id || row.id.startsWith('true_') !== row.fromMe || !Number.isSafeInteger(timestamp) || timestamp <= 0) return undefined;
+  let participant: string | undefined = row.fromMe ? ownGroupJid : undefined;
+  if (!participant) {
+    // The serialized ID names the sender as WhatsApp addressed it; the author field can carry a device suffix.
+    const serialized = row.id.slice(row.id.indexOf('_') + 1 + group.length + 1).split('_')[1];
+    for (const candidate of [serialized, row.authorWid]) {
+      const user = candidate && baileys.jidNormalizedUser(candidate.replace(/@c\.us$/, '@s.whatsapp.net'));
+      if (user && /^\d+@(s\.whatsapp\.net|lid)$/.test(user)) {
+        participant = aliases.get(user) ?? user;
+        break;
+      }
+    }
+  }
+  if (!participant) return undefined;
+  return { key: { remoteJid: group, id, fromMe: row.fromMe, participant }, timestamp };
+}
+
+/** Archived plain text, as group records. Media records need their file uploaded first (uploadArchivedGroupMedia). */
+export function archivedGroupTextMessages(
+  baileys: Baileys, group: string, rows: readonly ArchivedGroupHistoryMessage[], ownGroupJid: string, aliases: ReadonlyMap<string, string>
+): WAMessage[] {
+  const messages: WAMessage[] = [];
+  for (const row of rows) {
+    if (row.media || !row.text.trim()) continue;
+    const archived = archivedKey(baileys, row, group, ownGroupJid, aliases);
+    if (archived) messages.push({ key: archived.key, participant: archived.key.participant, messageTimestamp: archived.timestamp,
+      status: 2, message: { conversation: row.text } });
+  }
+  return messages;
+}
+
+/**
+ * The archived media records that belong among the newest `limit` records, next to those already selected.
+ * Only these are worth uploading. A record another source already holds is never replaced by its archived copy.
+ */
+export function archivedMediaToUpload(
+  selected: readonly WAMessage[], held: ReadonlySet<string>, pending: readonly ArchivedGroupHistoryMessage[], group: string, limit: number
+): ArchivedGroupHistoryMessage[] {
+  const ranked: Array<{ timestamp: number; row?: ArchivedGroupHistoryMessage }> = selected.map(row => ({ timestamp: Number(row.messageTimestamp) }));
+  for (const row of pending) {
+    const id = row.media && stanzaId(row.id, group);
+    if (id && !held.has(id)) ranked.push({ timestamp: Math.floor(row.timestamp.getTime() / 1000), row });
+  }
+  return ranked.sort((a, b) => b.timestamp - a.timestamp).slice(0, limit).flatMap(entry => entry.row ? [entry.row] : []);
+}
+
+const ARCHIVED_MEDIA: Record<ArchivedGroupHistoryMediaKind, { field: keyof proto.IMessage; type: MediaType; caption: boolean }> = {
+  image: { field: 'imageMessage', type: 'image', caption: true },
+  video: { field: 'videoMessage', type: 'video', caption: true },
+  audio: { field: 'audioMessage', type: 'audio', caption: false },
+  ptt: { field: 'audioMessage', type: 'audio', caption: false },
+  document: { field: 'documentMessage', type: 'document', caption: true },
+  sticker: { field: 'stickerMessage', type: 'sticker', caption: false }
+};
+
+/**
+ * Uploads one retained archive file again, with a new media key, and returns it as the original group record
+ * (same message ID, sender and time). The archive keeps the file, not WhatsApp's original media reference.
+ */
+export async function uploadArchivedGroupMedia(
+  baileys: Baileys, socket: WASocket, group: string, row: ArchivedGroupHistoryMessage, ownGroupJid: string,
+  aliases: ReadonlyMap<string, string>, limits: { timeoutMs: number; maxBytes: number }
+): Promise<{ message: WAMessage; bytes: number } | undefined> {
+  const media = row.media;
+  const archived = media && archivedKey(baileys, row, group, ownGroupJid, aliases);
+  if (!media || !archived || (media.sizeBytes !== undefined && media.sizeBytes > limits.maxBytes)) return undefined;
+  const kind = ARCHIVED_MEDIA[media.kind];
+  const file = await media.read();
+  if (!file?.length || file.length > limits.maxBytes) return undefined;
+  const encrypted = await baileys.encryptedStream(file, kind.type);
+  let directPath: string | undefined;
+  try {
+    const upload = await socket.waUploadToServer(encrypted.encFilePath, {
+      mediaType: kind.type, fileEncSha256B64: encrypted.fileEncSha256.toString('base64'), timeoutMs: limits.timeoutMs
+    });
+    directPath = upload.directPath;
+  } finally {
+    await unlink(encrypted.encFilePath);
+    if (encrypted.originalFilePath) await unlink(encrypted.originalFilePath).catch(() => undefined);
+  }
+  if (!directPath) return undefined;
+  const caption = kind.caption ? row.text.trim() : '';
+  const content = {
+    directPath, mediaKey: encrypted.mediaKey, mediaKeyTimestamp: Math.floor(Date.now() / 1000),
+    fileSha256: encrypted.fileSha256, fileEncSha256: encrypted.fileEncSha256, fileLength: encrypted.fileLength, mimetype: media.mimeType,
+    ...(caption ? { caption } : {}),
+    ...(media.kind === 'ptt' ? { ptt: true } : {}),
+    ...(media.kind === 'document' && media.filename ? { fileName: media.filename } : {})
+  };
+  const message: WAMessage = { key: archived.key, participant: archived.key.participant, messageTimestamp: archived.timestamp, status: 2,
+    message: { [kind.field]: content } };
+  return { message, bytes: file.length };
 }

@@ -11,6 +11,52 @@ export interface SendGroupHistoryBundleOptions {
   selectedMessageCount: GroupHistoryMessageCount;
 }
 
+/** Where the records offered to a native history share came from (read counts, before selection). */
+export interface GroupHistoryMessageSources {
+  /** Messages this session received live since it started. */
+  cached: number;
+  /** Plain text from the same account's other live session. */
+  linked: number;
+  /** Text and retained media from the chat archive, which survives restarts. */
+  archived: number;
+  /** Archived media files uploaded again for this share. */
+  archivedMediaUploaded: number;
+  /** Messages the paired phone returned on request. */
+  phone: number;
+}
+
+/**
+ * A group message the chat archive kept, as a native history share may carry it: plain text, or one retained
+ * media file with its caption. The archive has already left out deleted, edited, hidden and expired messages.
+ */
+export interface ArchivedGroupHistoryMessage {
+  /** Serialized WhatsApp message ID: `fromMe_chat_stanza_participant`. */
+  id: string;
+  authorWid?: string | undefined;
+  fromMe: boolean;
+  timestamp: Date;
+  /** The message text, or the media caption. */
+  text: string;
+  media?: ArchivedGroupHistoryMedia | undefined;
+}
+
+export type ArchivedGroupHistoryMediaKind = 'image' | 'video' | 'audio' | 'ptt' | 'document' | 'sticker';
+
+export interface ArchivedGroupHistoryMedia {
+  kind: ArchivedGroupHistoryMediaKind;
+  mimeType: string;
+  filename?: string | undefined;
+  sizeBytes?: number | undefined;
+  /** The retained file, or null when the archive no longer holds it. */
+  read(): Promise<Buffer | null>;
+}
+
+/** Newest first: the group's archived messages in `[since, until)`, at most `limit`. */
+export type ReadArchivedGroupHistory = (
+  group: string,
+  window: { since: Date; until: Date; limit: number }
+) => Promise<ArchivedGroupHistoryMessage[]>;
+
 export interface SendGroupHistoryBundleResult {
   chatId: string;
   selectedMessageCount: GroupHistoryMessageCount;
@@ -19,6 +65,8 @@ export interface SendGroupHistoryBundleResult {
   nonHistoryReceiverCount: number;
   /** Number of records actually included by a provider that selects from its own history. */
   sharedMessageCount?: number | undefined;
+  /** How many records each source offered. Recorded in the audit, because process logs do not outlive a release. */
+  messageSources?: GroupHistoryMessageSources | undefined;
   providerId?: 'baileys' | 'web' | undefined;
   bundleMessageId?: string | undefined;
   noticeMessageId?: string | undefined;

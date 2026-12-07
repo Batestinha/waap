@@ -489,6 +489,13 @@ const MAX_REPLAY_LIMIT = 5_000;
 const HISTORY_SYNC_PAGE_SIZE = 50;
 const DEFAULT_REPLAY_SYNC_WAIT_MS = 3_000;
 const MAX_MESSAGE_LIST_LIMIT = 25_000;
+/** WhatsApp shares at most 100 messages with a new member. */
+const GROUP_HISTORY_SHARE_MAX_MESSAGES = 100;
+const GROUP_HISTORY_SHARE_MAX_CONTROL_ROWS = 5_000;
+const GROUP_HISTORY_DELETE_TYPES = ['message_deleted', 'revoked'];
+const GROUP_HISTORY_DISAPPEARING_TYPES = [
+  'disappearing', 'disappearing_message', 'disappearing_messages', 'disappearing_mode', 'ephemeral_setting', 'ephemeral_setting_change'
+];
 const MEDIA_BULKY_THRESHOLD_BYTES = 5 * 1024 * 1024;
 const MAX_ARCHIVE_AVATAR_BYTES = 2 * 1024 * 1024;
 const ARCHIVE_AVATAR_REFRESH_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -1737,6 +1744,55 @@ export class ChatArchiveService {
     });
 
     return this.withAuthorIdentities(rows.map(toSearchResult), stateAsOf(input.until, input.now));
+  }
+
+  /**
+   * Messages a native group-history share may carry, newest first: visible user content in `[since, until)`. Leaves
+   * out messages deleted or edited since, and those older than the latest change to disappearing messages (their own
+   * expiration is not archived). `viewOnce` is null where the archive has no record of it.
+   */
+  async groupHistoryShareCandidates(input: {
+    chatId: string; since: Date; until: Date; limit: number; now?: Date | undefined;
+  }): Promise<Array<{ message: ChatArchiveSearchResult; viewOnce: boolean | null }>> {
+    const limit = Math.max(1, Math.min(Math.floor(input.limit), GROUP_HISTORY_SHARE_MAX_MESSAGES));
+    const rows = (await this.listMessages({
+      chatId: input.chatId, since: input.since, until: input.until, order: 'desc', limit: limit * 2, excludeHidden: true,
+      ...(input.now ? { now: input.now } : {})
+    })).filter((row) => (row.archiveDisposition ?? 'user_content') === 'user_content');
+    if (!rows.length) return [];
+    const [controls, flags] = await Promise.all([
+      // Deletions and disappearing-mode changes can come after the join; both bound what may still be shared.
+      this.db.waMessage.findMany({
+        where: {
+          runtimeBindingId: this.readBindingFilter(), chatId: input.chatId, timestamp: { gte: input.since },
+          messageType: { in: [...GROUP_HISTORY_DELETE_TYPES, ...GROUP_HISTORY_DISAPPEARING_TYPES] }
+        },
+        select: { messageType: true, timestamp: true, reply: { select: { targetWaMsgId: true } } },
+        orderBy: { timestamp: 'desc' },
+        take: GROUP_HISTORY_SHARE_MAX_CONTROL_ROWS
+      }),
+      this.db.waMessage.findMany({
+        where: { id: { in: rows.map((row) => row.waMessageId) } },
+        select: {
+          id: true,
+          objectStateEvents: { where: { eventKind: 'MESSAGE_EDIT', removed: false }, select: { id: true }, take: 1 }
+        }
+      })
+    ]);
+    const deleted = new Set(controls.flatMap((row) =>
+      GROUP_HISTORY_DELETE_TYPES.includes(row.messageType) && row.reply ? [archivedStanzaId(row.reply.targetWaMsgId, input.chatId)] : []));
+    const disappearingChangedAt = controls.find((row) => GROUP_HISTORY_DISAPPEARING_TYPES.includes(row.messageType))?.timestamp;
+    const byId = new Map(flags.map((row) => [row.id, row]));
+    const candidates: Array<{ message: ChatArchiveSearchResult; viewOnce: boolean | null }> = [];
+    for (const message of rows) {
+      const flag = byId.get(message.waMessageId);
+      if (!flag || flag.objectStateEvents.length || deleted.has(archivedStanzaId(message.waMsgId, input.chatId)) ||
+          (disappearingChangedAt && message.timestamp.getTime() <= disappearingChangedAt.getTime())) continue;
+      // The archive does not record view-once yet.
+      candidates.push({ message, viewOnce: null });
+      if (candidates.length >= limit) break;
+    }
+    return candidates;
   }
 
   async listMessagePage(input: ChatArchiveMessagePageInput = {}): Promise<ChatArchiveMessagePage> {
@@ -5324,6 +5380,13 @@ function emptyMessagePage(snapshotAt: Date, pageSize: number): ChatArchiveMessag
       byteLimitReached: false
     }
   };
+}
+
+/** The stanza ID of a serialized message ID (`fromMe_chat_stanza_participant`), or the value itself. */
+function archivedStanzaId(waMsgId: string, chatId: string): string {
+  const prefix = /^(true|false)_/.exec(waMsgId)?.[0];
+  if (!prefix || !waMsgId.startsWith(prefix + chatId + '_')) return waMsgId;
+  return waMsgId.slice(prefix.length + chatId.length + 1).split('_')[0] || waMsgId;
 }
 
 function clampMessageListLimit(limit: number | undefined): number {

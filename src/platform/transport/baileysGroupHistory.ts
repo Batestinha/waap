@@ -27,6 +27,8 @@ export interface GroupHistoryAudience {
   addressingMode: string;
   maxMessages: number;
   windowSeconds: number;
+  /** The group has disappearing messages on now. Records that carry no expiration of their own must stay out. */
+  disappearing: boolean;
 }
 
 function properties(baileys: Baileys, result: BinaryNode): Map<string, string> {
@@ -156,9 +158,10 @@ export async function readGroupHistoryAudience(
     receivers.add(primary);
     joinTime = Math.min(joinTime, joined);
   }
+  const expiration = baileys.getBinaryNodeChild(metadata, 'ephemeral')?.attrs.expiration;
   return { receivers: [...receivers].sort(), aliases, joinTime,
     addressingMode: metadata.attrs.addressing_mode ?? (participants.some(p => p.attrs.jid?.endsWith('@lid')) ? 'lid' : 'pn'),
-    maxMessages, windowSeconds };
+    maxMessages, windowSeconds, disappearing: expiration !== undefined && expiration !== '0' };
 }
 
 function observedMembership(baileys: Baileys, messages: readonly WAMessage[], group: string, aliases: Map<string, string>, user: string) {

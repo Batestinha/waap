@@ -6,7 +6,10 @@ import * as baileys from '@whiskeysockets/baileys';
 import type { BinaryNode, WASocket, WAMessage, proto } from '@whiskeysockets/baileys';
 import { describe, expect, it, vi } from 'vitest';
 import { readGroupHistoryAudience, selectGroupHistoryMessages } from '../../src/platform/transport/baileysGroupHistory';
-import { fetchPreJoinGroupMessages, linkedGroupTextMessages } from '../../src/platform/transport/baileysGroupHistorySource';
+import {
+  archivedGroupTextMessages, archivedMediaToUpload, fetchPreJoinGroupMessages, linkedGroupTextMessages
+} from '../../src/platform/transport/baileysGroupHistorySource';
+import type { ArchivedGroupHistoryMessage } from '../../src/platform/transport/groupHistoryBundle';
 import type { NormalizedMessage } from '../../src/platform/transport/transportTypes';
 import { sendBaileysGroupHistory } from '../../src/platform/transport/baileysGroupHistorySender';
 
@@ -56,7 +59,7 @@ function fixture() {
     waitForMessage: vi.fn(async (id: string) => node('ack', { from: group, class: 'message', id, ...(state.rejectNotice ? { error: '406' } : {}) })),
     relayMessage: vi.fn(async () => 'notice')
   };
-  return { socket: socket as unknown as WASocket, state, member, sent, socketMock: socket,
+  return { socket: socket as unknown as WASocket, state, member, metadata, sent, socketMock: socket,
     ciphertext: () => ciphertext!, bundle: () => bundle!.messageHistoryBundle! };
 }
 
@@ -121,7 +124,7 @@ describe('Baileys group history', () => {
     } as unknown as NormalizedMessage;
     const source = { account: '11111@c.us', messages: [msg] };
     const read = vi.fn(async () => source).mockResolvedValueOnce({ ...source, messages: [] });
-    await expect(sendBaileysGroupHistory(baileys, f.socket, group, [peer], 100, [], read))
+    await expect(sendBaileysGroupHistory(baileys, f.socket, group, [peer], 100, [], { readLinked: read }))
       .resolves.toMatchObject({ providerId: 'baileys', sharedMessageCount: 1 });
     expect(read).toHaveBeenCalledWith(group, 100);
     expect(read).toHaveBeenCalledTimes(2);
@@ -142,7 +145,7 @@ describe('Baileys group history', () => {
     expect(only({ timestamp: new Date(Number.NaN) })).toEqual([]);
     f.state.rollout = false;
     read.mockClear();
-    expect((await sendBaileysGroupHistory(baileys, f.socket, group, [peer], 100, [], read)).skippedReason).toBe('history-disabled');
+    expect((await sendBaileysGroupHistory(baileys, f.socket, group, [peer], 100, [], { readLinked: read })).skippedReason).toBe('history-disabled');
     expect(read).not.toHaveBeenCalled();
   });
 
@@ -267,5 +270,142 @@ describe('Baileys group history', () => {
     const f = fixture(); f.state.failAck = true;
     await expect(sendBaileysGroupHistory(baileys, f.socket, group, [peer], 25, [message('A', at - 1, { conversation: 'A' })])).rejects.toThrow('bundle: server rejected it (403)');
     expect(f.socketMock.relayMessage).not.toHaveBeenCalled();
+  });
+});
+
+/** The records of the last uploaded group-history bundle, in bundle order. */
+function bundleRecords(f: ReturnType<typeof fixture>): proto.IWebMessageInfo[] {
+  const bundle = f.bundle();
+  const keys = Buffer.from(hkdfSync('sha256', bundle.mediaKey!, Buffer.alloc(32), 'Group History', 112));
+  const encrypted = f.ciphertext();
+  const cipher = createDecipheriv('aes-256-cbc', keys.subarray(16, 48), keys.subarray(0, 16));
+  const decoded = inflateSync(Buffer.concat([cipher.update(encrypted.subarray(0, -10)), cipher.final()]));
+  const records: proto.IWebMessageInfo[] = [];
+  for (let offset = 0; offset < decoded.length;) {
+    expect(decoded[offset++]).toBe(10);
+    let length = 0;
+    for (let shift = 0; ; shift += 7) {
+      const byte = decoded[offset++]!;
+      length |= (byte & 0x7f) << shift;
+      if (byte < 0x80) break;
+    }
+    records.push(baileys.proto.WebMessageInfo.decode(decoded.subarray(offset, offset + length)));
+    offset += length;
+  }
+  return records;
+}
+
+const archivedRow = (id: string, t: number, text: string, extra: Partial<ArchivedGroupHistoryMessage> = {}): ArchivedGroupHistoryMessage => ({
+  id: `false_${group}_${id}_${peerLid}`, authorWid: '55555:7@lid', fromMe: false, timestamp: new Date(t * 1000), text, ...extra
+});
+
+describe('Baileys group history from the chat archive', () => {
+  it('shares archived text after a restart emptied both live sources', async () => {
+    const f = fixture();
+    const readLinked = vi.fn(async () => ({ account: '11111@c.us', messages: [] }));
+    const readArchived = vi.fn(async () => [
+      archivedRow('LATER', at - 2, 'second'),
+      { ...archivedRow('MINE', at - 4, 'from the bot'), id: `true_${group}_MINE_${own}`, fromMe: true, authorWid: '11111@c.us' },
+      archivedRow('FIRST', at - 6, 'first', { id: `false_${group}_FIRST`, authorWid: '22222@c.us' })
+    ]);
+    const result = await sendBaileysGroupHistory(baileys, f.socket, group, [peer], 100, [], { readLinked, readArchived });
+    expect(result).toMatchObject({ sharedMessageCount: 3,
+      messageSources: { cached: 0, linked: 0, archived: 3, archivedMediaUploaded: 0, phone: 0 } });
+    expect(result.skippedReason).toBeUndefined();
+    const window = (readArchived.mock.calls[0] as unknown[])[1] as { since: Date; until: Date; limit: number };
+    expect(window.until.getTime()).toBe(at * 1000);
+    expect(window.limit).toBe(100);
+    expect(window.until.getTime() - window.since.getTime()).toBe(14 * 86400 * 1000);
+    const records = bundleRecords(f);
+    expect(records.map(r => [r.key!.id, r.key!.participant, r.message!.conversation])).toEqual([
+      ['LATER', peerLid, 'second'],
+      // The bot's own message is addressed as the group addresses the bot.
+      ['MINE', own, 'from the bot'],
+      // A phone-number author maps to the member's group address.
+      ['FIRST', peerLid, 'first']
+    ]);
+  });
+
+  it('never lets an archived copy replace a live record that was left out, and reads no archive under disappearing messages', async () => {
+    const f = fixture();
+    const live = [message('E', at - 3, { ephemeralMessage: { message: { conversation: 'temporary' } } }), message('A', at - 5, { conversation: 'kept' })];
+    const readArchived = vi.fn(async () => [{ ...archivedRow('E', at - 3, 'temporary'), id: `true_${group}_E_${own}`, fromMe: true }]);
+    const kept = await sendBaileysGroupHistory(baileys, f.socket, group, [peer], 25, live, { readArchived });
+    expect(kept.sharedMessageCount).toBe(1);
+    expect(bundleRecords(f).map(r => r.key!.id)).toEqual(['A']);
+
+    const disappearing = fixture();
+    (disappearing.metadata.content as BinaryNode[]).push(node('ephemeral', { expiration: '604800' }));
+    readArchived.mockClear();
+    const result = await sendBaileysGroupHistory(baileys, disappearing.socket, group, [peer], 25, [], { readArchived });
+    expect(readArchived).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ skippedReason: 'no-history-messages', messageSources: { archived: 0 } });
+    expect(disappearing.sent).toHaveLength(0);
+  });
+
+  it('falls back to the document path when the archive cannot be read', async () => {
+    const f = fixture();
+    const result = await sendBaileysGroupHistory(baileys, f.socket, group, [peer], 25, [],
+      { readArchived: vi.fn(async () => { throw new Error('database unavailable'); }) });
+    expect(result.skippedReason).toBe('no-history-messages');
+    expect(f.sent).toHaveLength(0);
+  });
+
+  it('uploads again only the archived files that make the cut, within the size limits', async () => {
+    const f = fixture();
+    const upload = f.socketMock.waUploadToServer.bind(f.socketMock);
+    const mediaUploads: string[] = [];
+    Object.assign(f.socketMock, { waUploadToServer: vi.fn(async (path: string, options: { mediaType: string }) => {
+      if (options.mediaType === 'group-history') return upload(path);
+      mediaUploads.push(options.mediaType);
+      return { directPath: `/archived/${mediaUploads.length}` };
+    }) });
+    const file = (bytes: number) => vi.fn(async () => Buffer.alloc(bytes, 1));
+    const sticker = file(64), pdf = file(32), tooLarge = file(1), gone = vi.fn(async () => null), outside = file(8);
+    const rows = [
+      archivedRow('STICKER', at - 1, '', { media: { kind: 'sticker', mimeType: 'image/webp', sizeBytes: 64, read: sticker } }),
+      archivedRow('DOC', at - 2, 'the plan', { media: { kind: 'document', mimeType: 'application/pdf', filename: 'plan.pdf', read: pdf } }),
+      archivedRow('HUGE', at - 3, '', { media: { kind: 'video', mimeType: 'video/mp4', sizeBytes: 17 * 1024 * 1024, read: tooLarge } }),
+      archivedRow('GONE', at - 4, '', { media: { kind: 'audio', mimeType: 'audio/ogg', read: gone } }),
+      archivedRow('TEXT', at - 5, 'plain'),
+      archivedRow('OLDEST', at - 9, '', { media: { kind: 'sticker', mimeType: 'image/webp', read: outside } })
+    ];
+    // WhatsApp allows five records here: the four newest files and the text. The oldest file is never uploaded,
+    // even though two of the four turn out unusable (too large; no longer retained).
+    f.socketMock.query.mockResolvedValueOnce(node('iq', { type: 'result' }, [node('props', {}, [
+      node('prop', { config_code: '26451', config_value: '1' }), node('prop', { config_code: '18405', config_value: '5' })
+    ])]));
+    const result = await sendBaileysGroupHistory(baileys, f.socket, group, [peer], 25,
+      [message('LIVE', at - 8, { conversation: 'live' })], { readArchived: vi.fn(async () => rows) });
+    expect(result.messageSources).toMatchObject({ cached: 1, archived: 6, archivedMediaUploaded: 2 });
+    expect(mediaUploads).toEqual(['sticker', 'document']);
+    expect(tooLarge).not.toHaveBeenCalled();
+    expect(gone).toHaveBeenCalledOnce();
+    expect(outside).not.toHaveBeenCalled();
+    const records = bundleRecords(f);
+    expect(records.map(r => r.key!.id)).toEqual(['STICKER', 'DOC', 'TEXT', 'LIVE']);
+    expect(records[0]!.message!.stickerMessage).toMatchObject({ directPath: '/archived/1', mimetype: 'image/webp' });
+    expect(records[0]!.message!.stickerMessage!.mediaKey).toHaveLength(32);
+    expect(records[1]!.message!.documentMessage).toMatchObject({ directPath: '/archived/2', caption: 'the plan', fileName: 'plan.pdf' });
+  });
+
+  it('ranks archived files against the records already chosen', () => {
+    const chosen = [message('A', at - 1, { conversation: 'a' }), message('B', at - 5, { conversation: 'b' })];
+    const media = (id: string, t: number) => archivedRow(id, t, '', { media: { kind: 'sticker', mimeType: 'image/webp', read: async () => null } });
+    const pending = [media('NEW', at - 2), media('HELD', at - 3), media('OLD', at - 7), archivedRow('TEXT', at - 4, 'text')];
+    expect(archivedMediaToUpload(chosen, new Set(['HELD']), pending, group, 3).map(row => row.id))
+      .toEqual([`false_${group}_NEW_${peerLid}`]);
+    expect(archivedMediaToUpload(chosen, new Set(), pending, group, 5).map(row => row.id.split('_')[2])).toEqual(['NEW', 'HELD', 'OLD']);
+  });
+
+  it('rejects archived records whose identity does not fit the group', () => {
+    const aliases = new Map([[peer, peerLid], [peerLid, peerLid]]);
+    const convert = (row: ArchivedGroupHistoryMessage) => archivedGroupTextMessages(baileys, group, [row], own, aliases);
+    expect(convert(archivedRow('OK', at - 1, 'fine'))).toHaveLength(1);
+    expect(convert({ ...archivedRow('OK', at - 1, 'fine'), id: `false_999@g.us_OK_${peerLid}` })).toEqual([]);
+    expect(convert({ ...archivedRow('OK', at - 1, 'fine'), fromMe: true })).toEqual([]);
+    expect(convert({ ...archivedRow('OK', at - 1, 'fine'), id: `false_${group}_OK`, authorWid: undefined })).toEqual([]);
+    expect(convert(archivedRow('BLANK', at - 1, '   '))).toEqual([]);
+    expect(convert({ ...archivedRow('OK', at - 1, 'fine'), timestamp: new Date(Number.NaN) })).toEqual([]);
   });
 });

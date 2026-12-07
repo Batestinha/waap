@@ -18,6 +18,8 @@ import type { PluginCancellationResult } from '../../../packages/plugin-sdk/src/
 import { MemberSubscriptions } from '../../platform/pluginRuntime/runtime/memberSubscriptions';
 import { registerSubscriptions } from '../../adminBot/commands/subscriptions';
 import { archiveCourier, authorizeArrivalArchive, deliveryPlanner } from '../../platform/chatArchive/archiveCourier';
+import { archivedGroupHistoryReader } from '../../platform/chatArchive/archivedGroupHistory';
+import type { ReadArchivedGroupHistory } from '../../platform/transport/groupHistoryBundle';
 import { chatArchiveNavigationUrl, createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
 import { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
 import { SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
@@ -343,6 +345,8 @@ async function main(): Promise<void> {
     where: { id: config.WHATSAPP_ACCOUNT_ID },
     select: { phoneNumber: true }
   });
+  // Set once the archive exists below: the archive itself is built on this transport.
+  let readArchivedGroupHistory: ReadArchivedGroupHistory | undefined;
   const runtimeTransport = createRuntimeTransport(config, {
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     isIngressOpen: () => inboundIngress.isOpen(),
@@ -350,6 +354,8 @@ async function main(): Promise<void> {
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy(),
     privateMessagePolicy: () => runtimeConfig.cachedPrivateMessageSafetyPolicy(),
     isKnownPrivateContact: archivedPrivateContactLookup(prisma, config.RUNTIME_BINDING_ID),
+    // Native history shares read the archive when this process's caches do not reach back far enough.
+    readArchivedGroupHistory: async (group, window) => readArchivedGroupHistory ? readArchivedGroupHistory(group, window) : [],
     identityAddresses
   });
   identityAddresses.bindSource(runtimeTransport);
@@ -375,6 +381,7 @@ async function main(): Promise<void> {
     // A bot that took over reads its predecessors' archive too (user 12-01).
     lineage: () => archiveView(prisma, config.RUNTIME_BINDING_ID)
   });
+  readArchivedGroupHistory = archivedGroupHistoryReader(chatArchive);
   // A deployment's own integrations (deploymentIntegrations.ts) set up what must exist before any transport
   // wrapper, e.g. the Topomare login-code sender's sealed copy of the transport.
   const deploymentPreparation = await prepareDeploymentIntegrations({ config, prisma, identityAddresses, runtimeTransport, logger });

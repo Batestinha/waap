@@ -127,13 +127,13 @@ import {
   type BaileysCommunityCandidateCreatedEnvelope
 } from './baileysCommunityCandidateCreate';
 import { readBaileysTrustedContactPrivacyToken } from './baileysTrustedContactToken';
-import type { ReadLinkedGroupHistory } from './baileysGroupHistorySource';
+import type { GroupHistoryReaders, ReadLinkedGroupHistory } from './baileysGroupHistorySource';
 import { sendBaileysGroupHistory } from './baileysGroupHistorySender';
 import { canSendAddedGroupHistory } from './baileysGroupHistory';
 import { observeTransportRateLimit } from './transportRateLimitObservation';
 import {
-  groupHistoryMessageCount, skippedGroupHistoryBundle, type PrepareAddedGroupHistory, type SendGroupHistoryBundleOptions,
-  type SendGroupHistoryBundleResult
+  groupHistoryMessageCount, skippedGroupHistoryBundle, type PrepareAddedGroupHistory, type ReadArchivedGroupHistory,
+  type SendGroupHistoryBundleOptions, type SendGroupHistoryBundleResult
 } from './groupHistoryBundle';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 import { observeCreatedGroupParticipantRateLimit } from './transportRateLimitObservation';
@@ -147,6 +147,8 @@ type BaileysPairingUpdate = BaileysEventMap['pairing.update'];
 
 interface BaileysAdapterOptions {
   readLinkedGroupHistory?: ReadLinkedGroupHistory;
+  /** The chat archive, for native history shares after this session or the linked one restarted. */
+  readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;
   authPath?: string | undefined;
   importBaileys?: (() => Promise<BaileysModule>) | undefined;
   signPasskeyAssertion?: BaileysPasskeyAssertionSigner | undefined;
@@ -304,7 +306,7 @@ export class BaileysAdapter implements TransportAdapter {
   private readonly contacts = new Map<string, KnownContact>();
   private readonly groups = new Map<string, GroupMetadata>();
   private readonly messages = new Map<string, WAMessage>();
-  private readonly readLinkedGroupHistory: ReadLinkedGroupHistory | undefined;
+  private readonly groupHistoryReaders: GroupHistoryReaders;
   private readonly chatMessages = new Map<string, WAMessage[]>();
   private communityMutationTail: Promise<void> = Promise.resolve();
   private communityMutationLedger: Map<string, BaileysCommunityMutationLedgerEntry> | undefined;
@@ -315,7 +317,7 @@ export class BaileysAdapter implements TransportAdapter {
   ) {
     this.authPath = options.authPath ?? config.WA_BAILEYS_AUTH_PATH ?? '';
     this.importBaileys = options.importBaileys ?? loadBaileys;
-    this.readLinkedGroupHistory = options.readLinkedGroupHistory;
+    this.groupHistoryReaders = { readLinked: options.readLinkedGroupHistory, readArchived: options.readArchivedGroupHistory };
     this.configuredPasskeySigner = options.signPasskeyAssertion;
     this.identityAddresses = options.identityAddresses;
     this.nativeGroupMutations = options.nativeGroupMutationPacer ?? new NativeGroupMutationPacer();
@@ -1286,7 +1288,7 @@ export class BaileysAdapter implements TransportAdapter {
       if (socket !== await this.requireReadySocket()) throw new Error('The native history session changed during the group add.');
       const requested = participants.map(requireBaileysJid);
       return this.nativeGroupMutations.run(() => sendBaileysGroupHistory(baileys, socket, requireBaileysGroupJid(chatId), requested,
-        count, this.chatMessages.get(platformWid(chatId)) ?? [], this.readLinkedGroupHistory, addStartedAt));
+        count, this.chatMessages.get(platformWid(chatId)) ?? [], this.groupHistoryReaders, addStartedAt));
     };
   };
 
@@ -1297,7 +1299,7 @@ export class BaileysAdapter implements TransportAdapter {
     const socket = await this.requireReadySocket();
     const baileys = await this.importBaileys();
     return this.nativeGroupMutations.run(() => sendBaileysGroupHistory(
-      baileys, socket, requireBaileysGroupJid(chatId), requested, count, this.chatMessages.get(platformWid(chatId)) ?? [], this.readLinkedGroupHistory
+      baileys, socket, requireBaileysGroupJid(chatId), requested, count, this.chatMessages.get(platformWid(chatId)) ?? [], this.groupHistoryReaders
     ));
   }
 

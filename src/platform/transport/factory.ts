@@ -27,6 +27,7 @@ import {
 } from './privateMessageSafety';
 import { logger } from '../logging/logger';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
+import type { ReadArchivedGroupHistory } from './groupHistoryBundle';
 
 export interface CreateRuntimeTransportOptions {
   expectedAccountPhoneNumber?: string | undefined;
@@ -37,6 +38,8 @@ export interface CreateRuntimeTransportOptions {
   privateMessagePolicy?: (() => PrivateMessageSafetyPolicy | Promise<PrivateMessageSafetyPolicy>) | undefined;
   /** Whether the person has ever written to this account privately. */
   isKnownPrivateContact?: ((chatId: string) => Promise<boolean>) | undefined;
+  /** The chat archive, for native history shares after a restart emptied the live sessions' caches. */
+  readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;
   providerEventModes?: Partial<Record<string, TransportProviderBinding['eventMode']>> | undefined;
   methodPolicy?: TransportProviderMethodPolicy | undefined;
   identityAddresses: Pick<
@@ -94,6 +97,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
       const messages = await whatsmeow.getChatMessages(chatId, { limit });
       return { account: await whatsmeow.getCurrentBotWid(), messages };
     },
+    readArchivedGroupHistory: options.readArchivedGroupHistory,
     nativeGroupMutationPacer: featureNativeGroupMutations
   });
   const whatsmeow = new WhatsmeowRpcAdapter(config, {

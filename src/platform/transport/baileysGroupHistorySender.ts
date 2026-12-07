@@ -6,22 +6,35 @@ import type { BinaryNode, WASocket, WAMessage, proto } from '@whiskeysockets/bai
 import type { GroupHistoryMessageCount } from './transportTypes';
 import { logger } from '../logging/logger';
 import { findTransportRateLimitError } from './transportErrors';
-import { fetchPreJoinGroupMessages, linkedGroupTextMessages, type ReadLinkedGroupHistory } from './baileysGroupHistorySource';
+import {
+  archivedGroupTextMessages, archivedMediaToUpload, fetchPreJoinGroupMessages, linkedGroupTextMessages, uploadArchivedGroupMedia,
+  type GroupHistoryReaders, type ReadLinkedGroupHistory
+} from './baileysGroupHistorySource';
 import { readGroupHistoryAudience, selectGroupHistoryMessages } from './baileysGroupHistory';
-import { skippedGroupHistoryBundle, type SendGroupHistoryBundleResult } from './groupHistoryBundle';
+import {
+  skippedGroupHistoryBundle, type ArchivedGroupHistoryMessage, type GroupHistoryMessageSources, type SendGroupHistoryBundleResult
+} from './groupHistoryBundle';
 
 type Baileys = typeof import('@whiskeysockets/baileys');
 const compress = promisify(deflate);
 const ACK_TIMEOUT_MS = 15_000;
 
+/** Archived files a share may upload again: per file, in all, and in time. */
+const ARCHIVED_MEDIA_MAX_FILE_BYTES = 16 * 1024 * 1024;
+const ARCHIVED_MEDIA_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+const ARCHIVED_MEDIA_UPLOAD_BUDGET_MS = 90_000;
+const ARCHIVED_MEDIA_UPLOAD_TIMEOUT_MS = 30_000;
+
 // Based on zapo-js WaMessageCoordinator.shareGroupHistory and the @pontalabs/baileys
 // 1.2.26 port in lib/Socket/extras.js (MIT, see docs/licenses/baileys-group-history.LICENSE).
 export async function sendBaileysGroupHistory(
   baileys: Baileys, socket: WASocket, chatId: string, requested: string[],
-  count: GroupHistoryMessageCount, messages: readonly WAMessage[], readLinked?: ReadLinkedGroupHistory, addStartedAt?: number
+  count: GroupHistoryMessageCount, messages: readonly WAMessage[], readers: GroupHistoryReaders = {}, addStartedAt?: number
 ): Promise<SendGroupHistoryBundleResult> {
+  const messageSources: GroupHistoryMessageSources = { cached: 0, linked: 0, archived: 0, archivedMediaUploaded: 0, phone: 0 };
   const skip = (reason: 'no-participants' | 'no-history-receivers' | 'history-disabled' | 'no-history-messages') =>
-    ({ ...skippedGroupHistoryBundle(chatId, requested, count, reason), providerId: 'baileys' as const });
+    ({ ...skippedGroupHistoryBundle(chatId, requested, count, reason), providerId: 'baileys' as const,
+      ...(reason === 'no-history-messages' ? { messageSources: { ...messageSources } } : {}) });
   if (!requested.length) return skip('no-participants');
   const now = () => Math.floor(Date.now() / 1000);
   const ownJid = socket.user?.id;
@@ -33,8 +46,16 @@ export async function sendBaileysGroupHistory(
   const author = baileys.jidNormalizedUser(audience.addressingMode === 'lid' ? ownLid ?? ownJid : ownJid);
   const limit = Math.min(count, audience.maxMessages);
   const sources = [...messages];
-  const select = () => selectGroupHistoryMessages(sources, chatId, audience, limit, author);
+  // Archived copies stand in only for records no live source holds: a live copy may have been left out on purpose.
+  const archived: WAMessage[] = [];
+  const held = () => new Set(sources.flatMap(row => row.key.remoteJid === chatId && row.key.id ? [row.key.id] : []));
+  const records = () => {
+    const live = held();
+    return [...sources, ...archived.filter(row => !live.has(row.key.id!))];
+  };
+  const select = () => selectGroupHistoryMessages(records(), chatId, audience, limit, author);
   let history = select();
+  messageSources.cached = history.length;
   if (history.length < limit) {
     const initial = history.length;
     let linkedReadCount: number | undefined;
@@ -51,21 +72,71 @@ export async function sendBaileysGroupHistory(
         // The paired phone can still serve history if the other linked session is offline.
       }
     }
-    if (readLinked) await readLinkedMessages(readLinked);
+    if (readers.readLinked) await readLinkedMessages(readers.readLinked);
+    // Both live sources start empty after a restart. The archive keeps what the account received before it.
+    let archivedMedia: ArchivedGroupHistoryMessage[] = [];
+    // An archived record does not carry the live expiration, so a group with disappearing messages on reads none.
+    if (readers.readArchived && !audience.disappearing) {
+      try {
+        const rows = await readers.readArchived(chatId, {
+          since: new Date((audience.joinTime - audience.windowSeconds) * 1000), until: new Date(audience.joinTime * 1000), limit
+        });
+        messageSources.archived = rows.length;
+        archived.push(...archivedGroupTextMessages(baileys, chatId, rows, author, audience.aliases));
+        archivedMedia = rows.filter(row => row.media);
+      } catch (error) {
+        logger.warn({ chatId, error: error instanceof Error ? error.message : String(error) },
+          'Could not read the chat archive for the native history share');
+      }
+    }
     history = select();
     const phone = history.length < limit
       ? await fetchPreJoinGroupMessages(baileys, socket, chatId, audience.joinTime, limit, messages) : [];
     sources.push(...phone);
+    messageSources.phone = phone.length;
     history = select();
-    if (!history.length && linkedReadCount === 0 && readLinked) {
+    if (!history.length && linkedReadCount === 0 && readers.readLinked) {
       // A linked group can open before its messages arrive. Read once more before the document fallback.
       await new Promise(resolve => setTimeout(resolve, 1500));
-      await readLinkedMessages(readLinked);
+      await readLinkedMessages(readers.readLinked);
+      history = select();
+    }
+    messageSources.linked = linkedCount;
+    if (archivedMedia.length) {
+      const uploaded = await uploadArchivedMedia(archivedMediaToUpload(history, held(), archivedMedia, chatId, limit));
+      archived.push(...uploaded);
+      messageSources.archivedMediaUploaded = uploaded.length;
       history = select();
     }
     logger.info({ chatId, cached: messages.length, eligibleCached: initial, linkedReadCount, linked: linkedCount,
+      archived: messageSources.archived, archivedMediaUploaded: messageSources.archivedMediaUploaded,
       phone: phone.length, selected: history.length }, 'Read original group messages for the native history share');
     if (!history.length) return skip('no-history-messages');
+  }
+
+  /** Newest first, within the per-file, total and time budgets. A failed upload leaves that record out. */
+  async function uploadArchivedMedia(rows: readonly ArchivedGroupHistoryMessage[]): Promise<WAMessage[]> {
+    const uploaded: WAMessage[] = [];
+    const deadline = Date.now() + ARCHIVED_MEDIA_UPLOAD_BUDGET_MS;
+    let bytes = 0;
+    for (const row of rows) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0 || bytes >= ARCHIVED_MEDIA_MAX_TOTAL_BYTES) break;
+      try {
+        const result = await uploadArchivedGroupMedia(baileys, socket, chatId, row, author, audience!.aliases, {
+          timeoutMs: Math.min(ARCHIVED_MEDIA_UPLOAD_TIMEOUT_MS, remaining),
+          maxBytes: Math.min(ARCHIVED_MEDIA_MAX_FILE_BYTES, ARCHIVED_MEDIA_MAX_TOTAL_BYTES - bytes)
+        });
+        if (!result) continue;
+        uploaded.push(result.message);
+        bytes += result.bytes;
+      } catch (error) {
+        logger.warn({ chatId, kind: row.media?.kind, error: error instanceof Error ? error.message : String(error) },
+          'Could not upload an archived file for the native history share');
+        if (findTransportRateLimitError(error)) break;
+      }
+    }
+    return uploaded;
   }
 
   const parts: Uint8Array[] = [];
@@ -150,7 +221,8 @@ export async function sendBaileysGroupHistory(
   ]);
   assertGroupHistoryAck(noticeAck, chatId, noticeId, 'notice');
   return { chatId, requestedParticipantWids: requested, selectedMessageCount: count, historyReceiverCount: current.receivers.length,
-    nonHistoryReceiverCount: 0, sharedMessageCount: history.length, providerId: 'baileys', bundleMessageId: bundleId, noticeMessageId: noticeId };
+    nonHistoryReceiverCount: 0, sharedMessageCount: history.length, messageSources, providerId: 'baileys', bundleMessageId: bundleId,
+    noticeMessageId: noticeId };
 }
 
 function assertGroupHistoryAck(
