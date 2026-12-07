@@ -142,6 +142,10 @@ hand works as before.
 start the session and the sidecar again, then `POST /inventory/verify`. A snapshot from before a registration or a
 move holds that number's old registration: the account must be registered again.
 
+**Root (optional).** `host/magisk/` roots Android with the official Magisk release from Waydroid's system
+overlay, without touching the images. It grants the adb shell user root with no prompt and no toast. Install
+and remove each take one Android restart in the backup job's window. See `host/magisk/README.md`.
+
 ## The viewport: the device's display in the console
 
 The console's viewer shows the primary device's own display for every account the device holds,
