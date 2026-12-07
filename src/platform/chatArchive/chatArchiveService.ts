@@ -1003,6 +1003,8 @@ export class ChatArchiveService {
             archiveDetectedObjectTypes: true,
             payloadJson: true,
             hasMedia: true,
+            archiveViewOnce: true,
+            archiveDisappearing: true,
             searchDocument: {
               select: {
                 bodyText: true,
@@ -1109,6 +1111,7 @@ export class ChatArchiveService {
             payloadJson: mergedPayloadJson,
             bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
             hasMedia: mergedHasMedia,
+            ...archivePrivacyFields(message.privacy, existingMessage),
             processedAt: new Date()
           },
           update: {
@@ -1127,6 +1130,7 @@ export class ChatArchiveService {
             payloadJson: mergedPayloadJson,
             bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
             hasMedia: mergedHasMedia,
+            ...archivePrivacyFields(message.privacy, existingMessage),
             processedAt: new Date()
           },
           select: { id: true }
@@ -1748,8 +1752,8 @@ export class ChatArchiveService {
 
   /**
    * Messages a native group-history share may carry, newest first: visible user content in `[since, until)`. Leaves
-   * out messages deleted or edited since, and those older than the latest change to disappearing messages (their own
-   * expiration is not archived). `viewOnce` is null where the archive has no record of it.
+   * out messages deleted or edited since, those recorded as view-once or disappearing, and those older than the latest
+   * change to disappearing messages (their own expiration is not archived). `viewOnce` is null where not recorded.
    */
   async groupHistoryShareCandidates(input: {
     chatId: string; since: Date; until: Date; limit: number; now?: Date | undefined;
@@ -1774,7 +1778,7 @@ export class ChatArchiveService {
       this.db.waMessage.findMany({
         where: { id: { in: rows.map((row) => row.waMessageId) } },
         select: {
-          id: true,
+          id: true, archiveViewOnce: true, archiveDisappearing: true,
           objectStateEvents: { where: { eventKind: 'MESSAGE_EDIT', removed: false }, select: { id: true }, take: 1 }
         }
       })
@@ -1786,10 +1790,10 @@ export class ChatArchiveService {
     const candidates: Array<{ message: ChatArchiveSearchResult; viewOnce: boolean | null }> = [];
     for (const message of rows) {
       const flag = byId.get(message.waMessageId);
-      if (!flag || flag.objectStateEvents.length || deleted.has(archivedStanzaId(message.waMsgId, input.chatId)) ||
+      if (!flag || flag.objectStateEvents.length || flag.archiveViewOnce === true || flag.archiveDisappearing === true ||
+          deleted.has(archivedStanzaId(message.waMsgId, input.chatId)) ||
           (disappearingChangedAt && message.timestamp.getTime() <= disappearingChangedAt.getTime())) continue;
-      // The archive does not record view-once yet.
-      candidates.push({ message, viewOnce: null });
+      candidates.push({ message, viewOnce: flag.archiveViewOnce });
       if (candidates.length >= limit) break;
     }
     return candidates;
@@ -5379,6 +5383,18 @@ function emptyMessagePage(snapshotAt: Date, pageSize: number): ChatArchiveMessag
       previousCursor: null,
       byteLimitReached: false
     }
+  };
+}
+
+/** View-once and disappearing, once a provider reported them. A later observation can add either, never clear one. */
+function archivePrivacyFields(
+  privacy: NormalizedMessage['privacy'],
+  existing: { archiveViewOnce: boolean | null; archiveDisappearing: boolean | null } | null | undefined
+): { archiveViewOnce?: boolean; archiveDisappearing?: boolean } {
+  if (!privacy) return {};
+  return {
+    archiveViewOnce: existing?.archiveViewOnce === true || privacy.viewOnce,
+    archiveDisappearing: existing?.archiveDisappearing === true || privacy.disappearing
   };
 }
 

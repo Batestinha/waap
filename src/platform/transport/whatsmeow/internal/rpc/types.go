@@ -782,6 +782,15 @@ type NormalizedMessage struct {
 	Reaction          *NormalizedMessageReaction        `json:"reaction,omitempty"`
 	Context           string                            `json:"context"`
 	Archive           *NormalizedMessageArchiveMetadata `json:"archive,omitempty"`
+	// Privacy says how WhatsApp delivered the message. Every normalized message carries it.
+	Privacy *NormalizedMessagePrivacy `json:"privacy,omitempty"`
+}
+
+// NormalizedMessagePrivacy records the delivery modes a re-share must respect. The archive keeps both, so that
+// nothing (a native group-history share, for example) passes on a view-once or disappearing message.
+type NormalizedMessagePrivacy struct {
+	ViewOnce     bool `json:"viewOnce"`
+	Disappearing bool `json:"disappearing"`
 }
 
 type PollVoteSelection struct {

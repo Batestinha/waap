@@ -4996,7 +4996,40 @@ func normalizeMessageWithTargetResolver(
 		Mentions:          normalizedMessageMentions(body, contextInfo, currentBotWids, event.IsBotInvoke),
 		Reaction:          normalizedMessageReaction(event, chatID, targetResolver),
 		Context:           context,
+		Privacy:           normalizedMessagePrivacy(event, contextInfo),
 	}
+}
+
+// normalizedMessagePrivacy reports whether WhatsApp delivered the message view-once or as a disappearing message.
+// It reads the unwrap flags and also the message itself, because a replayed or history message may arrive wrapped.
+func normalizedMessagePrivacy(event *events.Message, contextInfo *waE2E.ContextInfo) *rpc.NormalizedMessagePrivacy {
+	privacy := &rpc.NormalizedMessagePrivacy{
+		ViewOnce:     event.IsViewOnce || event.IsViewOnceV2 || event.IsViewOnceV2Extension,
+		Disappearing: event.IsEphemeral || contextInfo.GetExpiration() > 0 || event.SourceWebMsg.GetEphemeralDuration() > 0,
+	}
+	for _, message := range eventMessageCandidates(event) {
+		viewOnce, disappearing := messageDeliveryPrivacy(message, 0)
+		privacy.ViewOnce = privacy.ViewOnce || viewOnce
+		privacy.Disappearing = privacy.Disappearing || disappearing
+	}
+	return privacy
+}
+
+func messageDeliveryPrivacy(message *waE2E.Message, depth int) (viewOnce bool, disappearing bool) {
+	if message == nil || depth > 4 {
+		return false, false
+	}
+	viewOnce = message.GetViewOnceMessage() != nil || message.GetViewOnceMessageV2() != nil ||
+		message.GetViewOnceMessageV2Extension() != nil || message.GetImageMessage().GetViewOnce() ||
+		message.GetVideoMessage().GetViewOnce() || message.GetAudioMessage().GetViewOnce() ||
+		message.GetExtendedTextMessage().GetViewOnce()
+	disappearing = message.GetEphemeralMessage() != nil || messageContextInfo(message).GetExpiration() > 0
+	for _, wrapped := range wrappedMessages(message) {
+		innerViewOnce, innerDisappearing := messageDeliveryPrivacy(wrapped, depth+1)
+		viewOnce = viewOnce || innerViewOnce
+		disappearing = disappearing || innerDisappearing
+	}
+	return viewOnce, disappearing
 }
 
 func firstProtocolMessage(event *events.Message) *waE2E.ProtocolMessage {

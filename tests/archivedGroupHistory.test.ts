@@ -11,9 +11,11 @@ const row = (stanza: string, minute: number, extra: Partial<ChatArchiveSearchRes
 });
 
 describe('Chat archive candidates for a native history share', () => {
-  function service(rows: ChatArchiveSearchResult[], controls: unknown[], edited: string[] = []) {
+  type Flags = { archiveViewOnce?: boolean | null; archiveDisappearing?: boolean | null };
+  function service(rows: ChatArchiveSearchResult[], controls: unknown[], edited: string[] = [], flags: Record<string, Flags> = {}) {
     const findMany = vi.fn(async (args: { select: Record<string, unknown> }) => 'reply' in args.select ? controls
-      : rows.map((message) => ({ id: message.waMessageId, objectStateEvents: edited.includes(message.waMessageId) ? [{ id: 'edit' }] : [] })));
+      : rows.map((message) => ({ id: message.waMessageId, archiveViewOnce: null, archiveDisappearing: null, ...flags[message.waMessageId],
+        objectStateEvents: edited.includes(message.waMessageId) ? [{ id: 'edit' }] : [] })));
     const archive = new ChatArchiveService({ waMessage: { findMany } } as never, 'account', { runtimeBindingId: 'runtime' });
     const listMessages = vi.spyOn(archive, 'listMessages').mockResolvedValue(rows);
     return { archive, listMessages, findMany };
@@ -38,6 +40,15 @@ describe('Chat archive candidates for a native history share', () => {
     // Deletions and mode changes after the join still count: the control query has no upper bound.
     expect(findMany.mock.calls[0]![0]).toMatchObject({ where: { runtimeBindingId: 'runtime', chatId: group, timestamp: { gte: since } } });
     expect(findMany.mock.calls[0]![0]).not.toHaveProperty('where.timestamp.lt');
+  });
+
+  it('leaves out messages recorded as view-once or disappearing and reports the view-once record', async () => {
+    const rows = [row('ONCE', 50), row('GONE', 45), row('PHOTO', 40), row('OLD', 35)];
+    const { archive } = service(rows, [], [], {
+      'msg-ONCE': { archiveViewOnce: true }, 'msg-GONE': { archiveViewOnce: false, archiveDisappearing: true }, 'msg-PHOTO': { archiveViewOnce: false }
+    });
+    const candidates = await archive.groupHistoryShareCandidates({ chatId: group, since: at(0), until: at(55), limit: 25 });
+    expect(candidates.map((candidate) => [candidate.message.waMessageId, candidate.viewOnce])).toEqual([['msg-PHOTO', false], ['msg-OLD', null]]);
   });
 
   it('returns at most the requested number, capped at what WhatsApp shares', async () => {

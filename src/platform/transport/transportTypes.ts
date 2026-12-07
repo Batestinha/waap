@@ -6,6 +6,15 @@ export type { SendGroupHistoryBundleOptions, SendGroupHistoryBundleResult, SendG
 
 export interface NormalizedMessage extends PluginNormalizedMessage {
   nativeContent?: import('../whatsappControls/nativeContent').NativeContent | undefined;
+  /** How WhatsApp delivered the message, from a provider that can tell. Absent: not known. Host-only. */
+  privacy?: NormalizedMessagePrivacy | undefined;
+}
+
+export interface NormalizedMessagePrivacy {
+  /** Sent view-once: never re-shared, for example in a native history share. */
+  viewOnce: boolean;
+  /** Sent while disappearing messages were on. */
+  disappearing: boolean;
 }
 
 export type NativeChatSettingsOperation =

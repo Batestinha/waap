@@ -258,6 +258,33 @@ describe('ChatArchiveService', () => {
     }));
   });
 
+  it('records view-once and disappearing as a provider reports them and never clears a recorded flag', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async (callback) => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const written = () => (tx.waMessage.upsert.mock.calls.at(-1) as unknown as [{ create: Record<string, unknown>; update: Record<string, unknown> }])[0];
+
+    await service.archiveMessage(message({ id: 'photo-1', body: 'look', privacy: { viewOnce: false, disappearing: true } }), { groupId: 'group-1' });
+    expect(written().create).toMatchObject({ archiveViewOnce: false, archiveDisappearing: true });
+    expect(written().update).toMatchObject({ archiveViewOnce: false, archiveDisappearing: true });
+
+    // A later observation of a message already recorded as view-once keeps that record.
+    tx.waMessage.findUnique.mockResolvedValue({
+      chatId: 'group@g.us', authorWid: 'alice@c.us', fromMe: false, timestamp: new Date('2026-06-12T10:00:00.000Z'),
+      messageType: 'chat', payloadJson: null, hasMedia: false, archiveViewOnce: true, archiveDisappearing: null,
+      searchDocument: { bodyText: 'look', language: null, expiresAt: null }, reply: null
+    });
+    await service.archiveMessage(message({ id: 'photo-1', body: 'look', privacy: { viewOnce: false, disappearing: false } }), { groupId: 'group-1' });
+    expect(written().update).toMatchObject({ archiveViewOnce: true, archiveDisappearing: false });
+
+    // A provider that cannot tell leaves whatever is recorded.
+    await service.archiveMessage(message({ id: 'photo-1', body: 'look' }), { groupId: 'group-1' });
+    expect(written().create).not.toHaveProperty('archiveViewOnce');
+    expect(written().update).not.toHaveProperty('archiveViewOnce');
+    expect(written().update).not.toHaveProperty('archiveDisappearing');
+  });
+
   it('enriches an empty archived observation when decoded content arrives later', async () => {
     const tx = transactionHarness();
     tx.waMessage.findUnique.mockResolvedValue({

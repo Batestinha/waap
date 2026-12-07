@@ -2852,7 +2852,7 @@ async function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 
 function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: string): NormalizedMessage {
   const chatId = message.chatId || fallbackChatId;
-  const { reaction, payload, archive, nativeContent, fromPrimaryPhone, ...rpcFields } = message;
+  const { reaction, payload, archive, nativeContent, fromPrimaryPhone, privacy, ...rpcFields } = message;
   const parsedNative = nativeContentSchema.safeParse(nativeContent);
   const messageWithoutReaction = rpcFields as Omit<
     NormalizedMessage,
@@ -2868,6 +2868,8 @@ function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: stri
     ...messageWithoutReaction,
     ...(fromPrimaryPhone === true && message.fromMe && chatId.endsWith('@g.us') && { fromPrimaryPhone: true }),
     ...(parsedNative.success ? {nativeContent:parsedNative.data} : {}),
+    ...(typeof privacy?.viewOnce === 'boolean' && typeof privacy.disappearing === 'boolean'
+      ? { privacy: { viewOnce: privacy.viewOnce, disappearing: privacy.disappearing } } : {}),
     chatId,
     timestamp: new Date(message.timestamp),
     context: message.context === 'group' || chatId.endsWith('@g.us') ? 'group' : 'private',

@@ -2466,6 +2466,27 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('passes on how WhatsApp delivered a message only when the daemon reports both flags', async () => {
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>() });
+    const onMessage = vi.fn();
+    (adapter as unknown as { handlers: { onMessage: typeof onMessage } }).handlers = { onMessage };
+    const deliver = (privacy: unknown) => (adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent({
+      type: 'message', at: '2026-07-15T12:00:00.000Z', sourceEventId: 'source-event-1', messageKind: 'content',
+      normalizedMessage: {
+        id: 'false_group@g.us_msg-1_member@lid', chatId: 'group@g.us', authorWid: 'member@lid', senderWid: 'member@lid',
+        fromMe: false, timestamp: '2026-07-15T12:00:00.000Z', type: 'image', body: '', hasMedia: true, links: [], mentions: [],
+        context: 'group', ...(privacy === undefined ? {} : { privacy })
+      }
+    });
+    const delivered = () => (onMessage.mock.calls.at(-1)![0] as { message: Record<string, unknown> }).message;
+    await deliver({ viewOnce: true, disappearing: false, extra: 'ignored' });
+    expect(delivered().privacy).toEqual({ viewOnce: true, disappearing: false });
+    await deliver({ viewOnce: true });
+    expect(delivered()).not.toHaveProperty('privacy');
+    await deliver(undefined);
+    expect(delivered()).not.toHaveProperty('privacy');
+  });
+
   it('overlays authoritative live-event provenance onto validated archive metadata', async () => {
     const adapter = new WhatsmeowRpcAdapter(config(), {
       spawnDaemon: false,
