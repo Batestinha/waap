@@ -12,6 +12,8 @@ import {
   OperatorConsoleAccountRuntimeService
 } from '../src/platform/operatorConsole/accountRuntimeService';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
+import { bindingConfigDrift } from '../src/platform/config/bindingConfigDrift';
+import { readEnvMap } from '../src/platform/operatorConsole/envFile';
 import type { LifecycleBroker } from '../src/platform/operatorConsole/lifecycleBrokerClient';
 import * as bridge from '../src/platform/operatorConsole/runtimeBridgeClient';
 import { LEASE_KEY, TEMPORARY_RUNTIME_KEY } from '../src/platform/webCompatibility/runtime';
@@ -160,6 +162,41 @@ describe('operator console container runtime catalog', () => {
 
     expect(value.source).toBe('db');
     expect(db.state.runtimeBindingConfig?.configJson).toMatchObject({ START_ON_OPERATOR_CONSOLE_BOOT: false });
+  });
+
+  it('saves the boot flag control to the env file too, so the row and env never disagree on it', async () => {
+    // 12-07: "Start with the console" wrote only the row; the env kept "false", and the console then
+    // refused every start and restart of the bot (the MFA sender among them).
+    const db = fakeDb();
+    const { service, repoRoot } = fixture({
+      db,
+      envText: 'WHATSAPP_SESSION_ID=docker-local\nRUNTIME_BINDING_ID=docker-local\nWHATSAPP_ACCOUNT_ID=docker-local\nAPP_PORT=3000\n'
+        + 'START_ON_OPERATOR_CONSOLE_BOOT="false"\nWA_LINK_METHOD=qr\n'
+    });
+    const envPath = path.join(repoRoot, '.env.bot-a');
+
+    await service.patchControl('runtimeBinding.START_ON_OPERATOR_CONSOLE_BOOT', { ...SELECTED_RUNTIME, value: true });
+
+    expect(db.state.runtimeBindingConfig?.configJson).toMatchObject({ START_ON_OPERATOR_CONSOLE_BOOT: true });
+    expect(readEnvMap(envPath, '').START_ON_OPERATOR_CONSOLE_BOOT).toBe('true');
+    expect(bindingConfigDrift(readEnvMap(envPath, ''), db.state.runtimeBindingConfig?.configJson)).toEqual([]);
+
+    // A key outside the role keys stays a row-only override, and clearing the flag (no override) leaves the env alone.
+    await service.patchControl('runtimeBinding.WA_LINK_METHOD', { ...SELECTED_RUNTIME, value: 'pairing_code' });
+    await service.patchControl('runtimeBinding.START_ON_OPERATOR_CONSOLE_BOOT', { ...SELECTED_RUNTIME, clear: true });
+    expect(readEnvMap(envPath, '')).toMatchObject({ WA_LINK_METHOD: 'qr', START_ON_OPERATOR_CONSOLE_BOOT: 'true' });
+    expect(db.state.runtimeBindingConfig?.configJson).not.toHaveProperty('START_ON_OPERATOR_CONSOLE_BOOT');
+  });
+
+  it('adds the boot flag to an env file that lacks it', async () => {
+    const db = fakeDb();
+    const { service, repoRoot } = fixture({ db });
+
+    await service.patchControl('runtimeBinding.START_ON_OPERATOR_CONSOLE_BOOT', { ...SELECTED_RUNTIME, value: true });
+
+    const env = readEnvMap(path.join(repoRoot, '.env.bot-a'), '');
+    expect(env).toMatchObject({ RUNTIME_BINDING_ID: 'docker-local', START_ON_OPERATOR_CONSOLE_BOOT: 'true' });
+    expect(bindingConfigDrift(env, db.state.runtimeBindingConfig?.configJson)).toEqual([]);
   });
 
   it('patches DB-backed bot settings', async () => {
@@ -1327,6 +1364,44 @@ describe('operator console container runtime catalog', () => {
     ]);
   });
 
+  it('saves the boot flag to the env file with the settings, so a console start after the save is not refused', async () => {
+    const db = fakeDb();
+    db.state.runtimeBindings.push({
+      id: 'binding-a', whatsAppSessionId: 'session-a', whatsAppAccountId: 'account-a',
+      envFile: '.env.bot-a', appPort: 3210, appBaseUrl: 'http://wabp-binding-a-bot:3210',
+      autoRecoverEnabled: false, desiredRunning: false
+    });
+    const actions: string[] = [];
+    const broker: LifecycleBroker = {
+      request: async (action, runtimeBindingId) => {
+        actions.push(action);
+        return { schemaVersion: 'topomare.wabp.lifecycle-result.v1', action, runtimeBindingId, requestId: 'test-request',
+          status: 'succeeded', exitCode: 0,
+          output: action === 'status' ? JSON.stringify({ schemaVersion: 1, runtimeBindingId, health: false, ready: false }) : '' };
+      }
+    };
+    const { accountRuntimes, repoRoot } = fixtureInstances({
+      envFile: '.env.bot-a', db, lifecycleBroker: broker,
+      envText: 'WHATSAPP_SESSION_ID=session-a\nRUNTIME_BINDING_ID=binding-a\nWHATSAPP_ACCOUNT_ID=account-a\nAPP_PORT=3210\nACCOUNT_RUNTIME_HOST_PORT=3210\nWABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot\nAPP_BASE_URL=http://wabp-binding-a-bot:3210\n'
+        + 'START_ON_OPERATOR_CONSOLE_BOOT="false"\n',
+      healthResponding: async () => false
+    });
+
+    await accountRuntimes.saveSettings('.env.bot-a', {
+      enableWhatsappRuntime: true,
+      startOnOperatorConsoleBoot: true,
+      waLinkMethod: 'qr',
+      waPairingPhoneNumber: '',
+      waPairingCodeShowNotification: true,
+      waPairingCodeIntervalMs: 180000
+    });
+
+    expect(db.state.runtimeBindingConfig?.configJson).toMatchObject({ START_ON_OPERATOR_CONSOLE_BOOT: true });
+    expect(readEnvMap(path.join(repoRoot, '.env.bot-a'), '').START_ON_OPERATOR_CONSOLE_BOOT).toBe('true');
+    await accountRuntimes.startBot('.env.bot-a');
+    expect(actions.filter((action) => action !== 'status')).toEqual(['start']);
+  });
+
   it('refuses a console start or restart while the env and RuntimeBindingConfig row disagree on role keys', async () => {
     const db = fakeDb({
       runtimeBindingConfig: {
@@ -2463,6 +2538,7 @@ describe('operator console container runtime catalog', () => {
     })]);
     expect(readFileSync(path.join(repoRoot, '.env'), 'utf8')).not.toContain('WHATSAPP_SESSION_ID=');
     const botEnv = readFileSync(path.join(repoRoot, '.env.bot-account-a'), 'utf8');
+    expect(bindingConfigDrift(readEnvMap(path.join(repoRoot, '.env.bot-account-a'), ''), db.state.runtimeBindingConfig?.configJson)).toEqual([]);
     expect(botEnv).toContain('WHATSAPP_SESSION_ID=account-a');
     expect(botEnv).toContain('RUNTIME_BINDING_ID=bot-account-a');
     expect(botEnv).toContain('WHATSAPP_ACCOUNT_ID=wa-15551234567-c-us');

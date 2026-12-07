@@ -3,6 +3,7 @@ import { workspaceCapabilityOptionsKey, workspaceCapabilityOptionsSchema } from 
 import { pluginConfigurationPermissionActions } from '../../../../packages/plugin-sdk/src/configuration';
 import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults } from '../../governance/scopes/scopeClock';
 import { trafficPresetPolicy, trafficPresetPrivatePolicy } from '../trafficPolicy';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ConfigRestartRequirement, PluginInstallationStatus, Prisma, type PrismaClient } from '@prisma/client';
@@ -12,6 +13,7 @@ import type { OperatorConsoleCommandSummary, OperatorConsoleConfig } from '../ty
 import { composeEnvFileArgs, dockerComposeCommand } from '../processUtils';
 import { prisma } from '../../db/prisma';
 import { type AppConfig, loadConfig } from '../../config/runtimeConfig';
+import { BINDING_CONFIG_DRIFT_DEFAULTS } from '../../config/bindingConfigDrift';
 import { GROUP_CONTROL_GOVERNOR_SETTING_KEY, PRIVATE_MESSAGE_SAFETY_SETTING_KEY, validateRuntimeSettingValue } from '../../config/configModel';
 import { BotSettingsService } from '../../settings';
 import { I18nService } from '../../i18n/i18nService';
@@ -766,6 +768,14 @@ export class ControlCatalogService {
         whatsAppAccountId: runtime.whatsAppAccountId
       }
     });
+    // A role key (START_ON_OPERATOR_CONSOLE_BOOT among the controls) is also read from the env file:
+    // a row-only write is drift, and the console then refuses every start and restart of this bot.
+    // Written first, so a failed env write leaves both as they were. Clearing the row needs no env
+    // write: a key absent from the row is no override.
+    const envPath = this.envPath(envFile);
+    if (value !== undefined && Object.hasOwn(BINDING_CONFIG_DRIFT_DEFAULTS, key) && existsSync(envPath)) {
+      writeEnvFile(envPath, readFileSync(envPath, 'utf8'), { [key]: serializeEnvValue(value) }, [key]);
+    }
     const existing = await this.db.runtimeBindingConfig.findUnique({
       where: { runtimeBindingId: runtime.runtimeBindingId },
       select: { configJson: true }

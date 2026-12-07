@@ -68,7 +68,11 @@ export function bindingConfigDrift(
 }
 
 export function bindingConfigDriftMessage(runtimeBindingId: string, keys: readonly string[]): string {
+  const how = ['for the MFA keys: image_manifest.py mfa-runtime-config-sync'];
+  if (keys.includes('START_ON_OPERATOR_CONSOLE_BOOT')) {
+    how.push('for START_ON_OPERATOR_CONSOLE_BOOT: switch "Start with the console" off and on again, which saves both');
+  }
   return `Runtime binding ${runtimeBindingId}: its env file and RuntimeBindingConfig row disagree on ${keys.join(', ')}. `
     + 'The runtime would follow the row while the release launcher follows the env. Make them agree '
-    + '(for the MFA keys: image_manifest.py mfa-runtime-config-sync) before starting it.';
+    + `(${how.join('; ')}) before starting it.`;
 }

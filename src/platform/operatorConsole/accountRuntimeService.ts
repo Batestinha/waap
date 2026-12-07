@@ -915,11 +915,16 @@ export class OperatorConsoleAccountRuntimeService {
       ...settingsToEnvUpdates(settings),
       [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: settings.startOnOperatorConsoleBoot
     });
+    // The boot flag goes to the env file too: a row-only write is drift, and the console then
+    // refuses every start and restart of this bot (assertNoBindingConfigDrift).
     writeEnvFile(
       this.envPathForFile(envFile),
       this.readEnvText(envFile),
-      settingsToEnvUpdates(settings),
-      EDITABLE_ENV_KEYS
+      {
+        ...settingsToEnvUpdates(settings),
+        [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: String(settings.startOnOperatorConsoleBoot)
+      },
+      [...EDITABLE_ENV_KEYS, START_ON_OPERATOR_CONSOLE_BOOT_KEY]
     );
     this.appendRuntimeLog(envFile, 'Saved WhatsApp runtime settings.');
   }
@@ -1648,7 +1653,12 @@ export class OperatorConsoleAccountRuntimeService {
         data: { displayName: input.runtimeBindingDisplayName }
       });
     }
-    writeEnvFile(this.envPathForFile(input.envFile), this.readEnvText(DEFAULT_BOT_ENV_FILE), updates, EDITABLE_ENV_KEYS);
+    writeEnvFile(
+      this.envPathForFile(input.envFile),
+      this.readEnvText(DEFAULT_BOT_ENV_FILE),
+      { ...updates, [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: String(input.settings.startOnOperatorConsoleBoot) },
+      [...EDITABLE_ENV_KEYS, START_ON_OPERATOR_CONSOLE_BOOT_KEY]
+    );
     this.appendRuntimeLog(input.envFile, `Created bot config ${input.envFile}.`);
   }
 
