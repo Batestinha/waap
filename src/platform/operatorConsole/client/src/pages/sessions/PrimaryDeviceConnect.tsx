@@ -98,7 +98,7 @@ export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccou
         <Input value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+351 912 345 678" inputMode="tel" aria-label="WhatsApp number" />
       </SettingRow>
       <SettingRow label="Name" help="The account's WhatsApp profile name, up to 25 characters." stacked>
-        <Input value={displayName} maxLength={25} onChange={(event) => setDisplayName(event.target.value)} placeholder="Topo & Maré bot" aria-label="Name" />
+        <Input value={displayName} maxLength={25} onChange={(event) => setDisplayName(event.target.value)} placeholder="Example bot" aria-label="Name" />
       </SettingRow>
       <SettingRow label="WhatsApp app" help="Where the primary device registers a number it does not hold yet." stacked>
         <Select value={app} onChange={setApp} aria-label="WhatsApp app" options={[

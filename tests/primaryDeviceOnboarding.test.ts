@@ -74,7 +74,7 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
   let linking: { providerId: string; polls: number } | undefined;
   let entry: { providerId: string; at: number; outcome: 'entered' | 'refused'; reason?: string } | undefined;
   let session: string | null = options.existingSession ? 'session-old' : null;
-  const registrationView = () => ({ id: '00000000-0000-4000-8000-000000000001', number: DIGITS, slot: 'u10a2', updatedAt: new Date(now).toISOString(), ...f.device.registration }) as never;
+  const registrationView = () => ({ id: '00000000-0000-4000-8000-000000000001', number: DIGITS, slot: 'u0b1', updatedAt: new Date(now).toISOString(), ...f.device.registration }) as never;
   const service = new PrimaryDeviceOnboardingService({
     db: {
       whatsAppSession: {
@@ -328,7 +328,7 @@ describe('PrimaryDeviceOnboardingService', () => {
 
   it('registers a number it does not hold, asking for the code WhatsApp sends', async () => {
     const f = fake();
-    f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    f.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     f.device.wrongCodes = 1;
     const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
     let view = await until(f, id, (v) => v.state === 'code-required');
@@ -342,11 +342,13 @@ describe('PrimaryDeviceOnboardingService', () => {
     view = await until(f, id, finished);
     expect(view.state).toBe('done');
     expect(f.calls.slice(0, 4)).toEqual(['verify inventory', 'register New bot', 'submit code 6', 'submit code 6']);
+    // The console names the place: the policy's app (WhatsApp Business), place 1 (12-07).
+    expect(f.registeredSlots).toEqual(['u0b1']);
   });
 
   it('enters the code from the number\'s SIM when the telephony modem holds it, and releases the SIM after', async () => {
     const f = fake({ telephony: 'ready' });
-    f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    f.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
     const view = await until(f, id, finished);
     expect(view.state).toBe('done');
@@ -359,7 +361,7 @@ describe('PrimaryDeviceOnboardingService', () => {
 
   it('says the code comes from the SIM while it waits, and a person\'s code still counts', async () => {
     const f = fake({ telephony: 'ready' });
-    f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    f.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     f.sim.arrives = false;
     const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
     const waiting = await until(f, id, (v) => v.state === 'code-required');
@@ -373,17 +375,17 @@ describe('PrimaryDeviceOnboardingService', () => {
 
   it('asks the device for an SMS only when the SIM is ready and the device knows how', async () => {
     const withFeature = fake({ telephony: 'ready', features: ['verify-by-sms'] });
-    withFeature.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    withFeature.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     await until(withFeature, (await withFeature.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
     expect(withFeature.calls).toContain('register New bot by sms');
 
     const noFeature = fake({ telephony: 'ready' });
-    noFeature.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    noFeature.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     await until(noFeature, (await noFeature.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
     expect(noFeature.calls).toContain('register New bot');
 
     const failed = fake({ telephony: 'fails', features: ['verify-by-sms'] });
-    failed.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    failed.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     const id = (await failed.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
     const view = await until(failed, id, (v) => v.state === 'code-required');
     expect(view.code).toEqual({ channel: 'sms', destination: null });
@@ -395,7 +397,7 @@ describe('PrimaryDeviceOnboardingService', () => {
   it('falls back to a person\'s code without the SIM, and says so only when something is wrong', async () => {
     for (const telephony of ['not-on-card', 'down'] as const) {
       const f = fake({ telephony });
-      f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+      f.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
       const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
       const view = await until(f, id, (v) => v.state === 'code-required');
       expect(view.code).toEqual({ channel: 'sms', destination: null });
@@ -407,7 +409,7 @@ describe('PrimaryDeviceOnboardingService', () => {
 
   it('releases the SIM when the onboarding is canceled while it waits for the code', async () => {
     const f = fake({ telephony: 'ready' });
-    f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    f.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     f.sim.arrives = false;
     const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
     await until(f, id, (v) => v.state === 'code-required');
@@ -418,7 +420,7 @@ describe('PrimaryDeviceOnboardingService', () => {
 
   it('accepts one onboarding at a time and checks its input', async () => {
     const f = fake();
-    f.device.slots = [];
+    f.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     await expect(f.service.start({ phoneNumber: 'abc', displayName: 'x' })).rejects.toMatchObject({ statusCode: 400 });
     await expect(f.service.start({ phoneNumber: DIGITS, displayName: '' })).rejects.toMatchObject({ statusCode: 400 });
     const first = await f.service.start({ phoneNumber: DIGITS, displayName: 'First' });
