@@ -137,6 +137,12 @@ export interface PrimaryDeviceManagementDeps {
  * account's linked devices). Both steps hold the device for a minute or two, like any of its own steps: viewers
  * on Primary move to Secondary meanwhile. Connecting, linking and moving accounts stay with the onboarding service.
  */
+/** A name a person gave, not a number or an empty string. */
+function readableName(value: string | null | undefined): string | null {
+  const name = value?.trim();
+  return name && !/^[+\d\s().-]+$/.test(name) ? name : null;
+}
+
 export class PrimaryDeviceManagementService {
   private readonly now: () => number;
   private check: (DeviceCheckView & { run?: Promise<void> | undefined }) | null = null;
@@ -333,7 +339,8 @@ export class PrimaryDeviceManagementService {
       result.set(number, {
         whatsAppAccountId: account.id,
         whatsAppSessionId: account.runtimeBinding?.whatsAppSessionId ?? account.sessions[0]?.id ?? null,
-        displayName: account.runtimeBinding?.displayName?.trim() || account.displayName?.trim() || formattedPhoneNumber(number) || number
+        // The account's own name first: a binding's name is often just the number it was created with.
+        displayName: readableName(account.displayName) ?? readableName(account.runtimeBinding?.displayName) ?? (formattedPhoneNumber(number) || number)
       });
     }
     return result;

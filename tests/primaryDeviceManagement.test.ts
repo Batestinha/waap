@@ -41,7 +41,8 @@ function fake(options: {
     db: {
       whatsAppAccount: {
         findMany: async () => [
-          { id: 'account-mag', displayName: 'MAG account', phoneNumber: MAG, runtimeBinding: { whatsAppSessionId: 'session-mag', displayName: 'MAG' }, sessions: [{ id: 'session-mag-old' }] },
+          // As on live: the binding's name is the number it was created with; the account has the real name.
+          { id: 'account-mag', displayName: 'MAG', phoneNumber: MAG, runtimeBinding: { whatsAppSessionId: 'session-mag', displayName: MAG }, sessions: [{ id: 'session-mag-old' }] },
           { id: 'account-tb1', displayName: null, phoneNumber: `+${TB1}`, runtimeBinding: null, sessions: [{ id: 'session-tb1' }] }
         ]
       },
