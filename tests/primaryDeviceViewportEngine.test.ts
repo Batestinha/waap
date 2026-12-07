@@ -211,8 +211,9 @@ describe('the device display follows the viewers\' box', () => {
     expect(await engine.input(1, { kind: 'touch', type: 'start', x: 300, y: 422 })).toEqual({ accepted: true });
     expect(fake.sent).toHaveLength(before);
     fake.push(VIEWPORT_MESSAGE.frame, frame(3, 676, 950));
-    expect(await engine.input(1, { kind: 'touch', type: 'start', x: 300, y: 211 })).toEqual({ accepted: true });
-    expect(fake.sent.at(-1)).toEqual([{ kind: 'touch', action: 'down', x: 0.5, y: 0.25 }]);
+    // Points are in the frame's pixels: the middle of the 676x950 frame, not of the asked 600x844.
+    expect(await engine.input(1, { kind: 'touch', type: 'start', x: 338, y: 475 })).toEqual({ accepted: true });
+    expect(fake.sent.at(-1)).toEqual([{ kind: 'touch', action: 'down', x: 0.5, y: 0.5 }]);
 
     // A window being dragged: only the size it settles on goes, once.
     await engine.setViewport({ width: 1000, height: 800 });
