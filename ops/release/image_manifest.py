@@ -1971,6 +1971,67 @@ def prepare_account_runtime(
     )
 
 
+def running_release_bot(ps_output: str, expected_image: str) -> bool:
+    """Whether `docker compose ps --format json bot` shows the account's bot running this release's
+    application image, healthy or still starting. Compose prints a JSON array or one object a line;
+    anything else, or any doubt, answers False."""
+    text = ps_output.strip()
+    if not text or not expected_image:
+        return False
+    try:
+        parsed = json.loads(text)
+        entries = parsed if isinstance(parsed, list) else [parsed]
+    except json.JSONDecodeError:
+        try:
+            entries = [json.loads(line) for line in text.splitlines() if line.strip()]
+        except json.JSONDecodeError:
+            return False
+    bots = [entry for entry in entries if isinstance(entry, dict) and entry.get("Service") == "bot"]
+    if len(bots) != 1:
+        return False
+    bot = bots[0]
+    return (bot.get("State") == "running" and bot.get("Health") in ("healthy", "starting", "")
+            and bot.get("Image") == expected_image)
+
+
+def start_finds_bot_running(
+    repo_root: Path,
+    compose_env_path: Path,
+    project_name: str,
+    environment: dict[str, str],
+    security_overlay: Path | None,
+) -> bool:
+    """`start` brings an account's bot up; it leaves one already running this release alone, as
+    `restart` and `recycle` do not. The broker runs it under the host lifecycle lock, so this sees
+    the bot after any release that held the lock: the console's start-on-boot request, queued behind
+    a release's crew restarts, would otherwise recreate a bot the release had just restarted, while
+    the other crew bot was still coming back (no login codes for seconds). A failing check starts."""
+    status = canonical_account_compose_argv(
+        repo_root,
+        compose_env_path,
+        project_name,
+        environment,
+        profiles=["account-runtime"],
+        subcommand=["ps", "--format", "json", "bot"],
+        security_overlay=security_overlay,
+    )
+    try:
+        completed = subprocess.run(
+            resolved_command(status, environment),
+            cwd=repo_root,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return completed.returncode == 0 and running_release_bot(
+        completed.stdout, environment.get("WABP_APPLICATION_IMAGE", "")
+    )
+
+
 def account_run_command(args: argparse.Namespace) -> None:
     repo_root = args.repo_root.resolve()
     env_root = args.env_root.resolve()
@@ -2104,6 +2165,16 @@ def account_run_command(args: argparse.Namespace) -> None:
     )
     if args.mode == "production":
         try:
+            if args.action == "start" and start_finds_bot_running(
+                repo_root, compose_env_path, project_name, environment, security_overlay
+            ):
+                print(
+                    f"WABP account runtime {binding_id!r} already runs this release; start leaves it "
+                    "running (restart recreates it).",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                return
             if run_migration_first:
                 run_or_fail(migration, repo_root, environment)
             run_or_fail(command, repo_root, environment)
