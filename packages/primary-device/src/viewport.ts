@@ -307,6 +307,13 @@ export function displayAtDensity(display: { width: number; height: number; densi
   return { width: side(display.width), height: side(display.height) };
 }
 
+/** Steps around a size change. */
+export interface DisplayChangeHooks {
+  /** Just before the size changes; true when `after` waits until Android has laid out at the new size. */
+  before(): Promise<boolean>;
+  after(): Promise<void>;
+}
+
 /**
  * The device's display: its size (the host's Weston output, which Waydroid follows). The device's own
  * steps need it as it starts (canonical); a viewer may ask for another while it watches.
@@ -318,9 +325,14 @@ export function displayAtDensity(display: { width: number; height: number; densi
  * changes alone, at Android's own density, held through every size tried. So a viewer's display is
  * applied as its size in dp at Android's own density (displayAtDensity). Before the display first changes
  * size, a density an earlier sidecar left over Android's own is reset, on its own, and Android settles.
+ *
+ * Size changes and the pinning of control take turns here (between): WhatsApp lays its panes out again
+ * after a size change, and it cannot while its task is pinned (12-07, below at keepPinAround).
  */
 export class DeviceDisplay {
   private chain: Promise<unknown> = Promise.resolve();
+  /** When the display last changed size: Android and its apps lay out again for a moment after. */
+  private changedAt = 0;
   /** Android's own density, once read with no density left over it. */
   private ownDensity: number | null = null;
   /** On the device: a viewer's display, 'own' (its own size and density), or null when not known. */
@@ -348,14 +360,30 @@ export class DeviceDisplay {
     });
   }
 
-  /** A viewer's display: its size in dp, at Android's own density. */
-  fit(display: DisplaySpec): Promise<void> {
+  /** A viewer's display: its size in dp, at Android's own density. `around` runs just before the size changes and after it settled. */
+  fit(display: DisplaySpec, around?: DisplayChangeHooks): Promise<void> {
     return this.enqueue(async () => {
       this.applied = null;
       const own = await this.ownDensityOnce();
       const size = display.density === null ? display : displayAtDensity({ ...display, density: display.density }, own);
-      await this.resize(size.width, size.height);
-      this.applied = display;
+      let settle = false;
+      try {
+        settle = (await around?.before()) === true;
+        await this.resize(size.width, size.height);
+        this.applied = display;
+      } finally {
+        if (settle) await sleep(this.settleMs);
+        await around?.after();
+      }
+    });
+  }
+
+  /** Runs `step` between size changes, once the last one has settled. */
+  between<T>(step: () => Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      const wait = this.changedAt + this.settleMs - Date.now();
+      if (wait > 0) await sleep(wait);
+      return step();
     });
   }
 
@@ -364,7 +392,7 @@ export class DeviceDisplay {
     this.applied = null;
   }
 
-  private enqueue(step: () => Promise<void>): Promise<void> {
+  private enqueue<T>(step: () => Promise<T>): Promise<T> {
     const run = this.chain.then(step);
     this.chain = run.catch(() => undefined);
     return run;
@@ -387,6 +415,7 @@ export class DeviceDisplay {
     // the size can lag (it learns it from captures and answers).
     if (!this.bridge.resizable) return;
     const answer = await this.bridge.resize(width, height);
+    this.changedAt = Date.now();
     if (answer.status !== RESIZE_STATUS.done) {
       throw new Error(answer.status === RESIZE_STATUS.unsupported
         ? 'The host cannot resize the primary device display.'
@@ -445,6 +474,8 @@ interface Session {
   app: { androidUser: number; app: App } | null;
   /** Under control: the pinned task and its guard. */
   lock: AppGuard | null;
+  /** Control wants the account's app pinned (from the pinning until control ends): a size change lifts the pin and sets it again. */
+  pinWanted: boolean;
   /** The touch in progress started on the status or navigation bar: none of it reaches Android. */
   barTouch: boolean;
 }
@@ -483,6 +514,8 @@ export class Viewport {
   /** Whether Android has a task pinned: unknown until this sidecar unpins once (a previous run may have left one). */
   private pinState: 'unknown' | 'unpinned' | 'pinned' = 'unknown';
   private unpinning: Promise<void> = Promise.resolve();
+  /** A size change lifted the pin on purpose: the guard leaves the display alone until it is set again. */
+  private resizing = false;
 
   /** `display`: the size the device's own steps expect (the display's size when Weston starts). */
   constructor(
@@ -551,7 +584,7 @@ export class Viewport {
     const session: Session = {
       id: randomUUID(), number, slot: '', state: 'showing', detail: null, control: false, stream: null, draining: false,
       releaseControl: null, idle: undefined, shows: 0, showing: false, touched: false,
-      wanted: current?.number === number ? current.wanted : null, fitting: false, refit: false,
+      wanted: current?.number === number ? current.wanted : null, fitting: false, refit: false, pinWanted: false,
       app: null, lock: null, barTouch: false
     };
     this.session = session;
@@ -611,13 +644,52 @@ export class Viewport {
     const wanted = session.wanted;
     if (!wanted || !this.bridge.resizable || wanted === this.display.applied) return;
     try {
-      await this.display.fit(wanted);
+      await this.display.fit(wanted, this.keepPinAround(session));
     } catch (error) {
       this.device.journal('viewport', 'display-fit-failed', (error as Error).message);
     }
     // Under control the bars that take no touches moved with the size.
     const lock = session.lock;
     if (lock) lock.bars = await this.device.appLock.systemBars().catch(() => lock.bars);
+  }
+
+  /**
+   * WhatsApp cannot lay its panes out again while its task is pinned. Live on 12-07 the display grew to a
+   * viewer's landscape size just after Interact pinned WhatsApp: its two-pane layout asked Android for a
+   * multi-window pane, Android refused ("Not supported to set multi-window windowing mode during locked
+   * task mode") and WhatsApp crashed, so control was refused. A size change under control lifts the pin,
+   * and sets it again once WhatsApp has laid out at the new size; control's pinning waits for a size change
+   * in progress (DeviceDisplay.between).
+   */
+  private keepPinAround(session: Session): DisplayChangeHooks {
+    let lifted = false;
+    return {
+      before: async () => {
+        if (!session.pinWanted && this.pinState === 'unpinned') return false;
+        lifted = true;
+        this.resizing = true;
+        // A guard check in progress ends first: it may pin again.
+        for (const end = Date.now() + 3_000; session.lock?.checking && Date.now() < end;) await sleep(20);
+        await this.unpin('resize');
+        return true;
+      },
+      after: async () => {
+        if (!lifted) return;
+        try {
+          if (!session.pinWanted || this.session !== session || !session.app) return;
+          this.pinState = 'unknown';
+          const task = await this.device.appLock.pin(session.app.androidUser, session.app.app);
+          this.pinState = 'pinned';
+          if (session.lock) session.lock.task = task;
+        } catch (error) {
+          this.device.journal('viewport', 'app-lock-failed', `after a size change: ${(error as Error).message}`);
+          session.touched = true;
+          this.release(session, 'not kept inside WhatsApp');
+        } finally {
+          this.resizing = false;
+        }
+      }
+    };
   }
 
   /** Fits while the account stays shown and no other step holds the device; latest size wins. */
@@ -770,19 +842,27 @@ export class Viewport {
     let bars: SystemBars | null = null;
     let server: number | null = null;
     try {
-      if (!session.app) throw new Error('The shown account has no app.');
-      this.pinState = 'unknown';
-      task = await this.device.appLock.pin(session.app.androidUser, session.app.app);
-      this.pinState = 'pinned';
+      const app = session.app;
+      if (!app) throw new Error('The shown account has no app.');
+      session.pinWanted = true;
+      // After a size change in progress, once WhatsApp laid out at it (keepPinAround).
+      task = await this.display.between(async () => {
+        this.pinState = 'unknown';
+        const pinned = await this.device.appLock.pin(app.androidUser, app.app);
+        this.pinState = 'pinned';
+        return pinned;
+      });
       bars = await this.device.appLock.systemBars().catch(() => null);
       server = await this.device.appLock.systemServer().catch(() => null);
     } catch (error) {
+      session.pinWanted = false;
       this.device.journal('viewport', 'app-lock-failed', (error as Error).message);
       await this.unpin('control refused');
       release();
       throw new ViewportError(409, 'not-locked', 'The primary device could not be kept inside WhatsApp, so it cannot be controlled now. Try again, or use Secondary.');
     }
     if (this.session !== session || session.state !== 'shown') {
+      session.pinWanted = false;
       await this.unpin('viewer closed');
       release();
       throw new ViewportError(409, 'not-shown', 'The viewer closed while waiting for the primary device.');
@@ -790,6 +870,7 @@ export class Viewport {
     // A step asked for the device while WhatsApp was being pinned: it goes first, unpinned.
     if (this.preemptPending) {
       this.preemptPending = false;
+      session.pinWanted = false;
       await this.unpin('preempted');
       release();
       throw new ViewportError(409, 'busy', 'A background step needs the primary device; try again when it ends.');
@@ -814,6 +895,7 @@ export class Viewport {
 
   private release(session: Session, why: string, ending = false): void {
     if (!session.control) return;
+    session.pinWanted = false;
     this.bridge.sendInput(releaseRecord());
     clearTimeout(session.idle);
     if (session.lock) clearInterval(session.lock.timer);
@@ -849,11 +931,11 @@ export class Viewport {
   private async guard(session: Session): Promise<void> {
     const lock = session.lock;
     const app = session.app;
-    if (!lock || !app || lock.checking || !session.control || this.session !== session) return;
+    if (!lock || !app || lock.checking || this.resizing || !session.control || this.session !== session) return;
     lock.checking = true;
     try {
       const front = await this.device.appLock.foreground();
-      if (session.lock !== lock) return;
+      if (session.lock !== lock || this.resizing) return;
       const want = { user: app.androidUser, pkg: APPS[app.app].pkg };
       // Something else in front starts its own count.
       const intruder = front ? `${front.user}:${front.pkg}:${front.task}` : '';
@@ -868,7 +950,7 @@ export class Viewport {
       // started again here: control ends, and the device's owner restarts the session if needed.
       if ((action.kind === 'repin' || action.kind === 'reopen') && lock.server !== null) {
         const server = await this.device.appLock.systemServer().catch(() => lock.server);
-        if (session.lock !== lock) return;
+        if (session.lock !== lock || this.resizing) return;
         if (server !== lock.server) {
           this.device.journal('viewport', 'app-lock-android-restarted', `system_server ${lock.server} -> ${server ?? 'none'}`);
           session.touched = true;

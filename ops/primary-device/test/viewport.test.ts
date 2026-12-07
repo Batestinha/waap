@@ -57,8 +57,12 @@ class FakeBridge {
 
   constructor(readonly path: string, private readonly resizable = false) {}
 
+  /** Called with each size asked for, as the host gets it. */
+  onResize: (size: string) => void = () => undefined;
+
   private resized(width: number, height: number): void {
     this.resizes.push(`${width}x${height}`);
+    this.onResize(`${width}x${height}`);
     if (this.resizable) {
       this.width = width;
       this.height = height;
@@ -572,6 +576,66 @@ test('viewport: control keeps the display inside WhatsApp', async () => {
     assert.equal(refused.json.error, 'not-locked');
     assert.equal(service.deviceHolder(), null);
     assert.equal(adb.lock, 'NONE');
+  } finally {
+    relay.stop();
+    server.closeAllConnections();
+    server.close();
+    bridge.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('viewport: the display never changes size while WhatsApp is pinned', async () => {
+  // 12-07 live: the display grew to a viewer's landscape size just after Interact pinned WhatsApp; its two
+  // panes asked Android for a multi-window pane, which Android refuses in lock task mode, and WhatsApp crashed.
+  const dir = mkdtempSync(join(tmpdir(), 'pd-viewport-pin-size-'));
+  const bridge = new FakeBridge(join(dir, 'viewport.sock'), true);
+  await bridge.listen();
+  const adb = new FakeAndroid((args) => {
+    assert.deepEqual(args.slice(0, 2), ['wm', 'density']);
+    return args.length === 2 ? 'Physical density: 180\n' : '';
+  });
+  // Each size the host gets, with Android's lock task mode at that moment.
+  bridge.onResize = (size) => adb.commands.push(`resize ${size} ${adb.lock}`);
+  const journey = {
+    present: async () => { adb.commands.push('present'); adb.whatsapp(); await sleep(5); },
+    linkedDevices: async () => []
+  };
+  const inventory = new Inventory(join(dir, 'inventory.json'), [0]);
+  inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [{ name: 'Bot', digits: NUMBER }] });
+  const service = new PrimaryDeviceService(adb as never, { forApp: () => journey } as never, inventory, 'test', join(dir, 'journal.log'));
+  let viewport: Viewport | undefined;
+  const relay = new ViewportBridge(bridge.path, Viewport.bridgeHandlers(() => viewport, () => undefined));
+  viewport = new Viewport(relay, service, { width: 720, height: 1600 }, 30, 20);
+  relay.start();
+  const server = createPrimaryDeviceServer(service, viewport);
+  const socket = join(dir, 'pd.sock');
+  await listen(server, socket);
+  try {
+    await until('the bridge hello', () => relay.connected);
+    await until('the start-up restore', () => bridge.resizes.length === 1);
+    const opened = await call(socket, 'POST', '/viewport/sessions', { number: NUMBER });
+    assert.equal(opened.json.state, 'shown');
+    const id = opened.json.id as string;
+
+    // The viewer's size and its Interact arrive together, as when Interact was chosen before the window opened.
+    const [fitted, controlled] = await Promise.all([
+      call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 1280, height: 900, density: 160 }),
+      call(socket, 'POST', `/viewport/sessions/${id}/control`, { control: true })
+    ]);
+    assert.equal(fitted.status, 200);
+    assert.equal(controlled.json.control, true);
+    await until('the viewer\'s size, pinned', () => bridge.resizes.at(-1) === '1440x1012' && adb.lock === 'PINNED', 3_000, () => adb.commands.join(', '));
+
+    // A size change under control: the pin is lifted for it and set again after it.
+    await call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 1000, height: 800, density: 160 });
+    await until('the new size, pinned again', () => bridge.resizes.at(-1) === '1124x900' && adb.lock === 'PINNED', 3_000, () => adb.commands.join(', '));
+    const at = adb.commands.indexOf('resize 1124x900 NONE');
+    assert.deepEqual(adb.commands.slice(at - 1, at + 2), ['am task lock stop', 'resize 1124x900 NONE', 'am task lock 88']);
+    assert.deepEqual(adb.commands.filter((c) => c.startsWith('resize') && c.endsWith('PINNED')), [], 'no size change while pinned');
+    await sleep(100);
+    assert.equal(viewport!.status().session?.control, true, 'control stays');
+    assert.equal(adb.lock, 'PINNED');
   } finally {
     relay.stop();
     server.closeAllConnections();
