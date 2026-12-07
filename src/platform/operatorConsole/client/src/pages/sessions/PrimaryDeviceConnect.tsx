@@ -203,10 +203,15 @@ export function OnboardingJobPanel(props: {
       </> : null}
       {job.state === 'linking' || finished(job.state) ? <FactList facts={job.providers.map((provider) => ({
         label: providerName(provider.providerId),
-        value: <StatusLabel tone={PROVIDER_TONE[provider.state]} title={provider.detail}>{provider.state}</StatusLabel>
+        // Why a step waits or failed shows as text: a tooltip alone hid it (12-07, a compatibility check).
+        value: <div className="primary-device-step">
+          <StatusLabel tone={PROVIDER_TONE[provider.state]} title={provider.detail}>{provider.state}</StatusLabel>
+          {provider.detail && provider.state !== 'linked' ? <Typography.Text type="secondary">{provider.detail}</Typography.Text> : null}
+        </div>
       }))} /> : null}
       {job.state === 'done' && job.providers.some((p) => p.state !== 'linked')
-        ? <Alert type="warning" showIcon message="Some connection methods did not link. Link them from the account's Transport Providers tab." /> : null}
+        ? <Alert type="warning" showIcon message="Some connections did not link."
+          description="Each one says why above. Link with the primary device again, or link one by hand on the account's Transport Providers tab." /> : null}
       {job.state === 'failed' && job.error ? <Alert type="error" showIcon message={job.error} /> : null}
       <Space wrap>
         {!finished(job.state)

@@ -110,7 +110,7 @@ export type WorkspaceLinker = (
    * shows the account for a moment: clear it and link with a code.
    */
   options?: { closeOpenWorkspace?: boolean; freshProfile?: boolean }
-) => Promise<{ status: string; detail: string }>;
+) => Promise<{ status: string; detail: string; reason?: string | undefined }>;
 
 /**
  * The console's WhatsApp Web workspace of an account, the operators' native WhatsApp UI, as a
@@ -122,21 +122,52 @@ export const CONSOLE_WORKSPACE_STEP = 'console-workspace';
 export const WORKSPACE_LINK_TIMEOUT_MS = 8 * 60_000;
 
 /**
+ * The workspace linker's `reason` while a compatibility check has the account's browser profile. The check lets go
+ * by itself within minutes (12-07: the hourly check failed a "Link with the primary device" that ran meanwhile), so a
+ * link waits for it, up to `COMPATIBILITY_CHECK_WAIT_MS`, asking again every `COMPATIBILITY_CHECK_POLL_MS`.
+ */
+export const COMPATIBILITY_CHECK_BUSY = 'compatibility-check';
+export const COMPATIBILITY_CHECK_WAIT_MS = 20 * 60_000;
+export const COMPATIBILITY_CHECK_POLL_MS = 20_000;
+export const WAITING_FOR_COMPATIBILITY_CHECK = 'Waiting for a compatibility check of this account to finish.';
+
+/**
  * Links an account's console WhatsApp Web workspace, the operators' native WhatsApp UI, through
  * the primary device: no person scans a QR. Resolves `linked` (also when it already was), or why
- * not; never throws.
+ * not; never throws. Each try has `attemptMs`; `cancel` ends it early. While a compatibility check
+ * has the profile it waits for the check (see `COMPATIBILITY_CHECK_BUSY`) and says so by `onWaiting`.
  */
 export async function linkWorkspaceThroughPrimaryDevice(
   workspace: WorkspaceLinker,
   device: Pick<PrimaryDeviceClient, 'linkCode'>,
   input: { sessionId: string; number: string; closeOpenWorkspace?: boolean; freshProfile?: boolean },
-  signal: AbortSignal = AbortSignal.timeout(WORKSPACE_LINK_TIMEOUT_MS)
+  options: {
+    cancel?: AbortSignal | undefined;
+    attemptMs?: number | undefined;
+    clock?: PrimaryDeviceClock | undefined;
+    compatibilityWaitMs?: number | undefined;
+    pollMs?: number | undefined;
+    onWaiting?: ((detail: string) => void) | undefined;
+  } = {}
 ): Promise<string> {
-  const result = await workspace(input.sessionId, async (code) => {
-    const entered = await device.linkCode(input.number, code);
-    if (entered.result !== 'entered') throw new Error(`the primary device did not enter the code (${entered.reason}: ${entered.message})`);
-  }, signal, { ...(input.closeOpenWorkspace ? { closeOpenWorkspace: true } : {}), ...(input.freshProfile ? { freshProfile: true } : {}) }).catch((error: unknown) => ({ status: 'failed', detail: redactedErrorMessage(error) }));
-  return result.status === 'linked' || result.status === 'already-linked' ? 'linked' : `${result.status}: ${result.detail}`;
+  const clock = options.clock ?? systemClock;
+  const waitUntil = clock.now() + (options.compatibilityWaitMs ?? COMPATIBILITY_CHECK_WAIT_MS);
+  for (;;) {
+    const attempt = AbortSignal.timeout(options.attemptMs ?? WORKSPACE_LINK_TIMEOUT_MS);
+    const signal = options.cancel ? AbortSignal.any([options.cancel, attempt]) : attempt;
+    const result = await workspace(input.sessionId, async (code) => {
+      const entered = await device.linkCode(input.number, code);
+      if (entered.result !== 'entered') throw new Error(`the primary device did not enter the code (${entered.reason}: ${entered.message})`);
+    }, signal, { ...(input.closeOpenWorkspace ? { closeOpenWorkspace: true } : {}), ...(input.freshProfile ? { freshProfile: true } : {}) })
+      .catch((error: unknown): { status: string; detail: string; reason?: string | undefined } => ({ status: 'failed', detail: redactedErrorMessage(error) }));
+    if (result.status === 'linked' || result.status === 'already-linked') return 'linked';
+    if (result.status === 'busy' && result.reason === COMPATIBILITY_CHECK_BUSY && !options.cancel?.aborted && clock.now() < waitUntil) {
+      options.onWaiting?.(result.detail);
+      await clock.sleep(options.pollMs ?? COMPATIBILITY_CHECK_POLL_MS);
+      if (!options.cancel?.aborted) continue;
+    }
+    return `${result.status}: ${result.detail}`;
+  }
 }
 
 /** Stops a linker that is still running for the session and waits until it has exited. */
