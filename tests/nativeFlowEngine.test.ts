@@ -233,6 +233,7 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     await db.jobRecord.deleteMany({
       where: { type: 'whatsapp.native.intent.v1', payloadJson: { path: ['binding'], equals: binding } }
     });
+    await db.commandConversation.deleteMany({ where: { runtimeBindingId: binding } });
     await db.whatsAppAccount.delete({ where: { id: binding } });
     await db.waIdentity.deleteMany({ where: { id: { in: [actor, other, asker] } } });
     await db.$disconnect();
@@ -585,6 +586,18 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     expect(state).toMatchObject({ currentStepId: 'done', history: ['span', 'place'], data: { span: ['multi'], place: ['c'] } });
     expect(state.navigationStack?.map((checkpoint) => checkpoint.stepId)).toEqual(['span', 'place']);
     expect(state.data.__coreFormBundle).toBeUndefined();
+  });
+  it('sends the same form when the flow belongs to a command conversation, as every command\'s flow does', async () => {
+    // A command conversation left a blank delivery option on the question, which made every native control ineligible:
+    // forms and tap confirmations, which have no other presentation, then failed before anything was sent.
+    const run = await startCapturing({ ...bundled('-bundle-command'),
+      interactionPolicy: { kind: 'guided', resultAudience: 'requester', conversationAudience: 'requester' } });
+    const session = await db.flowSession.findUniqueOrThrow({ where: { id: run.flowSessionId } });
+    expect(session.commandConversationId).toBeTruthy();
+    expect(run.sent.map(({ prompt }) => prompt.kind)).toEqual(['inline-form']);
+    expect(await db.flowPrompt.count({ where: { flowSessionId: run.flowSessionId } })).toBe(1);
+    await run.answer(formReply(run.sent[0]!.parent, { f1: 'c1', f2: 'c2' }));
+    expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { span: ['day'], place: ['b'] } });
   });
   it('applies a form WhatsApp Web answered without quoting it to the sender\'s one open form with those fields', async () => {
     const run = await startCapturing(bundled('-bundle-web'));
