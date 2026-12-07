@@ -55,7 +55,7 @@ const actor = 'operator-console:test';
 describe('CrewRegistry', () => {
   it('creates a crew, adds a standby worker and audits each change', async () => {
     const { db, settings } = fakeDb();
-    const audit = { record: vi.fn(async () => undefined) };
+    const audit = { record: vi.fn(async (_input: { action: string }) => undefined) };
     const crews = new CrewRegistry(db as never, audit);
     const { crewId } = await crews.create({ employerBindingId: MAG, actor });
     await crews.addWorker({ crewId, workerBindingId: GIZ, actor });
@@ -69,7 +69,7 @@ describe('CrewRegistry', () => {
 
   it('keeps a bot in at most one crew', async () => {
     const { db } = fakeDb();
-    const crews = new CrewRegistry(db as never, { record: vi.fn(async () => undefined) });
+    const crews = new CrewRegistry(db as never, { record: vi.fn(async (_input: { action: string }) => undefined) });
     const { crewId } = await crews.create({ employerBindingId: MAG, actor });
     await crews.addWorker({ crewId, workerBindingId: GIZ, actor });
     await expect(crews.create({ employerBindingId: GIZ, actor })).rejects.toThrow('already the worker of a crew');
@@ -81,7 +81,7 @@ describe('CrewRegistry', () => {
   it('makes a worker the employer only after the communities moved to it', async () => {
     const scopesByAccount: Record<string, Array<{ id: string; name: string }>> = { [`acct-${GIZ}`]: [{ id: 's1', name: 'Topo & Maré' }] };
     const { db, settings } = fakeDb({ scopesByAccount });
-    const crews = new CrewRegistry(db as never, { record: vi.fn(async () => undefined) });
+    const crews = new CrewRegistry(db as never, { record: vi.fn(async (_input: { action: string }) => undefined) });
     const { crewId } = await crews.create({ employerBindingId: GIZ, actor });
     await crews.addWorker({ crewId, workerBindingId: MAG, actor });
 
@@ -112,7 +112,7 @@ describe('CrewRegistry', () => {
       ],
       drift: { [GIZ]: ['TOPOMARE_MFA_WHATSAPP_ENABLED'] }
     });
-    const readiness = await new CrewRegistry(db as never, { record: vi.fn(async () => undefined) }).readiness(MAG, GIZ);
+    const readiness = await new CrewRegistry(db as never, { record: vi.fn(async (_input: { action: string }) => undefined) }).readiness(MAG, GIZ);
     expect(readiness.groups).toMatchObject({ total: 5, member: 3, admin: 2, unknown: 1 });
     expect(readiness.groups.gaps.map((gap) => [gap.chatId, gap.state, gap.member, gap.admin])).toEqual([
       ['b@g.us', 'known', true, false],
@@ -126,7 +126,7 @@ describe('CrewRegistry', () => {
 
   it('lists an employer\'s workers for plugins, with whether each is running, and nothing for others', async () => {
     const { db } = fakeDb();
-    const crews = new CrewRegistry(db as never, { record: vi.fn(async () => undefined) });
+    const crews = new CrewRegistry(db as never, { record: vi.fn(async (_input: { action: string }) => undefined) });
     const { crewId } = await crews.create({ employerBindingId: GIZ, actor });
     await crews.addWorker({ crewId, workerBindingId: TB1, actor });
     await crews.addWorker({ crewId, workerBindingId: MAG, actor });
@@ -152,7 +152,7 @@ describe('CrewRegistry', () => {
       ],
       expired: 4
     });
-    const crews = new CrewRegistry(db as never, { record: vi.fn(async () => undefined) });
+    const crews = new CrewRegistry(db as never, { record: vi.fn(async (_input: { action: string }) => undefined) });
     const { crewId } = await crews.create({ employerBindingId: GIZ, actor });
     await crews.addWorker({ crewId, workerBindingId: TB1, actor });
     db.runtimeBinding.findMany.mockImplementation((async () => [MAG, GIZ, TB1].map((id) => ({ id, whatsAppAccountId: `acct-${id}`, displayName: id,
@@ -203,7 +203,7 @@ describe('crew roles behind the crew relay', () => {
   }
 
   async function crewOf(db: unknown) {
-    const crews = new CrewRegistry(db as never, { record: vi.fn(async () => undefined) }, () => new Date(NOW));
+    const crews = new CrewRegistry(db as never, { record: vi.fn(async (_input: { action: string }) => undefined) }, () => new Date(NOW));
     const { crewId } = await crews.create({ employerBindingId: MAG, actor });
     await crews.addWorker({ crewId, workerBindingId: GIZ, actor });
     return crews;
@@ -231,7 +231,7 @@ describe('crew roles behind the crew relay', () => {
 
   it('takes a crew bot out of a role by hand and puts it back, audited, and shows it taken out', async () => {
     const { db, settings, running } = relayDb();
-    const audit = { record: vi.fn(async () => undefined) };
+    const audit = { record: vi.fn(async (_input: { action: string }) => undefined) };
     const crews = new CrewRegistry(db as never, audit, () => new Date(NOW));
     const { crewId } = await crews.create({ employerBindingId: MAG, actor });
     await crews.addWorker({ crewId, workerBindingId: GIZ, actor });
