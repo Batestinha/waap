@@ -126,15 +126,24 @@ export class WhatsAppJourneys {
   /** Settings of the active account. Refuses on registration or ban screens. */
   async toSettings(androidUser: number): Promise<ScreenOf<'settings'>> {
     let screen = await this.open(androidUser);
-    for (let step = 0; step < 10; step++) {
+    // A page inside the app can read as home: a community's page has chat rows and a menu of its own (12-07, the app
+    // left there by an operator). When the menu it opens has no Settings, close it and go back from that page.
+    let leavePage = false;
+    for (let step = 0; step < 14; step++) {
       switch (screen.kind) {
         case 'settings':
           return screen;
         case 'home':
-          await this.clickItem('id', this.app.ids + 'menuitem_overflow');
+          if (leavePage) {
+            leavePage = false;
+            await this.ui.key('KEYCODE_BACK');
+          } else {
+            await this.clickItem('id', this.app.ids + 'menuitem_overflow');
+          }
           break;
         case 'menu':
           if (!screen.items.some((item) => item.startsWith('Settings'))) {
+            leavePage = true;
             await this.ui.key('KEYCODE_BACK');
           } else {
             // Business's menu rows may carry no id to click: then the row's text.

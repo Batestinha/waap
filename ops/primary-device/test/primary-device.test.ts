@@ -310,6 +310,53 @@ test("an app whose only account moved away: Delete chats, acknowledged, leaves i
   assert.deepEqual(clicks, ['desc:Delete chats', 'id:delete_chat_acknowledgement_container', 'id:delete_chat_primary_button']);
 });
 
+test("settings are reached from a page that reads as home, such as a community's page the app was left on", async () => {
+  // 12-07: an operator left MAG's Business on a community's page (chat rows and a menu of its own); every Primary
+  // open then failed "Could not reach WhatsApp settings; it shows home", opening that page's menu over and over.
+  type State = 'community' | 'community-menu' | 'home' | 'home-menu' | 'settings';
+  let state: State = 'community';
+  const steps: string[] = [];
+  const w = (id: string, text = '', extra: Partial<UiNode> = {}) => node(`com.whatsapp.w4b:id/${id}`, text, { pkg: 'com.whatsapp.w4b', ...extra });
+  const pages: Record<State, () => UiNode[]> = {
+    community: () => [w('community_navigation_app_bar'), w('community_navigation_communityName', 'Community A'),
+      w('conversations_row_contact_name', 'Group A'), w('menuitem_overflow', '', { desc: 'More options', clickable: true })],
+    'community-menu': () => [w('title', 'Community info', { clickable: true }), w('title', 'Invite members', { clickable: true })],
+    home: () => [w('fab', '', { clickable: true }), w('conversations_row_contact_name', 'Chat A'),
+      w('menuitem_overflow', '', { desc: 'More options', clickable: true })],
+    'home-menu': () => [w('title', 'New group', { clickable: true }), w('title', 'Settings', { clickable: true })],
+    settings: () => [w('profile_info', '', { clickable: true }), w('profile_info_name', 'Test Bot 1'), w('settings_account_info', 'Account')]
+  };
+  const back: Partial<Record<State, State>> = { 'community-menu': 'community', community: 'home', 'home-menu': 'home' };
+  const ui = {
+    startApp: async () => undefined,
+    pause: async () => undefined,
+    key: async (key: string) => {
+      steps.push(key);
+      const next = back[state];
+      assert.ok(next, `BACK from ${state} would leave the app`);
+      state = next;
+    },
+    topActivity: async () => ({ user: 0, component: 'com.whatsapp.w4b/com.whatsapp.community.product.CommunityNavigationActivity' }),
+    waitFor: async <T>(probe: (all: UiNode[]) => T | null | undefined): Promise<T> => {
+      const value = probe(pages[state]());
+      if (value === null || value === undefined) throw new Error('timed out');
+      return value;
+    },
+    act: async (_pkg: string, kind: string, value: string, action: string) => {
+      assert.equal(action, 'click');
+      steps.push(`${kind}:${value.split('/').pop()}`);
+      if (kind === 'id' && value.endsWith('/menuitem_overflow') && (state === 'community' || state === 'home')) state = state === 'community' ? 'community-menu' : 'home-menu';
+      else if (kind === 'id' && value.endsWith('/menuitem_settings') && state === 'home-menu') state = 'settings';
+      else return 'no-match';
+      return 'done';
+    }
+  };
+  const journeys = new WhatsAppJourneys(ui as unknown as Ui, undefined, undefined, APPS.business);
+  const settings = await journeys.toSettings(0);
+  assert.deepEqual(settings, { kind: 'settings', activeName: 'Test Bot 1' });
+  assert.deepEqual(steps, ['id:menuitem_overflow', 'KEYCODE_BACK', 'KEYCODE_BACK', 'id:menuitem_overflow', 'id:menuitem_settings']);
+});
+
 test("Business's offer to take over WhatsApp's account names its number; the transfer is progress; its permission asks read as such", () => {
   const b = (id: string, text = '', extra: Partial<UiNode> = {}) => node(`com.whatsapp.w4b:id/${id}`, text, { pkg: 'com.whatsapp.w4b', ...extra });
   assert.deepEqual(classify([
