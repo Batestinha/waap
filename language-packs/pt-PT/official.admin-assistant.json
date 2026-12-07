@@ -328,7 +328,7 @@
   "official.admin-assistant.policy.reportToAdmin": "Não foi feito: a política da comunidade mantém desligado o “enviar para revisão do administrador”, porque só os bots são administradores. Os membros denunciam com /report.",
   "official.admin-assistant.policy.kept.welcome": "Não foi feito: o Onboarding mantém o nome, a imagem e a descrição do grupo de boas-vindas, e quem lá escreve. Muda-os nas definições do Onboarding.",
   "official.admin-assistant.policy.kept.updates": "Não foi feito: o Bot News mantém o nome, a imagem e a descrição do grupo de atualizações, e quem lá escreve. Muda-os nas definições do Bot News.",
-  "official.admin-assistant.policy.kept.event": "Não foi feito: o Event Manager dá a este grupo o nome do seu evento. Muda antes o nome do evento.",
+  "official.admin-assistant.policy.kept.event": "Não foi feito: o Event Manager mantém o nome e a descrição deste grupo a partir do seu evento. Muda antes o evento.",
   "official.admin-assistant.actions.historyByCourier": "Adição em fila para {count} grupo(s). O Archive Courier partilha as mensagens recentes no WhatsApp nos grupos configurados.",
   "official.admin-assistant.actions.inviteLinkMembersOnly": "Link de convite: {inviteLink}\nEste link é para membros. Os novos membros entram apenas pelo grupo de boas-vindas: {welcomeLink}",
   "official.admin-assistant.native.alreadyAbsent": "Essa sugestão já não está pendente. Executa /admin subgroup-suggestions para atualizar a lista.",
@@ -367,5 +367,6 @@
   "official.admin-assistant.door.promptPrivateMany": "As pessoas que adicionaste aguardam para entrar:\n{people}\nEnvia-lhes esta ligação para o grupo «{group}», onde os novos membros começam: {link}\nAssim que entrarem e receberem as boas-vindas, serão aceites.",
   "official.admin-assistant.door.wrongDoorPrivate": "Olá {name}! Pediste para entrar em «{group}», em {scope}. Os novos membros entram primeiro por «{welcome}»: {link}\nO teu pedido continua aberto e, assim que entrares nesse grupo e receberes as boas-vindas, serás aceite.",
   "official.admin-assistant.door.wrongDoorAnnouncement": "Algumas pessoas pediram para entrar nos nossos grupos com uma ligação que é só para membros:\n{people}\n\nOs novos membros entram apenas por «{welcome}»: {link}\nSe as conheces, envia-lhes esta ligação ou adiciona-as a «{welcome}». Os pedidos delas continuam abertos até lá.",
-  "official.admin-assistant.door.addedAnnouncement": "Alguns membros adicionaram pessoas que aguardam para entrar:\n{people}\n\nOs novos membros entram apenas por «{welcome}»: {link}\nSe estás nesta lista, envia esta ligação às pessoas que adicionaste. Assim que entrarem nesse grupo e receberem as boas-vindas, serão aceites."
+  "official.admin-assistant.door.addedAnnouncement": "Alguns membros adicionaram pessoas que aguardam para entrar:\n{people}\n\nOs novos membros entram apenas por «{welcome}»: {link}\nSe estás nesta lista, envia esta ligação às pessoas que adicionaste. Assim que entrarem nesse grupo e receberem as boas-vindas, serão aceites.",
+  "official.admin-assistant.policy.kept.other": "Não foi feito: o plugin que criou este grupo trata disso aqui. Muda-o nas definições desse plugin."
 }

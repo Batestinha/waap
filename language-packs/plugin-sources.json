@@ -263,7 +263,7 @@
       "official.admin-assistant.policy.communityGroupCreate": "Not done: the community policy lets only admins create groups, so every group is created by the bot.",
       "official.admin-assistant.policy.communityMemberAdd": "Not done: the community policy lets only admins add people to the community.",
       "official.admin-assistant.policy.joinApproval": "Not done: the community policy keeps join approval on here, so that newcomers wait for the welcome.",
-      "official.admin-assistant.policy.kept.event": "Not done: Event Manager names this group after its event. Rename the event instead.",
+      "official.admin-assistant.policy.kept.event": "Not done: Event Manager looks after this group’s name and description from its event. Change the event instead.",
       "official.admin-assistant.policy.kept.updates": "Not done: Bot News keeps the updates group’s name, picture, description and who writes there. Change them in Bot News’s settings.",
       "official.admin-assistant.policy.kept.welcome": "Not done: Onboarding keeps the welcome group’s name, picture, description and who writes there. Change them in Onboarding’s settings.",
       "official.admin-assistant.policy.memberAdd": "Not done: the community policy decides who can add members in this group.",
@@ -385,7 +385,8 @@
       "official.admin-assistant.door.promptPrivateMany": "The people you added are waiting to be let in:\n{people}\nSend them this link to “{group}”, where newcomers start: {link}\nOnce they have joined it and had the welcome, they’ll be let in.",
       "official.admin-assistant.door.wrongDoorPrivate": "Hi {name}! You asked to join “{group}” in {scope}. Newcomers come in through “{welcome}” first: {link}\nYour request stays open, and once you have joined it and had the welcome you’ll be let in.",
       "official.admin-assistant.door.wrongDoorAnnouncement": "Some people asked to join our groups with a link that is only for members:\n{people}\n\nNewcomers come in only through “{welcome}”: {link}\nIf you know them, please send them this link or add them to “{welcome}”. Their requests stay open until then.",
-      "official.admin-assistant.door.addedAnnouncement": "Some of you added people who are waiting to be let in:\n{people}\n\nNewcomers come in only through “{welcome}”: {link}\nPlease send the people you added this link. Once they have joined it and had the welcome, they’ll be let in."
+      "official.admin-assistant.door.addedAnnouncement": "Some of you added people who are waiting to be let in:\n{people}\n\nNewcomers come in only through “{welcome}”: {link}\nPlease send the people you added this link. Once they have joined it and had the welcome, they’ll be let in.",
+      "official.admin-assistant.policy.kept.other": "Not done: the plugin that made this group looks after that here. Change it in that plugin’s settings."
     }
   },
   "official.archive-courier": {
@@ -675,6 +676,7 @@
       "official.event-manager.profile.climbing.calendar.titleTemplate": "{style} in {place}",
       "official.event-manager.profile.climbing.eventEditAnnouncement.template": "{editorDisplayName} updated the event: {groupDisplayName}",
       "official.event-manager.profile.climbing.eventGroupHint.template": "{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}",
+      "official.event-manager.profile.climbing.group.descriptionTemplate": "Event created by {creatorDisplayName}.{{#if calendarPageUrl}}\nCalendar: {calendarPageUrl}{{/if}}\nLink to this group: {groupJoinUrl}",
       "official.event-manager.profile.climbing.group.titleTemplate": "{style} in {place}: {weekday}, {dd}-{mm}-{yy}{{#if startTime}}, {hour}h{minute}{{/if}}",
       "official.event-manager.profile.climbing.label": "Climbing",
       "official.event-manager.profile.climbing.poll.option.going": "I'm going ✅",

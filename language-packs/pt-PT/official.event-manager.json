@@ -274,5 +274,6 @@
   "official.event-manager.workflow.noChanges": "Escolhe pelo menos um campo do evento para alterar.",
   "official.event-manager.workflow.pending": "A alteração está registada; as atualizações do ciclo de vida do evento ainda estão pendentes.",
   "official.event-manager.workflow.span": "Duração do evento",
-  "official.event-manager.workflow.unavailable": "Este evento não está disponível para a alteração pedida."
+  "official.event-manager.workflow.unavailable": "Este evento não está disponível para a alteração pedida.",
+  "official.event-manager.profile.climbing.group.descriptionTemplate": "Evento criado por {creatorDisplayName}.{{#if calendarPageUrl}}\nCalendário: {calendarPageUrl}{{/if}}\nLink deste grupo: {groupJoinUrl}"
 }
