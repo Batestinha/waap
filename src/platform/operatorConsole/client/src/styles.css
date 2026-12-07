@@ -912,7 +912,7 @@ select {
 }
 .whatsapp-web-frame-shell.interactive { touch-action: none; }
 .whatsapp-web-floating .whatsapp-web-frame-shell { flex: 1 1 auto; }
-@media (max-width:760px) {
+@media (max-width: 767px) {
   .whatsapp-web-toolbar-main { gap: 4px; }
   .whatsapp-web-mode-group { flex-wrap: wrap; }
 }
@@ -2409,7 +2409,7 @@ dt {
   }
 }
 
-@media (max-width:760px) {
+@media (max-width: 767px) {
   .events-list-controls {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2479,7 +2479,7 @@ dt {
   }
 }
 
-@media (max-width:760px) {
+@media (max-width: 767px) {
   .whatsapp-web-overlay-launcher {
     display: none;
   }
@@ -3581,7 +3581,7 @@ button.m-row-main { cursor:pointer; }
 .primary-device-relinks .ant-typography { margin-bottom:0; }
 .link-by-hand { margin-top:8px; }
 .link-by-hand .ant-collapse-header { padding-left:0 !important; }
-@media (max-width:760px) {
+@media (max-width: 767px) {
   .primary-device-page .m-row-heading { flex-direction:column; align-items:flex-start; gap:4px; }
   .primary-device-page .m-row-meta { justify-content:flex-start; }
 }
