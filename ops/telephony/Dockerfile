@@ -34,6 +34,9 @@ RUN set -eux; \
   cp -r LICENSES REUSE.toml /opt/lpac/share/lpac/; \
   printf '%s\n' 'lpac v2.3.0 built unmodified from https://github.com/estkme-group/lpac/archive/refs/tags/v2.3.0.tar.gz' \
     'sha256 661dffbd1e9e5732dab4a0bb0a9837d4906c8c66bd748bda262fe3e8d3e420f6' > /opt/lpac/share/lpac/SOURCE.txt
+# What the install holds (the runtime stage copies the binary and share/ only): a driver or library built as a separate
+# file would show here.
+RUN find /opt/lpac -type f -o -type l | sort
 
 # The service, type-checked, tested against a scripted modem, and bundled.
 FROM docker.io/library/node@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 AS service
@@ -77,13 +80,20 @@ COPY --from=lpac /opt/lpac/bin/lpac /usr/local/bin/lpac
 COPY --from=lpac /opt/lpac/share/lpac /usr/local/share/lpac
 COPY --from=service /build/ops/telephony/dist/service.mjs ./service.mjs
 COPY ops/telephony/health.mjs ops/telephony/carriers.seed.json ./
-RUN node --check service.mjs && node --check health.mjs \
-  && LPAC_APDU=stdio LPAC_HTTP=stdio /usr/local/bin/lpac version | grep -q 'v2.3.0' \
-  && ldd /usr/local/bin/lpac | grep -q libqmi-glib \
-  && test -x /usr/libexec/qmi-proxy \
-  && command -v stty \
-  && test "$(stat -c %u:%g:%a /var/lib/wabp-telephony)" = 62004:62003:700 \
-  && test "$(stat -c %u:%g:%a /run/wabp-telephony)" = 62004:62003:750
+# Each check names itself, so a failing build says which one (12-07: the first build stopped here without saying).
+RUN set -eu; \
+  node --check service.mjs; node --check health.mjs; \
+  version=$(LPAC_APDU=stdio LPAC_HTTP=stdio /usr/local/bin/lpac version 2>&1 || true); echo "lpac version: $version"; \
+  echo "lpac libraries:"; ldd /usr/local/bin/lpac; \
+  echo "qmi-proxy: $(ls /usr/libexec/qmi-proxy /usr/lib/*/qmi-proxy /usr/lib/qmi-proxy 2>/dev/null | tr '\n' ' ')"; \
+  echo "$version" | grep -q 'v2\.3\.0' || { echo "CHECK FAILED: lpac does not report v2.3.0"; exit 1; }; \
+  ldd /usr/local/bin/lpac | grep -q libqmi-glib || { echo "CHECK FAILED: lpac is not linked to libqmi-glib (QMI backend)"; exit 1; }; \
+  ! ldd /usr/local/bin/lpac | grep -q 'not found' || { echo "CHECK FAILED: lpac misses a library"; exit 1; }; \
+  test -x /usr/libexec/qmi-proxy || { echo "CHECK FAILED: no /usr/libexec/qmi-proxy"; exit 1; }; \
+  command -v stty >/dev/null || { echo "CHECK FAILED: no stty"; exit 1; }; \
+  test "$(stat -c %u:%g:%a /var/lib/wabp-telephony)" = 62004:62003:700 || { echo "CHECK FAILED: state directory owner or mode"; exit 1; }; \
+  test "$(stat -c %u:%g:%a /run/wabp-telephony)" = 62004:62003:750 || { echo "CHECK FAILED: socket directory owner or mode"; exit 1; }; \
+  echo "image checks passed"
 
 ENV NODE_ENV=production \
   HOME=/var/lib/wabp-telephony \
