@@ -83,6 +83,7 @@ import {
 import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivateDelivery';
 import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
 import { cachedCrewStanding, CrewRoleServingRecorder } from '../../platform/governance/crews/crewRoles';
+import { CrewRecycleTurn, CrewRoleReadinessPublisher } from '../../platform/governance/crews/crewRecycleTurn';
 import { commandsLeftToAnotherBot } from '../../platform/governance/commandsLeftToAnotherBot';
 import { operatorBotsOf } from '../../platform/governance/operatorBots';
 import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
@@ -994,6 +995,15 @@ async function main(): Promise<void> {
     config, loadedEnv, prisma, identityAddresses, transport, runtimeTransport, sensitiveMessages, i18n, pluginManager,
     pluginExternalActionRegistry, loadedPluginIds, connectionOwnerId, managerLoaded, crewStanding
   });
+  // Crew failover: bots that serve a crew role restart for a plugin update one at a time, so the crew relay always
+  // has one of them (crewRecycleTurn.ts).
+  const crewRoleChecks: Record<string, () => Promise<boolean>> = {};
+  for (const integration of deploymentIntegrations) Object.assign(crewRoleChecks, integration.crewRoles ?? {});
+  const crewRoleReadiness = new CrewRoleReadinessPublisher({
+    db: prisma, bindingId: config.RUNTIME_BINDING_ID, processInstanceId: activePluginRuntime.snapshot().processInstanceId,
+    roles: crewRoleChecks, standing: crewStanding
+  });
+  const crewRecycleTurn = new CrewRecycleTurn({ db: prisma, bindingId: config.RUNTIME_BINDING_ID, roles: Object.keys(crewRoleChecks) });
   const chatArchiveWeb = chatArchiveWebConfig ? {
     service: new ChatArchiveWebService({ db: prisma, archive: chatArchive, exporter: chatArchiveExporter,
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID,
@@ -3784,6 +3794,13 @@ async function main(): Promise<void> {
     runtimeDraining = true;
     void (async () => {
       let drainAcknowledged = false;
+      // Crew members waiting for their restart turn must not count on this bot from now on (never holding up the drain).
+      await Promise.race([
+        crewRoleReadiness.stop(),
+        new Promise<void>((resolve) => { setTimeout(resolve, 2_000).unref?.(); })
+      ]).catch((error) => {
+        logger.warn({ error: describeRuntimeError(error) }, 'Failed to record that this bot no longer serves its crew roles');
+      });
       try {
         await activePluginRuntime.markDraining();
         drainAcknowledged = true;
@@ -3826,7 +3843,12 @@ async function main(): Promise<void> {
     })();
   };
 
-  activePluginRuntime.startMonitor(() => shutdown());
+  crewRoleReadiness.start(2_000, (error) => {
+    logger.warn({ error: describeRuntimeError(error) }, 'Failed to record whether this bot can serve its crew roles');
+  });
+  activePluginRuntime.startMonitor(() => shutdown(), {
+    mayRecycle: (desired) => crewRecycleTurn.decide(desired.revision)
+  });
 
   // The drain is the only stop handler: library listeners (Prisma's binary engine kills its query engine on
   // the first SIGTERM) are removed, and a repeated signal is ignored by shutdown() instead of killing the

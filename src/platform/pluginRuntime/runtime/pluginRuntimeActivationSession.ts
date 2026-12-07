@@ -55,6 +55,11 @@ export interface BeginPluginRuntimeActivationInput {
 export interface PluginRuntimeActivationMonitorOptions {
   pollIntervalMs?: number | undefined;
   heartbeatIntervalMs?: number | undefined;
+  /**
+   * Asked once the grace period of a newer revision has passed: whether this process may recycle now. A bot that
+   * serves a crew role waits for its crew turn (crewRecycleTurn.ts). A failing check recycles at once.
+   */
+  mayRecycle?: ((desired: PluginRuntimeRevision) => Promise<{ go: boolean; reason: string }>) | undefined;
 }
 
 export function createPluginRuntimeActivationRequester(input: {
@@ -101,6 +106,7 @@ export class PluginRuntimeActivationSession {
   private timer: ReturnType<typeof setInterval> | undefined;
   private pollInFlight = false;
   private recycleRequested = false;
+  private recycleWaitReason: string | undefined;
   private lastHeartbeatAt = 0;
   private snapshotValue: PluginRuntimeActivationSnapshot;
 
@@ -223,7 +229,7 @@ export class PluginRuntimeActivationSession {
         return;
       }
       this.pollInFlight = true;
-      void this.poll(onActivationRequired, heartbeatIntervalMs).finally(() => {
+      void this.poll(onActivationRequired, heartbeatIntervalMs, options.mayRecycle).finally(() => {
         this.pollInFlight = false;
       });
     };
@@ -281,9 +287,35 @@ export class PluginRuntimeActivationSession {
     }
   }
 
+  /** Whether the recycle may start now; a wait keeps the heartbeat going and is logged once per reason. */
+  private async mayRecycleNow(
+    desired: PluginRuntimeRevision,
+    mayRecycle: PluginRuntimeActivationMonitorOptions['mayRecycle']
+  ): Promise<boolean> {
+    if (!mayRecycle) return true;
+    let turn: { go: boolean; reason: string };
+    try {
+      turn = await mayRecycle(desired);
+    } catch (error) {
+      this.logger.warn({ error, consumerKey: this.consumerKey },
+        'Could not check whether this runtime may recycle now; recycling without waiting');
+      return true;
+    }
+    if (!turn.go && turn.reason !== this.recycleWaitReason) {
+      this.logger.info({ consumerKey: this.consumerKey, desiredRevision: desired.revision, reason: turn.reason },
+        'Plugin runtime recycle waits for its turn');
+    } else if (turn.go && this.recycleWaitReason !== undefined) {
+      this.logger.info({ consumerKey: this.consumerKey, desiredRevision: desired.revision, reason: turn.reason },
+        'Plugin runtime recycle may go');
+    }
+    this.recycleWaitReason = turn.go ? undefined : turn.reason;
+    return turn.go;
+  }
+
   private async poll(
     onActivationRequired: (desired: PluginRuntimeRevision) => void | Promise<void>,
-    heartbeatIntervalMs: number
+    heartbeatIntervalMs: number,
+    mayRecycle?: PluginRuntimeActivationMonitorOptions['mayRecycle']
   ): Promise<void> {
     try {
       const desired = await this.service.current();
@@ -299,7 +331,7 @@ export class PluginRuntimeActivationSession {
         activateAfter: desired.activateAfter.toISOString(),
         reason: desired.reason
       };
-      if (activationPending && desired.activateAfter.getTime() <= Date.now()) {
+      if (activationPending && desired.activateAfter.getTime() <= Date.now() && await this.mayRecycleNow(desired, mayRecycle)) {
         this.recycleRequested = true;
         this.logger.info({
           consumerKey: this.consumerKey,
