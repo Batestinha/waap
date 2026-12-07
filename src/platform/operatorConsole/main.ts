@@ -12,6 +12,7 @@ import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import { PrimaryDeviceRelinkSupervisor } from './primaryDeviceRelinkSupervisor';
 import { PrimaryDeviceOnboardingService } from './primaryDeviceOnboarding';
+import { PrimaryDeviceManagementService } from './primaryDeviceManagement';
 import type { WorkspaceLinker } from './primaryDeviceLinking';
 import { PrimaryDeviceClient } from '../primaryDevice/client';
 import { PrismaAuditLogger } from '../audit/auditLog';
@@ -51,10 +52,10 @@ async function main(): Promise<void> {
     probes: sessionId => operations.webCompatibilityProbeReport(sessionId),
     viewport: (sessionId, signal, checkIdleProbes, groupName) => whatsappWeb.checkTestViewport(sessionId, signal, checkIdleProbes, groupName)
   }, accountRuntimes);
-  const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
-  const notifications = new OperatorConsoleNotificationCenterService({ accountRuntimes, operations });
   // The accounts' primary device (Waydroid) types pairing codes, connects accounts from their number and relinks them.
   const primaryDevice = PrimaryDeviceClient.fromEnv();
+  const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: Boolean(primaryDevice) }));
+  const notifications = new OperatorConsoleNotificationCenterService({ accountRuntimes, operations });
   // The device also links the accounts' console WhatsApp Web workspaces: operators have no device to scan a QR with.
   const linkWorkspace: WorkspaceLinker = (sessionId, enterCode, signal, options) => whatsappWeb.linkWorkspace(sessionId, enterCode, signal, options);
   const primaryDeviceOnboarding = primaryDevice
@@ -68,8 +69,17 @@ async function main(): Promise<void> {
       log: (line) => accountRuntimes.appendLauncherLog(line)
     })
     : null;
+  const primaryDeviceManagement = primaryDevice && primaryDeviceOnboarding
+    ? new PrimaryDeviceManagementService({
+      db: prisma,
+      device: primaryDevice,
+      onboarding: primaryDeviceOnboarding,
+      log: (line) => accountRuntimes.appendLauncherLog(line)
+    })
+    : null;
   const server = createOperatorConsoleServer({
-    config, auth, accountRuntimes, operations, registry, whatsappLinks, whatsappWeb, notifications, primaryDeviceOnboarding
+    config, auth, accountRuntimes, operations, registry, whatsappLinks, whatsappWeb, notifications, primaryDeviceOnboarding,
+    primaryDevice: primaryDeviceManagement
   });
 
   await server.listen({ host: config.host, port: config.port });

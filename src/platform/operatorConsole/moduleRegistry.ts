@@ -12,6 +12,7 @@ import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 import type { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionService';
 import type { OperatorConsoleNotificationCenterProvider } from './notificationCenterService';
 import type { PrimaryDeviceOnboardingService } from './primaryDeviceOnboarding';
+import type { PrimaryDeviceManagementService } from './primaryDeviceManagement';
 
 export interface OperatorConsoleModuleRouteDeps {
   config: OperatorConsoleConfig;
@@ -22,6 +23,8 @@ export interface OperatorConsoleModuleRouteDeps {
   notifications?: OperatorConsoleNotificationCenterProvider | undefined;
   /** Connects accounts from their number alone; null when this install has no primary device. */
   primaryDeviceOnboarding?: PrimaryDeviceOnboardingService | null | undefined;
+  /** The device's own page and the steps an operator asks of it; null when this install has no primary device. */
+  primaryDevice?: PrimaryDeviceManagementService | null | undefined;
 }
 
 export interface OperatorConsoleModule {

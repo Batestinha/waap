@@ -4,32 +4,20 @@ import { Alert, App, Button, Collapse, Input, Space, Typography } from 'antd';
 import { ExternalLink, Play, Plus, Square } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { FactList, SettingRow, StatusLabel, type Tone } from '../../components/modern';
+import {
+  APP_NAMES, finished, isDeviceStatusView, ONBOARDING_BASE, PRIMARY_DEVICE_API, providerName,
+  type DeviceStatusView, type OnboardingState, type OnboardingView
+} from '../primaryDevice/primaryDeviceModel';
 
-type OnboardingState = 'checking' | 'registering' | 'code-required' | 'pin-required' | 'linking' | 'done' | 'failed' | 'canceled';
-export type PrimaryDeviceApp = 'whatsapp' | 'business';
-export const APP_NAMES: Record<PrimaryDeviceApp, string> = { whatsapp: 'WhatsApp', business: 'WhatsApp Business' };
-
-export interface OnboardingView {
-  id: string;
-  state: OnboardingState;
-  /** Set when the job moves the account to the other WhatsApp app. */
-  moveTo?: PrimaryDeviceApp;
-  phoneNumber: string;
-  displayName: string;
-  code?: { channel: 'whatsapp-other-device' | 'sms' | 'voice' | 'unknown' | null; destination: string | null };
-  retryMessage?: string;
-  providers: Array<{ providerId: string; state: 'waiting' | 'linking' | 'linked' | 'failed'; detail?: string }>;
-  whatsAppSessionId?: string;
-  error?: string;
-}
+export { APP_NAMES, finished, ONBOARDING_BASE, type OnboardingView, type PrimaryDeviceApp } from '../primaryDevice/primaryDeviceModel';
 
 interface OnboardingInfo {
   available: boolean;
   onboarding: OnboardingView | null;
 }
 
-export const ONBOARDING_BASE = '/api/v1/primary-device/onboarding';
 const BASE = ONBOARDING_BASE;
+const PRIMARY_DEVICE_STATUS = `${PRIMARY_DEVICE_API}/status`;
 
 const STATE_TEXT: Record<OnboardingState, { text: string; tone: Tone }> = {
   checking: { text: 'Checking the primary device', tone: 'info' },
@@ -42,10 +30,7 @@ const STATE_TEXT: Record<OnboardingState, { text: string; tone: Tone }> = {
   canceled: { text: 'Canceled', tone: 'neutral' }
 };
 
-const PROVIDER_TEXT: Record<string, string> = { whatsmeow: 'whatsmeow (primary)', baileys: 'Baileys', web: 'WhatsApp Web', 'console-workspace': 'WhatsApp Web in the console' };
 const PROVIDER_TONE: Record<OnboardingView['providers'][number]['state'], Tone> = { waiting: 'neutral', linking: 'info', linked: 'ok', failed: 'critical' };
-
-export const finished = (state: OnboardingState) => state === 'done' || state === 'failed' || state === 'canceled';
 
 function stateText(job: OnboardingView): { text: string; tone: Tone } {
   if (!job.moveTo) return STATE_TEXT[job.state];
@@ -104,6 +89,7 @@ export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccou
         Enter the account's number. The primary device registers it if it does not hold it yet, then links every connection method by itself.
         You only type the code WhatsApp sends when it registers a new number.
       </Typography.Paragraph>
+      <DeviceRoomNote />
       <SettingRow label="WhatsApp number" help="With country code." stacked>
         <Input value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+351 912 345 678" inputMode="tel" aria-label="WhatsApp number" />
       </SettingRow>
@@ -122,6 +108,30 @@ export function PrimaryDeviceConnect(props: { manualLink: ReactNode; onOpenAccou
     <OnboardingJobPanel job={job} onJob={setJob} onOpenAccount={props.onOpenAccount}
       reset={{ label: job.moveTo ? 'Connect an account' : 'Connect another', onReset: () => setJob(null) }} />
   </div>;
+}
+
+/**
+ * Room for a new account on the primary device, and whether it can take one now: a new number goes to a free
+ * WhatsApp Business place first. Says nothing when the device's record cannot be read.
+ */
+function DeviceRoomNote(): ReactElement | null {
+  const [status, setStatus] = useState<DeviceStatusView | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<unknown>(PRIMARY_DEVICE_STATUS).then((value) => { if (live && isDeviceStatusView(value)) setStatus(value); }).catch(() => undefined);
+    return () => { live = false; };
+  }, []);
+  if (!status?.available || !status.capacity) return null;
+  if (status.activity?.kind === 'offline') {
+    return <Alert type="warning" showIcon message="The primary device is offline" description={status.activity.text} />;
+  }
+  const room = status.capacity.filter((app) => app.free > 0).map((app) => `${app.free} in ${app.name}`);
+  if (!room.length) {
+    return <Alert type="warning" showIcon message="The primary device has no free place for another account."
+      description="Each WhatsApp app holds two accounts on each Android user. Link this account by hand, or free a place first." />;
+  }
+  return <Alert type="info" showIcon message={`Free on the primary device: ${room.join(', ')}.`}
+    description={status.job ? `It is ${status.job.moveTo ? 'moving' : 'connecting'} ${status.job.displayName} now: connect this account when that finishes.` : undefined} />;
 }
 
 /**
@@ -187,7 +197,7 @@ export function OnboardingJobPanel(props: {
         </SettingRow>
       </> : null}
       {job.state === 'linking' || finished(job.state) ? <FactList facts={job.providers.map((provider) => ({
-        label: PROVIDER_TEXT[provider.providerId] ?? provider.providerId,
+        label: providerName(provider.providerId),
         value: <StatusLabel tone={PROVIDER_TONE[provider.state]} title={provider.detail}>{provider.state}</StatusLabel>
       }))} /> : null}
       {job.state === 'done' && job.providers.some((p) => p.state !== 'linked')
