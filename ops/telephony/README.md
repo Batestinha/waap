@@ -113,7 +113,9 @@ QMI (`/dev/wabp-modem/qmi`, `TELEPHONY_APDU=qmi`); `TELEPHONY_APDU=at` is the fa
 2. Plug the modem (USB adapter with its own 5 V supply: 2G bursts draw ~2 A) into a USB 2 port.
    Check `/dev/wabp-modem/{at,qmi}`, and that `mmcli -L` does not list it.
 3. The WABP release that adds `telephony-ipc` comes first (it creates
-   `whatsapp-bot-platform_telephony-ipc`).
+   `whatsapp-bot-platform_telephony-ipc`). Telephony stays off in the console until a release sets
+   `WABP_TELEPHONY_SOCKET: /run/wabp-telephony/telephony.sock` in `docker-compose.production.yml`
+   (the release manifest allows only that path, with the volume). Make that release once the sidecar answers.
 4. Copy `compose.yaml` to `/etc/topomare/wabp/telephony/` and `topomare-wabp-telephony.service` to
    `/etc/systemd/system/`. Write `/etc/topomare/wabp/telephony.env` (root, 0600) with
    `TELEPHONY_IMAGE`, `TELEPHONY_REVISION`, `TELEPHONY_MODEM_GID` and `TELEPHONY_RETENTION_TARGET`.

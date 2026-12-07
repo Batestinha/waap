@@ -224,9 +224,9 @@ services:
       # The primary-device sidecar (ops/primary-device) listens here. Until it runs, number-only
       # onboarding fails with a clear message and relinks wait; manual linking is unaffected.
       WABP_PRIMARY_DEVICE_SOCKET: /run/wabp-primary-device/primary-device.sock
-      # The telephony sidecar (ops/telephony) listens here. Until it runs (or with no modem plugged in), onboarding
-      # asks a person for WhatsApp's code and the console's Telephony page says the sidecar does not answer.
-      WABP_TELEPHONY_SOCKET: /run/wabp-telephony/telephony.sock
+      # The telephony sidecar (ops/telephony) will listen on /run/wabp-telephony/telephony.sock. The release that
+      # follows its install sets WABP_TELEPHONY_SOCKET to that path; until then telephony stays off in the console
+      # (no Telephony page, onboarding asks a person for WhatsApp's code). The volume is mounted already.
       START_ON_OPERATOR_CONSOLE_BOOT: "false"
       # The host source is selected by PIWIGO_WABP_CONFIG_DIR during Compose
       # interpolation, but the production process must use the fixed mounted
