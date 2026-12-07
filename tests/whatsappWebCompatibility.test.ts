@@ -290,7 +290,8 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     const url = 'https://web.whatsapp.com/?locale=pt_PT&lang=pt';
     await checkLocalizedDocument(page as unknown as Page, url, signal, run, quick);
     expect(run).toHaveBeenCalledTimes(2);
-    expect(page.goto).toHaveBeenCalledTimes(1);
+    // Each language opens in a new renderer: the one before keeps every document it replaced (12-07).
+    expect(page.goto.mock.calls.map(call => call[0])).toEqual(['about:blank', url]);
     const broken = vi.fn().mockRejectedValue(new Error('covered control'));
     await expect(checkLocalizedDocument(page as unknown as Page, url, signal, broken, quick)).rejects.toThrow('covered control');
     expect(broken).toHaveBeenCalledOnce();
@@ -319,8 +320,9 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     const run = vi.fn().mockRejectedValueOnce(new Error('sticker picker')).mockResolvedValueOnce(undefined);
     await checkLocalizedDocument(page as unknown as Page, 'https://web.whatsapp.com/?locale=pt_PT&lang=pt', signal, run, quick);
     expect(page.$).toHaveBeenCalledWith('#main');
-    expect(page.goto).toHaveBeenCalledTimes(2);
-    expect(page.goto.mock.invocationCallOrder[1]).toBeLessThan(run.mock.invocationCallOrder[1]!);
+    const url = 'https://web.whatsapp.com/?locale=pt_PT&lang=pt';
+    expect(page.goto.mock.calls.map(call => call[0])).toEqual(['about:blank', url, 'about:blank', url]);
+    expect(page.goto.mock.invocationCallOrder[3]).toBeLessThan(run.mock.invocationCallOrder[1]!);
   });
 
   it('records completed UI languages and identifies the panel that failed on the next check', async () => {

@@ -95,6 +95,15 @@
   };
   function showTools(){
     const left=document.querySelector('#biz-drawer [data-testid="drawer-left"]');left.innerHTML=toolsList;
+    // A row that arrives after the list, above Business profile: a click aimed before it settles lands on Meta One,
+    // whose dialog covers everything (12-07, live).
+    setTimeout(()=>{
+      const profile=left.querySelector('[data-testid="biz-tools-biz-profile"]');
+      if(!profile||left.querySelector('#meta-one-row')) return;
+      const row=document.createElement('button');row.id='meta-one-row';row.textContent='Meta One';row.style.height='60px';
+      row.onclick=()=>document.body.insertAdjacentHTML('beforeend','<div role="dialog" id="meta-one" style="position:fixed;inset:8px;z-index:900;background:#fff">Meta One</div>');
+      profile.before(row);
+    },250);
     for(const id of Object.keys(toolsPanels)) left.querySelector('[data-testid="'+id+'"]').onclick=()=>{left.innerHTML=toolsPanels[id];left.querySelector('.back').onclick=showTools;};
     left.querySelector('[data-testid="biz-tools-biz-profile"]').onclick=()=>{
       const middle=document.querySelector('#biz-drawer [data-testid="drawer-middle"]');

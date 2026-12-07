@@ -1,5 +1,5 @@
 import type { ElementHandle, Page } from 'puppeteer';
-import { atCompactSizes, checkControl, fits } from './panelControls';
+import { atCompactSizes, checkControl, fits, steadyClick, type ClickTarget } from './panelControls';
 
 /** The WhatsApp app an account is registered in, as its linked Web client reports it. */
 export type WhatsAppApp = 'business' | 'personal';
@@ -56,8 +56,7 @@ async function iconControl(page: Page, scope: string, icons: readonly string[]):
 }
 
 async function clickIcon(page: Page, scope: string, icons: readonly string[]): Promise<void> {
-  const control = await iconControl(page, scope, icons);
-  try { await control.click(); } finally { await control.dispose(); }
+  await steadyClick(page, { selector: scope + ' button, ' + scope + ' [role="button"]', icons });
 }
 
 /** Scrolls a list row into its drawer's view, then requires it to take the pointer at its centre. */
@@ -65,7 +64,8 @@ async function reachable(page: Page, selector: string, click = false): Promise<v
   const row = await page.waitForSelector(selector, { visible: true });
   if (!row) throw new Error('Business tools item missing');
   try { await row.evaluate(n => n.scrollIntoView({ block: 'center', behavior: 'instant' })); } finally { await row.dispose(); }
-  await checkControl(page, selector, click);
+  if (click) await steadyClick(page, { selector });
+  else await checkControl(page, selector);
 }
 
 /** Waits for an item under `items` whose icon is one of `icons`, then scrolls it into its scroller's view. */
@@ -79,12 +79,28 @@ async function scrollToIcon(page: Page, items: string, icons: readonly string[])
   await handle.dispose();
 }
 
-/** Opens Tools from the navigation rail, which the compact layout hides until the operator opens it. */
+const rail = '[data-wabp-part="nav"]';
+
+/**
+ * Clicks an item of the navigation rail, which the compact layout hides until the operator opens it. The layout
+ * closes the rail again while WhatsApp re-renders (12-07: right after a reload, before the click), so it reopens the
+ * rail whenever the item is out of reach. A short viewer scrolls the rail: the item is scrolled into its view.
+ */
+async function clickRailItem(page: Page, navigation: CompactNavigation, item: ClickTarget): Promise<void> {
+  const show = async () => {
+    if (!await page.evaluate(() => document.documentElement.hasAttribute('data-wabp-nav-open'))) await navigation.toggleNavigation();
+    await page.evaluate(({ selector, icons }) => {
+      Array.from(document.querySelectorAll(selector)).find(node => !icons || icons.includes(node.querySelector('svg title')?.textContent ?? ''))
+        ?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    }, item);
+  };
+  await show();
+  await steadyClick(page, item, show);
+}
+
+/** Opens Tools from the navigation rail. */
 async function openTools(page: Page, navigation: CompactNavigation): Promise<void> {
-  if (!await page.evaluate(() => document.documentElement.hasAttribute('data-wabp-nav-open'))) await navigation.toggleNavigation();
-  // A short viewer scrolls the rail; Tools sits in its upper section.
-  await scrollToIcon(page, '[data-wabp-part="nav"] button', ['ic-store', 'ic-store-filled']);
-  await clickIcon(page, '[data-wabp-part="nav"]', ['ic-store', 'ic-store-filled']);
+  await clickRailItem(page, navigation, { selector: rail + ' button, ' + rail + ' [role="button"]', icons: ['ic-store', 'ic-store-filled'] });
   await page.waitForSelector(toolsDrawer, { visible: true });
 }
 
@@ -135,8 +151,7 @@ export async function checkBusinessTools(page: Page, navigation: CompactNavigati
   await page.waitForSelector(profileDrawer, { hidden: true });
   await checkControl(page, toolsItems.profile);
   setStage('Business tools back to chats');
-  if (!await page.evaluate(() => document.documentElement.hasAttribute('data-wabp-nav-open'))) await navigation.toggleNavigation();
-  await checkControl(page, '[data-wabp-part="nav"] [data-navbar-item-index="0"]', true);
+  await clickRailItem(page, navigation, { selector: rail + ' [data-navbar-item-index="0"]' });
   await page.waitForSelector(toolsDrawer, { hidden: true });
   await checkControl(page, '#side [data-testid="chat_list_filters_row"]');
 }

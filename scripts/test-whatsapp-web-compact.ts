@@ -279,11 +279,13 @@ async function main(): Promise<void> {
     await page.$eval('body', n => { n.dataset.platform = 'smba'; });
     assert.equal(await readWhatsAppApp(page), 'business');
     // The live journey's Tools stages against the synthetic Business drawer: Tools sits below the fold of a short
-    // rail, and the profile editor opens in the drawer's next column under the list's higher native z-index.
+    // rail, the profile editor opens in the drawer's next column under the list's higher native z-index, and a
+    // Meta One row arrives above Business profile after the list.
     const stages: string[] = [];
     await checkBusinessTools(page, adapter, stage => stages.push(stage));
     assert.deepEqual(stages, ['Business tools', 'Business quick replies', 'Business lists', 'Business catalog', 'Business profile', 'Business tools back to chats']);
     assert.equal(await page.$('#biz-drawer'), null, 'Chats closes Tools');
+    assert.equal(await page.$('#meta-one'), null, 'no click landed on the Meta One row that arrives after the list');
     await adapter.toggleNavigation();
     await page.click('#tools');
     await page.click('[data-testid="biz-tools-biz-profile"]');

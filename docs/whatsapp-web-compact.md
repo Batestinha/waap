@@ -152,7 +152,12 @@ else warns when no fixture is a Business account.
 The language matrix covers English (UK), Portuguese (Portugal), Spanish
 (Spain) and right-to-left Arabic. The test tab requests each native locale on
 navigation and checks WhatsApp’s translated chat filter. The monitor records
-each completed locale and identifies the locale and panel on failure.
+each completed locale and identifies the locale and panel on failure. Each
+localized document opens in a new renderer process, by way of `about:blank`:
+a renderer keeps the memory of every WhatsApp document it replaced, and one tab
+reloaded eight times outgrew the viewer's memory limit. The journeys click a
+control only once it holds still under the pointer, and drop a click that would
+land on another control.
 
 The console checks the published Web build hourly. It reruns live journeys
 daily and on viewer or Web build changes, and the offline suites daily and on
