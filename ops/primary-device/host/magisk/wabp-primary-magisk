@@ -5,6 +5,10 @@
   wabp-primary-magisk status
   wabp-primary-magisk shell-root on|off
   wabp-primary-magisk remove [--purge] [--dry-run]
+  wabp-primary-magisk zygisk on|off
+  wabp-primary-magisk module-install <zip>
+  wabp-primary-magisk apk-install <apk> [--user N ...]
+  wabp-primary-magisk restart [--dry-run]
 
 Waydroid mounts /var/lib/waydroid/overlay over its read-only system image (waydroid.cfg mount_overlays = True).
 `install` puts Magisk's binaries, setup.sh and wabp-magisk.rc there. At every boot init runs setup.sh, which
@@ -21,6 +25,11 @@ the files out again and starts Android without them.
 host kit's adbw use. Magisk v31.1 has no interactive prompt: a uid without a policy row gets no root. The grant
 logs nothing and shows no toast on the device's display. `--with-app` also installs the Magisk app on user 0; su
 works without it.
+
+On top of Magisk: `zygisk on`, `module-install` (a Magisk module zip) and `apk-install` take effect at the next
+`restart`, which is the same window with Magisk checked. Module zips and APKs must be pinned in THIRD_PARTY by
+SHA-256. If Android does not boot after a restart while Zygisk or modules are on, the tool turns Zygisk off and
+disables every module from the host (Android stopped) and boots again, keeping Magisk itself.
 """
 import argparse
 import hashlib
@@ -67,9 +76,18 @@ BINARIES = {
     'magiskinit': 'lib/x86_64/libmagiskinit.so',
     'busybox': 'lib/x86_64/libbusybox.so',
 }
+# Third-party pieces installed on top of Magisk, by SHA-256 (each matches its GitHub release digest): kind, id.
+# See README.md for where each comes from and how it was checked.
+THIRD_PARTY = {
+    # JingMatrix/Vector v2.2 (3080), the maintained LSPosed: Zygisk module, libxposed API 102.
+    '9ee8323575d615f7b3f1076ff60b2a63a49390ef11881b52632311a37f6f79cc': ('module', 'zygisk_vector'),
+    # Mobilelegends74/XPL-EX 1.6.7 (XPL-EX-NEXT, from 0bbedCode/XPL-EX and M66B/XPrivacyLua): libxposed API 101.
+    'e97a3212c5fa09b90de4e93c9aab742054f1a272f1b52a33fee4eac8c79353c2': ('apk', 'eu.faircode.xlua'),
+}
+VECTOR_CLI = '/data/adb/modules/zygisk_vector/cli'
 # What Magisk keeps in Android's data (remove --purge).
 DATA_ENTRIES = ['adb/magisk', 'adb/magisk.db', 'adb/modules', 'adb/modules_update', 'adb/post-fs-data.d',
-                'adb/service.d', 'cache/magisk.log', 'cache/magisk.log.bak']
+                'adb/service.d', 'adb/lspd', 'cache/magisk.log', 'cache/magisk.log.bak']  # lspd: Vector's data
 TMP = '/debug_ramdisk'
 
 
@@ -382,7 +400,8 @@ def status(_args):
                 f'[ -S {TMP}/.magisk/device/socket ] && echo "daemon socket present" || echo "daemon socket absent"; '
                 f'{TMP}/magisk --sqlite "SELECT uid, policy FROM policies" 2>&1; '
                 f'{TMP}/magisk --sqlite "SELECT key, value FROM settings" 2>&1; '
-                f'pm list packages {APP}'))
+                f'pm list packages {APP}; ls /data/adb/modules 2>/dev/null; '
+                f'[ -x {VECTOR_CLI} ] && {VECTOR_CLI} status 2>&1 | head -40'))
     return 0
 
 
@@ -396,6 +415,106 @@ def shell_root_command(args):
         data['shellRoot'] = args.state == 'on'
         record.write_text(json.dumps(data, indent=2) + '\n')
     return 0
+
+
+def recorded_code():
+    record = STATE / 'installed.json'
+    if not RC.exists() or not record.exists():
+        raise SystemExit('Magisk is not installed by this tool (no rc or no record)')
+    return json.loads(record.read_text())['code']
+
+
+def pinned(path, kind):
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    entry = THIRD_PARTY.get(digest)
+    if entry is None or entry[0] != kind:
+        raise SystemExit(f'{path} (sha256 {digest}) is not a pinned {kind}')
+    return data, digest, entry[1]
+
+
+def staged(data, digest, suffix):
+    """Writes data into Android's /data/local/tmp from the host: (host path, path in Android)."""
+    name = f'wabp-{digest[:16]}{suffix}'  # never daemon.apk: Vector's daemon runs a file of that name as root
+    host = DATA / 'local/tmp' / name
+    write(host, data, 0o644)
+    return host, f'/data/local/tmp/{name}'
+
+
+def zygisk_command(args):
+    recorded_code()
+    value = 1 if args.state == 'on' else 0
+    out = android(f"{TMP}/magisk --sqlite \"REPLACE INTO settings (key,value) VALUES('zygisk',{value})\" && echo SQL-OK")
+    if 'SQL-OK' not in out:
+        raise SystemExit(f'magisk --sqlite failed: {out!r}')
+    log(f'Zygisk {args.state} from the next restart')
+    return 0
+
+
+def module_install(args):
+    recorded_code()
+    data, digest, module_id = pinned(pathlib.Path(args.zip), 'module')
+    host, inside = staged(data, digest, '.zip')
+    try:
+        out = android(f'{TMP}/magisk --install-module {inside} 2>&1; echo "EXIT=$?"', timeout=300)
+    finally:
+        host.unlink(missing_ok=True)
+    log(out)
+    if 'EXIT=0' not in out.splitlines()[-1:]:
+        raise SystemExit(f'installing {module_id} failed')
+    log(f'{module_id} installed; it starts at the next restart')
+    return 0
+
+
+def apk_install(args):
+    data, digest, package = pinned(pathlib.Path(args.apk), 'apk')
+    host, inside = staged(data, digest, '.apk')
+    try:
+        for user in args.user or [0]:
+            out = android(f'pm install --user {user} -r {inside} 2>&1', timeout=180)
+            if 'Success' not in out:
+                raise SystemExit(f'pm install of {package} for user {user}: {out!r}')
+            log(f'{package} installed for user {user}')
+    finally:
+        host.unlink(missing_ok=True)
+    return 0
+
+
+def disable_extras():
+    """With Android stopped: Zygisk off in Magisk's database and every module disabled. Magisk itself stays."""
+    import sqlite3
+    database = DATA / 'adb/magisk.db'
+    if database.exists():
+        with sqlite3.connect(database) as connection:
+            connection.execute("REPLACE INTO settings (key,value) VALUES('zygisk',0)")
+    modules = DATA / 'adb/modules'
+    for module in (modules.iterdir() if modules.exists() else []):
+        if module.is_dir():
+            (module / 'disable').touch()
+            log(f'disabled module {module.name}')
+
+
+def restart_command(args):
+    code = recorded_code()
+    reason = in_use()
+    if reason:
+        log(f'not now: {reason}')
+        return 1
+    if args.dry_run:
+        log('would restart Android in the window and check Magisk')
+        return 0
+    try:
+        problem = restart_android(lambda: None)
+        problem = problem or magisk_problem(code)
+        if problem:
+            log(f'FAILED: {problem}. Turning Zygisk off and disabling every module, then booting again.')
+            problem = restart_android(disable_extras)
+            log('Android is back with Magisk only' if problem is None else f'ANDROID DID NOT COME BACK: {problem}')
+            return 1
+        log('Android restarted with Magisk running')
+        return 0
+    finally:
+        start_all()
 
 
 def main():
@@ -414,8 +533,19 @@ def main():
     sub.add_parser('status')
     s = sub.add_parser('shell-root')
     s.add_argument('state', choices=['on', 'off'])
+    z = sub.add_parser('zygisk')
+    z.add_argument('state', choices=['on', 'off'])
+    m = sub.add_parser('module-install')
+    m.add_argument('zip')
+    a = sub.add_parser('apk-install')
+    a.add_argument('apk')
+    a.add_argument('--user', type=int, action='append')
+    t = sub.add_parser('restart')
+    t.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
-    return {'install': install, 'remove': remove, 'status': status, 'shell-root': shell_root_command}[args.command](args)
+    return {'install': install, 'remove': remove, 'status': status, 'shell-root': shell_root_command,
+            'zygisk': zygisk_command, 'module-install': module_install, 'apk-install': apk_install,
+            'restart': restart_command}[args.command](args)
 
 
 if __name__ == '__main__':
