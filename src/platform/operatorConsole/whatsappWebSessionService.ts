@@ -198,7 +198,7 @@ const inputBodySchema = z.object({
 }).strict();
 
 /** What linking a workspace with the primary device found; `busy`: the workspace or a check has the profile open. */
-export type WorkspaceLinkResult = ProfileLinkResult | { status: 'busy'; detail: string };
+export type WorkspaceLinkResult = ProfileLinkResult | { status: 'busy'; detail: string; reason?: 'compatibility-check' };
 
 /**
  * How many WhatsApp Web windows may be open at once (WABP_WHATSAPP_WEB_WINDOWS, default 1). The
@@ -335,7 +335,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   async linkWorkspace(sessionId: string, enterCode: (code: string) => Promise<void>, signal: AbortSignal,
     options: { closeOpenWorkspace?: boolean; freshProfile?: boolean } = {}): Promise<WorkspaceLinkResult> {
     if (this.compatibilityCheck?.sessionId === sessionId) {
-      return { status: 'busy', detail: 'A compatibility check is using the workspace. Try again when it finishes.' };
+      return { status: 'busy', reason: 'compatibility-check', detail: 'A compatibility check is using the workspace. Try again when it finishes.' };
     }
     const open = this.webProfileOpen(sessionId);
     if (open && !options.closeOpenWorkspace) {
@@ -358,7 +358,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       // The compatibility monitor must not start a journey on a profile sitting on its QR or mid-link.
       const leased = await withCompatibilityLease(this.db, `workspace-link:${randomBytes(8).toString('hex')}`,
         () => this.linkClosedWorkspace(sessionId, enterCode, signal));
-      return leased.held ? leased.value : { status: 'busy', detail: 'A compatibility check is running. Try again in a few minutes.' };
+      return leased.held ? leased.value : { status: 'busy', reason: 'compatibility-check', detail: 'A compatibility check is running. Try again in a few minutes.' };
     } finally {
       if (open) await this.start({ whatsAppSessionId: sessionId, display: 'web' }, 'manual').catch(() => undefined);
     }

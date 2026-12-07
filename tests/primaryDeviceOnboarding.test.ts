@@ -27,10 +27,11 @@ interface Fake {
  */
 type TelephonyFake = 'ready' | 'fails' | 'not-on-card' | 'down';
 
-/** `workspace`: the console workspace linker exists; `refused`: the device does not enter its code; `hang`: it waits for the abort. */
+/** `workspace`: the console workspace linker exists; `refused`: the device does not enter its code; `hang`: it waits for the abort;
+ * `compat-busy`: a compatibility check has the profile for the first two tries; `compat-busy-forever`: it never lets go. */
 /** `lostAccount`: the account's old session exists, unbound from it, and only its provider links still name it. */
 /** `orphanBound`: besides, an older session no bot runs is still bound to the account, the most recently updated (12-06, MAG). */
-function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refused' | 'hang'; moveFails?: boolean; lostAccount?: boolean; orphanBound?: boolean;
+function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refused' | 'hang' | 'compat-busy' | 'compat-busy-forever'; moveFails?: boolean; lostAccount?: boolean; orphanBound?: boolean;
   telephony?: TelephonyFake; features?: string[] } = {}): Fake {
   const f = {
     calls: [] as string[],
@@ -49,6 +50,7 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
     sim: { code: null as string | null, arrives: true }
   };
   let leasePolls = 0;
+  let compatBusy = options.workspace === 'compat-busy' ? 2 : options.workspace === 'compat-busy-forever' ? Number.POSITIVE_INFINITY : 0;
   const leaseView = (state: string) => ({ id: '00000000-0000-4000-8000-0000000000aa', number: DIGITS, purpose: 'registration', profileId: 'p0123456789ab',
     state, detail: state === 'failed' ? 'The profile did not register on its network within 120 s.' : null, createdAt: new Date(now).toISOString(),
     readyAt: null, expiresAt: null, codeWaiting: false }) as never;
@@ -175,6 +177,10 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
         if (options.workspace === 'hang') {
           await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
           throw signal.reason;
+        }
+        if (compatBusy > 0) {
+          compatBusy -= 1;
+          return { status: 'busy', reason: 'compatibility-check', detail: 'A compatibility check is running. Try again in a few minutes.' };
         }
         await enterCode('ABCD1234');
         return { status: 'linked', detail: 'The workspace is linked to the account.' };
@@ -407,6 +413,29 @@ describe('PrimaryDeviceOnboardingService', () => {
       { providerId: 'console-workspace', state: 'linked' }
     ]);
     expect(f.calls.slice(-3)).toEqual(['start .env.old-bot', 'workspace session-old', 'device enters 8-char code']);
+  });
+
+  it('waits for a compatibility check that has the workspace, then links it (12-07)', async () => {
+    const f = fake({ existingSession: true, workspace: 'compat-busy' });
+    const id = (await f.service.connect({ whatsAppSessionId: 'session-old' })).id;
+    const waiting = await until(f, id, (view) => view.providers.some((p) => p.providerId === 'console-workspace' && p.detail?.startsWith('Waiting')));
+    expect(waiting.state).toBe('linking');
+    expect(waiting.providers.find((p) => p.providerId === 'console-workspace'))
+      .toEqual({ providerId: 'console-workspace', state: 'linking', detail: 'Waiting for a compatibility check of this account to finish.' });
+    const view = await until(f, id, finished);
+    expect(view.state).toBe('done');
+    expect(view.providers.find((p) => p.providerId === 'console-workspace')).toEqual({ providerId: 'console-workspace', state: 'linked' });
+    expect(f.calls.filter((call) => call.startsWith('workspace '))).toHaveLength(3);
+  });
+
+  it('gives up on a compatibility check that keeps the workspace past the wait, and says why', async () => {
+    const f = fake({ existingSession: true, workspace: 'compat-busy-forever' });
+    const view = await until(f, (await f.service.connect({ whatsAppSessionId: 'session-old' })).id, finished);
+    expect(view.state).toBe('done');
+    expect(view.providers.find((p) => p.providerId === 'console-workspace'))
+      .toMatchObject({ state: 'failed', detail: 'busy: A compatibility check is running. Try again in a few minutes.' });
+    // 20 minutes, asking every 20 s: 61 tries, then the step fails.
+    expect(f.calls.filter((call) => call.startsWith('workspace '))).toHaveLength(61);
   });
 
   it('reports a workspace the device could not link without failing the onboarding', async () => {

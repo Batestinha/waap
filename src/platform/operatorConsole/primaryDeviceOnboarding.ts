@@ -12,6 +12,7 @@ import {
   linkProviderThroughPrimaryDevice,
   CONSOLE_WORKSPACE_STEP,
   linkWorkspaceThroughPrimaryDevice,
+  WAITING_FOR_COMPATIBILITY_CHECK,
   WORKSPACE_LINK_TIMEOUT_MS,
   providerView,
   redactedErrorMessage,
@@ -374,8 +375,11 @@ export class PrimaryDeviceOnboardingService {
     const now = new Date(this.clock.now()).toISOString();
     const link: WorkspaceLinkView = { whatsAppSessionId, state: 'linking', startedAt: now, updatedAt: now };
     this.workspaceLinks.set(whatsAppSessionId, link);
-    void linkWorkspaceThroughPrimaryDevice(workspace, this.deps.device, { sessionId: whatsAppSessionId, number, closeOpenWorkspace: true },
-      AbortSignal.timeout(this.timings.workspaceLinkMs))
+    void linkWorkspaceThroughPrimaryDevice(workspace, this.deps.device, { sessionId: whatsAppSessionId, number, closeOpenWorkspace: true }, {
+      attemptMs: this.timings.workspaceLinkMs,
+      clock: this.clock,
+      onWaiting: () => Object.assign(link, { detail: WAITING_FOR_COMPATIBILITY_CHECK, updatedAt: new Date(this.clock.now()).toISOString() })
+    })
       .then((result) => {
         Object.assign(link, { state: result === 'linked' ? 'linked' : 'failed', detail: result === 'linked' ? undefined : result,
           updatedAt: new Date(this.clock.now()).toISOString() });
@@ -668,8 +672,12 @@ export class PrimaryDeviceOnboardingService {
     // After a move the workspace's saved login belongs to the ended registration: link it anew from a clear profile.
     const replace = this.replacesWorkspace(job);
     const result = await linkWorkspaceThroughPrimaryDevice(this.deps.workspace, this.deps.device,
-      { sessionId: job.whatsAppSessionId, number: job.number, ...(replace ? { closeOpenWorkspace: true, freshProfile: true } : {}) },
-      AbortSignal.any([job.cancel.signal, AbortSignal.timeout(this.timings.workspaceLinkMs)]));
+      { sessionId: job.whatsAppSessionId, number: job.number, ...(replace ? { closeOpenWorkspace: true, freshProfile: true } : {}) }, {
+        cancel: job.cancel.signal,
+        attemptMs: this.timings.workspaceLinkMs,
+        clock: this.clock,
+        onWaiting: () => this.setProvider(job, CONSOLE_WORKSPACE_STEP, 'linking', WAITING_FOR_COMPATIBILITY_CHECK)
+      });
     this.setProvider(job, CONSOLE_WORKSPACE_STEP, result === 'linked' ? 'linked' : 'failed', result === 'linked' ? undefined : result);
   }
 

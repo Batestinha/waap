@@ -306,7 +306,9 @@ export class PrimaryDeviceRelinkSupervisor {
     const number = primaryDeviceNumber(target.phoneNumber);
     if (this.deps.workspace && number && !this.stopped && results[target.primaryProviderId] === 'linked') {
       const workspace = await linkWorkspaceThroughPrimaryDevice(this.deps.workspace, this.deps.device, { sessionId: target.sessionId, number },
-        AbortSignal.any([this.stopping.signal, AbortSignal.timeout(WORKSPACE_LINK_TIMEOUT_MS)]));
+        // No wait for a compatibility check here: the supervisor relinks every account in turn, and another account's
+        // relink must not queue behind this workspace. An operator links it later ("Link WhatsApp Web").
+        { cancel: this.stopping.signal, attemptMs: WORKSPACE_LINK_TIMEOUT_MS, clock: this.clock, compatibilityWaitMs: 0 });
       results[CONSOLE_WORKSPACE_STEP] = workspace;
       this.deps.log(`[primary-device] Workspace of session ${target.sessionId} after the relink: ${workspace}.`);
       await this.deps.links.appendSessionLog(target.sessionId, `The console's WhatsApp Web workspace after the relink: ${workspace}.`).catch(() => undefined);
