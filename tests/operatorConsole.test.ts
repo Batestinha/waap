@@ -239,6 +239,15 @@ describe('operator console', () => {
       .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
       .sort((left, right) => left.order - right.order);
     expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Activity', 'Diagnostics', 'Language packs', 'Archive management', 'Statistics']);
+    // An install with a primary device lists its page after Diagnostics.
+    const withDevice = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true })).manifest(config)
+      .modules.flatMap(module => module.pages)
+      .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
+      .sort((left, right) => left.order - right.order);
+    expect(withDevice.map(page => page.navLabel)).toEqual(['Attention', 'Activity', 'Diagnostics', 'Primary device', 'Language packs', 'Archive management', 'Statistics']);
+    expect(withDevice.find(page => page.id === 'primary-device')).toMatchObject({
+      renderer: 'primaryDevice', path: '/operations/primary-device', apiPath: '/api/v1/primary-device/status', runtimeContext: 'hidden'
+    });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-overview',
       'operator-statistics',
@@ -254,6 +263,7 @@ describe('operator console', () => {
       'whatsapp-accounts-providers',
       'group-control-traffic',
       'container-runtime',
+      'primary-device',
       'whatsapp-web',
       'scopes',
       'crews',
@@ -2155,7 +2165,10 @@ describe('operator console', () => {
     expect(app).toContain('/providers/${providerId}');
     expect(app).not.toContain('No WhatsApp WID is bound, so deletion happens immediately.');
     expect(app).not.toContain('Provider Routing');
-    expect(app).toContain('Primary device link');
+    expect(app).toContain('Main connection');
+    expect(app).not.toContain('Primary device link');
+    expect(app).toContain('<DeviceLinkButton');
+    expect(app).toContain('Link by hand (QR code or pairing code)');
     expect(app).toContain('Waiting for WhatsApp to send a QR code');
     expect(css.replace(/\r\n/g, '\n')).toContain('.whatsapp-web-overlay-launcher {\n    display: none;');
     expect(app).not.toContain("data.account.wid ?? 'Unlinked'");

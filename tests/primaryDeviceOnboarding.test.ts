@@ -219,6 +219,35 @@ describe('PrimaryDeviceOnboardingService', () => {
     expect(f.calls[0]).toBe('code whatsmeow on session-old reset');
   });
 
+  it('links an account the device holds from its session, without registering anything', async () => {
+    const f = fake({ existingSession: true });
+    f.device.slots = [{ key: 'u0b1', number: DIGITS, state: 'registered', app: 'business', profileName: 'Business name' }];
+    f.providers.whatsmeow = { linked: true, canUnlink: true };
+    const started = await f.service.connect({ whatsAppSessionId: 'session-old' });
+    // The account's WhatsApp name on the device names the job.
+    expect(started).toMatchObject({ state: 'checking', displayName: 'Business name' });
+    expect(f.service.running()?.id).toBe(started.id);
+    expect(f.service.holds(DIGITS)).toBe(true);
+    const view = await until(f, started.id, finished);
+    expect(view.state).toBe('done');
+    expect(f.calls).toEqual(['code baileys on session-old', 'start .env.old-bot']);
+    expect(f.calls.some((call) => call.startsWith('register') || call === 'verify inventory')).toBe(false);
+    expect(f.service.running()).toBeNull();
+    expect(f.service.latestFor(DIGITS)?.id).toBe(started.id);
+    expect(f.service.recent(1).map((job) => job.id)).toEqual([started.id]);
+  });
+
+  it('refuses to link an account the device does not hold or lost', async () => {
+    const f = fake({ existingSession: true });
+    f.device.slots = [];
+    await expect(f.service.connect({ whatsAppSessionId: 'session-old' })).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('does not hold this account') });
+    f.device.slots = [{ key: 'u0a1', number: DIGITS, state: 'logged-out' }];
+    await expect(f.service.connect({ whatsAppSessionId: 'session-old' })).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('logged-out') });
+    await expect(f.service.connect({})).rejects.toMatchObject({ statusCode: 400 });
+    expect(f.calls).toEqual([]);
+    expect(f.service.running()).toBeNull();
+  });
+
   it('registers a number it does not hold, asking for the code WhatsApp sends', async () => {
     const f = fake();
     f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];

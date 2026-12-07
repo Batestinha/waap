@@ -3571,3 +3571,18 @@ button.m-row-main { cursor:pointer; }
   .whatsapp-info-row { gap: 8px; padding-inline: 8px; }
   .whatsapp-info-value { max-width: 112px; }
 }
+
+/* Primary device: its page (Operations) and the account's panel (Transport Providers). */
+.primary-device-page .m-row-meta { flex-wrap:wrap; justify-content:flex-end; }
+.primary-device-user + .primary-device-user { margin-top:16px; }
+.primary-device-user-title { display:block; margin-bottom:6px; }
+.primary-device-confirm { max-width:340px; }
+.primary-device-linked-devices, .primary-device-relinks { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
+.primary-device-relinks .ant-typography { margin-bottom:0; }
+.primary-device-relink { display:flex; flex-direction:column; gap:2px; }
+.link-by-hand { margin-top:8px; }
+.link-by-hand .ant-collapse-header { padding-left:0 !important; }
+@media (max-width: 767px) {
+  .primary-device-page .m-row-heading { flex-direction:column; align-items:flex-start; gap:4px; }
+  .primary-device-page .m-row-meta { justify-content:flex-start; }
+}

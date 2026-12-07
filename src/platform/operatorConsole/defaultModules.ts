@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { aiRoutingModule } from './aiRoutingModule';
+import { primaryDeviceModule } from './primaryDeviceModule';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { PluginInlineImage } from './pluginInlineImage';
 import type { OperatorConsoleModule } from './moduleRegistry';
@@ -20,9 +21,6 @@ const transportProviderParamsSchema = envFileParamsSchema.extend({
 
 const sessionIdParamsSchema = z.object({
   sessionId: z.string().min(1)
-});
-const onboardingIdParamsSchema = z.object({
-  onboardingId: z.string().uuid()
 });
 
 const notificationIdParamsSchema = z.object({
@@ -161,13 +159,15 @@ function fallbackPagePath(id: string): string {
   return `/pages/${encodeURIComponent(id)}`;
 }
 
-export function createDefaultOperatorConsoleModules(): OperatorConsoleModule[] {
+/** `primaryDevice`: this install has a primary device, so its page is listed. */
+export function createDefaultOperatorConsoleModules(options: { primaryDevice?: boolean } = {}): OperatorConsoleModule[] {
   return [
     overviewModule(),
     platformSettingsModule(),
     aiRoutingModule(),
     containerRuntimeModule(),
     whatsAppAccountsProvidersModule(),
+    primaryDeviceModule(options),
     whatsAppWebModule(),
     groupsModule(),
     scopesModule(),
@@ -585,35 +585,6 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
         return deps.accountRuntimes.runtimeContext();
       });
       server.post('/api/v1/whatsapp-sessions/link', async (request) => deps.whatsappLinks.linkNewSession(request.body));
-      // Number-only onboarding through the primary device (see primaryDeviceOnboarding.ts).
-      const onboarding = () => {
-        if (!deps.primaryDeviceOnboarding) {
-          throw Object.assign(new Error('This install has no primary device.'), { statusCode: 404 });
-        }
-        return deps.primaryDeviceOnboarding;
-      };
-      server.get('/api/v1/primary-device/onboarding', async () => ({
-        available: Boolean(deps.primaryDeviceOnboarding),
-        onboarding: deps.primaryDeviceOnboarding?.latest() ?? null
-      }));
-      server.post('/api/v1/primary-device/onboarding', async (request) => onboarding().start(request.body));
-      server.get('/api/v1/primary-device/onboarding/:onboardingId', async (request) =>
-        onboarding().get(onboardingIdParamsSchema.parse(request.params).onboardingId));
-      server.post('/api/v1/primary-device/onboarding/:onboardingId/code', async (request) =>
-        onboarding().submitCode(onboardingIdParamsSchema.parse(request.params).onboardingId, request.body));
-      server.post('/api/v1/primary-device/onboarding/:onboardingId/pin', async (request) =>
-        onboarding().submitPin(onboardingIdParamsSchema.parse(request.params).onboardingId, request.body));
-      server.post('/api/v1/primary-device/onboarding/:onboardingId/cancel', async (request) =>
-        onboarding().cancel(onboardingIdParamsSchema.parse(request.params).onboardingId));
-      // An account's console WhatsApp Web workspace, linked by the primary device instead of a QR.
-      server.post('/api/v1/primary-device/workspace-link', async (request) => onboarding().linkWorkspaceNow(request.body));
-      // Which WhatsApp app holds an account on the primary device, and moving it to the other one.
-      server.get('/api/v1/primary-device/accounts/:sessionId/app', async (request) =>
-        onboarding().accountApp(decodeURIComponent(sessionIdParamsSchema.parse(request.params).sessionId)));
-      server.post('/api/v1/primary-device/move', async (request) => onboarding().move(request.body));
-      server.get('/api/v1/primary-device/workspace-link/:sessionId', async (request) => ({
-        link: onboarding().workspaceLink(decodeURIComponent(sessionIdParamsSchema.parse(request.params).sessionId))
-      }));
       server.get('/api/v1/whatsapp-sessions/:sessionId/link', async (request) => {
         const { sessionId } = sessionIdParamsSchema.parse(request.params);
         return deps.whatsappLinks.sessionState(decodeURIComponent(sessionId));

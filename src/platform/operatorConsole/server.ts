@@ -59,6 +59,7 @@ import { cloudFlowBinding } from '../transport/cloudFlows';
 import { composerCapabilities, nativeCapabilityCatalog } from '../whatsappControls/nativeCapabilityCatalog';
 import { registerCloudFlowRoutes, cloudFlowWebhookPath } from './cloudFlowRoutes';
 import type { PrimaryDeviceOnboardingService } from './primaryDeviceOnboarding';
+import type { PrimaryDeviceManagementService } from './primaryDeviceManagement';
 
 export interface OperatorConsoleServerDeps {
   config: OperatorConsoleConfig;
@@ -72,6 +73,7 @@ export interface OperatorConsoleServerDeps {
   pluginPages?: OperatorConsolePluginPageProvider | undefined;
   notifications?: OperatorConsoleNotificationCenterProvider | undefined;
   primaryDeviceOnboarding?: PrimaryDeviceOnboardingService | null | undefined;
+  primaryDevice?: PrimaryDeviceManagementService | null | undefined;
 }
 
 export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): FastifyInstance {
@@ -386,7 +388,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     whatsappLinks,
     whatsappWeb,
     notifications,
-    primaryDeviceOnboarding: deps.primaryDeviceOnboarding ?? null
+    primaryDeviceOnboarding: deps.primaryDeviceOnboarding ?? null,
+    primaryDevice: deps.primaryDevice ?? null
   });
 
   server.get('/', (_request, reply) => sendStatic(reply, staticRoot, 'index.html', { spaFallback: false }));

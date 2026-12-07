@@ -1,6 +1,7 @@
 import {CloudConnectionPanel,appTypeLabel} from './CloudConnectionPanel';
 import { PrimaryDeviceConnect } from './PrimaryDeviceConnect';
-import { PrimaryDeviceAppSwitch } from './PrimaryDeviceAppSwitch';
+import { DeviceLinkButton, PrimaryDeviceAccountPanel, startDeviceLink, useDeviceAccountPolling } from './PrimaryDeviceAccountPanel';
+import { DEVICE_LINKED_PROVIDERS, finished, isDeviceAccountView, PRIMARY_DEVICE_API, type OnboardingView } from '../primaryDevice/primaryDeviceModel';
 import { NativeActionsPanel } from '../whatsapp/NativeActionsPanel';
 import { SyncChatsAndContacts } from '../whatsapp/SyncChatsAndContacts';
 import { useAccountContext } from '../../app/AccountContext';
@@ -9,7 +10,7 @@ import { navIcon } from '../../components/NavigationIcon';
 import { selectAccountRuntime, accountWhatsappReady, accountHasPriorLinkedIdentity, accountReadiness, linkedPrimaryProviderDescription, type WhatsAppAccountGroup } from './accountModel';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { App, Alert, Avatar, Button, Empty, Input, Select, Space, Typography } from 'antd';
+import { App, Alert, Avatar, Button, Collapse, Empty, Input, Select, Space, Typography } from 'antd';
 import { Link2, Play, RefreshCw, RotateCw, ShieldAlert, Smartphone, Square, Trash2 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
@@ -259,11 +260,17 @@ function SessionWorkspace(props: {
     props.refreshKey,
     props.onAuthLost
   );
+  const deviceState = useOptionalPageData<unknown>(
+    `${PRIMARY_DEVICE_API}/accounts/${encodeURIComponent(props.account.whatsAppSessionId)}`,
+    props.refreshKey,
+    props.onAuthLost
+  );
   return (
     <SessionLinkingPanel
       account={props.account}
       transportProviders={props.transportProviders}
       linkState={linkState}
+      deviceState={deviceState}
       refreshKey={props.refreshKey}
       onAuthLost={props.onAuthLost}
       onChanged={props.onChanged}
@@ -275,11 +282,40 @@ function SessionLinkingPanel(props: {
   account: WhatsAppAccountGroup;
   transportProviders: TransportProviderMetadata[];
   linkState: AsyncState<WhatsAppSessionLinkState>;
+  /** The primary device's record of the account; anything but a device answer means "no primary device". */
+  deviceState: AsyncState<unknown>;
   refreshKey: number;
   onAuthLost: () => void;
   onChanged: () => void;
 }): ReactElement {
   const { message, modal } = App.useApp();
+  const device = isDeviceAccountView(props.deviceState.data) ? props.deviceState.data : null;
+  const [deviceJob, setDeviceJob] = useState<OnboardingView | null>(null);
+  const [deviceLinkStarting, setDeviceLinkStarting] = useState(false);
+  const runningDeviceJob = device?.job && !finished(device.job.state) ? device.job : null;
+  useEffect(() => {
+    // Pick up a connect or move that runs for this account (started elsewhere, or before a reload).
+    if (runningDeviceJob && runningDeviceJob.id !== deviceJob?.id) setDeviceJob(runningDeviceJob);
+  }, [runningDeviceJob, deviceJob?.id]);
+  useDeviceAccountPolling(device, deviceJob, props.deviceState.reload);
+  const deviceLinking = Boolean(deviceJob && !finished(deviceJob.state));
+  const deviceHolds = device?.slot?.state === 'registered';
+  const linkThroughDevice = async () => {
+    setDeviceLinkStarting(true);
+    try {
+      setDeviceJob(await startDeviceLink(props.account.whatsAppSessionId));
+      props.linkState.reload();
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      setDeviceLinkStarting(false);
+    }
+  };
+  const deviceLink = deviceHolds ? {
+    onLink: () => void linkThroughDevice(),
+    busy: deviceLinkStarting || deviceLinking || Boolean(device?.busyWith) || device?.linkedDevices?.state === 'checking',
+    linking: deviceLinking
+  } : undefined;
   const accountPrimaryProviderId = primaryProviderIdForAccount(props.account);
   const [primaryProviderDraft, setPrimaryProviderDraft] = useState(accountPrimaryProviderId);
   const [runtimeRecoveryAction, setRuntimeRecoveryAction] = useState<WhatsAppAccountRecoveryAction | null>(null);
@@ -473,11 +509,24 @@ function SessionLinkingPanel(props: {
         const staleSession = isStaleLinkSession(data.session);
         const stale = !linked && staleSession;
         const canCancel = data.session?.active && data.session.state !== 'UNLINKING';
+        const needsLink = [primaryProvider, ...additionalProviders].some((provider) => DEVICE_LINKED_PROVIDERS.includes(provider.providerId)
+          && !providerIsConfirmedLinked(provider) && provider.status !== 'on_demand');
         return (
           <Space direction="vertical" size="large" className="full-width whatsapp-link-panel">
             <BindingConfigDriftAlert account={props.account} />
-            <AccountRuntimeAlert account={props.account} session={data.session} />
+            <AccountRuntimeAlert account={props.account} session={data.session} deviceLinking={deviceLinking} />
+            {device ? <PrimaryDeviceAccountPanel
+              sessionId={props.account.whatsAppSessionId}
+              view={device}
+              needsLink={needsLink}
+              job={deviceJob}
+              onJob={(job) => { setDeviceJob(job); if (!job || finished(job.state)) refresh(); }}
+              onLink={() => void linkThroughDevice()}
+              linking={deviceLinkStarting}
+              reload={props.deviceState.reload}
+            /> : null}
             <PrimaryWhatsAppLinkPanel
+              deviceLink={deviceLink}
               account={props.account}
               session={data}
               provider={primaryProvider}
@@ -497,6 +546,7 @@ function SessionLinkingPanel(props: {
             />
             {linked && additionalProviders.length ? (
               <AdditionalProvidersPanel
+                deviceLink={deviceLink}
                 session={data}
                 providers={additionalProviders}
                 transportProviders={props.transportProviders}
@@ -537,7 +587,18 @@ function BindingConfigDriftAlert(props: { account: WhatsAppAccountGroup }): Reac
 function AccountRuntimeAlert(props: {
   account: WhatsAppAccountGroup;
   session: WhatsAppSessionLinkState['session'];
+  deviceLinking?: boolean | undefined;
 }): ReactElement | null {
+  if (props.deviceLinking) {
+    return (
+      <Alert
+        type="info"
+        showIcon
+        message="The primary device is linking this account."
+        description="It enters each pairing code itself: there is nothing to scan. The bot starts again when the links are made."
+      />
+    );
+  }
   if (props.session.active) {
     return (
       <Alert
@@ -562,7 +623,16 @@ function AccountRuntimeAlert(props: {
   );
 }
 
+/** The primary device holds the account and links its connections: no QR code to scan. */
+interface DeviceLink {
+  onLink: () => void;
+  busy: boolean;
+  /** The device is linking now. */
+  linking: boolean;
+}
+
 function PrimaryWhatsAppLinkPanel(props: {
+  deviceLink?: DeviceLink | undefined;
   account: WhatsAppAccountGroup;
   session: WhatsAppSessionLinkState;
   provider: WhatsAppSessionProviderLinkState;
@@ -593,11 +663,12 @@ function PrimaryWhatsAppLinkPanel(props: {
   }) : null;
   const hasPriorPrimaryLink = accountHasPriorLinkedIdentity(props.account) || linked || Boolean(providerWid);
   const canStartPrimaryLink = props.provider.canLink || hasPriorPrimaryLink;
+  const deviceLink = DEVICE_LINKED_PROVIDERS.includes(props.provider.providerId) ? props.deviceLink : undefined;
   const statusTone: Tone = linked ? 'ok' : providerActive ? 'info' : props.provider.status === 'mismatched' || props.provider.status === 'error' || props.provider.status === 'logged_out' ? 'critical' : 'warning';
   return (
     <Section
-      title="Primary device link"
-      description="The primary device whose WhatsApp account the bot uses."
+      title="Main connection"
+      description="The connection the bot runs on: a linked device of the account, like WhatsApp Web."
       actions={<StatusLabel tone={statusTone}>{providerActive ? 'Linking now' : linked ? 'Linked' : sentenceLabel(providerStatusLabel(props.provider.status))}</StatusLabel>}
     >
       <FactList facts={[
@@ -609,8 +680,7 @@ function PrimaryWhatsAppLinkPanel(props: {
         { label: 'Connection method', value: providerLabel, technical: true },
         { label: 'Session', value: null, copy: props.session.session.whatsAppSessionId, technical: true }
       ]} />
-      <PrimaryDeviceAppSwitch sessionId={props.session.session.whatsAppSessionId} />
-      <SettingRow label="Connection method" help="How the bot talks to WhatsApp. Changing it needs the primary device to be linked again.">
+      <SettingRow label="Connection method" help="How the bot talks to WhatsApp. Changing it needs this connection to be linked again.">
         <Select
           showSearch
           optionFilterProp="label"
@@ -633,7 +703,9 @@ function PrimaryWhatsAppLinkPanel(props: {
           type="error"
           showIcon
           message="WhatsApp logged this linked device out."
-          description={props.provider.message ?? 'Restarting the bot will not reconnect it: link the primary device again.'}
+          description={props.provider.message ?? (deviceLink
+            ? 'Restarting the bot will not reconnect it: link it with the primary device.'
+            : 'Restarting the bot will not reconnect it: link the primary device again.')}
         />
       ) : null}
       {props.provider.status === 'saved_credentials' && !linked ? (
@@ -670,12 +742,24 @@ function PrimaryWhatsAppLinkPanel(props: {
             ) : null}
             <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
             {props.provider.canUnlink ? (
-              <Button danger icon={<ShieldAlert size={15} />} onClick={props.onUnlinkProvider}>Unlink primary device</Button>
+              <Button danger icon={<ShieldAlert size={15} />} onClick={props.onUnlinkProvider}>Unlink this connection</Button>
             ) : null}
           </Space>
         </>
       ) : null}
-      {!linked && !providerActive ? (
+      {!linked && !providerActive && deviceLink ? (
+        <>
+          <Space wrap>
+            <DeviceLinkButton primary onLink={deviceLink.onLink} loading={deviceLink.linking} disabled={deviceLink.busy} />
+            <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
+          </Space>
+          {canStartPrimaryLink ? <LinkByHand>
+            <Typography.Paragraph type="secondary">Shows a QR code and a pairing code here for the device that holds the account, when the primary device cannot link it.</Typography.Paragraph>
+            <Button icon={<Play size={15} />} disabled={deviceLink.busy} onClick={() => void props.onStartLink()}>Start linking by hand</Button>
+          </LinkByHand> : null}
+        </>
+      ) : null}
+      {!linked && !providerActive && !deviceLink ? (
         <Space wrap>
           {canStartPrimaryLink ? (
             <Button type="primary" icon={<Play size={15} />} onClick={() => void props.onStartLink()}>{hasPriorPrimaryLink ? 'Link the primary device again' : 'Start linking'}</Button>
@@ -683,7 +767,10 @@ function PrimaryWhatsAppLinkPanel(props: {
           <Button icon={<RefreshCw size={15} />} onClick={props.onRefresh}>Refresh</Button>
         </Space>
       ) : null}
-      {providerActive ? (
+      {providerActive && deviceLink?.linking ? (
+        <Alert type="info" showIcon message="The primary device is entering this connection's pairing code." description="Nothing to scan: the connection shows as linked when WhatsApp has logged it in." />
+      ) : null}
+      {providerActive && !deviceLink?.linking ? (
         <ActiveLinkingPanel
           title="Link the primary device"
           provider={props.provider}
@@ -711,6 +798,7 @@ function sentenceLabel(value: string): string {
 }
 
 function AdditionalProvidersPanel(props: {
+  deviceLink?: DeviceLink | undefined;
   session: WhatsAppSessionLinkState;
   providers: WhatsAppSessionProviderLinkState[];
   transportProviders: TransportProviderMetadata[];
@@ -742,6 +830,7 @@ function AdditionalProvidersPanel(props: {
           const linked = providerIsConfirmedLinked(provider);
           const providerLabel = transportProviderLabel(provider.providerId, props.transportProviders);
           const tone: Tone = linked ? 'ok' : provider.status === 'on_demand' ? 'info' : provider.status === 'mismatched' || provider.status === 'error' ? 'critical' : 'warning';
+          const deviceLink = DEVICE_LINKED_PROVIDERS.includes(provider.providerId) ? props.deviceLink : undefined;
           return <EntityRow
             key={provider.providerId}
             leading={<Avatar shape="square" icon={<Link2 size={16} />} />}
@@ -749,13 +838,22 @@ function AdditionalProvidersPanel(props: {
             subtitle={provider.message ?? (linked ? 'Linked' : 'Not linked')}
             meta={<StatusLabel tone={tone}>{sentenceLabel(providerStatusLabel(provider.status))}</StatusLabel>}
             trailing={<>
-              {!provider.active && !linked ? <Button size="small" type="primary" icon={<Play size={14} />} disabled={props.session.session.active || !provider.canLink} onClick={() => void props.onStartLink(provider.providerId)}>Link</Button> : null}
+              {!provider.active && !linked && deviceLink ? <>
+                <DeviceLinkButton primary size="small" label="Link" onLink={deviceLink.onLink} disabled={props.session.session.active || deviceLink.busy}
+                  ariaLabel={`Link ${providerLabel} with the primary device`} />
+                <Button size="small" type="text" disabled={props.session.session.active || !provider.canLink || deviceLink.busy}
+                  onClick={() => void props.onStartLink(provider.providerId)} aria-label={`Link ${providerLabel} by hand`}>By hand</Button>
+              </> : null}
+              {!provider.active && !linked && !deviceLink ? <Button size="small" type="primary" icon={<Play size={14} />} disabled={props.session.session.active || !provider.canLink} onClick={() => void props.onStartLink(provider.providerId)}>Link</Button> : null}
               {!provider.active && linked && provider.canUnlink ? <Button size="small" danger icon={<ShieldAlert size={14} />} disabled={props.session.session.active} onClick={() => props.onUnlinkProvider(provider.providerId)}>Unlink</Button> : null}
             </>}
           />;
         })}
       </div>
-      {activeProvider && !providerIsConfirmedLinked(activeProvider) ? (
+      {activeProvider && !providerIsConfirmedLinked(activeProvider) && props.deviceLink?.linking ? (
+        <Alert type="info" showIcon message={`The primary device is entering the pairing code of ${transportProviderLabel(activeProvider.providerId, props.transportProviders)}.`} />
+      ) : null}
+      {activeProvider && !providerIsConfirmedLinked(activeProvider) && !props.deviceLink?.linking ? (
         <ActiveLinkingPanel
           title={`Link ${transportProviderLabel(activeProvider.providerId, props.transportProviders)}`}
           provider={activeProvider}
@@ -775,6 +873,12 @@ function AdditionalProvidersPanel(props: {
       ) : null}
     </Section>
   );
+}
+
+/** The QR-code and pairing-code path, folded away while the primary device can link the account. */
+function LinkByHand(props: { children: ReactNode }): ReactElement {
+  return <Collapse ghost size="small" className="link-by-hand"
+    items={[{ key: 'manual', label: 'Link by hand (QR code or pairing code)', children: props.children }]} />;
 }
 
 function ActiveLinkingPanel(props: {

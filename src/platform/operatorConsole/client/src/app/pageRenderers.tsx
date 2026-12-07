@@ -19,6 +19,7 @@ import { ResourcePage } from '../pages/runtime/ResourcePage';
 import { WorkbenchPage } from '../pages/runtime/WorkbenchPage';
 import { WhatsAppAccountsProvidersPage } from '../pages/sessions/WhatsAppAccountsPage';
 import { WhatsAppWebPage } from '../pages/whatsappWeb/WhatsAppWebPage';
+import { PrimaryDevicePage } from '../pages/primaryDevice/PrimaryDevicePage';
 import type { OperatorConsolePageRenderer } from '../types';
 import type { RoutedPageProps } from './routes';
 
@@ -45,7 +46,8 @@ const PAGE_RENDERERS = {
   chatArchive: (props) => <ArchivePage {...props} />,
   whatsAppWeb: (props) => <WhatsAppWebPage {...props} />,
   statistics: props => <StatisticsPage {...props} />,
-  activity: (props) => <ActivityPage {...props} />
+  activity: (props) => <ActivityPage {...props} />,
+  primaryDevice: (props) => <PrimaryDevicePage {...props} />
 } satisfies Record<OperatorConsolePageRenderer, OperatorPageRenderer>;
 
 function GroupsMovedToChats(props: RoutedPageProps): ReactElement {

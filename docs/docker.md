@@ -379,11 +379,11 @@ Legacy host Node process start/stop and PID-file-centered lifecycle are not supp
 
 The operator console is a DB-backed configuration editor, account control surface, and bot-admin/domain console. Its workspaces:
 
-- **Accounts:** each account's Transport Providers tab (provider linking, the runtime panel with start/stop and **Always on**) and WhatsApp Web tab.
+- **Accounts:** each account's Transport Providers tab (provider linking, the runtime panel with start/stop and **Always on**) and WhatsApp Web tab. With a primary device that holds the account, the tab's **Primary device** panel links every connection through the device (**Link with the primary device**), moves the account between WhatsApp and WhatsApp Business, lists its linked devices and shows the automatic relinks; QR codes and pairing codes stay under **Link by hand**.
 - **WhatsApp:** Chats (conversations and archives), Contacts & bot access, Groups & communities.
 - **Plugins:** Library & WABS, and each plugin's settings page.
 - **Settings:** Delivery (pacing, cooldowns, private-message limits, read receipts), Language, Bot replies, Shared settings (scopes), Bot crews (crew, take over, Move a community, activity).
-- **Operations:** Attention (unresolved problems) and Diagnostics.
+- **Operations:** Attention (unresolved problems), Diagnostics and, on an install with a primary device, **Primary device**: whether it runs, what it is doing, which account each WhatsApp app on each Android user holds, the free places, and the connects and moves it ran (**Check the device** reads its accounts again).
 
 Normal mutable configuration lives in the database; `.env.docker.example` / `.env` hold bootstrap and recovery values only.
 

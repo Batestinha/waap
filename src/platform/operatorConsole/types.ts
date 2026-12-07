@@ -919,7 +919,8 @@ export type OperatorConsolePageRenderer =
   | 'chatArchive'
   | 'whatsAppWeb'
   | 'activity'
-  | 'statistics';
+  | 'statistics'
+  | 'primaryDevice';
 
 
 export interface PluginUpdateResult {

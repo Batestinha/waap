@@ -244,7 +244,7 @@ export class PrimaryDeviceRelinkSupervisor {
         result.waiting.push({ sessionId: target.sessionId, providers, reason: `the primary device shows the account as ${slot.state}` });
         continue;
       }
-      const due = providers.filter((providerId) => relinkDecision(state.providers[recordKey(target.sessionId, providerId)], now).due);
+      const due = providers.filter((providerId) => relinkDecision(state.providers[relinkRecordKey(target.sessionId, providerId)], now).due);
       if (!due.length) {
         result.waiting.push({ sessionId: target.sessionId, providers, reason: 'backoff or daily limit' });
         continue;
@@ -267,7 +267,7 @@ export class PrimaryDeviceRelinkSupervisor {
     state.pendingRestarts = state.pendingRestarts.filter((p) => p.envFile !== target.envFile);
     state.pendingRestarts.push({ envFile: target.envFile, sessionId: target.sessionId, since: at });
     for (const providerId of providers) {
-      const key = recordKey(target.sessionId, providerId);
+      const key = relinkRecordKey(target.sessionId, providerId);
       const record = state.providers[key] ?? { attempts: [], streak: 0 };
       record.attempts = [...record.attempts.filter((t) => this.now() - Date.parse(t) < DAY), at];
       record.streak += 1;
@@ -286,7 +286,7 @@ export class PrimaryDeviceRelinkSupervisor {
       }
     } finally {
       for (const providerId of providers) {
-        const record = state.providers[recordKey(target.sessionId, providerId)];
+        const record = state.providers[relinkRecordKey(target.sessionId, providerId)];
         if (record) record.lastResult = results[providerId] ?? 'skipped';
       }
       // The bot and a linker must never own the same credentials at once.
@@ -446,7 +446,8 @@ export class PrimaryDeviceRelinkSupervisor {
   }
 }
 
-function recordKey(sessionId: string, providerId: string): string {
+/** The key of a provider's record in RelinkState.providers. */
+export function relinkRecordKey(sessionId: string, providerId: string): string {
   return `${sessionId}|${providerId}`;
 }
 

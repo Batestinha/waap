@@ -47,7 +47,13 @@ are not clickable for accessibility; the journeys tap them.
 moves a number the device holds: the number registers in the new app, WhatsApp shows the code in
 the app it leaves, the sidecar reads it there, and the old slot ends `logged-out`. Registering anew
 logs out every linked device, so the console relinks every provider and its workspace afterwards
-(Accounts → the account → "Move to WhatsApp Business").
+(Accounts → the account → Transport Providers → Primary device → "Move to WhatsApp Business").
+
+**In the console.** Operations → Primary device shows the device's state, what holds it now, every
+slot with its account and the free places per app; "Check the device" runs an inventory verify in
+the background. An account's Transport Providers tab links the account through the device ("Link
+with the primary device": the connections that are not linked, then the console's WhatsApp Web),
+with no registration, as long as the device's slot for the number is `registered`.
 
 **People are needed only for what WhatsApp sends to them.** That is the 6-digit code, by SMS, by
 call, or in WhatsApp on the number's previous device, and the PIN if one is set. When a number

@@ -203,9 +203,65 @@ export class PrimaryDeviceOnboardingService {
     return { held: true, app: slot.app, moveTo, move };
   }
 
+  /**
+   * Links every provider of an account the primary device holds that is not linked now, then the account's console
+   * workspace: the operator's "Link with the primary device". Nothing is registered: an account the device does not
+   * hold is connected from its number instead (`start`), because registering it here logs it out of its device.
+   */
+  async connect(raw: unknown): Promise<OnboardingView> {
+    const parsed = workspaceLinkSchema.safeParse(raw ?? {});
+    if (!parsed.success) throw new OnboardingError(400, 'Choose the WhatsApp account to link.');
+    const session = await this.deps.db.whatsAppSession.findUnique({
+      where: { id: parsed.data.whatsAppSessionId },
+      select: { account: { select: { phoneNumber: true, displayName: true } }, runtimeBindings: BOT_ACCOUNT }
+    });
+    const account = session?.account ?? session?.runtimeBindings?.[0]?.account;
+    const digits = normalizePhoneNumber(account?.phoneNumber ?? '');
+    const number = primaryDeviceNumber(digits);
+    if (!digits || !number) throw new OnboardingError(404, 'The account has no number the primary device could link.');
+    let slots: Slot[];
+    try {
+      slots = (await this.deps.device.inventory()).slots;
+    } catch (error) {
+      throw new OnboardingError(503, `The primary-device service did not answer (${redactedErrorMessage(error)}).`);
+    }
+    const slot = slotHolding(slots, number);
+    if (slot?.state !== 'registered') {
+      throw new OnboardingError(409, slot
+        ? `The primary device shows this account as ${slot.state}. Connect it again from its number.`
+        : 'The primary device does not hold this account. Connect it from its number to move it there.');
+    }
+    const name = (slot.profileName ?? account?.displayName ?? '').trim().slice(0, 25) || 'WhatsApp account';
+    return this.begin(digits, number, name);
+  }
+
   /** Whether an onboarding or a move is working on this number now: nobody else should relink it meanwhile. */
   holds(number: string): boolean {
     return [...this.jobs.values()].some((job) => !isFinished(job.state) && job.number === number);
+  }
+
+  /** The onboarding or move running now, if any: the device does one at a time. */
+  running(): OnboardingView | null {
+    const job = [...this.jobs.values()].find((candidate) => !isFinished(candidate.state));
+    return job ? view(job) : null;
+  }
+
+  /** The newest onboarding, connect or move of this number, running or finished. */
+  latestFor(number: string): OnboardingView | null {
+    const jobs = [...this.jobs.values()].filter((job) => job.number === number);
+    const job = jobs[jobs.length - 1];
+    return job ? view(job) : null;
+  }
+
+  /** The newest finished jobs, newest first. */
+  recent(limit = 5): OnboardingView[] {
+    return [...this.jobs.values()].reverse().slice(0, limit).map(view);
+  }
+
+  /** A console workspace the device is linking now, if any. */
+  workspaceLinking(): WorkspaceLinkView | null {
+    const link = this.linkingWorkspace();
+    return link ? { ...link } : null;
   }
 
   private begin(digits: string, number: string, displayName: string, moveTo?: App): OnboardingView {
@@ -531,7 +587,7 @@ export class PrimaryDeviceOnboardingService {
       this.setProvider(job, provider.providerId, 'failed', result);
       await stopLinkerIfRunning(this.deps.links, sessionId, this.clock, this.timings);
       if (provider.providerId === PRIMARY_PROVIDER) {
-        throw new OnboardingError(502, `Linking the account failed (${result}). Its Transport Providers tab can link it by hand.`);
+        throw new OnboardingError(502, `Linking the account failed (${result}). Its Transport Providers tab can link it again, or by hand.`);
       }
     }
   }

@@ -1,0 +1,177 @@
+import type { Tone } from '../../components/modern';
+import { formatWhen } from '../../components/modern';
+
+/** Client copies of the console's primary-device views (primaryDeviceOnboarding.ts, primaryDeviceManagement.ts). */
+export const PRIMARY_DEVICE_API = '/api/v1/primary-device';
+export const ONBOARDING_BASE = `${PRIMARY_DEVICE_API}/onboarding`;
+
+/** The providers the primary device links (primaryDeviceOnboarding.ts ONBOARDING_PROVIDERS); others link by hand. */
+export const DEVICE_LINKED_PROVIDERS: readonly string[] = ['whatsmeow', 'baileys'];
+
+export type PrimaryDeviceApp = 'whatsapp' | 'business';
+export const APP_NAMES: Record<PrimaryDeviceApp, string> = { whatsapp: 'WhatsApp', business: 'WhatsApp Business' };
+
+export type OnboardingState = 'checking' | 'registering' | 'code-required' | 'pin-required' | 'linking' | 'done' | 'failed' | 'canceled';
+
+export interface OnboardingView {
+  id: string;
+  state: OnboardingState;
+  /** Set when the job moves the account to the other WhatsApp app. */
+  moveTo?: PrimaryDeviceApp;
+  phoneNumber: string;
+  displayName: string;
+  code?: { channel: 'whatsapp-other-device' | 'sms' | 'voice' | 'unknown' | null; destination: string | null };
+  retryMessage?: string;
+  providers: Array<{ providerId: string; state: 'waiting' | 'linking' | 'linked' | 'failed'; detail?: string }>;
+  whatsAppSessionId?: string;
+  error?: string;
+  startedAt?: string;
+  updatedAt?: string;
+}
+
+export const finished = (state: OnboardingState) => state === 'done' || state === 'failed' || state === 'canceled';
+
+export type SlotState = 'free' | 'registering' | 'registered' | 'logged-out' | 'banned' | 'unknown';
+
+export interface SlotAccount {
+  whatsAppAccountId: string;
+  whatsAppSessionId: string | null;
+  displayName: string;
+}
+
+export interface SlotView {
+  key: string;
+  androidUser: number;
+  app: PrimaryDeviceApp;
+  index: 1 | 2;
+  state: SlotState;
+  checkedAt: string | null;
+  profileName: string | null;
+  phoneNumber: string | null;
+  account: SlotAccount | null;
+  takesAccount: boolean;
+}
+
+export type ActivityKind = 'idle' | 'step' | 'showing' | 'operator' | 'offline' | 'unknown';
+
+export interface DeviceCheckView {
+  state: 'checking' | 'done' | 'failed';
+  startedAt: string;
+  finishedAt?: string | undefined;
+  error?: string | undefined;
+}
+
+export interface DeviceStatusView {
+  available: boolean;
+  problem?: string | undefined;
+  revision?: string | null | undefined;
+  device?: {
+    reachable: boolean;
+    booted: boolean;
+    androidUsers: Array<{ id: number; running: boolean }>;
+    apps: Array<{ app: PrimaryDeviceApp; name: string; version: string | null }>;
+  } | null | undefined;
+  activity?: { kind: ActivityKind; text: string; account?: SlotAccount | undefined } | undefined;
+  viewport?: { available: boolean; input: boolean; resizable: boolean; width: number; height: number } | null | undefined;
+  slots?: SlotView[] | undefined;
+  capacity?: Array<{ app: PrimaryDeviceApp; name: string; free: number; used: number; total: number }> | undefined;
+  job?: OnboardingView | null | undefined;
+  workspaceLink?: { whatsAppSessionId: string; state: string } | null | undefined;
+  recent?: OnboardingView[] | undefined;
+  check?: DeviceCheckView | null | undefined;
+}
+
+export interface LinkedDevicesView {
+  state: 'checking' | 'done' | 'failed';
+  startedAt: string;
+  finishedAt?: string | undefined;
+  devices: Array<{ name: string; status: string }>;
+  error?: string | undefined;
+}
+
+export interface ProviderRelinkView {
+  providerId: string;
+  attempts: number;
+  limit: number;
+  streak: number;
+  lastResult?: string | undefined;
+  lastAttemptAt?: string | undefined;
+  nextAt?: string | undefined;
+  waiting?: 'backoff' | 'daily-limit' | undefined;
+}
+
+export interface DeviceAccountView {
+  available: boolean;
+  problem?: string | undefined;
+  slot: SlotView | null;
+  app: PrimaryDeviceApp | null;
+  moveTo: PrimaryDeviceApp[];
+  job: OnboardingView | null;
+  busyWith?: string | undefined;
+  relinks: ProviderRelinkView[];
+  linkedDevices: LinkedDevicesView | null;
+}
+
+/** A device answer that came from this console; a fixture or an older console answers something else. */
+export function isDeviceAccountView(value: unknown): value is DeviceAccountView {
+  return typeof value === 'object' && value !== null && (value as { available?: unknown }).available === true
+    && Array.isArray((value as { relinks?: unknown }).relinks) && Array.isArray((value as { moveTo?: unknown }).moveTo);
+}
+
+export function isDeviceStatusView(value: unknown): value is DeviceStatusView {
+  return typeof value === 'object' && value !== null && typeof (value as { available?: unknown }).available === 'boolean';
+}
+
+export function appName(app: PrimaryDeviceApp): string {
+  return APP_NAMES[app] ?? app;
+}
+
+export function androidUserLabel(id: number): string {
+  return id === 0 ? 'Android user 0 (owner)' : `Android user ${id}`;
+}
+
+const SLOT_STATE: Record<SlotState, { text: string; tone: Tone }> = {
+  free: { text: 'Free', tone: 'neutral' },
+  registering: { text: 'Registering', tone: 'info' },
+  registered: { text: 'Holds the account', tone: 'ok' },
+  'logged-out': { text: 'Logged out', tone: 'warning' },
+  banned: { text: 'Banned by WhatsApp', tone: 'critical' },
+  unknown: { text: 'Not checked yet', tone: 'neutral' }
+};
+
+export function slotState(state: SlotState): { text: string; tone: Tone } {
+  return SLOT_STATE[state] ?? { text: state, tone: 'neutral' };
+}
+
+export function activityTone(kind: ActivityKind | undefined): Tone {
+  if (kind === 'idle') return 'ok';
+  if (kind === 'offline') return 'critical';
+  if (kind === 'unknown' || !kind) return 'neutral';
+  return 'info';
+}
+
+const PROVIDER_NAMES: Record<string, string> = {
+  whatsmeow: 'whatsmeow (main connection)',
+  baileys: 'Baileys',
+  web: 'WhatsApp Web',
+  'console-workspace': 'WhatsApp Web in the console'
+};
+
+export function providerName(providerId: string): string {
+  return PROVIDER_NAMES[providerId] ?? providerId;
+}
+
+/** The relink supervisor's record of one provider, in a sentence. */
+export function relinkText(relink: ProviderRelinkView): string {
+  const tries = `${relink.attempts} of ${relink.limit} automatic relink${relink.limit === 1 ? '' : 's'} in the last 24 hours`;
+  const last = relink.lastAttemptAt ? `; the last ${formatWhen(relink.lastAttemptAt)}${relink.lastResult ? ` (${relink.lastResult})` : ''}` : '';
+  const next = relink.waiting === 'daily-limit' && relink.nextAt
+    ? `. The daily limit is reached: the next try is ${formatWhen(relink.nextAt)}.`
+    : relink.waiting === 'backoff' && relink.nextAt ? `. It waits after failures: the next try is ${formatWhen(relink.nextAt)}.` : '.';
+  return `${tries}${last}${next}`;
+}
+
+/** The newest version of each device app, for a details list. */
+export function appVersions(status: DeviceStatusView): Array<{ label: string; value: string }> {
+  return (status.device?.apps ?? []).map((app) => ({ label: `${app.name} version`, value: app.version ?? 'Not installed' }));
+}
