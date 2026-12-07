@@ -53,7 +53,11 @@ const WHEEL_NOTCH = 100;
 const LONG_PRESS_MS = 650;
 /** A window being dragged sends many sizes: the device gets the one it settles on. */
 const DISPLAY_SETTLE_MS = 400;
-/** After a new size, pointer input waits for a frame of that size (the old frame maps elsewhere), at most this long. */
+/**
+ * After a new size, pointer input waits for a frame of another size than the one on screen (the old frame
+ * maps elsewhere), at most this long. A sidecar may apply another size than asked: the same size in dp at
+ * Android's own density, which it never changes.
+ */
 const DISPLAY_FRAME_WAIT_MS = 4_000;
 /** Android lays out in dp; at this density one dp is one pixel. */
 const BASE_DENSITY = 160;
@@ -127,7 +131,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   /** The host cannot resize: the display keeps its size and the box shows it scaled. */
   private fixedSize = false;
   /** Pointer input waits for a frame of this size, until the deadline. */
-  private awaitingFrame: { width: number; height: number; until: number } | null = null;
+  private awaitingFrame: { from: { width: number; height: number }; width: number; height: number; until: number } | null = null;
 
   constructor(private readonly device: PrimaryDeviceViewportClient, private readonly number: string, private readonly host: EngineHost) {}
 
@@ -186,7 +190,9 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
     if (type === VIEWPORT_MESSAGE.frame && payload.length > 8) {
       this.width = payload.readUInt16LE(4) || this.width;
       this.height = payload.readUInt16LE(6) || this.height;
-      if (this.awaitingFrame && this.awaitingFrame.width === this.width && this.awaitingFrame.height === this.height) this.awaitingFrame = null;
+      const waiting = this.awaitingFrame;
+      if (waiting && ((waiting.width === this.width && waiting.height === this.height)
+        || waiting.from.width !== this.width || waiting.from.height !== this.height)) this.awaitingFrame = null;
       this.host.frame({ data: payload.subarray(8).toString('base64'), width: this.width, height: this.height });
     } else if (type === VIEWPORT_MESSAGE.clipboard) {
       this.host.clipboard(payload.toString('utf8'));
@@ -245,7 +251,12 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
           await this.device.viewportDisplay(session.id, display);
           this.sentDisplay = display;
           if (display.width !== this.width || display.height !== this.height) {
-            this.awaitingFrame = { width: display.width, height: display.height, until: Date.now() + DISPLAY_FRAME_WAIT_MS };
+            this.awaitingFrame = {
+              from: { width: this.width, height: this.height },
+              width: display.width,
+              height: display.height,
+              until: Date.now() + DISPLAY_FRAME_WAIT_MS
+            };
           }
         } catch (error) {
           if (error instanceof PrimaryDeviceRequestError && error.code === 'fixed-size') this.fixedSize = true;
