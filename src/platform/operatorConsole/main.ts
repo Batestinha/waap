@@ -82,6 +82,7 @@ async function main(): Promise<void> {
       db: prisma,
       device: primaryDevice,
       onboarding: primaryDeviceOnboarding,
+      audit: new PrismaAuditLogger(prisma),
       log: (line) => accountRuntimes.appendLauncherLog(line)
     })
     : null;

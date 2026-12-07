@@ -4,9 +4,23 @@ import { TelephonyRequestError, TelephonyUnavailableError } from '../src/platfor
 
 const DIGITS = '351910000002';
 
+/** A slot as the sidecar lists it: its Android user, app and place come from its key (u10b2: user 10, Business, place 2). */
+function shaped<S extends { key: string; androidUser?: number; app?: string; index?: number }>(slot: S): S & { androidUser: number; app: string; index: number } {
+  return {
+    ...slot,
+    androidUser: slot.androidUser ?? Number(/^u(\d+)/.exec(slot.key)![1]),
+    app: slot.app ?? (/^u\d+b/.test(slot.key) ? 'business' : 'whatsapp'),
+    index: slot.index ?? Number(slot.key.slice(-1))
+  };
+}
+
 interface Fake {
   service: PrimaryDeviceOnboardingService;
   calls: string[];
+  /** The slot each registration asked for. */
+  registeredSlots: Array<string | null>;
+  /** The stored placement policy (primaryDevicePlacement.ts), as the setting holds it. */
+  policy: unknown;
   audits: string[];
   logs: string[];
   device: {
@@ -35,6 +49,8 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
   telephony?: TelephonyFake; features?: string[] } = {}): Fake {
   const f = {
     calls: [] as string[],
+    registeredSlots: [] as Array<string | null>,
+    policy: null as unknown,
     audits: [] as string[],
     logs: [] as string[],
     device: {
@@ -58,7 +74,7 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
   let linking: { providerId: string; polls: number } | undefined;
   let entry: { providerId: string; at: number; outcome: 'entered' | 'refused'; reason?: string } | undefined;
   let session: string | null = options.existingSession ? 'session-old' : null;
-  const registrationView = () => ({ id: '00000000-0000-4000-8000-000000000001', number: DIGITS, slot: 'u10a2', updatedAt: new Date(now).toISOString(), ...f.device.registration }) as never;
+  const registrationView = () => ({ id: '00000000-0000-4000-8000-000000000001', number: DIGITS, slot: 'u0b1', updatedAt: new Date(now).toISOString(), ...f.device.registration }) as never;
   const service = new PrimaryDeviceOnboardingService({
     db: {
       whatsAppSession: {
@@ -77,6 +93,13 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
           f.calls.push(`forget app type of ${query.where.verifiedAppPhone === DIGITS ? 'the number' : 'another number'}`);
           expect(query.data).toEqual({ verifiedAppType: null, verifiedAppPhone: null, appTypeVerifiedAt: null });
           return { count: 1 };
+        }
+      },
+      botSetting: {
+        findUnique: async () => (f.policy ? { valueJson: f.policy } : null),
+        upsert: async (query: { create: { valueJson: unknown } }) => {
+          f.policy = query.create.valueJson;
+          return {};
         }
       },
       runtimeBinding: {
@@ -128,12 +151,17 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
     device: {
       hello: async () => ({ protocols: [1], revision: 't', busy: false, device: { reachable: true, booted: true, androidUsers: [], whatsappVersion: null },
         ...(options.features ? { features: options.features } : {}) }),
-      inventory: async () => ({ slots: f.device.slots }) as never,
+      inventory: async () => ({ slots: f.device.slots.map(shaped) }) as never,
       verifyInventory: async () => {
         f.calls.push('verify inventory');
-        return { slots: f.device.afterVerify ?? f.device.slots } as never;
+        return { slots: (f.device.afterVerify ?? f.device.slots).map(shaped) } as never;
       },
-      register: async (number: string, displayName: string, _slot?: string, app?: string, verifyBy?: string) => {
+      register: async (number: string, displayName: string, slotKey?: string, requestedApp?: string, verifyBy?: string) => {
+        f.registeredSlots.push(slotKey ?? null);
+        // A move: the number is registered in the other app here, and the console named a slot of the app it moves to.
+        const held = f.device.slots.map(shaped).find((s) => s.number === number && s.state === 'registered');
+        const target = slotKey ? shaped({ key: slotKey }) : undefined;
+        const app = requestedApp ?? (held && target && held.app !== target.app ? target.app : undefined);
         f.calls.push(`register ${displayName}${app ? ` in ${app}` : ''}${verifyBy ? ` by ${verifyBy}` : ''}`);
         // WhatsApp's SMS reaches the SIM when the modem holds the number.
         if (!app && options.telephony === 'ready' && f.sim.arrives) f.sim.code = '123456';
@@ -300,7 +328,7 @@ describe('PrimaryDeviceOnboardingService', () => {
 
   it('registers a number it does not hold, asking for the code WhatsApp sends', async () => {
     const f = fake();
-    f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    f.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     f.device.wrongCodes = 1;
     const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
     let view = await until(f, id, (v) => v.state === 'code-required');
@@ -314,11 +342,13 @@ describe('PrimaryDeviceOnboardingService', () => {
     view = await until(f, id, finished);
     expect(view.state).toBe('done');
     expect(f.calls.slice(0, 4)).toEqual(['verify inventory', 'register New bot', 'submit code 6', 'submit code 6']);
+    // The console names the place: the policy's app (WhatsApp Business), place 1 (12-07).
+    expect(f.registeredSlots).toEqual(['u0b1']);
   });
 
   it('enters the code from the number\'s SIM when the telephony modem holds it, and releases the SIM after', async () => {
     const f = fake({ telephony: 'ready' });
-    f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    f.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
     const view = await until(f, id, finished);
     expect(view.state).toBe('done');
@@ -331,7 +361,7 @@ describe('PrimaryDeviceOnboardingService', () => {
 
   it('says the code comes from the SIM while it waits, and a person\'s code still counts', async () => {
     const f = fake({ telephony: 'ready' });
-    f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    f.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     f.sim.arrives = false;
     const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
     const waiting = await until(f, id, (v) => v.state === 'code-required');
@@ -345,17 +375,17 @@ describe('PrimaryDeviceOnboardingService', () => {
 
   it('asks the device for an SMS only when the SIM is ready and the device knows how', async () => {
     const withFeature = fake({ telephony: 'ready', features: ['verify-by-sms'] });
-    withFeature.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    withFeature.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     await until(withFeature, (await withFeature.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
     expect(withFeature.calls).toContain('register New bot by sms');
 
     const noFeature = fake({ telephony: 'ready' });
-    noFeature.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    noFeature.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     await until(noFeature, (await noFeature.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
     expect(noFeature.calls).toContain('register New bot');
 
     const failed = fake({ telephony: 'fails', features: ['verify-by-sms'] });
-    failed.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    failed.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     const id = (await failed.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
     const view = await until(failed, id, (v) => v.state === 'code-required');
     expect(view.code).toEqual({ channel: 'sms', destination: null });
@@ -367,7 +397,7 @@ describe('PrimaryDeviceOnboardingService', () => {
   it('falls back to a person\'s code without the SIM, and says so only when something is wrong', async () => {
     for (const telephony of ['not-on-card', 'down'] as const) {
       const f = fake({ telephony });
-      f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+      f.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
       const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
       const view = await until(f, id, (v) => v.state === 'code-required');
       expect(view.code).toEqual({ channel: 'sms', destination: null });
@@ -379,7 +409,7 @@ describe('PrimaryDeviceOnboardingService', () => {
 
   it('releases the SIM when the onboarding is canceled while it waits for the code', async () => {
     const f = fake({ telephony: 'ready' });
-    f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    f.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     f.sim.arrives = false;
     const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
     await until(f, id, (v) => v.state === 'code-required');
@@ -390,7 +420,7 @@ describe('PrimaryDeviceOnboardingService', () => {
 
   it('accepts one onboarding at a time and checks its input', async () => {
     const f = fake();
-    f.device.slots = [];
+    f.device.slots = [{ key: 'u0b1', number: null, state: 'free' }];
     await expect(f.service.start({ phoneNumber: 'abc', displayName: 'x' })).rejects.toMatchObject({ statusCode: 400 });
     await expect(f.service.start({ phoneNumber: DIGITS, displayName: '' })).rejects.toMatchObject({ statusCode: 400 });
     const first = await f.service.start({ phoneNumber: DIGITS, displayName: 'First' });
@@ -559,7 +589,8 @@ describe('PrimaryDeviceOnboardingService', () => {
     full.device.slots = [slot('u0a1', DIGITS, 'registered'), slot('u0b1', null, 'logged-out'), slot('u0b2', null, 'free')];
     expect(await full.service.accountApp('session-old')).toMatchObject({ held: true, app: 'whatsapp', moveTo: [] });
     const none = await until(full, (await full.service.move({ whatsAppSessionId: 'session-old', app: 'business' })).id, finished);
-    expect(none.error).toBe('The primary device has no free WhatsApp Business slot.');
+    expect(none.error).toContain('No WhatsApp Business place can take another account.');
+    expect(none.error).toContain('WhatsApp Business on Android user 0 (owner) has no free place.');
 
     await expect(full.service.move({ whatsAppSessionId: 'session-old', app: 'telegram' })).rejects.toMatchObject({ statusCode: 400 });
   });
@@ -582,5 +613,71 @@ describe('PrimaryDeviceOnboardingService', () => {
     expect(view.error).toContain('primary device refused (blocked)');
     expect(view.providers.map((p) => p.state)).toEqual(['failed', 'waiting']);
     expect(f.calls).toEqual(['new session whatsmeow', 'code whatsmeow on session-new', 'stop linker']);
+  });
+
+  it('registers a new number where the placement policy puts it (12-07)', async () => {
+    const layout = () => [slot('u0a1', '351910000009', 'registered'), slot('u0a2', null, 'free'), slot('u0b1', null, 'free'), slot('u0b2', null, 'free'),
+      slot('u10a1', null, 'free'), slot('u10a2', null, 'free'), slot('u10b1', null, 'free'), slot('u10b2', null, 'free')];
+    // The defaults: WhatsApp Business, the owner first.
+    const byDefault = fake();
+    byDefault.device.slots = layout();
+    await until(byDefault, (await byDefault.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, (view) => view.state === 'code-required');
+    expect(byDefault.registeredSlots).toEqual(['u0b1']);
+
+    // WhatsApp, one account per app: the owner's WhatsApp holds one already, so the work profile's takes it.
+    const isolated = fake();
+    isolated.device.slots = layout();
+    isolated.policy = { appPreference: 'whatsapp', accountsPerApp: 1, accounts: {}, revision: 3, updatedAt: '2026-12-07T12:00:00.000Z' };
+    await until(isolated, (await isolated.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, (view) => view.state === 'code-required');
+    expect(isolated.registeredSlots).toEqual(['u10a1']);
+
+    // The connection's own choice wins over the policy.
+    const chosen = fake();
+    chosen.device.slots = layout();
+    chosen.policy = { appPreference: 'whatsapp', accountsPerApp: 2, accounts: {}, revision: 1, updatedAt: null };
+    await until(chosen, (await chosen.service.start({ phoneNumber: DIGITS, displayName: 'New bot', app: 'business' })).id, (view) => view.state === 'code-required');
+    expect(chosen.registeredSlots).toEqual(['u0b1']);
+  });
+
+  it("follows an account's own app, and goes to the other app only when the account allows it", async () => {
+    const own = fake({ existingSession: true });
+    own.device.slots = [slot('u0a1', '351910000009', 'registered'), slot('u0a2', null, 'free'), slot('u0b1', null, 'free')];
+    own.policy = { appPreference: 'business', accountsPerApp: 2, accounts: { 'account-1': { app: 'whatsapp' } }, revision: 1, updatedAt: null };
+    await until(own, (await own.service.start({ phoneNumber: DIGITS, displayName: 'Bot' })).id, (view) => view.state === 'code-required');
+    expect(own.registeredSlots).toEqual(['u0a2']);
+
+    const full = () => [slot('u0a1', '351910000009', 'registered'), slot('u0a2', null, 'free'), slot('u0b1', '351910000008', 'registered'), slot('u0b2', '351910000007', 'registered')];
+    const strict = fake({ existingSession: true });
+    strict.device.slots = full();
+    const refused = await until(strict, (await strict.service.start({ phoneNumber: DIGITS, displayName: 'Bot' })).id, finished);
+    expect(refused).toMatchObject({ state: 'failed' });
+    expect(refused.error).toContain('WhatsApp Business on Android user 0 (owner) holds 2 of the 2 accounts the policy allows.');
+    expect(strict.registeredSlots).toEqual([]);
+
+    const flexible = fake({ existingSession: true });
+    flexible.device.slots = full();
+    flexible.policy = { appPreference: 'business', accountsPerApp: 2, accounts: { 'account-1': { otherApp: true } }, revision: 1, updatedAt: null };
+    await until(flexible, (await flexible.service.start({ phoneNumber: DIGITS, displayName: 'Bot' })).id, (view) => view.state === 'code-required');
+    expect(flexible.registeredSlots).toEqual(['u0a2']);
+  });
+
+  it('moves a critical account only after a confirmation, and only to a user that starts with Android', async () => {
+    const f = fake({ existingSession: true });
+    f.policy = { appPreference: 'business', accountsPerApp: 2, accounts: { 'account-1': { critical: 'Sign-in codes for the member site' } }, revision: 1, updatedAt: null };
+    // User 10's kind is not known (the device does not say), so it takes no critical account.
+    f.device.slots = [slot('u0a1', DIGITS, 'registered', 'Critical bot'), slot('u10b1', null, 'free'), slot('u10b2', null, 'free')];
+    await expect(f.service.move({ whatsAppSessionId: 'session-old', app: 'business' }))
+      .rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('Sign-in codes for the member site') });
+    expect(f.service.running()).toBeNull();
+    expect(await f.service.accountApp('session-old')).toMatchObject({ held: true, app: 'whatsapp', moveTo: [] });
+    const refused = await until(f, (await f.service.move({ whatsAppSessionId: 'session-old', app: 'business', confirmCritical: true })).id, finished);
+    expect(refused.error).toContain('It is not known whether Android user 10 starts with Android, so it takes no critical account.');
+    expect(f.registeredSlots).toEqual([]);
+
+    // On the owner it may go, once confirmed.
+    f.device.slots = [slot('u0a1', DIGITS, 'registered', 'Critical bot'), slot('u0b1', null, 'free')];
+    const moved = await until(f, (await f.service.move({ whatsAppSessionId: 'session-old', app: 'business', confirmCritical: true })).id, finished);
+    expect(f.registeredSlots).toEqual(['u0b1']);
+    expect(moved.moveTo).toBe('business');
   });
 });

@@ -17,15 +17,34 @@ export interface AppInstance {
  */
 export class Inventory {
   private slots: Slot[];
-  private readonly instances: AppInstance[];
+  private instances: AppInstance[];
 
-  /** `businessUsers`: Android users on which WhatsApp Business is installed. */
-  constructor(private readonly file: string, androidUsers: number[], businessUsers: number[] = []) {
-    this.instances = androidUsers.flatMap((androidUser) => [
-      { androidUser, app: 'whatsapp' as const },
-      ...(businessUsers.includes(androidUser) ? [{ androidUser, app: 'business' as const }] : [])
-    ]);
-    this.slots = this.load();
+  /**
+   * Every Android user's WhatsApp, and the apps the device showed before (the stored slots) or shows now
+   * (`addApps`, from each hello). `businessUsers` (PRIMARY_DEVICE_BUSINESS_USERS) is only a first guess for a
+   * sidecar that has not read the device yet.
+   */
+  constructor(private readonly file: string, private readonly androidUsers: number[], businessUsers: number[] = []) {
+    const stored = this.stored();
+    const wanted = (androidUser: number, app: App) => app === 'whatsapp' || businessUsers.includes(androidUser)
+      || stored.some((slot) => slot.androidUser === androidUser && slot.app === app);
+    this.instances = androidUsers.flatMap((androidUser) => (['whatsapp', 'business'] as const)
+      .filter((app) => wanted(androidUser, app)).map((app) => ({ androidUser, app })));
+    this.slots = this.load(stored);
+  }
+
+  /**
+   * Adds the apps the device has installed for its users that hold no slots yet (WhatsApp Business installed for
+   * a user). Slots are never taken away here: an app that is gone keeps its record until the device is checked.
+   */
+  addApps(installed: AppInstance[]): void {
+    const added = installed.filter((where) => this.androidUsers.includes(where.androidUser)
+      && !this.instances.some((known) => known.androidUser === where.androidUser && known.app === where.app));
+    if (!added.length) return;
+    this.instances = [...this.instances, ...added]
+      .sort((a, b) => a.androidUser - b.androidUser || (a.app === b.app ? 0 : a.app === 'whatsapp' ? -1 : 1));
+    this.slots = [...this.slots, ...added.flatMap((where) => this.freshSlots(where))];
+    this.save();
   }
 
   /** Every app that holds slots, WhatsApp before Business per user. */
@@ -33,8 +52,8 @@ export class Inventory {
     return this.instances.map((instance) => ({ ...instance }));
   }
 
-  private load(): Slot[] {
-    const fresh: Slot[] = this.instances.flatMap(({ androidUser, app }) => ([1, 2] as const).map((index) => ({
+  private freshSlots({ androidUser, app }: AppInstance): Slot[] {
+    return ([1, 2] as const).map((index) => ({
       key: `u${androidUser}${APP_KEY_LETTER[app]}${index}`,
       androidUser,
       app,
@@ -43,13 +62,19 @@ export class Inventory {
       profileName: null,
       state: 'unknown' as const,
       checkedAt: null
-    })));
-    let stored: Slot[] = [];
+    }));
+  }
+
+  private stored(): Slot[] {
     try {
-      stored = inventorySchema.parse(JSON.parse(readFileSync(this.file, 'utf8'))).slots;
+      return inventorySchema.parse(JSON.parse(readFileSync(this.file, 'utf8'))).slots;
     } catch {
-      stored = [];
+      return [];
     }
+  }
+
+  private load(stored: Slot[]): Slot[] {
+    const fresh: Slot[] = this.instances.flatMap((where) => this.freshSlots(where));
     return fresh.map((slot) => {
       const known = stored.find((s) => s.key === slot.key);
       // A job does not survive a restart: a slot left "registering" must be verified again.
@@ -79,8 +104,9 @@ export class Inventory {
   }
 
   /**
-   * The first slot a new account can go into, or the requested one when it is usable. Without a
-   * request WhatsApp Business slots come first (the user's choice, 12-06), unless `app` says.
+   * The requested slot when it is usable, else the first slot a new account can go into. Consoles with a placement
+   * policy (12-07) always name the slot; without a request WhatsApp Business slots come first, as before, unless
+   * `app` says.
    */
   freeSlot(requested?: string, app?: App, nearUser?: number): Slot | undefined {
     // A logged-out slot can take a number again when asked for by key (its app no longer holds that

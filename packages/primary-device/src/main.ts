@@ -13,8 +13,9 @@ import { WhatsAppJourneys } from './whatsapp';
  * The primary-device sidecar. Configuration comes only from the environment:
  *   PRIMARY_DEVICE_SERIAL         host:port of the device's adbd (default 10.254.240.112:5555)
  *   PRIMARY_DEVICE_ANDROID_USERS  Android users that hold WhatsApp, e.g. "0,10"
- *   PRIMARY_DEVICE_BUSINESS_USERS Android users on which WhatsApp Business is installed too, e.g. "0,10";
- *                                 their Business slots come first for new accounts (default none)
+ *   PRIMARY_DEVICE_BUSINESS_USERS optional first guess at the Android users with WhatsApp Business, e.g. "0,10",
+ *                                 for a sidecar that has not read the device yet: each hello reads which apps
+ *                                 every user has, and the console's placement policy picks the slots
  *   PRIMARY_DEVICE_STATE          persistent directory: adb key, inventory, journal
  *   PRIMARY_DEVICE_RUN            runtime directory holding only the socket (shared with the console)
  *   PRIMARY_DEVICE_ADB_SOCKET     adb's private server socket, never in the shared directory: whoever

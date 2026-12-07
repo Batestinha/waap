@@ -11,6 +11,7 @@ import {
   EmptyState, EntityRow, FactList, MetricGrid, MetricTile, RowIcon, Section, StatusLabel, Toolbar, formatWhen
 } from '../../components/modern';
 import { OnboardingJobPanel } from '../sessions/PrimaryDeviceConnect';
+import { PlacementSection } from './PlacementSection';
 import {
   activityTone, androidUserLabel, appName, appVersions, finished, isDeviceStatusView, PRIMARY_DEVICE_API, slotState,
   type DeviceStatusView, type OnboardingView, type SlotAccount, type SlotView
@@ -67,11 +68,12 @@ function PrimaryDeviceContent(props: { status: DeviceStatusView; reload: () => v
     </MetricGrid>
     <RunningJob status={status} reload={props.reload} />
     <SlotsSection status={status} slots={slots} reload={props.reload} />
+    {status.placement ? <PlacementSection placement={status.placement} reload={props.reload} /> : null}
     <RecentJobs jobs={(status.recent ?? []).filter((job) => job.id !== status.job?.id)} />
     <Section title="Device details">
       <FactList facts={[
         ...appVersions(status),
-        { label: 'Android users', value: device?.androidUsers.map((user) => `${androidUserLabel(user.id)}${user.running ? '' : ' (stopped)'}`).join(', ') || null },
+        { label: 'Android users', value: device?.androidUsers.map((user) => `${androidUserLabel(user.id, user.label)}${user.running ? '' : ' (stopped)'}`).join(', ') || null },
         { label: 'Primary display', value: status.viewport
           ? status.viewport.available ? `${status.viewport.width} × ${status.viewport.height}${status.viewport.resizable ? ', follows the viewer\'s size' : ''}${status.viewport.input ? '' : ', view only'}` : 'Not available'
           : 'Not offered by this device' },
@@ -111,9 +113,10 @@ function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; relo
     }
   };
   const users = [...new Set(props.slots.map((slot) => slot.androidUser))].sort((a, b) => a - b);
+  const label = (id: number) => androidUserLabel(id, props.status.device?.androidUsers.find((user) => user.id === id)?.label);
   const lastChecked = props.slots.map((slot) => slot.checkedAt).filter((at): at is string => Boolean(at)).sort().at(-1);
   return <Section title="Accounts on the device"
-    description={`Each WhatsApp app on each Android user holds up to two accounts.${lastChecked ? ` Last read from the device ${formatWhen(lastChecked)}.` : ''}`}
+    description={`Each WhatsApp app on each Android user holds up to ${props.status.placement?.accountsPerApp === 1 ? 'one account by the placement policy' : 'two accounts'}.${lastChecked ? ` Last read from the device ${formatWhen(lastChecked)}.` : ''}`}
     actions={<Popconfirm title="Check the primary device?"
       description={<div className="primary-device-confirm">The device opens each WhatsApp app to read which account it holds. This takes a minute or two; anyone using Primary moves to Secondary meanwhile.</div>}
       okText="Check" onConfirm={() => void startCheck()} disabled={checking || Boolean(props.status.job)}>
@@ -124,16 +127,16 @@ function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; relo
     {check?.state === 'failed' ? <Alert type="error" showIcon message="The device check did not finish" description={check.error} /> : null}
     {check?.state === 'done' && check.finishedAt ? <Typography.Paragraph type="secondary">Checked {formatWhen(check.finishedAt)}.</Typography.Paragraph> : null}
     {props.slots.length ? users.map((user) => <div key={user} className="primary-device-user">
-      <Typography.Text strong className="primary-device-user-title">{androidUserLabel(user)}</Typography.Text>
+      <Typography.Text strong className="primary-device-user-title">{label(user)}</Typography.Text>
       <div className="m-list">
-        {props.slots.filter((slot) => slot.androidUser === user).map((slot) => <SlotRow key={slot.key} slot={slot} />)}
+        {props.slots.filter((slot) => slot.androidUser === user).map((slot) => <SlotRow key={slot.key} slot={slot} accountsPerApp={props.status.placement?.accountsPerApp ?? 2} />)}
       </div>
     </div>) : <EmptyState compact icon={<Unplug size={22} />} title="No accounts read yet"
       description="Check the device to read which accounts its WhatsApp apps hold." />}
   </Section>;
 }
 
-function SlotRow(props: { slot: SlotView }): ReactElement {
+function SlotRow(props: { slot: SlotView; accountsPerApp: 1 | 2 }): ReactElement {
   const context = useAccountContext();
   const { slot } = props;
   const state = slotState(slot.state);
@@ -143,7 +146,9 @@ function SlotRow(props: { slot: SlotView }): ReactElement {
     if (group) context.selectAccount(group, true);
   };
   const title = slot.account?.displayName ?? slot.profileName ?? (slot.state === 'free' ? `Free place ${slot.index}` : slot.phoneNumber ?? 'Unknown account');
-  const subtitle = [appName(slot.app), slot.state === 'free' ? (slot.takesAccount ? 'Can take an account' : 'Needs place 1 used first')
+  const subtitle = [appName(slot.app), slot.state === 'free'
+    ? (props.accountsPerApp === 1 && slot.index === 2 ? 'Unused: the policy keeps one account per app'
+      : slot.takesAccount ? 'Can take an account' : 'Needs place 1 used first')
     : slot.phoneNumber !== title ? slot.phoneNumber : null,
     slot.state !== 'free' && !slot.account ? 'Not an account of this console' : null].filter(Boolean).join(' · ');
   return <EntityRow

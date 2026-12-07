@@ -68,13 +68,41 @@ export function slotTakesAccount(slots: readonly Slot[], slot: Slot): boolean {
   return slot.index === 1 || slots.some((s) => s.androidUser === slot.androidUser && s.app === slot.app && s.key !== slot.key && s.state === 'registered');
 }
 
+/**
+ * The kinds of Android user, which differ in how they run (docs/primary-device-pool.md): the owner (user 0) and
+ * its work profile start with Android and need no switch to open an app; a clone profile runs beside its parent
+ * too (whether it starts with Android is not verified yet); a secondary user is started by the service and must
+ * be in front once to open its apps. `other`: a kind this list does not know.
+ */
+export const androidUserKindSchema = z.enum(['owner', 'work-profile', 'clone-profile', 'secondary', 'other']);
+export type AndroidUserKind = z.infer<typeof androidUserKindSchema>;
+
+/**
+ * The kind of an Android user from a `pm list users` line's flags (UserInfo{<id>:<name>:<hex flags>}): 0x1000 a
+ * profile, 0x20 a managed (work) profile, 0x400 a full user, 0x800 the system user. Live 12-06: owner c13, work
+ * profile 1030, secondary 400. On Android 13 a profile that is not managed is a clone profile.
+ */
+export function androidUserKind(id: number, flags: number): AndroidUserKind {
+  if (id === 0) return 'owner';
+  if (flags & 0x1000) return flags & 0x20 ? 'work-profile' : 'clone-profile';
+  if (flags & 0x400) return 'secondary';
+  return 'other';
+}
+
 export const helloSchema = z.object({
   protocols: z.array(z.number().int()),
   revision: z.string(),
   device: z.object({
     reachable: z.boolean(),
     booted: z.boolean(),
-    androidUsers: z.array(z.object({ id: z.number().int(), running: z.boolean() }).strict()),
+    androidUsers: z.array(z.object({
+      id: z.number().int(),
+      running: z.boolean(),
+      /** What kind of Android user it is (androidUserKindSchema). Absent from sidecars before 12-07. */
+      kind: androidUserKindSchema.optional(),
+      /** The WhatsApp apps installed for this user. Absent from sidecars before 12-07. */
+      apps: z.array(appSchema).max(2).optional()
+    }).strict()),
     whatsappVersion: z.string().nullable(),
     /** WhatsApp Business, when installed. Absent from sidecars before Business support. */
     businessVersion: z.string().nullable().optional()

@@ -31,10 +31,14 @@ The HTTP API runs over `/run/wabp-primary-device/primary-device.sock`.
 
 **Slots.** WhatsApp (`com.whatsapp`) and WhatsApp Business (`com.whatsapp.w4b`) each hold two
 accounts, and every Android user has its own copy of each app. The slots are `u<user>a1` and
-`u<user>a2` for WhatsApp, and `u<user>b1` and `u<user>b2` for Business on the users listed in
-`PRIMARY_DEVICE_BUSINESS_USERS`. A second account can only be added to an app that already has a
-first one. New accounts go to a Business slot first; `app` in a registration request says
-otherwise. The 12-05 layout:
+`u<user>a2` for WhatsApp, and `u<user>b1` and `u<user>b2` for Business on the users that have it:
+the sidecar reads which apps each user has installed with every `GET /hello` and adds their slots
+(`PRIMARY_DEVICE_BUSINESS_USERS` is only a first guess before it has read the device). A second
+account can only be added to an app that already has a first one. The console's placement policy
+(Primary device page, `docs/primary-device-pool.md`) picks the slot of every new or moving account
+and names it in the request; without one, Business slots come first. `GET /hello` also gives each
+Android user's kind (owner, work profile, clone profile, secondary user) and installed apps. The
+12-05 layout:
 - user 0 (owner) holds MAG and Test Bot 1;
 - user 10 (work profile "GIZ") holds GIZ and has one free slot.
 
@@ -110,8 +114,8 @@ hand works as before.
    - `waydroid init` or an upgrade rewrites that file, so add the caps again afterwards.
 2. **Image:**
    - Build it, then write `/etc/topomare/wabp/primary-device.env` with `PRIMARY_DEVICE_IMAGE`
-     (digest), `PRIMARY_DEVICE_REVISION`, `PRIMARY_DEVICE_ANDROID_USERS=0,10` and, where WhatsApp
-     Business is installed, `PRIMARY_DEVICE_BUSINESS_USERS=0,10`.
+     (digest), `PRIMARY_DEVICE_REVISION` and `PRIMARY_DEVICE_ANDROID_USERS=0,10`. WhatsApp Business
+     is found on each user by itself; `PRIMARY_DEVICE_BUSINESS_USERS` may stay but is not needed.
    - Copy `compose.yaml` to `/etc/topomare/wabp/primary-device/` and
      `topomare-wabp-primary-device.service` to `/etc/systemd/system/`.
 3. **Trust:**

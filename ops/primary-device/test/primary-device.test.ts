@@ -492,9 +492,14 @@ test('inventory: WhatsApp Business slots come first, and a moved number is found
     inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [] });
     assert.deepEqual([inventory.get('u0a1')?.state, inventory.get('u0a1')?.number], ['logged-out', '491111111111']);
     assert.equal(inventory.get('u0b1')?.app, 'business');
-    // A record from before Business loads as WhatsApp slots.
-    const old = new Inventory(file, [0, 10]);
-    assert.ok(old.list().every((s) => s.app === 'whatsapp'));
+    // Without PRIMARY_DEVICE_BUSINESS_USERS the recorded Business slots stay: the record says the app is there (12-07).
+    const again = new Inventory(file, [0, 10]);
+    assert.deepEqual([again.get('u0b1')?.app, again.get('u0b1')?.number], ['business', '492222222222']);
+    assert.equal(again.get('u10b1'), undefined);
+    // The device shows Business on user 10 too (a hello): its slots are added, and nothing else changes.
+    again.addApps([{ androidUser: 10, app: 'business' }, { androidUser: 0, app: 'business' }, { androidUser: 12, app: 'business' }]);
+    assert.deepEqual(again.list().map((s) => s.key), ['u0a1', 'u0a2', 'u0b1', 'u0b2', 'u10a1', 'u10a2', 'u10b1', 'u10b2']);
+    assert.equal(new Inventory(file, [0, 10]).get('u10b2')?.state, 'unknown');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

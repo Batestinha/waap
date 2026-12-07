@@ -55,6 +55,10 @@ export function primaryDeviceModule(options: { primaryDevice?: boolean } = {}): 
       // The device itself: what it runs and does, and which account each slot holds.
       server.get(PRIMARY_DEVICE_STATUS_API, async () => (deps.primaryDevice ? deps.primaryDevice.status() : { available: false }));
       server.post('/api/v1/primary-device/check', async () => device().startCheck());
+      // Where new and moving accounts go: the policy, and one account's own entry.
+      server.put('/api/v1/primary-device/placement', async (request) => device().updatePolicy(request.body));
+      server.put('/api/v1/primary-device/accounts/:sessionId/placement', async (request) =>
+        device().updateAccountPlacement(sessionId(request.params), request.body));
       server.get('/api/v1/primary-device/onboarding', async () => ({
         available: Boolean(deps.primaryDeviceOnboarding),
         onboarding: deps.primaryDeviceOnboarding?.latest() ?? null

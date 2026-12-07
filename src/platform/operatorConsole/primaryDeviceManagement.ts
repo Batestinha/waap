@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { primaryDeviceNumber, type PrimaryDeviceClient } from '../primaryDevice/client';
+import type { AuditLogger } from '../audit/auditLog';
 import {
   slotHolding,
   slotTakesAccount,
@@ -12,6 +13,10 @@ import {
 import { formattedPhoneNumber, normalizePhoneNumber } from '../whatsapp/accountService';
 import { redactedErrorMessage } from './primaryDeviceLinking';
 import { APP_NAMES, OnboardingError, type OnboardingView, type PrimaryDeviceOnboardingService, type WorkspaceLinkView } from './primaryDeviceOnboarding';
+import {
+  accountPlacementUpdateSchema, accountRequest, androidUserName, moveTargets, placementUsers, placementView, policyUpdateSchema,
+  PlacementPolicyError, type AccountPlacement, type PlacementPolicyStore, type PlacementView
+} from './primaryDevicePlacement';
 import { parseRelinkState, relinkDecision, relinkRecordKey, RELINK_DAILY_LIMIT, RELINK_STATE_KEY } from './primaryDeviceRelinkSupervisor';
 
 const DAY = 24 * 60 * 60_000;
@@ -59,13 +64,15 @@ export interface PrimaryDeviceStatusView {
   device: {
     reachable: boolean;
     booted: boolean;
-    androidUsers: Array<{ id: number; running: boolean }>;
+    androidUsers: Array<{ id: number; running: boolean; label: string }>;
     apps: Array<{ app: App; name: string; version: string | null }>;
   } | null;
   activity: PrimaryDeviceActivity;
   viewport: { available: boolean; input: boolean; resizable: boolean; width: number; height: number } | null;
   slots: PrimaryDeviceSlotView[];
   capacity: Array<{ app: App; name: string; free: number; used: number; total: number }>;
+  /** Where new accounts go, and what each Android user holds and can still take; null when it could not be read. */
+  placement: PlacementView | null;
   /** The onboarding, connect or move running now. */
   job: OnboardingView | null;
   workspaceLink: WorkspaceLinkView | null;
@@ -115,6 +122,10 @@ export interface PrimaryDeviceAccountView {
   app: App | null;
   /** Apps with a slot free for the account now. */
   moveTo: App[];
+  /** The account's own placement, and the app its new registrations go to by it. */
+  placement: AccountPlacementView | null;
+  /** The Android user that holds the account, with its kind, when the device says. */
+  androidUserLabel?: string | undefined;
   /** The newest connect or move of this account, running or finished. */
   job: OnboardingView | null;
   /** Another account's job holds the device now. */
@@ -123,10 +134,18 @@ export interface PrimaryDeviceAccountView {
   linkedDevices: LinkedDevicesView | null;
 }
 
+export interface AccountPlacementView extends AccountPlacement {
+  /** The app a new registration of this account goes to: its own, else the policy's preference. */
+  effectiveApp: App;
+  /** The policy's revision, for a change to this account's entry. */
+  revision: number;
+}
+
 export interface PrimaryDeviceManagementDeps {
   db: Pick<PrismaClient, 'whatsAppAccount' | 'whatsAppSession' | 'runtimeBinding' | 'botSetting'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'linkedDevices' | 'viewport'>;
-  onboarding: Pick<PrimaryDeviceOnboardingService, 'running' | 'latestFor' | 'recent' | 'workspaceLinking'>;
+  onboarding: Pick<PrimaryDeviceOnboardingService, 'running' | 'latestFor' | 'recent' | 'workspaceLinking' | 'placement'>;
+  audit?: Pick<AuditLogger, 'record'> | undefined;
   log: (line: string) => void;
   now?: () => number;
 }
@@ -147,6 +166,7 @@ export class PrimaryDeviceManagementService {
   private readonly now: () => number;
   private check: (DeviceCheckView & { run?: Promise<void> | undefined }) | null = null;
   private readonly linkedDevices = new Map<string, LinkedDevicesView>();
+  private hello: { at: number; value: Hello | null } | null = null;
 
   constructor(private readonly deps: PrimaryDeviceManagementDeps) {
     this.now = deps.now ?? Date.now;
@@ -156,7 +176,7 @@ export class PrimaryDeviceManagementService {
     const job = this.deps.onboarding.running();
     const workspaceLink = this.deps.onboarding.workspaceLinking();
     const base: PrimaryDeviceStatusView = {
-      available: true, revision: null, device: null, viewport: null, slots: [], capacity: [],
+      available: true, revision: null, device: null, viewport: null, slots: [], capacity: [], placement: null,
       activity: { kind: 'unknown', text: 'Not known' },
       job, workspaceLink, recent: this.deps.onboarding.recent(), check: this.checkView()
     };
@@ -167,12 +187,17 @@ export class PrimaryDeviceManagementService {
       return { ...base, problem: `The primary-device service did not answer (${redactedErrorMessage(error)}).`,
         activity: { kind: 'offline', text: 'The primary-device service does not answer' } };
     }
-    const [inventory, viewport] = await Promise.all([
+    const [inventory, viewport, policy] = await Promise.all([
       this.deps.device.inventory().then((value) => value.slots).catch((error: unknown) => redactedErrorMessage(error)),
-      this.deps.device.viewport().catch(() => null)
+      this.deps.device.viewport().catch(() => null),
+      this.placement.read().catch(() => null)
     ]);
     const slots = typeof inventory === 'string' ? [] : await this.slotViews(inventory);
     const apps: App[] = ['whatsapp', 'business'];
+    const users = placementUsers(hello, typeof inventory === 'string' ? [] : inventory);
+    const placement = policy && typeof inventory !== 'string'
+      ? placementView(inventory, users, policy, await this.accountNames(Object.keys(policy.accounts)))
+      : null;
     return {
       ...base,
       ...(typeof inventory === 'string' ? { problem: `The primary device's accounts could not be read (${inventory}).` } : {}),
@@ -180,7 +205,9 @@ export class PrimaryDeviceManagementService {
       device: {
         reachable: hello.device.reachable,
         booted: hello.device.booted,
-        androidUsers: hello.device.androidUsers,
+        androidUsers: hello.device.androidUsers.map((user) => ({
+          id: user.id, running: user.running, label: androidUserName(users.find((known) => known.id === user.id) ?? { id: user.id, kind: 'unknown' })
+        })),
         apps: [
           { app: 'whatsapp', name: APP_NAMES.whatsapp, version: hello.device.whatsappVersion },
           ...(hello.device.businessVersion !== undefined ? [{ app: 'business' as const, name: APP_NAMES.business, version: hello.device.businessVersion }] : [])
@@ -189,6 +216,7 @@ export class PrimaryDeviceManagementService {
       activity: this.activity(hello, viewport, slots, job, workspaceLink),
       viewport: viewport ? { available: viewport.available, input: viewport.input, resizable: viewport.resizable, width: viewport.width, height: viewport.height } : null,
       slots,
+      placement,
       capacity: apps.filter((app) => slots.some((slot) => slot.app === app)).map((app) => {
         const own = slots.filter((slot) => slot.app === app);
         return { app, name: APP_NAMES[app], free: own.filter((slot) => slot.state === 'free').length,
@@ -221,8 +249,13 @@ export class PrimaryDeviceManagementService {
 
   async account(whatsAppSessionId: string): Promise<PrimaryDeviceAccountView> {
     const number = await this.sessionNumber(whatsAppSessionId);
+    const accountId = await this.sessionAccountId(whatsAppSessionId);
+    const policy = await this.placement.read().catch(() => null);
+    const own = policy && accountId ? policy.accounts[accountId] : undefined;
     const empty: PrimaryDeviceAccountView = {
-      available: true, slot: null, app: null, moveTo: [], job: number ? this.deps.onboarding.latestFor(number) : null,
+      available: true, slot: null, app: null, moveTo: [],
+      placement: policy && accountId ? { ...own, effectiveApp: accountRequest(policy, accountId).app, revision: policy.revision } : null,
+      job: number ? this.deps.onboarding.latestFor(number) : null,
       relinks: await this.relinks(whatsAppSessionId), linkedDevices: this.linkedDevicesView(whatsAppSessionId)
     };
     const running = this.deps.onboarding.running();
@@ -240,12 +273,58 @@ export class PrimaryDeviceManagementService {
     if (!held) return empty;
     const [slot] = await this.slotViews([held], slots);
     const registered = held.state === 'registered';
+    const hello = await this.cachedHello();
+    const users = placementUsers(hello, slots);
+    const user = users.find((candidate) => candidate.id === held.androidUser);
     return {
       ...empty,
       slot: slot ?? null,
       app: registered ? held.app : null,
-      moveTo: registered ? (['business', 'whatsapp'] as const).filter((app) => app !== held.app && slots.some((s) => s.app === app && slotTakesAccount(slots, s))) : []
+      moveTo: registered && policy ? moveTargets(slots, users, policy, held, Boolean(own?.critical)) : [],
+      ...(user ? { androidUserLabel: androidUserName(user) } : {})
     };
+  }
+
+  /** Changes where new accounts go: the app new connections use, and how many accounts each app holds. */
+  async updatePolicy(raw: unknown): Promise<PlacementView | null> {
+    const parsed = policyUpdateSchema.safeParse(raw ?? {});
+    if (!parsed.success) throw new OnboardingError(400, 'Choose the WhatsApp app for new connections and how many accounts each app holds.');
+    const next = await this.placement.update(parsed.data.revision, (current) => ({
+      appPreference: parsed.data.appPreference, accountsPerApp: parsed.data.accountsPerApp, accounts: current.accounts
+    })).catch(rethrowPolicyError);
+    this.deps.log(`[primary-device] Placement policy changed: new connections in ${APP_NAMES[next.appPreference]}, ${next.accountsPerApp} per app.`);
+    await this.deps.audit?.record({
+      action: 'operator_console.primary_device.placement_changed',
+      targetJson: { setting: 'primaryDevice.placement' },
+      metadataJson: { appPreference: next.appPreference, accountsPerApp: next.accountsPerApp, revision: next.revision }
+    }).catch(() => undefined);
+    return (await this.status()).placement;
+  }
+
+  /** Changes one account's own placement: its app, whether it may go to the other app, and whether it is critical. */
+  async updateAccountPlacement(whatsAppSessionId: string, raw: unknown): Promise<PrimaryDeviceAccountView> {
+    const parsed = accountPlacementUpdateSchema.safeParse(raw ?? {});
+    if (!parsed.success) throw new OnboardingError(400, 'Choose the account\'s WhatsApp app, and say in up to 200 characters what depends on it if it is critical.');
+    const accountId = await this.sessionAccountId(whatsAppSessionId);
+    if (!accountId) throw new OnboardingError(404, 'The account was not found.');
+    const entry: AccountPlacement = {
+      ...(parsed.data.app ? { app: parsed.data.app } : {}),
+      ...(parsed.data.otherApp ? { otherApp: true } : {}),
+      ...(parsed.data.critical?.trim() ? { critical: parsed.data.critical.trim() } : {})
+    };
+    const next = await this.placement.update(parsed.data.revision, (current) => {
+      const accounts = { ...current.accounts };
+      if (Object.keys(entry).length) accounts[accountId] = entry;
+      else delete accounts[accountId];
+      return { appPreference: current.appPreference, accountsPerApp: current.accountsPerApp, accounts };
+    }).catch(rethrowPolicyError);
+    this.deps.log(`[primary-device] Placement of an account changed (session ${whatsAppSessionId}): ${entry.app ? APP_NAMES[entry.app] : 'the policy\'s app'}${entry.otherApp ? ', or the other app when full' : ''}${entry.critical ? ', critical' : ''}.`);
+    await this.deps.audit?.record({
+      action: 'operator_console.primary_device.account_placement_changed',
+      targetJson: { whatsAppSessionId, whatsAppAccountId: accountId },
+      metadataJson: { app: entry.app ?? null, otherApp: Boolean(entry.otherApp), critical: Boolean(entry.critical), revision: next.revision }
+    }).catch(() => undefined);
+    return this.account(whatsAppSessionId);
   }
 
   /** Lists the account's linked devices from WhatsApp on the primary device. Runs in the background. */
@@ -346,6 +425,41 @@ export class PrimaryDeviceManagementService {
     return result;
   }
 
+  /**
+   * The device's hello, at most 10 s old: each one runs three shell commands on the device, and an account page polls
+   * every 3 s while the device works on the account.
+   */
+  private async cachedHello(): Promise<Hello | null> {
+    if (this.hello && this.now() - this.hello.at < 10_000) return this.hello.value;
+    const value = await this.deps.device.hello().catch(() => null);
+    this.hello = { at: this.now(), value };
+    return value;
+  }
+
+  private get placement(): PlacementPolicyStore {
+    return this.deps.onboarding.placement;
+  }
+
+  /** The WhatsApp account of a session: its own, else the one its bot runs. */
+  private async sessionAccountId(whatsAppSessionId: string): Promise<string | null> {
+    const session = await this.deps.db.whatsAppSession.findUnique({
+      where: { id: whatsAppSessionId },
+      select: { whatsAppAccountId: true, runtimeBindings: { select: { whatsAppAccountId: true }, take: 1 } }
+    });
+    return session?.whatsAppAccountId ?? session?.runtimeBindings?.[0]?.whatsAppAccountId ?? null;
+  }
+
+  /** Names of the accounts the policy has entries for. */
+  private async accountNames(ids: string[]): Promise<Map<string, string>> {
+    if (!ids.length) return new Map();
+    const accounts = await this.deps.db.whatsAppAccount.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, displayName: true, phoneNumber: true, runtimeBinding: { select: { displayName: true } } }
+    });
+    return new Map(accounts.filter((account) => ids.includes(account.id)).map((account) => [account.id,
+      readableName(account.displayName) ?? readableName(account.runtimeBinding?.displayName) ?? (formattedPhoneNumber(normalizePhoneNumber(account.phoneNumber) ?? '') || 'Unnamed account')]));
+  }
+
   private async sessionNumber(whatsAppSessionId: string): Promise<string | null> {
     const session = await this.deps.db.whatsAppSession.findUnique({
       where: { id: whatsAppSessionId },
@@ -391,4 +505,9 @@ export class PrimaryDeviceManagementService {
   private iso(): string {
     return new Date(this.now()).toISOString();
   }
+}
+
+function rethrowPolicyError(error: unknown): never {
+  if (error instanceof PlacementPolicyError) throw new OnboardingError(error.statusCode, error.message);
+  throw error;
 }
