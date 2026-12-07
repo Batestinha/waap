@@ -10,7 +10,9 @@ Wants=network.target
 [Service]
 Type=simple
 DynamicUser=yes
-ExecStart=/usr/local/libexec/topomare-wabp-crew-relay --config /etc/topomare/wabp/crew-relay.json --drain-dir /run/topomare-wabp-crew-relay/drain
+# /etc/topomare/wabp is not open to the dynamic user: systemd reads the root-owned configuration and hands it over.
+LoadCredential=crew-relay.json:/etc/topomare/wabp/crew-relay.json
+ExecStart=/usr/local/libexec/topomare-wabp-crew-relay --config %d/crew-relay.json --drain-dir /run/topomare-wabp-crew-relay/drain
 RuntimeDirectory=topomare-wabp-crew-relay topomare-wabp-crew-relay/drain
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes

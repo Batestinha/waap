@@ -234,7 +234,8 @@ loopback port and asks every listed bot every 2 seconds:
 - a file named after a bot's binding id in its drain directory takes that bot
   out by hand.
 
-Its configuration (`/etc/topomare/wabp/crew-relay.json`, root-owned) lists the
+Its configuration (`/etc/topomare/wabp/crew-relay.json`, root-owned, handed to
+the unprivileged relay as a systemd credential) lists the
 roles, each with its listen address and the bots in order, by binding id and
 loopback origin. A standby carries the role's own settings ahead of time on
 its own host port; for its readiness it also counts the employer's

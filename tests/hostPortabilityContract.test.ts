@@ -44,7 +44,8 @@ describe('portable WABP host contract', () => {
 
     expect(dockerfile).toContain('-o /out/wabp-crew-relay ./cmd/wabp-crew-relay');
     expect(dockerfile).toContain('COPY --from=whatsmeow-daemon /out/wabp-crew-relay /usr/local/bin/wabp-crew-relay');
-    expect(unit).toContain('ExecStart=/usr/local/libexec/topomare-wabp-crew-relay --config /etc/topomare/wabp/crew-relay.json');
+    expect(unit).toContain('LoadCredential=crew-relay.json:/etc/topomare/wabp/crew-relay.json');
+    expect(unit).toContain('ExecStart=/usr/local/libexec/topomare-wabp-crew-relay --config %d/crew-relay.json');
     expect(unit).toContain('DynamicUser=yes');
     expect(unit).toContain('CapabilityBoundingSet=\n');
     expect(unit).toContain('IPAddressDeny=any\nIPAddressAllow=localhost');
