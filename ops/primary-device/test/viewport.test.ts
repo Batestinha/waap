@@ -198,6 +198,9 @@ test('viewport: text a US keyboard types goes as keys, other text is pasted', ()
   assert.equal(typedKeys('olá'), null);
   assert.equal(typedKeys('😀'), null);
   assert.equal(typedKeys('x'.repeat(201)), null);
+  // A line break is pasted: typed, Enter could send half of it.
+  assert.equal(typedKeys('one\ntwo'), null);
+  assert.equal(typedKeys('a\tb'), null);
   const touch = touchRecord('down', 0.5, 0.25);
   assert.equal(touch.readUInt16LE(0), 1);
   assert.equal(touch.readUInt16LE(2), 12);

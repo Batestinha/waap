@@ -47,7 +47,19 @@ const EVDEV: Readonly<Record<string, number>> = (() => {
 })();
 const KEY_BACK = 158;
 const KEY_LEFTCTRL = 29;
+const KEY_LEFTSHIFT = 42;
+const KEY_LEFTALT = 56;
 const KEY_C = 46;
+const KEY_V = 47;
+/** Ctrl, Shift, Alt (left and right) and Caps Lock: never held on the device. */
+const MODIFIER_KEYS: ReadonlySet<number> = new Set([29, 42, 54, 56, 58, 97, 100]);
+/** Backspace, Home, Up, Left, Right, End, Down, Delete: Android takes Ctrl for a word and Alt for a line. */
+const EDITING_MOVES: ReadonlySet<number> = new Set([14, 102, 103, 105, 106, 107, 108, 111]);
+/** The browser's modifier bits (keyModifiers in the console client). */
+const MODIFIER = { alt: 1, ctrl: 2, meta: 4, shift: 8 } as const;
+/** Keys that type a character: the main block, Space, and the keypad's digits and operators. */
+const typesCharacter = (code: number) => (code >= 2 && code <= 13) || (code >= 16 && code <= 27) || (code >= 30 && code <= 41)
+  || (code >= 43 && code <= 53) || code === 55 || code === 57 || (code >= 71 && code <= 83) || code === 98;
 /** A wheel notch in pixels, as browsers report it. */
 const WHEEL_NOTCH = 100;
 const LONG_PRESS_MS = 650;
@@ -93,6 +105,44 @@ const sameDisplay = (a: ViewportDisplayRequest | null, b: ViewportDisplayRequest
 export function evdevCode(code: string | undefined): number | null {
   const value = code ? EVDEV[code] : undefined;
   return value !== undefined && viewportKeyAllowed(value) ? value : null;
+}
+
+/**
+ * A key as the device gets it: pressed and released at once inside its modifiers, as the web viewer sends
+ * a key with its modifier bits; the browser's own repeat repeats it. Nothing stays held on the device, so
+ * a Shift, Caps Lock or AltGr never changes what is typed next. Characters come as text (insertText), in
+ * whatever layout the operator's keyboard has: a character key reaches the device only as a shortcut
+ * (Ctrl or Cmd, by the letter it shows: select all, cut, undo). Ctrl+C and Ctrl+V are the browser's copy
+ * and paste (the operator's clipboard), not Android's. On the editing moves Alt (Option) is a word and
+ * Cmd a line, as on a Mac; Android takes Ctrl for a word and Alt for a line.
+ */
+export function deviceKeyChord(input: Pick<EngineInput, 'type' | 'key' | 'code' | 'modifiers'>): ViewportInput[] {
+  let code = evdevCode(input.code);
+  // The keypad without Num Lock moves the cursor: the key it names (Home, ArrowUp) is meant.
+  if (code !== null && typesCharacter(code) && input.key && input.key.length > 1) code = evdevCode(input.key) ?? code;
+  if (input.type !== 'down' || code === null || MODIFIER_KEYS.has(code)) return [];
+  const bits = input.modifiers ?? 0;
+  const held: number[] = [];
+  if (typesCharacter(code)) {
+    // Ctrl+Alt is AltGr typing a character, which comes as text.
+    if (!(bits & (MODIFIER.ctrl | MODIFIER.meta)) || bits & MODIFIER.alt) return [];
+    if (input.key && /^[a-z]$/i.test(input.key)) code = evdevCode(`Key${input.key.toUpperCase()}`) ?? code;
+    if (code === KEY_C || code === KEY_V) return [];
+    held.push(KEY_LEFTCTRL);
+  } else if (EDITING_MOVES.has(code)) {
+    if (bits & (MODIFIER.ctrl | MODIFIER.alt)) held.push(KEY_LEFTCTRL);
+    if (bits & MODIFIER.meta) held.push(KEY_LEFTALT);
+  } else {
+    if (bits & (MODIFIER.ctrl | MODIFIER.meta)) held.push(KEY_LEFTCTRL);
+    if (bits & MODIFIER.alt) held.push(KEY_LEFTALT);
+  }
+  if (bits & MODIFIER.shift) held.push(KEY_LEFTSHIFT);
+  return [
+    ...held.map((key) => ({ kind: 'key' as const, code: key, pressed: true })),
+    { kind: 'key', code, pressed: true },
+    { kind: 'key', code, pressed: false },
+    ...[...held].reverse().map((key) => ({ kind: 'key' as const, code: key, pressed: false }))
+  ];
 }
 
 export class PrimaryDeviceViewportUnavailableError extends Error {
@@ -410,11 +460,8 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
         void this.flushWheel();
         return [];
       }
-      case 'key': {
-        const code = evdevCode(input.code);
-        if (code === null || (input.type !== 'down' && input.type !== 'up')) return [];
-        return [{ kind: 'key', code, pressed: input.type === 'down' }];
-      }
+      case 'key':
+        return deviceKeyChord(input);
       case 'insertText':
         return input.text ? [{ kind: 'text', text: input.text.slice(0, 20_000) }] : [];
       case 'copySelection':

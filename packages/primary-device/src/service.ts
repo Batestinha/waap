@@ -128,6 +128,8 @@ export class PrimaryDeviceService {
   private stepGuard: (() => Promise<void>) | null = null;
   /** Keeps the display inside one WhatsApp app while a person controls it (the viewport's). */
   readonly appLock: AppLock;
+  /** Android users whose on-screen keyboard is off (omitSoftKeyboard). */
+  private readonly keyboardOnly = new Set<number>();
 
   constructor(
     private readonly adb: Adb,
@@ -193,8 +195,36 @@ export class PrimaryDeviceService {
     const slot = this.inventory.holding(number);
     if (!slot || slot.state !== 'registered') throw new ServiceError(404, 'not-held', 'No slot on the primary device holds this number.');
     if (this.waitingJobFor(slot)) throw new ServiceError(409, 'busy', 'A registration is waiting in the same WhatsApp app.');
-    await this.device(waitMs, () => this.journeys.forApp(slot.app).present(slot.androidUser, number), 'viewport-show');
+    await this.device(waitMs, async () => {
+      await this.omitSoftKeyboard();
+      return this.journeys.forApp(slot.app).present(slot.androidUser, number);
+    }, 'viewport-show');
     return slot;
+  }
+
+  /**
+   * The console types through the display's keyboard, so Android's on-screen keyboard would only cover
+   * half of WhatsApp. On every Android user each input method's package is disabled (`pm disable-user`
+   * lasts across reboots; Android enables a default again after `ime disable` leaves none), and Android
+   * is told not to show one beside a hardware keyboard. Once per user while the sidecar runs; a failure
+   * is journaled and never stops the viewer (`pm enable --user N <package>` undoes it).
+   */
+  private async omitSoftKeyboard(): Promise<void> {
+    const users = parseAndroidUsers((await this.adb.shell(['pm', 'list', 'users']).catch(() => null))?.stdout ?? '');
+    for (const { id } of users) {
+      if (this.keyboardOnly.has(id)) continue;
+      const user = String(id);
+      try {
+        await this.adb.shellOk(['settings', 'put', '--user', user, 'secure', 'show_ime_with_hard_keyboard', '0'], { timeoutMs: 15_000 });
+        const listed = await this.adb.shellOk(['ime', 'list', '-s', '-a', '--user', user], { timeoutMs: 15_000 });
+        const packages = [...new Set(listed.split('\n').map((line) => line.trim().split('/')[0] ?? '').filter((p) => /^[A-Za-z][\w.]*$/.test(p)))];
+        for (const pkg of packages) await this.adb.shellOk(['pm', 'disable-user', '--user', user, pkg], { timeoutMs: 15_000 });
+        this.keyboardOnly.add(id);
+        if (packages.length) this.journal('soft-keyboard', 'omitted', `user ${user}: ${packages.join(', ')}`);
+      } catch (error) {
+        this.journal('soft-keyboard', 'failed', `user ${user}: ${(error as Error).message}`);
+      }
+    }
   }
 
   /**

@@ -67,12 +67,13 @@ const US_KEYS: ReadonlyMap<string, readonly [number, boolean]> = (() => {
     map.set(shifted, [code, true]);
   }
   map.set(' ', [KEY.space, false]);
-  map.set('\n', [KEY.enter, false]);
-  map.set('\t', [KEY.tab, false]);
   return map;
 })();
 
-/** Typing as keys: short text that a US keyboard types entirely. Longer or other text is pasted. */
+/**
+ * Typing as keys: short text that a US keyboard types entirely. Longer or other text is pasted, and so is
+ * text with a line break or tab: typed, Enter could send a half-pasted message and Tab would move on.
+ */
 export function typedKeys(text: string): Array<readonly [number, boolean]> | null {
   if (text.length > 200) return null;
   const keys: Array<readonly [number, boolean]> = [];

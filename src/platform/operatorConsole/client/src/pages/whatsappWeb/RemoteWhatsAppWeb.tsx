@@ -16,6 +16,7 @@ import { useWhatsAppWebBack } from './WhatsAppWebBackNavigation';
 import { StatusTag } from '../../components/StatusTag';
 import type { NativeUiPlace, WhatsAppWebControlMode, WhatsAppWebFrame, WhatsAppWebStatus, WhatsAppWebSurface } from '../../types';
 import { NativeUiPlacePicker } from './NativeUiPlacePicker';
+import { typedCharacter } from './remoteKeys';
 
 const MODE_STORAGE_KEY = 'operator-console.whatsapp-web.mode';
 const RESIZE_EPSILON_PX = 1;
@@ -523,7 +524,9 @@ export function RemoteWhatsAppWeb(props: {
           event.stopPropagation();
           if (compositionRef.current || event.nativeEvent.isComposing || event.key === 'Process' || event.key === 'Unidentified') return;
           focusKeyboardBridge(keyboardBridgeRef.current);
-          if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          // A dead key starts a composed character (é, ã): the bridge's composition or the next key sends it.
+          if (event.key === 'Dead') return;
+          if (typedCharacter(event)) {
             event.preventDefault();
             sendInput({ kind: 'insertText', text: event.key });
             return;
@@ -536,7 +539,7 @@ export function RemoteWhatsAppWeb(props: {
         onKeyUp={(event) => {
           if (!canSendInput) return;
           event.stopPropagation();
-          if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) return;
+          if (event.key === 'Dead' || typedCharacter(event)) return;
           if (!event.ctrlKey && !event.metaKey) {
             event.preventDefault();
           }

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VIEWPORT_MESSAGE, type ViewportDisplayRequest, type ViewportInput, type ViewportSession } from '../packages/primary-device-protocol/src';
 import { PrimaryDeviceRequestError } from '../src/platform/primaryDevice/client';
 import type { EngineHost } from '../src/platform/operatorConsole/whatsappWebEngine';
-import { deviceDisplayFor, evdevCode, PrimaryDeviceViewportEngine, type PrimaryDeviceViewportClient } from '../src/platform/operatorConsole/primaryDeviceViewportEngine';
+import { deviceDisplayFor, deviceKeyChord, evdevCode, PrimaryDeviceViewportEngine, type PrimaryDeviceViewportClient } from '../src/platform/operatorConsole/primaryDeviceViewportEngine';
 import { OperatorConsoleWhatsAppWebSessionService } from '../src/platform/operatorConsole/whatsappWebSessionService';
 
 const ID = '6d0f4b1e-3c55-4f6f-9e4e-1a2b3c4d5e6f';
@@ -95,7 +95,7 @@ describe('PrimaryDeviceViewportEngine', () => {
     fake.state({ control: false });
     expect(await engine.input(1, { kind: 'key', type: 'down', key: 'Enter', code: 'Enter' })).toEqual({ accepted: true });
     expect(fake.device.viewportControl).toHaveBeenCalledTimes(2);
-    expect(fake.sent).toEqual([[{ kind: 'key', code: 28, pressed: true }]]);
+    expect(fake.sent).toEqual([[{ kind: 'key', code: 28, pressed: true }, { kind: 'key', code: 28, pressed: false }]]);
   });
 
   it('maps mouse, keys, text and Back; hover and Web-only input do nothing', async () => {
@@ -116,13 +116,49 @@ describe('PrimaryDeviceViewportEngine', () => {
       [{ kind: 'touch', action: 'down', x: 0.1, y: 0.1 }],
       [{ kind: 'touch', action: 'move', x: 0.1, y: 0.2 }],
       [{ kind: 'touch', action: 'up', x: 0.1, y: 0.2 }],
-      [{ kind: 'key', code: 28, pressed: true }],
+      [{ kind: 'key', code: 28, pressed: true }, { kind: 'key', code: 28, pressed: false }],
       [{ kind: 'text', text: 'olá' }],
       [{ kind: 'key', code: 158, pressed: true }, { kind: 'key', code: 158, pressed: false }]
     ]);
     expect(evdevCode('KeyA')).toBe(30);
     expect(evdevCode('MetaLeft')).toBeNull();
     await expect(engine.action(1, 'viewer-a', { action: 'tree' })).rejects.toThrow(/not available on the primary device/);
+  });
+
+  it('sends a key as a chord inside its modifiers; characters come as text, so nothing stays held', () => {
+    const down = (code: string, key: string, modifiers = 0) => deviceKeyChord({ type: 'down', code, key, modifiers });
+    const press = (...codes: number[]) => [
+      ...codes.map((code) => ({ kind: 'key', code, pressed: true })),
+      ...[...codes].reverse().map((code) => ({ kind: 'key', code, pressed: false }))
+    ];
+    // Modifier and lock keys alone, key-ups and keys that type a character do nothing (the text follows as insertText).
+    for (const [code, key] of [['ShiftLeft', 'Shift'], ['ControlRight', 'Control'], ['AltRight', 'AltGraph'], ['CapsLock', 'CapsLock'], ['MetaLeft', 'Meta']]) {
+      expect(down(code!, key!)).toEqual([]);
+    }
+    expect(deviceKeyChord({ type: 'up', code: 'Enter', key: 'Enter' })).toEqual([]);
+    expect(down('KeyA', 'a')).toEqual([]);
+    expect(down('KeyA', 'A', 8)).toEqual([]);
+    // A dead key and AltGr (Ctrl+Alt) or Option making a character: the character comes as text.
+    expect(down('BracketLeft', 'Dead')).toEqual([]);
+    expect(down('KeyQ', '@', 1 | 2)).toEqual([]);
+    expect(down('Digit2', '™', 1)).toEqual([]);
+    // Shortcuts by the letter the key shows (AZERTY's A sits where QWERTY has Q); Cmd is Ctrl.
+    expect(down('KeyA', 'a', 2)).toEqual(press(29, 30));
+    expect(down('KeyQ', 'a', 4)).toEqual(press(29, 30));
+    expect(down('KeyZ', 'Z', 4 | 8)).toEqual(press(29, 42, 44));
+    // Copy and paste are the browser's (the operator's clipboard), not Android's.
+    expect(down('KeyC', 'c', 2)).toEqual([]);
+    expect(down('KeyV', 'v', 4)).toEqual([]);
+    // Editing keys: Shift selects; Alt (Option) or Ctrl is a word and Cmd a line, as Android takes Ctrl and Alt.
+    expect(down('Enter', 'Enter')).toEqual(press(28));
+    expect(down('ArrowLeft', 'ArrowLeft', 8)).toEqual(press(42, 105));
+    expect(down('Backspace', 'Backspace', 1)).toEqual(press(29, 14));
+    expect(down('ArrowRight', 'ArrowRight', 4 | 8)).toEqual(press(56, 42, 106));
+    expect(down('Enter', 'Enter', 8)).toEqual(press(42, 28));
+    expect(down('Tab', 'Tab', 8)).toEqual(press(42, 15));
+    // The keypad: digits come as text with Num Lock, and without it the keys move the cursor.
+    expect(down('Numpad7', '7')).toEqual([]);
+    expect(down('Numpad7', 'Home', 8)).toEqual(press(42, 102));
   });
 
   it('coalesces wheel turns into whole-notch swipes', async () => {
@@ -198,7 +234,7 @@ describe('the device display follows the viewers\' box', () => {
     expect(await engine.input(1, { kind: 'touch', type: 'start', x: 360, y: 800 })).toEqual({ accepted: true });
     expect(fake.sent).toEqual([]);
     expect(await engine.input(1, { kind: 'key', type: 'down', key: 'Enter', code: 'Enter' })).toEqual({ accepted: true });
-    expect(fake.sent).toEqual([[{ kind: 'key', code: 28, pressed: true }]]);
+    expect(fake.sent).toEqual([[{ kind: 'key', code: 28, pressed: true }, { kind: 'key', code: 28, pressed: false }]]);
     fake.push(VIEWPORT_MESSAGE.frame, frame(2, 780, 1688));
     expect(await engine.input(1, { kind: 'touch', type: 'start', x: 390, y: 422 })).toEqual({ accepted: true });
     expect(fake.sent.at(-1)).toEqual([{ kind: 'touch', action: 'down', x: 0.5, y: 0.25 }]);

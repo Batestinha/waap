@@ -617,3 +617,42 @@ test('server: validates input without echoing it, refuses numbers it does not ho
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("showing an account turns Android's on-screen keyboard off on every Android user, once", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pd-keyboard-'));
+  const calls: string[] = [];
+  const adb = {
+    ensureConnected: async () => 'device' as const,
+    shell: async (args: string[]) => ({
+      code: 0, stderr: '',
+      stdout: args.join(' ') === 'pm list users' ? 'Users:\n\tUserInfo{0:Owner:c13} running\n\tUserInfo{10:Second:1030} running\n' : ''
+    }),
+    shellOk: async (args: string[]) => {
+      calls.push(args.join(' '));
+      if (args[0] === 'ime') return 'com.android.inputmethod.latin/.LatinIME\n';
+      if (args.join(' ') === 'settings put --user 10 secure show_ime_with_hard_keyboard 0' && calls.filter((c) => c === args.join(' ')).length === 1) throw new Error('adb shell settings exited 1');
+      return '';
+    }
+  };
+  const shown: number[] = [];
+  const journeys = { forApp: () => ({ present: async (androidUser: number) => { shown.push(androidUser); } }) };
+  const inventory = new Inventory(join(dir, 'inventory.json'), [0, 10]);
+  inventory.update('u0a1', { number: '491511234567', state: 'registered' });
+  const service = new PrimaryDeviceService(adb as never, journeys as never, inventory, 'test', join(dir, 'journal.log'));
+  try {
+    await service.showAccount('491511234567');
+    await service.showAccount('491511234567');
+    const once = (user: number) => [
+      `settings put --user ${user} secure show_ime_with_hard_keyboard 0`,
+      `ime list -s -a --user ${user}`,
+      `pm disable-user --user ${user} com.android.inputmethod.latin`
+    ];
+    // User 10 failed the first time (journaled, the account still showed) and is tried again on the next show.
+    assert.deepEqual(calls, [...once(0), `settings put --user 10 secure show_ime_with_hard_keyboard 0`, ...once(10)]);
+    assert.deepEqual(shown, [0, 0]);
+    const journal = readFileSync(join(dir, 'journal.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { op: string; outcome: string });
+    assert.deepEqual(journal.map((entry) => `${entry.op} ${entry.outcome}`), ['soft-keyboard omitted', 'soft-keyboard failed', 'soft-keyboard omitted']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
