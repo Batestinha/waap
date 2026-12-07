@@ -1,6 +1,6 @@
-import type { Port } from '../../../packages/telephony/src/at';
-import type { CardInfo, CardProfile, Euicc } from '../../../packages/telephony/src/euicc';
-import { packSeptets, gsm7Septets } from '../../../packages/telephony/src/pdu';
+import type { Port } from '../src/at';
+import type { CardInfo, CardProfile, Euicc } from '../src/euicc';
+import { packSeptets, gsm7Septets } from '../src/pdu';
 
 /** The card both fakes share: which profiles exist and which one is enabled. */
 export class FakeCard implements Euicc {

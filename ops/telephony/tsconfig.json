@@ -23,6 +23,7 @@
   },
   "include": [
     "../../packages/telephony/src",
+    "../../packages/telephony/test",
     "../../packages/telephony-protocol/src",
     "test"
   ]

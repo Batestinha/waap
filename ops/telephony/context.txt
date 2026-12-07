@@ -2,3 +2,4 @@
 # wabp-maintainers' component.py copies exactly these into the build context.
 packages/telephony-protocol/src
 packages/telephony/src
+packages/telephony/test

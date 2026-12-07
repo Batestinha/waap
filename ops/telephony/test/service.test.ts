@@ -8,7 +8,7 @@ import { carrierRuleBodySchema, type CarrierRuleBody, type Lease } from '../../.
 import { createTelephonyServer, listen } from '../../../packages/telephony/src/server';
 import { DEFAULT_CONFIG, TelephonyService } from '../../../packages/telephony/src/service';
 import { StateStore } from '../../../packages/telephony/src/store';
-import { deliverPdu, FakeCard, FakeModem } from './fakes';
+import { deliverPdu, FakeCard, FakeModem } from '../../../packages/telephony/test/fakes';
 
 const A = '8935101000000000011';
 const B = '8935101000000000022';

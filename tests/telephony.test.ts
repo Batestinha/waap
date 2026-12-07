@@ -6,7 +6,7 @@ import { carrierRuleBodySchema, type CarrierRuleBody } from '../packages/telepho
 import { createTelephonyServer, listen } from '../packages/telephony/src/server';
 import { DEFAULT_CONFIG, TelephonyService } from '../packages/telephony/src/service';
 import { StateStore } from '../packages/telephony/src/store';
-import { deliverPdu, FakeCard, FakeModem } from '../ops/telephony/test/fakes';
+import { deliverPdu, FakeCard, FakeModem } from '../packages/telephony/test/fakes';
 import { TelephonyClient, TelephonyRequestError, TelephonyUnavailableError } from '../src/platform/telephony/client';
 import { TelephonyManagementService } from '../src/platform/operatorConsole/telephonyManagement';
 import { classifyNotificationAudit } from '../src/platform/operatorConsole/notificationPolicy';

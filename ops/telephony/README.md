@@ -128,6 +128,6 @@ cd ops/telephony && npm ci && npm run typecheck && npm test && npm run bundle
 docker build -f ops/telephony/Dockerfile .    # from the repository root; on the host only via topomare-guarded-build
 ```
 
-The tests drive the real service through its socket. A scripted modem stands in for the EG25-G (`test/fakes.ts`: SIM refresh,
+The tests drive the real service through its socket. A scripted modem stands in for the EG25-G (`packages/telephony/test/fakes.ts`, shared with the console's tests: SIM refresh,
 registration, the SMS store, USSD, calls), with a fake card beside it. PDU decoding is checked against
 the published SMS-DELIVER and SMS-SUBMIT examples.

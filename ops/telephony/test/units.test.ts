@@ -15,7 +15,7 @@ import { maskCodes, whatsAppCode } from '../../../packages/telephony/src/otp';
 import { decodePdu, encodeSubmit, GSM7_DEFAULT, gsm7Septets, joinParts, packSeptets, type DeliverPdu } from '../../../packages/telephony/src/pdu';
 import { runVisit, schedule, visitNeeded, type VisitPorts } from '../../../packages/telephony/src/retention';
 import { newProfile, sameIccid, StateStore } from '../../../packages/telephony/src/store';
-import { deliverPdu } from './fakes';
+import { deliverPdu } from '../../../packages/telephony/test/fakes';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

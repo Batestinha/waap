@@ -42,6 +42,8 @@ COPY ops/telephony/package.json ops/telephony/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund && rm -rf /root/.npm
 COPY packages/telephony-protocol/src /build/packages/telephony-protocol/src
 COPY packages/telephony/src /build/packages/telephony/src
+# The scripted modem and card, shared with the console's tests (tests/telephony.test.ts).
+COPY packages/telephony/test /build/packages/telephony/test
 COPY ops/telephony/tsconfig.json ops/telephony/carriers.seed.json ./
 COPY ops/telephony/test ./test
 RUN npm run -s typecheck && npm test && npm run -s bundle
