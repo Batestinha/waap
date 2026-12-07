@@ -117,7 +117,7 @@ function ProfilesSection(props: { status: TelephonyStatusView; onEdit: (id: stri
 
 function ProfileDrawer(props: { profile: TelephonyProfileView | null; carriers: CarrierRule[]; onClose: () => void; reload: () => void }): ReactElement {
   const { profile } = props;
-  return <Drawer open={Boolean(profile)} onClose={props.onClose} width={560} destroyOnClose
+  return <Drawer open={Boolean(profile)} onClose={props.onClose} width={560} destroyOnHidden
     title={profile ? profileTitle(profile) : ''}>
     {profile ? <Tabs items={[
       { key: 'details', label: 'Details', children: <ProfileDetails profile={profile} reload={props.reload} /> },
@@ -370,7 +370,7 @@ function DownloadModal(props: { open: boolean; carriers: CarrierRule[]; onClose:
     props.onClose();
   };
   const running = Boolean(job && job.state !== 'done' && job.state !== 'failed');
-  return <Modal open={props.open} title="Add an eSIM profile" onCancel={close} destroyOnClose maskClosable={!running}
+  return <Modal open={props.open} title="Add an eSIM profile" onCancel={close} destroyOnHidden maskClosable={!running}
     footer={job?.state === 'done' || job?.state === 'failed'
       ? <Button onClick={close}>Close</Button>
       : [<Button key="cancel" onClick={close} disabled={running}>Cancel</Button>,
@@ -550,7 +550,7 @@ function CarrierEditor(props: { carrierId: string | null; rule: CarrierRuleBody;
     { value: 'next-profile', label: 'The card\'s next number' },
     { value: 'number', label: 'A number' }
   ];
-  return <Modal open width={720} title={props.carrierId ? `Edit ${props.rule.name}` : 'Add a carrier'} onCancel={() => props.onClose(false)} destroyOnClose
+  return <Modal open width={720} title={props.carrierId ? `Edit ${props.rule.name}` : 'Add a carrier'} onCancel={() => props.onClose(false)} destroyOnHidden
     footer={[
       props.carrierId ? <Popconfirm key="delete" title="Delete this carrier rule?" okText="Delete" onConfirm={() => void remove()} disabled={props.inUse > 0}>
         <Button danger icon={<Trash2 size={15} />} disabled={props.inUse > 0} title={props.inUse > 0 ? 'Numbers still use it' : undefined}>Delete</Button>

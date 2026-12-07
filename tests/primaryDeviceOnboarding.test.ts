@@ -355,6 +355,7 @@ describe('PrimaryDeviceOnboardingService', () => {
     expect(view.code).toEqual({ channel: 'sms', destination: null });
     expect(failed.calls).toEqual(['verify inventory', 'sim lease for registration', 'release sim lease', 'register New bot']);
     expect(failed.logs.join('\n')).toContain("New bot's SIM did not come up");
+    await failed.service.cancel(id);
   });
 
   it('falls back to a person\'s code without the SIM, and says so only when something is wrong', async () => {
