@@ -283,7 +283,13 @@ export const helloSchema = z.object({
   activeProfileId: profileIdSchema.nullable(),
   busy: z.boolean(),
   /** What holds the modem now. */
-  holder: z.enum(['registration', 'check', 'retention', 'download', 'home']).nullable()
+  holder: z.enum(['registration', 'check', 'retention', 'download', 'home']).nullable(),
+  /**
+   * The sidecar's state, and its newest event's sequence number (0: none yet). Event numbers belong to one state: a
+   * reader whose cursor names another state starts again from 0.
+   */
+  stateId: z.string().max(64).optional(),
+  lastEventSeq: z.number().int().min(0).optional()
 });
 // Not strict: the sidecar and the core are released apart, so a field a newer sidecar adds must not
 // make an older core lose the telephony page.

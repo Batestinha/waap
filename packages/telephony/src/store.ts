@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import {
@@ -56,6 +56,8 @@ export type StoredProfile = z.infer<typeof storedProfileSchema>;
 
 const stateSchema = z.object({
   version: z.literal(1),
+  /** Made with the state: readers of the event sequence tell a replaced state by it (hello.stateId). */
+  stateId: z.string().uuid().default(() => randomUUID()),
   profiles: z.array(storedProfileSchema),
   carriers: z.array(carrierRuleSchema),
   messages: z.array(messageSchema),
@@ -120,7 +122,7 @@ export class StateStore {
         }
         this.journal('state', 'unreadable', (error as Error).message);
       }
-      return { version: 1, profiles: [], carriers: [], messages: [], calls: [], events: [], eventSeq: 0 };
+      return { version: 1, stateId: randomUUID(), profiles: [], carriers: [], messages: [], calls: [], events: [], eventSeq: 0 };
     }
   }
 

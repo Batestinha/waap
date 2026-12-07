@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import type { z } from 'zod';
 import {
   carrierRuleBodySchema,
   effectiveRule,
   LEASE_MAX_MS,
   SUPPORTED_TELEPHONY_PROTOCOLS,
+  type profilePatchSchema,
   type Call,
   type CarrierRule,
   type CarrierRuleBody,
@@ -824,7 +826,7 @@ export class TelephonyService {
     return profile;
   }
 
-  patchProfile(id: string, patch: { number?: string | null; carrier?: string | null; nickname?: string | null; overrides?: RuleOverrides; home?: true; updatedBy: string }): Profile {
+  patchProfile(id: string, patch: z.infer<typeof profilePatchSchema>): Profile {
     const profile = this.requireProfile(id);
     if (patch.number !== undefined && patch.number !== null) {
       const holder = this.store.profileByNumber(patch.number);
@@ -969,7 +971,9 @@ export class TelephonyService {
       card: { present: this.card.present, profiles: this.store.state.profiles.length, freeBytes: this.card.freeBytes },
       activeProfileId: this.activeProfile()?.id ?? null,
       busy: this.busy(),
-      holder: this.holder()
+      holder: this.holder(),
+      stateId: this.store.state.stateId,
+      lastEventSeq: this.store.state.eventSeq
     };
   }
 
