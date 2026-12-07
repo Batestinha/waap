@@ -31,6 +31,7 @@ import type { PluginExternalActionRegistry } from '../../pluginRuntime/runtime/p
 import { storedRegistrationIdentityIds } from '../../governance/authz/storedIntegrationScopeMembers';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { topomareDeploymentIntegration } from './http';
+import { crewServedAccounts, type CrewStanding } from '../../governance/crews/crewRoles';
 
 /**
  * The Topomare deployment's integrations of the account runtime: the gallery upload callback, website
@@ -68,6 +69,8 @@ export interface TopomareCreateInput {
   loadedPluginIds: ReadonlySet<string>;
   connectionOwnerId: string;
   managerLoaded: boolean;
+  /** This bot's place in its crew: a standby worker also serves its employer's communities for sign-in codes. */
+  crewStanding?: (() => Promise<CrewStanding>) | undefined;
 }
 
 export async function prepareTopomareDeployment(input: TopomarePrepareInput): Promise<DeploymentIntegrationPreparation> {
@@ -129,16 +132,37 @@ export async function createTopomareDeployment(
   const { config, loadedEnv, prisma, identityAddresses, transport, runtimeTransport, sensitiveMessages, i18n,
     pluginManager, pluginExternalActionRegistry, loadedPluginIds, connectionOwnerId, managerLoaded } = input;
   const { mfaTransport, mfaSendPathReady } = prepared as { mfaTransport: ReturnType<typeof sealMfaTransport> | undefined; mfaSendPathReady: boolean };
-    const registrationScopes = () => configuredRegistrationScopes({
+    const scopesOf = (manager: Pick<PluginManager, 'listEnabledScopes' | 'resolveConfig'>) => configuredRegistrationScopes({
       installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
       pluginLoaded: loadedPluginIds.has(connectionOwnerId),
-      listScopes: () => pluginManager.listEnabledScopes(connectionOwnerId),
+      listScopes: () => manager.listEnabledScopes(connectionOwnerId),
       resolveConfig: async scopeId => {
-        const { config: settings } = await pluginManager.resolveConfig(connectionOwnerId, scopeId);
+        const { config: settings } = await manager.resolveConfig(connectionOwnerId, scopeId);
         return managerLoaded ? settings : { ...settings, websiteAccountAccess: Array.isArray(settings.allowedCapabilities) &&
           settings.allowedCapabilities.some(id => id === 'account.registration.v1' || id === 'account.whatsapp-link.v1') };
       }
     });
+    // Crew failover (crewRoles.ts): a standby worker serves its employer's communities too, by the employer's own
+    // settings, so sign-in codes and registration keep working while the employer is down.
+    const registrationScopes = async () => {
+      const own = await scopesOf(pluginManager);
+      if (!input.crewStanding) return own;
+      let served: Awaited<ReturnType<typeof crewServedAccounts>>;
+      try {
+        served = await crewServedAccounts(prisma, await input.crewStanding());
+      } catch {
+        return own;
+      }
+      const result = [...own];
+      for (const account of served) {
+        const employerScopes = await scopesOf(pluginManager.readViewForAccount(account.whatsAppAccountId, account.bindingId))
+          .catch(() => []);
+        for (const scope of employerScopes) {
+          if (!result.some((existing) => existing.scopeId === scope.scopeId)) result.push(scope);
+        }
+      }
+      return result;
+    };
     const piwigoGalleryCallbackOidcConfig = piwigoGalleryCallbackOidcConfigFromAppConfig(config);
     const piwigoGalleryCallback = piwigoGalleryCallbackOidcConfig
       ? new PiwigoGalleryCallbackService({
@@ -210,9 +234,20 @@ export async function createTopomareDeployment(
           }
         })
       : undefined;
+    // Readiness is asked often (the crew relay every 2 s, every sign-in request): the scope list is reused for 10 s.
+    let readinessScopes: { at: number; value: Promise<unknown[]> } | undefined;
+    const registrationScopesForReadiness = (): Promise<unknown[]> => {
+      const at = Date.now();
+      if (!readinessScopes || at - readinessScopes.at >= 10_000) {
+        const value = registrationScopes();
+        readinessScopes = { at, value };
+        value.catch(() => { if (readinessScopes?.value === value) readinessScopes = undefined; });
+      }
+      return readinessScopes.value;
+    };
     const topomareMfaWhatsappTransportReady = topomareMfaWhatsappConfig
       ? async (): Promise<boolean> => {
-          if (!(await registrationScopes()).length) return false;
+          if (!(await registrationScopesForReadiness()).length) return false;
           const [status, account] = await Promise.all([
             runtimeTransport.getTransportStatus?.(),
             prisma.whatsAppAccount.findUnique({
@@ -267,6 +302,19 @@ export async function createTopomareDeployment(
     ...(topomareProviderSignInNotice ? { topomareProviderSignInNotice } : {}),
     ...(topomareBrowserRegistration ? { topomareBrowserRegistration } : {}),
     ...(topomareMfaWhatsapp ? { topomareMfaWhatsapp } : {}),
-    ...(topomareMfaWhatsappTransportReady ? { topomareMfaWhatsappTransportReady } : {})
+    ...(topomareMfaWhatsappTransportReady ? { topomareMfaWhatsappTransportReady } : {}),
+    // The crew role the relay fails over: sign-in codes (and the registration routes beside them) from this bot.
+    ...(topomareMfaWhatsapp && topomareMfaWhatsappTransportReady ? {
+      crewRoles: {
+        'login-codes': async () => {
+          try {
+            topomareMfaWhatsapp.releaseReadiness();
+          } catch {
+            return false;
+          }
+          return topomareMfaWhatsappTransportReady();
+        }
+      }
+    } : {})
   });
 }

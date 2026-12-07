@@ -38,6 +38,18 @@ describe('portable WABP host contract', () => {
     expect(unit).toContain('ExecStart=/usr/local/libexec/topomare-wabp-lifecycle-broker');
   });
 
+  it('ships the crew relay in the image and runs it unprivileged on loopback only', () => {
+    const dockerfile = read('Dockerfile');
+    const unit = read('ops/portability/systemd/topomare-wabp-crew-relay.service');
+
+    expect(dockerfile).toContain('-o /out/wabp-crew-relay ./cmd/wabp-crew-relay');
+    expect(dockerfile).toContain('COPY --from=whatsmeow-daemon /out/wabp-crew-relay /usr/local/bin/wabp-crew-relay');
+    expect(unit).toContain('ExecStart=/usr/local/libexec/topomare-wabp-crew-relay --config /etc/topomare/wabp/crew-relay.json');
+    expect(unit).toContain('DynamicUser=yes');
+    expect(unit).toContain('CapabilityBoundingSet=\n');
+    expect(unit).toContain('IPAddressDeny=any\nIPAddressAllow=localhost');
+  });
+
   it('has one release-gated, quiescence-proving backup path', () => {
     const production = read('docker-compose.production.yml');
     const coordinator = read('ops/release/image_manifest.py');

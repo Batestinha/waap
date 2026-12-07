@@ -206,3 +206,39 @@ An employer bot account can have worker accounts (Settings → **Bot crews**;
 
 Plugins see the crew through `operator.crewWorkers()` (see
 [Plugin runtime](plugin-runtime-v0.2.md#crews-and-host-contracts)).
+
+### Crew roles: failing over a service
+
+Some services other systems depend on belong to the crew, not to one bot. A
+deployment declares them as crew roles (`DeploymentIntegration.crewRoles`; the
+Topomare deployment has one, `login-codes`). Each account runtime answers
+`GET /.well-known/wabp-crew-role?role=<role>` with whether it can serve the
+role now and how much it should be preferred: the employer (or a bot without a
+crew) first, then a standby worker. A worker without the standby duty never
+serves a role.
+
+On the host, the crew relay (`wabp-crew-relay`, from
+`src/platform/transport/whatsmeow/cmd/wabp-crew-relay`, unit
+`ops/portability/systemd/topomare-wabp-crew-relay.service`) holds the role's fixed
+loopback port and asks every listed bot every 2 seconds:
+
+- it sends requests to the most preferred ready bot: the employer while it is
+  ready, otherwise a ready standby, at once;
+- it goes back to the employer only after it has been ready for 30 seconds;
+- it tries the next bot only when a request was certainly not taken: the
+  connection was refused, or the bot answered 503 with
+  `wabp-crew-retry: unclaimed`. Any other answer is passed on as it is, so a
+  login code is never sent twice;
+- it answers `/health` and `/.well-known/wabp-crew-relay` (who serves now)
+  itself, and refuses `/internal/`;
+- a file named after a bot's binding id in its drain directory takes that bot
+  out by hand.
+
+Its configuration (`/etc/topomare/wabp/crew-relay.json`, root-owned) lists the
+roles, each with its listen address and the bots in order, by binding id and
+loopback origin. A standby carries the role's own settings ahead of time on
+its own host port; for its readiness it also counts the employer's
+communities, read with the employer's own settings. When a standby serves a
+relayed request, Bot crews shows "Served login codes …" on it, and the audit
+log gets `runtime.crew.role_served_by_standby` once per stretch.
+

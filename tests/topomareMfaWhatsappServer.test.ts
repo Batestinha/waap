@@ -274,6 +274,8 @@ describe('account-runtime Topomare MFA WhatsApp route', () => {
     expect(response.statusCode).toBe(429);
     expect(response.json()).toEqual({ error: 'rate_limited' });
     expect(response.headers['retry-after']).toBe('42');
+    // The service took the request: the crew relay must not ask another bot.
+    expect(response.headers['wabp-crew-retry']).toBeUndefined();
   });
 
   it('rechecks sender transport authority after authentication and before body processing', async () => {
@@ -297,6 +299,8 @@ describe('account-runtime Topomare MFA WhatsApp route', () => {
     await server.close();
 
     expect(response.statusCode).toBe(503);
+    // Refused before any delivery claim: the crew relay may ask a standby instead.
+    expect(response.headers['wabp-crew-retry']).toBe('unclaimed');
     expect(receiver.authenticate).toHaveBeenCalledOnce();
     expect(receiver.releaseReadiness).toHaveBeenCalledOnce();
     expect(transportReady).not.toHaveBeenCalled();

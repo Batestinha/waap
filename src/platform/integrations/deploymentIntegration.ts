@@ -11,6 +11,11 @@ export interface DeploymentIntegration {
   registerRoutes?(server: FastifyInstance): void;
   /** Plugin action ids only this integration's own routes may trigger; the generic admin action route refuses them. */
   reservedActionIds?: readonly string[] | undefined;
+  /**
+   * Services the deployment depends on that a crew can fail over (crewRoles.ts): role name → whether this bot can
+   * serve it right now. The host's crew relay asks through the runtime's crew-role endpoint.
+   */
+  crewRoles?: Readonly<Record<string, () => Promise<boolean>>> | undefined;
 }
 
 /** Whatever a deployment integration set up early in startup, handed back to it when it is created. */

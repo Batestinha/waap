@@ -35,7 +35,9 @@ export const topomareDeploymentEnvShape = {
   TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT: z.coerce.number().int().min(1).max(1_000).default(5),
   TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: z.coerce.number().int().min(1).max(10_000).default(60),
   TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: z.coerce.number().int().min(60).max(3_600).default(600),
-  TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: z.coerce.number().int().min(500).max(3_000).default(2_500)
+  TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: z.coerce.number().int().min(500).max(3_000).default(2_500),
+  /** The sender is one of a crew's, behind the host's crew relay (which holds the attested loopback port). */
+  TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY: z.enum(['', 'true', 'false']).optional().default('').transform((value) => value === 'true')
 };
 
 const topomareDeploymentEnvSchema = z.object(topomareDeploymentEnvShape);
@@ -64,7 +66,8 @@ export const TOPOMARE_DEPLOYMENT_ENV_KEYS = [
   'TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT',
   'TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT',
   'TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS',
-  'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS'
+  'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS',
+  'TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY'
 ] as const satisfies readonly (keyof TopomareDeploymentEnv)[];
 
 /** Settings a configuration built by hand (tests, tools) may leave out. */
@@ -72,7 +75,8 @@ export type TopomareDeploymentOptionalKey =
   | 'TOPOMARE_CHATARCHIVE_MODE'
   | 'TOPOMARE_CHATARCHIVE_PUBLIC_URL'
   | 'TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID'
-  | 'TOPOMARE_CHATARCHIVE_SCOPE_IDS';
+  | 'TOPOMARE_CHATARCHIVE_SCOPE_IDS'
+  | 'TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY';
 
 export interface TopomareDeploymentSecrets {
   topomareWabpGalleryServiceOidcClientSecret: string;

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { deploymentBindingRoles } from '../../integrations/deploymentIntegrations';
+import { readCrewRoleServing } from './crewRoleServing';
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 /**
@@ -322,20 +323,25 @@ export class CrewRegistry {
     return result;
   }
 
-  private bindings() {
-    return this.db.runtimeBinding.findMany({
+  private async bindings() {
+    const rows = await this.db.runtimeBinding.findMany({
       where: { id: { startsWith: 'bot-' } },
       select: { id: true, displayName: true, desiredRunning: true, lastReadyAt: true,
         account: { select: { displayName: true, phoneNumber: true } },
         whatsAppSession: { select: { state: true } },
         config: { select: { configJson: true } } },
       orderBy: { id: 'asc' }
-    }).then((rows) => rows.map(({ config, whatsAppSession, ...binding }) => ({
+    });
+    // Crew failover: when a standby last served a crew role for its employer (crewRoles.ts).
+    const serving = await readCrewRoleServing(this.db, rows.map((row) => row.id)).catch(() => new Map<string, never[]>());
+    return rows.map(({ config, whatsAppSession, ...binding }) => ({
       ...binding,
       linked: String(whatsAppSession?.state) === 'READY',
-      // The deployment's sign-in code sender, from the bot's own settings (only one bot holds the role).
-      sendsLoginCodes: deploymentBindingRoles((config?.configJson ?? {}) as Record<string, unknown>).sendsLoginCodes
-    })));
+      // The deployment's sign-in code senders, from each bot's own settings: the employer, and a standby set up
+      // to stand in while the employer is down (the crew relay picks which one serves).
+      sendsLoginCodes: deploymentBindingRoles((config?.configJson ?? {}) as Record<string, unknown>).sendsLoginCodes,
+      servedRoles: serving.get(binding.id) ?? []
+    }));
   }
 
   private async requireBinding(bindingId: string) {

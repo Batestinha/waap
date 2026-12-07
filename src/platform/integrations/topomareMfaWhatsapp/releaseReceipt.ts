@@ -212,6 +212,8 @@ export function topomareMfaRuntimeConfigurationProjection(input: {
 }): unknown {
   return {
     accountRuntimeHostPort: input.config.accountRuntimeHostPort,
+    // Only a crew sender carries the key, so every receipt issued before crew failover keeps its digest.
+    ...(input.config.loopbackRelay ? { loopbackRelay: input.config.loopbackRelay } : {}),
     authorization: 'bearer-private-file',
     bearerTokenFile: input.config.bearerTokenFile,
     configGroupId: input.config.configGroupId,

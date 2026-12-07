@@ -1,0 +1,50 @@
+# Crew failover: holds each crew role's loopback address (login codes: 127.0.0.1:3220) and forwards to the
+# crew's employer, or to a ready standby worker while the employer is down. No secrets, no deployment knowledge;
+# see src/platform/transport/whatsmeow/internal/crewrelay and docs/account-runtime-isolation.md#crew-roles-failing-over-a-service.
+# A root-created file named after a binding id in /run/topomare-wabp-crew-relay/drain takes that bot out by hand.
+[Unit]
+Description=Topomare WABP crew relay (crew roles from the employer or a ready standby)
+After=network.target docker.service
+Wants=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+ExecStart=/usr/local/libexec/topomare-wabp-crew-relay --config /etc/topomare/wabp/crew-relay.json --drain-dir /run/topomare-wabp-crew-relay/drain
+RuntimeDirectory=topomare-wabp-crew-relay topomare-wabp-crew-relay/drain
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+Restart=always
+RestartSec=1s
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+MemoryMax=64M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

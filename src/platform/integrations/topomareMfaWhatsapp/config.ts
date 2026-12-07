@@ -29,8 +29,13 @@ export interface TopomareMfaWhatsappRuntimeConfig extends TopomareMfaWhatsappCon
   bearerTokenFile: string;
   fingerprintKeyFile: string;
   runtimeReceiptFile: string;
-  accountRuntimeHostPort: 3220;
+  /** 3220, the attested loopback port; or, behind the crew relay (which then holds 3220), the sender's own port. */
+  accountRuntimeHostPort: number;
+  loopbackRelay?: 'crew' | undefined;
 }
+
+/** The attested loopback port the deployment's gateway sends sign-in code requests to. */
+export const TOPOMARE_MFA_WHATSAPP_LOOPBACK_PORT = 3220;
 
 export function topomareMfaWhatsappConfigFromAppConfig(
   config: Pick<
@@ -44,6 +49,7 @@ export function topomareMfaWhatsappConfigFromAppConfig(
     | 'TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT'
     | 'TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS'
     | 'TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS'
+    | 'TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY'
     | 'ACCOUNT_RUNTIME_HOST_PORT'
     | 'BOT_INTERNAL_ADMIN_TOKEN'
     | 'BOT_INTERNAL_ADMIN_TOKEN_FILE'
@@ -119,7 +125,14 @@ export function topomareMfaWhatsappConfigFromAppConfig(
   if (config.TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT < config.TOPOMARE_MFA_WHATSAPP_RECIPIENT_LIMIT) {
     throw new Error('Topomare MFA WhatsApp account rate limit must not be lower than its recipient limit.');
   }
-  if (config.ACCOUNT_RUNTIME_HOST_PORT !== 3220) {
+  const viaCrewRelay = config.TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY === true;
+  const hostPort = config.ACCOUNT_RUNTIME_HOST_PORT;
+  if (viaCrewRelay) {
+    // The crew relay holds 3220 and forwards to the crew's senders on their own ports (crewRoles.ts).
+    if (hostPort === undefined || hostPort === TOPOMARE_MFA_WHATSAPP_LOOPBACK_PORT || hostPort < 1_024) {
+      throw new Error('A Topomare MFA WhatsApp sender behind the crew relay needs its own ACCOUNT_RUNTIME_HOST_PORT (not 3220).');
+    }
+  } else if (hostPort !== TOPOMARE_MFA_WHATSAPP_LOOPBACK_PORT) {
     throw new Error('Topomare MFA WhatsApp delivery requires ACCOUNT_RUNTIME_HOST_PORT=3220.');
   }
   return {
@@ -138,7 +151,8 @@ export function topomareMfaWhatsappConfigFromAppConfig(
     bearerTokenFile: bearerFile,
     fingerprintKeyFile: fingerprintFile,
     runtimeReceiptFile: receiptFile,
-    accountRuntimeHostPort: 3220
+    accountRuntimeHostPort: viaCrewRelay ? hostPort! : TOPOMARE_MFA_WHATSAPP_LOOPBACK_PORT,
+    ...(viaCrewRelay ? { loopbackRelay: 'crew' as const } : {})
   };
 }
 

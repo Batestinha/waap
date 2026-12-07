@@ -80,6 +80,7 @@ import {
 } from '../../platform/outbox/outboxDeliveryQueue';
 import { CrewPrivateDelivery } from '../../platform/governance/crews/crewPrivateDelivery';
 import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
+import { cachedCrewStanding, CrewRoleServingRecorder } from '../../platform/governance/crews/crewRoles';
 import { commandsLeftToAnotherBot } from '../../platform/governance/commandsLeftToAnotherBot';
 import { operatorBotsOf } from '../../platform/governance/operatorBots';
 import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
@@ -980,9 +981,11 @@ async function main(): Promise<void> {
     callAccessService: (pluginId, serviceId, scopeId, feature) => pluginServiceRegistry.forPlugin(pluginId)
       .call<{ allowed: boolean; noticeTemplate?: string }>({ serviceId, method: 'resolve', scopeId, input: { feature } })
   });
+  // Crew failover: where this bot stands in its crew decides whether the crew relay sends it a role's requests.
+  const crewStanding = cachedCrewStanding(prisma, config.RUNTIME_BINDING_ID);
   const deploymentIntegrations = await createDeploymentIntegrations(deploymentPreparation, {
     config, loadedEnv, prisma, identityAddresses, transport, runtimeTransport, sensitiveMessages, i18n, pluginManager,
-    pluginExternalActionRegistry, loadedPluginIds, connectionOwnerId, managerLoaded
+    pluginExternalActionRegistry, loadedPluginIds, connectionOwnerId, managerLoaded, crewStanding
   });
   const chatArchiveWeb = chatArchiveWebConfig ? {
     service: new ChatArchiveWebService({ db: prisma, archive: chatArchive, exporter: chatArchiveExporter,
@@ -1526,6 +1529,11 @@ async function main(): Promise<void> {
     config,
     ...(chatArchiveWeb ? { chatArchiveWeb } : {}),
     deploymentIntegrations,
+    crew: {
+      bindingId: config.RUNTIME_BINDING_ID,
+      standing: crewStanding,
+      serving: new CrewRoleServingRecorder(prisma, new PrismaAuditLogger(prisma), config.RUNTIME_BINDING_ID)
+    },
     runtimeStatus: () => runtimeStatusSnapshot({
       current: runtimeStatus,
       pluginRuntime: activePluginRuntime.snapshot(),

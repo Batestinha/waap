@@ -41,6 +41,7 @@ import {
   TOPOMARE_MFA_RUNTIME_READINESS_HOST,
   TOPOMARE_MFA_RUNTIME_READINESS_PATH
 } from '../topomareMfaWhatsapp/releaseReceipt';
+import { CREW_RETRY_HEADER, CREW_RETRY_UNCLAIMED } from '../../governance/crews/crewRoles';
 
 /** The Topomare deployment's routes on the account runtime's internal HTTP server (moved from httpServer.ts). */
 export interface TopomareDeploymentServices {
@@ -50,6 +51,8 @@ export interface TopomareDeploymentServices {
   topomareBrowserRegistration?: TopomareBrowserRegistrationService | undefined;
   topomareMfaWhatsapp?: TopomareMfaWhatsappService | undefined;
   topomareMfaWhatsappTransportReady?: (() => Promise<boolean>) | undefined;
+  /** Crew roles this bot can serve (see DeploymentIntegration.crewRoles). */
+  crewRoles?: Readonly<Record<string, () => Promise<boolean>>> | undefined;
 }
 
 /** The Topomare deployment as one integration of the account runtime, from whichever of its services are configured. */
@@ -58,7 +61,8 @@ export function topomareDeploymentIntegration(services: TopomareDeploymentServic
     id: 'topomare',
     // The gallery's upload observation arrives only through its authenticated callback route.
     reservedActionIds: [PIWIGO_ALBUM_UPLOAD_OBSERVED_ACTION],
-    registerRoutes: (server) => registerTopomareDeploymentRoutes(server, services)
+    registerRoutes: (server) => registerTopomareDeploymentRoutes(server, services),
+    ...(services.crewRoles ? { crewRoles: services.crewRoles } : {})
   };
 }
 
@@ -232,6 +236,8 @@ function registerTopomareMfaWhatsappRoute(
       if (error instanceof TopomareMfaWhatsappAuthenticationError) {
         return reply.code(401).send({ error: 'unauthorized' });
       }
+      // Refused before the service took the request (no delivery claimed): the crew relay may ask another bot.
+      if (!serviceOwnedRequests.has(request)) void reply.header(CREW_RETRY_HEADER, CREW_RETRY_UNCLAIMED);
       if (error instanceof TopomareMfaWhatsappHttpError) {
         if (error.retryAfterSeconds !== undefined) {
           void reply.header('retry-after', String(error.retryAfterSeconds));

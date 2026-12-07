@@ -13,7 +13,8 @@ import { ScopeTransferPage } from '../groups/ScopeTransferPage';
  * dangerous and ask for their reason in the confirmation itself.
  */
 type Binding = { id: string; displayName: string | null; desiredRunning?: boolean; lastReadyAt?: string | null; linked?: boolean;
-  sendsLoginCodes?: boolean; account?: { displayName: string | null; phoneNumber: string | null } | null };
+  sendsLoginCodes?: boolean; account?: { displayName: string | null; phoneNumber: string | null } | null;
+  servedRoles?: Array<{ role: string; since: string; lastAt: string }> };
 type Gap = { chatId: string; displayName: string; state: 'known' | 'unknown'; member: boolean; admin: boolean; checkedAt: string | null };
 type Readiness = { running: boolean; lastReadyAt: string | null; ready: boolean; configDrift: string[];
   groups: { total: number; member: number; admin: number; unknown: number; gaps: Gap[] } };
@@ -38,12 +39,22 @@ async function run<T>(id: string, body: Record<string, unknown>): Promise<T> {
   return response.result;
 }
 
-function BotTags(props: { binding: Binding | null | undefined; running?: boolean | undefined }): ReactElement {
+const ROLE_NAMES: Record<string, string> = { 'login-codes': 'login codes' };
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+function BotTags(props: { binding: Binding | null | undefined; running?: boolean | undefined; standby?: boolean | undefined }): ReactElement {
   const running = props.running ?? props.binding?.desiredRunning ?? false;
+  // A standby's latest stand-in for its employer in the last 24 h (the crew relay sent it the role's requests).
+  const recent = (props.binding?.servedRoles ?? []).filter(served => Date.now() - Date.parse(served.lastAt) < 86_400_000);
   return <Space size={4} wrap>
     <Tag color={running ? 'success' : 'default'}>{running ? 'Running' : 'Stopped'}</Tag>
     {props.binding?.linked === false ? <Tag color="warning">Not linked</Tag> : null}
-    {props.binding?.sendsLoginCodes ? <Tooltip title="This bot sends the deployment's sign-in codes."><Tag color="purple">Sends login codes</Tag></Tooltip> : null}
+    {props.binding?.sendsLoginCodes ? (props.standby
+      ? <Tooltip title="Set up to send the deployment's sign-in codes while the employer is down; the crew relay switches by itself."><Tag color="purple">Stands in for login codes</Tag></Tooltip>
+      : <Tooltip title="This bot sends the deployment's sign-in codes."><Tag color="purple">Sends login codes</Tag></Tooltip>) : null}
+    {recent.map(served => <Tooltip key={served.role} title={`Stood in for the employer from ${when(served.since)} to ${when(served.lastAt)}.`}>
+      <Tag color="orange">Served {ROLE_NAMES[served.role] ?? served.role} {when(served.lastAt)}</Tag>
+    </Tooltip>)}
   </Space>;
 }
 
@@ -121,7 +132,7 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
                 <Tag>Worker</Tag>
                 {readiness.ready ? <Tag color="green">Ready to take over</Tag> : <Tag color="orange">Not ready</Tag>}
               </Space>
-              <BotTags binding={worker.binding} running={readiness.running} />
+              <BotTags binding={worker.binding} running={readiness.running} standby={worker.duties.includes('standby')} />
               <Typography.Text type="secondary">
                 In the employer's groups: member {readiness.groups.member}/{readiness.groups.total} · admin {readiness.groups.admin}/{readiness.groups.total}
                 {readiness.groups.unknown ? ` · not checked yet ${readiness.groups.unknown}` : ''}
@@ -172,7 +183,9 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
               href={`${CREWS_PATH}?tab=move&runtimeBindingId=${encodeURIComponent(crew.employerBindingId)}&scopeId=${encodeURIComponent(community.id)}&toBindingId=${encodeURIComponent(workerId ?? '')}`}>Move</Button>]}>
               {community.name}</List.Item>} /> : 'Every community now runs on the worker.' },
           { title: 'Platform roles', description: crew.employer?.sendsLoginCodes
-            ? <Alert type="warning" showIcon message={`${nameOf(crew.employer)} sends the deployment's sign-in codes. Move the login-code sender to ${nameOf(worker?.binding)} before stopping it.`} />
+            ? worker?.binding?.sendsLoginCodes
+              ? <Alert type="info" showIcon message={`${nameOf(worker.binding)} already stands in for the deployment's sign-in codes: the crew relay sends them from it while ${nameOf(crew.employer)} is down.`} />
+              : <Alert type="warning" showIcon message={`${nameOf(crew.employer)} sends the deployment's sign-in codes. Move the login-code sender to ${nameOf(worker?.binding)} before stopping it.`} />
             : 'The employer holds no platform role the worker would need.' },
           { title: 'Make it the employer', description: <Tooltip title={left ? 'Move every community first.' : undefined}>
             <Button type="primary" icon={<ArrowRightLeft size={16} />} disabled={!worker || left > 0} loading={busy === 'crew.employer.swap'}

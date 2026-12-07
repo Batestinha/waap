@@ -19,6 +19,20 @@ import {
 } from '../../platform/transport/providerRegistry';
 import { transportFeatureMethodNames } from '../../platform/transport/capabilities';
 import type { PluginRuntimeActivationSnapshot } from '../../platform/pluginRuntime/runtime/pluginRuntimeActivationSession';
+import {
+  CREW_RELAY_HEADER,
+  CREW_ROLE_ENDPOINT_PATH,
+  crewRoleStatus,
+  type CrewRoleServingRecorder,
+  type CrewStanding
+} from '../../platform/governance/crews/crewRoles';
+
+/** This bot's place in its crew, for the crew relay's health checks and the record of a standby serving (crewRoles.ts). */
+export interface RuntimeCrewInput {
+  bindingId: string;
+  standing: () => Promise<CrewStanding>;
+  serving?: Pick<CrewRoleServingRecorder, 'served'> | undefined;
+}
 
 const runtimeActionParamsSchema = z.object({
   actionId: z.string().min(1)
@@ -91,9 +105,11 @@ export function createServer(input: {
   chatArchiveWeb?: Parameters<typeof registerChatArchiveWebRoute>[1] | undefined;
   /** A deployment's own integrations (deploymentIntegrations.ts); they add their routes here. */
   deploymentIntegrations?: readonly DeploymentIntegration[] | undefined;
+  crew?: RuntimeCrewInput | undefined;
 }) {
   const server = fastify({ logger: false });
   void server.register(cors);
+  registerCrewRoleRoutes(server, input.crew, input.deploymentIntegrations ?? []);
 
   server.get('/health', async () => ({
     ok: true,
@@ -175,6 +191,36 @@ export function createServer(input: {
   for (const integration of input.deploymentIntegrations ?? []) integration.registerRoutes?.(server);
   if (input.chatArchiveWeb) registerChatArchiveWebRoute(server, input.chatArchiveWeb);
   return server;
+}
+
+/**
+ * The crew relay's health check (`GET /.well-known/wabp-crew-role?role=<role>`): whether this bot can serve a crew
+ * role now and how much the relay should prefer it. A request the relay forwarded carries its header; a standby that
+ * serves one records it (best effort, never in the request's way).
+ */
+function registerCrewRoleRoutes(
+  server: FastifyInstance,
+  crew: RuntimeCrewInput | undefined,
+  integrations: readonly DeploymentIntegration[]
+): void {
+  const roles = new Map<string, () => Promise<boolean>>();
+  for (const integration of integrations) {
+    for (const [role, ready] of Object.entries(integration.crewRoles ?? {})) roles.set(role, ready);
+  }
+  server.get(CREW_ROLE_ENDPOINT_PATH, async (request, reply) => {
+    const role = (request.query as { role?: unknown } | undefined)?.role;
+    const roleReady = typeof role === 'string' ? roles.get(role) : undefined;
+    void reply.header('cache-control', 'no-store');
+    if (!crew || typeof role !== 'string' || !roleReady) return reply.code(404).send({ error: 'unknown_role' });
+    return reply.code(200).send(await crewRoleStatus({ bindingId: crew.bindingId, role, standing: crew.standing, roleReady }));
+  });
+  if (!crew?.serving) return;
+  const serving = crew.serving;
+  server.addHook('onRequest', async (request) => {
+    const role = request.headers[CREW_RELAY_HEADER];
+    if (typeof role !== 'string' || !roles.has(role)) return;
+    void crew.standing().then((standing) => serving.served(role, standing)).catch(() => undefined);
+  });
 }
 
 export function defaultRuntimeStatus(config: AppConfig): RuntimeStatus {

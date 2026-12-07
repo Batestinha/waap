@@ -173,6 +173,11 @@ if "config" in remaining:
             if name.startswith("TOPOMARE_MFA_WHATSAPP_")
             and not name.endswith("_HOST_FILE")
         })
+        # Like docker-compose.topomare-mfa.yml: a sender always renders the crew relay flag (default false).
+        if any(name.startswith("TOPOMARE_MFA_WHATSAPP_") for name in bot_environment):
+            bot_environment["TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY"] = (
+                bot_environment.get("TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY") or "false"
+            )
         for source_name, target in (
             ("TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_HOST_FILE", "/run/wabp-topomare-mfa/bearer-token"),
             ("TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_HOST_FILE", "/run/wabp-topomare-mfa/fingerprint-key"),
@@ -377,6 +382,7 @@ raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
       '# ${TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT:-60}',
       '# ${TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS:-600}',
       '# ${TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS:-2500}',
+      '# ${TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY:-false}',
       '# ${EVENT_CALENDAR_PUBLICATION_MODE:-legacy}',
       '# ${PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE:-}',
       '# ${WORKSPACE_CONNECTOR_BASE_URL:-}',
@@ -929,14 +935,15 @@ test('emits only an exact account-scoped Topomare MFA release receipt and Compos
   await writeFile(fingerprintPath, fingerprintKey, { mode: 0o440 });
   await Promise.all([chmod(bearerPath, 0o440), chmod(fingerprintPath, 0o440)]);
 
-  const writeMfaEnv = async (receiptPath, receiverGid = configGid) => {
+  const writeMfaEnv = async (receiptPath, receiverGid = configGid, crewHostPort = undefined) => {
     await writeFile(envPath, [
       'COMPOSE_INFRA_MODE=external',
       'WHATSAPP_SESSION_ID=session-a',
       'RUNTIME_BINDING_ID=binding-a',
       'WHATSAPP_ACCOUNT_ID=account-a',
       'APP_PORT=3220',
-      'ACCOUNT_RUNTIME_HOST_PORT=3220',
+      `ACCOUNT_RUNTIME_HOST_PORT=${crewHostPort ?? 3220}`,
+      ...(crewHostPort ? ['TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY=true'] : []),
       'WABP_BOT_NETWORK_ALIAS=wabp-binding-a-bot',
       'APP_BASE_URL=http://wabp-binding-a-bot:3220',
       'DATABASE_URL=postgresql://wa_bot:secret@wabp-shared-postgres:5432/wa_bot',
@@ -1009,7 +1016,7 @@ test('emits only an exact account-scoped Topomare MFA release receipt and Compos
     .update('\0')
     .update(fingerprintKey)
     .digest('hex');
-  assert.equal(receipt.configurationSha256, canonicalSha256({
+  const expectedConfiguration = {
     accountRuntimeHostPort: 3220,
     authorization: 'bearer-private-file',
     bearerTokenFile: '/run/wabp-topomare-mfa/bearer-token',
@@ -1039,6 +1046,48 @@ test('emits only an exact account-scoped Topomare MFA release receipt and Compos
     successStatus: 204,
     whatsAppAccountId: 'account-a',
     whatsAppSessionId: 'session-a'
+  };
+  assert.equal(receipt.configurationSha256, canonicalSha256(expectedConfiguration));
+
+  // Crew failover: a sender behind the crew relay (which holds 3220) keeps its own port, only when the relay lists it.
+  const crewUrl = 'https://mfa-delivery.internal.topomare.de/v1/whatsapp/topomare-login-otp';
+  const crewRelayConfig = path.join(f.root, 'crew-relay.json');
+  const writeCrewRelay = async (origin) => {
+    await writeFile(crewRelayConfig, JSON.stringify({
+      schemaVersion: 1,
+      roles: [{ role: 'login-codes', listen: '127.0.0.1:3220', candidates: [{ bindingId: 'binding-a', origin }] }]
+    }), { mode: 0o644 });
+    await chmod(crewRelayConfig, 0o644);
+  };
+  const crewEnvironment = { WABP_CREW_RELAY_CONFIG_FILE: crewRelayConfig };
+  const missingRelayReceipt = path.join(f.root, 'crew-missing-relay-receipt.json');
+  await writeMfaEnv(missingRelayReceipt, configGid, 3225);
+  const missingRelay = invoke(f, receiptArgs(missingRelayReceipt, crewUrl), crewEnvironment);
+  assert.notEqual(missingRelay.status, 0);
+  assert.match(missingRelay.stderr, /crew relay configuration .* is missing/iu);
+  const unlistedReceipt = path.join(f.root, 'crew-unlisted-receipt.json');
+  await writeMfaEnv(unlistedReceipt, configGid, 3225);
+  await writeCrewRelay('http://127.0.0.1:3226');
+  const unlisted = invoke(f, receiptArgs(unlistedReceipt, crewUrl), crewEnvironment);
+  assert.notEqual(unlisted.status, 0);
+  assert.match(unlisted.stderr, /does not forward login codes/iu);
+  const crewOnRelayPortReceipt = path.join(f.root, 'crew-relay-port-receipt.json');
+  await writeMfaEnv(crewOnRelayPortReceipt, configGid, 3220);
+  const crewOnRelayPort = invoke(f, receiptArgs(crewOnRelayPortReceipt, crewUrl), crewEnvironment);
+  assert.notEqual(crewOnRelayPort.status, 0);
+  assert.match(crewOnRelayPort.stderr, /needs its own host port/iu);
+  const crewReceiptPath = path.join(f.root, 'crew-runtime-release-receipt.json');
+  await writeMfaEnv(crewReceiptPath, configGid, 3225);
+  await writeCrewRelay('http://127.0.0.1:3225');
+  const crewEmitted = invoke(f, receiptArgs(crewReceiptPath, crewUrl), crewEnvironment);
+  assert.equal(crewEmitted.status, 0, crewEmitted.stderr);
+  const crewReceipt = JSON.parse(await readFile(crewReceiptPath, 'utf8'));
+  assert.equal(crewReceipt.loopbackOrigin, 'http://127.0.0.1:3220');
+  assert.equal(crewReceipt.configurationSha256, canonicalSha256({
+    ...expectedConfiguration,
+    accountRuntimeHostPort: 3225,
+    loopbackRelay: 'crew',
+    runtimeReceiptFile: '/run/wabp-topomare-mfa/runtime-release-receipt.json'
   }));
 
   const canonicalReceiptPath = path.join(f.root, 'canonical-runtime-release-receipt.json');

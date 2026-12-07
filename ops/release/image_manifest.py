@@ -71,6 +71,11 @@ MFA_RUNTIME_CONFIG_PLAN_NAME_RE = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9._-]{2,127}\.json$"
 )
 MFA_RUNTIME_RECEIPT_PRODUCTION_ROOT = Path("/srv/topomare-private/wabp")
+# Crew failover (USER 12-07): the host's crew relay holds the attested loopback port and forwards to the crew's
+# senders on their own ports. A sender may leave 3220 only when this root-owned file lists it for login codes.
+MFA_LOOPBACK_PORT = "3220"
+CREW_RELAY_CONFIG_PRODUCTION_FILE = Path("/etc/topomare/wabp/crew-relay.json")
+CREW_RELAY_LOGIN_CODES_ROLE = "login-codes"
 MFA_RUNTIME_RECEIPT_NAME_RE = re.compile(
     r"^mfa-sender-runtime-release(?:[A-Za-z0-9._-]*)\.json$"
 )
@@ -2810,7 +2815,26 @@ def mfa_sender_configuration(
                 continue
             fail("Topomare MFA WhatsApp host files must not live in PIWIGO_WABP_CONFIG_DIR.")
     host_port = required_account_value(account_values, "ACCOUNT_RUNTIME_HOST_PORT")
-    if host_port != "3220":
+    via_crew_relay_raw = account_values.get("TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY", "").strip()
+    if via_crew_relay_raw not in ("", "true", "false"):
+        fail("TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY must be true or false.")
+    via_crew_relay = via_crew_relay_raw == "true"
+    if via_crew_relay:
+        if (
+            re.fullmatch(r"[1-9][0-9]{3,4}", host_port) is None
+            or int(host_port, 10) > 65_535
+            or host_port == MFA_LOOPBACK_PORT
+        ):
+            fail(
+                "A WABP MFA sender behind the crew relay needs its own host port "
+                "(1024-65535, not 3220)."
+            )
+        require_crew_relay_sender(
+            required_account_value(account_values, "RUNTIME_BINDING_ID"),
+            host_port,
+            release_mode,
+        )
+    elif host_port != MFA_LOOPBACK_PORT:
         fail("The attested WABP MFA sender account runtime must use host port 3220.")
 
     def bounded_integer(name: str, default: int, minimum: int, maximum: int) -> int:
@@ -2840,7 +2864,9 @@ def mfa_sender_configuration(
         "TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS", 2_500, 500, 3_000
     )
     return {
-        "accountRuntimeHostPort": 3220,
+        "accountRuntimeHostPort": int(host_port, 10),
+        # Only a crew sender carries the key: receipts issued before crew failover keep their digest.
+        **({"loopbackRelay": "crew"} if via_crew_relay else {}),
         "authorization": "bearer-private-file",
         "bearerTokenFile": bearer_file,
         "configGroupId": config_gid,
@@ -2880,6 +2906,53 @@ def mfa_sender_configuration(
             account_values, "WHATSAPP_SESSION_ID"
         ),
     }
+
+
+def crew_relay_config_file(release_mode: str) -> Path:
+    if release_mode == "production":
+        return CREW_RELAY_CONFIG_PRODUCTION_FILE
+    override = os.environ.get("WABP_CREW_RELAY_CONFIG_FILE", "").strip()
+    return Path(override) if override else CREW_RELAY_CONFIG_PRODUCTION_FILE
+
+
+def require_crew_relay_sender(binding_id: str, host_port: str, release_mode: str) -> None:
+    """A crew sender must be one the relay on 127.0.0.1:3220 forwards login codes to, on this exact port."""
+    path = crew_relay_config_file(release_mode)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        fail(f"The crew relay configuration {path} is missing.")
+    if not stat.S_ISREG(info.st_mode):
+        fail("The crew relay configuration must be a regular file.")
+    if info.st_mode & 0o022:
+        fail("The crew relay configuration must not be group- or world-writable.")
+    if release_mode == "production" and info.st_uid != 0:
+        fail("The production crew relay configuration must be owned by root.")
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        fail(f"The crew relay configuration is unreadable: {error}")
+    roles = document.get("roles") if isinstance(document, dict) else None
+    if document.get("schemaVersion") != 1 or not isinstance(roles, list):
+        fail("The crew relay configuration has an unexpected shape.")
+    origin = f"http://127.0.0.1:{host_port}"
+    for role in roles:
+        if (
+            isinstance(role, dict)
+            and role.get("role") == CREW_RELAY_LOGIN_CODES_ROLE
+            and role.get("listen") == f"127.0.0.1:{MFA_LOOPBACK_PORT}"
+            and any(
+                isinstance(candidate, dict)
+                and candidate.get("bindingId") == binding_id
+                and candidate.get("origin") == origin
+                for candidate in role.get("candidates", [])
+            )
+        ):
+            return
+    fail(
+        "The crew relay does not forward login codes from 127.0.0.1:3220 to this "
+        "binding on its host port."
+    )
 
 
 def validate_existing_mfa_sender_receipt(
@@ -3470,6 +3543,9 @@ def validate_mfa_sender_compose_mounts(
             "TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS": account_values.get(
                 "TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS", "2500"
             ),
+            "TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY": account_values.get(
+                "TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY", ""
+            ).strip() or "false",
         }
         if mfa_environment != set(expected_environment):
             fail("Rendered account bot MFA receiver environment is not exact.")

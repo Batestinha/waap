@@ -23,7 +23,9 @@ RUN go test ./... \
   && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -buildid=' \
     -o /out/wabp-whatsmeow-daemon ./cmd/wabp-whatsmeow-daemon \
   && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -buildid=' \
-    -o /out/wabp-lifecycle-broker ./cmd/wabp-lifecycle-broker
+    -o /out/wabp-lifecycle-broker ./cmd/wabp-lifecycle-broker \
+  && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -buildid=' \
+    -o /out/wabp-crew-relay ./cmd/wabp-crew-relay
 RUN mkdir -p /out/compatibility \
   && CGO_ENABLED=0 go test -c -trimpath -ldflags='-s -w' -o /out/compatibility/daemon.test ./internal/daemon \
   && (cd internal/third_party/whatsmeow && CGO_ENABLED=0 go test -c -trimpath -ldflags='-s -w' -o /out/compatibility/vendor.test .)
@@ -131,6 +133,8 @@ COPY src ./src
 COPY --chmod=0644 src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json ./src/platform/integrations/piwigoGalleryCallback/contracts/upload-only-boundary.v1.json
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-whatsmeow-daemon
 COPY --from=whatsmeow-daemon /out/wabp-lifecycle-broker /usr/local/bin/wabp-lifecycle-broker
+# The host's crew relay (crew failover); installed from the released image, never run inside it.
+COPY --from=whatsmeow-daemon /out/wabp-crew-relay /usr/local/bin/wabp-crew-relay
 COPY --from=whatsmeow-daemon /out/compatibility/ /usr/local/lib/wabp-compatibility/
 
 RUN npm run prisma:generate \

@@ -15,6 +15,18 @@ Sending login codes is a role of one account (the sender, on host port `3220`).
 account, so move the sender role first (see
 [Moving a community](account-runtime-isolation.md#moving-a-community-to-another-account)).
 
+With crew failover, the sender is a crew role (`login-codes`, see
+[Crew roles](account-runtime-isolation.md#crew-roles-failing-over-a-service)):
+the host's crew relay holds `127.0.0.1:3220` and forwards to the employer,
+or to a ready standby while the employer is down. Each crew sender then sets
+`TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY=true` and its own
+`ACCOUNT_RUNTIME_HOST_PORT` (not 3220), and has its own receipt. The receipt's
+loopback origin stays `http://127.0.0.1:3220`; its configuration digest
+covers the sender's own port and `loopbackRelay: "crew"`. `image_manifest.py`
+refuses a relayed sender that the relay configuration does not list on that
+port, and the release check asks each sender for its readiness on its own
+port. Keycloak and the gateway don't change.
+
 ## Network boundary
 
 Production Keycloak calls the canonical private TLS URL:

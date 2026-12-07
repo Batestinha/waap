@@ -55,6 +55,26 @@ describe('Topomare MFA WhatsApp configuration', () => {
     });
   });
 
+  it('lets a crew sender behind the crew relay keep its own port, and only then', () => {
+    const file = secretFile('dedicated-receiver-token-with-entropy-1234', 0o440);
+    const fingerprintFile = secretFile('stable_fingerprint_key_abcdefghijklmnopqrstuvwxyz', 0o440);
+    const sender = (port: number, viaCrewRelay?: string) => topomareMfaWhatsappConfigFromAppConfig(parseAppConfigInput({
+      ...baseConfig(),
+      ACCOUNT_RUNTIME_HOST_PORT: port,
+      ...(viaCrewRelay === undefined ? {} : { TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY: viaCrewRelay }),
+      TOPOMARE_MFA_WHATSAPP_BEARER_TOKEN_FILE: file,
+      TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: fingerprintFile,
+      TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '/run/wabp/mfa-runtime-receipt.json'
+    }));
+
+    expect(sender(3225, 'true')).toMatchObject({ accountRuntimeHostPort: 3225, loopbackRelay: 'crew' });
+    expect(sender(3220, 'false')).not.toHaveProperty('loopbackRelay');
+    expect(() => sender(3225)).toThrow(/requires ACCOUNT_RUNTIME_HOST_PORT=3220/u);
+    expect(() => sender(3225, 'false')).toThrow(/requires ACCOUNT_RUNTIME_HOST_PORT=3220/u);
+    expect(() => sender(3220, 'true')).toThrow(/needs its own ACCOUNT_RUNTIME_HOST_PORT/u);
+    expect(() => sender(3225, 'yes')).toThrow();
+  });
+
   it('rejects public permissions, non-ASCII bytes, and an account limit below the recipient limit', () => {
     const publicFile = secretFile('dedicated-receiver-token-with-entropy-1234', 0o644);
     expect(() => parseAppConfigInput({

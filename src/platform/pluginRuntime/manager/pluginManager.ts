@@ -2965,6 +2965,14 @@ export class PluginManager {
     return this.manifests.find((manifest) => manifest.pluginId === pluginId);
   }
 
+  /**
+   * Another account's plugin settings, read with this runtime's plugin manifests: a crew standby uses it to serve
+   * its employer's communities for crew roles (crewRoles.ts). Only for reads such as listEnabledScopes and resolveConfig.
+   */
+  readViewForAccount(whatsAppAccountId: string, runtimeBindingId: string): Pick<PluginManager, 'listEnabledScopes' | 'resolveConfig'> {
+    return new PluginManager(this.db, this.manifests, this.audit, { ...this.options, whatsAppAccountId, runtimeBindingId });
+  }
+
   private async withRuntimeActivation(
     result: PluginLifecycleSummary,
     reason: PluginRuntimeActivationReason,
