@@ -156,7 +156,8 @@ async function journey(native: boolean) {
     }
     async function mode(page: Page, label: string) {
       const menu = await page.$('[aria-label^="WhatsApp interaction mode:"]');
-      if (menu) { await menu.click(); await page.locator('::-p-text(' + label + ')').click(); }
+      // The menu's own item: a narrow window keeps the current mode's name in the button, hidden (12-07).
+      if (menu) { await menu.click(); await page.locator('.whatsapp-web-mode-menu-item ::-p-text(' + label + ')').click(); }
       else await page.locator('.ant-segmented ::-p-text(' + label + ')').click();
     }
     const page = await client.newPage();
