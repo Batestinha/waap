@@ -23,11 +23,11 @@ provenance entry, dependency path, and contract tests.
 
 ## Shared archive browser
 
-Current: `topomare-archive-ui-0.1.18.c5c2ff42e175.tgz`, built from Platform
-`9046de540e92fb0895de7ea157305533fb7d3b05` (the operator menu loads actions
-for every message type and the archive offers sticker delivery).
+Current: `topomare-archive-ui-0.1.19.605ea6c81982.tgz`, built from Platform
+`c0f3cf090265d39f2ac2c34556c12205341786d1` (an open chat checks at once when
+the host says a message is on its way; see Archive UI 0.1.19 below).
 
-SHA-256: `c5c2ff42e1758f899d57faf6f647de3c4348b1707d36e811c5aeabc638b00d56`.
+SHA-256: `605ea6c81982710023ea6157e3804fa07a3f8e4744aab4e08c77d6f8a11d9b7f`.
 The shared reader supplies message previews, cached conversation photos, and
 persisted pointer/keyboard resizing as well as community and retired nesting.
 
@@ -72,3 +72,18 @@ SHA-256: `cb2d5c2280dfa4efb9335e8db77a55fd2e38daf2510fb81e8f4a7cf622b4f84f`.
 - SHA-256: `ef93a5b774533216936258b52d0f3ab6072a889b6a9618c02531a777c4fba321`
 - Upstream: `Batestinha/topomare-platform` at `cf106e9f85c6354a60e93d0e176b575519370927`
 - An open chat replaces a bubble when its reaction or text changes, drops a removed reaction line, and inserts an edit or poll vote at the live edge.
+
+## Archive UI 0.1.18 operator menu
+
+- Artifact: `topomare-archive-ui-0.1.18.c5c2ff42e175.tgz`
+- SHA-256: `c5c2ff42e1758f899d57faf6f647de3c4348b1707d36e811c5aeabc638b00d56`
+- Upstream: `Batestinha/topomare-platform` at `9046de540e92fb0895de7ea157305533fb7d3b05`
+- The operator menu loads actions for every message type and the archive offers sticker delivery.
+
+## Archive UI 0.1.19
+
+- Artifact: `topomare-archive-ui-0.1.19.605ea6c81982.tgz`
+- SHA-256: `605ea6c81982710023ea6157e3804fa07a3f8e4744aab4e08c77d6f8a11d9b7f`
+- Upstream: `Batestinha/topomare-platform` at `c0f3cf090265d39f2ac2c34556c12205341786d1`
+- `features.arrivalSignal` lets the host say a message is on its way. The open chat then checks at once and after 0.5, 1, 2, 4 and 8 s, instead of at its idle cadence of up to a minute. The console's composers signal each queued send.
+- Same build recipe as above. Rebuilding 9046de54 with it reproduces `c5c2ff42e175` byte for byte.

@@ -1,5 +1,6 @@
 import { MessageComposer } from '../whatsapp/MessageComposer';
 import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
+import { createArrivalSignal, type ArrivalSignal } from '../whatsapp/arrivalSignal';
 import { ArchiveBrowser, archiveCopy, type ArchiveAdapter, type ArchiveLanguage, type MessageMenuLoader } from '@topomare/archive-ui';
 import '@topomare/archive-ui/styles.css';
 import { z } from 'zod';
@@ -78,12 +79,15 @@ const archiveUpdatePageSchema = z.object({
   activity: z.object({ at: z.string().datetime(), key: z.string().min(1).max(200) }).optional()
 });
 
-export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
+export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; arrivalSignal?: ArrivalSignal; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
   const conversation = useRef(props.conversation);
   conversation.current = props.conversation;
+  // The WhatsApp page shares its composer's signal; this page's own composer uses its own.
+  const ownArrivals = useMemo(createArrivalSignal, []);
+  const arrivals = props.arrivalSignal ?? ownArrivals;
   const [chatLabels,setChatLabels]=useState<Record<string,string>>({});
   const [language, setLanguage] = useState<ArchiveLanguage>(() => navigator.language.startsWith('pt') ? 'pt' : 'en');
   const text = archiveCopy[language];
@@ -95,7 +99,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
   const mediaPath = stringValue(options.mediaDownloadApiPath, '/api/v1/chat/archive/media');
   const exportPath = normalizeArchiveExportApiPath(options.exportApiPath) ?? '/api/v1/chat/archive-export';
   const adapter = useMemo<ArchiveAdapter>(() => ({
-    features: { chatWideMediaPagination: true, deferredMedia: true, updateIntervalMs: props.page.refreshIntervalMs ?? 0 },
+    features: { chatWideMediaPagination: true, deferredMedia: true, updateIntervalMs: props.page.refreshIntervalMs ?? 0, arrivalSignal: arrivals },
     async read(body, signal) {
       if (body.op === 'catalog') return Response.json({ scopes: [{ id: runtimeBindingId, name: 'Selected bot' }], personal: { available: false } });
       if (body.op === 'chats' && conversation.current) return Response.json({ schemaVersion: 1, items: [{ ...conversation.current, kind: conversation.current.id.endsWith('@g.us') ? 'group' : 'personal', retired: false, firstMessageAt: null }], pageInfo: { nextCursor: null, hasNextPage: false } });
@@ -142,7 +146,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
     }
   // Arrival metadata updates the directory, not the reader's request identity.
   // Recreating the adapter here would reload its iframe and reset reading position.
-  }), [runtimeBindingId, chatsPath, viewPath, locationPath, pageLocationPath, mediaPath, exportPath, props.onAuthLost, props.conversation?.id, props.conversation?.title, props.page.refreshIntervalMs]);
+  }), [runtimeBindingId, chatsPath, viewPath, locationPath, pageLocationPath, mediaPath, exportPath, props.onAuthLost, props.conversation?.id, props.conversation?.title, props.page.refreshIntervalMs, arrivals]);
   const onNavigate = useCallback((params: URLSearchParams, state?: Record<string, unknown>, replace = false) => {
     if (props.conversation) params.set('chatId', props.conversation.id);
     const target = { pathname: location.pathname, search: `?${params}`, hash: location.hash };
@@ -176,7 +180,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
       {...(!props.conversation ? { onInspect: (chat: {id:string}, filters: Record<string,string>) => { const params = new URLSearchParams(location.search); params.set('manage', 'inspect'); params.set('tab', 'transcript'); params.set('chatId', chat.id); for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value); params.delete('cursor'); onNavigate(params); } } : {})}
     />}
     {!props.conversation && !management && conversationId ? <Space direction="vertical" size="large" className="full-width" style={{marginTop:20}}>
-      <MessageComposer key={`${runtimeBindingId}:${conversationId}`} runtimeBindingId={runtimeBindingId} chatId={conversationId} label={chatLabels[`${runtimeBindingId}:${conversationId}`] ?? conversationId} />
+      <MessageComposer key={`${runtimeBindingId}:${conversationId}`} runtimeBindingId={runtimeBindingId} chatId={conversationId} label={chatLabels[`${runtimeBindingId}:${conversationId}`] ?? conversationId} onQueued={arrivals.notify} />
       <Card title="WhatsApp conversation actions"><ProviderOperationsPanel runtimeBindingId={runtimeBindingId} chatId={conversationId} target="chat" /></Card>
     </Space> : null}
   </>;

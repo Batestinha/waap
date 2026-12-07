@@ -9,6 +9,7 @@ import { useOptionalPageData } from '../../app/hooks';
 import { api, withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import { ArchivePage } from '../archive/ArchivePage';
+import { createArrivalSignal } from './arrivalSignal';
 import { CreateCommunityChildGroupDrawer, CreateCommunityDrawer, CreateGroupDrawer, GroupDetailWorkspace, ScopesTab, groupSelectionForChatId, type GroupTreeState } from '../groups/GroupsPage';
 import { ContactSettingsPanel } from './ContactsPage';
 import { CommunitySuggestions } from './CommunitySuggestions';
@@ -34,6 +35,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const [reply,setReply]=useState<ReplySelection|null>(null);
   const [messageRevision,setMessageRevision]=useState(0);
   const archiveHost=useRef<HTMLDivElement>(null);
+  const arrivals=useMemo(createArrivalSignal,[]);
   const [sharedContact, setSharedContact] = useState<{ chatId: string; name: string; phone: string }>();
   const [dialog, setDialog] = useState<string | null>(null);
   const [earlierChats, setEarlierChats] = useState<ArchiveChats['items']>([]);
@@ -260,8 +262,8 @@ export function ConversationsPage(props: RoutedPageProps) {
               {!liveChildren && !communityDirectory.loading ? <Typography.Text type="secondary">Showing groups from the last sync</Typography.Text> : null}
               {renderGroupDirectory(liveChildren, false)}
             </div> : null) : <>
-              <div ref={archiveHost} className="conversation-history"><ArchivePage {...props} key={`${runtimeBindingId}:${chatId}:${messageRevision}`} loadMessageMenu={loadMessageMenu} conversation={selected}/></div>
-              <MessageComposer key={`${runtimeBindingId}:${chatId}`} runtimeBindingId={runtimeBindingId} chatId={chatId} label={readableChatTitle(selected.title, selected.id)} compact reply={reply} onReplyConsumed={()=>setReply(null)} sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)} onQueued={() => { history.reload(); }}/>
+              <div ref={archiveHost} className="conversation-history"><ArchivePage {...props} key={`${runtimeBindingId}:${chatId}:${messageRevision}`} loadMessageMenu={loadMessageMenu} conversation={selected} arrivalSignal={arrivals}/></div>
+              <MessageComposer key={`${runtimeBindingId}:${chatId}`} runtimeBindingId={runtimeBindingId} chatId={chatId} label={readableChatTitle(selected.title, selected.id)} compact reply={reply} onReplyConsumed={()=>setReply(null)} sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)} onQueued={() => { history.reload(); arrivals.notify(); }}/>
             </>}
           </section>
           {panel === 'whatsapp' ? <section className="conversation-settings" key={`${runtimeBindingId}:${chatId}:whatsapp`}>
