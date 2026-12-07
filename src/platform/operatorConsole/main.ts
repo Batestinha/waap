@@ -15,6 +15,7 @@ import { PrimaryDeviceOnboardingService } from './primaryDeviceOnboarding';
 import { PrimaryDeviceManagementService } from './primaryDeviceManagement';
 import type { WorkspaceLinker } from './primaryDeviceLinking';
 import { PrimaryDeviceClient } from '../primaryDevice/client';
+import { TelephonyClient } from '../telephony/client';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
 import { installPrivateProbeBundles } from '../transport/privateProbeBundles';
@@ -63,6 +64,8 @@ async function main(): Promise<void> {
       db: prisma,
       links: whatsappLinks,
       device: primaryDevice,
+      // The modem and eSIM card that hold the bots' numbers, when this install has them: WhatsApp's SMS code needs no person.
+      telephony: TelephonyClient.fromEnv(),
       workspace: linkWorkspace,
       runtimes: accountRuntimes,
       audit: new PrismaAuditLogger(prisma),

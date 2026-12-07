@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PrimaryDeviceOnboardingService, type OnboardingView } from '../src/platform/operatorConsole/primaryDeviceOnboarding';
+import { TelephonyRequestError, TelephonyUnavailableError } from '../src/platform/telephony/client';
 
 const DIGITS = '351910000002';
 
@@ -16,12 +17,21 @@ interface Fake {
     wrongCodes: number;
   };
   providers: Record<string, { linked: boolean; canUnlink: boolean }>;
+  /** The number's SIM in the telephony modem: the code WhatsApp's SMS brings, waiting to be collected. */
+  sim: { code: string | null; arrives: boolean };
 }
+
+/**
+ * The telephony sidecar: `ready` holds the number and switches to it; `fails` cannot bring its profile up; `not-on-card`
+ * does not hold it; `down` does not answer.
+ */
+type TelephonyFake = 'ready' | 'fails' | 'not-on-card' | 'down';
 
 /** `workspace`: the console workspace linker exists; `refused`: the device does not enter its code; `hang`: it waits for the abort. */
 /** `lostAccount`: the account's old session exists, unbound from it, and only its provider links still name it. */
 /** `orphanBound`: besides, an older session no bot runs is still bound to the account, the most recently updated (12-06, MAG). */
-function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refused' | 'hang'; moveFails?: boolean; lostAccount?: boolean; orphanBound?: boolean } = {}): Fake {
+function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refused' | 'hang'; moveFails?: boolean; lostAccount?: boolean; orphanBound?: boolean;
+  telephony?: TelephonyFake; features?: string[] } = {}): Fake {
   const f = {
     calls: [] as string[],
     audits: [] as string[],
@@ -35,8 +45,13 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
     providers: {
       whatsmeow: { linked: false, canUnlink: false },
       baileys: { linked: false, canUnlink: false }
-    } as Record<string, { linked: boolean; canUnlink: boolean }>
+    } as Record<string, { linked: boolean; canUnlink: boolean }>,
+    sim: { code: null as string | null, arrives: true }
   };
+  let leasePolls = 0;
+  const leaseView = (state: string) => ({ id: '00000000-0000-4000-8000-0000000000aa', number: DIGITS, purpose: 'registration', profileId: 'p0123456789ab',
+    state, detail: state === 'failed' ? 'The profile did not register on its network within 120 s.' : null, createdAt: new Date(now).toISOString(),
+    readyAt: null, expiresAt: null, codeWaiting: false }) as never;
   let now = Date.parse('2026-12-06T02:00:00Z');
   let linking: { providerId: string; polls: number } | undefined;
   let entry: { providerId: string; at: number; outcome: 'entered' | 'refused'; reason?: string } | undefined;
@@ -109,14 +124,17 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
       primaryDeviceEntry: () => (entry ? { ...entry } : undefined)
     },
     device: {
-      hello: async () => ({ protocols: [1], revision: 't', busy: false, device: { reachable: true, booted: true, androidUsers: [], whatsappVersion: null } }),
+      hello: async () => ({ protocols: [1], revision: 't', busy: false, device: { reachable: true, booted: true, androidUsers: [], whatsappVersion: null },
+        ...(options.features ? { features: options.features } : {}) }),
       inventory: async () => ({ slots: f.device.slots }) as never,
       verifyInventory: async () => {
         f.calls.push('verify inventory');
         return { slots: f.device.afterVerify ?? f.device.slots } as never;
       },
-      register: async (number: string, displayName: string, _slot?: string, app?: string) => {
-        f.calls.push(`register ${displayName}${app ? ` in ${app}` : ''}`);
+      register: async (number: string, displayName: string, _slot?: string, app?: string, verifyBy?: string) => {
+        f.calls.push(`register ${displayName}${app ? ` in ${app}` : ''}${verifyBy ? ` by ${verifyBy}` : ''}`);
+        // WhatsApp's SMS reaches the SIM when the modem holds the number.
+        if (!app && options.telephony === 'ready' && f.sim.arrives) f.sim.code = '123456';
         expect(number).toBe(DIGITS);
         // A move: the device reads WhatsApp's code in the app the number leaves.
         f.device.registration = app
@@ -160,6 +178,32 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
         }
         await enterCode('ABCD1234');
         return { status: 'linked', detail: 'The workspace is linked to the account.' };
+      }
+    } : {}),
+    ...(options.telephony ? {
+      telephony: {
+        requestLease: async (number: string, purpose: string, ttlMs?: number) => {
+          expect(number).toBe(DIGITS);
+          expect(ttlMs).toBeLessThanOrEqual(40 * 60_000);
+          if (options.telephony === 'not-on-card') throw new TelephonyRequestError(404, 'not-on-card', 'No profile on the card carries this number.');
+          if (options.telephony === 'down') throw new TelephonyUnavailableError('The telephony sidecar is not reachable: ENOENT.');
+          f.calls.push(`sim lease for ${purpose}`);
+          leasePolls = 0;
+          return leaseView('switching');
+        },
+        lease: async () => {
+          leasePolls += 1;
+          return leaseView(leasePolls < 2 ? 'attaching' : options.telephony === 'fails' ? 'failed' : 'ready');
+        },
+        leaseCode: async () => {
+          const code = f.sim.code;
+          f.sim.code = null;
+          return { code, receivedAt: code ? new Date(now).toISOString() : null, collected: false };
+        },
+        releaseLease: async () => {
+          f.calls.push('release sim lease');
+          return leaseView('released');
+        }
       }
     } : {}),
     audit: { record: async (record) => { f.audits.push(record.action); } },
@@ -264,6 +308,77 @@ describe('PrimaryDeviceOnboardingService', () => {
     view = await until(f, id, finished);
     expect(view.state).toBe('done');
     expect(f.calls.slice(0, 4)).toEqual(['verify inventory', 'register New bot', 'submit code 6', 'submit code 6']);
+  });
+
+  it('enters the code from the number\'s SIM when the telephony modem holds it, and releases the SIM after', async () => {
+    const f = fake({ telephony: 'ready' });
+    f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
+    const view = await until(f, id, finished);
+    expect(view.state).toBe('done');
+    expect(f.calls.slice(0, 5)).toEqual(['verify inventory', 'sim lease for registration', 'register New bot', 'submit code 6', 'release sim lease']);
+    expect(f.audits).toEqual(['operator_console.telephony.code_entered', 'operator_console.whatsapp.account.onboarded']);
+    expect(f.logs.join('\n')).toContain("Entered WhatsApp's code for New bot from its SIM.");
+    expect(f.logs.join('\n')).not.toContain(DIGITS);
+    expect(f.logs.join('\n')).not.toContain('123456');
+  });
+
+  it('says the code comes from the SIM while it waits, and a person\'s code still counts', async () => {
+    const f = fake({ telephony: 'ready' });
+    f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    f.sim.arrives = false;
+    const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
+    const waiting = await until(f, id, (v) => v.state === 'code-required');
+    expect(waiting.code).toEqual({ channel: 'sms', destination: null, source: 'sim' });
+    await f.service.submitCode(id, { code: '654 321' });
+    expect((await until(f, id, finished)).state).toBe('done');
+    expect(f.calls.filter((c) => c.startsWith('submit code'))).toEqual(['submit code 6']);
+    expect(f.calls).toContain('release sim lease');
+    expect(f.audits).not.toContain('operator_console.telephony.code_entered');
+  });
+
+  it('asks the device for an SMS only when the SIM is ready and the device knows how', async () => {
+    const withFeature = fake({ telephony: 'ready', features: ['verify-by-sms'] });
+    withFeature.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    await until(withFeature, (await withFeature.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
+    expect(withFeature.calls).toContain('register New bot by sms');
+
+    const noFeature = fake({ telephony: 'ready' });
+    noFeature.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    await until(noFeature, (await noFeature.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
+    expect(noFeature.calls).toContain('register New bot');
+
+    const failed = fake({ telephony: 'fails', features: ['verify-by-sms'] });
+    failed.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    const id = (await failed.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
+    const view = await until(failed, id, (v) => v.state === 'code-required');
+    expect(view.code).toEqual({ channel: 'sms', destination: null });
+    expect(failed.calls).toEqual(['verify inventory', 'sim lease for registration', 'release sim lease', 'register New bot']);
+    expect(failed.logs.join('\n')).toContain("New bot's SIM did not come up");
+  });
+
+  it('falls back to a person\'s code without the SIM, and says so only when something is wrong', async () => {
+    for (const telephony of ['not-on-card', 'down'] as const) {
+      const f = fake({ telephony });
+      f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+      const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
+      const view = await until(f, id, (v) => v.state === 'code-required');
+      expect(view.code).toEqual({ channel: 'sms', destination: null });
+      expect(f.calls).toEqual(['verify inventory', 'register New bot']);
+      expect(f.logs.some((line) => line.includes('[telephony]'))).toBe(telephony === 'down');
+      await f.service.cancel(id);
+    }
+  });
+
+  it('releases the SIM when the onboarding is canceled while it waits for the code', async () => {
+    const f = fake({ telephony: 'ready' });
+    f.device.slots = [{ key: 'u10a2', number: null, state: 'free' }];
+    f.sim.arrives = false;
+    const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
+    await until(f, id, (v) => v.state === 'code-required');
+    await f.service.cancel(id);
+    for (let i = 0; i < 50 && !f.calls.includes('release sim lease'); i += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(f.calls).toContain('release sim lease');
   });
 
   it('accepts one onboarding at a time and checks its input', async () => {

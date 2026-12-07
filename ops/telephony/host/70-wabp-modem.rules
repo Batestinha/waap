@@ -1,0 +1,12 @@
+# The WABP telephony modem (Quectel EG25-G, USB 2c7c:0125). Install BEFORE first plugging it in.
+# - Host ModemManager leaves it alone: the telephony sidecar is its only driver.
+# - Stable names for the sidecar: /dev/wabp-modem/at (interface 02, an AT port the sidecar owns)
+#   and /dev/wabp-modem/qmi (the QMI control device, for lpac). Interface 03 stays free for
+#   people's diagnostics; 00 (DM) and 01 (GNSS NMEA) are unused.
+# - The device nodes belong to group wabp-modem (created at install; its gid goes into
+#   /etc/topomare/wabp/telephony.env as TELEPHONY_MODEM_GID).
+# - systemd sees the AT port as dev-wabp\x2dmodem-at.device, which starts and stops the sidecar.
+ACTION=="add|change", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2c7c", ATTR{idProduct}=="0125", ENV{ID_MM_DEVICE_IGNORE}="1"
+ACTION=="add|change", SUBSYSTEMS=="usb", ATTRS{idVendor}=="2c7c", ATTRS{idProduct}=="0125", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2c7c", ATTRS{idProduct}=="0125", ENV{ID_USB_INTERFACE_NUM}=="02", SYMLINK+="wabp-modem/at", GROUP="wabp-modem", MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="topomare-wabp-telephony.service"
+SUBSYSTEM=="usbmisc", KERNEL=="cdc-wdm*", ATTRS{idVendor}=="2c7c", ATTRS{idProduct}=="0125", SYMLINK+="wabp-modem/qmi", GROUP="wabp-modem", MODE="0660"

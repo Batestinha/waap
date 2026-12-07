@@ -224,6 +224,9 @@ services:
       # The primary-device sidecar (ops/primary-device) listens here. Until it runs, number-only
       # onboarding fails with a clear message and relinks wait; manual linking is unaffected.
       WABP_PRIMARY_DEVICE_SOCKET: /run/wabp-primary-device/primary-device.sock
+      # The telephony sidecar (ops/telephony) listens here. Until it runs (or with no modem plugged in), onboarding
+      # asks a person for WhatsApp's code and the console's Telephony page says the sidecar does not answer.
+      WABP_TELEPHONY_SOCKET: /run/wabp-telephony/telephony.sock
       START_ON_OPERATOR_CONSOLE_BOOT: "false"
       # The host source is selected by PIWIGO_WABP_CONFIG_DIR during Compose
       # interpolation, but the production process must use the fixed mounted
@@ -234,6 +237,7 @@ services:
     volumes: !override
       - { type: volume, source: whatsapp-web-ipc, target: /run/wabp-web, volume: { nocopy: true } }
       - { type: volume, source: primary-device-ipc, target: /run/wabp-primary-device, volume: { nocopy: true } }
+      - { type: volume, source: telephony-ipc, target: /run/wabp-telephony, volume: { nocopy: true } }
       - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
       - { type: volume, source: baileys-auth, target: /app/data/baileys_auth, volume: { nocopy: true } }
       - { type: volume, source: operator-console-whatsapp-web, target: /app/data/operator-console-whatsapp-web, volume: { nocopy: true } }

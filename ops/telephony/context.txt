@@ -1,0 +1,4 @@
+# Repository paths the telephony image is built from, besides ops/telephony.
+# wabp-maintainers' component.py copies exactly these into the build context.
+packages/telephony-protocol/src
+packages/telephony/src

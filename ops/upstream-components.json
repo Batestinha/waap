@@ -17,6 +17,10 @@
       "kind": "pinned",
       "title": "Waydroid's Wayland display: Weston 14 (libweston's private seat and input API, weston_capture_v1, the headless backend patched for switch_mode and kiosk-shell patched to place and resize Waydroid's window, both at 14.0.2) and Waydroid's composer (hotplug on a new window size; a main surface that keeps its first size, Android in a subsurface)"
     },
+    "cellular-modem": {
+      "kind": "pinned",
+      "title": "The cellular modem and eSIM card that hold the bots' numbers: the Quectel EG25-G's AT commands (3GPP 27.005/27.007 and Quectel's own), SMS PDUs (3GPP 23.040), lpac 2.3.0 over QMI for the card (SGP.22), and the carriers' USSD replies, charge SMS and inactivity terms (carrier rules, data)"
+    },
     "chromium": { "kind": "pinned", "title": "Chromium, driven through Puppeteer", "packages": ["puppeteer"] },
     "whatsapp-web.js": { "kind": "pinned", "title": "whatsapp-web.js", "packages": ["whatsapp-web.js"] },
     "wa-js": { "kind": "pinned", "title": "WPPConnect WA-JS", "packages": ["@wppconnect/wa-js"] },
@@ -107,6 +111,17 @@
       "liveTests": [],
       "release": "sidecar",
       "rollback": "Reactivate the previous sidecar image; without it the console shows pairing codes for a person to enter, as before. Without the viewport (bridge unit stopped, or the compositor started without the module) the console opens WhatsApp Web for every account."
+    },
+    {
+      "id": "telephony",
+      "title": "The bots' numbers on an eSIM card in a cellular modem: WhatsApp's SMS codes for onboarding, and prepaid number retention by carrier rules",
+      "upstreams": ["cellular-modem"],
+      "paths": ["ops/telephony/**", "packages/telephony/**", "packages/telephony-protocol/**", "src/platform/telephony/**"],
+      "contract": "packages/telephony-protocol (protocol 1 over telephony.sock); TelephonyClient. A registration lease makes a number's profile the active one before the primary device asks WhatsApp for a code; the code is handed out once (GET /leases/:id/code). Carrier rules are data (PUT /carriers/:id), never code; the image ships only unconfirmed seeds. The hello schema is not strict, so a newer sidecar may add fields.",
+      "offlineSuites": [],
+      "liveTests": [],
+      "release": "sidecar",
+      "rollback": "Reactivate the previous sidecar image, or stop topomare-wabp-telephony: without the sidecar onboarding asks a person for WhatsApp's code, as before, and no retention runs (the console's Telephony page says the sidecar does not answer)."
     },
     {
       "id": "private-probes",
