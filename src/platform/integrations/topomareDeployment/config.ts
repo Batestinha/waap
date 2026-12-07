@@ -36,8 +36,15 @@ export const topomareDeploymentEnvShape = {
   TOPOMARE_MFA_WHATSAPP_ACCOUNT_LIMIT: z.coerce.number().int().min(1).max(10_000).default(60),
   TOPOMARE_MFA_WHATSAPP_RATE_WINDOW_SECONDS: z.coerce.number().int().min(60).max(3_600).default(600),
   TOPOMARE_MFA_WHATSAPP_SEND_TIMEOUT_MS: z.coerce.number().int().min(500).max(3_000).default(2_500),
-  /** The sender is one of a crew's, behind the host's crew relay (which holds the attested loopback port). */
-  TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY: z.enum(['', 'true', 'false']).optional().default('').transform((value) => value === 'true')
+  /**
+   * The sender is one of a crew's, behind the host's crew relay (which holds the attested loopback port). Env files
+   * say 'true' or 'false' (empty = false); an already parsed boolean passes, as configuration is parsed again with
+   * the database's overrides.
+   */
+  TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY: z.preprocess(
+    (value) => (value === undefined || value === '' || value === 'false' ? false : value === 'true' ? true : value),
+    z.boolean()
+  )
 };
 
 const topomareDeploymentEnvSchema = z.object(topomareDeploymentEnvShape);
