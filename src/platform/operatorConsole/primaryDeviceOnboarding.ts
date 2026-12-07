@@ -56,8 +56,6 @@ export interface OnboardingView {
   state: OnboardingState;
   /** Set when the job moves an account the device holds to the other WhatsApp app. */
   moveTo?: App | undefined;
-  /** The app an operator chose for this connection, instead of the placement policy's. */
-  app?: App | undefined;
   phoneNumber: string;
   displayName: string;
   /**
@@ -77,6 +75,8 @@ export interface OnboardingView {
 
 interface Job extends OnboardingView {
   number: string;
+  /** The app an operator chose for this connection, instead of the placement policy's. */
+  app?: App | undefined;
   /** The account's session lost its account (and WhatsApp ID): its bot providers' saved links cannot be trusted. */
   lostAccount?: boolean | undefined;
   registrationId?: string | undefined;
