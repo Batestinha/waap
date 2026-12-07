@@ -9,6 +9,7 @@ import {
   type Slot
 } from '../../primary-device-protocol/src';
 import { Adb } from './adb';
+import { AppLock } from './appLock';
 import { Inventory, type AppInstance } from './inventory';
 import { JourneyError, WhatsAppJourneys } from './whatsapp';
 import type { DisplayDensity } from './viewport';
@@ -124,6 +125,8 @@ export class PrimaryDeviceService {
   private readonly lock = new DeviceLock();
   private readonly jobs = new Map<string, Job>();
   private stepGuard: (() => Promise<void>) | null = null;
+  /** Keeps the display inside one WhatsApp app while a person controls it (the viewport's). */
+  readonly appLock: AppLock;
 
   constructor(
     private readonly adb: Adb,
@@ -131,7 +134,9 @@ export class PrimaryDeviceService {
     private readonly inventory: Inventory,
     private readonly revision: string,
     private readonly journalFile: string
-  ) {}
+  ) {
+    this.appLock = new AppLock(adb);
+  }
 
   /** Holds the device for one step, after making sure adb reaches it and the display is as steps expect. */
   private device<T>(waitMs: number, task: () => Promise<T>, holder: DeviceHolder = 'journey'): Promise<T> {
