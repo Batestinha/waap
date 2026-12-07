@@ -44,8 +44,9 @@ export async function checkOpenChatFits(page: Page, chat: string, setStage?: (na
         .map(el => el.getBoundingClientRect()).filter(r => r.width > 0);
       return [name, ...buttons.map(el => el.getBoundingClientRect()), ...bubbles]
         .every(r => r.width > 0 && r.left >= pane.left - 1 && r.right <= pane.right + 1) &&
-        // The whole name or enough of it to read, not covered by the buttons.
-        name.width >= Math.min(96, title.scrollWidth) && Boolean(title.closest('[data-testid="conversation-info-header"]')
+        // The whole name or enough of it to read, not covered by the buttons. scrollWidth is rounded: a name drawn
+        // 90.59px wide has 91 (the live viewer's dark theme, 12-07), so allow the same pixel as the bounds above.
+        name.width + 1 >= Math.min(96, title.scrollWidth) && Boolean(title.closest('[data-testid="conversation-info-header"]')
           ?.contains(document.elementFromPoint(name.x + Math.min(name.width / 2, 24), name.y + name.height / 2))) &&
         buttons.length > 0 && buttons.every(el => {
           const r = el.getBoundingClientRect();

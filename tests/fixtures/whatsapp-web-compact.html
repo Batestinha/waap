@@ -36,6 +36,9 @@
   .chat-info { position:relative;display:flex;align-items:center;gap:15px;flex:1 1 auto;width:9px;min-width:0;padding-inline-start:16px;margin-inline-start:-16px }
   .chat-avatar { flex:none;width:40px;height:40px;border-radius:50%;background:#53bdeb }
   .chat-names { display:flex;flex-direction:column;min-width:0;white-space:nowrap } .chat-names span { overflow:hidden;text-overflow:ellipsis }
+  /* A short name whose box is a fraction narrower than its rounded scrollWidth: WhatsApp's dark theme draws the live
+     fixture group's name 90.59px wide, scrollWidth 91 (12-07). */
+  .chat-names [data-testid="conversation-info-header-chat-title"] { align-self:flex-start;width:90.6px;font-size:10px }
   .chat-info > button { position:absolute;inset:0;opacity:0 }
   .chat-tools > div { display:flex;align-items:center;gap:8px } .chat-tools > div > div, .chat-tools span > div { margin-inline-start:8px }
   .chat-tools button { min-width:max-content;width:40px;height:40px;padding:0 } .chat-tools .pill { width:74px;padding:0 8px;border-radius:20px }
