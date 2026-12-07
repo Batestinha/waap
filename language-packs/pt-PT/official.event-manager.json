@@ -275,5 +275,6 @@
   "official.event-manager.workflow.pending": "A alteração está registada; as atualizações do ciclo de vida do evento ainda estão pendentes.",
   "official.event-manager.workflow.span": "Duração do evento",
   "official.event-manager.workflow.unavailable": "Este evento não está disponível para a alteração pedida.",
-  "official.event-manager.profile.climbing.group.descriptionTemplate": "Evento criado por {creatorDisplayName}.{{#if calendarPageUrl}}\nCalendário: {calendarPageUrl}{{/if}}\nLink deste grupo: {groupJoinUrl}"
+  "official.event-manager.profile.climbing.group.descriptionTemplate": "Evento criado por {creatorDisplayName}.{{#if calendarPageUrl}}\nCalendário: {calendarPageUrl}{{/if}}\nLink deste grupo: {groupJoinUrl}",
+  "official.event-manager.announcementNotAllowed": "O Event Manager não pode anunciar eventos no grupo de anúncios da comunidade, por isso este evento não foi criado. Um operador pode permiti-lo no Community Governor."
 }

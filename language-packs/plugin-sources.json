@@ -774,7 +774,8 @@
       "official.event-manager.workflow.noChanges": "Choose at least one event field to change.",
       "official.event-manager.workflow.pending": "The event change is recorded; its lifecycle updates are still pending.",
       "official.event-manager.workflow.span": "Event span",
-      "official.event-manager.workflow.unavailable": "This event is unavailable for the requested change."
+      "official.event-manager.workflow.unavailable": "This event is unavailable for the requested change.",
+      "official.event-manager.announcementNotAllowed": "Event Manager may not announce events in the community’s announcement group, so this event wasn’t created. An operator can allow it in Community Governor."
     }
   },
   "official.geocoder": {
@@ -899,7 +900,8 @@
       "official.onboarding.gate.packFooterModerators": "A moderator will let you into the groups you asked to join. This group is only the way in: you’ll leave it shortly, and this welcome stays on your phone.",
       "official.onboarding.gate.wrongDoorPrivate": "Hi {name}! You asked to join “{group}” in {scope}. Newcomers come in through “{welcome}” first: {link}\nYour request stays open, and once you have joined it and had the welcome you’ll be let in.",
       "official.onboarding.gate.wrongDoorAnnouncement": "Some people asked to join our groups with a link that is only for members:\n{people}\n\nNewcomers come in only through “{welcome}”: {link}\nIf you know them, please send them this link or add them to “{welcome}”. Their requests stay open until then.",
-      "official.onboarding.gate.addedAnnouncement": "Some of you added people who are waiting to be let in:\n{people}\n\nNewcomers come in only through “{welcome}”: {link}\nPlease send the people you added this link. Once they have joined it and had the welcome, they’ll be let in."
+      "official.onboarding.gate.addedAnnouncement": "Some of you added people who are waiting to be let in:\n{people}\n\nNewcomers come in only through “{welcome}”: {link}\nPlease send the people you added this link. Once they have joined it and had the welcome, they’ll be let in.",
+      "official.onboarding.catchUp.governorRefuses": "Community Governor doesn’t let Onboarding post in {group}, the community’s announcement group. Allow Onboarding’s “Welcomes and the way in” in Community Governor’s panel to post the late welcome there."
     }
   },
   "official.piwigo-gallery": {
