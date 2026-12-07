@@ -249,7 +249,10 @@ export class FlowPromptManager {
       normalized.recipientWids = [await conversations.question(conversation, deliveryKey)];
       normalized.privateDeliveryFallback = undefined;
       if (normalized.questionSendOptions) {
-        normalized.questionSendOptions = { ...normalized.questionSendOptions, privateDeliveryFallback: undefined };
+        // Drop the option rather than blank it: a key left behind made every native control in a command
+        // conversation ineligible, and a form or tap confirmation, which has no other presentation, failed to send.
+        const { privateDeliveryFallback: _private, ...questionSendOptions } = normalized.questionSendOptions;
+        normalized.questionSendOptions = questionSendOptions;
       }
     }
     let flowPrompt: FlowPromptWithMessages;
@@ -2319,7 +2322,8 @@ async function buildFlowPromptDeliveryPlan(
       // An open choice goes native only as buttons, which every WhatsApp client shows. A list WhatsApp Web cannot
       // show would hide the question, and the person's typed reply would be taken as their own answer.
       (!hasFreeText || input.visibleOptions.length <= 3) && !input.resultPrompt && input.selectionRule === PollSelectionRule.SINGLE &&
-      !input.mentionedWids.length && Object.keys(input.questionSendOptions ?? {}).every(k => ['idempotencyKey','requiredRemoteChatId'].includes(k));
+      !input.mentionedWids.length && Object.entries(input.questionSendOptions ?? {})
+        .every(([key, value]) => value === undefined || ['idempotencyKey', 'requiredRemoteChatId'].includes(key));
     const built = nativeEligible ? nativeFlowPrompt({
       binding: input.binding, spec: input.nativeSpec, options: input.visibleOptions, t: input.t,
       question: hasFreeText ? [input.question, input.t('core.flow.native.typeOwn')].join('\n\n') : input.question

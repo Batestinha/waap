@@ -575,7 +575,9 @@ export class FlowEngine {
         } else {
           result.skipped += 1;
         }
-      } catch {
+      } catch (error) {
+        // Retried with backoff; the reason is the only trace of why a person never got the question.
+        logger.warn({ error, flowSessionId: session.id, stepId: state.currentStepId }, 'Could not deliver a flow question; it is retried');
         result.failed += 1;
       }
     }
