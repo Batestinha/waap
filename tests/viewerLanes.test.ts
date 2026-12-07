@@ -135,11 +135,14 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
       recheckPlacement(viewer: Viewer): Promise<void>;
     };
     /** An operator opens an account's native UI, as a connected stream does: `auto` takes the recommended place. */
-    const connect = async (account: string, login: string, display: 'auto' | 'primary-device' | 'web' = 'auto', viewerId = `${login}-${account}`) => {
+    const connect = async (account: string, login: string, display: 'auto' | 'primary-device' | 'web' = 'auto', viewerId = `${login}-${account}`,
+      beforePlacement?: () => Promise<unknown>) => {
       const viewer: Viewer = { owner: login, sessionKey: login, credential: 'c', end: vi.fn(), viewerId, surface: 'page',
         whatsAppSessionId: account, viewport: { width: 900, height: 700 }, visible: true, send: vi.fn(),
         display: null, preference: display, waiting: null };
       internals.viewers.set(viewerId, viewer);
+      // What the page does as soon as its stream connects, before the console has placed it.
+      await beforePlacement?.();
       await internals.attach(viewer, display, true);
       return internals.viewerStatus(viewer);
     };
@@ -262,6 +265,21 @@ describe('the native UI of several accounts at once: Primary and Secondary', () 
     expect(fake.device.closeViewport).toHaveBeenCalledTimes(1);
     expect((await statusOf('op1-a')).placementNotice).toMatch(/gave way/);
     expect((await statusOf('op2-b')).running).toBe(true);
+    await service.shutdown();
+  });
+
+  it('gives a viewer the Interact it asked for before it had a window, once it gets one', async () => {
+    // 12-07: the page asks for control as soon as its stream connects, before the console places it. Interact then did
+    // nothing until the operator switched to another mode and back.
+    const { service, connect, statusOf } = setup();
+    const placed = await connect('a', 'op1', 'auto', 'op1-a', async () => {
+      expect(await service.setControl({ whatsAppSessionId: 'a', viewerId: 'op1-a', mode: 'interactive' })).toMatchObject({ controllerViewerId: null });
+    });
+    expect(placed).toMatchObject({ running: true, display: 'primary-device' });
+    expect((await statusOf('op1-a')).controllerViewerId).toBe('op1-a');
+    // Asked to watch only: placed, it takes nothing.
+    await connect('b', 'op2', 'web', 'op2-b', async () => service.setControl({ whatsAppSessionId: 'b', viewerId: 'op2-b', mode: 'view_only' }));
+    expect(await statusOf('op2-b')).toMatchObject({ running: true, display: 'web', controllerViewerId: null });
     await service.shutdown();
   });
 

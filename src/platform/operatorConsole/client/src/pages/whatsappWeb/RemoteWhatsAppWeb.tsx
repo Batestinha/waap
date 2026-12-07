@@ -161,11 +161,14 @@ export function RemoteWhatsAppWeb(props: {
       setFrame(next);
       setStreamError('');
     });
+    // The console's own report on this stream (`event: error`, e.g. a window that failed to open): the stream stays up.
     source.addEventListener('error', (event) => {
-      const data = (event as MessageEvent).data;
-      setStreamError(data ? String(data) : 'The native UI stream disconnected.');
+      if (event instanceof MessageEvent) setStreamError(streamErrorText(event.data));
     });
-    source.onerror = () => {
+    source.onerror = (event) => {
+      // EventSource calls onerror for those reports too: only a lost connection drops the viewer's credential
+      // (12-07: after Primary failed to open, Secondary and Interact answered "Reconnect this WhatsApp viewer.").
+      if (event instanceof MessageEvent) return;
       setStreamError('The native UI stream disconnected.');
       setViewerCredential(viewerId);
       setConnection('');
@@ -616,6 +619,18 @@ export function RemoteWhatsAppWeb(props: {
       </div>
     </div>
   );
+}
+
+/** The text of the console's `error` event: `{ message }`, or plain text. */
+function streamErrorText(data: unknown): string {
+  if (typeof data !== 'string' || !data) return 'The native UI window failed.';
+  try {
+    const parsed = JSON.parse(data) as { message?: unknown };
+    if (typeof parsed?.message === 'string' && parsed.message) return parsed.message;
+  } catch {
+    // Plain text.
+  }
+  return data;
 }
 
 function readMode(defaultMode: WhatsAppWebControlMode): WhatsAppWebControlMode {

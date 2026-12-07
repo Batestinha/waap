@@ -124,6 +124,12 @@ interface Viewer {
   waiting: string | null;
   /** Why the console moved the viewer to Secondary by itself; cleared when the operator picks a place. */
   moved?: string | null;
+  /**
+   * Interact asked for before the viewer had a window: its stream connects first and is placed after, and the page
+   * asks for control as soon as it connects (12-07: Interact did nothing until switched away and back). Taken once
+   * the viewer gets a window.
+   */
+  wantsControl?: WhatsAppWebSurface | null;
 }
 
 interface LastFrame {
@@ -590,6 +596,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
     if (controlled && this.viewers.get(viewer.viewerId) === viewer) {
       await this.setControl({ viewerId: viewer.viewerId, whatsAppSessionId: viewer.whatsAppSessionId, surface: viewer.surface, mode: 'interactive' })
         .catch(() => undefined);
+    } else {
+      await this.takeWantedControl(viewer);
     }
     if (opened.lane.lastFrame) viewer.send('frame', opened.lane.lastFrame);
     return this.viewerStatus(viewer);
@@ -631,8 +639,11 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const lane = viewer ? this.laneOf(viewer) : this.laneControlledBy(input.viewerId) ?? this.preferredLaneOf(input.whatsAppSessionId);
     const answer = () => viewer ? this.viewerStatus(viewer) : this.status({ whatsAppSessionId: input.whatsAppSessionId, display: lane?.display });
     if (!lane) {
+      // Not placed yet: remember what it asked for (Viewer.wantsControl).
+      if (viewer && viewer.whatsAppSessionId === input.whatsAppSessionId) viewer.wantsControl = input.mode === 'interactive' ? input.surface : null;
       return answer();
     }
+    if (viewer) viewer.wantsControl = null;
     const next = input.mode === 'interactive' ? input.viewerId : lane.controllerViewerId === input.viewerId ? null : lane.controllerViewerId;
     if (next === input.viewerId && viewer && (viewer.visible === false || viewer.whatsAppSessionId !== input.whatsAppSessionId)) return answer();
     if (next === input.viewerId && lane.controllerViewerId !== input.viewerId && this.lockedFor(lane, viewer ? viewer.sessionKey || null : null)) {
@@ -957,9 +968,20 @@ export class OperatorConsoleWhatsAppWebSessionService {
         return;
       }
       if (opened.lane.lastFrame) viewer.send('frame', opened.lane.lastFrame);
+      await this.takeWantedControl(viewer);
     } catch (error) {
       viewer.send('error', { message: errorMessage(error) });
     }
+  }
+
+  /** Control the viewer asked for while it had no window yet (see Viewer.wantsControl). */
+  private async takeWantedControl(viewer: Viewer): Promise<void> {
+    const surface = viewer.wantsControl;
+    if (!surface || this.viewers.get(viewer.viewerId) !== viewer || !this.laneOf(viewer)) return;
+    viewer.wantsControl = null;
+    // Refused (Primary locked by another operator): the viewer watches, as when it asks for Interact then.
+    await this.setControl({ viewerId: viewer.viewerId, whatsAppSessionId: viewer.whatsAppSessionId, surface, mode: 'interactive' })
+      .catch(() => undefined);
   }
 
   async shutdown(): Promise<void> {
