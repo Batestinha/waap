@@ -24,9 +24,10 @@ ADD --checksum=sha256:661dffbd1e9e5732dab4a0bb0a9837d4906c8c66bd748bda262fe3e8d3
   https://github.com/estkme-group/lpac/archive/refs/tags/v2.3.0.tar.gz /build/lpac.tar.gz
 RUN set -eux; \
   cd /build; tar -xzf lpac.tar.gz; cd lpac-2.3.0; \
-  # No git in a tarball: the version goes into the header its build would generate.
-  sed -i 's/@LPAC_VERSION@/v2.3.0/' src/version.h.in; \
+  # No git in a tarball, and src/applet/version.c never reads the header its build generates (its quoted include
+  # finds applet/version.h first): it falls back to "#ifndef LPAC_VERSION", so the version comes as a definition.
   cmake -S . -B out -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/lpac \
+    -DCMAKE_C_FLAGS="-DLPAC_VERSION=\\\"v2.3.0\\\"" \
     -DLPAC_WITH_APDU_PCSC=OFF -DLPAC_WITH_APDU_AT=ON -DLPAC_WITH_APDU_QMI=ON -DLPAC_WITH_HTTP_CURL=ON; \
   cmake --build out -j2; \
   cmake --install out; \
