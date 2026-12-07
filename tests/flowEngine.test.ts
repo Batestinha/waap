@@ -629,6 +629,18 @@ describe('flow step resolution', () => {
     }));
   });
 
+  it('starts with the caller\'s preface, not blank lines, when the translator has no start help', async () => {
+    const fixture = createChoiceFlowEngineFixture();
+    await fixture.engine.startFlow({
+      definition,
+      initialPromptTranslator: (key: string) => key === 'core.flow.startHelp' ? '' : key,
+      initialPromptPreface: 'Your suggestion was declined',
+      message: message('/choose'),
+      scopeId: 'scope-pt'
+    });
+    expect(fixture.transport.sentMessages[0]).toMatchObject({ kind: 'text', payload: { text: 'Your suggestion was declined' } });
+  });
+
   it('does not repeat start guidance when a later step is a choice', async () => {
     const fixture = createChoiceFlowEngineFixture();
     const laterChoiceDefinition: FlowDefinition = {

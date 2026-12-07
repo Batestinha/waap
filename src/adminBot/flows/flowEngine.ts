@@ -4422,10 +4422,9 @@ function nonBlankExactText(value: string | undefined): string | undefined {
 function choiceFlowStartPreface(
   startHelp: string,
   callerPreface: string | undefined
-): string {
-  return callerPreface === undefined
-    ? startHelp
-    : `${startHelp}\n\n${callerPreface}`;
+): string | undefined {
+  // A plugin's own translator may have no start help: the message never begins with blank lines.
+  return [startHelp, callerPreface].filter((part): part is string => Boolean(part?.trim())).join('\n\n') || undefined;
 }
 
 function flowStepPromptPurpose(flowType: string, stepId: string): string {
