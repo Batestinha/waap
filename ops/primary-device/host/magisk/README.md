@@ -72,63 +72,64 @@ If a check fails, the tool takes the files out, restarts Android without them an
 - From the host kit: `adbw shell su -c id`. From root on the host: `waydroid shell -u 2000 -- su -c id`.
   Plain `waydroid shell` is already root (lxc-attach) and does not need Magisk.
 
-## Zygisk, Vector and XPL-EX-NEXT
+## Zygisk and Xposed modules: not on this host
 
-On top of Magisk, the device can run Xposed modules:
+Zygisk does not work on this Waydroid, so no Xposed framework or module (LSPosed, Vector, XPL-EX) can run.
+`zygisk on` refuses.
 
-- **Zygisk:** Magisk's own, from the database setting.
-- **[Vector](https://github.com/JingMatrix/Vector):** JingMatrix's maintained successor of LSPosed, a Zygisk
-  module with libxposed API 102.
-- **[XPL-EX-NEXT](https://github.com/Mobilelegends74/XPL-EX):** a per-app device-profile spoofing module,
-  derived from 0bbedCode/XPL-EX and M66B/XPrivacyLua. Package `eu.faircode.xlua`, libxposed API 101,
-  default scope System Framework.
+**Why.** Magisk's daemon serves Zygisk only to a client whose SELinux peer context (`SO_PEERSEC`) is
+`u:r:zygote:s0`. strongsidecar's kernel runs AppArmor, not SELinux, so Android has no SELinux and that check
+never passes. With `zygisk=1`, Magisk's log shows `Accessed denied` from system_server and every app, and
+nothing is injected.
 
-Both third-party files are pinned in `THIRD_PARTY` by their GitHub release digests:
+**What happened on 12-07.** The user asked for
+[XPL-EX-NEXT](https://github.com/Mobilelegends74/XPL-EX) and its dependencies: Zygisk plus
+[Vector](https://github.com/JingMatrix/Vector) v2.2, the maintained LSPosed with libxposed API 102.
+
+1. Zygisk was turned on, Vector installed and XPL-EX installed on user 0, then Android restarted at 12:25Z.
+2. Zygisk was denied 63 times. Vector's daemon could not inject into system_server and asked init to
+   `ctl.restart zygote_secondary`. That service has `onrestart restart zygote`, which would be a soft reboot
+   (it has broken Waydroid's network before).
+3. init's SIGKILL of the 32-bit zygote's process group did not take, so the service hung in `stopping` with the
+   old process alive.
+4. Everything was taken out (Vector `remove` file, `pm uninstall eu.faircode.xlua`, `zygisk off`) and Android
+   restarted at 12:31Z. It came back clean: both zygotes running, no `Accessed denied`.
+
+**Other Zygisk implementations, checked 12-07:**
+
+- **NeoZygisk v2.4** (JingMatrix): its daemon must write `u:r:zygote:s0` to `/proc/thread-self/attr/sockcreate`
+  before creating its socket, and treats a failure as fatal.
+- **ReZygisk v1.0.0** (PerformanC): ptrace-based, with no SELinux check in its daemon. But
+  [#398](https://github.com/PerformanC/ReZygisk/issues/398), open, reports no injection on Waydroid 1.6.3. A
+  Waydroid user on Magisk from waydroid_script confirmed the same on a newer CI build (11-08).
+- **Kitsune Mask's own Zygisk** does inject on Waydroid, but Vector then hooks system_server and never an app
+  ([Vector#987](https://github.com/JingMatrix/Vector/issues/987), open). It would also replace official Magisk.
+
+**What was vetted** stays pinned in `THIRD_PARTY`, for a host where Zygisk works:
 
 | File | SHA-256 |
 | :--- | :--- |
 | `Vector-v2.2-3080-Release.zip` | `9ee83235…` |
 | `XPL-EX-NEXT-1.6.7.apk` | `e97a3212…` |
 
-What was checked before pinning (12-07):
-
 - **Who built them.** Both releases were built and uploaded by `github-actions[bot]` from public commits:
-  Vector 88f8e1fa, XPL-EX 3c2093a9 (workflow run 40097289766, which signs with the project's key from
-  secrets).
+  Vector 88f8e1fa, XPL-EX 3c2093a9 (workflow run 40097289766).
+- **XPL-EX's repository.** It is not a GitHub fork but a re-upload, made 2026-08, of 0bbedCode/XPL-EX by an
+  account with no followers.
 - **XPL-EX source at 3c2093a9:**
-  - Its only network code is the update check, a GET to `api.github.com/repos/Mobilelegends74/XPL-EX/releases/latest`
-    when the app is opened, at most every 12 h.
+  - Its only network code is the update check, a GET to the repository's latest release when the app opens.
   - No dynamic code loading.
-  - Its exec calls are local helpers: `getprop`, `ls`, `cp`, and `chown`/`chmod`/`rm` on its own database.
+  - Its exec calls are local helpers.
   - Dependencies come from Google, Maven Central and JitPack (libsu).
   - The Gradle wrapper jar is the official 2.10 one.
 - **Vector's module scripts:** read in full.
-  - It installs only x86_64/x86 binaries here.
-  - Its daemon runs `/data/local/tmp/daemon.apk` as root if that file exists (an upstream debug hook). The
-    shell user can write there, but already has root here, so this adds nothing. Never stage a file of that
-    name.
+  - Its daemon runs `/data/local/tmp/daemon.apk` as root if that file exists (an upstream debug hook). Never
+    stage a file of that name.
+  - It keeps its data in `/data/adb/lspd`. Its `uninstall.sh` deletes that.
+  - When it cannot inject into system_server, it restarts a zygote.
 
-Steps, as root on the host (each `restart` is the same window as `install`):
-
-1. `wabp-primary-magisk zygisk on`
-2. `wabp-primary-magisk module-install Vector-v2.2-3080-Release.zip`
-3. `wabp-primary-magisk apk-install XPL-EX-NEXT-1.6.7.apk --user 0`
-4. `wabp-primary-magisk restart`. Zygisk and Vector start.
-5. Configure through Vector's CLI, in `waydroid shell`:
-   - `/data/adb/modules/zygisk_vector/cli config set status-notification false`, so nothing new appears on
-     the device's display;
-   - `/data/adb/modules/zygisk_vector/cli modules enable eu.faircode.xlua`;
-   - `/data/adb/modules/zygisk_vector/cli scope set eu.faircode.xlua system/0`.
-6. `wabp-primary-magisk restart`. XPL-EX's system_server part loads.
-
-**Scope.** Only System Framework is in scope. No app is hooked until an app is added to XPL-EX's scope
-(`cli scope add eu.faircode.xlua <pkg>/<user>`) and configured in XPL-EX. WhatsApp and WhatsApp Business hold
-every account's registration: spoofing their device profile changes what WhatsApp sees of the device, so add
-them only deliberately, one account at a time.
-
-**If Android does not boot after a `restart`,** the tool turns Zygisk off and puts a `disable` file in every
-module, from the host with Android stopped, and boots again with Magisk only. Magisk's own counter also
-disables modules after two boots that never complete.
+`module-install`, `apk-install` and `restart` work as described in the tool's help. To take a module out, put
+a `remove` file in `/data/adb/modules/<id>/` and `restart`.
 
 ## Remove
 

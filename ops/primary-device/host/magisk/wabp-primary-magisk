@@ -30,6 +30,9 @@ On top of Magisk: `zygisk on`, `module-install` (a Magisk module zip) and `apk-i
 `restart`, which is the same window with Magisk checked. Module zips and APKs must be pinned in THIRD_PARTY by
 SHA-256. If Android does not boot after a restart while Zygisk or modules are on, the tool turns Zygisk off and
 disables every module from the host (Android stopped) and boots again, keeping Magisk itself.
+
+`zygisk on` refuses when Android has no SELinux, as on a host whose kernel runs AppArmor: Magisk's daemon then
+denies every zygote, so no Zygisk module loads (see README).
 """
 import argparse
 import hashlib
@@ -444,6 +447,10 @@ def staged(data, digest, suffix):
 def zygisk_command(args):
     recorded_code()
     value = 1 if args.state == 'on' else 0
+    if value and 'SELINUX' not in android('[ -e /sys/fs/selinux/enforce ] && echo SELINUX; true'):
+        # magiskd serves Zygisk only to a peer whose SELinux context is u:r:zygote:s0 (SO_PEERSEC). Without
+        # SELinux there is none, so every zygote is denied; LSPosed-style daemons then restart a zygote.
+        raise SystemExit('Android has no SELinux here, so Magisk denies Zygisk to every zygote: not turned on')
     out = android(f"{TMP}/magisk --sqlite \"REPLACE INTO settings (key,value) VALUES('zygisk',{value})\" && echo SQL-OK")
     if 'SQL-OK' not in out:
         raise SystemExit(f'magisk --sqlite failed: {out!r}')
