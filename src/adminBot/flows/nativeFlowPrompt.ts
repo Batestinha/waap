@@ -44,6 +44,17 @@ export function nativeFlowStanza(key: string): string {
  */
 export const FORM_SKIP_CHOICE_ID = 'skip-question';
 
+/**
+ * WhatsApp shows a reply button's label in at most 20 characters and a list row's title in at most 24, and cuts a
+ * longer one off. These are WhatsApp's own limits for interactive buttons and lists.
+ */
+export const NATIVE_BUTTON_LABEL_LIMIT = 20;
+export const NATIVE_LIST_ROW_LIMIT = 24;
+
+function labelLength(label: string): number {
+  return [...label.trim()].length;
+}
+
 export function nativeRequestKey(binding: string, chat: string, deliveryKey: string): string {
   return (
     'flow-native-v1:' +
@@ -85,6 +96,10 @@ export function nativeFlowPrompt(input: {
     return;
   }
   const kind = spec?.kind === 'form' ? 'inline-form' : options.length <= 3 ? 'buttons' : 'list';
+  // An answer WhatsApp would cut off is never offered as a button or a list row: the question is asked the way it is
+  // without native controls, where a poll shows every answer in full.
+  const limit = kind === 'buttons' ? NATIVE_BUTTON_LABEL_LIMIT : NATIVE_LIST_ROW_LIMIT;
+  if (kind !== 'inline-form' && options.some((option) => labelLength(option.label) > limit)) return;
   const title = t('core.flow.native.choose');
   const descriptions = options.filter((o) => o.description).map((o) => o.label + ' — ' + o.description);
   const body = [input.question, ...descriptions].join('\n');

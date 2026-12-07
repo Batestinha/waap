@@ -22,7 +22,8 @@ import { MockTransportAdapter, type NormalizedMessage } from './support/transpor
 import { TransportDeliveryError } from '../src/platform/transport/transportErrors';
 import { PrivateMessageHeldError } from '../src/platform/transport/privateMessageSafety';
 
-const t = (key: string) => key;
+// Keys stand in for wording, except the confirm button's label: a button label has to fit a button, as the real one does.
+const t = (key: string) => key === 'core.flow.native.confirm' ? 'Confirm' : key;
 const fields: FlowFormField[] = [
   {
     id: 'one',
@@ -98,6 +99,20 @@ describe('native flow presentation and shared reducer', () => {
     expect(nativeFlowPrompt({ binding: 'any-account', options, question: 'Choose', t })?.prompt.kind).toBe(kind);
     expect(nativeFlowPrompt({ options, question: 'Choose', t })).toBeUndefined();
   });
+  it('never offers an answer WhatsApp would cut off as a button or a list row', () => {
+    const choice = (...labels: string[]) => labels.map((label, i) => ({ id: 'option-' + i, number: i + 1, label }));
+    const kind = (options: ReturnType<typeof choice>) => nativeFlowPrompt({ binding: 'lab', options, question: 'Como devo criar este evento?', t })?.prompt.kind;
+    // 20 characters fit a button; Event Manager's 27- and 45-character answers do not.
+    expect(kind(choice('Saltar a sondagem já', 'Voltar atrás'))).toBe('buttons');
+    expect(kind(choice('Criar uma sondagem primeiro', 'Saltar a sondagem e criar diretamente o grupo', 'Voltar atrás'))).toBeUndefined();
+    // 24 characters fit a list row, 25 do not.
+    const rows = ['Um', 'Dois', 'Três'];
+    expect(kind(choice(...rows, 'Vinte e quatro caractere'))).toBe('list');
+    expect(kind(choice(...rows, 'Vinte e cinco caracteres!'))).toBeUndefined();
+    // A confirmation whose button label doesn't fit is asked with a typed CONFIRM instead.
+    expect(nativeFlowPrompt({ binding: 'lab', spec: { kind: 'confirm' }, options: choice('Confirmar e criar o evento agora'), question: 'Criar?', t })).toBeUndefined();
+  });
+
   it('uses the offered ID on Android template replies and rejects IDs outside the prompt', () => {
     const content = nativeFlowPrompt({
       binding: 'lab',
@@ -416,6 +431,24 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     expect(transport.sentMessages.slice(before).map((message) => message.kind)).toEqual(['poll']);
     const prompt = await db.flowPrompt.findFirstOrThrow({ where: { deliveryKey: input.questionSendOptions.idempotencyKey } });
     expect(prompt).toMatchObject({ status: 'OPEN', nativeBindingId: null, nativeStanzaId: null });
+    expect(parseFlowPromptDeliveryPlan(prompt.deliveryPlanJson)?.presentationDecisions[0]).toMatchObject({ mode: 'poll', reason: 'native_content_limits' });
+  });
+  it('asks a choice whose answers are too long for buttons as a poll, without trying a native control', async () => {
+    const input = {
+      purpose: binding,
+      question: 'Como devo criar este evento?',
+      options: [{ id: 'poll', label: 'Criar uma sondagem primeiro' }, { id: 'direct', label: 'Saltar a sondagem e criar diretamente o grupo' }],
+      recipientWids: [peer],
+      eligibleVoterIdentityIds: [actor],
+      questionSendOptions: { idempotencyKey: randomUUID() },
+      announceLock: false
+    };
+    const before = transport.sentMessages.length;
+    transport.sendNativePrompt.mockReset();
+    await manager.prompt(input, transport);
+    expect(transport.sendNativePrompt).not.toHaveBeenCalled();
+    expect(transport.sentMessages.slice(before).map((message) => message.kind)).toEqual(['poll']);
+    const prompt = await db.flowPrompt.findFirstOrThrow({ where: { deliveryKey: input.questionSendOptions.idempotencyKey } });
     expect(parseFlowPromptDeliveryPlan(prompt.deliveryPlanJson)?.presentationDecisions[0]).toMatchObject({ mode: 'poll', reason: 'native_content_limits' });
   });
   it('continues a refused native form as typed questions, and /back still leaves the typed form', async () => {

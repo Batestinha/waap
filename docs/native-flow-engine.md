@@ -10,9 +10,9 @@ An operator can turn each control type off for an account on its **Delivery** se
 
 | What the plugin asks | How WABP presents it |
 |---|---|
-| One private choice | Buttons for one to three visible options, a list for four to ten. Back, Keep and Skip count toward those totals. Other sizes and unsupported content follow the existing presentation policy. |
+| One private choice | Buttons for one to three visible options, a list for four to ten. Back, Keep and Skip count toward those totals. Buttons need every label within 20 characters and list rows within 24, which is what WhatsApp shows before cutting a label off. A question with a longer answer is asked as a poll, which shows each answer in full, or as numbered text. Other sizes and unsupported content follow the existing presentation policy. |
 | Several private choice questions in a row | One native form, when every possible answer leads to the same next question and that question reads the same whatever was answered. See [Engine-chosen forms](#engine-chosen-forms). |
-| A choice that also accepts the person's own words | Buttons for one to three options, with a line saying they may type their own answer. With more options it is asked as text, since WhatsApp Web can't show lists. |
+| A choice that also accepts the person's own words | Buttons for one to three options whose labels fit (20 characters), with a line saying they may type their own answer. With more options, or a longer label, it is asked as text, since WhatsApp Web can't show lists. |
 | Multiple selections, group menus, explicit text or actual polls | The engine uses its existing input and delivery paths. |
 | Formal confirmation | One Confirm button wherever it can be sent; a typed `CONFIRM` always works too. Otherwise the person types `CONFIRM`. `confirmationMode` is deprecated and ignored. |
 | Form | The recipient gets a native ChoicePicker form. If no connected provider can send it, the flow asks for the same fields in order. |
