@@ -1,7 +1,9 @@
-import { useMemo, useRef, useState, type ReactElement } from 'react';
+import { useContext, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Alert, Button, Checkbox, Space, Typography } from 'antd';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useOperatorDraftActivity } from '../app/editActivity';
+import { ConfiguredTextContext } from './ConfiguredTextContext';
+import { WHATSAPP_TEXT_SURFACES, whatsAppTextLength, type WhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { TemplateMentionEditor, type TemplateEditorHandle } from './TemplateMentionEditor';
 import { TemplatePredicateInput, TemplateComparisonValue, defaultTemplatePredicate } from './TemplatePredicateInput';
 import {
@@ -21,6 +23,10 @@ export interface ValueTemplateBuilderProps {
     values: Record<string, string | undefined>; unavailableTokens?: string[] | undefined;
   }) | undefined;
   onChange(value: string): void; onCommit?: ((value: string) => void) | undefined;
+  /** Core API 0.3.73: where the text goes in WhatsApp; the rendered preview is counted against that surface's limit. */
+  surface?: WhatsAppTextSurface | undefined;
+  /** Core API 0.3.73: other plugins' text variable sets offered here (their variables come from the page's controls response). */
+  integrationSets?: string[] | undefined;
 }
 interface Draft { predicate: TemplatePredicate; truthySource: string; falsySource: string; hasElse: boolean; path?: ValueTemplateConditionPath }
 export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactElement {
@@ -31,16 +37,23 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   const [samples, setSamples] = useState<Record<string, TemplateScalar>>({});
   const [missing, setMissing] = useState<Record<string, boolean>>({});
   useOperatorDraftActivity({ focused, dirty: Boolean(draft) });
-  const fields = props.conditionVariables ?? props.variables;
-  const definition: ValueTemplateDefinition = { variables: props.variables, conditionVariables: fields,
+  const textContext = useContext(ConfiguredTextContext);
+  const own = new Set([...props.variables, ...(props.conditionVariables ?? [])].map(variable => variable.token));
+  const offered = (props.integrationSets ?? []).flatMap(id => (textContext?.textVariableSets ?? []).filter(set => set.id === id))
+    .map(set => ({ set, variables: set.variables.filter(variable => !own.has(variable.token)) as unknown as TemplateConditionVariable[] }));
+  const offeredVariables = offered.flatMap(item => item.variables);
+  const variables = offeredVariables.length ? [...props.variables, ...offeredVariables] : props.variables;
+  const fields = offeredVariables.length ? [...(props.conditionVariables ?? props.variables), ...offeredVariables] : props.conditionVariables ?? props.variables;
+  const definition: ValueTemplateDefinition = { variables, conditionVariables: fields,
     mentions: props.mentions, activation: props.templateActivation, allowDefault: props.allowDefault };
+  const surface = props.surface ? WHATSAPP_TEXT_SURFACES[props.surface] : undefined;
   const issues = validateValueTemplate(props.value, definition);
   if (props.maxLength !== undefined && props.value.length > props.maxLength) issues.push({ message: `Template must be ${props.maxLength} characters or fewer.` });
   const conditions = useMemo(() => { try { return listValueTemplateConditions(props.value); } catch { return []; } }, [props.value]);
   const used = new Set(conditions.flatMap(condition => predicateFields(condition.predicate)));
   const displayValues: Record<string, string | undefined> = {};
   const conditionValues: Record<string, TemplateScalar | undefined> = {};
-  for (const field of [...props.variables, ...fields]) {
+  for (const field of [...variables, ...fields]) {
     const raw = samples[field.token] ?? field.conditionSampleValue ?? (field.valueType === 'boolean' ? true : field.valueType === 'number' ? 1 : field.options?.[0]?.value ?? field.sampleValue ?? field.label);
     conditionValues[field.token] = missing[field.token] ? undefined : raw;
     displayValues[field.token] = missing[field.token] ? undefined : typeof raw === 'boolean' ? raw ? 'true' : undefined
@@ -63,7 +76,26 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   }
   let preview = '';
   try { preview = previewTemplateFragment(renderValueTemplate(props.allowDefault && !props.value.trim() ? '{{default}}' : props.value, definition, { displayValues, conditionValues, defaultSource: props.defaultSource ?? props.preview ?? 'Default message' })); } catch { /* Validation renders the error above. */ }
-  const commit = (value: string) => { if (!validateValueTemplate(value, definition).length && (props.maxLength === undefined || value.length <= props.maxLength)) props.onCommit?.(value); };
+  // The surface's limit: the text WhatsApp gets, not the template. Its own words (every field empty, the preview's branches)
+  // must fit, or no value could make it fit; a longer preview only warns, since the plugin shortens what it sends.
+  const fixedLength = (value: string): number | undefined => {
+    if (!surface) return undefined;
+    try {
+      const empty = Object.fromEntries(Object.entries(displayValues).map(([token, shown]) => [token, shown === undefined ? undefined : '']));
+      return whatsAppTextLength(previewTemplateFragment(renderValueTemplate(props.allowDefault && !value.trim() ? '{{default}}' : value, definition,
+        { displayValues: empty, conditionValues, defaultSource: props.defaultSource ?? props.preview ?? 'Default message' })));
+    } catch { return undefined; }
+  };
+  const surfaceIssue = (value: string): string | undefined => {
+    const fixed = fixedLength(value);
+    return surface && fixed !== undefined && fixed > surface.maxCodepoints
+      ? `Too long for a ${surface.label}: its own words take ${fixed} characters before any field is filled in, and WhatsApp keeps ${surface.maxCodepoints}.`
+      : undefined;
+  };
+  const ownWordsIssue = surfaceIssue(props.value);
+  if (ownWordsIssue) issues.push({ message: ownWordsIssue });
+  const previewLength = surface ? whatsAppTextLength(preview) : 0;
+  const commit = (value: string) => { if (!validateValueTemplate(value, definition).length && (props.maxLength === undefined || value.length <= props.maxLength) && !surfaceIssue(value)) props.onCommit?.(value); };
   let draftIssue = '';
   let block = '';
   if (draft) {
@@ -84,6 +116,11 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
       {props.variables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
         onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert(`{${field.token}}`)}><span>{`{${field.token}}`}</span><small>{field.label}</small></Button>)}
       {props.allowDefault ? <Button size="small" disabled={Boolean(props.disabled)} onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert('{{default}}')}>Default message</Button> : null}
+      {offered.filter(item => item.variables.length).map(({ set, variables: setVariables }) => <div key={set.id} className="guided-token-source" data-text-variable-set={set.id}>
+        <Typography.Text type="secondary">From {set.providerName}: {set.label}{set.available ? '' : ` (${set.providerName} is off here, so these stay empty until it is on)`}</Typography.Text>
+        <div className="guided-token-palette">{setVariables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
+          onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert(`{${field.token}}`)}><span>{`{${field.token}}`}</span><small>{field.label}</small></Button>)}</div>
+      </div>)}
       {fields[0] ? <Button size="small" icon={<Plus size={14} />} disabled={props.disabled || Boolean(draft)} onMouseDown={event => event.preventDefault()}
         onClick={() => setDraft({ predicate: defaultTemplatePredicate(fields[0]!), truthySource: editor.current?.selectedText() ?? '', falsySource: '', hasElse: false })}>Add condition</Button> : null}
     </div>
@@ -91,9 +128,9 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
     {draft ? <div className="guided-builder-card"><Space direction="vertical" className="full-width">
       <Typography.Text strong>{draft.path ? 'Edit conditional text' : 'Add conditional text'}</Typography.Text>
       <TemplatePredicateInput fields={fields} value={draft.predicate} onChange={predicate => setDraft({ ...draft, predicate })} />
-      <ValueTemplateBuilder {...props} label="Then show" value={draft.truthySource} multiline onChange={truthySource => setDraft({ ...draft, truthySource })} onCommit={undefined} />
+      <ValueTemplateBuilder {...props} surface={undefined} label="Then show" value={draft.truthySource} multiline onChange={truthySource => setDraft({ ...draft, truthySource })} onCommit={undefined} />
       <Checkbox checked={draft.hasElse} onChange={event => setDraft({ ...draft, hasElse: event.target.checked })}>Add otherwise text</Checkbox>
-      {draft.hasElse ? <ValueTemplateBuilder {...props} label="Otherwise show" value={draft.falsySource} multiline onChange={falsySource => setDraft({ ...draft, falsySource })} onCommit={undefined} /> : null}
+      {draft.hasElse ? <ValueTemplateBuilder {...props} surface={undefined} label="Otherwise show" value={draft.falsySource} multiline onChange={falsySource => setDraft({ ...draft, falsySource })} onCommit={undefined} /> : null}
       {draftIssue ? <Alert type="error" message={draftIssue} /> : null}
       <Space><Button type="primary" disabled={Boolean(draftIssue)} onClick={() => {
         if (draft.path) { const next = updateValueTemplateCondition(props.value, draft.path, draft); props.onChange(next); commit(next); }
@@ -117,6 +154,10 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
         <Checkbox checked={!missing[field.token]} onChange={event => setMissing({ ...missing, [field.token]: !event.target.checked })}>Available</Checkbox>
       </div>)}
       <div className="template-preview-output" aria-live="polite">{preview || (props.emptyResult === 'reject' ? 'No output — this message cannot be sent' : 'No output — message is suppressed')}</div>
+      {surface ? <Typography.Text type={previewLength > surface.maxCodepoints ? 'danger' : 'secondary'} className="template-length" data-text-surface={props.surface}>
+        {previewLength} / {surface.maxCodepoints} characters · {surface.label}</Typography.Text> : null}
+      {surface && !ownWordsIssue && previewLength > surface.maxCodepoints ? <Alert type="warning" showIcon message={`Longer than a ${surface.label} allows with these sample values`}
+        description={`WhatsApp keeps ${surface.maxCodepoints} characters; the bot shortens longer text to fit and ends it with “…”.`} /> : null}
     </div>
   </div>;
 }

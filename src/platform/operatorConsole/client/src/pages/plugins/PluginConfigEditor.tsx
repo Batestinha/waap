@@ -1,4 +1,4 @@
-import type { PluginIntegrationSection } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
+import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { App, Button, Select, Space, Tabs, Typography } from 'antd';
@@ -18,7 +18,7 @@ import { api, errorMessage } from '../../api/client';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
-export function PluginConfigEditor(props: { pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[]; page?: string | undefined }>; communityLocale: string; integrations?: PluginIntegrationSection[] }): ReactElement {
+export function PluginConfigEditor(props: { pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[]; page?: string | undefined }>; communityLocale: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }): ReactElement {
   const { message } = App.useApp();
   const [settingsParams, setSettingsParams] = useSearchParams();
   const pluginControls = useMemo(() => pluginScopeControls(props.controls, props.pluginId), [props.controls, props.pluginId]);
@@ -236,7 +236,7 @@ export function PluginConfigEditor(props: { pluginId: string; pluginName: string
     ?? pages.find(page => page.sections.some(section => section.id === requested || section.title === requested));
   const activeTab = tabItems.find(item => item.key === requestedPage?.id)?.key ?? tabItems[0]?.key ?? '';
   return <ConfiguredTextContext.Provider value={{ config, controls: props.controls, communityLocale: props.communityLocale,
-    target: settingsParams.get('text') ?? '', drafts: textDrafts.current, save: saveBuilderConfig }}>
+    target: settingsParams.get('text') ?? '', drafts: textDrafts.current, save: saveBuilderConfig, textVariableSets: props.textVariableSets }}>
     <Space direction="vertical" size="middle" className="full-width plugin-config-editor">
       <Select showSearch aria-label="Search plugin settings" placeholder="Find a setting or message…" className="full-width plugin-config-search" suffixIcon={<Search size={15} />}
         searchValue={search} onSearch={setSearch} value={undefined} filterOption={false}

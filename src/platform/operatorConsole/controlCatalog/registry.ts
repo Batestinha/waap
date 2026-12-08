@@ -26,7 +26,7 @@ import { sourceSeededTextInLocale } from '../../i18n/seededTextLocale';
 import type { TranslationProvider } from '../../i18n/languagePackTranslation';
 import { BUNDLED_OFFICIAL_PLUGINS, BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
 import { getPluginManifest, PLUGIN_MANIFESTS } from '../../pluginRuntime/registry';
-import { pluginIntegrationSections, type IntegrationManifest } from '../../pluginRuntime/manager/pluginIntegrationSettings';
+import { pluginIntegrationSections, pluginTextVariableSets, type IntegrationManifest, type PluginTextVariableSetOffer } from '../../pluginRuntime/manager/pluginIntegrationSettings';
 import type { PluginManifest } from '../../pluginRuntime/manifest';
 import { PluginManager } from '../../pluginRuntime/manager/pluginManager';
 import { pluginManagerOptionsFromConfig } from '../../pluginRuntime/manager/pluginConfig';
@@ -153,8 +153,7 @@ export class ControlCatalogService {
     return (await this.allControls()).filter((control) => control.visibility !== 'internal');
   }
 
-  async integrationSections(pluginId: string, context: ControlReadContext, controls: ControlDescriptor[]) {
-    if (!context.scopeId || !this.hasInstallationModel()) return [];
+  private async integrationManifests(): Promise<Map<string, IntegrationManifest>> {
     const installed = await this.db.pluginInstallation.findMany({
       where: { status: PluginInstallationStatus.INSTALLED },
       orderBy: { installedAt: 'desc' },
@@ -167,18 +166,39 @@ export class ControlCatalogService {
       const parsed = pluginPackageManifestSchema.safeParse(item.packageManifestJson);
       if (parsed.success && !manifests.has(parsed.data.pluginId)) manifests.set(parsed.data.pluginId, parsed.data);
     }
-    const sections = pluginIntegrationSections({ pluginId, manifests, controls });
-    if (!sections.length) return [];
+    return manifests;
+  }
+
+  private async enabledPluginIds(context: ControlReadContext & { scopeId: string }): Promise<Set<string>> {
     const runtime = await this.runtimeControlContext(context);
     const manager = new PluginManager(this.db, [], undefined, {
       ...pluginManagerOptionsFromConfig(this.appConfigForRuntime(runtime)),
       runtimeBindingId: runtime.runtimeBindingId, whatsAppAccountId: runtime.whatsAppAccountId
     });
-    const enabled = new Set(await manager.listEnabledPluginIds(context.scopeId));
+    return new Set(await manager.listEnabledPluginIds(context.scopeId));
+  }
+
+  async integrationSections(pluginId: string, context: ControlReadContext, controls: ControlDescriptor[]) {
+    if (!context.scopeId || !this.hasInstallationModel()) return [];
+    const manifests = await this.integrationManifests();
+    const sections = pluginIntegrationSections({ pluginId, manifests, controls });
+    if (!sections.length) return [];
+    const enabled = await this.enabledPluginIds({ ...context, scopeId: context.scopeId });
     return sections.map(section => ({ ...section, features: section.features.map(feature => ({
       ...feature, status: feature.status === 'compatible' && !enabled.has(section.peer)
         ? 'disabled' as const : feature.status
     })) }));
+  }
+
+  /** Core API 0.3.73: the peers' text variable sets the plugin's texts may offer, and whether each peer is enabled here. */
+  async textVariableSets(pluginId: string, context: ControlReadContext): Promise<PluginTextVariableSetOffer[]> {
+    if (!context.scopeId || !this.hasInstallationModel()) return [];
+    const manifests = await this.integrationManifests();
+    const consumer = manifests.get(pluginId);
+    const peers = [...(consumer?.dependencies ?? []), ...(consumer?.integrations ?? [])].map(row => manifests.get(row.pluginId));
+    if (!peers.some(peer => peer?.services?.some(service => service.textVariableSets?.length))) return [];
+    const enabledPluginIds = await this.enabledPluginIds({ ...context, scopeId: context.scopeId });
+    return pluginTextVariableSets({ pluginId, manifests, enabledPluginIds });
   }
 
   async getControlDescriptor(id: string): Promise<ControlDescriptor> {

@@ -3,7 +3,7 @@ import type { PluginManifest } from '../manifest';
 import { satisfiesSemverRange } from '../semver';
 import type { ControlDescriptor } from '../../../../packages/plugin-sdk/src/controls-types';
 
-export type IntegrationManifest = Pick<PluginManifest, 'dependencies' | 'integrations' | 'version'> & { name: string };
+export type IntegrationManifest = Pick<PluginManifest, 'dependencies' | 'integrations' | 'version'> & { name: string; services?: PluginManifest['services'] };
 type IntegrationStatus = 'missing' | 'incompatible' | 'disabled' | 'compatible';
 
 export interface PluginIntegrationSection {
@@ -51,4 +51,49 @@ export function pluginIntegrationSections(input: {
     sections.set(row.pluginId, section);
   }
   return [...sections.values()];
+}
+
+/**
+ * Core API 0.3.73: the other plugins' text variable sets a plugin's texts may offer (integration-text.ts): those of the
+ * peers it declares (dependencies and integrations) whose installed version satisfies the declared range. `available`
+ * says whether the peer is enabled in the scope; the console shows an unavailable set's variables greyed out.
+ */
+export interface PluginTextVariableSetOffer {
+  id: string;
+  label: string;
+  description?: string | undefined;
+  context: string;
+  providerPluginId: string;
+  providerName: string;
+  serviceId: string;
+  method: string;
+  available: boolean;
+  variables: Array<Record<string, unknown> & { token: string; label: string; optional: true }>;
+}
+
+export function pluginTextVariableSets(input: {
+  pluginId: string;
+  manifests: ReadonlyMap<string, IntegrationManifest>;
+  enabledPluginIds: ReadonlySet<string>;
+}): PluginTextVariableSetOffer[] {
+  const manifest = input.manifests.get(input.pluginId);
+  if (!manifest) return [];
+  const offers: PluginTextVariableSetOffer[] = [];
+  const seen = new Set<string>();
+  for (const row of relationships(manifest)) {
+    const peer = input.manifests.get(row.pluginId);
+    if (!peer || seen.has(row.pluginId) || !satisfiesSemverRange(peer.version, row.versionRange)) continue;
+    seen.add(row.pluginId);
+    for (const service of peer.services ?? []) {
+      for (const set of service.textVariableSets ?? []) {
+        offers.push({
+          id: set.id, label: set.label, ...(set.description ? { description: set.description } : {}), context: set.context,
+          providerPluginId: row.pluginId, providerName: peer.name, serviceId: service.serviceId, method: set.method,
+          available: input.enabledPluginIds.has(row.pluginId),
+          variables: set.variables.map(variable => ({ ...variable, optional: true as const }))
+        });
+      }
+    }
+  }
+  return offers;
 }

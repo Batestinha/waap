@@ -262,6 +262,7 @@ function FieldEditor(props: FieldProps): ReactElement | null {
     return <BuilderTokenTemplateInput label={field.label} value={stringValue(current)} variables={caps?.variables ?? []} multiline
       templateDialect={caps?.dialect ?? 'conditional-values-v2'} {...(caps?.mentions ? { mentions: caps.mentions } : {})}
       {...(caps?.activation ? { templateActivation: caps.activation } : {})} {...(caps?.maxLength ? { maxLength: caps.maxLength } : {})}
+      {...(caps?.surface ? { surface: caps.surface } : {})} {...(caps?.integrationSets ? { integrationSets: caps.integrationSets } : {})}
       onChange={(text: string) => set(text)} onCommit={(text: string) => set(text)} />;
   }
   if (field.kind === 'permission' && field.action) {

@@ -1,3 +1,4 @@
+import type { WhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Collapse, Input, List, Select, Space, Tag, Typography } from 'antd';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
@@ -12,7 +13,9 @@ import { ConfiguredTextContext, OriginalLanguageControl, TranslationPreview } fr
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
 import { MessageAttachmentRail } from './MessageAttachmentRail';
 
-export interface TextEditorCapabilities { variables: BuilderTemplateVariable[]; mentions?: TemplateMentionCapabilities | undefined; dialect?: 'token-substitution-v1' | 'conditional-values-v2' | undefined; activation?: 'always' | 'when-used' | undefined; maxLength?: number | undefined; }
+export interface TextEditorCapabilities { variables: BuilderTemplateVariable[]; mentions?: TemplateMentionCapabilities | undefined; dialect?: 'token-substitution-v1' | 'conditional-values-v2' | undefined; activation?: 'always' | 'when-used' | undefined; maxLength?: number | undefined;
+  /** Core API 0.3.73: where the text goes in WhatsApp, and other plugins' text variable sets it offers. */
+  surface?: WhatsAppTextSurface | undefined; integrationSets?: string[] | undefined; }
 interface TextEntry { catalogKey?: string; id: string; label: string; topic: string; destination: string; profile: string; path: Array<string | number>; values: Record<string, string>; defaultLocale: string; variables: string[]; dialect: 'token-substitution-v1' | 'conditional-values-v2'; }
 const humanize = (value: string) => value.replace(/([a-z])([A-Z])/gu, '$1 $2').replace(/[._-]/gu, ' ').replace(/^./u, char => char.toUpperCase());
 
@@ -134,7 +137,7 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { entry: TextEntry
     <Space wrap><Tag>{entry.topic}</Tag><Tag>{entry.destination}</Tag></Space>
     <BuilderTokenTemplateInput label={entry.label} value={draft} variables={props.capabilities.variables} conditionVariables={props.capabilities.variables}
       templateDialect={props.capabilities.dialect ?? entry.dialect} mentions={props.capabilities.mentions}
-      templateActivation={props.capabilities.activation} maxLength={props.capabilities.maxLength} mentionSupport={Boolean(props.capabilities.mentions)} multiline onCommit={() => void save()} onChange={value => { props.drafts.set(`${entry.id}:${locale}`, value); setDraft(value); }}
+      templateActivation={props.capabilities.activation} maxLength={props.capabilities.maxLength} surface={props.capabilities.surface} integrationSets={props.capabilities.integrationSets} mentionSupport={Boolean(props.capabilities.mentions)} multiline onCommit={() => void save()} onChange={value => { props.drafts.set(`${entry.id}:${locale}`, value); setDraft(value); }}
       preview={draft.replace(/\{([A-Za-z0-9_]+)\}/gu, (match, token: string) => props.capabilities.variables.find(variable => variable.token === token)?.sampleValue ?? match)} />
     {error ? <Alert type="error" message="Draft kept; text has not been saved" description={error} action={<Button onClick={() => { setError(''); void save(true, true); }}>Retry</Button>} />
       : <Typography.Text type="secondary" role="status">{saving ? 'Saving and translating…' : dirty ? 'Unsaved changes' : 'Saved'}</Typography.Text>}

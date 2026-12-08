@@ -1,3 +1,4 @@
+import { isWhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { useMemo, type ReactElement } from 'react';
 import { withQueryParams } from '../api/client';
 import { useOptionalPageData } from '../app/hooks';
@@ -36,7 +37,10 @@ export function parseTextCapabilities(raw: unknown): PluginTextCapabilitiesRespo
       ...(row.mentions && typeof row.mentions === 'object' ? { mentions: row.mentions as TemplateMentionCapabilities } : {}),
       ...(typeof row.dialect === 'string' && DIALECTS.has(row.dialect) ? { dialect: row.dialect as TextEditorCapabilities['dialect'] } : {}),
       ...(row.activation === 'always' || row.activation === 'when-used' ? { activation: row.activation as 'always' | 'when-used' } : {}),
-      ...(typeof row.maxLength === 'number' && row.maxLength > 0 ? { maxLength: row.maxLength } : {})
+      ...(typeof row.maxLength === 'number' && row.maxLength > 0 ? { maxLength: row.maxLength } : {}),
+      ...(isWhatsAppTextSurface(row.surface) ? { surface: row.surface } : {}),
+      ...(Array.isArray(row.integrationSets) && row.integrationSets.every((id) => typeof id === 'string') && row.integrationSets.length
+        ? { integrationSets: row.integrationSets as string[] } : {})
     }];
   });
   return { ...(typeof value.locale === 'string' && value.locale ? { locale: value.locale } : {}), texts };

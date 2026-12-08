@@ -1,4 +1,4 @@
-import type { PluginIntegrationSection } from '../pluginRuntime/manager/pluginIntegrationSettings';
+import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../pluginRuntime/manager/pluginIntegrationSettings';
 import type { Readable } from 'node:stream';
 import { WHATSAPP_WEB_FILE_LIMIT } from './whatsappWebFiles';
 import { OPERATOR_UPLOAD_LIMIT } from './operatorAttachmentStore';
@@ -406,10 +406,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
 }
 
 function createControlReadCoordinator(catalog: ControlCatalogService) {
-  const inFlight = new Map<string, Promise<{ controls: OperatorConsoleControlValue[]; integrations?: PluginIntegrationSection[] }>>();
+  const inFlight = new Map<string, Promise<{ controls: OperatorConsoleControlValue[]; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }>>();
   const successful = new Map<string, {
     expiresAt: number;
-    value: { controls: OperatorConsoleControlValue[]; integrations?: PluginIntegrationSection[] };
+    value: { controls: OperatorConsoleControlValue[]; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] };
   }>();
   let running = 0;
   const waiting: Array<() => void> = [];
@@ -426,7 +426,7 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
   });
   let generation = 0;
 
-  const read = (query: OperatorConsoleControlQuery): Promise<{ controls: OperatorConsoleControlValue[]; integrations?: PluginIntegrationSection[] }> => {
+  const read = (query: OperatorConsoleControlQuery): Promise<{ controls: OperatorConsoleControlValue[]; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }> => {
     const key = JSON.stringify([query.runtimeBindingId ?? null, query.scopeId ?? null, query.pluginId ?? null]);
     const now = Date.now();
     for (const [cachedKey, cached] of successful) {
@@ -465,7 +465,10 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
             .map(readControl)
         ));
       }
-      const value = { controls, ...(integrations.length ? { integrations } : {}) };
+      const textVariableSets = query.pluginId && catalog.textVariableSets
+        ? await catalog.textVariableSets(query.pluginId, query)
+        : [];
+      const value = { controls, ...(integrations.length ? { integrations } : {}), ...(textVariableSets.length ? { textVariableSets } : {}) };
       if (scheduledGeneration === generation) {
         if (successful.size >= CONTROL_READ_CACHE_MAX_ENTRIES) {
           const oldestKey = successful.keys().next().value as string | undefined;

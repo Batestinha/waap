@@ -1,5 +1,6 @@
 import { ConfiguredTextContext, ConfiguredTextPathContext, ConfiguredTextPreview, type TextPath } from './ConfiguredTextContext';
 import { ValueTemplateBuilder } from './ValueTemplateBuilder';
+import { WHATSAPP_TEXT_SURFACES, whatsAppTextLength, type WhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { TemplateBuilderCapabilitiesContext } from './TemplateMentionEditor';
 import type { TemplateConditionVariable, TemplateMentionCapabilities } from '../../../../templates/conditionalTemplate';
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
@@ -90,6 +91,19 @@ export interface BuilderTokenTemplateInputProps {
   placeholder?: string | undefined;
   onChange: (value: string) => void;
   onCommit?: ((value: string) => void) | undefined;
+  /** Core API 0.3.73: where the text goes in WhatsApp; the preview is counted against that surface's limit. */
+  surface?: WhatsAppTextSurface | undefined;
+  /** Core API 0.3.73: other plugins' text variable sets offered here (conditional-values-v2 only). */
+  integrationSets?: string[] | undefined;
+}
+
+/** "57 / 100 characters · WhatsApp group name" under a preview; red past the limit. */
+export function TextSurfaceCounter(props: { surface?: WhatsAppTextSurface | undefined; text: string }): ReactElement | null {
+  if (!props.surface) return null;
+  const surface = WHATSAPP_TEXT_SURFACES[props.surface];
+  const length = whatsAppTextLength(props.text);
+  return <Typography.Text type={length > surface.maxCodepoints ? 'danger' : 'secondary'} className="template-length" data-text-surface={props.surface}>
+    {length} / {surface.maxCodepoints} characters · {surface.label}{length > surface.maxCodepoints ? ' (the bot shortens it to fit)' : ''}</Typography.Text>;
 }
 export function BuilderTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactElement {
   const capabilities = useContext(TemplateBuilderCapabilitiesContext);
@@ -348,7 +362,8 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
       {samplePreview ? <div className="guided-template-preview">
         <Typography.Text strong>Preview</Typography.Text>
         <div className="template-preview-output" aria-live="polite">{samplePreview}</div>
-      </div> : null}
+        <TextSurfaceCounter surface={props.surface} text={samplePreview} />
+      </div> : props.surface && !conditionDraft && !guidedPreview ? <TextSurfaceCounter surface={props.surface} text={props.value} /> : null}
       {validationIssue ? <Alert type="error" showIcon message="Template needs attention" description={validationIssue} /> : null}
       {conditionDraft ? (
         <BuilderItemCard>
@@ -463,6 +478,7 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
               ? 'No output — runtime rejects this result'
               : 'No output — message is suppressed')}
           </Typography.Text>
+          <TextSurfaceCounter surface={props.surface} text={guidedPreview ?? ''} />
         </div>
       ) : null}
     </div>

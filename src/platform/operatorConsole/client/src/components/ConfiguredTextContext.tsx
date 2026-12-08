@@ -1,3 +1,4 @@
+import type { PluginTextVariableSetOffer } from '../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
 import { Alert, Collapse, Select, Space, Typography } from 'antd';
 import { isLocalizedText } from '../../../../../../packages/plugin-sdk/src/configuration';
@@ -15,6 +16,8 @@ export const ConfiguredTextContext = createContext<{
   config: JsonRecord; controls: ControlValueResponse[]; communityLocale: string; target: string;
   drafts: Map<string, TextDraft>;
   save: (config: JsonRecord, message?: string, options?: OperatorControlBuilderSaveOptions) => Promise<void>;
+  /** Core API 0.3.73: the peers' text variable sets this plugin's texts may offer (integration-text.ts). */
+  textVariableSets?: PluginTextVariableSetOffer[] | undefined;
 } | null>(null);
 export const ConfiguredTextOwnerContext = createContext<string | undefined>(undefined);
 export const ConfiguredTextPathContext = createContext<TextPath>([]);

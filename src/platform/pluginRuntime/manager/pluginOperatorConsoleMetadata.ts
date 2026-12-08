@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { WHATSAPP_TEXT_SURFACE_IDS } from '../../../../packages/plugin-sdk/src/text-surfaces';
+import { INTEGRATION_TEXT_SET_ID_PATTERN } from '../../../../packages/plugin-sdk/src/integration-text';
 
 const metadataPluginIdSchema = z
   .string()
@@ -128,7 +130,11 @@ const operatorConsoleUiHintSchema = z.object({
     targets: z.array(z.object({ id: z.string().min(1), label: z.string().min(1), description: z.string().optional() }).strict()).optional()
   }).strict().optional(),
   templateEmptyResult: z.enum(['reject', 'suppress']).optional(),
-  multiline: z.boolean().optional()
+  multiline: z.boolean().optional(),
+  /** Core API 0.3.73: where the text goes in WhatsApp (text-surfaces.ts); the builders count the rendered text against its limit. */
+  textSurface: z.enum(WHATSAPP_TEXT_SURFACE_IDS).optional(),
+  /** Core API 0.3.73: other plugins' text variable sets the text offers (integration-text.ts). */
+  templateIntegrationSets: z.array(z.string().regex(INTEGRATION_TEXT_SET_ID_PATTERN)).min(1).max(8).optional()
 }).strict();
 
 const operatorConsoleNavIconSchema = z.enum(['home', 'runtime', 'whatsapp', 'bot', 'database', 'plugins', 'developer']);
@@ -212,6 +218,16 @@ export const operatorConsolePluginControlSchema = z.object({
   }
   if (control.ui.templateDialect && control.ui.widget !== 'localized-text' && control.schema.type !== 'string') {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Template controls must use a string schema', path: ['schema', 'type'] });
+  }
+  if (control.ui.templateIntegrationSets && control.ui.templateDialect !== 'conditional-values-v2') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Texts offering other plugins\' variables must use the conditional-values-v2 dialect (their values may be unavailable)',
+      path: ['ui', 'templateIntegrationSets']
+    });
+  }
+  if (control.ui.textSurface && control.ui.widget !== 'text' && control.ui.widget !== 'localized-text' && control.ui.widget !== 'builder') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Only text controls name a WhatsApp text surface', path: ['ui', 'textSurface'] });
   }
   if (control.ui.templateActivation && !['conditional-presence-v1', 'conditional-values-v2'].includes(control.ui.templateDialect ?? '')) {
     ctx.addIssue({

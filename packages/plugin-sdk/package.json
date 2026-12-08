@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.83",
+  "version": "0.3.84",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -336,6 +336,14 @@
       "types": "./dist/date-template.d.ts",
       "default": "./dist/date-template.js"
     },
+    "./text-surfaces": {
+      "types": "./dist/text-surfaces.d.ts",
+      "default": "./dist/text-surfaces.js"
+    },
+    "./integration-text": {
+      "types": "./dist/integration-text.d.ts",
+      "default": "./dist/integration-text.js"
+    },
     "./operator-actions": {
       "types": "./dist/operator-actions.d.ts",
       "default": "./dist/operator-actions.js"
@@ -375,6 +383,12 @@
   },
   "typesVersions": {
     "*": {
+      "text-surfaces": [
+        "dist/text-surfaces.d.ts"
+      ],
+      "integration-text": [
+        "dist/integration-text.d.ts"
+      ],
       "templates": [
         "dist/templates.d.ts"
       ],
