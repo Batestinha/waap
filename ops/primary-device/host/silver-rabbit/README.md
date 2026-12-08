@@ -102,7 +102,7 @@ there. A running daemon is necessary, not proof that the zygote was injected. To
 ## 2. Silver Rabbit
 
     OUT=/var/tmp/silver-rabbit silver-rabbit/build.sh
-    wabp-primary-magisk module install --zip /var/tmp/silver-rabbit/silver_rabbit-v1.7.0-wabp.5-x86_64.zip
+    wabp-primary-magisk module install --zip /var/tmp/silver-rabbit/silver_rabbit-v1.7.0-wabp.6-x86_64.zip
 
 Build it outside the checkout (`OUT`; the default is `silver-rabbit/build/`): the folder holds the
 source and Cargo's build, several GB, and the sidecar image's build context is all of
@@ -112,7 +112,8 @@ workstation, not on the device's host, and copy the zip over.
 `build.sh` fetches the pinned source commit, applies `silver-rabbit-names.patch` (module id,
 data paths, log names, installer messages), `prop-backend-aarch64-only.patch`,
 `silver-rabbit-random.patch` (random devices, private property files, exits and isolation, sections 4 to 6)
-and `silver-rabbit-hold.patch` (each identity's own start, section 7), builds the
+`silver-rabbit-hold.patch` (each identity's own start, section 7), `silver-rabbit-direct.patch`
+(direct identities, section 5) and `silver-rabbit-assign.patch` (assigned exits, section 5), builds the
 x86_64 and 32-bit x86 libraries and packs the zip from the patched module files. `SOURCE_REPO` can point it at
 another copy of the source repository; it checks the commit either way.
 
@@ -304,6 +305,9 @@ set `enabled = true`:
     direct = []              # identities that keep the host's address (needs system = "host")
     identity_net = "10.254.241.0/24"
 
+    [assign]                 # an identity's exit, by name
+    "com.whatsapp@10" = "pt-lis-wg-201"
+
 On strongsidecar (12-08): `system = "host"` and `direct = ["com.whatsapp@0", "com.whatsapp.w4b@0",
 "com.whatsapp.w4b@10"]`: TB1, MAG and GIZ were registered before exits and keep the host's
 address, as they always had. Identities made from then on get exits.
@@ -324,7 +328,8 @@ address, as they always had. Identities made from then on get exits.
   address is looked up once and kept, so a provider name that points at several servers never
   moves an exit; a new `Endpoint` in the file is looked up again. Anything else in the file
   (`PostUp`, `Table`, ...) is not used.
-- **The pick:** a random exit no identity has, other than the app's previous one after a re-roll.
+- **The pick:** a random exit no identity has and none is assigned to (`[assign]`), other than the
+  app's previous one after a re-roll.
   Apps that share a uid share an exit.
 - **when_full:** when every exit already has an identity, `refuse` leaves the new app unstarted
   until you add an exit (or re-roll or uninstall an app), and `share` gives it the exit with the
@@ -347,6 +352,13 @@ address, as they always had. Identities made from then on get exits.
   publishes them in `exits.json` format 2, which a Silver Rabbit before wabp.5 refuses (its apps
   do not start) rather than give a direct identity an exit. A direct identity keeps the host's
   address after a re-roll; take it out of `direct` to give it an exit at its next start.
+- **assign:** `[assign]` gives an identity (`package@user`) an exit by name. It gets it at its
+  first start, or moves to it from the one it has at its app's next start (`am force-stop --user
+  <user> <package>` in Android moves it at once). No other identity draws an assigned exit at
+  random; two identities assigned the same exit share it. An identity whose assigned exit is not
+  up does not start: it never falls back to another. An identity cannot be both direct and
+  assigned, and the system exit cannot be assigned. Taking an assignment away leaves the identity
+  on that exit.
 - **No exit, no start:** an app whose recorded exit is gone (its config removed, or no longer
   usable), or that needs an exit when none is free under `refuse`, does not start, and
   Silver Rabbit's log says why. Put the exit back or re-roll the app. An exit that is down while

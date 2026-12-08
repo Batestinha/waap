@@ -1,0 +1,237 @@
+Silver Rabbit: exits assigned to identities (WABP primary device, 12-08). Applied by build.sh after
+silver-rabbit-direct.patch.
+
+silver-rabbit-net.toml's [assign] maps identities (package@user) to exits, and exits.json (format
+2) carries it. src/assign.rs decides, apart from Android so that it is unit-tested: an identity with
+an assigned exit gets that exit at its first start, or in place of the one it has at its next start
+(route and wire replace the uid's and its network's table), and never falls back to another exit:
+when the assigned one is not up, the app does not start. A random pick for any other identity
+leaves assigned exits alone. Module version v1.7.0-wabp.6.
+
+diff --git a/module/module.prop b/module/module.prop
+index 023e36a..b83f3e6 100644
+--- a/module/module.prop
++++ b/module/module.prop
+@@ -1,6 +1,6 @@
+ id=silver_rabbit
+ name=Silver Rabbit
+-version=v1.7.0-wabp.5-x86_64
++version=v1.7.0-wabp.6-x86_64
+ versionCode=20261208
+ author=酷安@瓦力喀/GitHub@Seyud
+ description=Per-app device model spoofing with Zygisk, built for Waydroid on x86_64
+diff --git a/src/assign.rs b/src/assign.rs
+new file mode 100644
+index 0000000..73b8aa6
+--- /dev/null
++++ b/src/assign.rs
+@@ -0,0 +1,106 @@
++//! Exits that silver-rabbit-net.toml assigns to identities (its `[assign]`, published in
++//! exits.json): the decisions, apart from Android, so that they can be tested.
++//!
++//! - An identity with an assigned exit gets that exit: at its first start, or in place of the
++//!   one it has at its next start. It never falls back to another: when its exit is not up, the
++//!   app does not start.
++//! - A random pick for any other identity leaves assigned exits alone.
++
++use std::collections::BTreeMap;
++
++/// An identity's exit at this start, by what the host assigns.
++#[derive(Debug, PartialEq, Eq)]
++pub(crate) enum Exit {
++    /// Nothing assigned: the recorded exit stays, or one is picked when there is none.
++    Free,
++    /// The assigned exit, which it has already.
++    Kept(String),
++    /// The assigned exit, in place of the one it had (`None`: it had none).
++    Moved { to: String, from: Option<String> },
++}
++
++/// `up`: whether an exit is up (offered in exits.json). `Err`: the assigned exit is not up.
++pub(crate) fn decide(
++    assign: &BTreeMap<String, String>,
++    up: impl Fn(&str) -> bool,
++    key: &str,
++    recorded: Option<&str>,
++) -> Result<Exit, String> {
++    let Some(want) = assign.get(key) else {
++        return Ok(Exit::Free);
++    };
++    if !up(want) {
++        return Err(format!(
++            "its exit {want}, which silver-rabbit-net.toml assigns it, is not up (silver-rabbit-net status, on the host)"
++        ));
++    }
++    Ok(match recorded {
++        Some(have) if have == want => Exit::Kept(want.clone()),
++        other => Exit::Moved {
++            to: want.clone(),
++            from: other.map(str::to_string),
++        },
++    })
++}
++
++/// The exits a random pick for `key` leaves alone: those assigned to other identities.
++pub(crate) fn reserved<'a>(assign: &'a BTreeMap<String, String>, key: &str) -> Vec<&'a str> {
++    assign
++        .iter()
++        .filter(|(other, _)| other.as_str() != key)
++        .map(|(_, exit)| exit.as_str())
++        .collect()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn assign() -> BTreeMap<String, String> {
++        [("com.whatsapp@10", "pt-lis-wg-201"), ("com.example@0", "es-mad-wg-101")]
++            .into_iter()
++            .map(|(key, exit)| (key.to_string(), exit.to_string()))
++            .collect()
++    }
++
++    fn up(name: &str) -> bool {
++        name != "down"
++    }
++
++    #[test]
++    fn nothing_assigned_is_free() {
++        assert_eq!(decide(&assign(), up, "com.whatsapp@0", Some("es-mad-wg-203")), Ok(Exit::Free));
++        assert_eq!(decide(&assign(), up, "com.whatsapp@0", None), Ok(Exit::Free));
++        assert_eq!(decide(&BTreeMap::new(), up, "com.whatsapp@10", None), Ok(Exit::Free));
++    }
++
++    #[test]
++    fn assigned_is_kept_or_moved_to() {
++        assert_eq!(
++            decide(&assign(), up, "com.whatsapp@10", Some("pt-lis-wg-201")),
++            Ok(Exit::Kept("pt-lis-wg-201".into()))
++        );
++        assert_eq!(
++            decide(&assign(), up, "com.whatsapp@10", Some("es-mad-wg-203")),
++            Ok(Exit::Moved { to: "pt-lis-wg-201".into(), from: Some("es-mad-wg-203".into()) })
++        );
++        assert_eq!(
++            decide(&assign(), up, "com.whatsapp@10", None),
++            Ok(Exit::Moved { to: "pt-lis-wg-201".into(), from: None })
++        );
++    }
++
++    #[test]
++    fn an_assigned_exit_that_is_down_refuses() {
++        let mut assign = assign();
++        assign.insert("com.whatsapp@10".into(), "down".into());
++        let got = decide(&assign, up, "com.whatsapp@10", Some("pt-lis-wg-201"));
++        assert!(got.is_err_and(|err| err.contains("its exit down")));
++    }
++
++    #[test]
++    fn others_leave_assigned_exits_alone() {
++        assert_eq!(reserved(&assign(), "com.whatsapp@10"), vec!["es-mad-wg-101"]);
++        assert_eq!(reserved(&assign(), "com.whatsapp@0"), vec!["es-mad-wg-101", "pt-lis-wg-201"]);
++    }
++}
+diff --git a/src/exits.rs b/src/exits.rs
+index 7dd0f63..e2b3352 100644
+--- a/src/exits.rs
++++ b/src/exits.rs
+@@ -20,7 +20,7 @@ use std::path::Path;
+ use std::process::Command;
+ 
+ const EXITS_PATH: &str = "/data/adb/silver_rabbit/config/exits.json";
+-/// Format 2 adds `direct`. A build that reads only format 1 refuses format 2, so a direct
++/// Format 2 adds `direct` and `assign`. A build that reads only format 1 refuses format 2, so a direct
+ /// identity never gets an exit from a build that does not know it is direct.
+ const EXITS_FORMATS: [u32; 2] = [1, 2];
+ const IP: &str = "/system/bin/ip";
+@@ -41,6 +41,10 @@ pub(crate) struct Exits {
+     /// and no rules (silver-rabbit-net.toml's `direct`, with `system = "host"` there).
+     #[serde(default)]
+     pub direct: std::collections::BTreeSet<String>,
++    /// Exits assigned to identities (`package@user` to exit; silver-rabbit-net.toml's `[assign]`):
++    /// see [`crate::assign`].
++    #[serde(default)]
++    pub assign: BTreeMap<String, String>,
+     /// The network namespace (its inode) of the Android in which silver-rabbit-net has put its
+     /// rules for the identity networks (what they may reach): none in any other.
+     #[serde(default)]
+diff --git a/src/lib.rs b/src/lib.rs
+index d12dcf0..0271468 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -6,6 +6,7 @@ mod cow_props;
+ mod exits;
+ #[cfg(target_os = "android")]
+ mod fg_observer;
++mod assign;
+ mod hold;
+ #[cfg(target_os = "android")]
+ mod file_logger;
+diff --git a/src/random.rs b/src/random.rs
+index c151917..9b444b7 100644
+--- a/src/random.rs
++++ b/src/random.rs
+@@ -20,6 +20,7 @@
+ //! - `random.lock` (flock) serialises the companion and the host tool.
+ 
+ use crate::config::Config;
++use crate::assign;
+ use crate::exits::{self, Exits, WhenFull};
+ use crate::hold;
+ use crate::isolate::{self, Isolation, Machine};
+@@ -255,18 +256,34 @@ pub fn spec_for(keys: &[String], uid: Option<u32>, configured: Option<String>) -
+         }
+     };
+     let recorded = assignment.exit.clone();
+-    match (networked, recorded.as_deref()) {
+-        (Some(exits), Some(exit)) if !exits.exits.contains_key(exit) => bail!(
++    // An exit the host assigns this identity comes first, and replaces the one it has.
++    let assigned = match networked {
++        Some(exits) => assign::decide(&exits.assign, |name| exits.exits.contains_key(name), &key, recorded.as_deref())
++            .map_err(|err| anyhow!(err))?,
++        None => assign::Exit::Free,
++    };
++    match (networked, recorded.as_deref(), assigned) {
++        (_, _, assign::Exit::Kept(_)) => {}
++        (_, _, assign::Exit::Moved { to, from }) => {
++            match from {
++                Some(from) => info!("Exit for {key}: {to}, which silver-rabbit-net.toml assigns it (it had {from})"),
++                None => info!("Exit for {key}: {to}, which silver-rabbit-net.toml assigns it"),
++            }
++            state.previous_exit.remove(&key);
++            assignment.exit = Some(to);
++            changed = true;
++        }
++        (Some(exits), Some(exit), _) if !exits.exits.contains_key(exit) => bail!(
+             "its exit {exit} is not up (silver-rabbit-net status, on the host): put it back, or re-roll the app"
+         ),
+-        (Some(exits), None) => {
++        (Some(exits), None, _) => {
+             let avoid = state.previous_exit.remove(&key);
+             let exit = pick_exit(exits, &state, &key, user, uid, avoid.as_deref())?;
+             info!("Exit for {key}: {exit}");
+             assignment.exit = Some(exit);
+             changed = true;
+         }
+-        (None, Some(exit)) if published.is_none() => bail!(
++        (None, Some(exit), _) if published.is_none() => bail!(
+             "its exit {exit} is recorded, but there is no exits.json: is silver-rabbit-net running on the host?"
+         ),
+         _ => {}
+@@ -429,6 +446,15 @@ fn pick_exit(
+     if usage.is_empty() {
+         bail!("there are no exits: add WireGuard configs on the host (silver-rabbit-net status)");
+     }
++    for name in assign::reserved(&exits.assign, key) {
++        usage.remove(name);
++    }
++    if usage.is_empty() {
++        bail!(
++            "every exit is assigned to another identity (silver-rabbit-net.toml): add an exit on the host, \
++             or assign this identity one"
++        );
++    }
+     for (other_key, other) in &state.assignments {
+         if other_key != key
+             && let Some(exit) = other.exit.as_deref()

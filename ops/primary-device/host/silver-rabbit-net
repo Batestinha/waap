@@ -47,8 +47,8 @@ LXC_PATH = '/var/lib/waydroid/lxc'
 LXC_NAME = 'waydroid'
 BRIDGE = 'waydroid0'
 ANDROID_IF = 'eth0'
-# Format 2 adds `direct`: a companion that reads only format 1 refuses it, so it never gives a
-# direct identity an exit.
+# Format 2 adds `direct` and `assign`: a companion that reads only format 1 refuses it, so it never
+# gives a direct identity an exit, or an identity another exit than the one assigned to it.
 PUBLISH_FORMAT = 2
 STATE_FORMAT = 1
 TABLE_BASE = 52000
@@ -73,7 +73,8 @@ RETURN_PREF = 8999
 # only for the host's network namespace, not for Android's, so they are loaded up front.
 MODULES = ('wireguard', 'nft_chain_nat', 'nft_nat', 'nft_masq', 'nft_reject_inet', 'nft_ct')
 INTERVAL = 15
-SETTINGS = {'enabled': True, 'when_full': 'refuse', 'system': 'block', 'direct': [], 'identity_net': '10.254.241.0/24'}
+SETTINGS = {'enabled': True, 'when_full': 'refuse', 'system': 'block', 'direct': [], 'identity_net': '10.254.241.0/24',
+            'assign': {}}
 IDENTITY_KEY = re.compile(r'[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*@[0-9]{1,6}')
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 KEY = re.compile(r'[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=')
@@ -100,6 +101,12 @@ direct = []
 # uses (ip -4 route show table all). On the primary device's host, Waydroid has 10.254.240.0/24,
 # Docker 10.240.0.0/16 and /20s from 192.168.16.0, other bridges /28s in 10.249 to 10.253.
 identity_net = "10.254.241.0/24"
+
+# Exits assigned to identities: the identity gets this exit (at its app's next start, in place of
+# the one it has), and no other identity draws it at random. An identity whose assigned exit is not
+# up does not start: it never falls back to another exit.
+[assign]
+# "com.whatsapp@10" = "pt-lis-wg-201"
 '''
 
 
@@ -162,6 +169,17 @@ def settings():
     if direct and result['system'] != 'host':
         raise ValueError('direct identities leave as Android\'s own traffic: they need system = "host"')
     result['direct'] = sorted(set(direct))
+    assign = result['assign']
+    if not isinstance(assign, dict) or not all(isinstance(key, str) and IDENTITY_KEY.fullmatch(key)
+                                               and isinstance(exit, str) and NAME.fullmatch(exit)
+                                               for key, exit in assign.items()):
+        raise ValueError('[assign] maps identities to exits, such as "com.whatsapp@10" = "pt-lis-wg-201"')
+    both = sorted(set(assign) & set(direct))
+    if both:
+        raise ValueError(f'{", ".join(both)}: direct (no exit) and assigned an exit; take it out of one')
+    if result['system'] in assign.values():
+        raise ValueError(f'{result["system"]} is the system exit, which no identity gets')
+    result['assign'] = dict(sorted(assign.items()))
     try:
         net = ipaddress.IPv4Network(result['identity_net'])
     except (ValueError, TypeError):
@@ -644,14 +662,14 @@ def sync_identity_networks(netns):
         sh('ip', 'rule', 'add', *rule_args(back), netns=netns)
 
 
-def publish(enabled, when_full, tables, android=None, direct=()):
+def publish(enabled, when_full, tables, android=None, direct=(), assign=None):
     """exits.json for the companion: which exits there are and their tables in Android, no keys, and
     `android_netns`, the network namespace (its inode) of the Android whose rules are in place: the
     companion gives an identity a network only in that Android."""
     if not SILVER_RABBIT.is_dir():
         return False
     text = json.dumps({'format': PUBLISH_FORMAT, 'enabled': enabled, 'when_full': when_full,
-                       'android_netns': android, 'direct': sorted(direct),
+                       'android_netns': android, 'direct': sorted(direct), 'assign': dict(sorted((assign or {}).items())),
                        'exits': {name: {'table': table} for name, table in sorted(tables.items())}},
                       indent=1, sort_keys=True) + '\n'
     if PUBLISHED.is_file() and PUBLISHED.read_text() == text:
@@ -787,10 +805,14 @@ def apply_pass(memo):
     elif netns:
         problems['(Android)'] = f'Android is running but its {ANDROID_IF} address or the {BRIDGE} bridge is not there yet'
 
+    for key, name in config['assign'].items():
+        if name not in up:
+            problems[f'({key})'] = f'its assigned exit {name} is not up, so it does not start'
     if publish(True, config['when_full'], {name: TABLE_BASE + slot for name, slot in up.items()}, ready_android,
-               config['direct']):
+               config['direct'], config['assign']):
         log(f'exits.json: {len(up)} exits for identities' + (f', when every exit is taken: {config["when_full"]}')
-            + (f'; direct (the host\'s address): {", ".join(config["direct"])}' if config['direct'] else ''))
+            + (f'; direct (the host\'s address): {", ".join(config["direct"])}' if config['direct'] else '')
+            + (f'; assigned: {", ".join(f"{key} {name}" for key, name in config["assign"].items())}' if config['assign'] else ''))
     if netns:
         taken = collect(netns, True, config['direct'])
         if taken:
@@ -976,7 +998,12 @@ def cmd_status(_args):
     by_exit = {}
     for key, entry in sorted(records.items()):
         if entry.get('exit'):
-            by_exit.setdefault(entry['exit'], []).append(key + (' (direct: not used)' if config and key in config['direct'] else ''))
+            note = ''
+            if config and key in config['direct']:
+                note = ' (direct: not used)'
+            elif config and config['assign'].get(key, entry['exit']) != entry['exit']:
+                note = f' (assigned {config["assign"][key]}: moves there at its next start)'
+            by_exit.setdefault(entry['exit'], []).append(key + note)
     try:
         published = json.loads(PUBLISHED.read_text()).get('exits', {}) if PUBLISHED.is_file() else {}
     except (OSError, ValueError, AttributeError):
@@ -1005,6 +1032,9 @@ def cmd_status(_args):
             parts.append('not offered to Android')
         keys = by_exit.get(name, [])
         parts.append(f'{len(keys)} identities' + (f': {", ".join(keys)}' if keys else ''))
+        assigned = [key for key, exit in (config or {}).get('assign', {}).items() if exit == name]
+        if assigned:
+            parts.append(f'assigned to {", ".join(assigned)}')
         log(f'exit {name}: ' + '; '.join(parts))
     if not exits and not problems:
         log(f'exits: none in {EXITS}/')

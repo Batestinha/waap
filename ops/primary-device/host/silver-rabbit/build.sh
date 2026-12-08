@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds Silver Rabbit, a Zygisk module for Waydroid's x86_64 zygote: a modified build of a GPL-3.0-or-later
-# program (see LICENSE and NOTICES in the zip), from a pinned source commit with this folder's five patches.
+# program (see LICENSE and NOTICES in the zip), from a pinned source commit with this folder's six patches.
 # Needs git, python3, patch, rustup's nightly toolchain with the x86_64-linux-android and i686-linux-android
 # targets (rustup target add --toolchain nightly x86_64-linux-android i686-linux-android: the second is for
 # Waydroid's 32-bit zygote), cargo-ndk (cargo install cargo-ndk --locked)
@@ -15,9 +15,9 @@ repo=${SOURCE_REPO:-https://github.com/Seyud/device_faker.git}
 tag=v1.7.0
 commit=9ce1894f346a1ba60000a870df7904458fa1bc18
 platform=31
-patches="prop-backend-aarch64-only.patch silver-rabbit-names.patch silver-rabbit-random.patch silver-rabbit-hold.patch silver-rabbit-direct.patch"
-# module.prop's version, set by silver-rabbit-direct.patch
-version=v1.7.0-wabp.5
+patches="prop-backend-aarch64-only.patch silver-rabbit-names.patch silver-rabbit-random.patch silver-rabbit-hold.patch silver-rabbit-direct.patch silver-rabbit-assign.patch"
+# module.prop's version, set by silver-rabbit-assign.patch
+version=v1.7.0-wabp.6
 
 [ -n "${ANDROID_NDK_HOME:-}" ] && [ -d "$ANDROID_NDK_HOME" ] || { echo "set ANDROID_NDK_HOME to an Android NDK" >&2; exit 1; }
 for need in git python3 patch rustup cargo; do
@@ -75,7 +75,8 @@ Changes, made for WABP's primary device in December 2026:
 - each spoofed app's identity is its device and its exit (a WireGuard tunnel on the host, which
   the host's silver-rabbit-net brings up), recorded together in random.json; the
   companion routes the app's uid into its exit before the app starts, and an app whose exit
-  cannot be given does not start; identities the host names direct keep Android's own network;
+  cannot be given does not start; identities the host names direct keep Android's own network, and one the host assigns an exit gets
+  that exit;
 - each identity also sees a machine of its own, set up in its app's process before the app runs:
   its own network namespace (behind its exit), hostname, boot id and boot time (a time
   namespace), kernel version, processor and memory, a /proc that hides other processes and the
