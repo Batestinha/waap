@@ -102,7 +102,7 @@ there. A running daemon is necessary, not proof that the zygote was injected. To
 ## 2. Silver Rabbit
 
     OUT=/var/tmp/silver-rabbit silver-rabbit/build.sh
-    wabp-primary-magisk module install --zip /var/tmp/silver-rabbit/silver_rabbit-v1.7.0-x86_64.zip
+    wabp-primary-magisk module install --zip /var/tmp/silver-rabbit/silver_rabbit-v1.7.0-wabp.2-x86_64.zip
 
 Build it outside the checkout (`OUT`; the default is `silver-rabbit/build/`): the folder holds the
 source and Cargo's build, several GB, and the sidecar image's build context is all of
@@ -110,8 +110,9 @@ source and Cargo's build, several GB, and the sidecar image's build context is a
 workstation, not on the device's host, and copy the zip over.
 
 `build.sh` fetches the pinned source commit, applies `silver-rabbit-names.patch` (module id,
-data paths, log names, installer messages), `prop-backend-aarch64-only.patch` and
-`silver-rabbit-random.patch` (random devices, private property files, exits and isolation, sections 4 to 6), builds the
+data paths, log names, installer messages), `prop-backend-aarch64-only.patch`,
+`silver-rabbit-random.patch` (random devices, private property files, exits and isolation, sections 4 to 6)
+and `silver-rabbit-hold.patch` (each identity's own start, section 7), builds the
 x86_64 and 32-bit x86 libraries and packs the zip from the patched module files. `SOURCE_REPO` can point it at
 another copy of the source repository; it checks the commit either way.
 
@@ -127,12 +128,18 @@ The configuration is `/data/adb/silver_rabbit/config/config.toml` in Android, wh
 `/var/lib/wabp-primary/.local/share/waydroid/data/adb/silver_rabbit/config/config.toml` on
 the host. After a change, restart the app; Android itself does not need a restart.
 
+**A new version** goes over the installed one: `module install --zip` the new zip, at one restart.
+The tool keeps a copy of the installed module and puts it back if Android does not come up with
+the new one. Never remove it first: Android would then start without Silver Rabbit, and every
+WhatsApp would reconnect as Waydroid's own device, on the host's network. The data directory
+(`config.toml`, `use.toml`, `random.json`, `random-pool.json`, the library) is not the module's,
+so every identity stays; the installer keeps an existing `config.toml`.
+
 `module remove silver_rabbit` runs the module's uninstaller, which deletes that directory; the
 tool first copies `config.toml`, `use.toml`, `random.json` and `random-pool.json` to
 `/var/lib/wabp-primary-magisk/` (`silver_rabbit-config.toml`, ...), and the next `module install`
-puts them back, so a new version keeps every app's identity and which apps get one: remove, then
-install the new zip, then `silver-rabbit-templates sync` (the library went with the directory). To start
-afresh instead, delete those copies before the install.
+puts them back, then `silver-rabbit-templates sync` fetches the library again. To start afresh
+instead, delete those copies before the install.
 
 ## 3. Template library
 
@@ -413,8 +420,42 @@ What apps can still use to tell that two identities share a machine:
   work out the machine's boot time.
 - **Signs of Silver Rabbit itself**, the same in every identity: the extra mounts in
   `/proc/self/mountinfo` (with the host's paths of Waydroid's data), and a `/sys` that holds little.
-- **Behaviour:** all identities' apps start again together when the machine boots, and they are
-  used by the same person.
+- **Behaviour:** they are used by the same person, and they all start again in the same few minutes
+  after the machine boots (section 7 spreads them over those minutes, but a phone's restarts are
+  its own).
+
+## 7. Each identity starts at its own time
+
+At every Android start, every app with an identity would start and reconnect to WhatsApp in the
+same few seconds, as no separate phones do. So, in the first minutes after Android starts, each
+identity has a time of its own, and until then no process of its app starts. At its time, the
+companion sends the app the `BOOT_COMPLETED` broadcast that Android sent while it was held (as
+root, to the app's own receivers on its user only), and the app starts as it would have at boot.
+
+- **The times:** the window (60 to 600 s after Android's start by default) has a slot for each
+  identity in `random.json`, in an order each Android start draws again, and each identity's time
+  is somewhere in the middle half of its slot. So two identities start at least half a slot apart
+  (67 s with the four identities of the primary device).
+- **Android's start** is its init's (`/proc/1/stat`), not the machine's: in Waydroid, `/proc/uptime`
+  and the boot id are the host's, unchanged by an Android restart.
+- **Nothing is stored:** each companion (64- and 32-bit) works the time out the same way for every
+  process of the app, from the boot id, init's start, the app and the identities.
+- **While an app is held, nothing can open it**, including the sidecar: its steps (link codes,
+  linked devices, registrations, inventory checks, the viewer's WhatsApp) fail with "did not come to
+  the front" until the app's time, at most 10 minutes after Android starts. Silver Rabbit's log
+  says "is held after Android's start: it starts N s after it". After its time, the app starts as
+  usual for the rest of that boot.
+- **The broadcast fails** if the app's user is not running then (Android starts user 10 at boot):
+  the app then starts the next time something starts it.
+
+In `use.toml`, at the end, then `silver-rabbit-templates apply` (`status` shows it):
+
+    [hold]
+    enabled = true
+    min_seconds = 60          # 0 to 3600
+    max_seconds = 600         # min_seconds to 3600
+
+`enabled = false` lets every app start with Android, as before.
 
 ## License
 

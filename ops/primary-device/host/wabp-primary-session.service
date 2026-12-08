@@ -9,6 +9,10 @@ User=wabp-primary
 Group=wabp-primary
 Slice=wabpdevice.slice
 Environment=XDG_RUNTIME_DIR=/run/wabp-primary WAYLAND_DISPLAY=wayland-wabp
+# Android's density, fixed at each start (never changed while it runs): Waydroid sets
+# ro.sf.lcd_density to GRID_UNIT_PX x 20. 320 dpi makes the 720x1600 display 360x800 dp, a
+# common phone's; without it, Android took the display's own 180 (400x889 dp).
+Environment=GRID_UNIT_PX=16
 ExecStart=/usr/bin/dbus-run-session -- /usr/local/libexec/wabp-primary-session.sh
 ExecStop=/usr/bin/waydroid session stop
 TimeoutStopSec=60

@@ -184,6 +184,13 @@ Before it goes on in production:
   ask the sidecar first. Run them while `GET /hello` shows no step, or with the sidecar stopped. The
   6-hourly template sync does not change an existing identity. `wabp-primary-magisk` asks the sidecar and
   stops it while Android restarts, as a backup does.
+- **No WhatsApp opens in the first minutes after Android starts.** Each identity's app starts at its own
+  time, 1 to 10 minutes after Android starts, so that they do not all reconnect in the same seconds
+  (`[hold]` in `use.toml`; [section 7](host/silver-rabbit/README.md#7-each-identity-starts-at-its-own-time)).
+  Until then, a sidecar step or viewer on that app fails ("did not come to the front"): after an Android
+  restart, wait 10 minutes before steps on the WhatsApps.
+- **Upgrade Silver Rabbit over the installed one** (`module install` the new zip, at one restart). Removing it
+  first starts Android without it, and every WhatsApp reconnects as Waydroid, from the host's address.
 - **What stays the same:** the sidecar's adb and its UI helper run as the shell user, outside any app, so
   Silver Rabbit does not touch them, and the exits let adb's replies through. The viewport works through
   Weston, outside Android. Magisk denies the shell user root (`--shell-root` would give the sidecar root
@@ -264,8 +271,10 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
     120 dpi the layout is a little smaller than the box. A window being dragged sends the size it
     settles on (400 ms), and touches wait for a frame of the new size.
   - The sidecar (`POST /viewport/sessions/:id/display`) never changes Android's density: it asks
-    the bridge for the same size in dp at Android's own density (180 on strongsidecar), so a box
-    asked for as 1280x900 at 160 dpi becomes 1440x1012 pixels. The module calls
+    the bridge for the same size in dp at Android's own density (320 on strongsidecar), so a box
+    asked for as 780x1688 at 320 dpi stays 780x1688 pixels. A box asked for as 1280x900 at 160 dpi
+    would be 2560x1800 pixels: past 2.3 MP it gets 1810x1272 (905x636 dp), which the console shows
+    scaled. The module calls
     `weston_output_mode_set_native`, kiosk-shell reconfigures Waydroid's window, and Waydroid's
     composer hotplugs Android to the new size. A density change followed at once by a size change
     crashed SystemUI and system_server live (12-06; see the pitfalls); size changes alone held.
@@ -367,6 +376,11 @@ account is on the device. Each account keeps its workspace as one of its four li
   animation in the viewer), the apps were killed, and Android's Ethernet never came back:
   no ARP answer, no adb, the primaries offline, until `wabp-primary-session` (with the compositor)
   restarted. Size-only changes held through every size tried, across the 600 dp tablet line.
+- **Android's density is set only as it starts (12-08).** `GRID_UNIT_PX=16` in
+  `wabp-primary-session.service` makes Waydroid write `ro.sf.lcd_density=320` into the session's
+  properties, so Android starts at a phone's 360x800 dp, as every identity's app would see on a
+  phone. To change it, edit that line and restart the session; never `wm density` on a running
+  Android. Without the line, Android takes the display's own 180 dpi (400x889 dp).
 - **The backend alone garbles the frames (12-06).** The first live try loaded the patched
   backend with Weston's own kiosk-shell. Android re-laid out on a resize (WhatsApp went two-pane at
   1280x900, 160 dpi), but the frames were offset and clipped, and the restore to 720x1600 never

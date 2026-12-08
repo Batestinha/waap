@@ -1,0 +1,478 @@
+Silver Rabbit: each identity starts at its own time after Android starts (WABP primary device, 12-08).
+Applied by build.sh after silver-rabbit-random.patch.
+
+On every Android start, every app with an identity would come up, and reconnect, in the same few
+seconds: something separate phones never do. src/hold.rs gives each identity its own time in the
+first minutes of a boot ([hold] in use.toml: a window of 60 to 600 s by default). Each identity
+gets a slot of its own, ordered by this boot's id, with jitter in the middle half of the slot, so
+two identities start at least half a slot apart. Before its time, the companion answers every
+start of the app with STATUS_HOLD, and the module ends that process in zygote's fork. At its time,
+the companion sends the app the BOOT_COMPLETED broadcast it missed, as root, to its own receivers
+only, and the app starts as it would have at boot. The answer is computed and never stored, so it
+is the same in both companions and for every process of the app. Times count from Android's own
+start, its init's in /proc/1/stat: in Waydroid, /proc/uptime and the boot id are the host's.
+Module version v1.7.0-wabp.2.
+
+diff --git a/module/module.prop b/module/module.prop
+index 3437142..da2bb04 100644
+--- a/module/module.prop
++++ b/module/module.prop
+@@ -1,6 +1,6 @@
+ id=silver_rabbit
+ name=Silver Rabbit
+-version=v1.7.0-x86_64
+-versionCode=20261109
++version=v1.7.0-wabp.2-x86_64
++versionCode=20261208
+ author=酷安@瓦力喀/GitHub@Seyud
+ description=Per-app device model spoofing with Zygisk, built for Waydroid on x86_64
+diff --git a/src/companion.rs b/src/companion.rs
+index 4e5f9b5..ed04fd0 100644
+--- a/src/companion.rs
++++ b/src/companion.rs
+@@ -334,6 +334,10 @@ pub fn handle_companion_request(stream: &mut UnixStream) {
+                     response.isolation = given.isolation;
+                     response
+                 }
++                Err(err) if err.downcast_ref::<crate::hold::Held>().is_some() => {
++                    info!("{err}");
++                    CompanionResponse::hold(format!("{err}"))
++                }
+                 Err(err) => {
+                     error!(
+                         "The identity of {:?} cannot be given, the app must not start: {err:#}",
+@@ -918,6 +922,8 @@ pub struct CompanionResponse {
+ 
+ /// `GetSpec` status: the app should get an identity (device and exit) that cannot be given, so it must not start.
+ pub const STATUS_REFUSE: i32 = 2;
++/// `GetSpec` status: the identity's time after Android's start has not come; the app starts then (src/hold.rs).
++pub const STATUS_HOLD: i32 = 3;
+ 
+ impl CompanionResponse {
+     pub fn ok() -> Self {
+@@ -942,6 +948,17 @@ impl CompanionResponse {
+         }
+     }
+ 
++    pub fn hold(msg: impl Into<String>) -> Self {
++        Self {
++            status: STATUS_HOLD,
++            message: Some(msg.into()),
++            backups: None,
++            spec: None,
++            strict: true,
++            isolation: None,
++        }
++    }
++
+     pub fn err(msg: impl Into<String>) -> Self {
+         Self {
+             status: -1,
+diff --git a/src/hold.rs b/src/hold.rs
+new file mode 100644
+index 0000000..32d5336
+--- /dev/null
++++ b/src/hold.rs
+@@ -0,0 +1,325 @@
++//! Each identity's app starts at its own time after Android starts (WABP primary device).
++//!
++//! The identities share one Android, so each Android start would bring every app up, and back to
++//! WhatsApp, in the same few seconds, which separate phones never do. So, for the first minutes
++//! after each Android start, every identity has a time of its own (a slot of `[hold]`'s window,
++//! in an order and with a jitter that this boot's id decides), and the companion refuses every
++//! start of the app before then. At that time it sends the app the `BOOT_COMPLETED` it missed
++//! (to its own receivers only, as root), and the app starts as it would have at boot.
++//!
++//! - Android's start is its init's (`/proc/1`, in Android's own process namespace): in Waydroid,
++//!   `/proc/uptime` and the boot id are the host kernel's, the same over many Android starts.
++//! - The same answer in every companion (64- and 32-bit) and for every process of the app: it is
++//!   computed from the boot id, init's start, the app's key and the identities in `random.json`,
++//!   with a hash of its own (FNV-1a), never stored.
++//! - Only the first minutes after Android's start: once an app's time has passed, it starts as usual.
++//! - `[hold]` in use.toml (in `random-pool.json`): `enabled`, `min_seconds` and `max_seconds`.
++
++use anyhow::{Context, Result, anyhow, bail};
++use log::{info, warn};
++use serde::Deserialize;
++use std::collections::BTreeSet;
++use std::fmt;
++use std::fs;
++use std::process::Command;
++use std::sync::Mutex;
++use std::time::Duration;
++
++const UPTIME: &str = "/proc/uptime";
++const INIT_STAT: &str = "/proc/1/stat";
++const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
++const CMD: &str = "/system/bin/cmd";
++const BOOT_COMPLETED: &str = "android.intent.action.BOOT_COMPLETED";
++pub const DEFAULT_MIN_SECONDS: u64 = 60;
++pub const DEFAULT_MAX_SECONDS: u64 = 600;
++/// After its time, the app is sent its boot this much later, so its start is past the time.
++const START_MARGIN: u64 = 2;
++
++#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
++pub struct Settings {
++    #[serde(default = "enabled_by_default")]
++    pub enabled: bool,
++    #[serde(default = "default_min")]
++    pub min_seconds: u64,
++    #[serde(default = "default_max")]
++    pub max_seconds: u64,
++}
++
++impl Default for Settings {
++    fn default() -> Self {
++        Self {
++            enabled: true,
++            min_seconds: DEFAULT_MIN_SECONDS,
++            max_seconds: DEFAULT_MAX_SECONDS,
++        }
++    }
++}
++
++fn enabled_by_default() -> bool {
++    true
++}
++
++fn default_min() -> u64 {
++    DEFAULT_MIN_SECONDS
++}
++
++fn default_max() -> u64 {
++    DEFAULT_MAX_SECONDS
++}
++
++/// A start refused because the app's time has not come yet (seconds since Android's start).
++#[derive(Debug)]
++pub struct Held {
++    pub key: String,
++    pub until: u64,
++    pub since: u64,
++}
++
++impl fmt::Display for Held {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        write!(
++            f,
++            "{} is held after Android's start: it starts {} s after it, its own time (now {} s), and is sent its boot then",
++            self.key, self.until, self.since
++        )
++    }
++}
++
++impl std::error::Error for Held {}
++
++/// FNV-1a over the parts (each ended by a 0 byte), mixed (SplitMix64's finaliser): the same on every
++/// build and architecture, unlike std's `DefaultHasher`.
++fn hash(boot: &str, key: &str, salt: u8) -> u64 {
++    let mut value: u64 = 0xcbf2_9ce4_8422_2325;
++    for byte in boot.bytes().chain([0]).chain(key.bytes()).chain([0, salt]) {
++        value ^= u64::from(byte);
++        value = value.wrapping_mul(0x0000_0100_0000_01b3);
++    }
++    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
++    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
++    value ^ (value >> 31)
++}
++
++/// The second after Android's start (`boot` names that start) from which `key`'s app may start. Every identity in `keys` (and `key`)
++/// gets a slot of its own in the window, in an order this boot decides, and a time in the middle
++/// half of its slot: two identities start at least half a slot apart.
++pub fn start_at(settings: &Settings, boot: &str, key: &str, keys: &[String]) -> u64 {
++    let (min, max) = if settings.min_seconds <= settings.max_seconds {
++        (settings.min_seconds, settings.max_seconds)
++    } else {
++        (settings.max_seconds, settings.min_seconds)
++    };
++    let mut order: Vec<&str> = keys.iter().map(String::as_str).collect();
++    if !order.contains(&key) {
++        order.push(key);
++    }
++    order.sort_by_key(|other| (hash(boot, other, 0), other.to_string()));
++    order.dedup();
++    let index = order.iter().position(|other| *other == key).unwrap_or(0) as u64;
++    let slot = (max - min) / order.len() as u64;
++    let jitter = if slot >= 2 { hash(boot, key, 1) % (slot / 2) } else { 0 };
++    min + index * slot + slot / 4 + jitter
++}
++
++/// Seconds since the machine's start (the host kernel's, in Waydroid).
++fn uptime() -> Result<u64> {
++    let text = fs::read_to_string(UPTIME).context(UPTIME)?;
++    let seconds: f64 = text
++        .split_whitespace()
++        .next()
++        .and_then(|first| first.parse().ok())
++        .ok_or_else(|| anyhow!("{UPTIME} does not read as seconds"))?;
++    Ok(seconds as u64)
++}
++
++/// When Android's init started, in clock ticks since the machine's start (`/proc/1/stat`'s 22nd field).
++fn init_started() -> Result<u64> {
++    let text = fs::read_to_string(INIT_STAT).context(INIT_STAT)?;
++    parse_start(&text).ok_or_else(|| anyhow!("{INIT_STAT} has no start time"))
++}
++
++fn parse_start(stat: &str) -> Option<u64> {
++    // The name, in parentheses, may hold spaces: fields count from the last ')'; the state is the 3rd.
++    let (_, rest) = stat.rsplit_once(')')?;
++    rest.split_whitespace().nth(22 - 3)?.parse().ok()
++}
++
++fn ticks_per_second() -> u64 {
++    // SAFETY: sysconf only reads a constant of the system.
++    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
++    if ticks > 0 { ticks as u64 } else { 100 }
++}
++
++/// Seconds since Android's start.
++fn since_android() -> Result<u64> {
++    Ok(uptime()?.saturating_sub(init_started()? / ticks_per_second()))
++}
++
++/// `Err(Held)` while `key`'s app is held; its boot is sent to it at its time.
++pub fn check(settings: &Settings, key: &str, keys: &[String]) -> Result<()> {
++    if !settings.enabled {
++        return Ok(());
++    }
++    let now = since_android()?;
++    // Past the whole window, nothing is held: no need for the boot id.
++    if now >= settings.min_seconds.max(settings.max_seconds) {
++        return Ok(());
++    }
++    let boot_id = fs::read_to_string(BOOT_ID).context(BOOT_ID)?;
++    let boot = format!("{}/{}", boot_id.trim(), init_started()?);
++    let until = start_at(settings, &boot, key, keys);
++    if now >= until {
++        return Ok(());
++    }
++    schedule(key, until);
++    Err(Held {
++        key: key.to_string(),
++        until,
++        since: now,
++    }
++    .into())
++}
++
++/// The apps whose boot this companion sends later (one thread each).
++static SCHEDULED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
++
++fn schedule(key: &str, until: u64) {
++    let Ok(mut scheduled) = SCHEDULED.lock() else {
++        return;
++    };
++    if !scheduled.insert(key.to_string()) {
++        return;
++    }
++    let owned = key.to_string();
++    let spawned = std::thread::Builder::new()
++        .name("silver-rabbit-hold".into())
++        .spawn(move || {
++            loop {
++                let now = since_android().unwrap_or(until + START_MARGIN);
++                if now >= until + START_MARGIN {
++                    break;
++                }
++                std::thread::sleep(Duration::from_secs((until + START_MARGIN - now).min(30)));
++            }
++            match start(&owned) {
++                Ok(receivers) => {
++                    info!("{owned}: its time after Android's start has come; sent its boot ({receivers} receivers)")
++                }
++                Err(err) => warn!(
++                    "{owned}: its time has come, but its boot could not be sent: {err:#}; it starts when it is next started"
++                ),
++            }
++            if let Ok(mut scheduled) = SCHEDULED.lock() {
++                scheduled.remove(&owned);
++            }
++        });
++    if let Err(err) = spawned {
++        // Nothing will send the boot: the next refused start tries again.
++        scheduled.remove(key);
++        warn!("{key}: no thread to send its boot at its time: {err}");
++    }
++}
++
++/// Sends the app (on its user) the `BOOT_COMPLETED` broadcast, to each of its own receivers.
++fn start(key: &str) -> Result<usize> {
++    let (package, user) = key
++        .rsplit_once('@')
++        .ok_or_else(|| anyhow!("{key} is not package@user"))?;
++    let listed = Command::new(CMD)
++        .args(["package", "query-receivers", "--user", user, "--components", "-a", BOOT_COMPLETED])
++        .output()
++        .context("cmd package query-receivers")?;
++    if !listed.status.success() {
++        bail!(
++            "cmd package query-receivers: {}",
++            String::from_utf8_lossy(&listed.stderr).trim()
++        );
++    }
++    let prefix = format!("{package}/");
++    let receivers: Vec<String> = String::from_utf8_lossy(&listed.stdout)
++        .lines()
++        .map(str::trim)
++        .filter(|line| line.starts_with(&prefix))
++        .map(str::to_string)
++        .collect();
++    if receivers.is_empty() {
++        bail!("{package} has no BOOT_COMPLETED receiver on user {user}");
++    }
++    for receiver in &receivers {
++        let sent = Command::new(CMD)
++            .args(["activity", "broadcast", "--user", user, "-a", BOOT_COMPLETED, "-n", receiver])
++            .output()
++            .context("cmd activity broadcast")?;
++        let said = String::from_utf8_lossy(&sent.stdout);
++        if !sent.status.success() || !said.contains("Broadcast completed") {
++            bail!(
++                "the broadcast to {receiver} failed: {} {}",
++                said.trim(),
++                String::from_utf8_lossy(&sent.stderr).trim()
++            );
++        }
++    }
++    Ok(receivers.len())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn keys() -> Vec<String> {
++        ["com.whatsapp@0", "com.whatsapp.w4b@0", "com.whatsapp.w4b@10", "com.whatsapp@10"]
++            .iter()
++            .map(|key| key.to_string())
++            .collect()
++    }
++
++    #[test]
++    fn every_identity_has_its_own_time_in_the_window() {
++        let settings = Settings::default();
++        for boot in ["a", "b", "c", "d", "e"] {
++            let mut times: Vec<u64> = keys().iter().map(|key| start_at(&settings, boot, key, &keys())).collect();
++            assert!(times.iter().all(|&t| (60..600).contains(&t)), "{times:?}");
++            times.sort();
++            let slot = (600 - 60) / 4;
++            assert!(times.windows(2).all(|pair| pair[1] - pair[0] >= slot / 2), "{times:?}");
++        }
++    }
++
++    #[test]
++    fn the_same_time_for_every_process_and_another_order_next_boot() {
++        let settings = Settings::default();
++        let first: Vec<u64> = keys().iter().map(|key| start_at(&settings, "boot-1", key, &keys())).collect();
++        let again: Vec<u64> = keys().iter().map(|key| start_at(&settings, "boot-1", key, &keys())).collect();
++        assert_eq!(first, again);
++        let next: Vec<u64> = keys().iter().map(|key| start_at(&settings, "boot-2", key, &keys())).collect();
++        assert_ne!(first, next);
++    }
++
++    #[test]
++    fn a_new_identity_gets_a_time_too() {
++        let settings = Settings::default();
++        let t = start_at(&settings, "boot", "org.example@0", &keys());
++        assert!((60..600).contains(&t));
++    }
++
++    #[test]
++    fn the_hash_is_fixed() {
++        // Fixed values: a change here moves every identity's time on a running Android.
++        assert_eq!(hash("", "", 0), hash("", "", 0));
++        assert_ne!(hash("a", "b", 0), hash("ab", "", 0));
++        assert_ne!(hash("a", "b", 0), hash("a", "b", 1));
++    }
++
++    #[test]
++    fn init_start_reads_past_a_name_with_spaces() {
++        let stat = "1 (init x) S 0 0 0 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 42156399 1 2";
++        assert_eq!(parse_start(stat), Some(42156399));
++        assert_eq!(parse_start("1 (init) S 0"), None);
++    }
++
++    #[test]
++    fn an_empty_window_holds_no_one_past_it() {
++        let settings = Settings { enabled: true, min_seconds: 30, max_seconds: 30 };
++        assert_eq!(start_at(&settings, "boot", "com.whatsapp@0", &keys()), 30);
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 4863f71..233eca8 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -6,6 +6,7 @@ mod cow_props;
+ mod exits;
+ #[cfg(target_os = "android")]
+ mod fg_observer;
++mod hold;
+ #[cfg(target_os = "android")]
+ mod file_logger;
+ mod hooks;
+@@ -44,6 +45,16 @@ fn strict() -> bool {
+     STRICT.load(Ordering::Relaxed)
+ }
+ 
++/// Ends this app process, still in zygote's fork, before any of its code runs: its identity's
++/// time after Android's start has not come (src/hold.rs). The companion sends it its boot then.
++fn hold_start(api: &mut ZygiskApi<V4>, app: &str, reason: &str) -> ! {
++    log::set_max_level(LevelFilter::Error);
++    error!("{app} does not start yet: {reason}");
++    let _ = flush_log_buffer_to_companion(api);
++    // SAFETY: _exit ends only this forked child; zygote is not affected.
++    unsafe { libc::_exit(1) }
++}
++
+ /// Ends this app process, still in zygote's fork, before any of its code runs.
+ fn refuse_start(api: &mut ZygiskApi<V4>, app: &str, reason: &str) -> ! {
+     log::set_max_level(LevelFilter::Error);
+@@ -493,6 +504,10 @@ fn load_config_for(
+         uid,
+     });
+     let response = companion::send_companion_command(api, &request)?;
++    if response.status == companion::STATUS_HOLD {
++        let reason = response.message.unwrap_or_default();
++        hold_start(api, package_with_user, &reason);
++    }
+     if response.status == companion::STATUS_REFUSE {
+         let reason = response.message.unwrap_or_default();
+         refuse_start(api, package_with_user, &reason);
+diff --git a/src/random.rs b/src/random.rs
+index 684dd33..e2e1d6e 100644
+--- a/src/random.rs
++++ b/src/random.rs
+@@ -21,6 +21,7 @@
+ 
+ use crate::config::Config;
+ use crate::exits::{self, Exits, WhenFull};
++use crate::hold;
+ use crate::isolate::{self, Isolation, Machine};
+ use anyhow::{Context, Result, anyhow, bail};
+ use log::{info, warn};
+@@ -102,6 +103,9 @@ struct Pool {
+     /// `[isolation]` in use.toml: what identities share of the machine (see [`crate::isolate`]).
+     #[serde(default)]
+     isolation: isolate::Settings,
++    /// `[hold]` in use.toml: each identity's own time after Android's start (see [`crate::hold`]).
++    #[serde(default)]
++    hold: hold::Settings,
+ }
+ 
+ fn enabled_by_default() -> bool {
+@@ -188,9 +192,14 @@ pub fn spec_for(keys: &[String], uid: Option<u32>, configured: Option<String>) -
+     let networked = published.as_ref().filter(|exits| exits.enabled);
+     let settings = pool()?.map(|pool| pool.isolation.clone()).unwrap_or_default();
+     let isolating = settings.enabled;
++    let holding = pool()?.map(|pool| pool.hold.clone()).unwrap_or_default();
+ 
+     let _lock = lock()?;
+     let mut state = read_state()?;
++    // Each identity starts at its own time after Android's start (src/hold.rs): before it, no
++    // process of the app starts, and nothing about its identity changes.
++    let identities: Vec<String> = state.assignments.keys().cloned().collect();
++    hold::check(&holding, &key, &identities)?;
+     let mut changed = false;
+     // A record of the other kind is from before config.toml changed: the app's identity starts again.
+     if state

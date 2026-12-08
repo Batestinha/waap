@@ -41,6 +41,9 @@ POOL_FORMAT = 1
 # [isolation] in use.toml: how much earlier than the machine an identity may have booted (as in the module)
 BOOT_SPREAD_HOURS = 6
 MAX_BOOT_SPREAD_HOURS = 24 * 30
+# [hold] in use.toml: the window after Android's start in which each identity has its own start (as in the module)
+HOLD = {'enabled': True, 'min_seconds': 60, 'max_seconds': 600}
+MAX_HOLD_SECONDS = 3600
 STATE_FORMAT = 3
 STATE_FORMATS = (2, 3)  # 2: records without exits
 LOCK = pathlib.Path(os.environ.get('SILVER_RABBIT_LOCK', '/run/silver-rabbit-templates.lock'))
@@ -97,6 +100,15 @@ exclude = []
 # [isolation]
 # enabled = true
 # boot_spread_hours = 6
+#
+# After each Android start, every identity's app starts at its own time, between min_seconds and
+# max_seconds, so that the apps do not all come back to WhatsApp in the same seconds. Until then the
+# app does not run at all, even when something opens it. To change the window, add this table:
+#
+# [hold]
+# enabled = true
+# min_seconds = 60
+# max_seconds = 600
 '''
 
 
@@ -588,12 +600,28 @@ def isolation_settings(selection):
     return {'enabled': enabled, 'boot_spread_hours': spread}
 
 
-def write_pool(enabled, apps, exclude, isolation):
+def hold_settings(selection):
+    settings = selection.pop('hold', {})
+    if not isinstance(settings, dict):
+        raise ValueError('[hold] must be a table')
+    unknown = sorted(set(settings) - set(HOLD))
+    if unknown:
+        raise ValueError(f'[hold] has {unknown}: template names go above the [hold] table')
+    merged = dict(HOLD, **settings)
+    seconds = (merged['min_seconds'], merged['max_seconds'])
+    if not isinstance(merged['enabled'], bool) \
+            or any(isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_HOLD_SECONDS
+                   for value in seconds) or seconds[0] > seconds[1]:
+        raise ValueError(f'[hold] wants enabled = true/false and 0 <= min_seconds <= max_seconds <= {MAX_HOLD_SECONDS}')
+    return merged
+
+
+def write_pool(enabled, apps, exclude, isolation, hold):
     """random-pool.json, which the companion reads: the devices, and the settings from use.toml."""
     old = json.loads(RANDOM_POOL.read_text()) if RANDOM_POOL.is_file() else {}
     if not (LIBRARY / 'templates').is_dir():
         if old:
-            new = dict(old, enabled=enabled, apps=apps, exclude=exclude, isolation=isolation)
+            new = dict(old, enabled=enabled, apps=apps, exclude=exclude, isolation=isolation, hold=hold)
         else:
             log('random: no library yet, so no device pool: user apps without a device do not start until a sync')
             return {}, old
@@ -601,6 +629,7 @@ def write_pool(enabled, apps, exclude, isolation):
         devices, real, _skipped = device_pool()
         source = json.loads(SOURCE.read_text()) if SOURCE.is_file() else {}
         new = {'format': POOL_FORMAT, 'enabled': enabled, 'apps': apps, 'exclude': exclude, 'isolation': isolation,
+               'hold': hold,
                'library': source.get('commit', ''), 'real': real, 'devices': devices}
     if json.dumps(new, sort_keys=True) != json.dumps(old, sort_keys=True):
         write(RANDOM_POOL, (json.dumps(new, indent=1, sort_keys=True, ensure_ascii=False) + '\n').encode())
@@ -676,6 +705,7 @@ def apply(_args=None):
     try:
         enabled, apps, exclude = random_settings(selection)
         isolation = isolation_settings(selection)
+        hold = hold_settings(selection)
         RandomState.read()
     except (ValueError, json.JSONDecodeError) as error:
         log(f'{error}; nothing changed (silver-rabbit-templates reroll --all starts the state again)')
@@ -728,7 +758,7 @@ def apply(_args=None):
     else:
         log(f'config.toml: unchanged, {len(written)} library templates in use')
     claimed |= {package for fields in written.values() for package in fields['packages']}
-    pool, old = write_pool(enabled, apps, exclude, isolation)
+    pool, old = write_pool(enabled, apps, exclude, isolation, hold)
     if pool:
         log(f'random: pool of {len(pool["devices"])} devices, {len(pool.get("real", []))} with a real build, '
             f'for {scope(apps)}')
@@ -818,6 +848,7 @@ def status(_args):
         selection = tomllib.loads(USE.read_text()) if USE.exists() else {}
         enabled, apps, exclude = random_settings(selection)
         isolation = isolation_settings(selection)
+        hold = hold_settings(selection)
         state = RandomState.read()
     except (ValueError, json.JSONDecodeError, tomllib.TOMLDecodeError) as error:
         log(f'use.toml or random.json: {error}')
@@ -836,7 +867,12 @@ def status(_args):
         shown = pool.get('isolation') or {'enabled': True, 'boot_spread_hours': BOOT_SPREAD_HOURS}
         log(f"isolation: {'on' if shown['enabled'] else 'off'} in Android"
             + (f", boot up to {shown['boot_spread_hours']} h before the machine's" if shown['enabled'] else ''))
-        if (enabled, apps, exclude, isolation) != (pool.get('enabled'), pool.get('apps'), pool.get('exclude'), shown):
+        held = pool.get('hold') or HOLD
+        log(f"hold: {'on' if held['enabled'] else 'off'} in Android"
+            + (f", each identity starts at its own time {held['min_seconds']} to {held['max_seconds']} s after Android"
+               if held['enabled'] else ''))
+        if (enabled, apps, exclude, isolation, hold) != (pool.get('enabled'), pool.get('apps'), pool.get('exclude'),
+                                                         shown, held):
             log('random: use.toml has changed since: run silver-rabbit-templates apply')
     groups = collections.defaultdict(list)
     for key, entry in state['assignments'].items():

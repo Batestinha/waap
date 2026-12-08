@@ -78,6 +78,8 @@ ZYGISK_IDS = sorted({module_id for module_id, _ in ZYGISK.values()} | {REZYGISK}
 ZYGISK_DAEMONS = 'zygiskd64 zygiskd32 zygiskd'
 ZYGISK_TIMEOUT = 60
 SILVER_RABBIT = 'silver_rabbit'
+# Modules a new version replaces in place (module install), at one restart, by name
+REPLACED_IN_PLACE = {REZYGISK: 'ReZygisk', SILVER_RABBIT: 'Silver Rabbit'}
 SILVER_RABBIT_LIB = 'zygisk/x86_64.so'
 SILVER_RABBIT_LIBS = (SILVER_RABBIT_LIB, 'zygisk/x86.so')
 SILVER_RABBIT_CONFIG = DATA / 'adb/silver_rabbit/config/config.toml'
@@ -603,11 +605,13 @@ def module_install(args):
     record = STATE / 'installed.json'
     if not RC.exists() or not record.exists():
         raise SystemExit('Magisk is not installed by this tool: run install first')
-    # A new ReZygisk replaces the installed one in place, at one restart: removing it first would start Android
-    # without a Zygisk, and every app Silver Rabbit gives a device would run as Waydroid.
-    replacing = module_id == REZYGISK and (MODULES / module_id).is_dir() and not module_flags(module_id)
+    # A new ReZygisk or Silver Rabbit replaces the installed one in place, at one restart: removing it first would
+    # start Android without it, and every app Silver Rabbit gives an identity would run as Waydroid, on its network.
+    # Silver Rabbit's data (/data/adb/silver_rabbit: identities, configuration, library) is not the module's: it stays.
+    name = REPLACED_IN_PLACE.get(module_id)
+    replacing = name is not None and (MODULES / module_id).is_dir() and not module_flags(module_id)
     if replacing:
-        log(f'replaces ReZygisk {installed_version(module_id) or "?"}; the installed one is put back if the check fails')
+        log(f'replaces {name} {installed_version(module_id) or "?"}; the installed one is put back if the check fails')
     elif module_installed(module_id):
         log(f'{module_id} is already installed (flags: {module_flags(module_id) or "none"}): remove it first to '
             'change version')
@@ -671,7 +675,7 @@ def module_install(args):
         try:
             failed = restart_android(lambda: None) or module_problem(kind, module_id)
             if failed is None and replacing and installed_version(module_id) != new_version:
-                failed = f'Android runs ReZygisk {installed_version(module_id)}, not {new_version}'
+                failed = f'Android runs {name} {installed_version(module_id)}, not {new_version}'
         except NotChanged as error:
             undo()
             log(f'FAILED before the restart: {error}. {"The installed one stays" if replacing else "The module is taken out"}; '
@@ -690,12 +694,12 @@ def module_install(args):
                 try:
                     problem = restart_android(lambda: put_back_previous(module_id)) or zygisk_problem()
                 except NotChanged as error:
-                    problem = f'{error}; ReZygisk {installed_version(module_id)} is still installed'
+                    problem = f'{error}; {name} {installed_version(module_id)} is still installed'
                 if problem is None and installed_version(module_id) != previous:
-                    problem = f'Android runs ReZygisk {installed_version(module_id)}, not {previous}'
+                    problem = f'Android runs {name} {installed_version(module_id)}, not {previous}'
                 if problem is None:
                     shutil.rmtree(previous_copy(module_id))
-                log(f'Android is back with ReZygisk {previous}' if problem is None else
+                log(f'Android is back with {name} {previous}' if problem is None else
                     f'CHECK THE DEVICE: {problem} (the previous module is in {previous_copy(module_id)})')
                 return 1
             try:

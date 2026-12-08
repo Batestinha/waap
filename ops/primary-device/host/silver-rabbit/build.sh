@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds Silver Rabbit, a Zygisk module for Waydroid's x86_64 zygote: a modified build of a GPL-3.0-or-later
-# program (see LICENSE and NOTICES in the zip), from a pinned source commit with this folder's three patches.
+# program (see LICENSE and NOTICES in the zip), from a pinned source commit with this folder's four patches.
 # Needs git, python3, patch, rustup's nightly toolchain with the x86_64-linux-android and i686-linux-android
 # targets (rustup target add --toolchain nightly x86_64-linux-android i686-linux-android: the second is for
 # Waydroid's 32-bit zygote), cargo-ndk (cargo install cargo-ndk --locked)
@@ -15,7 +15,9 @@ repo=${SOURCE_REPO:-https://github.com/Seyud/device_faker.git}
 tag=v1.7.0
 commit=9ce1894f346a1ba60000a870df7904458fa1bc18
 platform=31
-patches="prop-backend-aarch64-only.patch silver-rabbit-names.patch silver-rabbit-random.patch"
+patches="prop-backend-aarch64-only.patch silver-rabbit-names.patch silver-rabbit-random.patch silver-rabbit-hold.patch"
+# module.prop's version, set by silver-rabbit-hold.patch
+version=v1.7.0-wabp.2
 
 [ -n "${ANDROID_NDK_HOME:-}" ] && [ -d "$ANDROID_NDK_HOME" ] || { echo "set ANDROID_NDK_HOME to an Android NDK" >&2; exit 1; }
 for need in git python3 patch rustup cargo; do
@@ -46,7 +48,7 @@ for f in "$so" "$so32"; do
   [ -f "$f" ] || { echo "the build did not produce $f" >&2; exit 1; }
 done
 
-result=$out/silver_rabbit-$tag-x86_64.zip
+result=$out/silver_rabbit-$version-x86_64.zip
 python3 -I - "$src" "$so" "$so32" "$result.part" "$commit" "$patches" <<'EOF'
 import pathlib
 import sys
@@ -78,6 +80,8 @@ Changes, made for WABP's primary device in December 2026:
   its own network namespace (behind its exit), hostname, boot id and boot time (a time
   namespace), kernel version, processor and memory, a /proc that hides other processes and the
   machine's files, and a /sys with only the processors, cgroups, BPF maps and GPU;
+- each identity's app starts at its own time in the first minutes after Android starts, and is
+  sent the boot it missed then, so that the apps do not all come up in the same seconds;
 - the arm64 library and the WebUI are left out.
 
 Corresponding source: commit {commit} of the original program, with
