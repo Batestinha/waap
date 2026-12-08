@@ -165,6 +165,24 @@ describe('chat archive transport capture', () => {
     }), {}, {});
   });
 
+  it('records whether each of its own sends was view-once', async () => {
+    const archiveMessageIfEligible = vi.fn(async () => ({ archived: true as const, waMessageId: 'row-1', chatId: 'group@g.us', scopeIds: [] }));
+    const transport = createChatArchiveTransport(transportMock(), { archive: { archiveMessageIfEligible } as never, policy: async () => ({}) });
+    const photo = { filename: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpeg') };
+    await transport.sendMedia('group@g.us', photo, { caption: 'once', viewOnce: true });
+    await transport.sendMedia('group@g.us', photo, { caption: 'kept' });
+    await transport.sendDocument('group@g.us', { filename: 'plan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('pdf') });
+    await transport.sendText('group@g.us', 'hello');
+    await transport.sendPoll('group@g.us', 'When?', ['Today', 'Tomorrow']);
+    const recorded = (archiveMessageIfEligible.mock.calls as unknown as Array<[{ type: string; privacy?: unknown }]>)
+      .map(([message]) => [message.type, message.privacy]);
+    // Disappearing stays unknown: the send does not say whether the chat had it on.
+    expect(recorded).toEqual([
+      ['image', { viewOnce: true }], ['image', { viewOnce: false }], ['document', { viewOnce: false }],
+      ['chat', { viewOnce: false }], ['poll_creation', { viewOnce: false }]
+    ]);
+  });
+
   it('archives outbound events with the canonical event payload', async () => {
     const archiveMessageIfEligible = vi.fn(async () => ({
       archived: true as const,
@@ -214,6 +232,8 @@ function transportMock(result: OutboundSendResult = {
     sendText: vi.fn(async () => result),
     sendPoll: vi.fn(async () => result),
     sendScheduledEvent: vi.fn(async () => result),
+    sendMedia: vi.fn(async () => result),
+    sendDocument: vi.fn(async () => result),
     getCurrentBotWid: vi.fn(async () => 'bot@c.us')
   } as unknown as TransportAdapter;
 }

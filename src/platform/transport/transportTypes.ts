@@ -13,8 +13,8 @@ export interface NormalizedMessage extends PluginNormalizedMessage {
 export interface NormalizedMessagePrivacy {
   /** Sent view-once: never re-shared, for example in a native history share. */
   viewOnce: boolean;
-  /** Sent while disappearing messages were on. */
-  disappearing: boolean;
+  /** Sent while disappearing messages were on. Absent: not known, as for the bot's own sends. */
+  disappearing?: boolean | undefined;
 }
 
 export type NativeChatSettingsOperation =

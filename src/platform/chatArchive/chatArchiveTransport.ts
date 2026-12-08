@@ -83,6 +83,7 @@ class ChatArchiveTransportCapture {
         type: 'chat',
         body: delivery.body,
         hasMedia: false,
+        privacy: NOT_VIEW_ONCE,
         mentions: mentionsFromWids(delivery.mentionedWids, delivery.body),
         ...(quotedMessageId(chunkOptions)
           ? { replyTo: { messageId: quotedMessageId(chunkOptions) as string } }
@@ -120,6 +121,7 @@ class ChatArchiveTransportCapture {
         }
       }),
       hasMedia: false,
+      privacy: NOT_VIEW_ONCE,
       mentions: []
     });
     return result;
@@ -157,6 +159,7 @@ class ChatArchiveTransportCapture {
         body: event.title,
         payload: scheduledEventPayload(event),
         hasMedia: false,
+        privacy: NOT_VIEW_ONCE,
         mentions: []
       });
     }
@@ -177,6 +180,8 @@ class ChatArchiveTransportCapture {
       type,
       body: delivery.body,
       hasMedia: true,
+      // The send itself says whether it was view-once. Archived photos without this record never reach a history share.
+      privacy: { viewOnce: !!sendOptions && 'viewOnce' in sendOptions && sendOptions.viewOnce === true },
       media: {
         filename: file.filename,
         mimeType: file.mimeType,
@@ -251,6 +256,9 @@ class ChatArchiveTransportCapture {
     return this.botWid;
   }
 }
+
+/** Text, polls and events cannot be sent view-once. */
+const NOT_VIEW_ONCE = { viewOnce: false } as const;
 
 function outboundChatId(result: OutboundSendResult, requestedChatId: string): string {
   return result.deliveryChatId ??

@@ -278,6 +278,12 @@ describe('ChatArchiveService', () => {
     await service.archiveMessage(message({ id: 'photo-1', body: 'look', privacy: { viewOnce: false, disappearing: false } }), { groupId: 'group-1' });
     expect(written().update).toMatchObject({ archiveViewOnce: true, archiveDisappearing: false });
 
+    // The bot's own send knows view-once but not disappearing: the disappearing record stays as it is.
+    await service.archiveMessage(message({ id: 'photo-1', body: 'look', privacy: { viewOnce: false } }), { groupId: 'group-1' });
+    expect(written().update).toMatchObject({ archiveViewOnce: true });
+    expect(written().create).not.toHaveProperty('archiveDisappearing');
+    expect(written().update).not.toHaveProperty('archiveDisappearing');
+
     // A provider that cannot tell leaves whatever is recorded.
     await service.archiveMessage(message({ id: 'photo-1', body: 'look' }), { groupId: 'group-1' });
     expect(written().create).not.toHaveProperty('archiveViewOnce');

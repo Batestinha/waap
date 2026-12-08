@@ -5386,7 +5386,7 @@ function emptyMessagePage(snapshotAt: Date, pageSize: number): ChatArchiveMessag
   };
 }
 
-/** View-once and disappearing, once a provider reported them. A later observation can add either, never clear one. */
+/** View-once and disappearing, once reported. A later observation can add either, never clear one. */
 function archivePrivacyFields(
   privacy: NormalizedMessage['privacy'],
   existing: { archiveViewOnce: boolean | null; archiveDisappearing: boolean | null } | null | undefined
@@ -5394,7 +5394,8 @@ function archivePrivacyFields(
   if (!privacy) return {};
   return {
     archiveViewOnce: existing?.archiveViewOnce === true || privacy.viewOnce,
-    archiveDisappearing: existing?.archiveDisappearing === true || privacy.disappearing
+    ...(typeof privacy.disappearing === 'boolean'
+      ? { archiveDisappearing: existing?.archiveDisappearing === true || privacy.disappearing } : {})
   };
 }
 
