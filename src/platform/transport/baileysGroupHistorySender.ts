@@ -7,12 +7,14 @@ import type { GroupHistoryMessageCount } from './transportTypes';
 import { logger } from '../logging/logger';
 import { findTransportRateLimitError } from './transportErrors';
 import {
-  archivedGroupTextMessages, archivedMediaToUpload, fetchPreJoinGroupMessages, linkedGroupTextMessages, uploadArchivedGroupMedia,
+  archivedGroupTextMessages, archivedMediaToUpload, fetchPreJoinGroupMessages, groupHistoryArchiveCoverage, linkedGroupTextMessages,
+  uploadArchivedGroupMedia,
   type GroupHistoryReaders, type ReadLinkedGroupHistory
 } from './baileysGroupHistorySource';
 import { readGroupHistoryAudience, selectGroupHistoryMessages } from './baileysGroupHistory';
 import {
-  skippedGroupHistoryBundle, type ArchivedGroupHistoryMessage, type GroupHistoryMessageSources, type SendGroupHistoryBundleResult
+  skippedGroupHistoryBundle, type ArchivedGroupHistoryMessage, type GroupHistoryArchiveCoverage, type GroupHistoryMessageSources,
+  type SendGroupHistoryBundleResult
 } from './groupHistoryBundle';
 
 type Baileys = typeof import('@whiskeysockets/baileys');
@@ -56,6 +58,7 @@ export async function sendBaileysGroupHistory(
   const select = () => selectGroupHistoryMessages(records(), chatId, audience, limit, author);
   let history = select();
   messageSources.cached = history.length;
+  let archiveCoverage: GroupHistoryArchiveCoverage | undefined;
   if (history.length < limit) {
     const initial = history.length;
     let linkedReadCount: number | undefined;
@@ -75,6 +78,7 @@ export async function sendBaileysGroupHistory(
     if (readers.readLinked) await readLinkedMessages(readers.readLinked);
     // Both live sources start empty after a restart. The archive keeps what the account received before it.
     let archivedMedia: ArchivedGroupHistoryMessage[] = [];
+    let archivedRows: readonly ArchivedGroupHistoryMessage[] | undefined;
     // An archived record does not carry the live expiration, so a group with disappearing messages on reads none.
     if (readers.readArchived && !audience.disappearing) {
       try {
@@ -82,6 +86,7 @@ export async function sendBaileysGroupHistory(
           since: new Date((audience.joinTime - audience.windowSeconds) * 1000), until: new Date(audience.joinTime * 1000), limit
         });
         messageSources.archived = rows.length;
+        archivedRows = rows;
         archived.push(...archivedGroupTextMessages(baileys, chatId, rows, author, audience.aliases));
         archivedMedia = rows.filter(row => row.media);
       } catch (error) {
@@ -108,9 +113,10 @@ export async function sendBaileysGroupHistory(
       messageSources.archivedMediaUploaded = uploaded.length;
       history = select();
     }
+    if (archivedRows) archiveCoverage = groupHistoryArchiveCoverage(history, held(), archivedRows, chatId, limit);
     logger.info({ chatId, cached: messages.length, eligibleCached: initial, linkedReadCount, linked: linkedCount,
       archived: messageSources.archived, archivedMediaUploaded: messageSources.archivedMediaUploaded,
-      phone: phone.length, selected: history.length }, 'Read original group messages for the native history share');
+      phone: phone.length, selected: history.length, archiveLeftOut: archiveCoverage?.leftOut }, 'Read original group messages for the native history share');
     if (!history.length) return skip('no-history-messages');
   }
 
@@ -221,7 +227,8 @@ export async function sendBaileysGroupHistory(
   ]);
   assertGroupHistoryAck(noticeAck, chatId, noticeId, 'notice');
   return { chatId, requestedParticipantWids: requested, selectedMessageCount: count, historyReceiverCount: current.receivers.length,
-    nonHistoryReceiverCount: 0, sharedMessageCount: history.length, messageSources, providerId: 'baileys', bundleMessageId: bundleId,
+    nonHistoryReceiverCount: 0, sharedMessageCount: history.length, messageSources, ...(archiveCoverage ? { archiveCoverage } : {}),
+    providerId: 'baileys', bundleMessageId: bundleId,
     noticeMessageId: noticeId };
 }
 

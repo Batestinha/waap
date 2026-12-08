@@ -26,6 +26,18 @@ export interface GroupHistoryMessageSources {
 }
 
 /**
+ * How much of the chat archive a native history share carried. The archive's own count also includes messages no
+ * bundle carries (polls, edited messages, photos without a view-once record), so it cannot judge a bundle alone.
+ */
+export interface GroupHistoryArchiveCoverage {
+  /** Archived messages a bundle can carry that this one does not: an upload failed or ran out of budget, or a
+   * record could not be addressed. */
+  leftOut: number;
+  /** The most records this bundle could hold. */
+  capacity: number;
+}
+
+/**
  * A group message the chat archive kept, as a native history share may carry it: plain text, or one retained
  * media file with its caption. The archive has already left out deleted, edited, hidden and expired messages.
  */
@@ -67,6 +79,8 @@ export interface SendGroupHistoryBundleResult {
   sharedMessageCount?: number | undefined;
   /** How many records each source offered. Recorded in the audit, because process logs do not outlive a release. */
   messageSources?: GroupHistoryMessageSources | undefined;
+  /** Set when the share read the chat archive. */
+  archiveCoverage?: GroupHistoryArchiveCoverage | undefined;
   providerId?: 'baileys' | 'web' | undefined;
   bundleMessageId?: string | undefined;
   noticeMessageId?: string | undefined;

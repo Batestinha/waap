@@ -310,7 +310,8 @@ describe('Baileys group history from the chat archive', () => {
     ]);
     const result = await sendBaileysGroupHistory(baileys, f.socket, group, [peer], 100, [], { readLinked, readArchived });
     expect(result).toMatchObject({ sharedMessageCount: 3,
-      messageSources: { cached: 0, linked: 0, archived: 3, archivedMediaUploaded: 0, phone: 0 } });
+      messageSources: { cached: 0, linked: 0, archived: 3, archivedMediaUploaded: 0, phone: 0 },
+      archiveCoverage: { leftOut: 0, capacity: 100 } });
     expect(result.skippedReason).toBeUndefined();
     const window = (readArchived.mock.calls[0] as unknown[])[1] as { since: Date; until: Date; limit: number };
     expect(window.until.getTime()).toBe(at * 1000);
@@ -332,6 +333,8 @@ describe('Baileys group history from the chat archive', () => {
     const readArchived = vi.fn(async () => [{ ...archivedRow('E', at - 3, 'temporary'), id: `true_${group}_E_${own}`, fromMe: true }]);
     const kept = await sendBaileysGroupHistory(baileys, f.socket, group, [peer], 25, live, { readArchived });
     expect(kept.sharedMessageCount).toBe(1);
+    // The live copy was left out on purpose, so the bundle still carried all it could.
+    expect(kept.archiveCoverage).toEqual({ leftOut: 0, capacity: 25 });
     expect(bundleRecords(f).map(r => r.key!.id)).toEqual(['A']);
 
     const disappearing = fixture();
@@ -340,6 +343,7 @@ describe('Baileys group history from the chat archive', () => {
     const result = await sendBaileysGroupHistory(baileys, disappearing.socket, group, [peer], 25, [], { readArchived });
     expect(readArchived).not.toHaveBeenCalled();
     expect(result).toMatchObject({ skippedReason: 'no-history-messages', messageSources: { archived: 0 } });
+    expect(result.archiveCoverage).toBeUndefined();
     expect(disappearing.sent).toHaveLength(0);
   });
 
@@ -378,6 +382,8 @@ describe('Baileys group history from the chat archive', () => {
     const result = await sendBaileysGroupHistory(baileys, f.socket, group, [peer], 25,
       [message('LIVE', at - 8, { conversation: 'live' })], { readArchived: vi.fn(async () => rows) });
     expect(result.messageSources).toMatchObject({ cached: 1, archived: 6, archivedMediaUploaded: 2 });
+    // Too large, no longer retained, and outside the ranking: three archived messages the bundle could not carry.
+    expect(result.archiveCoverage).toEqual({ leftOut: 3, capacity: 5 });
     expect(mediaUploads).toEqual(['sticker', 'document']);
     expect(tooLarge).not.toHaveBeenCalled();
     expect(gone).toHaveBeenCalledOnce();
@@ -387,6 +393,25 @@ describe('Baileys group history from the chat archive', () => {
     expect(records[0]!.message!.stickerMessage).toMatchObject({ directPath: '/archived/1', mimetype: 'image/webp' });
     expect(records[0]!.message!.stickerMessage!.mediaKey).toHaveLength(32);
     expect(records[1]!.message!.documentMessage).toMatchObject({ directPath: '/archived/2', caption: 'the plan', fileName: 'plan.pdf' });
+  });
+
+  it('counts every archived message a full bundle drops, and reports nothing when the archive was not read', async () => {
+    const f = fixture();
+    f.socketMock.query.mockResolvedValueOnce(node('iq', { type: 'result' }, [node('props', {}, [
+      node('prop', { config_code: '26451', config_value: '1' }), node('prop', { config_code: '18405', config_value: '2' })
+    ])]));
+    const result = await sendBaileysGroupHistory(baileys, f.socket, group, [peer], 25, [message('LIVE', at - 1, { conversation: 'live' })],
+      { readArchived: vi.fn(async () => [archivedRow('NEWER', at - 2, 'newer'), archivedRow('OLDER', at - 4, 'older')]) });
+    expect(bundleRecords(f).map(r => r.key!.id)).toEqual(['LIVE', 'NEWER']);
+    expect(result.archiveCoverage).toEqual({ leftOut: 1, capacity: 2 });
+
+    const filled = fixture();
+    const readArchived = vi.fn(async () => [archivedRow('NEWER', at - 2, 'newer')]);
+    const full = await sendBaileysGroupHistory(baileys, filled.socket, group, [peer], 25,
+      Array.from({ length: 25 }, (_, i) => message(`L${i}`, at - 1 - i, { conversation: `live ${i}` })), { readArchived });
+    expect(readArchived).not.toHaveBeenCalled();
+    expect(full.sharedMessageCount).toBe(25);
+    expect(full.archiveCoverage).toBeUndefined();
   });
 
   it('ranks archived files against the records already chosen', () => {

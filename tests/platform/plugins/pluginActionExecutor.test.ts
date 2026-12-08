@@ -1100,6 +1100,37 @@ describe('PluginActionExecutor', () => {
     }
   );
 
+  it.each([
+    // The archive counts 19, but 2 are photos no bundle may carry: the bundle carried everything it could.
+    [17, 19, { leftOut: 0, capacity: 100 }, false],
+    // An archived file the bundle could carry did not make it.
+    [17, 19, { leftOut: 1, capacity: 100 }, true],
+    // Without the share's own account of the archive, only the counts can match.
+    [17, 19, undefined, true],
+    // The archive is longer than this bundle can hold.
+    [50, 60, { leftOut: 0, capacity: 50 }, true],
+    [17, undefined, { leftOut: 0, capacity: 100 }, true]
+  ] as const)('judges %s bundle records against %s archived by what the bundle could carry (%o)',
+    async (shared, expected, archiveCoverage, keepDocument) => {
+      const transport = new MockTransportAdapter();
+      const recipient = '351900000001@c.us';
+      vi.spyOn(transport, 'sendGroupHistoryBundle').mockResolvedValueOnce({
+        chatId: 'one@g.us', requestedParticipantWids: [recipient], selectedMessageCount: 100,
+        historyReceiverCount: 1, nonHistoryReceiverCount: 0, sharedMessageCount: shared,
+        ...(archiveCoverage ? { archiveCoverage } : {})
+      });
+      const executor = executorFor({ transport, audit: auditMock(), authorizeArrivalArchive: async () => true });
+      const outcomes = await executor.executeMany({ ...baseInput(['group.sendHistoryBundle']), actions: [
+        { type: 'group.sendHistoryBundle', groupWid: 'one@g.us', userWids: [recipient], selectedMessageCount: 100, reason: 'new-member' },
+        { type: 'message.sendTextAndDocument', chatId: '10000000000029@lid', archiveSourceChatId: 'one@g.us',
+          unlessHistoryBundleShared: 100, file: { filename: 'history.txt', mimeType: 'text/plain', buffer: Buffer.from('archive') },
+          successAudit: { action: 'send-group-history.sent', metadataJson: { sendableMessageCount: expected } } }
+      ] });
+      expect(transport.sentMessages.some(row => row.kind === 'document')).toBe(keepDocument);
+      expect(outcomes[1]?.reason).toBe(keepDocument ? undefined : 'history bundle shared with recipient');
+    }
+  );
+
   it.each(['history-disabled', 'web-unavailable', 'no-history-receivers', 'rejected', 'lookup-error', 'send-error'] as const)(
     'delivers the authorized archive when native history returns %s', async (failure) => {
       const transport = new MockTransportAdapter();

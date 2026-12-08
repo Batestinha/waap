@@ -31,6 +31,7 @@ import {
   isTransportCommunitySubgroupCandidateCreationError
 } from '../../transport/transportErrors';
 import type { PluginManifest } from '../manifest';
+import type { GroupHistoryArchiveCoverage } from '../../transport/groupHistoryBundle';
 import type { PluginGroupDismantleSource } from '../types';
 import { isAssistantCancellation, throwIfAborted } from '../../nlAssistant/cancellation';
 import {
@@ -156,6 +157,26 @@ function historyBundleKey(groupWid: string, identityId: string, selectedMessageC
   return JSON.stringify([groupWid, identityId, selectedMessageCount]);
 }
 
+/** A native history share WhatsApp confirmed for one member: its record count, or 'native' when the provider chose. */
+interface SharedHistoryBundle {
+  count: number | 'native';
+  archiveCoverage?: GroupHistoryArchiveCoverage | undefined;
+}
+
+/**
+ * Whether a confirmed share already gave the member the history a fallback file holds. The file's archive count
+ * also includes messages no bundle carries, so a bundle that carried every archived message it could is complete.
+ */
+function historyBundleCoversArchive(shared: SharedHistoryBundle, sendableMessageCount: unknown): boolean {
+  if (shared.count === 'native') return true;
+  if (shared.count <= 0) return false;
+  // Archive Courier 0.14.1 includes the complete sendable count in each fallback document receipt.
+  if (shared.count === sendableMessageCount) return true;
+  const coverage = shared.archiveCoverage;
+  // Within capacity, the archive fit in the bundle whole, so the share read all of it.
+  return coverage?.leftOut === 0 && typeof sendableMessageCount === 'number' && sendableMessageCount <= coverage.capacity;
+}
+
 interface ExecuteKnownActionResult {
   skipReason?: string | undefined;
   deferredGroupFallback?: boolean | undefined;
@@ -195,7 +216,7 @@ export class PluginActionExecutor {
     return withBotSendOrigin(actionSendOrigin(input), async () => {
       const fallbackBatch: PendingTextAndDocumentGroupFallback[] = [];
       const outcomes: PluginActionOutcome[] = [];
-      const sharedHistoryBundles = new Map<string, number | 'native'>();
+      const sharedHistoryBundles = new Map<string, SharedHistoryBundle>();
       const covered = input.actions.length > 0 && await this.sourceGroupCovered(input);
       for (const action of input.actions) {
         throwIfAborted(input.signal);
@@ -210,7 +231,7 @@ export class PluginActionExecutor {
     input: ExecutePluginActionInput,
     fallbackBatch: PendingTextAndDocumentGroupFallback[],
     covered: boolean,
-    sharedHistoryBundles?: Map<string, number | 'native'>
+    sharedHistoryBundles?: Map<string, SharedHistoryBundle>
   ): Promise<PluginActionOutcome> {
     throwIfAborted(input.signal);
     const type = String((input.action as { type?: unknown }).type ?? '');
@@ -560,7 +581,7 @@ export class PluginActionExecutor {
   private async executeKnownAction(
     input: IdentityAddressedExecutePluginActionInput,
     fallbackBatch: PendingTextAndDocumentGroupFallback[],
-    sharedHistoryBundles?: Map<string, number | 'native'>
+    sharedHistoryBundles?: Map<string, SharedHistoryBundle>
   ): Promise<ExecuteKnownActionResult> {
     const action = input.action;
     switch (action.type) {
@@ -719,9 +740,7 @@ export class PluginActionExecutor {
         if (action.archiveSourceChatId && action.unlessHistoryBundleShared && input.recipientResolution) {
           const shared = sharedHistoryBundles?.get(historyBundleKey(action.archiveSourceChatId,
             input.recipientResolution.identityId, action.unlessHistoryBundleShared));
-          // Archive Courier 0.14.1 includes the complete sendable count in each fallback document receipt.
-          const expected = action.successAudit?.metadataJson?.sendableMessageCount;
-          if (shared === 'native' || (typeof shared === 'number' && shared > 0 && shared === expected)) {
+          if (shared && historyBundleCoversArchive(shared, action.successAudit?.metadataJson?.sendableMessageCount)) {
             return { skipReason: 'history bundle shared with recipient' };
           }
         }
@@ -799,7 +818,7 @@ export class PluginActionExecutor {
           if (member && delivered?.identityId === member.identityId) {
             confirmedIdentityId = member.identityId;
             sharedHistoryBundles.set(historyBundleKey(result.chatId, member.identityId, result.selectedMessageCount),
-              result.sharedMessageCount ?? 'native');
+              { count: result.sharedMessageCount ?? 'native', archiveCoverage: result.archiveCoverage });
           }
         }
         await this.deps.audit.record({

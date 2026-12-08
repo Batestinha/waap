@@ -1,7 +1,9 @@
 import { unlink } from 'node:fs/promises';
 import type { BaileysEventMap, MediaType, WASocket, WAMessage, proto } from '@whiskeysockets/baileys';
 import type { NormalizedMessage } from './transportTypes';
-import type { ArchivedGroupHistoryMediaKind, ArchivedGroupHistoryMessage, ReadArchivedGroupHistory } from './groupHistoryBundle';
+import type {
+  ArchivedGroupHistoryMediaKind, ArchivedGroupHistoryMessage, GroupHistoryArchiveCoverage, ReadArchivedGroupHistory
+} from './groupHistoryBundle';
 
 type Baileys = typeof import('@whiskeysockets/baileys');
 export type ReadLinkedGroupHistory = (group: string, limit: number) => Promise<{ account: string; messages: NormalizedMessage[] }>;
@@ -158,6 +160,22 @@ export function archivedMediaToUpload(
     if (id && !held.has(id)) ranked.push({ timestamp: Math.floor(row.timestamp.getTime() / 1000), row });
   }
   return ranked.sort((a, b) => b.timestamp - a.timestamp).slice(0, limit).flatMap(entry => entry.row ? [entry.row] : []);
+}
+
+/**
+ * What the archive offered that the share did not carry. A live copy the selection skipped (deleted, or not plain
+ * group content) was left out on purpose. A full bundle drops its oldest records, so then every gap counts.
+ */
+export function groupHistoryArchiveCoverage(
+  selected: readonly WAMessage[], held: ReadonlySet<string>, archived: readonly ArchivedGroupHistoryMessage[], group: string, limit: number
+): GroupHistoryArchiveCoverage {
+  const carried = new Set(selected.map(row => row.key.id));
+  const full = selected.length >= limit;
+  const leftOut = archived.filter(row => {
+    const id = stanzaId(row.id, group);
+    return !id || (!carried.has(id) && (full || !held.has(id)));
+  }).length;
+  return { leftOut, capacity: limit };
 }
 
 const ARCHIVED_MEDIA: Record<ArchivedGroupHistoryMediaKind, { field: keyof proto.IMessage; type: MediaType; caption: boolean }> = {
