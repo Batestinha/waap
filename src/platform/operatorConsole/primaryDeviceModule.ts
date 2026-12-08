@@ -6,6 +6,7 @@ export const PRIMARY_DEVICE_STATUS_API = '/api/v1/primary-device/status';
 
 const sessionIdParamsSchema = z.object({ sessionId: z.string().min(1) });
 const onboardingIdParamsSchema = z.object({ onboardingId: z.string().uuid() });
+const exitNameParamsSchema = z.object({ name: z.string().min(1).max(64) });
 
 /**
  * The accounts' primary device: its own page (what it runs and does, which account each slot holds), and the
@@ -59,6 +60,12 @@ export function primaryDeviceModule(options: { primaryDevice?: boolean } = {}): 
       server.put('/api/v1/primary-device/placement', async (request) => device().updatePolicy(request.body));
       server.put('/api/v1/primary-device/accounts/:sessionId/placement', async (request) =>
         device().updateAccountPlacement(sessionId(request.params), request.body));
+      // Exits for identities of their own, for any provider (primaryDeviceExits.ts).
+      server.post('/api/v1/primary-device/exits', async (request) => device().addExit(request.body));
+      server.post('/api/v1/primary-device/exits/keys', async (request) => device().makeExitKey(request.body));
+      server.put('/api/v1/primary-device/exits/settings', async (request) => device().updateExitSettings(request.body));
+      server.delete('/api/v1/primary-device/exits/:name', async (request) =>
+        device().removeExit(exitNameParamsSchema.parse(request.params).name));
       server.get('/api/v1/primary-device/onboarding', async () => ({
         available: Boolean(deps.primaryDeviceOnboarding),
         onboarding: deps.primaryDeviceOnboarding?.latest() ?? null

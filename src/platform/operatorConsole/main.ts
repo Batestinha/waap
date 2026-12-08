@@ -14,6 +14,7 @@ import { PrimaryDeviceRelinkSupervisor } from './primaryDeviceRelinkSupervisor';
 import { PrimaryDeviceOnboardingService } from './primaryDeviceOnboarding';
 import { PrimaryDeviceManagementService } from './primaryDeviceManagement';
 import { IdentityChannel } from './primaryDeviceIdentities';
+import { PrimaryDeviceExits } from './primaryDeviceExits';
 import type { WorkspaceLinker } from './primaryDeviceLinking';
 import { PrimaryDeviceClient } from '../primaryDevice/client';
 import { TelephonyClient } from '../telephony/client';
@@ -64,6 +65,8 @@ async function main(): Promise<void> {
   }));
   const notifications = new OperatorConsoleNotificationCenterService({ accountRuntimes, operations });
   // The device also links the accounts' console WhatsApp Web workspaces: operators have no device to scan a QR with.
+  // Separate identities and their exits: requests to silver-rabbit-net on the host, beside the device socket.
+  const identityChannel = primaryDevice ? IdentityChannel.fromEnv() : null;
   const linkWorkspace: WorkspaceLinker = (sessionId, enterCode, signal, options) => whatsappWeb.linkWorkspace(sessionId, enterCode, signal, options);
   const primaryDeviceOnboarding = primaryDevice
     ? new PrimaryDeviceOnboardingService({
@@ -75,7 +78,7 @@ async function main(): Promise<void> {
       workspace: linkWorkspace,
       runtimes: accountRuntimes,
       // Separate identities (opt-in): requests to silver-rabbit-net on the host, beside the device socket.
-      identities: IdentityChannel.fromEnv(),
+      identities: identityChannel,
       audit: new PrismaAuditLogger(prisma),
       log: (line) => accountRuntimes.appendLauncherLog(line)
     })
@@ -85,6 +88,9 @@ async function main(): Promise<void> {
       db: prisma,
       device: primaryDevice,
       onboarding: primaryDeviceOnboarding,
+      exits: identityChannel
+        ? new PrimaryDeviceExits({ channel: identityChannel, audit: new PrismaAuditLogger(prisma), log: (line) => accountRuntimes.appendLauncherLog(line) })
+        : null,
       audit: new PrismaAuditLogger(prisma),
       log: (line) => accountRuntimes.appendLauncherLog(line)
     })

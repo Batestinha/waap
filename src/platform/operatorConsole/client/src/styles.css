@@ -3592,6 +3592,10 @@ button.m-row-main { cursor:pointer; }
 .primary-device-capacity { display:flex; flex-direction:column; gap:2px; }
 .primary-device-capacity-refusal { color:var(--m-text-muted); }
 .primary-device-identity-alert { margin-bottom:16px; }
+.primary-device-exit-keys, .primary-device-exit-recent { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
+.primary-device-exit-key { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.primary-device-exit-make { margin-bottom:16px; }
+.primary-device-exit-config textarea, textarea.primary-device-exit-config { font-family:var(--m-font-mono, ui-monospace, monospace); font-size:12px; }
 .primary-device-placement-accounts { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
 .primary-device-account-placement { display:flex; flex-direction:column; gap:8px; margin-top:12px; }
 .primary-device-account-placement-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }

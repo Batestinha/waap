@@ -14,6 +14,7 @@ import { formattedPhoneNumber, normalizePhoneNumber } from '../whatsapp/accountS
 import { redactedErrorMessage } from './primaryDeviceLinking';
 import { APP_NAMES, OnboardingError, type OnboardingView, type PrimaryDeviceOnboardingService, type WorkspaceLinkView } from './primaryDeviceOnboarding';
 import type { SeparateIdentities } from './primaryDeviceIdentities';
+import type { ExitResult, PrimaryDeviceExits } from './primaryDeviceExits';
 import {
   accountPlacementUpdateSchema, accountRequest, androidUserName, moveTargets, placementUsers, placementView, policyUpdateSchema,
   PlacementPolicyError, slotHolders, type AccountPlacement, type AppSharing, type PlacementPolicyStore, type PlacementView
@@ -157,6 +158,8 @@ export interface PrimaryDeviceManagementDeps {
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'linkedDevices' | 'viewport'>;
   onboarding: Pick<PrimaryDeviceOnboardingService, 'running' | 'latestFor' | 'recent' | 'workspaceLinking' | 'placement' | 'identityContext'>;
   audit?: Pick<AuditLogger, 'record'> | undefined;
+  /** Exits for identities of their own, managed through the host (primaryDeviceExits.ts); absent without its folder. */
+  exits?: Pick<PrimaryDeviceExits, 'add' | 'key' | 'remove' | 'settings'> | null | undefined;
   log: (line: string) => void;
   now?: () => number;
 }
@@ -308,6 +311,28 @@ export class PrimaryDeviceManagementService {
   }
 
   /** Changes where new accounts go: the share of them in WhatsApp Business, app sharing, and separate identities. */
+  /** Exits, for any provider: added from a config (sealed for the host), a key the host makes, removed, settings. */
+  async addExit(raw: unknown): Promise<ExitResult> {
+    return this.exits().add(raw);
+  }
+
+  async makeExitKey(raw: unknown): Promise<ExitResult> {
+    return this.exits().key(raw);
+  }
+
+  async removeExit(name: string): Promise<ExitResult> {
+    return this.exits().remove(name);
+  }
+
+  async updateExitSettings(raw: unknown): Promise<ExitResult> {
+    return this.exits().settings(raw);
+  }
+
+  private exits(): NonNullable<PrimaryDeviceManagementDeps['exits']> {
+    if (!this.deps.exits) throw new OnboardingError(404, 'This console cannot reach the host\'s exits (no primary-device folder).');
+    return this.deps.exits;
+  }
+
   async updatePolicy(raw: unknown): Promise<PlacementView | null> {
     const parsed = policyUpdateSchema.safeParse(raw ?? {});
     if (!parsed.success) throw new OnboardingError(400, 'Choose the share of accounts in WhatsApp Business (0 to 100 %), whether accounts share an app, and separate identities.');

@@ -147,6 +147,30 @@ On the host, silver-rabbit-net's `console` setting names the console's folder, a
 it (their identity is dropped and the app stopped), and an app that joins is stopped so that it gets its identity at
 its next start. Nothing else changes in Android: no restart.
 
+### Exits
+
+An identity of its own leaves through an exit: a WireGuard connection from any provider, or from a server of your
+own. The console names no provider: the Exits section on the Primary device page lists every exit as the host
+reports it (up, last handshake, the identities on it, the apps it is assigned to) and manages them through the same
+folder (`primaryDeviceExits.ts`):
+
+- **Add** a provider's wg-quick config, dropped as a `.conf` file or pasted. The console seals it to the host's own
+  key (X25519, HKDF-SHA256, AES-256-GCM, bound to the request) before it writes it to the folder, so only
+  silver-rabbit-net opens it; the config's text is never logged, audited or stored by the console.
+- **The host makes the key**, for providers and servers that take your own public key: the host makes a WireGuard
+  key for the exit's name and reports its public key; register it with the provider, then add the config the
+  provider gives (without `PrivateKey`), and the host puts its key in. No private key passes through the console.
+- **Remove** an exit no identity uses, assigned to no app, and not Android's own (the host checks; its config is
+  kept aside on the host).
+- **Settings**: what a new identity does when every exit is taken (wait, or share the exit with the fewest
+  identities), and exits assigned to apps. Android's own traffic (`system`) and the apps on the host's address
+  (`direct`) stay set on the host, and are shown read-only.
+
+Each change is a request file in `exit-requests/`; silver-rabbit-net takes it at its next pass (every 15 s) and
+reports the result, which the console waits up to 45 s for. Each change is audited
+(`operator_console.primary_device.exit_*`). A host that does not report exits (an older silver-rabbit-net) is asked
+nothing, and one without python3-cryptography is sent no config.
+
 ## Lifecycle
 
 - At Android start, Android starts the owner and its profiles. The service starts each secondary user that holds

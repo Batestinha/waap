@@ -8,6 +8,7 @@ import {
   APP_SHARING_NAMES, appIdentityText, appName, businessShareText, identitiesText, nextPlacementText, PRIMARY_DEVICE_API, SEPARATE_IDENTITIES_NAMES,
   type AccountPlacementView, type AppSharing, type CapacityUserView, type PlacementView, type PrimaryDeviceApp, type SeparateIdentities
 } from './primaryDeviceModel';
+import { ExitsSection } from './ExitsSection';
 
 /** The sharing scale, from never sharing an app to packing two accounts in each. */
 const SHARING_STEPS: AppSharing[] = ['never', 'when-full', 'always'];
@@ -63,6 +64,7 @@ export function PlacementSection(props: { placement: PlacementView; reload: () =
         {placement.users.map((user) => <CapacityRow key={user.id} user={user} />)}
       </div>
     </Section>
+    {placement.exits ? <ExitsSection exits={placement.exits} reload={props.reload} /> : null}
     {editing ? <PolicyModal placement={placement} onClose={(saved) => { setEditing(false); if (saved) props.reload(); }} /> : null}
   </>;
 }

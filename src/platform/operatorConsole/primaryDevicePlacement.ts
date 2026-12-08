@@ -6,6 +6,7 @@ import { normalizePhoneNumber } from '../whatsapp/accountService';
 import {
   identityKey, separateIdentitiesSchema, type AppIdentity, type IdentityOrder, type IdentityPlan, type IdentityStatus, type SeparateIdentities
 } from './primaryDeviceIdentities';
+import { exitsView, type ExitsView } from './primaryDeviceExits';
 
 /**
  * Where the primary device puts a new account (docs/primary-device-pool.md, build step 1). The console decides and
@@ -423,6 +424,8 @@ export interface PlacementView {
   businessShare: number;
   appSharing: AppSharing;
   identities: IdentitiesView;
+  /** The exits identities of their own leave through, as the host reports them; null without a channel to it. */
+  exits: ExitsView | null;
   /** The accounts the device holds or is registering, per app: the mix the share is kept close to. */
   mix: Record<App, number>;
   revision: number;
@@ -468,6 +471,7 @@ export function placementView(slots: readonly Slot[], users: readonly PlacementU
       exits: status ? { on: status.exits.on, up: status.exits.up, free: status.exits.free } : null,
       problem: status?.problem ?? null
     },
+    exits: identities ? exitsView(status) : null,
     mix: { whatsapp: held.filter((slot) => slot.app === 'whatsapp').length, business: held.filter((slot) => slot.app === 'business').length },
     revision: policy.revision,
     updatedAt: policy.updatedAt,

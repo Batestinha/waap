@@ -118,6 +118,8 @@ export interface PlacementView {
   businessShare: number;
   appSharing: AppSharing;
   identities: IdentitiesView;
+  /** The exits identities of their own leave through (primaryDeviceExits.ts); null without the host's folder. */
+  exits?: ExitsView | null | undefined;
   /** The accounts the device holds now, per app. */
   mix: Record<PrimaryDeviceApp, number>;
   revision: number;
@@ -143,6 +145,43 @@ export const APP_SHARING_NAMES: Record<AppSharing, string> = {
   'when-full': 'Share when out of room',
   always: 'Share apps'
 };
+
+/** Client copies of primaryDeviceExits.ts's views. */
+export interface ExitView {
+  name: string;
+  up: boolean;
+  handshakeAt: string | null;
+  identities: string[];
+  assigned: string[];
+  system: boolean;
+  problem: string | null;
+}
+
+export interface ExitsView {
+  reported: boolean;
+  canSeal: boolean;
+  whenFull: 'refuse' | 'share' | null;
+  system: string | null;
+  direct: string[];
+  assign: Record<string, string>;
+  exits: ExitView[];
+  keys: Array<{ name: string; publicKey: string }>;
+  apps: string[];
+  recent: Array<{ id: string; ok: boolean; message: string; at: string }>;
+}
+
+export interface ExitResult {
+  ok: boolean;
+  message: string | null;
+  exits: ExitsView;
+}
+
+/** "WhatsApp Business on Android user 10", from Silver Rabbit's "com.whatsapp.w4b@10". */
+export function identityKeyText(key: string): string {
+  const [pkg, user] = [key.slice(0, key.lastIndexOf('@')), key.slice(key.lastIndexOf('@') + 1)];
+  const app = pkg === 'com.whatsapp.w4b' ? 'WhatsApp Business' : pkg === 'com.whatsapp' ? 'WhatsApp' : pkg;
+  return `${app} on Android user ${user}`;
+}
 
 /** What the host reports of separate identities, in a line. */
 export function identitiesText(identities: IdentitiesView): string {

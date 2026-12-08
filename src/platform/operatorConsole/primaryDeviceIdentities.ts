@@ -64,7 +64,30 @@ export const identityStatusSchema = z.object({
     whenFull: z.enum(['refuse', 'share'])
   }),
   identities: z.record(z.string().max(160), statusIdentitySchema),
-  problem: z.string().max(1000).nullable()
+  problem: z.string().max(1000).nullable(),
+  /** Exits as the console manages them (primaryDeviceExits.ts); absent from a host before that. */
+  exitList: z.array(z.object({
+    name: z.string().max(64),
+    up: z.boolean(),
+    /** The last handshake, seconds since the epoch to the minute; null: none, or not up. */
+    handshakeAt: z.number().int().nullable(),
+    identities: z.array(z.string().max(160)).max(500),
+    assigned: z.array(z.string().max(160)).max(500),
+    system: z.boolean(),
+    problem: z.string().max(1000).nullable()
+  })).max(300).optional(),
+  /** The host's key for sealed configs (X25519, base64); null: the host cannot open them. */
+  sealKey: z.string().max(64).nullable().optional(),
+  /** Public keys of the keys the host made for exit names that no exit uses yet. */
+  keys: z.record(z.string().max(64), z.string().max(64)).optional(),
+  /** The results of the console's exit requests, by request id. */
+  requests: z.record(z.string().max(80), z.object({ ok: z.boolean(), message: z.string().max(1000), at: z.string().max(40) })).optional(),
+  settings: z.object({
+    whenFull: z.enum(['refuse', 'share']),
+    system: z.string().max(64),
+    direct: z.array(z.string().max(160)).max(500),
+    assign: z.record(z.string().max(160), z.string().max(64))
+  }).optional()
 });
 export type IdentityStatus = z.infer<typeof identityStatusSchema>;
 
