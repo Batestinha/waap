@@ -102,7 +102,7 @@ there. A running daemon is necessary, not proof that the zygote was injected. To
 ## 2. Silver Rabbit
 
     OUT=/var/tmp/silver-rabbit silver-rabbit/build.sh
-    wabp-primary-magisk module install --zip /var/tmp/silver-rabbit/silver_rabbit-v1.7.0-wabp.2-x86_64.zip
+    wabp-primary-magisk module install --zip /var/tmp/silver-rabbit/silver_rabbit-v1.7.0-wabp.3-x86_64.zip
 
 Build it outside the checkout (`OUT`; the default is `silver-rabbit/build/`): the folder holds the
 source and Cargo's build, several GB, and the sidecar image's build context is all of
@@ -430,7 +430,8 @@ At every Android start, every app with an identity would start and reconnect to 
 same few seconds, as no separate phones do. So, in the first minutes after Android starts, each
 identity has a time of its own, and until then no process of its app starts. At its time, the
 companion sends the app the `BOOT_COMPLETED` broadcast that Android sent while it was held (as
-root, to the app's own receivers on its user only), and the app starts as it would have at boot.
+root, to the app's own receivers on its user only, with Android's flags and its user), and the app
+starts as it would have at boot.
 
 - **The times:** the window (60 to 600 s after Android's start by default) has a slot for each
   identity in `random.json`, in an order each Android start draws again, and each identity's time
@@ -445,6 +446,16 @@ root, to the app's own receivers on its user only), and the app starts as it wou
   the front" until the app's time, at most 10 minutes after Android starts. Silver Rabbit's log
   says "is held after Android's start: it starts N s after it". After its time, the app starts as
   usual for the rest of that boot.
+- **A held app is force-stopped** a second after each start Android tries. A refused start
+  otherwise leaves Android waiting 10 s for the process, and Android 13 then tries the same
+  receiver again: the broadcast queue would wait on that app until its time, and every app behind
+  it would start late, all together. Stopped, the app is dropped from the queues at once and gets
+  no broadcast until its boot, which is sent to stopped apps too (12-08: before this, the first
+  build held Android's boot broadcasts for minutes).
+- **What the app can tell:** its boot broadcast comes from the shell (`FLAG_RECEIVER_FROM_SHELL`,
+  0x400000, and `FLAG_INCLUDE_STOPPED_PACKAGES` in its flags), without the 20 s allowlist Android
+  gives boot receivers to start foreground services, and Android has a force-stop of the app in
+  its exit history at every boot.
 - **The broadcast fails** if the app's user is not running then (Android starts user 10 at boot):
   the app then starts the next time something starts it.
 

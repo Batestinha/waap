@@ -8,13 +8,17 @@ gets a slot of its own, ordered by this boot's id, with jitter in the middle hal
 two identities start at least half a slot apart. Before its time, the companion answers every
 start of the app with STATUS_HOLD, and the module ends that process in zygote's fork. At its time,
 the companion sends the app the BOOT_COMPLETED broadcast it missed, as root, to its own receivers
-only, and the app starts as it would have at boot. The answer is computed and never stored, so it
+only, with Android's flags and extra, and the app starts as it would have at boot. A held start
+leaves Android waiting 10 s for the process, and Android 13 then retries the same receiver, so the
+broadcast queue would wait on the app until its time: the companion force-stops a held app a
+second after the start, Android drops it from the queues at once, and its boot is sent to stopped
+apps too. The answer is computed and never stored, so it
 is the same in both companions and for every process of the app. Times count from Android's own
 start, its init's in /proc/1/stat: in Waydroid, /proc/uptime and the boot id are the host's.
-Module version v1.7.0-wabp.2.
+Module version v1.7.0-wabp.3.
 
 diff --git a/module/module.prop b/module/module.prop
-index 3437142..da2bb04 100644
+index 3437142..e34ea0f 100644
 --- a/module/module.prop
 +++ b/module/module.prop
 @@ -1,6 +1,6 @@
@@ -22,7 +26,7 @@ index 3437142..da2bb04 100644
  name=Silver Rabbit
 -version=v1.7.0-x86_64
 -versionCode=20261109
-+version=v1.7.0-wabp.2-x86_64
++version=v1.7.0-wabp.3-x86_64
 +versionCode=20261208
  author=酷安@瓦力喀/GitHub@Seyud
  description=Per-app device model spoofing with Zygisk, built for Waydroid on x86_64
@@ -70,10 +74,10 @@ index 4e5f9b5..ed04fd0 100644
              status: -1,
 diff --git a/src/hold.rs b/src/hold.rs
 new file mode 100644
-index 0000000..32d5336
+index 0000000..cc5e8a0
 --- /dev/null
 +++ b/src/hold.rs
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,398 @@
 +//! Each identity's app starts at its own time after Android starts (WABP primary device).
 +//!
 +//! The identities share one Android, so each Android start would bring every app up, and back to
@@ -82,6 +86,11 @@ index 0000000..32d5336
 +//! in an order and with a jitter that this boot's id decides), and the companion refuses every
 +//! start of the app before then. At that time it sends the app the `BOOT_COMPLETED` it missed
 +//! (to its own receivers only, as root), and the app starts as it would have at boot.
++//! - A refused start leaves Android waiting 10 s for the process (its start timeout), and Android
++//!   13 then retries the same broadcast receiver: the broadcast queue would wait on the app until
++//!   its time, and every app behind it too. So the companion force-stops a held app (a second after
++//!   the start): Android drops it from the queues at once, and a stopped app gets no broadcast until
++//!   its boot, which is sent to stopped apps too.
 +//!
 +//! - Android's start is its init's (`/proc/1`, in Android's own process namespace): in Waydroid,
 +//!   `/proc/uptime` and the boot id are the host kernel's, the same over many Android starts.
@@ -94,7 +103,7 @@ index 0000000..32d5336
 +use anyhow::{Context, Result, anyhow, bail};
 +use log::{info, warn};
 +use serde::Deserialize;
-+use std::collections::BTreeSet;
++use std::collections::{BTreeMap, BTreeSet};
 +use std::fmt;
 +use std::fs;
 +use std::process::Command;
@@ -106,6 +115,12 @@ index 0000000..32d5336
 +const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 +const CMD: &str = "/system/bin/cmd";
 +const BOOT_COMPLETED: &str = "android.intent.action.BOOT_COMPLETED";
++/// Android's own `BOOT_COMPLETED` flags (`FLAG_RECEIVER_NO_ABORT | FLAG_RECEIVER_INCLUDE_BACKGROUND |
++/// FLAG_RECEIVER_OFFLOAD`, 0x89000000), with `FLAG_INCLUDE_STOPPED_PACKAGES` (0x20) for the stopped
++/// app, as a signed int for `-f`. `cmd` adds its own `FLAG_RECEIVER_FROM_SHELL` (0x400000).
++const BOOT_FLAGS: &str = "-1996488672";
++/// How long after a held start the app is force-stopped: Android has the process by then.
++const STOP_AFTER: Duration = Duration::from_secs(1);
 +pub const DEFAULT_MIN_SECONDS: u64 = 60;
 +pub const DEFAULT_MAX_SECONDS: u64 = 600;
 +/// After its time, the app is sent its boot this much later, so its start is past the time.
@@ -248,6 +263,7 @@ index 0000000..32d5336
 +        return Ok(());
 +    }
 +    schedule(key, until);
++    stop_held(key, until);
 +    Err(Held {
 +        key: key.to_string(),
 +        until,
@@ -296,11 +312,67 @@ index 0000000..32d5336
 +    }
 +}
 +
-+/// Sends the app (on its user) the `BOOT_COMPLETED` broadcast, to each of its own receivers.
++/// Held starts since the last force-stop, per app (the force-stop thread runs while there are any).
++static STOPPING: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
++
++/// Force-stops the app a moment after a held start, unless its time has come by then.
++fn stop_held(key: &str, until: u64) {
++    let Ok(mut stopping) = STOPPING.lock() else {
++        return;
++    };
++    let pending = stopping.entry(key.to_string()).or_insert(0);
++    *pending += 1;
++    if *pending > 1 {
++        return; // a thread for it runs, and stops it again
++    }
++    let owned = key.to_string();
++    let spawned = std::thread::Builder::new()
++        .name("silver-rabbit-stop".into())
++        .spawn(move || {
++            loop {
++                std::thread::sleep(STOP_AFTER);
++                let seen = STOPPING.lock().map(|stopping| stopping.get(&owned).copied().unwrap_or(0)).unwrap_or(0);
++                if since_android().map(|now| now < until).unwrap_or(false) {
++                    if let Err(err) = force_stop(&owned) {
++                        warn!("{owned}: held, but it could not be force-stopped: {err:#}");
++                    }
++                }
++                let Ok(mut stopping) = STOPPING.lock() else {
++                    return;
++                };
++                let now = stopping.get(&owned).copied().unwrap_or(0);
++                if now <= seen {
++                    stopping.remove(&owned);
++                    return;
++                }
++                stopping.insert(owned.clone(), 1);
++            }
++        });
++    if let Err(err) = spawned {
++        stopping.remove(key);
++        warn!("{key}: no thread to force-stop it: {err}");
++    }
++}
++
++fn package_and_user(key: &str) -> Result<(&str, &str)> {
++    key.rsplit_once('@').ok_or_else(|| anyhow!("{key} is not package@user"))
++}
++
++fn force_stop(key: &str) -> Result<()> {
++    let (package, user) = package_and_user(key)?;
++    let done = Command::new(CMD)
++        .args(["activity", "force-stop", "--user", user, package])
++        .output()
++        .context("cmd activity force-stop")?;
++    if !done.status.success() {
++        bail!("cmd activity force-stop: {}", String::from_utf8_lossy(&done.stderr).trim());
++    }
++    Ok(())
++}
++
++/// Sends the app (on its user) the `BOOT_COMPLETED` broadcast, to its own receivers, as Android does.
 +fn start(key: &str) -> Result<usize> {
-+    let (package, user) = key
-+        .rsplit_once('@')
-+        .ok_or_else(|| anyhow!("{key} is not package@user"))?;
++    let (package, user) = package_and_user(key)?;
 +    let listed = Command::new(CMD)
 +        .args(["package", "query-receivers", "--user", user, "--components", "-a", BOOT_COMPLETED])
 +        .output()
@@ -321,19 +393,19 @@ index 0000000..32d5336
 +    if receivers.is_empty() {
 +        bail!("{package} has no BOOT_COMPLETED receiver on user {user}");
 +    }
-+    for receiver in &receivers {
-+        let sent = Command::new(CMD)
-+            .args(["activity", "broadcast", "--user", user, "-a", BOOT_COMPLETED, "-n", receiver])
-+            .output()
-+            .context("cmd activity broadcast")?;
-+        let said = String::from_utf8_lossy(&sent.stdout);
-+        if !sent.status.success() || !said.contains("Broadcast completed") {
-+            bail!(
-+                "the broadcast to {receiver} failed: {} {}",
-+                said.trim(),
-+                String::from_utf8_lossy(&sent.stderr).trim()
-+            );
-+        }
++    // One broadcast to the package's receivers, with Android's flags and extra (its user).
++    let sent = Command::new(CMD)
++        .args(["activity", "broadcast", "--user", user, "-a", BOOT_COMPLETED, "-p", package, "-f", BOOT_FLAGS])
++        .args(["--ei", "android.intent.extra.user_handle", user])
++        .output()
++        .context("cmd activity broadcast")?;
++    let said = String::from_utf8_lossy(&sent.stdout);
++    if !sent.status.success() || !said.contains("Broadcast completed") {
++        bail!(
++            "the broadcast to {package} failed: {} {}",
++            said.trim(),
++            String::from_utf8_lossy(&sent.stderr).trim()
++        );
 +    }
 +    Ok(receivers.len())
 +}
@@ -379,6 +451,11 @@ index 0000000..32d5336
 +    }
 +
 +    #[test]
++    fn the_boot_flags_are_androids_and_include_stopped_apps() {
++        assert_eq!(BOOT_FLAGS.parse::<i32>().unwrap() as u32, 0x8900_0020);
++    }
++
++    #[test]
 +    fn the_hash_is_fixed() {
 +        // Fixed values: a change here moves every identity's time on a running Android.
 +        assert_eq!(hash("", "", 0), hash("", "", 0));
@@ -400,7 +477,7 @@ index 0000000..32d5336
 +    }
 +}
 diff --git a/src/lib.rs b/src/lib.rs
-index 4863f71..233eca8 100644
+index 4863f71..d12dcf0 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -6,6 +6,7 @@ mod cow_props;
@@ -417,9 +494,9 @@ index 4863f71..233eca8 100644
  
 +/// Ends this app process, still in zygote's fork, before any of its code runs: its identity's
 +/// time after Android's start has not come (src/hold.rs). The companion sends it its boot then.
-+fn hold_start(api: &mut ZygiskApi<V4>, app: &str, reason: &str) -> ! {
++/// The companion logs the hold (once per start, at info): nothing is logged here.
++fn hold_start(api: &mut ZygiskApi<V4>, _app: &str, _reason: &str) -> ! {
 +    log::set_max_level(LevelFilter::Error);
-+    error!("{app} does not start yet: {reason}");
 +    let _ = flush_log_buffer_to_companion(api);
 +    // SAFETY: _exit ends only this forked child; zygote is not affected.
 +    unsafe { libc::_exit(1) }

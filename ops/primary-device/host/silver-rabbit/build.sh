@@ -17,7 +17,7 @@ commit=9ce1894f346a1ba60000a870df7904458fa1bc18
 platform=31
 patches="prop-backend-aarch64-only.patch silver-rabbit-names.patch silver-rabbit-random.patch silver-rabbit-hold.patch"
 # module.prop's version, set by silver-rabbit-hold.patch
-version=v1.7.0-wabp.2
+version=v1.7.0-wabp.3
 
 [ -n "${ANDROID_NDK_HOME:-}" ] && [ -d "$ANDROID_NDK_HOME" ] || { echo "set ANDROID_NDK_HOME to an Android NDK" >&2; exit 1; }
 for need in git python3 patch rustup cargo; do
