@@ -1,0 +1,411 @@
+WABP's fixes to ReZygisk v1.0.0 (333d423cde1a959958d9fce380bd017cf6c1cf64), for Waydroid's x86_64 Android 13.
+Applied by build.sh with patch -p1.
+
+1. zygiskd.c, monitor.c: each daemon sends its report to the monitor (root implementation and
+   modules, or an error) as one datagram, and the monitor parses a datagram within its own bounds.
+   Released, a report is one datagram per field. zygiskd64 and zygiskd32 start together with the
+   two zygotes, and when they send in the same instant their datagrams interleave. The monitor then
+   reads a wrong length and loops in read_loop on EAGAIN (its socket does not block), waiting for
+   bytes that never come. Init is stopped under it, so property_service is gone and
+   system_server never starts its services. Seen in 8 of 60 boots in a sandbox, and once on the
+   primary device; with this fix, none in 50.
+2. post-fs-data.sh, customize.sh: ABI tests written as case statements. Busybox ash expands
+   [[ "$CPU_ABIS" == *"x86_64"* ]] against the current directory's files, and the module's folder
+   has machikado.x86_64, so on x86_64 post-fs-data.sh started the 32-bit monitor.
+3. sign.py: the cryptography package only for signing, so an unsigned build needs no extra package.
+4. module.prop: no updateJson, so that no manager offers the released build back as an update.
+
+diff --git a/loader/src/ptracer/monitor.c b/loader/src/ptracer/monitor.c
+index eb4af00..3ce6534 100644
+--- a/loader/src/ptracer/monitor.c
++++ b/loader/src/ptracer/monitor.c
+@@ -172,18 +172,50 @@ bool rezygiskd_listener_init() {
+   return true;
+ }
+ 
++/* INFO: A report is one datagram (see zygiskd.c), read whole and parsed within its own bounds: the
++           monitor never waits for more bytes, which, with init stopped under it, hung the boot. */
++static bool report_take(const uint8_t *report, size_t len, size_t *off, void *dst, size_t n) {
++  if (n > len - *off) return false;
++
++  memcpy(dst, report + *off, n);
++  *off += n;
++
++  return true;
++}
++
++static char *report_take_str(const uint8_t *report, size_t len, size_t *off) {
++  uint32_t n;
++  if (!report_take(report, len, off, &n, sizeof(n)) || n > len - *off) return NULL;
++
++  char *str = malloc((size_t)n + 1);
++  if (str == NULL) return NULL;
++
++  memcpy(str, report + *off, n);
++  str[n] = '\0';
++  *off += n;
++
++  return str;
++}
++
+ void rezygiskd_listener_callback() {
++  static uint8_t report[65536];
++
+   while (1) {
+-    uint8_t cmd;
+-    ssize_t nread = TEMP_FAILURE_RETRY(read(monitor_sock_fd, &cmd, sizeof(cmd)));
++    ssize_t nread = TEMP_FAILURE_RETRY(read(monitor_sock_fd, report, sizeof(report)));
+     if (nread == -1) {
+-      if (errno == EINTR || errno == EWOULDBLOCK) break;
++      if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+ 
+       PLOGE("read socket");
+ 
+-      continue;
++      break;
+     }
+ 
++    if (nread == 0) continue;
++
++    size_t len = (size_t)nread;
++    size_t off = 1;
++    uint8_t cmd = report[0];
++
+     switch (cmd) {
+       case START: {
+         if (tracing_state == STOPPING) {
+@@ -239,111 +271,54 @@ void rezygiskd_listener_callback() {
+       }
+       case DAEMON64_SET_INFO:
+       case DAEMON32_SET_INFO: {
+-        LOGD("Received ReZygiskd%s info", cmd == DAEMON64_SET_INFO ? "64" : "32");
++        const char *abi = cmd == DAEMON64_SET_INFO ? "64" : "32";
++        LOGD("Received ReZygiskd%s info", abi);
+ 
+-        uint32_t root_impl_len;
+-        if (read_uint32_t(monitor_sock_fd, &root_impl_len) != sizeof(root_impl_len)) {
+-          LOGE("read ReZygiskd%s root impl len", cmd == DAEMON64_SET_INFO ? "64" : "32");
++        char *root_impl = report_take_str(report, len, &off);
++        uint32_t modules_len = 0;
++        if (root_impl == NULL || !report_take(report, len, &off, &modules_len, sizeof(modules_len))
++            || modules_len > (len - off) / sizeof(uint32_t)) {
++          LOGE("malformed ReZygiskd%s info (%zu bytes)", abi, len);
+ 
+-          break;
+-        }
+-
+-        struct environment_information *environment_information = cmd == DAEMON64_SET_INFO ? &environment_information64 : &environment_information32;
+-        if (environment_information->root_impl) {
+-          LOGD("freeing old ReZygiskd%s root impl", cmd == DAEMON64_SET_INFO ? "64" : "32");
+-
+-          free((void *)environment_information->root_impl);
+-          environment_information->root_impl = NULL;
+-        }
+-
+-        environment_information->root_impl = malloc(root_impl_len + 1);
+-        if (environment_information->root_impl == NULL) {
+-          PLOGE("malloc ReZygiskd%s root impl", cmd == DAEMON64_SET_INFO ? "64" : "32");
++          free(root_impl);
+ 
+           break;
+         }
+ 
+-        if (read_loop(monitor_sock_fd, (void *)environment_information->root_impl, root_impl_len) != (ssize_t)root_impl_len) {
+-          LOGE("read ReZygiskd%s root impl", cmd == DAEMON64_SET_INFO ? "64" : "32");
++        char **modules = calloc(modules_len ? modules_len : 1, sizeof(char *));
++        if (modules == NULL) {
++          PLOGE("malloc ReZygiskd%s modules", abi);
+ 
+-          free((void *)environment_information->root_impl);
+-          environment_information->root_impl = NULL;
++          free(root_impl);
+ 
+           break;
+         }
+ 
+-        environment_information->root_impl[root_impl_len] = '\0';
+-        LOGD("ReZygiskd%s root impl: %s", cmd == DAEMON64_SET_INFO ? "64" : "32", environment_information->root_impl);
++        size_t i = 0;
++        while (i < modules_len && (modules[i] = report_take_str(report, len, &off)) != NULL) i++;
+ 
+-        if (read_uint32_t(monitor_sock_fd, &environment_information->modules_len) != sizeof(environment_information->modules_len)) {
+-          LOGE("read ReZygiskd%s modules len", cmd == DAEMON64_SET_INFO ? "64" : "32");
++        if (i < modules_len) {
++          LOGE("malformed ReZygiskd%s module %zu", abi, i);
+ 
+-          free((void *)environment_information->root_impl);
+-          environment_information->root_impl = NULL;
++          for (size_t j = 0; j < i; j++) free(modules[j]);
++          free(modules);
++          free(root_impl);
+ 
+           break;
+         }
+ 
++        struct environment_information *environment_information = cmd == DAEMON64_SET_INFO ? &environment_information64 : &environment_information32;
+         if (environment_information->modules) {
+-          LOGD("freeing old ReZygiskd%s modules", cmd == DAEMON64_SET_INFO ? "64" : "32");
+-
+-          for (size_t i = 0; i < environment_information->modules_len; i++) {
+-            free((void *)environment_information->modules[i]);
+-          }
+-
+-          free((void *)environment_information->modules);
+-          environment_information->modules = NULL;
+-        }
+-
+-        environment_information->modules = malloc(environment_information->modules_len * sizeof(char *));
+-        if (environment_information->modules == NULL) {
+-          PLOGE("malloc ReZygiskd%s modules", cmd == DAEMON64_SET_INFO ? "64" : "32");
+-
+-          free((void *)environment_information->root_impl);
+-          environment_information->root_impl = NULL;
+-
+-          break;
++          for (size_t j = 0; j < environment_information->modules_len; j++) free(environment_information->modules[j]);
++          free(environment_information->modules);
+         }
++        free(environment_information->root_impl);
+ 
+-        for (size_t i = 0; i < environment_information->modules_len; i++) {
+-          uint32_t module_name_len;
+-          if (read_uint32_t(monitor_sock_fd, &module_name_len) != sizeof(module_name_len)) {
+-            LOGE("read ReZygiskd%s module name len", cmd == DAEMON64_SET_INFO ? "64" : "32");
+-
+-            goto set_info_modules_cleanup;
+-          }
+-
+-          environment_information->modules[i] = malloc(module_name_len + 1);
+-          if (environment_information->modules[i] == NULL) {
+-            PLOGE("malloc ReZygiskd%s module name", cmd == DAEMON64_SET_INFO ? "64" : "32");
+-
+-            goto set_info_modules_cleanup;
+-          }
+-
+-          if (read_loop(monitor_sock_fd, (void *)environment_information->modules[i], module_name_len) != (ssize_t)module_name_len) {
+-            LOGE("read ReZygiskd%s module name", cmd == DAEMON64_SET_INFO ? "64" : "32");
++        environment_information->root_impl = root_impl;
++        environment_information->modules = modules;
++        environment_information->modules_len = modules_len;
+ 
+-            goto set_info_modules_cleanup;
+-          }
+-
+-          environment_information->modules[i][module_name_len] = '\0';
+-          LOGD("ReZygiskd%s module %zu: %s", cmd == DAEMON64_SET_INFO ? "64" : "32", i, environment_information->modules[i]);
+-
+-          continue;
+-
+-          set_info_modules_cleanup:
+-            free((void *)environment_information->root_impl);
+-            environment_information->root_impl = NULL;
+-
+-            for (size_t j = 0; j < i; j++) {
+-              free((void *)environment_information->modules[j]);
+-            }
+-
+-            free((void *)environment_information->modules);
+-            environment_information->modules = NULL;
+-
+-            break;
+-        }
++        LOGD("ReZygiskd%s root impl: %s, %u modules", abi, root_impl, modules_len);
+ 
+         update_status(NULL);
+ 
+@@ -351,41 +326,21 @@ void rezygiskd_listener_callback() {
+       }
+       case DAEMON64_SET_ERROR_INFO:
+       case DAEMON32_SET_ERROR_INFO: {
+-        LOGD("Received ReZygiskd%s error info", cmd == DAEMON64_SET_ERROR_INFO ? "64" : "32");
++        const char *abi = cmd == DAEMON64_SET_ERROR_INFO ? "64" : "32";
++        LOGD("Received ReZygiskd%s error info", abi);
+ 
+-        uint32_t error_info_len;
+-        if (read_uint32_t(monitor_sock_fd, &error_info_len) != sizeof(error_info_len)) {
+-          LOGE("read ReZygiskd%s error info len", cmd == DAEMON64_SET_ERROR_INFO ? "64" : "32");
++        char *error_info = report_take_str(report, len, &off);
++        if (error_info == NULL) {
++          LOGE("malformed ReZygiskd%s error info (%zu bytes)", abi, len);
+ 
+           break;
+         }
+ 
+         struct rezygiskd_status *status = cmd == DAEMON64_SET_ERROR_INFO ? &status64 : &status32;
+-        if (status->daemon_error_info) {
+-          LOGD("freeing old ReZygiskd%s error info", cmd == DAEMON64_SET_ERROR_INFO ? "64" : "32");
+-
+-          free(status->daemon_error_info);
+-          status->daemon_error_info = NULL;
+-        }
+-
+-        status->daemon_error_info = malloc(error_info_len + 1);
+-        if (status->daemon_error_info == NULL) {
+-          PLOGE("malloc ReZygiskd%s error info", cmd == DAEMON64_SET_ERROR_INFO ? "64" : "32");
+-
+-          break;
+-        }
+-
+-        if (read_loop(monitor_sock_fd, status->daemon_error_info, error_info_len) != (ssize_t)error_info_len) {
+-          LOGE("read ReZygiskd%s error info", cmd == DAEMON64_SET_ERROR_INFO ? "64" : "32");
+-
+-          free(status->daemon_error_info);
+-          status->daemon_error_info = NULL;
+-
+-          break;
+-        }
++        free(status->daemon_error_info);
++        status->daemon_error_info = error_info;
+ 
+-        status->daemon_error_info[error_info_len] = '\0';
+-        LOGD("ReZygiskd%s error info: %s", cmd == DAEMON64_SET_ERROR_INFO ? "64" : "32", status->daemon_error_info);
++        LOGD("ReZygiskd%s error info: %s", abi, error_info);
+ 
+         update_status(NULL);
+ 
+diff --git a/module/src/customize.sh b/module/src/customize.sh
+index f4e0833..a2baa0e 100644
+--- a/module/src/customize.sh
++++ b/module/src/customize.sh
+@@ -138,12 +138,12 @@ fi
+ SUPPORTS_32BIT=false
+ SUPPORTS_64BIT=false
+ 
+-if [[ "$CPU_ABIS" == *"x86"* && "$CPU_ABIS" != "x86_64" || "$CPU_ABIS" == *"armeabi"* ]]; then
++if case "$CPU_ABIS" in x86_64) false ;; *x86*|*armeabi*) true ;; *) false ;; esac; then
+   SUPPORTS_32BIT=true
+   ui_print "- Device supports 32-bit"
+ fi
+ 
+-if [[ "$CPU_ABIS" == *"x86_64"* || "$CPU_ABIS" == *"arm64-v8a"* ]]; then
++if case "$CPU_ABIS" in *x86_64*|*arm64-v8a*) true ;; *) false ;; esac; then
+   SUPPORTS_64BIT=true
+   ui_print "- Device supports 64-bit"
+ fi
+diff --git a/module/src/module.prop b/module/src/module.prop
+index 08fd81a..3911036 100644
+--- a/module/src/module.prop
++++ b/module/src/module.prop
+@@ -4,5 +4,4 @@ version=${versionName}
+ versionCode=${versionCode}
+ author=The PerformanC Organization
+ description=Standalone implementation of Zygisk.
+-updateJson=https://raw.githubusercontent.com/ThePedroo/RemoteFiles/refs/heads/main/ReZygisk/update.json
+ managedFeatures=kernel_umount
+diff --git a/module/src/post-fs-data.sh b/module/src/post-fs-data.sh
+index 10ba9e4..c5067ab 100644
+--- a/module/src/post-fs-data.sh
++++ b/module/src/post-fs-data.sh
+@@ -47,7 +47,7 @@ else
+   CPU_ABIS=$CPU_ABIS_PROP1
+ fi
+ 
+-if [[ "$CPU_ABIS" == *"arm64-v8a"* || "$CPU_ABIS" == *"x86_64"* ]]; then
++if case "$CPU_ABIS" in *arm64-v8a*|*x86_64*) true ;; *) false ;; esac; then
+   ./bin/zygisk-ptrace64 monitor &
+ else
+   # INFO: Device is 32-bit only
+diff --git a/scripts/sign.py b/scripts/sign.py
+index bf05802..d307712 100755
+--- a/scripts/sign.py
++++ b/scripts/sign.py
+@@ -14,7 +14,10 @@ import struct
+ import hashlib
+ from pathlib import Path
+ 
+-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
++try:
++  from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
++except ImportError:  # INFO: only signing needs it, not --no-sign
++  Ed25519PrivateKey = None
+ 
+ def file_sign_data(name: str, filepath: str) -> bytes:
+   """
+diff --git a/zygiskd/src/zygiskd.c b/zygiskd/src/zygiskd.c
+index 69c6063..9c31126 100644
+--- a/zygiskd/src/zygiskd.c
++++ b/zygiskd/src/zygiskd.c
+@@ -267,41 +267,67 @@ void zygiskd_start(char *restrict argv[]) {
+   struct root_impl impl;
+   get_impl(&impl);
+   if (impl.impl == None || impl.impl == Multiple) {
+-    unix_datagram_sendto(CONTROLLER_SOCKET, &(uint8_t){ DAEMON_SET_ERROR_INFO }, sizeof(uint8_t));
+-
+     const char *msg = NULL;
+     if (impl.impl == None) msg = "Unsupported environment: Unknown root implementation";
+     else msg = "Unsupported environment: Multiple root implementations found";
+ 
+     LOGE("%s", msg);
+ 
++    /* INFO: One datagram, so that the other daemon's report cannot interleave with this one. */
+     uint32_t msg_len = (uint32_t)strlen(msg);
+-    unix_datagram_sendto(CONTROLLER_SOCKET, &msg_len, sizeof(msg_len));
+-    unix_datagram_sendto(CONTROLLER_SOCKET, msg, msg_len);
++    size_t report_len = sizeof(uint8_t) + sizeof(msg_len) + msg_len;
++    uint8_t *report = malloc(report_len);
++    if (report) {
++      report[0] = DAEMON_SET_ERROR_INFO;
++      memcpy(report + sizeof(uint8_t), &msg_len, sizeof(msg_len));
++      memcpy(report + sizeof(uint8_t) + sizeof(msg_len), msg, msg_len);
++      unix_datagram_sendto(CONTROLLER_SOCKET, report, report_len);
++      free(report);
++    }
+ 
+     exit(EXIT_FAILURE);
+   } else {
+     load_modules(&context);
+ 
+-    unix_datagram_sendto(CONTROLLER_SOCKET, &(uint8_t){ DAEMON_SET_INFO }, sizeof(uint8_t));
+-
+     char impl_name[LONGEST_ROOT_IMPL_NAME];
+     stringify_root_impl_name(impl, impl_name);
+ 
++    /* INFO: One datagram: the command, the root implementation and the modules. Sent as one
++               datagram per field, the 64- and 32-bit daemons' reports could interleave when both
++               start at once, and the monitor then waited for bytes that never came, with init
++               stopped under it. */
+     uint32_t root_impl_len = (uint32_t)strlen(impl_name);
+-    unix_datagram_sendto(CONTROLLER_SOCKET, &root_impl_len, sizeof(root_impl_len));
+-    unix_datagram_sendto(CONTROLLER_SOCKET, impl_name, root_impl_len);
+-
+     uint32_t modules_len = (uint32_t)context.len;
+-    unix_datagram_sendto(CONTROLLER_SOCKET, &modules_len, sizeof(modules_len));
++    size_t report_len = sizeof(uint8_t) + sizeof(root_impl_len) + root_impl_len + sizeof(modules_len);
++    for (size_t i = 0; i < context.len; i++)
++      report_len += sizeof(uint32_t) + strlen(context.modules[i].name);
++
++    uint8_t *report = malloc(report_len);
++    if (report) {
++      size_t off = 0;
++      report[off++] = DAEMON_SET_INFO;
++      memcpy(report + off, &root_impl_len, sizeof(root_impl_len));
++      off += sizeof(root_impl_len);
++      memcpy(report + off, impl_name, root_impl_len);
++      off += root_impl_len;
++      memcpy(report + off, &modules_len, sizeof(modules_len));
++      off += sizeof(modules_len);
++
++      for (size_t i = 0; i < context.len; i++) {
++        uint32_t module_name_len = (uint32_t)strlen(context.modules[i].name);
++        memcpy(report + off, &module_name_len, sizeof(module_name_len));
++        off += sizeof(module_name_len);
++        memcpy(report + off, context.modules[i].name, module_name_len);
++        off += module_name_len;
++      }
+ 
+-    for (size_t i = 0; i < context.len; i++) {
+-      uint32_t module_name_len = (uint32_t)strlen(context.modules[i].name);
+-      unix_datagram_sendto(CONTROLLER_SOCKET, &module_name_len, sizeof(module_name_len));
+-      unix_datagram_sendto(CONTROLLER_SOCKET, context.modules[i].name, module_name_len);
+-    }
++      unix_datagram_sendto(CONTROLLER_SOCKET, report, report_len);
++      free(report);
+ 
+-    LOGI("Sent root implementation and modules information to controller socket");
++      LOGI("Sent root implementation and modules information to controller socket");
++    } else {
++      LOGE("malloc report of %zu bytes", report_len);
++    }
+   }
+ 
+   int socket_fd = create_daemon_socket();

@@ -61,10 +61,20 @@ MODULES_UPDATE = DATA / 'adb/modules_update'
 STAGING = DATA / 'local/tmp'
 ZYGISK = {
     '93a1425c67bb89f58a0dcb9fc823ec93f6472214f221e667a70b67c6a6e061a1': ('zygisksu', 'NeoZygisk v2.4 (289)'),
-    '7904649b8dcaf2b060c3432df4fee302aeb1258da199d2b425335e82d49510e6': ('rezygisk', 'ReZygisk v1.0.0 (515)'),
     '186a0a26c9fcb895af1954b42de831433c23d72d1bd0758b986069154359db67': ('zygisksu', 'Zygisk Next 1.5.3 (880)'),
 }
-ZYGISK_IDS = sorted({module_id for module_id, _ in ZYGISK.values()})
+# ReZygisk comes from host/rezygisk/build.sh: the release with WABP's fixes. A zip it made is known by its notice
+# and its version's suffix (a build has no fixed hash). The release itself is refused.
+REZYGISK = 'rezygisk'
+REZYGISK_BUILD_NOTE = 'WABP-CHANGES.txt'
+REZYGISK_BUILD_TAG = '-wabp.'
+REFUSED = {
+    '7904649b8dcaf2b060c3432df4fee302aeb1258da199d2b425335e82d49510e6':
+        "ReZygisk v1.0.0 as released hangs Android at about one boot in eight here: its two daemons' reports to its "
+        'monitor can interleave, and the monitor then waits for ever with init stopped. Build host/rezygisk/build.sh '
+        'and install that',
+}
+ZYGISK_IDS = sorted({module_id for module_id, _ in ZYGISK.values()} | {REZYGISK})
 ZYGISK_DAEMONS = 'zygiskd64 zygiskd32 zygiskd'
 ZYGISK_TIMEOUT = 60
 SILVER_RABBIT = 'silver_rabbit'
@@ -373,6 +383,8 @@ def status(_args):
     for module_id, prop, flags in modules():
         log(f"module {module_id}: {prop.get('name', '?')} {prop.get('version', '?')} [{', '.join(flags) or 'active'}] "
             f"{prop.get('description', '')}")
+        if module_id == REZYGISK and REZYGISK_BUILD_TAG not in prop.get('version', ''):
+            log('  ReZygisk as released: a boot can hang. Install host/rezygisk/build.sh\'s zip over it (module install)')
     if SILVER_RABBIT_CONFIG.is_file():
         log(f'Silver Rabbit configuration: {SILVER_RABBIT_CONFIG}')
     if not android_running():
@@ -408,6 +420,15 @@ def module_prop(text):
     return prop
 
 
+def zygisk_choices():
+    return ', '.join([name for _, name in ZYGISK.values()] + ['ReZygisk from host/rezygisk/build.sh'])
+
+
+def installed_version(module_id):
+    path = MODULES / module_id / 'module.prop'
+    return module_prop(path.read_text(errors='replace')).get('version', '') if path.is_file() else ''
+
+
 def module_installed(module_id):
     return (MODULES / module_id).is_dir() or (MODULES_UPDATE / module_id).is_dir()
 
@@ -439,10 +460,14 @@ def read_module(path):
             raise SystemExit(f'{path} has no module.prop: it is not a Magisk module')
         prop = module_prop(archive.read('module.prop').decode(errors='replace'))
     module_id = prop.get('id', '')
+    if digest in REFUSED:
+        raise SystemExit(f'{path}: {REFUSED[digest]}')
     if digest in ZYGISK:
         if module_id != ZYGISK[digest][0]:
             raise SystemExit(f'{path} says id={module_id!r}, expected {ZYGISK[digest][0]!r}')
         return 'zygisk', module_id, ZYGISK[digest][1], digest, data
+    if module_id == REZYGISK and REZYGISK_BUILD_NOTE in names and REZYGISK_BUILD_TAG in prop.get('version', ''):
+        return 'zygisk', module_id, f"ReZygisk {prop['version'].split()[0]}", digest, data
     if module_id == SILVER_RABBIT:
         missing = [lib for lib in SILVER_RABBIT_LIBS if lib not in names]
         if missing:
@@ -450,8 +475,8 @@ def read_module(path):
                              'one, and an app the module does not load into runs as Waydroid. '
                              'Build both with silver-rabbit/build.sh')
         return 'silver_rabbit', module_id, f"Silver Rabbit {prop.get('version', '?')}", digest, data
-    raise SystemExit(f'{path} (id {module_id!r}, sha256 {digest}) is neither a Zygisk release this tool knows '
-                     f'({", ".join(name for _, name in ZYGISK.values())}) nor a Silver Rabbit build')
+    raise SystemExit(f'{path} (id {module_id!r}, sha256 {digest}) is neither a Zygisk this tool knows '
+                     f'({zygisk_choices()}) nor a Silver Rabbit build')
 
 
 def magisk_zygisk_on():
@@ -513,6 +538,40 @@ def restore_silver_rabbit_config():
             log(f'Silver Rabbit {name} put back from {STATE / saved}')
 
 
+def previous_copy(module_id):
+    return STATE / f'{module_id}-previous'
+
+
+def keep_previous(module_id):
+    """A copy of the installed module (cp -a: modes, owners and labels too), to put back if its replacement fails."""
+    previous = previous_copy(module_id)
+    if previous.exists():
+        shutil.rmtree(previous)
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    run('cp', '-a', str(MODULES / module_id), str(previous))
+
+
+def undo_staging(module_id):
+    """Before any restart: Android still runs the installed module, so only what Magisk's installer changed goes back
+    (the staged copy, the update flag and module.prop), in place."""
+    staged = MODULES_UPDATE / module_id
+    if staged.is_dir():
+        shutil.rmtree(staged)
+    (MODULES / module_id / 'update').unlink(missing_ok=True)
+    run('cp', '-a', str(previous_copy(module_id) / 'module.prop'), str(MODULES / module_id / 'module.prop'))
+    shutil.rmtree(previous_copy(module_id))
+
+
+def put_back_previous(module_id):
+    """With Android stopped: the module as it was before the install."""
+    staged = MODULES_UPDATE / module_id
+    if staged.is_dir():
+        shutil.rmtree(staged)
+    if (MODULES / module_id).exists():
+        shutil.rmtree(MODULES / module_id)
+    run('cp', '-a', str(previous_copy(module_id)), str(MODULES / module_id))
+
+
 def take_module_out(module_id):
     staged = MODULES_UPDATE / module_id
     if staged.is_dir():
@@ -544,8 +603,14 @@ def module_install(args):
     record = STATE / 'installed.json'
     if not RC.exists() or not record.exists():
         raise SystemExit('Magisk is not installed by this tool: run install first')
-    if module_installed(module_id):
-        log(f'{module_id} is already installed: remove it first to change version')
+    # A new ReZygisk replaces the installed one in place, at one restart: removing it first would start Android
+    # without a Zygisk, and every app Silver Rabbit gives a device would run as Waydroid.
+    replacing = module_id == REZYGISK and (MODULES / module_id).is_dir() and not module_flags(module_id)
+    if replacing:
+        log(f'replaces ReZygisk {installed_version(module_id) or "?"}; the installed one is put back if the check fails')
+    elif module_installed(module_id):
+        log(f'{module_id} is already installed (flags: {module_flags(module_id) or "none"}): remove it first to '
+            'change version')
         return 1
     if kind == 'zygisk':
         other = [zygisk for zygisk in ZYGISK_IDS if zygisk != module_id and module_installed(zygisk)]
@@ -553,7 +618,7 @@ def module_install(args):
             log(f'another Zygisk is installed ({other[0]}): remove it first, only one can run')
             return 1
     elif not any(module_installed(zygisk) for zygisk in ZYGISK_IDS):
-        log(f'Silver Rabbit needs a Zygisk: install one first ({", ".join(name for _, name in ZYGISK.values())})')
+        log(f'Silver Rabbit needs a Zygisk: install one first ({zygisk_choices()})')
         return 1
     if not android_running():
         raise SystemExit('Android is not running: the module installer runs in it')
@@ -563,7 +628,7 @@ def module_install(args):
         return 1
     if args.dry_run:
         log(f'would snapshot (if changed), install {module_id} with magisk --install-module, restart Android, '
-            'check it, and take it out again if the check fails')
+            f'check it, and {"put the installed one back" if replacing else "take it out again"} if the check fails')
         return 0
     if pathlib.Path(BACKUP).exists():
         run(BACKUP, 'snapshot', '--if-changed')
@@ -583,6 +648,8 @@ def module_install(args):
         if kind == 'silver_rabbit':
             save_silver_rabbit_config()
             restore_silver_rabbit_config()
+        if replacing:
+            keep_previous(module_id)
         staged = STAGING / f'wabp-primary-{module_id}.zip'
         write(staged, data, 0o644)
         try:
@@ -594,25 +661,43 @@ def module_install(args):
             staged.unlink(missing_ok=True)
         for line in out.splitlines():
             log(f'  {line}')
+        undo = (lambda: undo_staging(module_id)) if replacing else (lambda: take_module_out(module_id))
         if 'EXIT=0' not in out.splitlines():
-            take_module_out(module_id)
+            undo()
             log('FAILED: the module installer did not finish. Android runs as before.')
             return 1
+        new_version = installed_version(module_id)
         failed = None
         try:
             failed = restart_android(lambda: None) or module_problem(kind, module_id)
+            if failed is None and replacing and installed_version(module_id) != new_version:
+                failed = f'Android runs ReZygisk {installed_version(module_id)}, not {new_version}'
         except NotChanged as error:
-            take_module_out(module_id)
-            log(f'FAILED before the restart: {error}. The module is taken out; Android runs as before.')
+            undo()
+            log(f'FAILED before the restart: {error}. {"The installed one stays" if replacing else "The module is taken out"}; '
+                'Android runs as before.')
             return 1
         except Exception as error:
             failed = f'{error.__class__.__name__}: {error}'
         describe(module_id)
         if failed:
-            log(f'FAILED: {failed}. Taking {module_id} out again.')
+            log(f'FAILED: {failed}. {"Putting the installed one back" if replacing else f"Taking {module_id} out again"}.')
             if android_running():
                 for line in android('logcat -d 2>/dev/null | grep -i zygisk | tail -n 20').splitlines():
                     log(f'  {line}')
+            if replacing:
+                previous = module_prop((previous_copy(module_id) / 'module.prop').read_text(errors='replace')).get('version')
+                try:
+                    problem = restart_android(lambda: put_back_previous(module_id)) or zygisk_problem()
+                except NotChanged as error:
+                    problem = f'{error}; ReZygisk {installed_version(module_id)} is still installed'
+                if problem is None and installed_version(module_id) != previous:
+                    problem = f'Android runs ReZygisk {installed_version(module_id)}, not {previous}'
+                if problem is None:
+                    shutil.rmtree(previous_copy(module_id))
+                log(f'Android is back with ReZygisk {previous}' if problem is None else
+                    f'CHECK THE DEVICE: {problem} (the previous module is in {previous_copy(module_id)})')
+                return 1
             try:
                 problem = restart_android(lambda: take_module_out(module_id))
             except NotChanged as error:
@@ -621,6 +706,8 @@ def module_install(args):
                 problem = f'{MODULES / module_id} is still there'
             log(f'Android is back without {module_id}' if problem is None else f'CHECK THE DEVICE: {problem}')
             return 1
+        if replacing:
+            shutil.rmtree(previous_copy(module_id))
         record_module(module_id, {'name': label, 'zipSha256': digest,
                                   'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})
         log(f'{label} runs in Waydroid')

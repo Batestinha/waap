@@ -53,24 +53,48 @@ It reads `setup.sh` and `waydroid-magisk.rc` from its own folder, so install the
 
 ## 1. A Zygisk
 
-The tool knows these release zips by SHA-256. Each one installs a module and starts a daemon,
-`zygiskd`. Try the open-source ones first. Only one can be installed at a time, and NeoZygisk and
-Zygisk Next share the module id `zygisksu`.
+Each Zygisk installs a module and starts a daemon, `zygiskd`. Only one can be installed at a
+time. The one used here is ReZygisk, built from source by `rezygisk/build.sh`:
+
+    OUT=/var/tmp/rezygisk ANDROID_NDK_HOME=... ../rezygisk/build.sh
+    wabp-primary-magisk module install --zip /var/tmp/rezygisk/ReZygisk-v1.0.0-wabp.1.zip
+    wabp-primary-magisk status
+
+The build is ReZygisk v1.0.0 with `rezygisk/rezygisk-wabp.patch`; its zip says what changed
+(`WABP-CHANGES.txt`). It is a small C build that takes seconds, needs Android NDK r29, and is
+known by that notice and the version's `-wabp.` suffix, not by a hash.
+
+**Why not the release.** With ReZygisk v1.0.0 as released, Android hung at about one boot in
+eight: 8 of 60 in a sandbox, and once on the primary device on 12-08. Its two daemons start with
+the two zygotes, and each sends the monitor its report as one datagram per field. When they send
+in the same instant, the datagrams interleave. The monitor then reads a wrong length and waits
+for ever for the rest, on a socket that does not block. All that time it keeps init stopped
+under ptrace, so `system_server` waits on property_service and never starts its services. The
+patch sends and reads each report as one datagram. With it, there were no hangs in 50 boots. It
+also fixes the script's ABI test, which busybox expanded against the module folder's
+`machikado.x86_64`, so an x86_64 Android started the 32-bit monitor. The tool refuses the
+release zip.
+
+**Replacing an installed ReZygisk.** `module install` with a newer build replaces an installed
+ReZygisk (the release, or an older build) in place, at one restart. It does not remove it first,
+because Android would then start without a Zygisk, and every app Silver Rabbit gives a device
+would run as Waydroid. The installed module is copied to
+`/var/lib/wabp-primary-magisk/rezygisk-previous` first. If the new one does not install, or its
+daemons do not run after the restart, that copy is put back. `status` flags a ReZygisk as
+released.
+
+The other Zygisks the tool knows by SHA-256 are not used here. NeoZygisk v2.4's daemon calls
+`reboot(2)`, which Waydroid's container policy (seccomp) answers by killing it, so its install
+fails and the tool takes it out again. Zygisk Next is closed source. Both use the module id
+`zygisksu`.
 
 | Zip | Source | Module id |
 | --- | --- | --- |
 | `NeoZygisk-v2.4-289-release.zip` | [JingMatrix/NeoZygisk](https://github.com/JingMatrix/NeoZygisk/releases/tag/v2.4), open | `zygisksu` |
-| `ReZygisk-v1.0.0-release.zip` | [PerformanC/ReZygisk](https://github.com/PerformanC/ReZygisk/releases/tag/v1.0.0), open | `rezygisk` |
 | `Zygisk-Next-1.5.3-880-22a1bf5-release.zip` | [Dr-TSNG/ZygiskNext](https://github.com/Dr-TSNG/ZygiskNext/releases/tag/v1.5.3), closed | `zygisksu` |
 
-    wabp-primary-magisk module install --zip ReZygisk-v1.0.0-release.zip
-    wabp-primary-magisk status
-
-ReZygisk is the one shown to work in Waydroid 1.6 with its Android 13 images: NeoZygisk v2.4's
-daemon calls `reboot(2)`, which Waydroid's container policy (seccomp) answers by killing it, so
-its install fails and the tool takes it out again. `status` lists each module with its
-description line; these Zygisks write their injection state there. A running daemon is
-necessary, not proof that the zygote was injected. To try another:
+`status` lists each module with its description line; these Zygisks write their injection state
+there. A running daemon is necessary, not proof that the zygote was injected. To try another:
 
     wabp-primary-magisk module remove rezygisk
     wabp-primary-magisk module install --zip Zygisk-Next-1.5.3-880-22a1bf5-release.zip
