@@ -218,9 +218,14 @@ export function PluginConfigEditor(props: { pluginId: string; pluginName: string
   const tabItems = pages.flatMap(page => {
     const items = page.sections.flatMap(section => sectionItems.filter(item => item.key === section.id));
     if (!items.length) return [];
-    // General needs no heading of its own; every other section sharing a page is named.
+    // General needs no heading of its own; every other section sharing a page is named, except one that is a single
+    // console view: the view shows its own title.
+    const titledPanel = (item: typeof items[number]) => {
+      const ids = page.sections.find(section => section.id === item.key)?.controlIds ?? [];
+      return ids.length === 1 && props.controls.find(control => control.descriptor.id === ids[0])?.descriptor.ui.builderId === 'generic.console-view.v1';
+    };
     const heading = (item: typeof items[number]) => page.id === 'integrations' || items.length > 1 && item.label.toLowerCase() !== page.title.toLowerCase()
-      && !(page.id === 'general' && item === items[0]);
+      && !(page.id === 'general' && item === items[0]) && !titledPanel(item);
     return [{ key: page.id, label: sentenceCase(page.title), children: <Space direction="vertical" className="full-width" size="large">
       {items.map(item => <section key={item.key}>{heading(item) ? <Typography.Title level={5}>{item.label}</Typography.Title> : null}{item.children}</section>)}
     </Space> }];

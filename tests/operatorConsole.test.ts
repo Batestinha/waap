@@ -3692,6 +3692,8 @@ describe('operator console', () => {
     expect(app).toContain('pluginSettingsSections(pluginControls.filter(row => !integrationControls.has(row.descriptor.id)).map(');
     // The sections a package declares list every control: integration settings must not also show in their own section.
     expect(app).toContain('section.controlIds.filter(id => !permissionToggles.has(id) && !integrationControls.has(id))');
+    // A section that is one console view shows the view's own title, not a second heading above it.
+    expect(app).toContain("&& !(page.id === 'general' && item === items[0]) && !titledPanel(item)");
     expect(app).toContain('This plugin has no settings here.');
     expect(scopesPage).toContain('function PluginSettingsLink');
     expect(pluginsPage).not.toContain('OperatorControlBuilderHost');
