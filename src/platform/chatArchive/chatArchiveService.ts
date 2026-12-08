@@ -310,6 +310,12 @@ export interface ChatArchiveGroupContext {
   scopeIds: string[];
 }
 
+/** An archived message a native group-history share may carry, with its view-once record (null: not recorded). */
+export interface GroupHistoryShareCandidate {
+  message: ChatArchiveSearchResult;
+  viewOnce: boolean | null;
+}
+
 export interface ChatArchiveSearchResult {
   searchDocumentId: string;
   waMessageId: string;
@@ -1757,8 +1763,11 @@ export class ChatArchiveService {
    */
   async groupHistoryShareCandidates(input: {
     chatId: string; since: Date; until: Date; limit: number; now?: Date | undefined;
-  }): Promise<Array<{ message: ChatArchiveSearchResult; viewOnce: boolean | null }>> {
-    const limit = Math.max(1, Math.min(Math.floor(input.limit), GROUP_HISTORY_SHARE_MAX_MESSAGES));
+    /** The share's own content rules. A candidate they refuse takes no place within the limit. */
+    accept?: ((candidate: GroupHistoryShareCandidate) => boolean) | undefined;
+  }): Promise<GroupHistoryShareCandidate[]> {
+    // One more than a share holds lets a count tell that more messages qualify than fit.
+    const limit = Math.max(1, Math.min(Math.floor(input.limit), GROUP_HISTORY_SHARE_MAX_MESSAGES + 1));
     const rows = (await this.listMessages({
       chatId: input.chatId, since: input.since, until: input.until, order: 'desc', limit: limit * 2, excludeHidden: true,
       ...(input.now ? { now: input.now } : {})
@@ -1787,13 +1796,15 @@ export class ChatArchiveService {
       GROUP_HISTORY_DELETE_TYPES.includes(row.messageType) && row.reply ? [archivedStanzaId(row.reply.targetWaMsgId, input.chatId)] : []));
     const disappearingChangedAt = controls.find((row) => GROUP_HISTORY_DISAPPEARING_TYPES.includes(row.messageType))?.timestamp;
     const byId = new Map(flags.map((row) => [row.id, row]));
-    const candidates: Array<{ message: ChatArchiveSearchResult; viewOnce: boolean | null }> = [];
+    const candidates: GroupHistoryShareCandidate[] = [];
     for (const message of rows) {
       const flag = byId.get(message.waMessageId);
       if (!flag || flag.objectStateEvents.length || flag.archiveViewOnce === true || flag.archiveDisappearing === true ||
           deleted.has(archivedStanzaId(message.waMsgId, input.chatId)) ||
           (disappearingChangedAt && message.timestamp.getTime() <= disappearingChangedAt.getTime())) continue;
-      candidates.push({ message, viewOnce: flag.archiveViewOnce });
+      const candidate = { message, viewOnce: flag.archiveViewOnce };
+      if (input.accept && !input.accept(candidate)) continue;
+      candidates.push(candidate);
       if (candidates.length >= limit) break;
     }
     return candidates;

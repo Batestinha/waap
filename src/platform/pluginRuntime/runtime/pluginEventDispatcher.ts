@@ -1,7 +1,9 @@
 import { dispatchedJobPluginId } from '../manager/retiredPluginAliases';
 import { pluginDeploymentConfig } from './pluginDeploymentConfig';
 import { loggableError } from '../../logging/errorDetails';
-import type { PluginArchivedSticker, PluginArchivedStickers } from '../../../../packages/plugin-sdk/src/chat-archive';
+import type {
+  ChatArchiveNativeHistoryCount, PluginArchivedSticker, PluginArchivedStickers, PluginNativeHistoryCountInput
+} from '../../../../packages/plugin-sdk/src/chat-archive';
 import type { TransportFile } from '../../transport/transportTypes';
 import { arrivalAction, type ArrivalRequests } from './arrivalKind';
 import type { PluginAccountStickers } from '../../../../packages/plugin-sdk/src/integration-plugin';
@@ -238,6 +240,8 @@ export interface PluginEventDispatcherDeps {
   getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
   exportChatArchiveSet?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocumentSet>) | undefined;
+  /** What a native history share could carry from this account's archive for a member who joined at `until`. */
+  countNativeHistory?: ((chatId: string, until: Date) => Promise<ChatArchiveNativeHistoryCount>) | undefined;
   /** Host transport hook for the audited `accountStickers` plugin capability. */
   setFavoriteStickers?: ((files: TransportFile[], favorite: boolean) => Promise<{ count: number }>) | undefined;
   /** Host transport hook for `accountStickers.listFavorites`: every favourite sticker's file SHA-256 (hex). */
@@ -1246,6 +1250,7 @@ export class PluginEventDispatcher {
     const messageAttachmentStore = this.deps.messageAttachmentStore;
     const exportChatArchive = this.deps.exportChatArchive;
     const exportChatArchiveSet = this.deps.exportChatArchiveSet;
+    const countNativeHistory = this.deps.countNativeHistory;
     return {
       pluginId,
       manifest: plugin.manifest,
@@ -1390,6 +1395,15 @@ export class PluginEventDispatcher {
             throw new Error(`Archived chat ${input.chatId} is not in plugin scope ${input.scopeId}`);
           }
           return exportChatArchiveSet({ ...input, skipAuthorization: false });
+        }
+      } : {}),
+      ...(countNativeHistory ? {
+        countNativeHistory: async (input: PluginNativeHistoryCountInput) => {
+          const scopes = await this.deps.scopeResolver.resolveGroupScopes(input.chatId);
+          if (!scopes.some((scope) => scope.scopeId === input.scopeId)) {
+            throw new Error(`Archived chat ${input.chatId} is not in plugin scope ${input.scopeId}`);
+          }
+          return countNativeHistory(input.chatId, input.until ?? new Date());
         }
       } : {}),
       ...(this.deps.archivedStickers ? { archivedStickers: this.archivedStickersFor(pluginId, this.deps.archivedStickers) } : {}),

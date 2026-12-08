@@ -3,6 +3,7 @@ import type { ChatArchivePolicy } from '../../../packages/plugin-sdk/src/archive
 import type { ChatArchiveService } from '../chatArchive/chatArchiveService';
 import type { ChatArchiveExportService } from '../chatArchive/chatArchiveExportService';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../transport/transportFileLoader';
+import { countArchivedGroupHistory } from '../chatArchive/archivedGroupHistory';
 import type { PluginConsoleScopeDirectory } from './pluginConsoleScopeDirectory';
 import type { PluginConsoleGroupDirectory } from './pluginConsoleGroupDirectory';
 
@@ -10,7 +11,7 @@ export interface PluginConsoleArchiveDependencies {
   status: PluginConsoleArchive['status'];
   readPolicy(): Promise<ChatArchivePolicy>;
   setPolicy(policy: ChatArchivePolicy): Promise<ChatArchivePolicy>;
-  archive: Pick<ChatArchiveService, 'listChats' | 'summarizeMessageTypes'>;
+  archive: Pick<ChatArchiveService, 'listChats' | 'summarizeMessageTypes' | 'groupHistoryShareCandidates'>;
   exporter: Pick<ChatArchiveExportService, 'exportChatSet'>;
 }
 
@@ -65,6 +66,13 @@ export function createPluginConsoleArchive(input: PluginConsoleArchiveDependenci
     async group(scopeId, chatId) {
       const group = (await coveredGroups(scopeId)).find(candidate => candidate.chatId === chatId);
       return group ? { chatId: group.chatId, displayName: group.displayName } : undefined;
+    },
+    async countNativeHistory(scopeId, chatId) {
+      const groups = await coveredGroups(scopeId);
+      if (!groups.some(group => group.chatId === chatId)) {
+        throw Object.assign(new Error(`Managed group ${chatId} is not covered by Shared Settings ${scopeId}.`), { statusCode: 404 });
+      }
+      return countArchivedGroupHistory(input.archive, chatId, new Date());
     },
     async exportChatSet(request) {
       const groups = await coveredGroups(request.scopeId);

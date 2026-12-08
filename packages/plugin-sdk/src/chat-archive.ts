@@ -148,6 +148,31 @@ export interface PluginChatArchiveExportInput {
 }
 
 /**
+ * Core API 0.3.72: how many archived messages one native WhatsApp history share could carry for a member who joined
+ * at `until`. WABP counts with the rules the share uses when it reads the archive: plain text and retained files from
+ * the share's window, but no deleted or edited messages, no polls, events, locations or contacts, and photos, videos
+ * and voice messages only where the archive recorded that they were not view-once.
+ */
+export interface ChatArchiveNativeHistoryCount {
+  /** Messages a share could carry, at most `limit`. */
+  messageCount: number;
+  /** The most messages one share carries. */
+  limit: number;
+  /** More messages qualify than one share carries. */
+  overLimit: boolean;
+  /** Start of the share's window: 14 days before `until`. */
+  since: Date;
+  until: Date;
+}
+
+export interface PluginNativeHistoryCountInput {
+  scopeId: string;
+  chatId: string;
+  /** When the member joined. Default: now. */
+  until?: Date | undefined;
+}
+
+/**
  * Archived sticker messages a plugin may read for a chat in one of its scopes.
  * The host returns only stored, unredacted, unexpired, user-visible stickers
  * and verifies that the chat belongs to the requested plugin scope.

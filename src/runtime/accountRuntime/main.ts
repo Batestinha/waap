@@ -18,7 +18,7 @@ import type { PluginCancellationResult } from '../../../packages/plugin-sdk/src/
 import { MemberSubscriptions } from '../../platform/pluginRuntime/runtime/memberSubscriptions';
 import { registerSubscriptions } from '../../adminBot/commands/subscriptions';
 import { archiveCourier, authorizeArrivalArchive, deliveryPlanner } from '../../platform/chatArchive/archiveCourier';
-import { archivedGroupHistoryReader } from '../../platform/chatArchive/archivedGroupHistory';
+import { archivedGroupHistoryReader, countArchivedGroupHistory } from '../../platform/chatArchive/archivedGroupHistory';
 import type { ReadArchivedGroupHistory } from '../../platform/transport/groupHistoryBundle';
 import { chatArchiveNavigationUrl, createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
 import { ChatArchiveNoticeService } from '../../platform/chatArchive/chatArchiveNotice';
@@ -1443,6 +1443,7 @@ async function main(): Promise<void> {
     getGroupInviteCode: (groupWid) => transport.getGroupInviteCode(groupWid),
     exportChatArchive: async (input) => chatArchiveExporter.exportChat({ ...input, policy: await runtimeConfig.chatArchivePolicy(config) }),
     exportChatArchiveSet: async (input) => chatArchiveExporter.exportChatSet({ ...input, policy: await runtimeConfig.chatArchivePolicy(config) }),
+    countNativeHistory: (chatId, until) => countArchivedGroupHistory(chatArchive, chatId, until),
     setFavoriteStickers: (files, favorite) => {
       if (!transport.setFavoriteStickers) {
         throw new Error('The active WhatsApp transport cannot favourite stickers.');

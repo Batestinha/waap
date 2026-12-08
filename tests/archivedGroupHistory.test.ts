@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ChatArchiveService, type ChatArchiveMediaSummary, type ChatArchiveSearchResult } from '../src/platform/chatArchive';
-import { archivedGroupHistoryReader } from '../src/platform/chatArchive/archivedGroupHistory';
+import { archivedGroupHistoryReader, countArchivedGroupHistory } from '../src/platform/chatArchive/archivedGroupHistory';
 
 const group = '120363000000000001@g.us';
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 7, 17, minute));
@@ -51,12 +51,22 @@ describe('Chat archive candidates for a native history share', () => {
     expect(candidates.map((candidate) => [candidate.message.waMessageId, candidate.viewOnce])).toEqual([['msg-PHOTO', false], ['msg-OLD', null]]);
   });
 
-  it('returns at most the requested number, capped at what WhatsApp shares', async () => {
+  it('returns at most the requested number, capped at one more than WhatsApp shares', async () => {
     const rows = Array.from({ length: 6 }, (_, index) => row(`M${index}`, 50 - index));
     const { archive, listMessages } = service(rows, []);
     expect(await archive.groupHistoryShareCandidates({ chatId: group, since: at(0), until: at(55), limit: 4 })).toHaveLength(4);
+    // A count asks for 101 to tell whether more qualify than a share holds.
     await archive.groupHistoryShareCandidates({ chatId: group, since: at(0), until: at(55), limit: 500 });
-    expect(listMessages).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 200 }));
+    expect(listMessages).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 202 }));
+  });
+
+  it('lets the share refuse a candidate before the limit, so what it refuses takes no place', async () => {
+    const rows = [row('POLL', 50, { messageType: 'poll_creation' }), row('A', 49), row('B', 48), row('C', 47)];
+    const { archive } = service(rows, []);
+    const accept = vi.fn((candidate: { message: ChatArchiveSearchResult }) => candidate.message.messageType === 'chat');
+    const candidates = await archive.groupHistoryShareCandidates({ chatId: group, since: at(0), until: at(55), limit: 2, accept });
+    expect(candidates.map((candidate) => candidate.message.waMessageId)).toEqual(['msg-A', 'msg-B']);
+    expect(accept).toHaveBeenCalledWith({ message: rows[0], viewOnce: null });
   });
 
   it('reads nothing more when the window is empty', async () => {
@@ -91,7 +101,7 @@ describe('Archived group history reader', () => {
     const read = archivedGroupHistoryReader({ groupHistoryShareCandidates, getMediaDownload } as never, () => now);
     const window = { since: at(0), until: at(55), limit: 100 };
     const messages = await read(group, window);
-    expect(groupHistoryShareCandidates).toHaveBeenCalledWith({ chatId: group, ...window, now });
+    expect(groupHistoryShareCandidates).toHaveBeenCalledWith({ chatId: group, ...window, now, accept: expect.any(Function) });
     expect(messages.map((message) => [message.id.split('_')[2], message.media?.kind ?? 'text'])).toEqual([
       ['TEXT', 'text'], ['STICKER', 'sticker'], ['DOC', 'document'], ['AUDIO', 'audio'], ['MINE', 'text'], ['KNOWNPHOTO', 'image']
     ]);
@@ -102,5 +112,45 @@ describe('Archived group history reader', () => {
     expect(await messages[3]!.media!.read()).toBeNull();
     expect(getMediaDownload).toHaveBeenCalledWith('m-sticker', now);
     expect(await read(group, { ...window, limit: 2 })).toHaveLength(2);
+  });
+});
+
+describe('Count of what a native history share could carry', () => {
+  const media = (id: string, mimeType: string): ChatArchiveMediaSummary => ({
+    id, mimeType, filename: null, sizeBytes: 10, retentionClass: 'INDEFINITE', storedAt: at(0), hasBinary: true
+  });
+
+  it('reads the share\'s own window and rules, and never a file', async () => {
+    const candidates = [
+      { message: row('TEXT', 50), viewOnce: null },
+      { message: row('STICKER', 49, { messageType: 'sticker', hasMedia: true, bodyText: '', media: [media('m-sticker', 'image/webp')] }), viewOnce: null },
+      { message: row('PHOTO', 48, { messageType: 'image', hasMedia: true, media: [media('m-photo', 'image/jpeg')] }), viewOnce: false },
+      { message: row('UNKNOWNPHOTO', 47, { messageType: 'image', hasMedia: true, media: [media('m-unknown', 'image/jpeg')] }), viewOnce: null },
+      { message: row('POLL', 46, { messageType: 'poll_creation', payload: { kind: 'poll' } as never }), viewOnce: null }
+    ];
+    const groupHistoryShareCandidates = vi.fn(async (input: { accept?: (candidate: typeof candidates[number]) => boolean }) =>
+      candidates.filter((candidate) => input.accept?.(candidate) ?? true));
+    const until = new Date('2026-12-08T12:33:30Z'), now = new Date('2026-12-08T12:33:31Z');
+    const counted = await countArchivedGroupHistory({ groupHistoryShareCandidates } as never, group, until, now);
+    expect(counted).toEqual({ messageCount: 3, limit: 100, overLimit: false, since: new Date('2026-11-24T12:33:30Z'), until });
+    expect(groupHistoryShareCandidates).toHaveBeenCalledWith({ chatId: group, since: new Date('2026-11-24T12:33:30Z'), until,
+      limit: 101, now, accept: expect.any(Function) });
+  });
+
+  it('gives the same number the share\'s archive read returns', async () => {
+    const candidates = Array.from({ length: 7 }, (_, index) => ({ message: row(`M${index}`, 50 - index,
+      index % 3 ? {} : { messageType: 'location' }), viewOnce: null }));
+    const groupHistoryShareCandidates = async (input: { accept?: (candidate: typeof candidates[number]) => boolean }) =>
+      candidates.filter((candidate) => input.accept?.(candidate) ?? true);
+    const archive = { groupHistoryShareCandidates, getMediaDownload: vi.fn() } as never;
+    const read = await archivedGroupHistoryReader(archive, () => at(59))(group, { since: at(0), until: at(55), limit: 100 });
+    expect((await countArchivedGroupHistory(archive, group, at(55), at(59))).messageCount).toBe(read.length);
+    expect(read).toHaveLength(4);
+  });
+
+  it('says when more messages qualify than one share carries', async () => {
+    const groupHistoryShareCandidates = vi.fn(async () => Array.from({ length: 101 }, (_, index) => ({ message: row(`M${index}`, 0), viewOnce: null })));
+    expect(await countArchivedGroupHistory({ groupHistoryShareCandidates } as never, group, at(55)))
+      .toMatchObject({ messageCount: 100, limit: 100, overLimit: true });
   });
 });

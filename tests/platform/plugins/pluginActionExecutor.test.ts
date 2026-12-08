@@ -1131,6 +1131,42 @@ describe('PluginActionExecutor', () => {
     }
   );
 
+  it.each([
+    // Archive Courier 0.17.0 counts what a share could carry: the files hold 30, polls included, and the share carried its 26.
+    [26, 26, 30, undefined, false],
+    // One message the share could carry did not make it.
+    [25, 26, 26, undefined, true],
+    [25, 26, 30, { leftOut: 1, capacity: 100 }, true],
+    // The share left out nothing it could carry, although the counts differ (a live copy stood in for an archived one).
+    [27, 26, 30, { leftOut: 0, capacity: 100 }, false]
+  ] as const)('judges %s bundle records against the native history count %s (files: %s, coverage %o)',
+    async (shared, nativeCount, fileCount, archiveCoverage, keepDocument) => {
+      const transport = new MockTransportAdapter();
+      const recipient = '351900000001@c.us';
+      vi.spyOn(transport, 'sendGroupHistoryBundle').mockResolvedValueOnce({
+        chatId: 'one@g.us', requestedParticipantWids: [recipient], selectedMessageCount: 100,
+        historyReceiverCount: 1, nonHistoryReceiverCount: 0, sharedMessageCount: shared,
+        ...(archiveCoverage ? { archiveCoverage } : {})
+      });
+      const audit = auditMock();
+      const executor = executorFor({ transport, audit, authorizeArrivalArchive: async () => true });
+      const outcomes = await executor.executeMany({ ...baseInput(['group.sendHistoryBundle']), actions: [
+        { type: 'group.sendHistoryBundle', groupWid: 'one@g.us', userWids: [recipient], selectedMessageCount: 100, reason: 'new-member' },
+        { type: 'message.sendTextAndDocument', chatId: '10000000000029@lid', archiveSourceChatId: 'one@g.us',
+          unlessHistoryBundleShared: 100, file: { filename: 'history.txt', mimeType: 'text/plain', buffer: Buffer.from('archive') },
+          successAudit: { action: 'send-group-history.sent',
+            metadataJson: { sendableMessageCount: fileCount, nativeHistoryMessageCount: nativeCount } } }
+      ] });
+      expect(transport.sentMessages.some(row => row.kind === 'document')).toBe(keepDocument);
+      expect(outcomes[1]?.reason).toBe(keepDocument ? undefined : 'history bundle shared with recipient');
+      if (!keepDocument) {
+        // The skip names both numbers, so a reader can see the share and the count agree.
+        expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed',
+          metadataJson: { reason: 'history bundle shared with recipient', sharedMessageCount: shared, archiveMessageCount: nativeCount } }));
+      }
+    }
+  );
+
   it.each(['history-disabled', 'web-unavailable', 'no-history-receivers', 'rejected', 'lookup-error', 'send-error'] as const)(
     'delivers the authorized archive when native history returns %s', async (failure) => {
       const transport = new MockTransportAdapter();

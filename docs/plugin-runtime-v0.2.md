@@ -213,6 +213,7 @@ still validates but no longer works.
 | 0.3.69 | `flowEngine.announceEvent` and `cancelEventAnnouncement`: a plugin declares an event announcement (what a WhatsApp event card shows, extras the card can't show, and an optional whole-message fallback) for an enrolled group of its scope; WABP sends a card or text, then keeps it matching the event after every repeated call. `ScheduledEventInput` gains `call` and `extraGuestsAllowed`. |
 | 0.3.70 | `message.sendContacts` and the optional transport method `sendContacts`: 1–20 contact cards (name, 1–5 international numbers, optional organization) as one WhatsApp contact message. WABP writes the vCards; providers without contact cards (only whatsmeow sends them) reject the action. |
 | 0.3.71 | `accountStickers.listFavorites`: the bot account's current favourite stickers, as the hex SHA-256 of each sticker file. WhatsApp keeps favourites with the account, so registering it again on a new primary device can empty them; a plugin compares the list with what it favourited and favourites the missing ones again. |
+| 0.3.72 | `countNativeHistory` (hook context, and the console archive capability): how many archived messages one native WhatsApp history share could carry for a member who joined at a given time, counted with the share's own archive rules, window and limit. Archive Courier compares it with what the share carried. |
 
 Earlier versions are noted where they appear above (for example archived
 stickers in 0.3.16 and sticker packs in 0.3.17). The SDK README lists the

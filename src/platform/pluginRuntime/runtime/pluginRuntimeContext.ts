@@ -1,6 +1,6 @@
 import { PluginGroupDismantleResult } from '../../../../packages/plugin-sdk/src/managed-group-operations';
 export { type PluginGroupDismantleResult } from '../../../../packages/plugin-sdk/src/managed-group-operations';
-import type { PluginChatArchiveExportInput } from '../../../../packages/plugin-sdk/src/chat-archive';
+import type { ChatArchiveNativeHistoryCount, PluginChatArchiveExportInput, PluginNativeHistoryCountInput } from '../../../../packages/plugin-sdk/src/chat-archive';
 export type { PluginChatArchiveExportInput } from '../../../../packages/plugin-sdk/src/chat-archive';
 import type { PluginCoveredGroup } from '../../../../packages/plugin-sdk/src/hook-plugin';
 import type { ScopeClock, ScopeClockContext } from '../../governance/scopes/scopeClock';
@@ -192,6 +192,8 @@ export interface PluginRuntimeContext {
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   exportChatArchiveSet?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocumentSet>;
+  /** Core API 0.3.72: what a native history share could carry from the archive. */
+  countNativeHistory?(input: PluginNativeHistoryCountInput): Promise<ChatArchiveNativeHistoryCount>;
   archivedStickers?: import('../../../../packages/plugin-sdk/src/chat-archive').PluginArchivedStickers;
   accountStickers?: import('../../../../packages/plugin-sdk/src/integration-plugin').PluginAccountStickers;
   ensureChatArchivePolicyForScope?(scopeId: string): Promise<ChatArchivePolicy>;

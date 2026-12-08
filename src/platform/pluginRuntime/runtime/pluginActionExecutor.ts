@@ -164,21 +164,31 @@ interface SharedHistoryBundle {
 }
 
 /**
- * Whether a confirmed share already gave the member the history a fallback file holds. The file's archive count
- * also includes messages no bundle carries, so a bundle that carried every archived message it could is complete.
+ * The archive count a fallback file's receipt compares with a share. Archive Courier 0.17.0 counts what a share could
+ * carry, by the share's own rules (Core API 0.3.72). Earlier versions give only the file's count (0.14.1 on), which
+ * also includes messages no share carries.
  */
-function historyBundleCoversArchive(shared: SharedHistoryBundle, sendableMessageCount: unknown): boolean {
+function fallbackArchiveCount(metadata: Record<string, unknown> | undefined): unknown {
+  return metadata?.nativeHistoryMessageCount ?? metadata?.sendableMessageCount;
+}
+
+/**
+ * Whether a confirmed share already gave the member the history a fallback file holds: it carried as many messages
+ * as the archive count, or every archived message it could when the archive fit in it whole.
+ */
+function historyBundleCoversArchive(shared: SharedHistoryBundle, archiveCount: unknown): boolean {
   if (shared.count === 'native') return true;
   if (shared.count <= 0) return false;
-  // Archive Courier 0.14.1 includes the complete sendable count in each fallback document receipt.
-  if (shared.count === sendableMessageCount) return true;
+  if (shared.count === archiveCount) return true;
   const coverage = shared.archiveCoverage;
   // Within capacity, the archive fit in the bundle whole, so the share read all of it.
-  return coverage?.leftOut === 0 && typeof sendableMessageCount === 'number' && sendableMessageCount <= coverage.capacity;
+  return coverage?.leftOut === 0 && typeof archiveCount === 'number' && archiveCount <= coverage.capacity;
 }
 
 interface ExecuteKnownActionResult {
   skipReason?: string | undefined;
+  /** Recorded with the skip reason. */
+  skipDetails?: Record<string, unknown> | undefined;
   deferredGroupFallback?: boolean | undefined;
 }
 
@@ -311,7 +321,7 @@ export class PluginActionExecutor {
         return { type, status: 'deferred' };
       }
       if (patch && settingGroup) await this.deps.knownGroupSettings?.record(settingGroup, patch).catch(() => undefined);
-      await this.audit(resolvedInput, 'executed', result.skipReason);
+      await this.audit(resolvedInput, 'executed', result.skipReason, result.skipDetails);
       throwIfAborted(input.signal);
       return { type, status: 'executed', ...(result.skipReason ? { reason: result.skipReason } : {}) };
     } catch (error) {
@@ -740,8 +750,10 @@ export class PluginActionExecutor {
         if (action.archiveSourceChatId && action.unlessHistoryBundleShared && input.recipientResolution) {
           const shared = sharedHistoryBundles?.get(historyBundleKey(action.archiveSourceChatId,
             input.recipientResolution.identityId, action.unlessHistoryBundleShared));
-          if (shared && historyBundleCoversArchive(shared, action.successAudit?.metadataJson?.sendableMessageCount)) {
-            return { skipReason: 'history bundle shared with recipient' };
+          const archiveCount = fallbackArchiveCount(action.successAudit?.metadataJson);
+          if (shared && historyBundleCoversArchive(shared, archiveCount)) {
+            return { skipReason: 'history bundle shared with recipient',
+              skipDetails: { sharedMessageCount: shared.count, ...(typeof archiveCount === 'number' ? { archiveMessageCount: archiveCount } : {}) } };
           }
         }
         try {
@@ -1374,7 +1386,8 @@ export class PluginActionExecutor {
   private async audit(
     input: IdentityAddressedExecutePluginActionInput,
     status: ActionAuditStatus,
-    reason?: string | undefined
+    reason?: string | undefined,
+    details?: Record<string, unknown> | undefined
   ): Promise<void> {
     await this.deps.audit.record({
       ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
@@ -1387,7 +1400,7 @@ export class PluginActionExecutor {
         action: this.auditAction(input.action),
         ...(input.recipientResolution ? { recipientResolution: input.recipientResolution } : {})
       },
-      ...(reason ? { metadataJson: { reason } } : {})
+      ...(reason ? { metadataJson: { reason, ...details } } : {})
     });
   }
 

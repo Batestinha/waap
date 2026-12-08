@@ -1281,6 +1281,37 @@ describe('PluginEventDispatcher', () => {
     expect(exportChatArchiveSet).not.toHaveBeenCalled();
   });
 
+  it('counts what a native history share could carry only for a chat in the plugin scope, up to the join', async () => {
+    const counted = { messageCount: 26, limit: 100, overLimit: false, since: new Date('2026-11-24T12:33:30Z'), until: new Date('2026-12-08T12:33:30Z') };
+    const countNativeHistory = vi.fn(async () => counted);
+    const joinedAt = new Date('2026-12-08T12:33:30Z');
+    const results: unknown[] = [];
+    const dispatcher = dispatcherFor({
+      plugins: [{
+        manifest: manifest('archive.plugin', ['participant.change']),
+        registerHooks: (context) => ({
+          async onParticipantChange(event) {
+            await expect(context.countNativeHistory?.({ scopeId: 'outside-scope', chatId: event.chatId }))
+              .rejects.toThrow('is not in plugin scope outside-scope');
+            results.push(await context.countNativeHistory?.({ scopeId: event.scopeId, chatId: event.chatId, until: event.occurredAt }));
+          }
+        })
+      }],
+      manager: managerMock({ enabled: { 'archive.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      countNativeHistory
+    });
+
+    await dispatcher.dispatchParticipantChange({
+      event: { id: 'join-1', chatId: 'group@g.us', affectedWids: ['new@c.us'], action: 'join', timestamp: joinedAt },
+      botIdentityIds: []
+    });
+
+    expect(results).toEqual([counted]);
+    expect(countNativeHistory).toHaveBeenCalledTimes(1);
+    expect(countNativeHistory).toHaveBeenCalledWith('group@g.us', joinedAt);
+  });
+
   it('resolves participant identities and deduplicates authoritative bot identity IDs before invoking hooks', async () => {
     const onParticipantChange = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'seen' }]);
     const actionExecutor = actionExecutorMock();
@@ -1384,6 +1415,7 @@ function dispatcherFor(input: {
   audit?: ReturnType<typeof auditMock> | undefined;
   exportChatArchive?: ReturnType<typeof vi.fn> | undefined;
   exportChatArchiveSet?: ReturnType<typeof vi.fn> | undefined;
+  countNativeHistory?: ReturnType<typeof vi.fn> | undefined;
   archivedStickers?: { list: ReturnType<typeof vi.fn>; download: ReturnType<typeof vi.fn> } | undefined;
   setFavoriteStickers?: ReturnType<typeof vi.fn> | undefined;
   listFavoriteStickerIds?: ReturnType<typeof vi.fn> | undefined;
@@ -1435,6 +1467,7 @@ function dispatcherFor(input: {
     ...(input.deleteMessage ? { deleteMessage: input.deleteMessage } : {}),
     ...(input.exportChatArchive ? { exportChatArchive: input.exportChatArchive as never } : {}),
     ...(input.exportChatArchiveSet ? { exportChatArchiveSet: input.exportChatArchiveSet as never } : {}),
+    ...(input.countNativeHistory ? { countNativeHistory: input.countNativeHistory as never } : {}),
     ...(input.archivedStickers ? { archivedStickers: input.archivedStickers as never } : {}),
     ...(input.setFavoriteStickers ? { setFavoriteStickers: input.setFavoriteStickers as never } : {}),
     ...(input.listFavoriteStickerIds ? { listFavoriteStickerIds: input.listFavoriteStickerIds as never } : {}),

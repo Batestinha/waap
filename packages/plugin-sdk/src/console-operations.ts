@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ScopeClock } from './clock';
 import type { PluginDatabaseRegistry } from './database';
 import type { ChatArchivePolicy } from './archive-policy';
-import type { ChatArchiveExportDocumentSet, PluginChatArchiveExportInput } from './chat-archive';
+import type { ChatArchiveExportDocumentSet, ChatArchiveNativeHistoryCount, PluginChatArchiveExportInput } from './chat-archive';
 import { PLUGIN_EXTERNAL_ACTION_ID_PATTERN } from './external-actions';
 import type { PluginStoredMedia } from './media-store';
 
@@ -77,6 +77,8 @@ export interface PluginConsoleArchive {
   groups(scopeId: string, since?: Date): Promise<PluginConsoleArchivedGroup[]>;
   group(scopeId: string, chatId: string): Promise<{ chatId: string; displayName: string } | undefined>;
   exportChatSet(input: Omit<PluginChatArchiveExportInput, 'actorWid' | 'skipAuthorization'>): Promise<ChatArchiveExportDocumentSet>;
+  /** Core API 0.3.72: what a native history share could carry from the archive for a member joining now. */
+  countNativeHistory?(scopeId: string, chatId: string): Promise<ChatArchiveNativeHistoryCount>;
 }
 
 /** Core API 0.3.21: media the plugin staged in its own media store, readable from console operations. */

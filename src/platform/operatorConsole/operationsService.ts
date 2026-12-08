@@ -3657,7 +3657,8 @@ export class OperatorConsoleOperationsService {
           setPolicy: policy => this.runtimeConfigForRuntime(runtime).setChatArchivePolicy(policy),
           archive: {
             listChats: input => this.chatArchiveForRuntime(runtime).listChats(input),
-            summarizeMessageTypes: input => this.chatArchiveForRuntime(runtime).summarizeMessageTypes(input)
+            summarizeMessageTypes: input => this.chatArchiveForRuntime(runtime).summarizeMessageTypes(input),
+            groupHistoryShareCandidates: input => this.chatArchiveForRuntime(runtime).groupHistoryShareCandidates(input)
           },
           exporter: { exportChatSet: input => new ChatArchiveExportService(
             this.chatArchiveForRuntime(runtime), this.chatArchiveAccessForRuntime(runtime)).exportChatSet(input) }
