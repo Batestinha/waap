@@ -117,6 +117,18 @@ describe('the one order every plugin settings page follows', () => {
     expect(result.find(row => row.sections.some(item => item.id === 'raids'))!.id).toBe('links');
   });
 
+  it('lets a section join the page another section opened under its own title, and never merges two without a page', () => {
+    const named = (title: string, paths: string[], page?: string) => ({ ...section(title, paths), ...(page ? { page } : {}) });
+    const result = pages([named('Events', many('event')), named('Adopt an existing event', many('adopt'), 'Events'),
+      named('Profiles', many('profile'), 'Event profiles'), named('Event profiles', many('calendar')), named('Event profiles', many('extra'), undefined)]);
+    expect(result.map(row => [row.id, row.title, row.sections.map(item => item.title)])).toEqual([
+      ['events', 'Events', ['Events', 'Adopt an existing event']],
+      ['profiles', 'Event profiles', ['Profiles', 'Event profiles', 'Event profiles']]
+    ]);
+    const plain = pages([named('Twice', many('a')), { ...named('Twice', many('b')), id: 'twice-2' }]);
+    expect(plain.map(row => row.id)).toEqual(['twice', 'twice-2']);
+  });
+
   it('accepts a section\'s page in a package and hands it to the console', () => {
     const declared = metadata({ settings: { sections: [{ id: 'early', title: 'Earlier', controlIds: ['plugin.example.test.first'], page: 'Together' },
       { id: 'late', title: 'Later', controlIds: ['plugin.example.test.second'], page: 'Together' }] } });

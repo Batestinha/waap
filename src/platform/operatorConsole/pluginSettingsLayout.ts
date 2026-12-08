@@ -86,15 +86,18 @@ export function pluginSettingsPages(input: {
     sections.unshift(general);
   }
   const of = (kind: ReturnType<typeof kindOf>) => sections.filter(section => kindOf(section) === kind);
+  // A section that names a page joins the page of that title, also one a section without a page opened under its own
+  // title; a section without a page joins only a page another section named. Two without a page never merge.
   const featurePages: PluginSettingsPage[] = [];
-  const shared = new Map<string, PluginSettingsPage>();
+  const opened = new Map<string, { row: PluginSettingsPage; named: boolean }>();
   for (const section of of('feature')) {
-    const title = section.page?.trim();
-    const joined = title ? shared.get(title.toLowerCase()) : undefined;
-    if (joined) { joined.sections.push(section); continue; }
-    const row = { id: section.id, title: title || section.title, sections: [section] };
+    const named = section.page?.trim();
+    const key = (named || section.title).trim().toLowerCase();
+    const existing = opened.get(key);
+    if (existing && (named || existing.named)) { existing.row.sections.push(section); continue; }
+    const row = { id: section.id, title: named || section.title, sections: [section] };
     featurePages.push(row);
-    if (title) shared.set(title.toLowerCase(), row);
+    if (!existing) opened.set(key, { row, named: Boolean(named) });
   }
   const page = (id: string, title: string, rows: PluginSettingsSection[]): PluginSettingsPage[] => rows.length ? [{ id, title, sections: rows }] : [];
   const general = of('general');
