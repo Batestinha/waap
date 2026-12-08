@@ -1,0 +1,161 @@
+#!/usr/bin/python3 -I
+"""Makes Silver Rabbit's exits from a Mullvad account, as root on the primary device's host.
+
+    mullvad-exits.py plan RELAY...      what it would do (reads the account's devices; changes nothing)
+    mullvad-exits.py make RELAY...      one new Mullvad device (WireGuard key) per relay, and its exit
+    mullvad-exits.py devices            the account's devices: names and when each was made
+    mullvad-exits.py remove NAME...     removes these devices from the account (exact names; never one
+                                        of the exits made here)
+
+The account number is read from /etc/topomare/wabp/silver-rabbit-exits/credentials (root only) and is
+never printed. Each relay (a hostname from Mullvad's relay list, e.g. pt-lis-wg-201) gets a new key,
+registered as a new device of the account, and a wg-quick config <relay>.conf beside the credentials
+(mode 600). Existing devices are never changed or removed: if the account has too few free device
+slots (5 at most), nothing is made. Private keys never leave this host but for their public half.
+"""
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+API = 'https://api.mullvad.net'
+EXITS = pathlib.Path('/etc/topomare/wabp/silver-rabbit-exits')
+CREDENTIALS = EXITS / 'credentials'
+MAX_DEVICES = 5
+PORT = 51820
+UA = 'wireguard-config-tool'
+
+
+def call(method, path, body=None, token=None):
+    request = urllib.request.Request(f'{API}/{path}', method=method,
+                                     data=None if body is None else json.dumps(body).encode(),
+                                     headers={'User-Agent': UA, 'Accept': 'application/json'})
+    if body is not None:
+        request.add_header('Content-Type', 'application/json')
+    if token:
+        request.add_header('Authorization', f'Bearer {token}')
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read() or b'null')
+    except urllib.error.HTTPError as error:
+        detail = error.read()[:300].decode(errors='replace')
+        raise SystemExit(f'{method} {path}: HTTP {error.code} {detail}') from None
+
+
+def account():
+    if os.geteuid() != 0:
+        raise SystemExit('run as root')
+    mode = CREDENTIALS.stat().st_mode & 0o777
+    if mode & 0o077:
+        raise SystemExit(f'{CREDENTIALS} is mode {mode:o}: make it 600 first (chmod 600)')
+    number = re.sub(r'\s', '', CREDENTIALS.read_text())
+    if not re.fullmatch(r'\d{16}', number):
+        raise SystemExit(f'{CREDENTIALS} does not hold a 16-digit Mullvad account number (nothing else in it)')
+    return number
+
+
+def relays(names):
+    listed = {relay['hostname']: relay for relay in call('GET', 'app/v1/relays')['wireguard']['relays']}
+    chosen = []
+    for name in names:
+        relay = listed.get(name)
+        if relay is None:
+            raise SystemExit(f'{name} is not in Mullvad\'s relay list')
+        if not relay['active']:
+            raise SystemExit(f'{name} is not active now')
+        chosen.append(relay)
+    if len(set(names)) != len(names):
+        raise SystemExit('a relay is named twice: each exit needs its own')
+    return chosen
+
+
+def genkey():
+    private = subprocess.run(['wg', 'genkey'], capture_output=True, text=True, check=True).stdout.strip()
+    public = subprocess.run(['wg', 'pubkey'], input=private, capture_output=True, text=True, check=True).stdout.strip()
+    return private, public
+
+
+def ours():
+    """The public keys of the exits made here."""
+    keys = set()
+    for path in EXITS.glob('*.conf'):
+        found = re.search(r'^PrivateKey\s*=\s*(\S+)', path.read_text(), re.M)
+        if found:
+            keys.add(subprocess.run(['wg', 'pubkey'], input=found.group(1), capture_output=True, text=True,
+                                    check=True).stdout.strip())
+    return keys
+
+
+def devices_cmd(names):
+    token = call('POST', 'auth/v1/token', {'account_number': account()})['access_token']
+    devices = call('GET', 'accounts/v1/devices', token=token)
+    mine = ours() if any(EXITS.glob('*.conf')) else set()
+    if not names:
+        for device in sorted(devices, key=lambda d: d.get('created', '')):
+            print(f'  {device["name"]}: made {device.get("created")}{" (an exit made here)" if device["pubkey"] in mine else ""}')
+        print(f'{len(devices)} of {MAX_DEVICES} devices')
+        return
+    by_name = {device['name']: device for device in devices}
+    unknown = [name for name in names if name not in by_name]
+    if unknown:
+        raise SystemExit(f'not devices of the account: {", ".join(unknown)}: nothing removed')
+    kept = [name for name in names if by_name[name]['pubkey'] in mine]
+    if kept:
+        raise SystemExit(f'exits made here, not removed this way: {", ".join(kept)}: nothing removed')
+    for name in names:
+        call('DELETE', f'accounts/v1/devices/{by_name[name]["id"]}', token=token)
+        print(f'removed {name}')
+
+
+def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == 'devices' and len(sys.argv) == 2:
+        return devices_cmd([])
+    if len(sys.argv) >= 3 and sys.argv[1] == 'remove':
+        return devices_cmd(sys.argv[2:])
+    if len(sys.argv) < 3 or sys.argv[1] not in ('plan', 'make'):
+        raise SystemExit(__doc__)
+    making, names = sys.argv[1] == 'make', sys.argv[2:]
+    number = account()
+    chosen = relays(names)
+    for name in names:
+        if (EXITS / f'{name}.conf').exists():
+            raise SystemExit(f'{EXITS / name}.conf exists already: nothing made')
+    token = call('POST', 'auth/v1/token', {'account_number': number})['access_token']
+    devices = call('GET', 'accounts/v1/devices', token=token)
+    free = MAX_DEVICES - len(devices)
+    try:
+        print(f"account: paid until {call('GET', 'accounts/v1/accounts/me', token=token).get('expiry')}")
+    except SystemExit as error:
+        print(f'account: paid-until date not read ({error})')
+    print(f'account: {len(devices)} devices already ({", ".join(sorted(d["name"] for d in devices)) or "none"}), '
+          f'{free} free; {len(names)} wanted')
+    for relay in chosen:
+        print(f'  {relay["hostname"]}: {relay["location"]}, {relay["provider"]}, {relay["ipv4_addr_in"]}')
+    if free < len(names):
+        raise SystemExit('too few free devices on the account: nothing made (existing devices are never removed)')
+    if not making:
+        print('plan only: nothing made')
+        return
+    EXITS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for relay in chosen:
+        private, public = genkey()
+        device = call('POST', 'accounts/v1/devices', {'pubkey': public, 'hijack_dns': False}, token=token)
+        conf = '\n'.join([
+            '# Mullvad device ' + device['name'] + f', relay {relay["hostname"]} ({relay["location"]})',
+            '[Interface]', f'PrivateKey = {private}', f'Address = {device["ipv4_address"]}', 'DNS = 10.64.0.1', '',
+            '[Peer]', f'PublicKey = {relay["public_key"]}', 'AllowedIPs = 0.0.0.0/0',
+            f'Endpoint = {relay["ipv4_addr_in"]}:{PORT}', '']) + '\n'
+        path = EXITS / f'{relay["hostname"]}.conf'
+        part = path.with_name(path.name + '.part')
+        part.touch(mode=0o600)
+        part.write_text(conf)
+        part.rename(path)
+        print(f'made {path} (device {device["name"]}, address {device["ipv4_address"]})')
+
+
+if __name__ == '__main__':
+    main()

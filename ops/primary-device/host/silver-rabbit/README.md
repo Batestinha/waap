@@ -283,7 +283,7 @@ that exit and nowhere else, until the app is re-rolled; then it gets a new devic
 
 The tunnels run on the host, not in Android: Android sees its usual Ethernet network, with no VPN
 and no extra interface. `silver-rabbit-net` brings them up and keeps everything in place.
-It needs `wg` (wireguard-tools, not installed on the host yet), `nft` (nftables), `ip`, `nsenter`
+It needs `wg` (wireguard-tools, on strongsidecar since 12-08), `nft` (nftables), `ip`, `nsenter`
 and `lxc-info`:
 
     apt install wireguard-tools
@@ -303,6 +303,17 @@ set `enabled = true`:
     system = "block"         # or the name of an exit
     identity_net = "10.254.241.0/24"
 
+- **Mullvad exits:** `silver-rabbit-mullvad-exits` (as root) makes them from a Mullvad account
+  whose number is alone in `silver-rabbit-exits/credentials` (`chmod 600`; never printed):
+  `plan RELAY...` reads the account, `make RELAY...` registers one new device (a WireGuard key)
+  per relay and writes `<relay>.conf`, `devices` lists the account's devices, and
+  `remove NAME...` removes devices by exact name, never an exit made here. An account has 5
+  devices at most. Relays are hostnames from Mullvad's list (`pt-lis-wg-201`); 12-08 there were
+  only two active in Portugal. On strongsidecar: `pt-lis-wg-201`, `pt-lis-wg-202`, `es-mad-wg-101`
+  and `es-mad-wg-203`.
+- **AppArmor (Ubuntu 26.04):** `wg` and `wg-quick` have profiles that let them read files only
+  in `/etc/wireguard`. `wg-quick` cannot read these configs (not used here), and `wg` reads
+  them only through a pipe on `/dev/stdin`, which is how `silver-rabbit-net` feeds it.
 - **An exit** is one config: an `[Interface]` with an IPv4 `Address` and a `DNS` server, and one
   `[Peer]` whose `AllowedIPs` includes `0.0.0.0/0`. Its name is the file's name. The endpoint's
   address is looked up once and kept, so a provider name that points at several servers never
