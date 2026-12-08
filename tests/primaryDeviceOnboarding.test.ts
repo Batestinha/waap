@@ -89,6 +89,8 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
         findFirst: async () => (options.lostAccount ? { whatsAppSessionId: 'session-old', whatsAppAccountId: 'account-1' } : null)
       },
       whatsAppAccount: {
+        // The console's accounts by number: the number this test connects is account-1's.
+        findMany: async () => [{ id: 'account-1', phoneNumber: `+${DIGITS}` }],
         updateMany: async (query: { where: { verifiedAppPhone: string }; data: Record<string, null> }) => {
           f.calls.push(`forget app type of ${query.where.verifiedAppPhone === DIGITS ? 'the number' : 'another number'}`);
           expect(query.data).toEqual({ verifiedAppType: null, verifiedAppPhone: null, appTypeVerifiedAt: null });
@@ -624,7 +626,8 @@ describe('PrimaryDeviceOnboardingService', () => {
     await until(byDefault, (await byDefault.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, (view) => view.state === 'code-required');
     expect(byDefault.registeredSlots).toEqual(['u0b1']);
 
-    // WhatsApp, one account per app: the owner's WhatsApp holds one already, so the work profile's takes it.
+    // WhatsApp, one account per app, as a policy saved before 12-08 says it: the owner's WhatsApp holds one already, so
+    // the work profile's takes it.
     const isolated = fake();
     isolated.device.slots = layout();
     isolated.policy = { appPreference: 'whatsapp', accountsPerApp: 1, accounts: {}, revision: 3, updatedAt: '2026-12-07T12:00:00.000Z' };
@@ -634,36 +637,52 @@ describe('PrimaryDeviceOnboardingService', () => {
     // The connection's own choice wins over the policy.
     const chosen = fake();
     chosen.device.slots = layout();
-    chosen.policy = { appPreference: 'whatsapp', accountsPerApp: 2, accounts: {}, revision: 1, updatedAt: null };
+    chosen.policy = { businessShare: 0, appSharing: 'always', accounts: {}, revision: 1, updatedAt: null };
     await until(chosen, (await chosen.service.start({ phoneNumber: DIGITS, displayName: 'New bot', app: 'business' })).id, (view) => view.state === 'code-required');
     expect(chosen.registeredSlots).toEqual(['u0b1']);
+
+    // 20 % Business: one WhatsApp account and none in Business, so WhatsApp keeps the mix closest. Sharing only when
+    // out of room: the work profile's WhatsApp, an app of its own, before the owner's, which holds one.
+    const spread = fake();
+    spread.device.slots = layout();
+    spread.policy = { businessShare: 20, appSharing: 'when-full', accounts: {}, revision: 1, updatedAt: null };
+    await until(spread, (await spread.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, (view) => view.state === 'code-required');
+    expect(spread.registeredSlots).toEqual(['u10a1']);
   });
 
   it("follows an account's own app, and goes to the other app only when the account allows it", async () => {
     const own = fake({ existingSession: true });
     own.device.slots = [slot('u0a1', '351910000009', 'registered'), slot('u0a2', null, 'free'), slot('u0b1', null, 'free')];
-    own.policy = { appPreference: 'business', accountsPerApp: 2, accounts: { 'account-1': { app: 'whatsapp' } }, revision: 1, updatedAt: null };
+    own.policy = { businessShare: 100, appSharing: 'always', accounts: { 'account-1': { app: 'whatsapp' } }, revision: 1, updatedAt: null };
     await until(own, (await own.service.start({ phoneNumber: DIGITS, displayName: 'Bot' })).id, (view) => view.state === 'code-required');
     expect(own.registeredSlots).toEqual(['u0a2']);
+
+    // An account that never shares does not go beside the one WhatsApp holds.
+    const alone = fake({ existingSession: true });
+    alone.device.slots = [slot('u0a1', '351910000009', 'registered'), slot('u0a2', null, 'free'), slot('u0b1', null, 'free')];
+    alone.policy = { businessShare: 100, appSharing: 'always', accounts: { 'account-1': { app: 'whatsapp', appSharing: 'never' } }, revision: 1, updatedAt: null };
+    const kept = await until(alone, (await alone.service.start({ phoneNumber: DIGITS, displayName: 'Bot' })).id, finished);
+    expect(kept.error).toContain('WhatsApp on Android user 0 (owner) holds an account, and this account never shares an app.');
+    expect(alone.registeredSlots).toEqual([]);
 
     const full = () => [slot('u0a1', '351910000009', 'registered'), slot('u0a2', null, 'free'), slot('u0b1', '351910000008', 'registered'), slot('u0b2', '351910000007', 'registered')];
     const strict = fake({ existingSession: true });
     strict.device.slots = full();
     const refused = await until(strict, (await strict.service.start({ phoneNumber: DIGITS, displayName: 'Bot' })).id, finished);
     expect(refused).toMatchObject({ state: 'failed' });
-    expect(refused.error).toContain('WhatsApp Business on Android user 0 (owner) holds 2 of the 2 accounts the policy allows.');
+    expect(refused.error).toContain('WhatsApp Business on Android user 0 (owner) has no free place.');
     expect(strict.registeredSlots).toEqual([]);
 
     const flexible = fake({ existingSession: true });
     flexible.device.slots = full();
-    flexible.policy = { appPreference: 'business', accountsPerApp: 2, accounts: { 'account-1': { otherApp: true } }, revision: 1, updatedAt: null };
+    flexible.policy = { businessShare: 100, appSharing: 'always', accounts: { 'account-1': { otherApp: true } }, revision: 1, updatedAt: null };
     await until(flexible, (await flexible.service.start({ phoneNumber: DIGITS, displayName: 'Bot' })).id, (view) => view.state === 'code-required');
     expect(flexible.registeredSlots).toEqual(['u0a2']);
   });
 
   it('moves a critical account only after a confirmation, and only to a user that starts with Android', async () => {
     const f = fake({ existingSession: true });
-    f.policy = { appPreference: 'business', accountsPerApp: 2, accounts: { 'account-1': { critical: 'Sign-in codes for the member site' } }, revision: 1, updatedAt: null };
+    f.policy = { businessShare: 100, appSharing: 'always', accounts: { 'account-1': { critical: 'Sign-in codes for the member site' } }, revision: 1, updatedAt: null };
     // User 10's kind is not known (the device does not say), so it takes no critical account.
     f.device.slots = [slot('u0a1', DIGITS, 'registered', 'Critical bot'), slot('u10b1', null, 'free'), slot('u10b2', null, 'free')];
     await expect(f.service.move({ whatsAppSessionId: 'session-old', app: 'business' }))

@@ -65,10 +65,21 @@ Removing a device or user that holds a registered account requires moving the ac
 
 One policy, in one file, shown and edited on a console settings page:
 
-- `appPreference`: `business` or `whatsapp` for new connections (default `business`), with a per-bot override.
-  Moving a bot between apps already exists.
-- `accountsPerApp`: 1 or 2. Two is the default. One keeps each account in its own app process, so one app's crash,
-  update or logout touches one account, at about 0.14 GB per extra app process.
+- `businessShare`: the share of the device's accounts in WhatsApp Business, 0 to 100 (default 100); the rest go to
+  WhatsApp. At 0 or 100 new connections use that app only. In between, each new connection goes to the app that
+  keeps the device's mix closest to the share, and to the other app when that one has no place. A bot may name its
+  own app instead. Moving a bot between apps already exists.
+- `appSharing`: whether two accounts share one app, on a scale from never to always (default `always`):
+  - `never`: one account per app;
+  - `when-full`: an account gets an app of its own while one is free anywhere it may go, and shares one after that;
+  - `always`: two per app, packed onto the first user with room.
+
+  Accounts in one app share its identity on the device (the device model and network Silver Rabbit gives the app on
+  its Android user) and its fate: a crash, an update or a logout touches both. Not sharing costs about 0.14 GB per
+  extra app process, and half the accounts per Android user. A bot may set its own: one that never shares also keeps
+  every other account out of its app, and one that shares only when out of room is joined only when no app of its
+  own is left for the newcomer. The bots that predate Silver Rabbit's identities (TB1, MAG, GIZ) are meant to be set
+  to `never`, so no new account takes their identity.
 - `usersPerDevice` and `runningUsersPerDevice`: how many Android users a device may have, and how many may run.
   `usersPerDevice` above 4 needs `fw.max_users` set at boot.
 - `memoryBudgetPerDevice` and `hostMemoryFloor`: the service refuses to start a user or a device that would cross
@@ -80,8 +91,8 @@ One policy, in one file, shown and edited on a console settings page:
 
 "Performance" and "isolation" are two settings of the same policy, not two modes:
 
-- Density: high `usersPerDevice` and `accountsPerApp: 2`, one device.
-- Isolation: low `usersPerDevice`, `accountsPerApp: 1`, more devices.
+- Density: high `usersPerDevice` and `appSharing: always`, one device.
+- Isolation: low `usersPerDevice`, `appSharing: never`, more devices.
 
 ## Placement
 
@@ -92,7 +103,9 @@ For a new connection or a move, the service picks the first free slot of the wan
 3. a new secondary user, if `usersPerDevice` and the memory budget allow;
 4. a new device, if `maxDevices` allows.
 
-If the preferred app has no slot, the other app is used only when the bot's override allows it. Critical accounts
+An app that holds an account is used only when both accounts' sharing allows it, and with `when-full` on either side
+only after every app of its own is taken. If the wanted app has no slot, the other app is used when the share is
+between 0 and 100 or the bot's override allows it. Critical accounts
 stop at step 1. Every step runs under the existing device lock, so placement waits for links and relinks rather
 than competing with them.
 
@@ -110,7 +123,8 @@ than competing with them.
 ## Capacity view
 
 A console page listing, per device and Android user: kind, running or stopped, slots used and free per app, and
-memory used against the budget. Placement refusals appear there with their reason.
+memory used against the budget, and the accounts each app holds, so two that share an app (and its identity) show.
+Placement refusals appear there with their reason.
 
 ## Open questions, and how to settle them
 
@@ -127,9 +141,13 @@ memory used against the budget. Placement refusals appear there with their reaso
 ## What step 1 builds
 
 - The policy is one console setting (`primaryDevice.placement.v1`), edited on the Primary device page under
-  "Where new accounts go": `appPreference` and `accountsPerApp`. An account's own entry (its app, whether it
-  may go to the other app when its own is full, and whether it is critical with what depends on it) is edited
-  on the account's Primary device panel. Saves carry a revision, so two operators cannot overwrite each other.
+  "Where new accounts go": `businessShare` (a slider from all WhatsApp to all Business) and `appSharing` (a slider
+  from "Never share apps" through "Share when out of room" to "Share apps"). A policy saved before 12-08 with
+  `appPreference` and `accountsPerApp` reads as the same choices (Business 100 %, WhatsApp 0 %; one per app
+  `never`, two `always`) and is written in the new form at its next save. An account's own entry (its app, whether
+  it may go to the other app when its own is full, its app sharing, and whether it is critical with what depends
+  on it) is edited on the account's Primary device panel. Saves carry a revision, so two operators cannot
+  overwrite each other.
 - The console picks the slot of every new connection and move, and names it to the sidecar. A number WhatsApp
   logged out registers again where it was. Connect account may choose the app for one connection.
 - Users are tried owner, work profile, clone profile, then running secondary users; a move tries the user the
@@ -139,14 +157,15 @@ memory used against the budget. Placement refusals appear there with their reaso
   Until it does, user 0 counts as the owner and other users' kind is unknown, so a critical account stays on
   user 0.
 - The capacity view lists each user's kind, whether it runs and starts with Android, and per app the accounts
-  held against the policy's limit, with the reason when it takes no more. Memory is not shown: there is no
+  held (by name) against the limit the policy and their sharing allow, with the reason when it takes no more. Memory is not shown: there is no
   budget to show it against until users are started and created (step 3).
 - Not in step 1: `usersPerDevice`, `runningUsersPerDevice`, the memory budget, `hostMemoryFloor` and
   `maxDevices`, which only matter once the service starts and creates users and devices.
 
 ## Build order
 
-1. The policy file, the settings page, `appPreference` and the capacity view. Nothing changes on the device.
+1. The policy file, the settings page, `businessShare`, `appSharing` and the capacity view. Nothing changes on the
+   device.
 2. Clone profiles: settle question 1, then let placement use them. This takes a device to 12 slots without
    switching.
 3. Secondary users: settle questions 2, 3 and 5, then automate creation and warm-up.

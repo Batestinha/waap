@@ -116,7 +116,7 @@ function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; relo
   const label = (id: number) => androidUserLabel(id, props.status.device?.androidUsers.find((user) => user.id === id)?.label);
   const lastChecked = props.slots.map((slot) => slot.checkedAt).filter((at): at is string => Boolean(at)).sort().at(-1);
   return <Section title="Accounts on the device"
-    description={`Each WhatsApp app on each Android user holds up to ${props.status.placement?.accountsPerApp === 1 ? 'one account by the placement policy' : 'two accounts'}.${lastChecked ? ` Last read from the device ${formatWhen(lastChecked)}.` : ''}`}
+    description={`Each WhatsApp app on each Android user holds up to ${props.status.placement?.appSharing === 'never' ? 'one account by the placement policy' : 'two accounts, which then share its identity on the device'}.${lastChecked ? ` Last read from the device ${formatWhen(lastChecked)}.` : ''}`}
     actions={<Popconfirm title="Check the primary device?"
       description={<div className="primary-device-confirm">The device opens each WhatsApp app to read which account it holds. This takes a minute or two; anyone using Primary moves to Secondary meanwhile.</div>}
       okText="Check" onConfirm={() => void startCheck()} disabled={checking || Boolean(props.status.job)}>
@@ -129,14 +129,14 @@ function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; relo
     {props.slots.length ? users.map((user) => <div key={user} className="primary-device-user">
       <Typography.Text strong className="primary-device-user-title">{label(user)}</Typography.Text>
       <div className="m-list">
-        {props.slots.filter((slot) => slot.androidUser === user).map((slot) => <SlotRow key={slot.key} slot={slot} accountsPerApp={props.status.placement?.accountsPerApp ?? 2} />)}
+        {props.slots.filter((slot) => slot.androidUser === user).map((slot) => <SlotRow key={slot.key} slot={slot} oneAccountPerApp={props.status.placement?.appSharing === 'never'} />)}
       </div>
     </div>) : <EmptyState compact icon={<Unplug size={22} />} title="No accounts read yet"
       description="Check the device to read which accounts its WhatsApp apps hold." />}
   </Section>;
 }
 
-function SlotRow(props: { slot: SlotView; accountsPerApp: 1 | 2 }): ReactElement {
+function SlotRow(props: { slot: SlotView; oneAccountPerApp: boolean }): ReactElement {
   const context = useAccountContext();
   const { slot } = props;
   const state = slotState(slot.state);
@@ -147,7 +147,7 @@ function SlotRow(props: { slot: SlotView; accountsPerApp: 1 | 2 }): ReactElement
   };
   const title = slot.account?.displayName ?? slot.profileName ?? (slot.state === 'free' ? `Free place ${slot.index}` : slot.phoneNumber ?? 'Unknown account');
   const subtitle = [appName(slot.app), slot.state === 'free'
-    ? (props.accountsPerApp === 1 && slot.index === 2 ? 'Unused: the policy keeps one account per app'
+    ? (props.oneAccountPerApp && slot.index === 2 ? 'Unused: the policy keeps one account per app'
       : slot.takesAccount ? 'Can take an account' : 'Needs place 1 used first')
     : slot.phoneNumber !== title ? slot.phoneNumber : null,
     slot.state !== 'free' && !slot.account ? 'Not an account of this console' : null].filter(Boolean).join(' · ');

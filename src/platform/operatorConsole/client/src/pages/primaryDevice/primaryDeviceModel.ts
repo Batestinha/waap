@@ -58,10 +58,14 @@ export type ActivityKind = 'idle' | 'step' | 'showing' | 'operator' | 'offline' 
 /** Client copies of primaryDevicePlacement.ts's views. */
 export type AndroidUserKind = 'owner' | 'work-profile' | 'clone-profile' | 'secondary' | 'other' | 'unknown';
 
+/** Whether accounts share an app: one per app, own apps first and then shared, or two per app packed. */
+export type AppSharing = 'never' | 'when-full' | 'always';
+
 export interface AccountPlacement {
   app?: PrimaryDeviceApp | undefined;
   otherApp?: boolean | undefined;
   critical?: string | undefined;
+  appSharing?: AppSharing | undefined;
 }
 
 export interface CapacityUserView {
@@ -70,14 +74,22 @@ export interface CapacityUserView {
   kind: AndroidUserKind;
   running: boolean;
   startsWithAndroid: boolean | null;
-  apps: Array<{ app: PrimaryDeviceApp; name: string; installed: boolean | null; used: number; free: number; limit: number; refusal?: string | undefined }>;
+  apps: Array<{
+    app: PrimaryDeviceApp; name: string; installed: boolean | null; used: number;
+    /** The accounts it holds, by name; absent from consoles before app sharing. */
+    accounts?: string[] | undefined;
+    free: number; limit: number; refusal?: string | undefined;
+  }>;
 }
 
 export type NextPlacement = { slot: string; app: PrimaryDeviceApp; androidUser: number; label: string } | { slot: null; reason: string };
 
 export interface PlacementView {
-  appPreference: PrimaryDeviceApp;
-  accountsPerApp: 1 | 2;
+  /** The share of the device's accounts in WhatsApp Business, 0 to 100; the rest in WhatsApp. */
+  businessShare: number;
+  appSharing: AppSharing;
+  /** The accounts the device holds now, per app. */
+  mix: Record<PrimaryDeviceApp, number>;
   revision: number;
   updatedAt: string | null;
   accounts: Array<AccountPlacement & { whatsAppAccountId: string; displayName: string }>;
@@ -87,8 +99,25 @@ export interface PlacementView {
 }
 
 export interface AccountPlacementView extends AccountPlacement {
-  effectiveApp: PrimaryDeviceApp;
+  /** Its own app; null: the policy's share picks one. */
+  effectiveApp: PrimaryDeviceApp | null;
+  effectiveSharing: AppSharing;
+  businessShare: number;
+  policySharing: AppSharing;
   revision: number;
+}
+
+export const APP_SHARING_NAMES: Record<AppSharing, string> = {
+  never: 'Never share apps',
+  'when-full': 'Share when out of room',
+  always: 'Share apps'
+};
+
+/** "30 % WhatsApp · 70 % WhatsApp Business". */
+export function businessShareText(businessShare: number): string {
+  if (businessShare >= 100) return 'All in WhatsApp Business';
+  if (businessShare <= 0) return 'All in WhatsApp';
+  return `${100 - businessShare} % WhatsApp · ${businessShare} % WhatsApp Business`;
 }
 
 export interface DeviceCheckView {

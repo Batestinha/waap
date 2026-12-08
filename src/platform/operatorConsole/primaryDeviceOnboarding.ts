@@ -24,7 +24,7 @@ import {
   type WorkspaceLinker
 } from './primaryDeviceLinking';
 import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
-import { accountRequest, APP_NAMES, moveTargets, placeAccount, placementUsers, PlacementPolicyStore } from './primaryDevicePlacement';
+import { accountRequest, APP_NAMES, moveTargets, placeAccount, placementUsers, PlacementPolicyStore, slotHolders } from './primaryDevicePlacement';
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 
 /**
@@ -240,7 +240,7 @@ export class PrimaryDeviceOnboardingService {
     const hello = await this.deps.device.hello().catch(() => null);
     const policy = await this.placement.read();
     const request = accountRequest(policy, (await this.accountSession(number))?.whatsAppAccountId);
-    return { held: true, app: slot.app, moveTo: moveTargets(slots, placementUsers(hello, slots), policy, slot, request.critical), move };
+    return { held: true, app: slot.app, moveTo: moveTargets(slots, placementUsers(hello, slots), policy, slot, request, await slotHolders(this.deps.db, slots)), move };
   }
 
   /**
@@ -520,7 +520,7 @@ export class PrimaryDeviceOnboardingService {
     const placed = placeAccount(slots, placementUsers(hello, slots), policy, {
       ...request,
       ...(job.moveTo ? { otherApp: false, nearUser: held?.androidUser } : {})
-    });
+    }, await slotHolders(this.deps.db, slots));
     if (!placed.slot) throw new OnboardingError(409, placed.reason);
     return placed.slot;
   }
