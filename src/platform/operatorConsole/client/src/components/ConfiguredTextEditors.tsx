@@ -113,6 +113,7 @@ function SavedTextEditor(props: { id: string; label: string; control: ControlVal
     <BuilderTokenTemplateInput label={props.label} value={draft} variables={props.variables} conditionVariables={ui.templateConditionVariables ?? props.variables}
       templateDialect={ui.templateDialect === 'conditional-values-v2' ? ui.templateDialect : 'token-substitution-v1'}
       templateActivation={ui.templateActivation} mentions={ui.templateMentions} mentionSupport={Boolean(ui.templateMentions)} multiline
+      surface={ui.textSurface} integrationSets={ui.templateIntegrationSets}
       onCommit={() => void save()} onChange={value => { context.drafts.set(key, { value, baseline: baseline.current, error }); setDraft(value); }} />
     {error ? <Alert type="error" message="Draft kept; text has not been saved" description={error}
       action={<Button onClick={() => void save(true)}>Retry</Button>} />

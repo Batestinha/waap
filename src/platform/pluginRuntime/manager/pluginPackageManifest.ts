@@ -4,6 +4,7 @@ import { memberSubscriptionSchema, validateMemberSubscriptions } from '../../../
 import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperations } from '../../../../packages/plugin-sdk/src/console-operations';
 import { pluginOwnsRolePermission } from '../../../../packages/plugin-sdk/src/manifest';
 import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
+import { pluginTextVariableSetSchema } from '../../../../packages/plugin-sdk/src/integration-text';
 import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
 import { constants as fsConstants } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
@@ -255,8 +256,20 @@ export const pluginServiceMethodSchema = z.object({
 export const pluginServiceDeclarationSchema = z.object({
   serviceId: z.string().regex(PLUGIN_SERVICE_ID_PATTERN, 'Invalid service id'),
   description: z.string().min(1).max(1000).optional(),
-  methods: z.array(pluginServiceMethodSchema).min(1)
+  methods: z.array(pluginServiceMethodSchema).min(1),
+  /** Core API 0.3.73: template variables the service fills for other plugins' texts, each through one of its read methods. */
+  textVariableSets: z.array(pluginTextVariableSetSchema).max(16).optional()
 }).strict().superRefine((service, ctx) => {
+  for (const [index, set] of (service.textVariableSets ?? []).entries()) {
+    const method = service.methods.find((candidate) => candidate.name === set.method);
+    if (!method || method.access !== 'read') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Text variable set ${set.id} must name a read method of ${service.serviceId}`,
+        path: ['textVariableSets', index, 'method']
+      });
+    }
+  }
   const methodNames = new Set<string>();
   for (const [index, method] of service.methods.entries()) {
     if (methodNames.has(method.name)) {
@@ -490,6 +503,7 @@ export const pluginPackageManifestSchema = z.object({
     ownedDataResources.add(declaration.resource);
   }
   const serviceIds = new Set<string>();
+  const textVariableSetIds = new Set<string>();
   for (const [index, service] of manifest.services.entries()) {
     if (serviceIds.has(service.serviceId)) {
       ctx.addIssue({
@@ -499,6 +513,16 @@ export const pluginPackageManifestSchema = z.object({
       });
     }
     serviceIds.add(service.serviceId);
+    for (const [setIndex, set] of (service.textVariableSets ?? []).entries()) {
+      if (!set.id.startsWith(`${manifest.pluginId}.`) || textVariableSetIds.has(set.id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: textVariableSetIds.has(set.id) ? `Duplicate text variable set ${set.id}` : `Text variable set ${set.id} must start with ${manifest.pluginId}.`,
+          path: ['services', index, 'textVariableSets', setIndex, 'id']
+        });
+      }
+      textVariableSetIds.add(set.id);
+    }
   }
   const externalActionIds = new Set<string>();
   for (const [index, action] of manifest.externalActions.entries()) {
@@ -769,7 +793,8 @@ function normalizeServiceDeclarations(
       description: method.description,
       requiredPermissions: method.requiredPermissions ?? [],
       timeoutMs: method.timeoutMs
-    }))
+    })),
+    textVariableSets: service.textVariableSets?.length ? service.textVariableSets : undefined
   }));
 }
 

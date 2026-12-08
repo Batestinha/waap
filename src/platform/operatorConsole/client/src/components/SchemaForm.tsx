@@ -1,4 +1,5 @@
 import { isLocalizedText } from '../../../../../../packages/plugin-sdk/src/configuration';
+import { WHATSAPP_TEXT_SURFACES, whatsAppTextLength } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { TranslationPreview } from './ConfiguredTextContext';
 import { TemplateMentionScopeContext } from './TemplateMentionEditor';
 import { queueControlMutation } from '../api/controlMutations';
@@ -203,6 +204,7 @@ function renderControlInput(input: {
       <BuilderTokenTemplateInput label={descriptor.label} value={value.$text[value.defaultLocale] ?? ''}
         variables={ui.templateVariables ?? []} conditionVariables={ui.templateConditionVariables} templateDialect={ui.templateDialect}
         mentions={ui.templateMentions} mentionSupport={Boolean(ui.templateMentions)} templateActivation={ui.templateActivation}
+        surface={ui.textSurface} integrationSets={ui.templateIntegrationSets}
         disabled={input.disabled} multiline onChange={text => input.setDraft(update(text))} onCommit={text => void input.save(update(text))} />
       <TranslationPreview values={value.$text} source={value.defaultLocale} communityLocale={Object.keys(value.$text).find(locale => locale !== value.defaultLocale) ?? value.defaultLocale} />
     </Space>;
@@ -391,6 +393,8 @@ export function SchemaValueInput(props: {
         multiline={props.ui.multiline}
         disabled={props.disabled}
         maxLength={props.schema.max}
+        surface={props.ui.textSurface}
+        integrationSets={props.ui.templateIntegrationSets}
         placeholder={props.redacted ? 'Configured; enter a new value to replace' : props.ui.placeholder}
         onChange={props.onChange}
         onCommit={props.onCommit}
@@ -404,6 +408,9 @@ export function SchemaValueInput(props: {
       onChange={(event) => props.onChange(event.target.value)}
       onBlur={() => props.onCommit(props.value)}
       {...(props.schema.type === 'secret' || props.ui?.widget === 'secret' ? { type: 'password' } : {})}
+      {...(props.ui?.textSurface ? { showCount: true, count: {
+        max: WHATSAPP_TEXT_SURFACES[props.ui.textSurface].maxCodepoints, strategy: (text: string) => whatsAppTextLength(text)
+      } } : {})}
       placeholder={props.redacted ? 'Configured; enter a new value to replace' : props.ui?.placeholder}
     />
   );

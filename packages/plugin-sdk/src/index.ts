@@ -12,6 +12,8 @@ export * from './hooks';
 export * from './actions';
 export * from './command-plugin';
 export * from './date-template';
+export * from './text-surfaces';
+export * from './integration-text';
 export * from './operator-actions';
 export * from './configuration';
 export * from './console-operations';

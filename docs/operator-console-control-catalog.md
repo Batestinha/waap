@@ -187,12 +187,32 @@ registered with `registerConsoleOperations`.
   (`configuration.read(scopeId).configJson`). `configuration.resolve()` is the
   runtime view, where localized texts are already flattened to strings.
 
+### Text limits and other plugins' variables (Core API 0.3.73)
+
+- **WhatsApp surfaces.** A text control names where its text goes in WhatsApp with `ui.textSurface` (`message`, `caption`,
+  `group-name`, `group-description`, `community-name`, `community-description`, `channel-name`, `channel-description`,
+  `poll-question`, `poll-option`, `contact-name`; limits in `@wabs/plugin-sdk/text-surfaces`, counted in code points). A
+  builder's text capabilities carry the same as `surface`. Every text builder counts the rendered preview against the
+  limit ("57 / 100 characters · WhatsApp group name"). It refuses a template whose own words (every field empty) cannot
+  fit, and warns when the sample values run past it. A plain text field with a surface shows the same counter. The
+  plugin fits what it sends with `fitWhatsAppText`. `ui.textSurface` is about the rendered text; `schema.max` and a
+  capabilities `maxLength` stay limits on the stored template.
+- **Other plugins' variables.** A provider declares `services[].textVariableSets` in its manifest: an id under its plugin
+  id, a label, a context (`place-day`: a place and a day in the place's time zone), the read method that fills it, and
+  the variables. A consumer offers a set in a text's `ui.templateIntegrationSets` (conditional-values-v2 only), or in a
+  capabilities text's `integrationSets`. `GET /api/v1/operator-console/controls?pluginId=` returns `textVariableSets` for
+  the peers the plugin declares (dependencies and integrations, version in range), each with `available` (the peer is
+  enabled in the scope). The builder lists a set's variables as "From <plugin>: <set>", optional, with a note when the
+  peer is off. At render time the consumer calls `readIntegrationTextValues` (`@wabs/plugin-sdk/integration-text`) with
+  the tokens the text uses. A provider that is off, absent or failing leaves them unavailable, and the text's
+  `{{#if available(token)}}` decides what shows.
+
 ### Builders the host provides
 
 | Builder | Used for |
 | --- | --- |
 | `generic.console-view.v1` | Panels and controls whose `state` endpoint returns a `console-view.v1` document (Core API 0.3.41). It can hold headings, text, alerts, stats, tables with row actions, forms (including workflow and date fields, and `visibleWhen`) and actions. A button may carry `fields` (Core API 0.3.55): it then opens a dialog with them. Limits: 50 blocks, 500 rows, 12 columns, 40 fields, 12 actions, 4,000 characters of text. Actions name endpoint keys, so they can only reach the plugin's own operations. |
-| `generic.configured-messages.v1` | A plugin's authored message texts (Core API 0.3.51). Its `capabilities` endpoint gives the community language and, for each text path, the variables, mentions, template dialect, activation and length the editor offers. |
+| `generic.configured-messages.v1` | A plugin's authored message texts (Core API 0.3.51). Its `capabilities` endpoint gives the community language and, for each text path, the variables, mentions, template dialect, activation and length the editor offers, and (Core API 0.3.73) the text's WhatsApp `surface` and the other plugins' `integrationSets` it offers. |
 | `generic.structured-list.v1` | A configuration value that is a list of objects (Core API 0.3.52), laid out by the plugin's `layout` endpoint (`structured-list.v1`: sections, fields, nested lists, `optionsFrom`, `visibleWhen`, permission fields; `collapsed` sections and `advanced` fields since Core API 0.3.55). The whole value is saved through the ordinary configuration save, which validates it against the plugin's schema. |
 | `generic.picture.v1` | The picture of a group the plugin makes (12-08). The value is `''` (the plugin's default), a filled Material UI icon name, or `photo:<16 hex>`. Its `icons` endpoint (GET, `path`) answers `{ icons: { name: svg-for-24x24 }, suggested, defaultValue, defaultLabel? }`: the whole catalog, searched in a picker with the suggestions first and previewed as images (black on #E4E4E4, as the plugin draws them). `upload` (POST `{ path, image }`, a base64 JPEG/PNG under 60,000 characters: the console crops the photo to its centred square and shrinks it to fit the 64 KiB body limit) keeps the photo in the plugin and answers `{ value }`; the console then saves the setting. `photo` (GET, `value`) answers `{ dataUrl }` for the preview. Picking, uploading or going back to the default saves at once. |
 | `generic.message-catalog.v1` | The source and translation editor for a plugin's message catalog. |

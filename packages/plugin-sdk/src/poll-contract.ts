@@ -1,10 +1,11 @@
 import { TransportDeliveryError } from './transport-errors';
+import { WHATSAPP_TEXT_SURFACES } from './text-surfaces';
 import type { PollCharacterLimits, PollContentValidation } from './transport';
 
 export const WHATSAPP_POLL_MIN_OPTIONS = 2;
 export const WHATSAPP_POLL_MAX_OPTIONS = 12;
-export const WHATSAPP_POLL_MAX_TITLE_CODEPOINTS = 255;
-export const WHATSAPP_POLL_MAX_OPTION_CODEPOINTS = 100;
+export const WHATSAPP_POLL_MAX_TITLE_CODEPOINTS = WHATSAPP_TEXT_SURFACES['poll-question'].maxCodepoints;
+export const WHATSAPP_POLL_MAX_OPTION_CODEPOINTS = WHATSAPP_TEXT_SURFACES['poll-option'].maxCodepoints;
 
 /**
  * Canonical WhatsApp poll wire limits.

@@ -1,3 +1,4 @@
+import type { WhatsAppTextSurface } from './text-surfaces';
 import type { TemplateConditionVariable, TemplateMentionCapabilities } from './templates-v2';
 
 export type ConfigRestartRequirement = 'NO_RESTART' | 'RUNTIME_RESTART' | 'PLATFORM_RESTART';
@@ -99,6 +100,10 @@ export interface ControlUiHint {
   templateConditionVariables?: ControlTemplateVariable[] | undefined;
   templateEmptyResult?: 'reject' | 'suppress' | undefined;
   multiline?: boolean | undefined;
+  /** Core API 0.3.73: where the text goes in WhatsApp; the console counts its rendered preview against that limit. */
+  textSurface?: WhatsAppTextSurface | undefined;
+  /** Core API 0.3.73: other plugins' text variable sets this text offers (integration-text.ts), e.g. `official.weather.forecast`. */
+  templateIntegrationSets?: string[] | undefined;
 }
 
 export interface ControlTemplateVariable extends TemplateConditionVariable {}

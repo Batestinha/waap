@@ -1,3 +1,4 @@
+import type { PluginTextVariableSet } from './integration-text';
 import type { z } from 'zod';
 import type { PluginOwnedDataDeclaration } from './owned-data';
 
@@ -34,6 +35,8 @@ export interface PluginServiceDeclaration {
   serviceId: string;
   description?: string | undefined;
   methods: PluginServiceMethodDeclaration[];
+  /** Core API 0.3.73: template variables this service fills for other plugins' texts (integration-text.ts). */
+  textVariableSets?: PluginTextVariableSet[] | undefined;
 }
 
 export interface PluginServiceCallContext {

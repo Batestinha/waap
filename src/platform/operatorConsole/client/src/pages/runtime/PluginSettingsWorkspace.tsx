@@ -1,4 +1,4 @@
-import type { PluginIntegrationSection } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
+import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { Alert, Button, Descriptions, Select, Space, Switch, Tabs, Typography } from 'antd';
 import { ChevronLeft, Package } from 'lucide-react';
 import type { ReactElement } from 'react';
@@ -84,7 +84,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
     const only = choices.length === 1 ? choices[0] : scopeRows.length === 1 ? scopeRows[0] : undefined;
     if (only) choose({ runtimeBindingId, scopeId: stringValue(only.id) }, { replace: true });
   }, [runtimeBindingId, scopeId, allowAccountDefault, scopes.data]);
-  const controls = useOptionalPageData<{ controls: ControlValueResponse[]; locale?: string; integrations?: PluginIntegrationSection[] }>(runtimeBindingId && validScope
+  const controls = useOptionalPageData<{ controls: ControlValueResponse[]; locale?: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }>(runtimeBindingId && validScope
     ? withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId, ...(scopeId ? { scopeId } : {}), pluginId }) : null, props.refreshKey, props.onAuthLost);
   const actions = useOperatorActionRunner(controls.reload, runtimeBindingId);
   const selectedSettings = useOptionalPageData<Record<string, unknown>>(
@@ -120,7 +120,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
           })} />
       </SettingRow> : null}
       {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
-        pluginId={pluginId} pluginName={props.page.title} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})}
+        pluginId={pluginId} pluginName={props.page.title} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})} {...(data.textVariableSets ? { textVariableSets: data.textVariableSets } : {})}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
         onChanged={() => {}} controls={data.controls} reloadControls={controls.reload} />}</AsyncBoundary>
         : !scopeId ? <EmptyState icon={<Package size={22} />} title="Choose where these settings apply" description="Plugins are set up separately for each Shared Settings entry, so each community can work its own way." /> : null}
