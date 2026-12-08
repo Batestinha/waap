@@ -129,6 +129,9 @@ function CompatibilityTargetSwitch(props: { sessionId: string; onAuthLost: () =>
   const path = '/api/v1/whatsapp-web/compatibility-target';
   type Targets = { targets: { sessionId: string; designated?: boolean; groupName?: string; groupChatId?: string; matches?: { displayName: string | null; chatId: string }[] }[] };
   const target = useOptionalPageData<Targets>(path, 0, props.onAuthLost);
+  // The release the live checks run on and, if one runs, the console release on top of it (docs/operator-console-release.md).
+  type Installed = { installed?: { revision: string | null; consoleRevision?: string | null } };
+  const installed = useOptionalPageData<Installed>('/api/v1/whatsapp-web/compatibility', 0, props.onAuthLost).data?.installed;
   const [saved, setSaved] = useState<Targets>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -147,6 +150,9 @@ function CompatibilityTargetSwitch(props: { sessionId: string; onAuthLost: () =>
     <label><Switch size="small" aria-label="Use this account for live compatibility checks"
       checked={Boolean(selected)} loading={saving} disabled={!target.data || target.loading || saving}
       onChange={enabled => void save(enabled)} /> Use this account for live compatibility checks</label>
+    {installed?.revision && <p><Typography.Text type="secondary">
+      Checks run on release {installed.revision.slice(0, 12)}{installed.consoleRevision ? `, console release ${installed.consoleRevision.slice(0, 12)}` : ''}.
+    </Typography.Text></p>}
     {selected && <p><label><Switch size="small" checked={Boolean(selected.designated)} loading={saving}
       aria-label="Dedicated fixture account" onChange={value => void save(true, undefined, value)} /> Dedicated fixture account</label></p>}
     {selected?.groupName && !selected.groupChatId && <Alert type="warning" message="Fixture group identity is unresolved."
