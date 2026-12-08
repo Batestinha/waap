@@ -8,7 +8,7 @@ import {
   type CarrierRuleBody,
   type QualifyingEvent,
   type RetentionTarget
-} from '../../telephony-protocol/src';
+} from '../../protocol/src';
 import type { StateStore, StoredProfile } from './store';
 
 /**

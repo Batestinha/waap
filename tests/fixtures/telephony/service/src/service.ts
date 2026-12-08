@@ -19,7 +19,7 @@ import {
   type RetentionTarget,
   type RuleOverrides,
   type TelephonyEvent
-} from '../../telephony-protocol/src';
+} from '../../protocol/src';
 import { AtChannel, type Port } from './at';
 import { EuiccError, type CardProfile, type Euicc } from './euicc';
 import { Modem, type ModemInfo } from './modem';

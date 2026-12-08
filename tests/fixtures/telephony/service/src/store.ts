@@ -18,7 +18,7 @@ import {
   type CarrierRule,
   type CarrierRuleBody,
   type TelephonyEvent
-} from '../../telephony-protocol/src';
+} from '../../protocol/src';
 
 /**
  * The sidecar's memory between restarts, one JSON file in the state volume, written whole and
@@ -72,7 +72,7 @@ const KEEP_CALLS = 500;
 const KEEP_EVENTS = 1000;
 
 export function profileIdOf(iccid: string): string {
-  return `p${createHash('sha256').update(`wabp-telephony-profile:${iccid}`).digest('hex').slice(0, 12)}`;
+  return `p${createHash('sha256').update(`telephony-profile:${iccid}`).digest('hex').slice(0, 12)}`;
 }
 
 export function newProfile(iccid: string, now: Date): StoredProfile {

@@ -116,12 +116,12 @@
       "id": "telephony",
       "title": "The bots' numbers on an eSIM card in a cellular modem: WhatsApp's SMS codes for onboarding, and prepaid number retention by carrier rules",
       "upstreams": ["cellular-modem"],
-      "paths": ["ops/telephony/**", "packages/telephony/**", "packages/telephony-protocol/**", "src/platform/telephony/**"],
-      "contract": "packages/telephony-protocol (protocol 1 over telephony.sock); TelephonyClient. A registration lease makes a number's profile the active one before the primary device asks WhatsApp for a code; the code is handed out once (GET /leases/:id/code). Carrier rules are data (PUT /carriers/:id), never code; the image ships only unconfirmed seeds. The hello schema is not strict, so a newer sidecar may add fields.",
+      "paths": ["packages/telephony-protocol/**", "src/platform/telephony/**", "tests/fixtures/telephony/**"],
+      "contract": "The telephony service lives in its own repository (Batestinha/telephony); the console is one of its consumers. packages/telephony-protocol (protocol 1 over telephony.sock), the console's copy of the service's protocol/; TelephonyClient; tests/fixtures/telephony holds the service the console is tested against. A registration lease makes a number's profile the active one before the primary device asks WhatsApp for a code; the code is handed out once (GET /leases/:id/code). Carrier rules are data (PUT /carriers/:id), never code; the image ships only unconfirmed seeds. The hello schema is not strict, so a newer sidecar may add fields.",
       "offlineSuites": [],
       "liveTests": [],
       "release": "sidecar",
-      "rollback": "Reactivate the previous sidecar image, or stop topomare-wabp-telephony: without the sidecar onboarding asks a person for WhatsApp's code, as before, and no retention runs (the console's Telephony page says the sidecar does not answer)."
+      "rollback": "Reactivate the previous telephony image, or stop the telephony service's unit: without the sidecar onboarding asks a person for WhatsApp's code, as before, and no retention runs (the console's Telephony page says the sidecar does not answer)."
     },
     {
       "id": "private-probes",

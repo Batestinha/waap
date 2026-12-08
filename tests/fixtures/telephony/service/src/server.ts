@@ -11,7 +11,7 @@ import {
   profilePatchSchema,
   retentionRunSchema,
   ussdRequestSchema
-} from '../../telephony-protocol/src';
+} from '../../protocol/src';
 import { ServiceError, type TelephonyService } from './service';
 
 const MAX_BODY = 32 * 1024;
