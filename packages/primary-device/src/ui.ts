@@ -150,6 +150,17 @@ export class Ui {
     return match && match[2] ? { user: Number(match[1]), component: match[2] } : null;
   }
 
+  /** Android's lock screen: whether it shows and whether it asks for a PIN, pattern or password. Null: not reported. */
+  async lockScreen(): Promise<LockScreen | null> {
+    const out = await this.adb.shell(['dumpsys', 'window', 'policy'], { timeoutMs: 15_000 });
+    return parseLockScreen(out.stdout);
+  }
+
+  /** Dismisses a lock screen that asks for nothing. Never call it on one that does: Android would ask for its PIN. */
+  async dismissLockScreen(): Promise<void> {
+    await this.adb.shellOk(['wm', 'dismiss-keyguard'], { timeoutMs: 15_000 });
+  }
+
   /**
    * Re-reads the screen until `probe` returns a value or the deadline passes. Probes see the
    * whole snapshot; a snapshot that fails (screen changing) counts as "not yet".
@@ -178,6 +189,22 @@ export class Ui {
 }
 
 export type ActResult = 'done' | 'refused' | 'no-match' | 'ambiguous';
+
+export interface LockScreen {
+  showing: boolean;
+  /** It asks for a PIN, pattern or password before it goes. */
+  secure: boolean;
+}
+
+/** The keyguard's state from `dumpsys window policy` (its KeyguardServiceDelegate section). */
+export function parseLockScreen(dump: string): LockScreen | null {
+  const section = /^( *)KeyguardServiceDelegate\n((?:\1 +\S.*\n?)*)/m.exec(dump);
+  if (!section) return null;
+  const value = (name: string) => new RegExp(`^ *${name}=(true|false)$`, 'm').exec(section[2] ?? '')?.[1];
+  const showing = value('showing');
+  const secure = value('secure');
+  return showing && secure ? { showing: showing === 'true', secure: secure === 'true' } : null;
+}
 
 function shortSelector(value: string): string {
   const tail = value.includes(':id/') ? value.split(':id/')[1] ?? value : value;

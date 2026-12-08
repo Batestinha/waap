@@ -343,6 +343,15 @@ account is on the device. Each account keeps its workspace as one of its four li
 
 - **Never use `lxc.cgroup2.devices.deny` in the Waydroid config.** On 12-05 one `c 81:* rwm` line
   turned the device policy into deny-all, and Android did not boot.
+- **SystemUI can come back with the lock screen up (12-08).** Mesa's allocator
+  (`android.hardware.graphics.allocator@4.0-service.minigbm_gbm_mesa`) aborted in `dri_flush` while SystemUI drew its
+  clipboard popup. SystemUI and the launcher died with it, and SystemUI restarted with the lock screen showing,
+  although the lock screen is off. While it shows, no app comes to the front, and every Primary open failed "WhatsApp
+  of Android user 0 did not come to the front". Journeys now dismiss a lock screen that asks for nothing
+  (`wm dismiss-keyguard`), journal it and start the app again. A lock screen that asks for a PIN is never dismissed;
+  the open fails and says so. Android 13 here has no `clipboard_overlay_enabled` flag, so the popup cannot be turned
+  off; the same Mesa stack also crashed the composer (12-06) and Business's renderer (12-08), so any drawing can
+  set this off.
 - **A fresh WhatsApp shows a "custom ROM" alert.** Journeys dismiss it with its second button (*Cancel*;
   *OK* in Business). Business titles it with its own `alertTitle` id, so the alert is known by its message.
 - **Both apps share view ids.** A journey reads only its own app's nodes, and starts the app again when BACK

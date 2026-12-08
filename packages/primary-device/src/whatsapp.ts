@@ -93,13 +93,29 @@ export class WhatsAppJourneys {
     return found as ScreenOf<K>;
   }
 
-  /** Brings the user's WhatsApp to the front and clears the overlays every fresh install shows. */
-  async open(androidUser: number): Promise<Screen> {
+  /** Starts the user's WhatsApp and reports whether it came to the front. */
+  private async startInFront(androidUser: number): Promise<boolean> {
     await this.ui.startApp(androidUser, this.app);
     await this.ui.pause(1_500);
     const top = await this.ui.topActivity();
-    if (!top || top.user !== androidUser || !top.component.startsWith(`${this.app.pkg}/`)) {
-      throw new JourneyError(`${this.app.label} of Android user ${androidUser} did not come to the front.`);
+    return !!top && top.user === androidUser && top.component.startsWith(`${this.app.pkg}/`);
+  }
+
+  /** Brings the user's WhatsApp to the front and clears the overlays every fresh install shows. */
+  async open(androidUser: number): Promise<Screen> {
+    if (!(await this.startInFront(androidUser))) {
+      // 12-08: a graphics crash took SystemUI down, and it came back with the lock screen up although the lock screen is
+      // off. Nothing comes to the front while it shows. One that asks for nothing is dismissed, as a person would swipe it.
+      const lock = await this.ui.lockScreen();
+      if (lock?.showing && lock.secure) {
+        throw new JourneyError(`${this.app.label} of Android user ${androidUser} did not come to the front: Android's lock screen asks for its PIN.`);
+      }
+      if (!lock?.showing || !(await this.dismissLockScreen())) {
+        throw new JourneyError(`${this.app.label} of Android user ${androidUser} did not come to the front.`);
+      }
+      if (!(await this.startInFront(androidUser))) {
+        throw new JourneyError(`${this.app.label} of Android user ${androidUser} did not come to the front after the lock screen went.`);
+      }
     }
     for (let i = 0; i < 4; i++) {
       const { screen } = await this.screen();
@@ -113,6 +129,19 @@ export class WhatsAppJourneys {
       await this.ui.pause(800);
     }
     return (await this.screen()).screen;
+  }
+
+  /** Dismisses a lock screen that asks for nothing; true once it is gone. */
+  private async dismissLockScreen(): Promise<boolean> {
+    await this.ui.dismissLockScreen();
+    for (let i = 0; i < 5; i++) {
+      await this.ui.pause(600);
+      if ((await this.ui.lockScreen())?.showing === false) {
+        this.log("Dismissed Android's lock screen, which asked for nothing, to bring WhatsApp to the front.");
+        return true;
+      }
+    }
+    return false;
   }
 
   private async clickPermission(choice: 'allow' | 'deny'): Promise<void> {

@@ -13,7 +13,7 @@ import { Inventory } from '../../../packages/primary-device/src/inventory';
 import { classify, ownNodes } from '../../../packages/primary-device/src/screens';
 import { createPrimaryDeviceServer, listen } from '../../../packages/primary-device/src/server';
 import { PrimaryDeviceService } from '../../../packages/primary-device/src/service';
-import { APPS, Ui, type UiNode } from '../../../packages/primary-device/src/ui';
+import { APPS, parseLockScreen, Ui, type UiNode } from '../../../packages/primary-device/src/ui';
 import { LINKED_DEVICE_NAMES, WhatsAppJourneys } from '../../../packages/primary-device/src/whatsapp';
 import type { Adb } from '../../../packages/primary-device/src/adb';
 
@@ -355,6 +355,71 @@ test("settings are reached from a page that reads as home, such as a community's
   const settings = await journeys.toSettings(0);
   assert.deepEqual(settings, { kind: 'settings', activeName: 'Test Bot 1' });
   assert.deepEqual(steps, ['id:menuitem_overflow', 'KEYCODE_BACK', 'KEYCODE_BACK', 'id:menuitem_overflow', 'id:menuitem_settings']);
+});
+
+// `dumpsys window policy` on the primary (Android 13, 12-08), around the keyguard's section.
+const WINDOW_POLICY = `      mSensor=null
+    KeyguardServiceDelegate
+      showing=false
+      showingAndNotOccluded=true
+      inputRestricted=false
+      occluded=false
+      secure=false
+      dreaming=false
+      systemIsReady=true
+      deviceHasKeyguard=true
+      enabled=true
+      KeyguardStateMonitor
+        mIsShowing=false
+        mSimSecure=false
+    Looper state:
+      showing=true
+      secure=true
+`;
+
+test("the lock screen is read from the keyguard's own section of the window policy", () => {
+  assert.deepEqual(parseLockScreen(WINDOW_POLICY), { showing: false, secure: false });
+  const shown = WINDOW_POLICY.replace('      showing=false', '      showing=true');
+  assert.deepEqual(parseLockScreen(shown), { showing: true, secure: false });
+  assert.deepEqual(parseLockScreen(shown.replace('      secure=false', '      secure=true')), { showing: true, secure: true });
+  assert.equal(parseLockScreen(WINDOW_POLICY.replace('KeyguardServiceDelegate', 'SomethingElse')), null);
+  assert.equal(parseLockScreen(WINDOW_POLICY.replace('      secure=false\n', '')), null);
+});
+
+test('a lock screen that asks for nothing is dismissed so WhatsApp can come to the front; one with a PIN is not', async () => {
+  // 12-08 19:16Z: a graphics allocator crash took SystemUI down; it came back with the lock screen up although the lock
+  // screen is off, and every Primary open failed "WhatsApp of Android user 0 did not come to the front".
+  const run = async (secure: boolean) => {
+    let locked = true;
+    const steps: string[] = [];
+    const notes: string[] = [];
+    const ui = {
+      startApp: async () => { steps.push('start'); },
+      pause: async () => undefined,
+      topActivity: async () => (locked ? null : { user: 0, component: 'com.whatsapp/.home.ui.HomeActivity' }),
+      lockScreen: async () => ({ showing: locked, secure }),
+      dismissLockScreen: async () => {
+        steps.push('dismiss');
+        if (!secure) locked = false;
+      },
+      waitFor: async <T>(probe: (all: UiNode[]) => T | null | undefined): Promise<T> => {
+        const value = probe([node('fab', '', { clickable: true }), node('conversations_row_contact_name', 'Chat A'),
+          node('menuitem_overflow', '', { desc: 'More options', clickable: true })]);
+        if (value === null || value === undefined) throw new Error('timed out');
+        return value;
+      }
+    };
+    const journeys = new WhatsAppJourneys(ui as unknown as Ui, undefined, (line) => notes.push(line));
+    const outcome = await journeys.open(0).then((screen) => screen.kind, (error: Error) => error.message);
+    return { outcome, steps, notes };
+  };
+  const swipe = await run(false);
+  assert.equal(swipe.outcome, 'home');
+  assert.deepEqual(swipe.steps, ['start', 'dismiss', 'start']);
+  assert.equal(swipe.notes.length, 1);
+  const pin = await run(true);
+  assert.match(pin.outcome, /did not come to the front: Android's lock screen asks for its PIN/);
+  assert.deepEqual(pin.steps, ['start']);
 });
 
 test("Business's offer to take over WhatsApp's account names its number; the transfer is progress; its permission asks read as such", () => {
