@@ -12,7 +12,7 @@ import { api, errorMessage, withQueryParams } from '../../api/client';
 import { queueControlMutation } from '../../api/controlMutations';
 
 type ControlLayout = {
-  groups?: Array<{ title: string; collapsed?: boolean; ids: string[] }>;
+  groups?: Array<{ title: string; collapsed?: boolean; description?: string; ids: string[] }>;
   presets?: Array<{ id: string; label: string; description: string; values: Record<string, unknown> }>;
   presetActionId?: string;
 };
@@ -77,17 +77,17 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
     {groups ? groups.map((group) => {
       const rows = controls.filter((control) => group.ids.includes(control.descriptor.id));
       return group.collapsed
-        ? <CollapsibleSection key={group.title} title={group.title}>{form(rows)}</CollapsibleSection>
+        ? <CollapsibleSection key={group.title} title={group.title} description={group.description}>{form(rows)}</CollapsibleSection>
         : <Section key={group.title} title={group.title}>{form(rows)}</Section>;
     }) : <Section>{form(controls)}</Section>}
   </>;
 }
 
-function CollapsibleSection(props: { title: string; children: ReactElement }): ReactElement {
+function CollapsibleSection(props: { title: string; description?: string | undefined; children: ReactElement }): ReactElement {
   const [open, setOpen] = useState(false);
   return <Section className="collapsible-section" title={<button type="button" className="section-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
     {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}{props.title}
-  </button>} description={open ? undefined : 'Fine-tuning for unusual cases. The presets above set these for you.'}>
+  </button>} description={open ? undefined : props.description ?? 'Fine-tuning for unusual cases. The presets above set these for you.'}>
     {open ? props.children : null}
   </Section>;
 }

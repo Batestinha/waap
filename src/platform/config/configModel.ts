@@ -22,12 +22,20 @@ import {
 import {
   DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
   HUMAN_PACE_PRIVATE_KEYS,
-  PRIVATE_MESSAGE_SAFETY_BOUNDS,
   PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES,
   presetForPrivatePolicy,
   validatePrivateMessageSafetyPolicy,
   type PrivateMessageSafetyPolicy
 } from '../transport/privateMessageSafety';
+import {
+  clampToTrafficLimits,
+  DEFAULT_TRAFFIC_LIMITS,
+  STRUCTURAL_TRAFFIC_LIMITS,
+  TRAFFIC_LIMITS_SETTING_KEY,
+  trafficLimitsFromSetting,
+  validateTrafficLimitsSetting,
+  type TrafficLimits
+} from '../transport/trafficLimits';
 import { nativeControlPolicyFromSetting, type NativeControlPolicy } from '../whatsappControls/nativeControlPolicy';
 
 export const CHAT_ARCHIVE_POLICY_SETTING_KEY = 'chatArchive.policy';
@@ -153,32 +161,23 @@ const chatArchivePolicySchema = z.object({
 
 const chatArchivePolicyInputSchema = chatArchivePolicySchema.strict();
 
-const groupControlGovernorPolicySchema = z.object({
-  mutationSpacingMs: z.number().int().min(250).max(60_000).optional(),
-  readSpacingMs: z.number().int().min(50).max(10_000).optional(),
-  spacingJitterMs: z.number().int().min(0).max(10_000).optional(),
-  baseCooldownMs: z.number().int().min(1_000).max(3_600_000).optional(),
-  maxCooldownMs: z.number().int().min(1_000).max(86_400_000).optional(),
-  cooldownJitterMs: z.number().int().min(0).max(60_000).optional(),
-  strikeResetAfterMs: z.number().int().min(60_000).max(86_400_000).optional(),
-  maxEligibilityWaitMs: z.number().int().min(0).max(60_000).optional(),
-  // Human pace (Core API 0.3.61): never above the Standard budgets' double.
-  mutationsPerHour: z.number().int().min(1).max(120).optional(),
-  mutationsPerDay: z.number().int().min(1).max(800).optional(),
-  readsPerHour: z.number().int().min(1).max(1_800).optional()
-}).strict();
+// 12-08: only what keeps a value meaningful is checked here; how far each may go is the account's traffic limits
+// (`transport.trafficLimits`), which every policy read clamps into.
+function structuralPolicySchema<K extends string>(bounds: Record<K, { min: number; max: number }>) {
+  return z.object(Object.fromEntries((Object.entries(bounds) as Array<[K, { min: number; max: number }]>)
+    .map(([key, range]) => [key, z.number().int().min(range.min).max(range.max).optional()])) as Record<K, z.ZodOptional<z.ZodNumber>>).strict();
+}
 
-const privateMessageSafetyPolicySchema = z.object(Object.fromEntries(
-  (Object.entries(PRIVATE_MESSAGE_SAFETY_BOUNDS) as Array<[keyof PrivateMessageSafetyPolicy, { min: number; max: number }]>)
-    .map(([key, bounds]) => [key, z.number().int().min(bounds.min).max(bounds.max).optional()])
-) as Record<keyof PrivateMessageSafetyPolicy, z.ZodOptional<z.ZodNumber>>).strict();
+const groupControlGovernorPolicySchema = structuralPolicySchema(STRUCTURAL_TRAFFIC_LIMITS.groupControlGovernor);
+
+const privateMessageSafetyPolicySchema = structuralPolicySchema(STRUCTURAL_TRAFFIC_LIMITS.privateMessageSafety);
 
 /**
- * Missing values take the conservative defaults; values outside the hard bounds are refused. The human-pace
- * budgets (Core API 0.3.61) missing from a policy saved before them take the values of the preset it was saved
- * from, so an account on Cautious stays on Cautious.
+ * Missing values take the conservative defaults. The human-pace budgets (Core API 0.3.61) missing from a policy saved
+ * before them take the values of the preset it was saved from, so an account on Cautious stays on Cautious. 12-08: every
+ * value is then moved into the account's traffic limits (the defaults unless given).
  */
-export function privateMessageSafetyPolicyFromSetting(value: unknown): PrivateMessageSafetyPolicy {
+export function privateMessageSafetyPolicyFromSetting(value: unknown, limits: TrafficLimits = DEFAULT_TRAFFIC_LIMITS): PrivateMessageSafetyPolicy {
   const configured = isRecord(value) ? privateMessageSafetyPolicySchema.parse(value) : {};
   const preset = PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES[presetForPrivatePolicy({
     firstContactsPerDay: configured.firstContactsPerDay ?? DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY.firstContactsPerDay
@@ -188,7 +187,10 @@ export function privateMessageSafetyPolicyFromSetting(value: unknown): PrivateMe
   for (const [key, entry] of Object.entries(configured) as Array<[keyof PrivateMessageSafetyPolicy, number | undefined]>) {
     if (entry !== undefined) policy[key] = entry;
   }
-  return validatePrivateMessageSafetyPolicy(policy);
+  const clamped = clampToTrafficLimits(validatePrivateMessageSafetyPolicy(policy), limits.privateMessageSafety);
+  // Limits never make the policy contradict itself: the longest pause is at least the first.
+  clamped.maxThrottlePauseMs = Math.max(clamped.maxThrottlePauseMs, clamped.throttlePauseMs);
+  return validatePrivateMessageSafetyPolicy(clamped);
 }
 
 const readReceiptPolicySchema = z.object({
@@ -198,11 +200,11 @@ const readReceiptPolicySchema = z.object({
 
 const DEFAULT_RUNTIME_CONFIG_HOT_CACHE_TTL_MS = 5_000;
 
-export function groupControlGovernorPolicyFromSetting(value: unknown): GroupControlGovernorPolicy {
+export function groupControlGovernorPolicyFromSetting(value: unknown, limits: TrafficLimits = DEFAULT_TRAFFIC_LIMITS): GroupControlGovernorPolicy {
   const configured = isRecord(value)
     ? groupControlGovernorPolicySchema.parse(value)
     : {};
-  return validateGroupControlGovernorPolicy({
+  const saved = validateGroupControlGovernorPolicy({
     mutationSpacingMs: configured.mutationSpacingMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs,
     readSpacingMs: configured.readSpacingMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.readSpacingMs,
     spacingJitterMs: configured.spacingJitterMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.spacingJitterMs,
@@ -213,6 +215,10 @@ export function groupControlGovernorPolicyFromSetting(value: unknown): GroupCont
     maxEligibilityWaitMs: configured.maxEligibilityWaitMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.maxEligibilityWaitMs,
     ...groupControlBudgetsFor(configured)
   });
+  // 12-08: moved into the account's traffic limits; the longest cooldown stays at least the first.
+  const clamped = clampToTrafficLimits(saved, limits.groupControlGovernor);
+  clamped.maxCooldownMs = Math.max(clamped.maxCooldownMs, clamped.baseCooldownMs);
+  return validateGroupControlGovernorPolicy(clamped);
 }
 
 /**
@@ -246,12 +252,14 @@ export function readReceiptPolicyFromSetting(value: unknown): ReadReceiptPolicy 
 export function validateRuntimeSettingValue(key: string, value: unknown): void {
   if (key === 'chatArchive.notice') z.object({ archiveUrl: chatArchiveNoticeUrlSchema }).strict().parse(value);
   if (key === CHAT_ARCHIVE_POLICY_SETTING_KEY) chatArchivePolicyInputSchema.parse(value);
+  // The policies are checked as saved (no clamping); the console checks each value against the account's limits.
   if (key === GROUP_CONTROL_GOVERNOR_SETTING_KEY) {
-    groupControlGovernorPolicyFromSetting(value);
+    groupControlGovernorPolicyFromSetting(value, STRUCTURAL_TRAFFIC_LIMITS);
   }
   if (key === PRIVATE_MESSAGE_SAFETY_SETTING_KEY) {
-    privateMessageSafetyPolicyFromSetting(value);
+    privateMessageSafetyPolicyFromSetting(value, STRUCTURAL_TRAFFIC_LIMITS);
   }
+  if (key === TRAFFIC_LIMITS_SETTING_KEY) validateTrafficLimitsSetting(value);
   if (key === READ_RECEIPT_POLICY_SETTING_KEY) {
     readReceiptPolicyFromSetting(value);
   }
@@ -408,8 +416,14 @@ export class RuntimeConfigService {
   }
 
   async privateMessageSafetyPolicy(): Promise<PrivateMessageSafetyPolicy> {
-    const setting = await this.findSetting(PRIVATE_MESSAGE_SAFETY_SETTING_KEY);
-    return privateMessageSafetyPolicyFromSetting(setting?.valueJson);
+    const [setting, limits] = await Promise.all([this.findSetting(PRIVATE_MESSAGE_SAFETY_SETTING_KEY), this.trafficLimits()]);
+    return privateMessageSafetyPolicyFromSetting(setting?.valueJson, limits);
+  }
+
+  /** 12-08: this account's traffic limits (or the platform's), the defaults where none are set or one is unusable. */
+  async trafficLimits(): Promise<TrafficLimits> {
+    const setting = await this.findSetting(TRAFFIC_LIMITS_SETTING_KEY);
+    return trafficLimitsFromSetting(setting?.valueJson);
   }
 
   /** Cached like the group-control policy; an unreadable setting keeps the conservative defaults. */
@@ -434,8 +448,8 @@ export class RuntimeConfigService {
   }
 
   async groupControlGovernorPolicy(): Promise<GroupControlGovernorPolicy> {
-    const setting = await this.findSetting(GROUP_CONTROL_GOVERNOR_SETTING_KEY);
-    return groupControlGovernorPolicyFromSetting(setting?.valueJson);
+    const [setting, limits] = await Promise.all([this.findSetting(GROUP_CONTROL_GOVERNOR_SETTING_KEY), this.trafficLimits()]);
+    return groupControlGovernorPolicyFromSetting(setting?.valueJson, limits);
   }
 
   async cachedGroupControlGovernorPolicy(): Promise<GroupControlGovernorPolicy> {

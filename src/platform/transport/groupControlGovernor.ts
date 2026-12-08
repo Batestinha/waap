@@ -1,4 +1,5 @@
 import type { RoutedTransportMethodName } from './capabilities';
+import type { TrafficLimitBounds } from './trafficLimitBounds';
 import {
   GROUP_CONTROL_COOLDOWN_STORE_OPERATION_TIMEOUT_MS,
   GROUP_CONTROL_COOLDOWN_STORE_RETRY_BACKOFF_MS,
@@ -168,6 +169,24 @@ export const DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY = {
   mutationsPerDay: 400,
   readsPerHour: 900
 } as const satisfies GroupControlGovernorPolicy;
+
+/**
+ * The default traffic limits of the group-control policy: how low or high each value may be set for an account until
+ * its traffic limits (`transport.trafficLimits`) say otherwise. Budgets at most double Standard's (Core API 0.3.61).
+ */
+export const GROUP_CONTROL_GOVERNOR_DEFAULT_LIMITS: Record<keyof GroupControlGovernorPolicy, TrafficLimitBounds> = {
+  mutationSpacingMs: { min: 250, max: 60_000 },
+  readSpacingMs: { min: 50, max: 10_000 },
+  spacingJitterMs: { min: 0, max: 10_000 },
+  baseCooldownMs: { min: 1_000, max: 3_600_000 },
+  maxCooldownMs: { min: 1_000, max: 86_400_000 },
+  cooldownJitterMs: { min: 0, max: 60_000 },
+  strikeResetAfterMs: { min: 60_000, max: 86_400_000 },
+  maxEligibilityWaitMs: { min: 0, max: 60_000 },
+  mutationsPerHour: { min: 1, max: 120 },
+  mutationsPerDay: { min: 1, max: 800 },
+  readsPerHour: { min: 1, max: 1_800 }
+};
 
 export interface GroupControlGovernorClock {
   now(): number;

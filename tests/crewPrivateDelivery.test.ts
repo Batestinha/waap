@@ -31,7 +31,9 @@ function setup(input: { duties?: string[]; workerState?: string; contactsOf?: Re
     botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === CREWS_SETTING_KEY ? { valueJson: crews } : null) },
     runtimeBinding: { findMany: vi.fn(async () => [{ id: TB1.bindingId, whatsAppAccountId: TB1.accountId, whatsAppSession: { state: input.workerState ?? 'READY' } }]) },
     runtimeSetting: { findUnique: vi.fn(async ({ where }: { where: { whatsAppAccountId_key: { key: string } } }) =>
-      where.whatsAppAccountId_key.key === 'transport.privateMessageSafety' ? { valueJson: policy } : null) },
+      where.whatsAppAccountId_key.key === 'transport.privateMessageSafety' ? { valueJson: policy } : null),
+      // No platform-wide rows: the traffic limits (read with each policy) stay at their defaults.
+      findFirst: vi.fn(async () => null) },
     waMessage: { findFirst: vi.fn(async ({ where }: { where: { runtimeBindingId: string; chatId: string } }) =>
       (input.contactsOf?.[where.runtimeBindingId] ?? []).includes(where.chatId) ? { id: 'm' } : null) },
     outboxMessage: {

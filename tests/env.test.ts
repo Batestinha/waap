@@ -551,9 +551,13 @@ describe('runtime env loading', () => {
     let now = 1_000;
     let mutationSpacingMs = 2_500;
     const runtimeSetting = {
-      findUnique: vi.fn(async () => ({ valueJson: { mutationSpacingMs } })),
-      findFirst: vi.fn()
+      findUnique: vi.fn(async ({ where }: { where: { whatsAppAccountId_key: { key: string } } }) =>
+        where.whatsAppAccountId_key.key === 'transport.groupControlGovernor' ? { valueJson: { mutationSpacingMs } } : null),
+      findFirst: vi.fn(async () => null)
     };
+    // The policy and its traffic limits are read together, once per cache window.
+    const policyReads = () => runtimeSetting.findUnique.mock.calls
+      .filter(([{ where }]) => where.whatsAppAccountId_key.key === 'transport.groupControlGovernor').length;
     const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a', undefined, {
       hotCacheTtlMs: 1_000,
       now: () => now
@@ -562,11 +566,13 @@ describe('runtime env loading', () => {
     await expect(service.cachedGroupControlGovernorPolicy()).resolves.toMatchObject({ mutationSpacingMs: 2_500 });
     mutationSpacingMs = 4_000;
     await expect(service.cachedGroupControlGovernorPolicy()).resolves.toMatchObject({ mutationSpacingMs: 2_500 });
-    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(1);
+    expect(policyReads()).toBe(1);
+    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(2);
 
     now = 2_001;
     await expect(service.cachedGroupControlGovernorPolicy()).resolves.toMatchObject({ mutationSpacingMs: 4_000 });
-    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(2);
+    expect(policyReads()).toBe(2);
+    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(4);
   });
 
   it('rejects account group-control policy that disables preventive mutation spacing', async () => {

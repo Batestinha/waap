@@ -5,6 +5,11 @@ import { NATIVE_CONTROL_TYPES } from '../whatsappControls/nativeControlPolicy';
 export const TRAFFIC_PRESET_ACTION = 'group-control-traffic.apply-preset';
 export const TRAFFIC_CONTROL_PREFIX = 'runtime.transport.groupControlGovernor.';
 export const PRIVATE_MESSAGE_CONTROL_PREFIX = 'runtime.transport.privateMessageSafety.';
+/** 12-08: each traffic setting's lowest and highest allowed value, `<prefix><policy>.<key>.min|max`. */
+export const TRAFFIC_LIMIT_CONTROL_PREFIX = 'runtime.transport.trafficLimits.';
+const limitIds = (policy: 'groupControlGovernor' | 'privateMessageSafety', keys: readonly string[]) =>
+  keys.flatMap((key) => ['max', 'min'].map((end) => `${TRAFFIC_LIMIT_CONTROL_PREFIX}${policy}.${key}.${end}`));
+const LIMITS_DESCRIPTION = 'How far each setting above may go for this account. Beyond the defaults, WABP may use WhatsApp faster than a person would; every change asks first.';
 export const READ_RECEIPT_CONTROL_IDS = [
   'runtime.transport.readReceipts.groups',
   'runtime.transport.readReceipts.privateChats'
@@ -45,7 +50,14 @@ export const TRAFFIC_CONTROL_LAYOUT = {
     { title: 'Private messages', ids: ['firstContactsPerDay', 'firstContactSpacingMs', 'messagesPerFirstContactPerDay', 'newChatMessagesPerHour',
       'privateMessagesPerHour', 'peopleMessagedPerHour', 'peopleMessagedPerDay'].map((key) => PRIVATE_MESSAGE_CONTROL_PREFIX + key) },
     { title: 'Group messages', ids: ['groupMessageSpacingMs', 'groupMessagesPerHour', 'groupMessagesPerDay'].map((key) => PRIVATE_MESSAGE_CONTROL_PREFIX + key) },
-    { title: 'Private messages, advanced', collapsed: true, ids: ['privateSpacingMs', 'spacingJitterMs', 'throttlePauseMs', 'maxThrottlePauseMs', 'strikeResetAfterMs', 'requesterWindowMs', 'maxInlineWaitMs'].map((key) => PRIVATE_MESSAGE_CONTROL_PREFIX + key) }
+    { title: 'Private messages, advanced', collapsed: true, ids: ['privateSpacingMs', 'spacingJitterMs', 'throttlePauseMs', 'maxThrottlePauseMs', 'strikeResetAfterMs', 'requesterWindowMs', 'maxInlineWaitMs'].map((key) => PRIVATE_MESSAGE_CONTROL_PREFIX + key) },
+    { title: 'Limits: group changes and lookups', collapsed: true, description: LIMITS_DESCRIPTION, ids: limitIds('groupControlGovernor', ['mutationsPerHour',
+      'mutationsPerDay', 'readsPerHour', 'mutationSpacingMs', 'readSpacingMs', 'baseCooldownMs', 'spacingJitterMs', 'maxCooldownMs', 'cooldownJitterMs',
+      'strikeResetAfterMs', 'maxEligibilityWaitMs']) },
+    { title: 'Limits: messages', collapsed: true, description: LIMITS_DESCRIPTION, ids: limitIds('privateMessageSafety', ['firstContactsPerDay',
+      'firstContactSpacingMs', 'messagesPerFirstContactPerDay', 'newChatMessagesPerHour', 'privateMessagesPerHour', 'peopleMessagedPerHour',
+      'peopleMessagedPerDay', 'groupMessageSpacingMs', 'groupMessagesPerHour', 'groupMessagesPerDay', 'privateSpacingMs', 'spacingJitterMs',
+      'throttlePauseMs', 'maxThrottlePauseMs', 'strikeResetAfterMs', 'requesterWindowMs', 'maxInlineWaitMs', 'newcomersPerDay', 'newcomerWindowMs']) }
   ],
   presets: TRAFFIC_PRESETS.map(({ values, privateValues, ...preset }) => ({
     ...preset,

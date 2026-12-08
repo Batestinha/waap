@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import Redis from 'ioredis';
 import { findTransportRateLimitError } from './transportErrors';
+import { structuralTrafficBounds, type TrafficLimitBounds } from './trafficLimitBounds';
 
 /**
  * Account-wide limits on private messages, enforced for every sender at the transport router.
@@ -144,7 +145,11 @@ export function presetForPrivatePolicy(policy: Pick<PrivateMessageSafetyPolicy, 
 }
 
 /** Hard bounds for operator-edited values: no setting can make the account fast. */
-export const PRIVATE_MESSAGE_SAFETY_BOUNDS: Record<keyof PrivateMessageSafetyPolicy, { min: number; max: number }> = {
+/**
+ * The default traffic limits of private and group message safety: how low or high each value may be set for an account
+ * until its traffic limits (`transport.trafficLimits`) say otherwise.
+ */
+export const PRIVATE_MESSAGE_SAFETY_DEFAULT_LIMITS: Record<keyof PrivateMessageSafetyPolicy, TrafficLimitBounds> = {
   firstContactsPerDay: { min: 0, max: 20 },
   firstContactSpacingMs: { min: 5 * MINUTE, max: DAY },
   messagesPerFirstContactPerDay: { min: 1, max: 5 },
@@ -166,8 +171,11 @@ export const PRIVATE_MESSAGE_SAFETY_BOUNDS: Record<keyof PrivateMessageSafetyPol
   groupMessagesPerDay: { min: 1, max: 800 }
 };
 
+const PRIVATE_MESSAGE_SAFETY_STRUCTURAL_BOUNDS = structuralTrafficBounds(PRIVATE_MESSAGE_SAFETY_DEFAULT_LIMITS);
+
+/** Only what keeps the policy meaningful (whole numbers, timer-sized); how far each value may go is the traffic limits'. */
 export function validatePrivateMessageSafetyPolicy(policy: PrivateMessageSafetyPolicy): PrivateMessageSafetyPolicy {
-  for (const [key, bounds] of Object.entries(PRIVATE_MESSAGE_SAFETY_BOUNDS) as Array<[keyof PrivateMessageSafetyPolicy, { min: number; max: number }]>) {
+  for (const [key, bounds] of Object.entries(PRIVATE_MESSAGE_SAFETY_STRUCTURAL_BOUNDS) as Array<[keyof PrivateMessageSafetyPolicy, TrafficLimitBounds]>) {
     const value = policy[key];
     if (!Number.isInteger(value) || value < bounds.min || value > bounds.max) {
       throw new Error(`Private message safety ${key} must be an integer from ${bounds.min} to ${bounds.max}.`);

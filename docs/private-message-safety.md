@@ -55,7 +55,8 @@ table above.
   bot's own address).
 - A policy saved before 0.3.61 has none of these budgets; it gets the ones of the preset it was saved
   from (told by its first-contact limit and its change spacing), not Standard's.
-- Every budget is editable per account within hard bounds of at most double Standard's.
+- Every budget is editable per account within its traffic limits, by default at most double Standard's (see
+  [Traffic limits](#traffic-limits)).
 
 ## Defaults: Standard
 
@@ -69,9 +70,31 @@ Very slow on purpose: a slow bot is better than a restricted one.
   pause, up to 24 hours.
 
 The Cautious and Extra cautious presets on Settings → **Delivery** (formerly the Traffic policy page) are slower still: 2 and 1 first
-contacts a day. Every value is editable per account within hard bounds, for example at most 20 first
-contacts a day, so no setting makes the account fast. `firstContactsPerDay: 0` stops first contacts
-entirely, which suits a recently restricted account.
+contacts a day. Every value is editable per account within its traffic limits, by default for example at
+most 20 first contacts a day, so no setting makes the account fast until someone raises a limit.
+`firstContactsPerDay: 0` stops first contacts entirely, which suits a recently restricted account.
+
+## Traffic limits
+
+How low or high each traffic setting may be set (group pacing and budgets, private and group message
+limits) is itself a setting of the account, not code (12-08). The runtime setting `transport.trafficLimits`
+holds a lowest and highest allowed value per setting; a platform-wide row (no account) is the fallback, and
+anything missing is the default limit, which is the bound the code had before:
+
+```json
+{ "groupControlGovernor": { "readsPerHour": { "max": 3600 } }, "privateMessageSafety": { "firstContactsPerDay": { "max": 5 } } }
+```
+
+- The console shows them on the traffic page, collapsed under **Limits: group changes and lookups** and
+  **Limits: messages**: "Lookups per hour: highest allowed", and so on. Each change asks first and is
+  audited, because beyond the defaults the account may use WhatsApp faster than a person would.
+- Each traffic setting's control offers only values inside its account's limits, and a limit's lowest can't
+  pass its highest.
+- Every read of a policy, in the bots and in the console, moves each value into its limits. A limit lowered
+  below a saved value wins: the setting reads as the limit, with a warning, until the limit is raised again.
+- What stays in code is only what keeps a value meaningful: whole numbers up to 2,147,483,647 (the longest
+  delay a timer holds), and 0 only where 0 already meant none or no wait. A limits row the bots can't use
+  never stops traffic: the unusable bound keeps its default.
 
 ## What a held message does
 

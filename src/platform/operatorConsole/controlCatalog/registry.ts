@@ -36,7 +36,9 @@ import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeReso
 import { defaultCommunityAnnouncementGroupWidForScope } from '../../governance/groups/communityAnnouncementDefaults';
 import { OperatorConsoleOperationsService } from '../operationsService';
 import { builtinActions } from './builtinActions';
-import { builtinControls } from './builtinControls';
+import { builtinControls, TRAFFIC_LIMITED_SETTING_KEYS } from './builtinControls';
+import { TRAFFIC_LIMITS_SETTING_KEY, trafficLimitsFromSetting, type TrafficLimitPolicy, type TrafficLimits } from '../../transport/trafficLimits';
+import type { TrafficLimitBounds } from '../../transport/trafficLimitBounds';
 import { pluginPackageControlDescriptors } from './pluginPackageControls';
 import { installedPluginPanelDescriptors } from './installedPluginPanels';
 import type {
@@ -116,6 +118,8 @@ const PLATFORMS = [
 export class ControlCatalogService {
   private readonly appConfig: AppConfig;
   private readonly staticControls: ControlDescriptor[];
+  /** 12-08: each account's traffic limits, kept a second: the traffic page reads some 90 controls at once. */
+  private readonly trafficLimitsCache = new Map<string, { expiresAtMs: number; value: Promise<TrafficLimits> }>();
   private readonly actions: ActionDescriptor[];
   private readonly operations: ControlCatalogServiceDeps['operations'];
   private readonly translationProvider: TranslationProvider | undefined;
@@ -263,11 +267,15 @@ export class ControlCatalogService {
   }
 
   async patchControlWithResult(id: string, body: unknown): Promise<ControlPatchMutationResult> {
-    const descriptor = await this.getControlDescriptor(id);
+    let descriptor = await this.getControlDescriptor(id);
     if (!descriptor.configurable) {
       throw httpError(400, `Control ${id} is not configurable.`);
     }
     const patch = controlPatchSchema.parse(body) satisfies PatchControlInput;
+    // 12-08: a traffic setting or traffic limit is checked against this account's limits, not the catalog's defaults.
+    if (descriptor.storage.kind === 'runtime-setting' && isTrafficLimitedKey(descriptor.storage.key)) {
+      descriptor = (await this.limitedDescriptor(descriptor, (await this.runtimeControlContext(patch)).whatsAppAccountId)).descriptor;
+    }
     if (patch.translateFromSource && !patch.fieldPath) throw httpError(400, 'Automatic translation requires a source text field edit.');
     if (patch.sourceLocale && (!patch.translateFromSource || !patch.fieldPath || descriptor.storage.kind !== 'plugin-scope-config')) {
       throw httpError(400, 'An original language requires a saved template field edit.');
@@ -498,8 +506,16 @@ export class ControlCatalogService {
     const configured = isRecord(setting?.valueJson) ? setting.valueJson : {};
     const dbOverride = getPath(configured, descriptor.storage.path);
     const fallback = descriptor.defaultValue;
-    const effective = dbOverride ?? fallback;
-    return this.valueResponse(descriptor, effective, dbOverride !== undefined ? 'db' : 'default', {
+    const saved = dbOverride ?? fallback;
+    // 12-08: the value the bot uses is the saved one moved into this account's traffic limits.
+    const limited = isTrafficLimitedKey(descriptor.storage.key)
+      ? await this.limitedDescriptor(descriptor, runtime.whatsAppAccountId) : { descriptor };
+    const shown = limited.descriptor;
+    const effective = limited.bounds && typeof saved === 'number' ? Math.min(limited.bounds.max, Math.max(limited.bounds.min, saved)) : saved;
+    const outside = effective !== saved
+      ? [`Saved as ${String(saved)}; this account’s traffic limits make it ${String(effective)} until they change.`] : [];
+    return this.valueResponse(shown, effective, dbOverride !== undefined ? 'db' : 'default', {
+      validationWarnings: [...validationWarnings(shown, effective), ...outside],
       dbOverride,
       lastChanged: setting ? {
         updatedAt: setting.updatedAt.toISOString(),
@@ -890,6 +906,8 @@ export class ControlCatalogService {
         });
       }
     });
+    // After the commit, so the next read can't keep the limits from before it.
+    if (entries.some((entry) => entry.key === TRAFFIC_LIMITS_SETTING_KEY)) this.trafficLimitsCache.delete(runtime.whatsAppAccountId);
   }
 
   private async patchBotSetting(descriptor: ControlDescriptor, value: unknown): Promise<void> {
@@ -1266,6 +1284,35 @@ export class ControlCatalogService {
     };
   }
 
+  /** 12-08: this account's traffic limits (or the platform's), the defaults where none are set. */
+  private accountTrafficLimits(whatsAppAccountId: string): Promise<TrafficLimits> {
+    const cached = this.trafficLimitsCache.get(whatsAppAccountId);
+    if (cached && cached.expiresAtMs > Date.now()) return cached.value;
+    const value = this.findRuntimeSetting(TRAFFIC_LIMITS_SETTING_KEY, whatsAppAccountId)
+      .then((setting) => trafficLimitsFromSetting(setting?.valueJson));
+    this.trafficLimitsCache.set(whatsAppAccountId, { expiresAtMs: Date.now() + 1_000, value });
+    value.catch(() => this.trafficLimitsCache.delete(whatsAppAccountId));
+    return value;
+  }
+
+  /**
+   * 12-08: a traffic setting's control takes its account's limits as its lowest and highest value; a limit's lowest
+   * can't pass its highest, nor the other way round. `bounds` is what the bots clamp the setting into.
+   */
+  private async limitedDescriptor(descriptor: ControlDescriptor, whatsAppAccountId: string): Promise<{ descriptor: ControlDescriptor; bounds?: TrafficLimitBounds }> {
+    if (descriptor.storage.kind !== 'runtime-setting' || descriptor.schema.type !== 'number') return { descriptor };
+    const limits = await this.accountTrafficLimits(whatsAppAccountId);
+    const policy = TRAFFIC_LIMITED_SETTING_KEYS[descriptor.storage.key];
+    if (policy) {
+      const bounds = (limits[policy] as Record<string, TrafficLimitBounds>)[descriptor.storage.path];
+      return bounds ? { descriptor: { ...descriptor, schema: { ...descriptor.schema, min: bounds.min, max: bounds.max } }, bounds } : { descriptor };
+    }
+    const [limitPolicy, key, end] = descriptor.storage.path.split('.');
+    const pair = limits[limitPolicy as TrafficLimitPolicy] ? (limits[limitPolicy as TrafficLimitPolicy] as Record<string, TrafficLimitBounds>)[key ?? ''] : undefined;
+    if (!pair) return { descriptor };
+    return { descriptor: { ...descriptor, schema: end === 'min' ? { ...descriptor.schema, max: pair.max } : { ...descriptor.schema, min: pair.min } } };
+  }
+
   private async findRuntimeSetting(
     key: string,
     whatsAppAccountId: string,
@@ -1294,6 +1341,10 @@ export class ControlCatalogService {
   private envPath(envFile: string): string {
     return `${this.config.runtimeRoot ?? this.config.repoRoot}/${envFile}`;
   }
+}
+
+function isTrafficLimitedKey(key: string): boolean {
+  return key === TRAFFIC_LIMITS_SETTING_KEY || Object.hasOwn(TRAFFIC_LIMITED_SETTING_KEYS, key);
 }
 
 function runtimeSettingDescription(key: string): string {

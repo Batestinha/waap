@@ -150,7 +150,8 @@ describe('private message safety decisions', () => {
     expect(privateMessageSafetyPolicyFromSetting({ firstContactsPerDay: 1 })).toEqual({ ...policy, firstContactsPerDay: 1,
       privateMessagesPerHour: extra.privateMessagesPerHour, peopleMessagedPerHour: extra.peopleMessagedPerHour, peopleMessagedPerDay: extra.peopleMessagedPerDay,
       groupMessageSpacingMs: extra.groupMessageSpacingMs, groupMessagesPerHour: extra.groupMessagesPerHour, groupMessagesPerDay: extra.groupMessagesPerDay });
-    expect(() => privateMessageSafetyPolicyFromSetting({ firstContactsPerDay: 500 })).toThrow();
+    // 12-08: above the account's traffic limit (20 unless raised) a value is clamped, not refused; see trafficLimits.test.ts.
+    expect(privateMessageSafetyPolicyFromSetting({ firstContactsPerDay: 500 }).firstContactsPerDay).toBe(20);
     expect(() => privateMessageSafetyPolicyFromSetting({ privateSpacingMs: 0 })).toThrow();
   });
 });
