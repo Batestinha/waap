@@ -63,7 +63,8 @@ Changes, made for WABP's primary device in December 2026:
 - renamed: module id silver_rabbit, data in /data/adb/silver_rabbit;
 - built for x86_64 and x86 (zygisk/x86_64.so, zygisk/x86.so), with the property-backend decoder, which reads AArch64
   machine code, turned off there so that the existing in-place copy-on-write fallback is used;
-- a random device for every user app that config.toml does not name, picked by the companion
+- a random device for the apps use.toml's [random] apps names (any installed package that runs
+  as an app's uid), or for every user app, that config.toml does not name, picked by the companion
   when the app's first process starts and kept in random.json; an app whose random device
   cannot be applied in full does not start;
 - each spoofed app gets private copies of the property files and build.prop files in a mount

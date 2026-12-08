@@ -1,11 +1,14 @@
 # Silver Rabbit on the primary device
 
-Silver Rabbit is a Zygisk module that gives every app on the primary device's Android, on every
-Android user, an identity of its own: a device model, a WireGuard exit (its IP address) and a
-machine (network, kernel, boot, `/proc` and `/sys`), so that apps cannot tell they share a device.
-This is its x86_64 build for Waydroid. For WABP that means each WhatsApp and WhatsApp Business on
-each user. What that changes for the accounts already on the device is in
-[../../README.md](../../README.md#identities-silver-rabbit); read it before section 2.
+Silver Rabbit is a Zygisk module that gives the apps it is set up for, on every Android user, an
+identity of its own: a device model, a WireGuard exit (its IP address) and a machine (network,
+kernel, boot, `/proc` and `/sys`), so that they cannot tell they share a device. This is its x86_64
+build for Waydroid. Which apps is a setting (section 4), and any installed package can be named.
+On the primary device it is WhatsApp (`com.whatsapp`) and WhatsApp Business (`com.whatsapp.w4b`),
+each on each user; every other app, and Android itself, keeps Waydroid's device, and with exits on
+its traffic goes as `system` (section 5). What that changes for the
+accounts already on the device is in [../../README.md](../../README.md#identities-silver-rabbit);
+read it before section 2.
 
 Commands below run as root from `ops/primary-device/host/`. Three things stand between Silver Rabbit
 and this device:
@@ -101,10 +104,10 @@ The configuration is `/data/adb/silver_rabbit/config/config.toml` in Android, wh
 the host. After a change, restart the app; Android itself does not need a restart.
 
 `module remove silver_rabbit` runs the module's uninstaller, which deletes that directory; the
-tool first copies `config.toml`, `use.toml` and `random.json` to `/var/lib/wabp-primary-magisk/`
-(`silver_rabbit-config.toml`, `silver_rabbit-use.toml`, `silver_rabbit-random.json`), and the next
-`module install` puts them back, so a new version keeps every app's identity: remove, then install
-the new zip, then `silver-rabbit-templates sync` (the library went with the directory). To start
+tool first copies `config.toml`, `use.toml`, `random.json` and `random-pool.json` to
+`/var/lib/wabp-primary-magisk/` (`silver_rabbit-config.toml`, ...), and the next `module install`
+puts them back, so a new version keeps every app's identity and which apps get one: remove, then
+install the new zip, then `silver-rabbit-templates sync` (the library went with the directory). To start
 afresh instead, delete those copies before the install.
 
 ## 3. Template library
@@ -139,18 +142,27 @@ of the apps, your entry wins and the tool says so. `silver-rabbit-templates stat
 library's commit and what `use.toml` names. `SILVER_RABBIT_TEMPLATES_REPO` (owner/name) and
 `SILVER_RABBIT_TEMPLATES_BRANCH` can point it at another copy of the template repository.
 
-## 4. A random device for every other app
+## 4. Random devices, and which apps get them
 
-Every user app that `config.toml` and `use.toml` do not name gets a random device from the
-library, on every Android user, as `package@user`: the same app on two users gets two devices.
+Every app in `[random] apps` that `config.toml` and `use.toml`'s templates do not name gets a
+random device from the library, as `package@user`: the same app on two users gets two devices.
 Silver Rabbit's companion picks it inside Android when the app's first process starts, before any
 of the app's code runs, and the app keeps it until you re-roll it. An app never runs first as
 Waydroid, and its processes never see two different devices.
 
-- **Which apps:** those that Android 13's `/data/system/packages.list` does not mark `@system` or
-  `@product` (updated system apps keep that mark), and any app not in the list yet because it was
-  installed seconds ago. On any user, including users created later, work profiles and users that
-  are not running.
+- **Which apps:** `apps` in `use.toml`'s `[random]` table, a list of packages: `"package"` on every
+  Android user (including users created later, work profiles and users that are not running), or
+  `"package@user"` on one. Any installed package can be named, a system app too, except one that
+  runs as one of Android's own uids (below 10000, such as Settings or Phone): its exit would take
+  Android's own traffic, so it gets none, and Silver Rabbit's log says why. `apps = "user"` (also what
+  a `[random]` table without `apps` means) gives a device to every user app instead: those that
+  Android 13's `/data/system/packages.list` does not mark `@system` or `@product` (updated system apps
+  keep that mark), and any app not in the list yet because it was installed seconds ago. On the
+  primary device, the first `apply` writes `use.toml` with
+  `apps = ["com.whatsapp", "com.whatsapp.w4b"]`.
+- **Changing the apps:** an app that leaves `apps` loses its identity (device and exit) at the next
+  `apply` or sync, and is stopped. An app that comes in gets its identity when it next starts:
+  stop it (or restart Android) to give it one at once.
 - **The pool:** every phone and tablet in the library, 762 today. 11 keep their real build; the
   others get a fake Android 13 build in the form their brand uses (Xiaomi `V14.0.x.0.T..CNXM`,
   vivo `compiler<date>`, OPPO epoch milliseconds, OnePlus `R.<hashes>`, Huawei and Honor
@@ -164,12 +176,13 @@ Waydroid, and its processes never see two different devices.
 - **The pick:** a random device among those used least so far. A re-rolled app does not get its
   previous device back. An app's record keeps a copy of its device's fields, so library updates
   never change the device of an app that already has one.
-- **No device, no start:** when a user app should get a device but cannot (no pool yet, a
+- **No device, no start:** when an app in `apps` should get a device but cannot (no pool yet, a
   `random.json` that does not read, a failed write), or its device cannot be applied in full (the
   `Build` fields, or its private property files, below), its process ends before any of
-  its code runs: the app does not open, and Silver Rabbit's log says why. Until the first
-  `silver-rabbit-templates sync` (section 3) writes the pool, user apps without a device do not
-  start. The same goes for an app whose exit cannot be given (section 5).
+  its code runs: the app does not open, and Silver Rabbit's log says why. `apps` lives in the pool:
+  until the first `silver-rabbit-templates sync` (section 3) writes it, Silver Rabbit does not know
+  it yet, and every user app without a device does not start. The same goes for an app whose exit
+  cannot be given (section 5).
 - **One identity, device and exit together:** an app's record in `random.json` is its whole
   identity: its device, and its exit once exits are on (section 5). An app that `config.toml`
   names has a record too, for its exit. Whatever changes the device (`reroll`, an `exclude`,
@@ -178,17 +191,19 @@ Waydroid, and its processes never see two different devices.
   address, nor a new device from the old one.
 - **Changes stop the app:** `reroll`, an `exclude`, configuring an app yourself, or turning random
   devices off changes the app's identity, so the tool force-stops the app on that user at the same
-  time, and its next start gets the new identity. While the tool holds `random.lock`, a user app
-  that is starting waits for it.
+  time, and its next start gets the new identity. While the tool holds `random.lock`, an app in
+  `apps` that is starting waits for it.
 - **Uninstalled apps** lose their identity at the next `apply` or sync (it needs Android running),
   so a reinstall gets a new one.
 
-To leave apps out or turn this off, end `use.toml` with this table (template names go above it),
-then run `silver-rabbit-templates apply`:
+`use.toml` ends with this table (template names go above it); after a change, run
+`silver-rabbit-templates apply`. `exclude` leaves apps out of `apps`, and `enabled = false` turns
+random devices off:
 
     [random]
     enabled = true
-    exclude = ["com.example.bank", "com.example.other@10"]
+    apps = ["com.whatsapp", "com.whatsapp.w4b"]   # or "user": every user app
+    exclude = []                                  # e.g. ["com.whatsapp@10"]
 
 Re-roll and check:
 
@@ -196,12 +211,13 @@ Re-roll and check:
     silver-rabbit-templates status                     # every identity, with its exit
 
 The files are in `/data/adb/silver_rabbit/config/`:
-- `random-pool.json`: the devices and the `[random]` settings, written by `apply` and `sync`;
+- `random-pool.json`: the devices and the `[random]` settings (`enabled`, `apps`, `exclude`),
+  written by `apply` and `sync`;
 - `random.json`: every app's identity (its device, its exit, its uid), written by the companion at an
   app's first start, and by `reroll` and `apply`;
 - `random.lock`.
 
-If `random.json` stops reading, `reroll --all` sets it aside and stops every user app.
+If `random.json` stops reading, `reroll --all` sets it aside and stops every app in `apps`.
 
 **Private property files.** Every spoofed app (random device or configured) gets its own copies of
 the property files that hold its spoofed properties, and of the build.prop files, mounted for it
@@ -267,7 +283,8 @@ set `enabled = true`:
   until you add an exit (or re-roll or uninstall an app), and `share` gives it the exit with the
   fewest identities.
 - **system:** traffic of everything without an identity: Android itself, Google Play services and
-  the Play Store, the download manager, system apps, and apps left out of random devices.
+  the Play Store, the download manager, and every app outside `apps` (on the primary device,
+  everything but WhatsApp and WhatsApp Business).
   `block` gives it no network at all (no Play Store, no app updates, no push messages); the name
   of an exit sends it through that exit, which no identity then gets. Either way, the host's own
   address never leaves through Waydroid. Android's check for a captive portal (a request to

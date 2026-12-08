@@ -71,8 +71,10 @@ SILVER_RABBIT = 'silver_rabbit'
 SILVER_RABBIT_LIB = 'zygisk/x86_64.so'
 SILVER_RABBIT_LIBS = (SILVER_RABBIT_LIB, 'zygisk/x86.so')
 SILVER_RABBIT_CONFIG = DATA / 'adb/silver_rabbit/config/config.toml'
+# Kept across a remove and the next install, so a new version keeps every app's identity, the
+# configuration, and the pool's [random] settings (which apps get a device) until the next sync.
 SILVER_RABBIT_KEEP = {'config.toml': 'silver_rabbit-config.toml', 'use.toml': 'silver_rabbit-use.toml',
-                      'random.json': 'silver_rabbit-random.json'}
+                      'random.json': 'silver_rabbit-random.json', 'random-pool.json': 'silver_rabbit-random-pool.json'}
 
 
 class NotChanged(RuntimeError):
@@ -500,7 +502,7 @@ def save_silver_rabbit_config():
 def restore_silver_rabbit_config():
     """What save_silver_rabbit_config kept goes back when Silver Rabbit is installed again after a
     remove (Android has none of it), before the installer runs, which keeps an existing config.toml:
-    so a new version keeps every app's identity, and the configuration."""
+    so a new version keeps every app's identity, the configuration and the device pool."""
     if any(SILVER_RABBIT_CONFIG.with_name(name).exists() for name in SILVER_RABBIT_KEEP):
         return
     for name, saved in SILVER_RABBIT_KEEP.items():

@@ -49,6 +49,7 @@ REAL_BUILD = re.compile(rf'({TOKEN})/({TOKEN})/({TOKEN}):({TOKEN})/({TOKEN})/({T
 DEVICE_FIELDS = ('manufacturer', 'brand', 'model', 'device', 'product', 'name', 'marketname', 'fingerprint',
                  'hardware', 'board', 'soc_model', 'build_id', 'display_id', 'incremental', 'security_patch')
 PACKAGE = re.compile(r'[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+')
+APP = re.compile(PACKAGE.pattern + r'(@\d+)?')
 # Android 13 build IDs of the kind OEM releases carry; a fake build takes one, or its brand's own form.
 ANDROID_13_IDS = ('TP1A.220624.014', 'TP1A.220905.004', 'TP1A.221005.002', 'TQ1A.221205.011', 'TQ1A.230105.002',
                   'TQ2A.230305.008', 'TQ2A.230405.003', 'TQ2A.230505.002', 'TQ3A.230605.012', 'TQ3A.230705.001',
@@ -74,20 +75,24 @@ USE_EXAMPLE = '''# Templates from the library to use, by name, each with the app
 # pixel_9a = ["com.google.android.apps.photos"]
 # xiaomi_15_pro = ["com.example.app", "com.example.other@999"]
 #
-# Every other user app on every Android user gets a random device from the library when it first
-# starts, and keeps it until re-rolled (silver-rabbit-templates reroll). To leave apps out, or to
-# turn this off, add this table at the very end of the file (template names go above it), then
-# run silver-rabbit-templates apply:
-#
-# [random]
-# enabled = true
-# exclude = ["com.example.bank", "com.example.other@10"]
-#
+# The apps that [random] names get a random device from the library when they first start, and
+# keep it until re-rolled (silver-rabbit-templates reroll): "package" on every Android user, or
+# "package@user" on one. Any installed package can be named, a system app too, but not one that runs
+# as one of Android's own uids (below 10000). apps = "user" gives every user app one instead.
+# exclude leaves apps out; enabled = false turns random devices off. On the primary device they go
+# to WhatsApp and WhatsApp Business only. Template names go above the tables below. After an
+# edit: silver-rabbit-templates apply
+
+[random]
+enabled = true
+apps = ["com.whatsapp", "com.whatsapp.w4b"]
+exclude = []
+
 # Every identity (random or configured) also sees a machine of its own: its own network (with
 # exits on), hostname, boot, kernel, processor and memory, and none of the host's hardware, so that
 # no two apps can tell they share a machine. Its boot time is up to boot_spread_hours earlier than
 # the machine's: more hides the machine's boot better, but alarms an app sets by elapsed time come
-# up to that much late. To change either, add this table at the end too:
+# up to that much late. To change either, add this table at the end:
 #
 # [isolation]
 # enabled = true
@@ -436,7 +441,8 @@ def android_up():
 
 
 def android_apps():
-    """The user apps of every Android user, running or not, or None when Android cannot tell."""
+    """The installed packages of every Android user, running or not, as {user: {package: is it a user
+    app}}, or None when Android cannot tell."""
     if not android_up():
         return None
     try:
@@ -444,20 +450,22 @@ def android_apps():
                         if (match := re.search(r'UserInfo\{(\d+):', line))})
         if not users:
             return None
-        script = '; '.join(f'echo "user={user}"; pm list packages -3 --user {user}; echo "rc=$?"' for user in users)
-        apps, done, user = {}, set(), None
+        script = '; '.join(f'echo "user={user}"; pm list packages -3 --user {user}; echo "rc=$?"; '
+                           f'echo "system={user}"; pm list packages -s --user {user}; echo "rc=$?"' for user in users)
+        apps, done, user, kind = {}, collections.Counter(), None, None
         for line in android(script, timeout=120).splitlines():
             line = line.strip()
-            if line.startswith('user='):
-                user = int(line[len('user='):])
-                apps[user] = set()
+            if line.startswith(('user=', 'system=')):
+                kind, _, number = line.partition('=')
+                user = int(number)
+                apps.setdefault(user, {})
             elif line.startswith('package:') and user is not None:
-                apps[user].add(line[len('package:'):])
+                apps[user].setdefault(line[len('package:'):], kind == 'user')
             elif line == 'rc=0' and user is not None:
-                done.add(user)
+                done[user] += 1
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
-    return {user: apps[user] for user in done} if done == set(users) else None
+    return {user: apps[user] for user in users} if all(done[user] == 2 for user in users) else None
 
 
 def force_stop(keys):
@@ -529,16 +537,41 @@ def blocked(key, names):
 
 
 def random_settings(selection):
+    """[random] in use.toml: (enabled, apps, exclude). apps is None for every user app, else the
+    packages named (package or package@user), user or system apps alike."""
     settings = selection.pop('random', {})
     if not isinstance(settings, dict):
         raise ValueError('[random] must be a table')
-    unknown = sorted(set(settings) - {'enabled', 'exclude'})
+    unknown = sorted(set(settings) - {'enabled', 'apps', 'exclude'})
     if unknown:
         raise ValueError(f'[random] has {unknown}: template names go above the [random] table')
-    enabled, exclude = settings.get('enabled', True), settings.get('exclude', [])
+    enabled, apps, exclude = settings.get('enabled', True), settings.get('apps', 'user'), settings.get('exclude', [])
     if not isinstance(enabled, bool) or not isinstance(exclude, list) or not all(isinstance(e, str) for e in exclude):
         raise ValueError('[random] wants enabled = true/false and exclude = ["package", "package@user"]')
-    return enabled, sorted(set(exclude))
+    if apps == 'user':
+        apps = None
+    elif isinstance(apps, list) and all(isinstance(app, str) and APP.fullmatch(app) for app in apps):
+        apps = sorted(set(apps))
+    else:
+        raise ValueError('[random] wants apps = "user" (every user app) or a list of installed packages, '
+                         '["package", "package@user"]')
+    return enabled, apps, sorted(set(exclude))
+
+
+def out_of_scope(key, apps, packages):
+    """Whether an app (package@user) is outside [random] apps: not named there, or with apps = "user"
+    a system app. packages: what android_apps has for its user, or None when Android cannot tell."""
+    if apps is not None:
+        return not blocked(key, apps)
+    return packages is not None and packages.get(key.rpartition('@')[0]) is False
+
+
+def pool_apps():
+    """[random] apps as the pool in Android has them (None: every user app)."""
+    try:
+        return json.loads(RANDOM_POOL.read_text()).get('apps') if RANDOM_POOL.is_file() else None
+    except (OSError, ValueError):
+        return None
 
 
 def isolation_settings(selection):
@@ -555,19 +588,19 @@ def isolation_settings(selection):
     return {'enabled': enabled, 'boot_spread_hours': spread}
 
 
-def write_pool(enabled, exclude, isolation):
+def write_pool(enabled, apps, exclude, isolation):
     """random-pool.json, which the companion reads: the devices, and the settings from use.toml."""
     old = json.loads(RANDOM_POOL.read_text()) if RANDOM_POOL.is_file() else {}
     if not (LIBRARY / 'templates').is_dir():
         if old:
-            new = dict(old, enabled=enabled, exclude=exclude, isolation=isolation)
+            new = dict(old, enabled=enabled, apps=apps, exclude=exclude, isolation=isolation)
         else:
             log('random: no library yet, so no device pool: user apps without a device do not start until a sync')
             return {}, old
     else:
         devices, real, _skipped = device_pool()
         source = json.loads(SOURCE.read_text()) if SOURCE.is_file() else {}
-        new = {'format': POOL_FORMAT, 'enabled': enabled, 'exclude': exclude, 'isolation': isolation,
+        new = {'format': POOL_FORMAT, 'enabled': enabled, 'apps': apps, 'exclude': exclude, 'isolation': isolation,
                'library': source.get('commit', ''), 'real': real, 'devices': devices}
     if json.dumps(new, sort_keys=True) != json.dumps(old, sort_keys=True):
         write(RANDOM_POOL, (json.dumps(new, indent=1, sort_keys=True, ensure_ascii=False) + '\n').encode())
@@ -580,24 +613,30 @@ def describe(entry):
     return f'{device}, exit {entry["exit"]}' if entry.get('exit') else device
 
 
-def maintain(enabled, exclude, claimed, was_enabled):
-    """Drops the identities of apps whose device changed kind since (configured, excluded, or no
-    longer configured), and of apps uninstalled: device and exit together. Stops the apps whose
-    identity that withdraws."""
+def maintain(enabled, apps, exclude, claimed, was_enabled):
+    """Drops the identities of apps whose device changed kind since (configured, excluded, out of
+    [random] apps, or no longer configured), and of apps uninstalled: device and exit together.
+    Stops the apps whose identity that withdraws. An app that comes into [random] apps gets its
+    identity when it next starts."""
     snapshot = time.time()
     installed = android_apps()
     with RandomState() as state:
-        assignments, withdrawn, gone = state.data['assignments'], [], []
+        assignments, withdrawn, gone = state.data['assignments'], {}, []
         for key in sorted(assignments):
             package, _, user = key.rpartition('@')
-            random_device = bool(assignments[key].get('template'))
-            if (blocked(key, claimed) or blocked(key, exclude)) if random_device else not blocked(key, claimed):
-                withdrawn.append(key)
-            elif (installed is not None and assignments[key]['since'] < snapshot
-                    and (not user.isdigit() or package not in installed.get(int(user), set()))):
+            packages = installed.get(int(user), {}) if installed is not None and user.isdigit() else None
+            if assignments[key].get('template'):
+                if blocked(key, claimed) or blocked(key, exclude):
+                    withdrawn[key] = 'its device is configured or excluded'
+                elif out_of_scope(key, apps, packages):
+                    withdrawn[key] = 'out of [random] apps'
+            elif not blocked(key, claimed):
+                withdrawn[key] = 'its device is no longer configured'
+            if (key not in withdrawn and installed is not None and assignments[key]['since'] < snapshot
+                    and (packages is None or package not in packages)):
                 gone.append(key)
-        for key in withdrawn + gone:
-            reason = 'uninstalled' if key in gone else 'its device is configured, excluded or no longer configured'
+        for key in list(withdrawn) + gone:
+            reason = 'uninstalled' if key in gone else withdrawn[key]
             log(f'random: {key}: identity ({describe(assignments.pop(key))}) dropped ({reason})')
             state.data['previous'].pop(key, None)
             state.data['previous_exit'].pop(key, None)
@@ -635,7 +674,7 @@ def apply(_args=None):
             return 1
     mine, selection = parsed['config.toml'], parsed['use.toml']
     try:
-        enabled, exclude = random_settings(selection)
+        enabled, apps, exclude = random_settings(selection)
         isolation = isolation_settings(selection)
         RandomState.read()
     except (ValueError, json.JSONDecodeError) as error:
@@ -689,10 +728,16 @@ def apply(_args=None):
     else:
         log(f'config.toml: unchanged, {len(written)} library templates in use')
     claimed |= {package for fields in written.values() for package in fields['packages']}
-    pool, old = write_pool(enabled, exclude, isolation)
+    pool, old = write_pool(enabled, apps, exclude, isolation)
     if pool:
-        log(f'random: pool of {len(pool["devices"])} devices, {len(pool.get("real", []))} with a real build')
-    return maintain(enabled, exclude, claimed, old.get('enabled', True) if old else False)
+        log(f'random: pool of {len(pool["devices"])} devices, {len(pool.get("real", []))} with a real build, '
+            f'for {scope(apps)}')
+    return maintain(enabled, apps, exclude, claimed, old.get('enabled', True) if old else False)
+
+
+def scope(apps):
+    return 'every user app' if apps is None else ', '.join(apps) or 'no app'
+
 
 
 def reroll(args):
@@ -725,16 +770,18 @@ def reroll(args):
 
 
 def restart_state(error):
-    """reroll --all over a state file that does not read: set it aside, and stop every user app."""
-    installed = android_apps()
+    """reroll --all over a state file that does not read: set it aside, and stop every app in
+    [random] apps (as the pool has them: every user app, or the packages named)."""
+    installed, apps = android_apps(), pool_apps()
     with open(RANDOM_LOCK, 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         aside = RANDOM_STATE.with_name(f'random.json.unreadable-{int(time.time())}')
         RANDOM_STATE.rename(aside)
         log(f'random: {error}; moved it to {aside.name}, every app gets a new identity when it next starts')
         if installed:
-            force_stop({f'{package}@{user}' for user, packages in installed.items() for package in packages})
-            log('random: stopped every user app')
+            force_stop({f'{package}@{user}' for user, packages in installed.items() for package in packages
+                        if not out_of_scope(f'{package}@{user}', apps, packages)})
+            log(f'random: stopped {scope(apps)}')
     return 0
 
 
@@ -769,7 +816,7 @@ def status(_args):
         if source else 'library: none (run sync)')
     try:
         selection = tomllib.loads(USE.read_text()) if USE.exists() else {}
-        enabled, exclude = random_settings(selection)
+        enabled, apps, exclude = random_settings(selection)
         isolation = isolation_settings(selection)
         state = RandomState.read()
     except (ValueError, json.JSONDecodeError, tomllib.TOMLDecodeError) as error:
@@ -784,11 +831,12 @@ def status(_args):
         log('random: no device pool yet: user apps without a device do not start until a sync or apply writes it')
     else:
         log(f"random: {'on' if pool.get('enabled') else 'off'} in Android, pool of {len(pool.get('devices', {}))} "
-            f"devices ({len(pool.get('real', []))} with a real build); excluded: {pool.get('exclude') or 'none'}")
+            f"devices ({len(pool.get('real', []))} with a real build), for {scope(pool.get('apps'))}; "
+            f"excluded: {', '.join(pool.get('exclude') or []) or 'none'}")
         shown = pool.get('isolation') or {'enabled': True, 'boot_spread_hours': BOOT_SPREAD_HOURS}
         log(f"isolation: {'on' if shown['enabled'] else 'off'} in Android"
             + (f", boot up to {shown['boot_spread_hours']} h before the machine's" if shown['enabled'] else ''))
-        if (enabled, exclude, isolation) != (pool.get('enabled'), pool.get('exclude'), shown):
+        if (enabled, apps, exclude, isolation) != (pool.get('enabled'), pool.get('apps'), pool.get('exclude'), shown):
             log('random: use.toml has changed since: run silver-rabbit-templates apply')
     groups = collections.defaultdict(list)
     for key, entry in state['assignments'].items():
@@ -806,8 +854,8 @@ def status(_args):
 def main():
     parser = argparse.ArgumentParser(description="Keeps Silver Rabbit's template library up to date in Android's "
                                                  "data, copies the templates named in use.toml into config.toml, and "
-                                                 "writes the device pool from which Android gives every other "
-                                                 "user app a random device.")
+                                                 "writes the device pool from which Android gives the apps in "
+                                                 "use.toml's [random] apps a random device.")
     sub = parser.add_subparsers(dest='command', required=True)
     s = sub.add_parser('sync', help='download the templates if they changed, then apply')
     s.add_argument('--dry-run', action='store_true')

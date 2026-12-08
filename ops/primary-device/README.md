@@ -152,10 +152,13 @@ move holds that number's old registration: the account must be registered again.
 ## Identities (Silver Rabbit)
 
 Without it, every WhatsApp on the device runs on the same Waydroid, and leaves from the host's IP address.
-WhatsApp can see that its accounts share one device. Silver Rabbit (`host/silver-rabbit/`) gives each app on
-each Android user (`package@user`: WhatsApp and Business, on users 0 and 10) an identity of its own. The
-identity is a device model and build, a WireGuard exit and a machine (network, kernel, boot, `/proc` and
-`/sys`), set up before any of the app's code runs. `host/magisk/wabp-primary-magisk` installs Magisk, a
+WhatsApp can see that its accounts share one device. Silver Rabbit (`host/silver-rabbit/`) gives WhatsApp
+(`com.whatsapp`) and WhatsApp Business (`com.whatsapp.w4b`) an identity of their own on each Android user
+(`package@user`, on users 0 and 10). The identity is a device model and build, a WireGuard exit and a
+machine (network, kernel, boot, `/proc` and `/sys`), set up before any of the app's code runs. No other
+app gets one, and Android itself keeps Waydroid's device. Which apps is `[random] apps` in Android's
+`/data/adb/silver_rabbit/config/use.toml`: the template tool writes these two there when it first runs,
+and any installed package can be added. `host/magisk/wabp-primary-magisk` installs Magisk, a
 Zygisk and the module. `host/silver-rabbit-net` runs the exits on the host. `host/silver-rabbit-templates`
 keeps the device templates.
 
@@ -169,10 +172,13 @@ Before it goes on in production:
 - **Identities are per app and user, not per account.** Accounts kept in one app on one user share its
   device and exit. Accounts that must not be seen together need different apps or users.
 - **No exit, no start.** With exits on and `when_full = "refuse"`, a WhatsApp that cannot get an exit of its
-  own does not open, and the sidecar's steps on it fail. Have one exit for each app on each user that
-  runs, plus one for `system`.
-- **`system = "block"` cuts Android's own traffic off:** Google Play services (push), the Play Store
-  (updates) and the system's time and downloads. Unless that is wanted, give `system` an exit of its own.
+  own does not open, and the sidecar's steps on it fail. Have one exit for each of the two apps on each
+  user where it is installed (four for both on users 0 and 10), plus one for `system`.
+- **Install the template tool and sync right after the module.** Until the first sync writes the pool,
+  Silver Rabbit does not know `apps` yet: no WhatsApp starts, and neither does any other user app.
+- **`system = "block"` cuts Android's own traffic off,** and that of every app but the two WhatsApps:
+  Google Play services (push), the Play Store (updates) and the system's time and downloads. Unless that
+  is wanted, give `system` an exit of its own.
 - **Changing an identity stops the app.** `silver-rabbit-templates reroll`, an `exclude`, or turning exits on
   or off force-stops the WhatsApps it changes, and a sidecar step on them then fails. These tools do not
   ask the sidecar first. Run them while `GET /hello` shows no step, or with the sidecar stopped. The

@@ -2451,12 +2451,12 @@ index 0000000..070a86b
 +}
 diff --git a/src/random.rs b/src/random.rs
 new file mode 100644
-index 0000000..6612676
+index 0000000..a677f83
 --- /dev/null
 +++ b/src/random.rs
-@@ -0,0 +1,686 @@
-+//! Every spoofed app's identity (WABP primary device): its device, a random one for every user
-+//! app that config.toml does not name, and its exit (see [`crate::exits`]).
+@@ -0,0 +1,789 @@
++//! Every spoofed app's identity (WABP primary device): its device, a random one for every app in
++//! scope that config.toml does not name, and its exit (see [`crate::exits`]).
 +//!
 +//! The companion picks both while the app's first process is still in zygote, before any of
 +//! the app's code runs, and records them together in `random.json`. Every later process of
@@ -2464,10 +2464,13 @@ index 0000000..6612676
 +//! reroll` (on the host) removes the record. So an app never runs, not even once, as another
 +//! device or from another IP address, and never with one of them changed without the other.
 +//!
-+//! - Devices and settings (`enabled`, `exclude`) come from `random-pool.json`, which
-+//!   silver-rabbit-templates writes on the host from the template library.
-+//! - A user app is one that `packages.list` (Android 13) does not mark `@system` or
-+//!   `@product`, or one not listed yet because it was installed moments ago.
++//! - Devices and settings (`enabled`, `apps`, `exclude`) come from `random-pool.json`, which
++//!   silver-rabbit-templates writes on the host from the template library and use.toml.
++//! - The scope: the packages `apps` names (any installed package, system apps too, on every
++//!   user or as `package@user`), or, without `apps`, every user app: one that `packages.list`
++//!   (Android 13) does not mark `@system` or `@product`, or one not listed yet because it was
++//!   installed moments ago. Never a process that runs as one of Android's own uids (below
++//!   10000): its exit would route Android's own traffic.
 +//! - A record keeps a copy of its device's fields, so later library changes never change
 +//!   the identity of an app that already has one. A configured app's record has no device
 +//!   (config.toml has it), only its exit.
@@ -2545,6 +2548,10 @@ index 0000000..6612676
 +    format: u32,
 +    #[serde(default = "enabled_by_default")]
 +    enabled: bool,
++    /// `apps` in use.toml's `[random]`: the packages that get random devices, or `None` for
++    /// every user app.
++    #[serde(default)]
++    apps: Option<Vec<String>>,
 +    #[serde(default)]
 +    exclude: Vec<String>,
 +    #[serde(default)]
@@ -2609,7 +2616,7 @@ index 0000000..6612676
 +/// An app's spec: `configured`, when config.toml names it, else its random device; with its exit.
 +///
 +/// `Err`: the app should have an identity that cannot be given in full, so it must not start.
-+/// An app without an identity (a system app, random devices off, the app excluded) gets
++/// An app without an identity (out of scope, random devices off, the app excluded) gets
 +/// `Ok` with no spec, and none of the rules of an identity.
 +pub fn spec_for(keys: &[String], uid: Option<u32>, configured: Option<String>) -> Result<Given> {
 +    let parsed = keys
@@ -2624,7 +2631,7 @@ index 0000000..6612676
 +        });
 +    };
 +    let key = format!("{package}@{user}");
-+    let random = configured.is_none() && wants_random(package, &key)?;
++    let random = configured.is_none() && wants_random(package, &key, uid)?;
 +    if configured.is_none() && !random {
 +        exits::release(uid);
 +        return Ok(Given {
@@ -2781,24 +2788,52 @@ index 0000000..6612676
 +    })
 +}
 +
-+/// Whether a user app that config.toml does not name gets a random device.
-+fn wants_random(package: &str, key: &str) -> Result<bool> {
++/// Whether an app that config.toml does not name gets a random device (see [`in_scope`]).
++fn wants_random(package: &str, key: &str, uid: Option<u32>) -> Result<bool> {
 +    // Not an app's process (a WebView loader, the WebView zygote): no identity, nothing to report.
 +    if !is_package_name(package) {
 +        return Ok(false);
 +    }
-+    match user_app(package) {
-+        Some(true) => {}
-+        Some(false) => return Ok(false),
-+        None => {
-+            warn!("Random device: cannot tell whether {package} is a user app; it gets none");
-+            return Ok(false);
-+        }
-+    }
 +    let pool = pool()?;
-+    Ok(!pool.is_some_and(|pool| {
-+        !pool.enabled || pool.exclude.iter().any(|entry| entry == package || entry == key)
-+    }))
++    let listed = || user_app(package);
++    Ok(in_scope(pool.as_deref(), package, key, uid, listed))
++}
++
++/// With random devices on and the app not excluded: a package `apps` names (any installed
++/// package, a system app too), or without `apps`, a user app (asked of `user_app` only then).
++/// Before the first pool is written, the scope is every user app, and none of them gets a
++/// device yet: they do not start. Never a process running as one of Android's own uids.
++fn in_scope(
++    pool: Option<&Pool>,
++    package: &str,
++    key: &str,
++    uid: Option<u32>,
++    user_app: impl FnOnce() -> Option<bool>,
++) -> bool {
++    let named = |entries: &[String]| entries.iter().any(|entry| entry == package || entry == key);
++    if pool.is_some_and(|pool| !pool.enabled || named(&pool.exclude)) {
++        return false;
++    }
++    match pool.and_then(|pool| pool.apps.as_deref()) {
++        Some(apps) if !named(apps) => return false,
++        Some(_) => {}
++        None => match user_app() {
++            Some(true) => {}
++            Some(false) => return false,
++            None => {
++                warn!("Random device: cannot tell whether {package} is a user app; it gets none");
++                return false;
++            }
++        },
++    }
++    if let Some(uid) = uid.filter(|uid| uid % 100_000 < 10_000) {
++        warn!(
++            "Random device: {key} runs as uid {uid}, one of Android's own, whose exit would take \
++             Android's own traffic; it gets none"
++        );
++        return false;
++    }
++    true
 +}
 +
 +/// An exit for a new identity: the one its uid already has through another package (a shared
@@ -3131,6 +3166,74 @@ index 0000000..6612676
 +
 +#[cfg(test)]
 +mod tests {
++    use super::{Pool, in_scope};
++
++    fn pool(enabled: bool, apps: Option<&[&str]>, exclude: &[&str]) -> Pool {
++        let strings = |list: &[&str]| list.iter().map(|item| item.to_string()).collect();
++        Pool {
++            format: super::POOL_FORMAT,
++            enabled,
++            apps: apps.map(strings),
++            exclude: strings(exclude),
++            devices: Default::default(),
++            isolation: Default::default(),
++        }
++    }
++
++    /// `in_scope` for `package@user` running as `uid`, where packages.list says `user_app`.
++    fn scoped(pool: Option<&Pool>, key: &str, uid: u32, user_app: Option<bool>) -> bool {
++        let package = key.rsplit_once('@').map_or(key, |(package, _)| package);
++        in_scope(pool, package, key, Some(uid), || user_app)
++    }
++
++    /// The same where the scope must not ask packages.list at all (named apps).
++    fn named(pool: &Pool, key: &str, uid: u32) -> bool {
++        let package = key.rsplit_once('@').map_or(key, |(package, _)| package);
++        in_scope(Some(pool), package, key, Some(uid), || {
++            panic!("{key}: packages.list asked")
++        })
++    }
++
++    #[test]
++    fn scope_named_apps() {
++        let whatsapp = pool(true, Some(&["com.whatsapp", "com.whatsapp.w4b@10"]), &[]);
++        assert!(named(&whatsapp, "com.whatsapp@0", 10_123));
++        assert!(named(&whatsapp, "com.whatsapp@10", 1_010_123));
++        assert!(named(&whatsapp, "com.whatsapp.w4b@10", 1_010_124));
++        assert!(!named(&whatsapp, "com.whatsapp.w4b@0", 10_124));
++        // Another user app is out of scope; a named system app is in.
++        assert!(!named(&whatsapp, "org.telegram.messenger@0", 10_200));
++        let gms = pool(true, Some(&["com.google.android.gms"]), &[]);
++        assert!(named(&gms, "com.google.android.gms@0", 10_090));
++        // A named package that runs as one of Android's own uids, or as root, gets none.
++        let settings = pool(true, Some(&["com.android.settings"]), &[]);
++        assert!(!named(&settings, "com.android.settings@0", 1000));
++        assert!(!named(&settings, "com.android.settings@10", 1_001_000));
++        assert!(!named(&settings, "com.android.settings@0", 0));
++        // Excluded or off wins over named; an empty list names no app.
++        let excluded = pool(true, Some(&["com.whatsapp"]), &["com.whatsapp@10"]);
++        assert!(named(&excluded, "com.whatsapp@0", 10_123));
++        assert!(!named(&excluded, "com.whatsapp@10", 1_010_123));
++        let off = pool(false, Some(&["com.whatsapp"]), &[]);
++        assert!(!named(&off, "com.whatsapp@0", 10_123));
++        let empty = pool(true, Some(&[]), &[]);
++        assert!(!named(&empty, "com.whatsapp@0", 10_123));
++    }
++
++    #[test]
++    fn scope_user_apps() {
++        let every = pool(true, None, &["com.example.bank"]);
++        let every = Some(&every);
++        assert!(scoped(every, "com.whatsapp@0", 10_123, Some(true)));
++        let gms = "com.google.android.gms@0";
++        assert!(!scoped(every, gms, 10_090, Some(false)));
++        assert!(!scoped(every, "com.whatsapp@0", 10_123, None));
++        assert!(!scoped(every, "com.example.bank@0", 10_300, Some(true)));
++        // No pool yet: every user app is in scope (and does not start until the pool has devices).
++        assert!(scoped(None, "com.whatsapp@0", 10_123, Some(true)));
++        assert!(!scoped(None, "com.android.settings@0", 1000, Some(true)));
++    }
++
 +    #[test]
 +    fn package_names() {
 +        for name in ["org.srprobe.a", "com.whatsapp", "com.google.android.gms", "a.b_c.D9"] {
