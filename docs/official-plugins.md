@@ -144,6 +144,22 @@ sources live in the ignored `.cache` directory and never enter an image.
 
 ### Release evidence for Bot News
 
-Bot News drafts from the deployed core and the plugin versions enabled in the selected scope. The release image carries its source journal. Official plugin archives can include the same format as `edition-releases.json` beside their manifest. Private editions of the software can therefore supply release context without sharing a repository credential with the runtime. In older archives the runtime can use an exact version snapshot in `docs/edition-sources/<pluginId>.json` or fetch the installed archive's public release tag.
+Bot News drafts from the deployed core and the plugin versions enabled in the selected scope. Each source is read as a journal of first-parent commits, each with its description (squash merges say there what changed for people). Bot News reads a journal window by window, about 2,550 characters each, from the last edition's checkpoint until it comes back empty.
 
-Refresh a legacy snapshot from the same commit used to qualify the archive. Run `python3 scripts/edition-release-journal.py --checkout <repo> --revision <commit> --component <pluginId> --version <version> --repository <owner/repo> --release-notes --output docs/edition-sources/<pluginId>.json`. The repository credential stays with the release operator. The composer lists unavailable sources and carries their checkpoints into the next edition.
+The runtime looks for a component's journal in this order:
+
+1. The release operator's snapshot for the exact version, `docs/edition-sources/<component>.json` in the image (`WABP.json` for the core, matched by revision).
+2. The `edition-releases.json` an official plugin archive carries beside its manifest.
+3. The installed archive's public release tag.
+
+So private editions can supply release context without giving the runtime a repository credential.
+
+A journal lists the last 120 days before its revision and says how far back it reaches: `coversSince` (null when it lists the whole history). When the last edition is older than that, the reading is marked `partial`, and the composer says the source was only partly reviewed. A journal without `coversSince` (written before 12-08) counts as partial when it has 36 entries or more and its oldest is newer than the checkpoint.
+
+Write a snapshot from the commit the archive was qualified from:
+
+```
+python3 scripts/edition-release-journal.py --checkout <repo> --revision <commit> --component <pluginId> --version <version> --repository <owner/repo> --release-notes --output docs/edition-sources/<pluginId>.json
+```
+
+`--days` and `--max-entries` change the span; a full (not shallow) clone is needed for the span to reach back. The repository credential stays with the release operator. Official plugins write the same file when packaging (`scripts/edition_journal.py`). The composer lists sources it could not read, or read only in part, and carries their checkpoints into the next suggestion.

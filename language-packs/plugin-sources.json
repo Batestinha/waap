@@ -449,7 +449,14 @@
       "official.bot-news.updatesGroup.description": "News about the bot {bot}: new features, commands and rule changes in {scope}. Events are still announced in the announcement group. Only admins post here. Leave the group to stop receiving it.",
       "official.bot-news.updatesGroup.invitation": "The bot {bot} now posts news about itself (new features, commands and rule changes) in the group “{group}”. It isn’t about events: those are still announced here. Join to receive it: {link}\nYou can leave at any time. Send /updates to get this link again.",
       "official.bot-news.updatesGroup.title": "{bot} updates",
-      "official.bot-news.updatesGroup.titleForScope": "{scope} updates"
+      "official.bot-news.updatesGroup.titleForScope": "{scope} updates",
+      "official.bot-news.sources.partial": "Partly reviewed: its release history doesn’t reach back to the last edition",
+      "official.bot-news.editor.add": "Add to the draft",
+      "official.bot-news.editor.notCoveredTitle": "Not every source was covered",
+      "official.bot-news.editor.notCovered": "This suggestion does not cover {sources}.",
+      "official.bot-news.editor.notCoveredNext": "Use it, then draft with AI again to add the rest.",
+      "official.bot-news.editor.applyIncomplete": "Use this suggestion although it does not cover {sources}?",
+      "official.bot-news.editor.draftNotCovered": "This draft does not cover {sources}."
     }
   },
   "official.calendar": {

@@ -47,5 +47,12 @@
   "official.bot-news.history.back": "Voltar às edições",
   "official.bot-news.history.previousPart": "Parte anterior",
   "official.bot-news.history.nextPart": "Parte seguinte",
-  "official.bot-news.editor.recordReview": "Guardar a revisão das fontes com este rascunho"
+  "official.bot-news.editor.recordReview": "Guardar a revisão das fontes com este rascunho",
+  "official.bot-news.sources.partial": "Revisto em parte: o histórico de versões não chega à última edição",
+  "official.bot-news.editor.add": "Acrescentar ao rascunho",
+  "official.bot-news.editor.notCoveredTitle": "Nem todas as fontes foram revistas",
+  "official.bot-news.editor.notCovered": "Esta sugestão não cobre {sources}.",
+  "official.bot-news.editor.notCoveredNext": "Usa-a e depois gera outra sugestão com IA para acrescentar o resto.",
+  "official.bot-news.editor.applyIncomplete": "Usar esta sugestão, apesar de não cobrir {sources}?",
+  "official.bot-news.editor.draftNotCovered": "Este rascunho não cobre {sources}."
 }

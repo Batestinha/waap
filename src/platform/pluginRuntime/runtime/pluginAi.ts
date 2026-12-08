@@ -18,6 +18,8 @@ const structuredSchema = promptSchema.extend({ schema: z.record(z.unknown()) });
 const translationSchema = z.object({ text: z.string(), sourceLocale: z.string(), targetLocale: z.string(), signal: signalSchema }).strict();
 const textSchema = { type: 'object', additionalProperties: false, properties: { text: { type: 'string' } }, required: ['text'] };
 const validator = new Ajv({ addUsedSchema: false });
+/** The most a plugin's text or structured task may produce, reasoning included. */
+export const PLUGIN_TASK_OUTPUT_TOKENS = 4096;
 
 /** Bind ownership at registration and use the host invocation's scope at dispatch. */
 export function pluginAi(manifest: PluginManifest, i18n: I18nService, config: AppConfig,
@@ -56,7 +58,9 @@ export function pluginAi(manifest: PluginManifest, i18n: I18nService, config: Ap
     });
     try {
       return await router.structured({ system: instructions || 'Answer the request using the supplied response schema.',
-        data: prompt, schema, schemaName: 'plugin_task', inputBytes: 100_000, outputTokens: 1024, signal },
+        data: prompt, schema, schemaName: 'plugin_task', inputBytes: 100_000,
+        // 12-08: OpenAI counts reasoning in max_output_tokens; 1024 cut a reasoning model's JSON short on longer tasks.
+        outputTokens: PLUGIN_TASK_OUTPUT_TOKENS, signal },
       account => account.accessType === 'subscription' || Boolean(account.encryptedCredential), text => {
         const value: unknown = JSON.parse(text);
         if (!validate(value)) throw new Error('Invalid AI task result');
