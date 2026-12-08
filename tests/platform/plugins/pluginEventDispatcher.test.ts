@@ -11,6 +11,7 @@ import type { PluginScopeResolver } from '../../../src/platform/pluginRuntime/ru
 import type { BotPlugin } from '../../../src/platform/pluginRuntime/types';
 import type { NormalizedMessage } from '../../../src/platform/transport/transportTypes';
 import { identityAddressResolution } from '../../identityAddressTestDouble';
+import { memoryArrivalRequests, type ArrivalRequests } from '../../../src/platform/pluginRuntime/runtime/arrivalKind';
 import { enqueuePluginJob } from '../../../packages/plugin-sdk/src/jobs';
 import type { PluginGetOperatorBots } from '../../../packages/plugin-sdk/src/operator-bots';
 import { MessageAttachmentStore, deliveryAttachmentSettingKey } from '../../../src/platform/delivery/messageAttachmentStore';
@@ -951,6 +952,58 @@ describe('PluginEventDispatcher', () => {
     }));
   });
 
+  it('tells plugins how each person arrived: joined, added, or let in on request', async () => {
+    const seen: string[] = [];
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('arrival.plugin', ['participant.change'], {
+        async onParticipantChange(event) {
+          seen.push(event.action);
+        }
+      })],
+      manager: managerMock({ enabled: { 'arrival.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      arrivalRequests: memoryArrivalRequests()
+    });
+    const change = async (action: 'join' | 'add' | 'membership_request', affectedWids: string[], actorWid?: string) =>
+      dispatcher.dispatchParticipantChange({
+        event: { id: `change-${seen.length}`, chatId: 'group@g.us', affectedWids, action, timestamp: new Date(), ...(actorWid ? { actorWid } : {}) },
+        botIdentityIds: []
+      });
+
+    // whatsmeow says `join`, Baileys `add`, for everyone: WhatsApp's actor tells them apart.
+    await change('join', ['new@c.us']);
+    await change('add', ['bot@c.us'], 'bot-device@lid');
+    await change('join', ['new@c.us'], 'user@c.us');
+    await change('membership_request', ['asker@c.us']);
+    await change('join', ['asker@c.us'], 'bot@c.us');
+    await change('join', ['asker@c.us'], 'bot@c.us');
+
+    expect(seen).toEqual(['join', 'join', 'add', 'membership_request', 'membership_approved', 'add']);
+  });
+
+  it('counts an arrival as an add when the join requests cannot be read', async () => {
+    const seen: string[] = [];
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('arrival.plugin', ['participant.change'], {
+        async onParticipantChange(event) {
+          seen.push(event.action);
+        }
+      })],
+      manager: managerMock({ enabled: { 'arrival.plugin': true } }),
+      actionExecutor: actionExecutorMock(),
+      arrivalRequests: { remember: async () => { throw new Error('redis down'); }, approved: async () => { throw new Error('redis down'); } }
+    });
+    await dispatcher.dispatchParticipantChange({
+      event: { id: 'request-1', chatId: 'group@g.us', affectedWids: ['asker@c.us'], action: 'membership_request', timestamp: new Date() },
+      botIdentityIds: []
+    });
+    await dispatcher.dispatchParticipantChange({
+      event: { id: 'arrival-1', chatId: 'group@g.us', affectedWids: ['asker@c.us'], actorWid: 'bot@c.us', action: 'join', timestamp: new Date() },
+      botIdentityIds: []
+    });
+    expect(seen).toEqual(['membership_request', 'add']);
+  });
+
   it('exposes scoped multi-document archive export without allowing an authorization bypass', async () => {
     const document = {
       filename: 'group-archive-part-001-of-002.html',
@@ -1342,8 +1395,10 @@ function dispatcherFor(input: {
   deleteMessage?: ReturnType<typeof vi.fn> | undefined;
   messageAttachmentStore?: MessageAttachmentStore | undefined;
   getOperatorBots?: PluginGetOperatorBots | undefined;
+  arrivalRequests?: ArrivalRequests | undefined;
 }) {
   return new PluginEventDispatcher({
+    ...(input.arrivalRequests ? { arrivalRequests: input.arrivalRequests } : {}),
     plugins: input.plugins,
     config: {} as never,
     pluginManager: input.manager as never,

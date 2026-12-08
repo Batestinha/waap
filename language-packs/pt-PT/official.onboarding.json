@@ -1,6 +1,6 @@
 {
   "official.onboarding.catchUp.countChanged": "O número mudou: agora são {count}. Envia /onboarding catch-up post {count} para avançar.",
-  "official.onboarding.catchUp.noGroup": "Escolhe primeiro o grupo de anúncios nas definições das boas-vindas: é lá que as boas-vindas atrasadas são publicadas, uma única vez.",
+  "official.onboarding.catchUp.noGroup": "As boas-vindas atrasadas são publicadas uma única vez no grupo de anúncios da comunidade, e esse grupo não é um dos grupos deste âmbito.",
   "official.onboarding.catchUp.none": "Toda a gente daqui já recebeu as boas-vindas.",
   "official.onboarding.catchUp.notRunning": "Não há boas-vindas atrasadas a serem enviadas agora.",
   "official.onboarding.catchUp.observeOnly": "O bot só observa {group}. Na página Groups da consola, põe esse grupo em “Help when asked” ou “Fully manage” para publicar lá as boas-vindas atrasadas.",
@@ -13,8 +13,6 @@
   "official.onboarding.disabled": "As boas-vindas não estão ligadas aqui.",
   "official.onboarding.gate.packFooter": "Vais entrar já nos grupos a que pediste para entrar. Este grupo é só a entrada: sais dele daqui a pouco, e estas boas-vindas ficam no teu telemóvel.",
   "official.onboarding.gate.packFooterNone": "Este grupo é só a entrada: sais dele daqui a pouco, e estas boas-vindas ficam no teu telemóvel.",
-  "official.onboarding.gate.promptPrivate": "A pessoa que adicionaste a {target} aguarda para entrar. Envia-lhe esta ligação para o grupo «{group}», onde os novos membros começam: {link}\nAssim que entrar e receber as boas-vindas, será aceite.",
-  "official.onboarding.gate.promptPrivateMany": "As pessoas que adicionaste aguardam para entrar:\n{people}\nEnvia-lhes esta ligação para o grupo «{group}», onde os novos membros começam: {link}\nAssim que entrarem e receberem as boas-vindas, serão aceites.",
   "official.onboarding.guide.footer": "Envia /help aqui a qualquer momento para veres tudo, passo a passo.",
   "official.onboarding.guide.intro": "Eis o que podes fazer aqui:",
   "official.onboarding.help.cmd.catch-up": "Publica as boas-vindas, uma única vez, no grupo de anúncios, para todos os que já cá estavam antes de as boas-vindas começarem.",
@@ -55,8 +53,5 @@
   "official.onboarding.welcomeGroup.title": "Boas-vindas",
   "official.onboarding.welcomeGroup.titleOutside": "Boas-vindas a {scope}",
   "official.onboarding.gate.packFooterModerators": "Um moderador vai deixar-te entrar nos grupos a que pediste para entrar. Este grupo é só a entrada: sais dele daqui a pouco, e estas boas-vindas ficam no teu telemóvel.",
-  "official.onboarding.gate.wrongDoorPrivate": "Olá {name}! Pediste para entrar em «{group}», em {scope}. Os novos membros entram primeiro por «{welcome}»: {link}\nO teu pedido continua aberto e, assim que entrares nesse grupo e receberes as boas-vindas, serás aceite.",
-  "official.onboarding.gate.wrongDoorAnnouncement": "Algumas pessoas pediram para entrar nos nossos grupos com uma ligação que é só para membros:\n{people}\n\nOs novos membros entram apenas por «{welcome}»: {link}\nSe as conheces, envia-lhes esta ligação ou adiciona-as a «{welcome}». Os pedidos delas continuam abertos até lá.",
-  "official.onboarding.gate.addedAnnouncement": "Alguns membros adicionaram pessoas que aguardam para entrar:\n{people}\n\nOs novos membros entram apenas por «{welcome}»: {link}\nSe estás nesta lista, envia esta ligação às pessoas que adicionaste. Assim que entrarem nesse grupo e receberem as boas-vindas, serão aceites.",
   "official.onboarding.catchUp.governorRefuses": "O Community Governor não deixa o Onboarding publicar em {group}, o grupo de anúncios da comunidade. No painel do Community Governor, permite “Welcomes and the way in” do Onboarding para publicar lá as boas-vindas atrasadas."
 }

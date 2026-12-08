@@ -3,6 +3,7 @@ import { pluginDeploymentConfig } from './pluginDeploymentConfig';
 import { loggableError } from '../../logging/errorDetails';
 import type { PluginArchivedSticker, PluginArchivedStickers } from '../../../../packages/plugin-sdk/src/chat-archive';
 import type { TransportFile } from '../../transport/transportTypes';
+import { arrivalAction, type ArrivalRequests } from './arrivalKind';
 import type { PluginAccountStickers } from '../../../../packages/plugin-sdk/src/integration-plugin';
 import type { ScopeClockContext } from '../../governance/scopes/scopeClock';
 import { withScopeClockContext } from '../../governance/scopes/scopeClockContext';
@@ -206,6 +207,8 @@ export interface PluginEventDispatcherDeps {
     historyHoldOwner: string
   ) => Promise<boolean>) | undefined;
   resolveIdentityAddress: (wid: string) => Promise<StableIdentityAddressResolution>;
+  /** Join requests seen or approved, so that an approved request reaches plugins as `membership_approved` (arrivalKind.ts). */
+  arrivalRequests?: ArrivalRequests | undefined;
   resolveStableIdentityById?: NonNullable<PluginRuntimeContext['resolveStableIdentityById']> | undefined;
   communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
   communityAnnouncementGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
@@ -697,11 +700,25 @@ export class PluginEventDispatcher {
       : receivedAt;
     const botIdentityIds = [...new Set(input.botIdentityIds.map((identityId) => identityId.trim()).filter(Boolean))];
     const scopes = await this.resolveGroupScopes(input.event.chatId);
+    const affectedIdentityIds = affectedIdentities.map((identity) => identity.identityId);
     if (input.event.action === 'membership_request') {
       // Attribute names only: they show what WhatsApp reports about a request without logging who.
       this.deps.logger.info({ chatId: input.event.chatId, requestMethod: input.event.requestMethod ?? null,
         requestAttributeKeys: input.event.requestAttributeKeys ?? [], hasActor: Boolean(input.event.actorWid) }, 'Group membership request received');
+      await this.deps.arrivalRequests?.remember(input.event.chatId, affectedIdentityIds).catch((error: unknown) => {
+        this.deps.logger.warn({ chatId: input.event.chatId, errorName: error instanceof Error ? error.name : 'Error' }, 'Join request was not remembered');
+      });
     }
+    // Plugins are told how each person arrived: joined, added, or let in on request (the transports don't say).
+    const action = await arrivalAction({
+      action: input.event.action,
+      chatId: input.event.chatId,
+      actorIdentityId: actorIdentity?.identityId,
+      affectedIdentityIds,
+      requests: this.deps.arrivalRequests,
+      onRequestsUnavailable: (error) => this.deps.logger.warn({ chatId: input.event.chatId,
+        errorName: error instanceof Error ? error.name : 'Error' }, 'Join requests were unavailable; the arrival counts as an add')
+    });
     await this.dispatchToPlugins({
       subscription: 'participant.change',
       hookName: 'onParticipantChange',
@@ -721,7 +738,7 @@ export class PluginEventDispatcher {
         ...(actorIdentity ? { actorIdentity } : {}),
         affectedIdentities,
         botIdentityIds,
-        action: input.event.action,
+        action,
         ...(input.event.action === 'membership_request' && input.event.requestMethod ? { requestMethod: input.event.requestMethod } : {})
       })
     });

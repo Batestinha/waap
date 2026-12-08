@@ -3690,6 +3690,8 @@ describe('operator console', () => {
     expect(app).toContain('SchemaForm');
     expect(app).toContain('inlineBuilderControlsFor');
     expect(app).toContain('pluginSettingsSections(pluginControls.filter(row => !integrationControls.has(row.descriptor.id)).map(');
+    // The sections a package declares list every control: integration settings must not also show in their own section.
+    expect(app).toContain('section.controlIds.filter(id => !permissionToggles.has(id) && !integrationControls.has(id))');
     expect(app).toContain('This plugin has no settings here.');
     expect(scopesPage).toContain('function PluginSettingsLink');
     expect(pluginsPage).not.toContain('OperatorControlBuilderHost');

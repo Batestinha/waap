@@ -188,6 +188,7 @@ import { AssistantArchiveLearner } from '../../platform/nlAssistant/personalityA
 import { AssistantSemanticHumourWorker } from '../../platform/nlAssistant/palhacoteCoreSemanticWorker';
 import type { PluginRuntimeContext } from '../../platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { withPromotionPolicy } from '../../platform/pluginRuntime/runtime/promotionPolicy';
+import { createRedisArrivalRequests, withApprovedRequestMemory } from '../../platform/pluginRuntime/runtime/arrivalKind';
 import { PluginScopeResolver } from '../../platform/pluginRuntime/runtime/pluginScopeResolver';
 import { createPluginTopologyCoverageProvider } from '../../platform/pluginRuntime/runtime/pluginTopologyCoverage';
 import { TopologyCoverageProviderChoice } from '../../platform/governance/groups/topologyCoverage';
@@ -393,14 +394,17 @@ async function main(): Promise<void> {
     onError: (error) => logger.debug({ errorName: error instanceof Error ? error.name : 'Error' }, 'Bot send origin was not recorded')
   });
   // Classified command conversations announce a private handoff before any private send.
-  const transport: TransportAdapter = withPromotionPolicy(() => pluginEventDispatcher, commandConversationTransport(bindMessageSlotDelivery(createChatArchiveTransport(originRecordingTransport, {
+  // Join requests WhatsApp reported or this bot approved: plugins are told an approved request from an add (arrivalKind.ts).
+  const arrivalRequests = createRedisArrivalRequests(config.REDIS_URL);
+  const transport: TransportAdapter = withApprovedRequestMemory(withPromotionPolicy(() => pluginEventDispatcher, commandConversationTransport(bindMessageSlotDelivery(createChatArchiveTransport(originRecordingTransport, {
     archive: chatArchive,
     policy: () => runtimeConfig.cachedChatArchivePolicy(config)
   }), {
     db: prisma,
     runtimeBindingId: config.RUNTIME_BINDING_ID,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
-  })));
+  }))), arrivalRequests, async (wid) => (await identityAddresses.resolveStableIdentity(wid)).identityId,
+  (error) => logger.warn({ errorName: error instanceof Error ? error.name : 'Error' }, 'Approved join request was not remembered'));
 
   const pluginMediaStore = new LocalPluginMediaStore({
     rootDir: config.MEDIA_STORAGE_DIR,
@@ -1314,6 +1318,7 @@ async function main(): Promise<void> {
     getGroupParticipants: pluginGroupParticipants
   });
   pluginEventDispatcher = new PluginEventDispatcher({
+    arrivalRequests,
     privateDeliveryStatusFor: (pluginId) => createPrivateDeliveryStatus({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID, pluginId,
       enabledFor: (scopeId) => pluginManager.isEnabled(pluginId, scopeId) }),
     privateDeliveryEstimateFor: (pluginId) => createPrivateDeliveryEstimate({ db: prisma, store: privateMessageSafetyStore,
@@ -3833,6 +3838,7 @@ async function main(): Promise<void> {
         await outboxQueue.close();
         await pluginEphemeralStores.close();
         await botSendOrigins.close();
+        await arrivalRequests.close();
         for (const registry of pluginDatabaseRegistries) {
           registry.closeAll();
         }

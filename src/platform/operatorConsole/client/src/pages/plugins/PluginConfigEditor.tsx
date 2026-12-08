@@ -36,7 +36,8 @@ export function PluginConfigEditor(props: { pluginId: string; pluginName: string
   const pages = pluginSettingsPages({ pluginId: props.pluginId, pluginName: props.pluginName, integrations,
     controls: pluginControls.map(row => row.descriptor),
     sections: pluginSettingsSections(pluginControls.filter(row => !integrationControls.has(row.descriptor.id)).map(row => row.descriptor), props.sections)
-      .map(section => ({ ...section, controlIds: section.controlIds.filter(id => !permissionToggles.has(id)) })).filter(section => section.controlIds.length || hasInlineText(section.id)) });
+      // The package's sections list every control; a setting an integration owns is shown on the Integrations page only.
+      .map(section => ({ ...section, controlIds: section.controlIds.filter(id => !permissionToggles.has(id) && !integrationControls.has(id)) })).filter(section => section.controlIds.length || hasInlineText(section.id)) });
   const sections = pages.flatMap(page => page.sections);
   const [search, setSearch] = useState('');
   const phone = useIsPhone();
