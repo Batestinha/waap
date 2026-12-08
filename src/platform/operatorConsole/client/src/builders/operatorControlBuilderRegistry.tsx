@@ -10,6 +10,7 @@ import type { ControlValueResponse } from '../types';
 import { GenericConsoleView } from './GenericConsoleView';
 import { GenericConfiguredMessagesBuilder } from './GenericConfiguredMessagesBuilder';
 import { StructuredListEditor } from './StructuredListEditor';
+import { PictureBuilder } from './PictureBuilder';
 
 export interface OperatorControlBuilderSaveOptions {
   fieldEdit?: { controlId: string; fieldPath: Array<string | number>; fieldGuards?: Array<{ path: Array<string | number>; expectedValue: string }>; translateFromSource?: boolean; sourceLocale?: string; expectedValue: unknown; value: unknown } | undefined;
@@ -45,6 +46,8 @@ registerOperatorControlBuilder('generic.endpoint-action-panel.v1', (props) => <G
 registerOperatorControlBuilder('generic.console-view.v1', (props) => <GenericConsoleView {...props} />);
 registerOperatorControlBuilder('generic.configured-messages.v1', (props) => <GenericConfiguredMessagesBuilder {...props} />);
 registerOperatorControlBuilder('generic.structured-list.v1', (props) => <StructuredListEditor {...props} />);
+// 12-08: a group's picture (Material UI icon or uploaded photo) for plugins that make groups.
+registerOperatorControlBuilder('generic.picture.v1', (props) => <PictureBuilder {...props} />);
 registerOperatorControlBuilder('generic.endpoint-status-card.v1', (props) => <GenericEndpointStatusCard {...props} />);
 
 function GenericEndpointActionPanel(props: OperatorControlBuilderProps): ReactElement {
