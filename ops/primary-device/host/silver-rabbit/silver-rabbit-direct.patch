@@ -1,0 +1,81 @@
+Silver Rabbit: direct identities, which keep Android's own network while exits are on (WABP primary
+device, 12-08). Applied by build.sh after silver-rabbit-hold.patch.
+
+Accounts from before exits keep the address they always had: silver-rabbit-net.toml's `direct`
+names them (package@user, with system = "host" there), and exits.json (format 2) carries the list.
+A direct identity gets no exit and no rules for its uid, exactly as with exits off; rules it had
+from before go. This build reads exits.json formats 1 and 2, and one that reads only format 1
+refuses format 2, so a direct identity never gets an exit from a build that does not know it is
+direct. Module version v1.7.0-wabp.5.
+
+diff --git a/module/module.prop b/module/module.prop
+index 9fb54be..023e36a 100644
+--- a/module/module.prop
++++ b/module/module.prop
+@@ -1,6 +1,6 @@
+ id=silver_rabbit
+ name=Silver Rabbit
+-version=v1.7.0-wabp.4-x86_64
++version=v1.7.0-wabp.5-x86_64
+ versionCode=20261208
+ author=酷安@瓦力喀/GitHub@Seyud
+ description=Per-app device model spoofing with Zygisk, built for Waydroid on x86_64
+diff --git a/src/exits.rs b/src/exits.rs
+index 1e9cca2..7dd0f63 100644
+--- a/src/exits.rs
++++ b/src/exits.rs
+@@ -20,7 +20,9 @@ use std::path::Path;
+ use std::process::Command;
+ 
+ const EXITS_PATH: &str = "/data/adb/silver_rabbit/config/exits.json";
+-const EXITS_FORMAT: u32 = 1;
++/// Format 2 adds `direct`. A build that reads only format 1 refuses format 2, so a direct
++/// identity never gets an exit from a build that does not know it is direct.
++const EXITS_FORMATS: [u32; 2] = [1, 2];
+ const IP: &str = "/system/bin/ip";
+ const LOOKUP_PREF: u32 = 9000;
+ const GUARD_PREF: u32 = 9001;
+@@ -35,6 +37,10 @@ pub(crate) struct Exits {
+     pub when_full: WhenFull,
+     #[serde(default)]
+     pub exits: BTreeMap<String, Exit>,
++    /// Identities (`package@user`) that keep Android's own network, as before exits: no exit
++    /// and no rules (silver-rabbit-net.toml's `direct`, with `system = "host"` there).
++    #[serde(default)]
++    pub direct: std::collections::BTreeSet<String>,
+     /// The network namespace (its inode) of the Android in which silver-rabbit-net has put its
+     /// rules for the identity networks (what they may reach): none in any other.
+     #[serde(default)]
+@@ -66,9 +72,9 @@ pub(crate) fn published() -> Result<Option<Exits>> {
+         Err(err) => return Err(err).context("exits.json"),
+     };
+     let exits: Exits = serde_json::from_slice(&bytes).context("exits.json does not parse")?;
+-    if exits.format != EXITS_FORMAT {
++    if !EXITS_FORMATS.contains(&exits.format) {
+         bail!(
+-            "exits.json is format {}, this build reads format {EXITS_FORMAT}",
++            "exits.json is format {}, this build reads formats {EXITS_FORMATS:?}",
+             exits.format
+         );
+     }
+diff --git a/src/random.rs b/src/random.rs
+index e2e1d6e..c151917 100644
+--- a/src/random.rs
++++ b/src/random.rs
+@@ -189,7 +189,15 @@ pub fn spec_for(keys: &[String], uid: Option<u32>, configured: Option<String>) -
+     }
+     let uid = exits::app_uid(uid);
+     let published = exits::published()?;
+-    let networked = published.as_ref().filter(|exits| exits.enabled);
++    // A direct identity (silver-rabbit-net.toml) keeps Android's own network, as before exits:
++    // no exit, and no rules for its uid (any from before it was direct go).
++    let direct = published
++        .as_ref()
++        .is_some_and(|exits| exits.enabled && exits.direct.contains(&key));
++    if direct {
++        exits::release(uid);
++    }
++    let networked = published.as_ref().filter(|exits| exits.enabled && !direct);
+     let settings = pool()?.map(|pool| pool.isolation.clone()).unwrap_or_default();
+     let isolating = settings.enabled;
+     let holding = pool()?.map(|pool| pool.hold.clone()).unwrap_or_default();

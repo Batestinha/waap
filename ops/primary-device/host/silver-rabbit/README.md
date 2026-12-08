@@ -102,7 +102,7 @@ there. A running daemon is necessary, not proof that the zygote was injected. To
 ## 2. Silver Rabbit
 
     OUT=/var/tmp/silver-rabbit silver-rabbit/build.sh
-    wabp-primary-magisk module install --zip /var/tmp/silver-rabbit/silver_rabbit-v1.7.0-wabp.4-x86_64.zip
+    wabp-primary-magisk module install --zip /var/tmp/silver-rabbit/silver_rabbit-v1.7.0-wabp.5-x86_64.zip
 
 Build it outside the checkout (`OUT`; the default is `silver-rabbit/build/`): the folder holds the
 source and Cargo's build, several GB, and the sidecar image's build context is all of
@@ -300,8 +300,13 @@ set `enabled = true`:
 
     enabled = true
     when_full = "refuse"     # or "share"
-    system = "block"         # or the name of an exit
+    system = "block"         # or "host", or the name of an exit
+    direct = []              # identities that keep the host's address (needs system = "host")
     identity_net = "10.254.241.0/24"
+
+On strongsidecar (12-08): `system = "host"` and `direct = ["com.whatsapp@0", "com.whatsapp.w4b@0",
+"com.whatsapp.w4b@10"]`: TB1, MAG and GIZ were registered before exits and keep the host's
+address, as they always had. Identities made from then on get exits.
 
 - **Mullvad exits:** `silver-rabbit-mullvad-exits` (as root) makes them from a Mullvad account
   whose number is alone in `silver-rabbit-exits/credentials` (`chmod 600`; never printed):
@@ -328,9 +333,20 @@ set `enabled = true`:
   the Play Store, the download manager, and every app outside `apps` (on the primary device,
   everything but WhatsApp and WhatsApp Business).
   `block` gives it no network at all (no Play Store, no app updates, no push messages); the name
-  of an exit sends it through that exit, which no identity then gets. Either way, the host's own
-  address never leaves through Waydroid. Android's check for a captive portal (a request to
-  Google before it calls a network working) is turned off, so that apps do not report no internet.
+  of an exit sends it through that exit, which no identity then gets; `host` lets it out from the
+  host's address, as without exits (needed for `direct`). With `block` or an exit, the host's own
+  address never leaves through Waydroid; with `host`, only Android's own traffic and the direct
+  identities leave from it, and an identity with an exit still never does (the companion's rules
+  in Android send its uid to its exit or nowhere). Android's check for a captive portal (a request to
+  Google before it calls a network working) is turned off, so that apps do not report no internet
+  (with `host` it stays as it was).
+- **direct:** identities (`package@user`) that keep Android's own network, as before exits: no exit,
+  no rules for their uid, and their traffic leaves from the host's address. For accounts that
+  were registered before exits, whose address should not change. They need `system = "host"`
+  (Android's own traffic then leaves from the host's address too, as without exits). The host
+  publishes them in `exits.json` format 2, which a Silver Rabbit before wabp.5 refuses (its apps
+  do not start) rather than give a direct identity an exit. A direct identity keeps the host's
+  address after a re-roll; take it out of `direct` to give it an exit at its next start.
 - **No exit, no start:** an app whose recorded exit is gone (its config removed, or no longer
   usable), or that needs an exit when none is free under `refuse`, does not start, and
   Silver Rabbit's log says why. Put the exit back or re-roll the app. An exit that is down while

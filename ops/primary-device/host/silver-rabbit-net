@@ -10,7 +10,8 @@ through a WireGuard exit of its own.
 - That table sends the traffic to the host from the exit's own address in identity_net, which
   the host routes into that exit and nowhere else: if the exit is down, the traffic goes nowhere.
 - Android's own traffic (Play services, downloads, the system) leaves through the system exit,
-  or is blocked. The host's own address never leaves through Waydroid while this is on.
+  or is blocked, or (system = "host") leaves from the host's address as without exits; so do the
+  direct identities (`direct`), which keep Android's own network: no exit, no rules.
 """
 import argparse
 import fcntl
@@ -46,7 +47,9 @@ LXC_PATH = '/var/lib/waydroid/lxc'
 LXC_NAME = 'waydroid'
 BRIDGE = 'waydroid0'
 ANDROID_IF = 'eth0'
-PUBLISH_FORMAT = 1
+# Format 2 adds `direct`: a companion that reads only format 1 refuses it, so it never gives a
+# direct identity an exit.
+PUBLISH_FORMAT = 2
 STATE_FORMAT = 1
 TABLE_BASE = 52000
 MAX_SLOT = 250
@@ -70,7 +73,8 @@ RETURN_PREF = 8999
 # only for the host's network namespace, not for Android's, so they are loaded up front.
 MODULES = ('wireguard', 'nft_chain_nat', 'nft_nat', 'nft_masq', 'nft_reject_inet', 'nft_ct')
 INTERVAL = 15
-SETTINGS = {'enabled': True, 'when_full': 'refuse', 'system': 'block', 'identity_net': '10.254.241.0/24'}
+SETTINGS = {'enabled': True, 'when_full': 'refuse', 'system': 'block', 'direct': [], 'identity_net': '10.254.241.0/24'}
+IDENTITY_KEY = re.compile(r'[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*@[0-9]{1,6}')
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 KEY = re.compile(r'[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=')
 CONFIG_EXAMPLE = '''# Silver Rabbit's exits: every identity (an app's device and its IP address) leaves through a
@@ -84,8 +88,13 @@ enabled = true
 when_full = "refuse"
 
 # Android's own traffic (Play services and the Play Store, downloads, time, the system): "block",
-# or the name of an exit kept for it alone.
+# "host" (it leaves from the host's address, as without exits), or the name of an exit kept for
+# it alone.
 system = "block"
+
+# Identities ("package@user") that keep Android's own network, as before exits: no exit, and their
+# traffic leaves from the host's address. They need system = "host".
+direct = []
 
 # Addresses that tell the host which exit Android meant: a private /24 that no network on the host
 # uses (ip -4 route show table all). On the primary device's host, Waydroid has 10.254.240.0/24,
@@ -145,8 +154,14 @@ def settings():
         raise ValueError('enabled is true or false')
     if result['when_full'] not in ('refuse', 'share'):
         raise ValueError('when_full is "refuse" or "share"')
-    if not isinstance(result['system'], str) or not (result['system'] == 'block' or NAME.fullmatch(result['system'])):
-        raise ValueError('system is "block" or the name of an exit')
+    if not isinstance(result['system'], str) or not (result['system'] in ('block', 'host') or NAME.fullmatch(result['system'])):
+        raise ValueError('system is "block", "host" or the name of an exit')
+    direct = result['direct']
+    if not isinstance(direct, list) or not all(isinstance(key, str) and IDENTITY_KEY.fullmatch(key) for key in direct):
+        raise ValueError('direct is a list of identities such as "com.whatsapp@0"')
+    if direct and result['system'] != 'host':
+        raise ValueError('direct identities leave as Android\'s own traffic: they need system = "host"')
+    result['direct'] = sorted(set(direct))
     try:
         net = ipaddress.IPv4Network(result['identity_net'])
     except (ValueError, TypeError):
@@ -446,8 +461,9 @@ def android_up():
 
 # --- What the kernel should have ---
 
-def host_ruleset(exits, system, net):
-    """exits: [(source, link, dns)] of the identities' exits; system: (link, dns) or None (blocked)."""
+def host_ruleset(exits, system, net, host=False):
+    """exits: [(source, link, dns)] of the identities' exits; system: (link, dns), or None: blocked,
+    or with host, out from the host's address as without exits."""
     rules = [f'\tcomment "{{fingerprint}}"',
              '\tchain prerouting {', '\t\ttype nat hook prerouting priority dstnat; policy accept;']
     for source, _link, dns in exits:
@@ -457,7 +473,7 @@ def host_ruleset(exits, system, net):
                      f'dnat ip to {system[1]}')
     rules += ['\t}', '\tchain input {', '\t\ttype filter hook input priority filter; policy accept;',
               f'\t\tiifname "{BRIDGE}" ip saddr {net} drop']
-    if not system:
+    if not system and not host:
         rules.append(f'\t\tiifname "{BRIDGE}" meta l4proto {{ tcp, udp }} th dport 53 reject')
     rules += ['\t}', '\tchain forward {', '\t\ttype filter hook forward priority filter; policy accept;',
               f'\t\toifname "{LINK}*" tcp flags & (syn | rst) == syn tcp option maxseg size set rt mtu',
@@ -467,6 +483,8 @@ def host_ruleset(exits, system, net):
         rules.append(f'\t\tip saddr {source} oifname "{link}" accept')
     if system:
         rules.append(f'\t\tip saddr != {net} oifname "{system[0]}" accept')
+    elif host:
+        rules.append(f'\t\tip saddr != {net} oifname != "{LINK}*" accept')
     rules += ['\t\tdrop', '\t}', '\tchain postrouting {',
               '\t\ttype nat hook postrouting priority srcnat; policy accept;',
               f'\t\toifname "{LINK}*" masquerade', '\t}']
@@ -494,12 +512,13 @@ def android_ruleset(sources):
     return mark, f'table ip {NFT_TABLE} {{\n' + body.replace('{fingerprint}', mark) + '\n}\n'
 
 
-def host_rules(sources, system_table, net):
+def host_rules(sources, system_table, net, host=False):
     want = [{'pref': EXIT_PREF, 'from': source, 'iif': BRIDGE, 'table': table} for source, table in sources]
     want.append({'pref': IDENTITY_PREF, 'from': str(net), 'iif': BRIDGE})
     if system_table:
         want.append({'pref': SYSTEM_PREF, 'iif': BRIDGE, 'table': system_table})
-    want.append({'pref': ANDROID_PREF, 'iif': BRIDGE})
+    if not host:
+        want.append({'pref': ANDROID_PREF, 'iif': BRIDGE})
     return want
 
 
@@ -527,7 +546,7 @@ def sync_tables(want, netns=None):
         sh('ip', '-4', 'route', 'flush', 'table', table, netns=netns)
 
 
-def collect(netns, enabled):
+def collect(netns, enabled, direct=()):
     """Takes away the companion's rules of every uid that no longer has an identity with an exit
     (an app uninstalled or re-rolled, a uid Android gave to another app), under random.lock."""
     if not IDENTITIES_LOCK.parent.is_dir():
@@ -539,7 +558,8 @@ def collect(netns, enabled):
             records = identities()
             if records is None:
                 return 0
-            keep = {entry['uid'] for entry in records.values() if entry.get('exit') and isinstance(entry.get('uid'), int)}
+            keep = {entry['uid'] for key, entry in records.items()
+                    if entry.get('exit') and key not in direct and isinstance(entry.get('uid'), int)}
         taken = 0
         for family in ('-4', '-6'):
             try:
@@ -555,7 +575,8 @@ def collect(netns, enabled):
                 taken += 1
         wanted = set()
         if enabled:
-            wanted = {link_name(entry.get('machine')) for entry in records.values() if entry.get('exit')} - {None}
+            wanted = {link_name(entry.get('machine')) for key, entry in records.items()
+                      if entry.get('exit') and key not in direct} - {None}
         dropped = sorted(identity_networks(netns) - wanted)
         for name in dropped:
             drop_network(netns, name)
@@ -623,14 +644,14 @@ def sync_identity_networks(netns):
         sh('ip', 'rule', 'add', *rule_args(back), netns=netns)
 
 
-def publish(enabled, when_full, tables, android=None):
+def publish(enabled, when_full, tables, android=None, direct=()):
     """exits.json for the companion: which exits there are and their tables in Android, no keys, and
     `android_netns`, the network namespace (its inode) of the Android whose rules are in place: the
     companion gives an identity a network only in that Android."""
     if not SILVER_RABBIT.is_dir():
         return False
     text = json.dumps({'format': PUBLISH_FORMAT, 'enabled': enabled, 'when_full': when_full,
-                       'android_netns': android,
+                       'android_netns': android, 'direct': sorted(direct),
                        'exits': {name: {'table': table} for name, table in sorted(tables.items())}},
                       indent=1, sort_keys=True) + '\n'
     if PUBLISHED.is_file() and PUBLISHED.read_text() == text:
@@ -677,7 +698,8 @@ def apply_pass(memo):
     exits, problems = read_exits()
     records = identities()
     named = {entry.get('exit') for entry in (records or {}).values() if entry.get('exit')}
-    system_name = None if config['system'] == 'block' else config['system']
+    host_mode = config['system'] == 'host'
+    system_name = None if config['system'] in ('block', 'host') else config['system']
     problems.update(allot(set(exits), state, named | {system_name} if records is not None else set(state['slots'])))
     ready = {}
     for name, exit in sorted(exits.items()):
@@ -723,13 +745,13 @@ def apply_pass(memo):
     # The host: the kill switch first, then the rules, then the tables.
     identity_exits = [(source(slot), f'{LINK}{slot}', ready[name]['dns']) for name, slot in sorted(up.items())]
     system_rules = (f'{LINK}{system}', ready[system_name]['dns']) if system else None
-    mark, ruleset = host_ruleset(identity_exits, system_rules, net)
+    mark, ruleset = host_ruleset(identity_exits, system_rules, net, host_mode)
     if not nft_intact('inet', mark, ruleset):
         nft_replace('inet', ruleset)
         log(f'host: nftables table inet {NFT_TABLE} written ({len(identity_exits)} exits, system traffic '
-            + (f'through {system_name})' if system else 'blocked)'))
+            + (f'through {system_name})' if system else 'from the host\'s address)' if host_mode else 'blocked)'))
     sync_rules(host_rules([(source(slot), TABLE_BASE + slot) for slot in sorted(up.values())],
-                          TABLE_BASE + system if system else None, net), HOST_PREFS)
+                          TABLE_BASE + system if system else None, net, host_mode), HOST_PREFS)
     tables = {}
     for slot in sorted(set(up.values()) | ({system} if system else set())):
         table = TABLE_BASE + slot
@@ -757,15 +779,20 @@ def apply_pass(memo):
         sync_identity_networks(netns)
         ready_android = netns_id(netns)
         if memo.get('captive') != netns and android_up():
-            captive_off(state)
+            if host_mode:
+                captive_back(state)
+            else:
+                captive_off(state)
             memo['captive'] = netns
     elif netns:
         problems['(Android)'] = f'Android is running but its {ANDROID_IF} address or the {BRIDGE} bridge is not there yet'
 
-    if publish(True, config['when_full'], {name: TABLE_BASE + slot for name, slot in up.items()}, ready_android):
-        log(f'exits.json: {len(up)} exits for identities' + (f', when every exit is taken: {config["when_full"]}'))
+    if publish(True, config['when_full'], {name: TABLE_BASE + slot for name, slot in up.items()}, ready_android,
+               config['direct']):
+        log(f'exits.json: {len(up)} exits for identities' + (f', when every exit is taken: {config["when_full"]}')
+            + (f'; direct (the host\'s address): {", ".join(config["direct"])}' if config['direct'] else ''))
     if netns:
-        taken = collect(netns, True)
+        taken = collect(netns, True, config['direct'])
         if taken:
             log(f'Android: took away {taken} rules of uids that no longer have an identity')
     for name, problem in sorted(problems.items()):
@@ -798,6 +825,17 @@ def captive_off(state):
         save_state(state)
         android('settings put global captive_portal_mode 0')
         log('Android: captive portal check off (it would go out as Android\'s own traffic)')
+
+
+def captive_back(state):
+    """Android's captive portal check as it was before captive_off."""
+    if 'captive_was' not in state:
+        return
+    was = state.pop('captive_was')
+    android('settings delete global captive_portal_mode' if was in ('', 'null')
+            else f'settings put global captive_portal_mode {shlex.quote(was)}')
+    save_state(state)
+    log('Android: captive portal check back as it was')
 
 
 def force_stop_identities():
@@ -836,12 +874,8 @@ def teardown(stop, reason):
         for entry in json.loads(sh('ip', '-4', '-j', 'neigh', 'show', 'dev', ANDROID_IF, netns=netns, check=False) or '[]'):
             if entry.get('dst') and ipaddress.IPv4Address(entry['dst']) in net:
                 sh('ip', 'neigh', 'del', entry['dst'], 'dev', ANDROID_IF, netns=netns, check=False)
-        state = load_state()
-        if 'captive_was' in state and android_up():
-            was = state.pop('captive_was')
-            android('settings delete global captive_portal_mode' if was in ('', 'null')
-                    else f'settings put global captive_portal_mode {shlex.quote(was)}')
-            save_state(state)
+        if android_up():
+            captive_back(load_state())
     sync_rules([], HOST_PREFS)
     sync_tables({})
     try:
@@ -929,7 +963,10 @@ def cmd_status(_args):
             'apps use Android\'s own network, from the host\'s address')
     else:
         log(f'exits: on; when every exit is taken: {config["when_full"]}; Android\'s own traffic: '
-            + ('blocked' if config['system'] == 'block' else f'through exit {config["system"]}'))
+            + ('blocked' if config['system'] == 'block' else 'from the host\'s address' if config['system'] == 'host'
+               else f'through exit {config["system"]}'))
+        if config['direct']:
+            log(f'direct (Android\'s own network, the host\'s address): {", ".join(config["direct"])}')
     state = load_state()
     exits, problems = read_exits()
     records = identities()
@@ -939,7 +976,7 @@ def cmd_status(_args):
     by_exit = {}
     for key, entry in sorted(records.items()):
         if entry.get('exit'):
-            by_exit.setdefault(entry['exit'], []).append(key)
+            by_exit.setdefault(entry['exit'], []).append(key + (' (direct: not used)' if config and key in config['direct'] else ''))
     try:
         published = json.loads(PUBLISHED.read_text()).get('exits', {}) if PUBLISHED.is_file() else {}
     except (OSError, ValueError, AttributeError):
