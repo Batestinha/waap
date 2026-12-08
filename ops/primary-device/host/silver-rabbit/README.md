@@ -102,7 +102,7 @@ there. A running daemon is necessary, not proof that the zygote was injected. To
 ## 2. Silver Rabbit
 
     OUT=/var/tmp/silver-rabbit silver-rabbit/build.sh
-    wabp-primary-magisk module install --zip /var/tmp/silver-rabbit/silver_rabbit-v1.7.0-wabp.3-x86_64.zip
+    wabp-primary-magisk module install --zip /var/tmp/silver-rabbit/silver_rabbit-v1.7.0-wabp.4-x86_64.zip
 
 Build it outside the checkout (`OUT`; the default is `silver-rabbit/build/`): the folder holds the
 source and Cargo's build, several GB, and the sidecar image's build context is all of
@@ -456,6 +456,12 @@ starts as it would have at boot.
   0x400000, and `FLAG_INCLUDE_STOPPED_PACKAGES` in its flags), without the 20 s allowlist Android
   gives boot receivers to start foreground services, and Android has a force-stop of the app in
   its exit history at every boot.
+- **Android 13 defers boot broadcasts** to apps it rates background-restricted, until something
+  starts the app, and then never answers the sender (12-08: MAG's Business, though its app op was
+  unset). The companion sets `device_config activity_manager defer_boot_completed_broadcast` to 0
+  (Android's default is 6), which persists and applies to every app on the device, and gives up on
+  a boot broadcast after 60 s. `cmd device_config delete activity_manager
+  defer_boot_completed_broadcast` puts Android's default back.
 - **The broadcast fails** if the app's user is not running then (Android starts user 10 at boot):
   the app then starts the next time something starts it.
 

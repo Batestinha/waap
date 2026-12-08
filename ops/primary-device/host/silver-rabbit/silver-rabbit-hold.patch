@@ -12,13 +12,15 @@ only, with Android's flags and extra, and the app starts as it would have at boo
 leaves Android waiting 10 s for the process, and Android 13 then retries the same receiver, so the
 broadcast queue would wait on the app until its time: the companion force-stops a held app a
 second after the start, Android drops it from the queues at once, and its boot is sent to stopped
-apps too. The answer is computed and never stored, so it
+apps too. Android 13 defers a boot broadcast to a background-restricted app until
+its process starts and then never answers the sender, so the companion turns that deferral off
+(activity_manager/defer_boot_completed_broadcast = 0) and gives up on a broadcast after 60 s. The answer is computed and never stored, so it
 is the same in both companions and for every process of the app. Times count from Android's own
 start, its init's in /proc/1/stat: in Waydroid, /proc/uptime and the boot id are the host's.
-Module version v1.7.0-wabp.3.
+Module version v1.7.0-wabp.4.
 
 diff --git a/module/module.prop b/module/module.prop
-index 3437142..e34ea0f 100644
+index 3437142..9fb54be 100644
 --- a/module/module.prop
 +++ b/module/module.prop
 @@ -1,6 +1,6 @@
@@ -26,7 +28,7 @@ index 3437142..e34ea0f 100644
  name=Silver Rabbit
 -version=v1.7.0-x86_64
 -versionCode=20261109
-+version=v1.7.0-wabp.3-x86_64
++version=v1.7.0-wabp.4-x86_64
 +versionCode=20261208
  author=酷安@瓦力喀/GitHub@Seyud
  description=Per-app device model spoofing with Zygisk, built for Waydroid on x86_64
@@ -74,10 +76,10 @@ index 4e5f9b5..ed04fd0 100644
              status: -1,
 diff --git a/src/hold.rs b/src/hold.rs
 new file mode 100644
-index 0000000..cc5e8a0
+index 0000000..5f5469f
 --- /dev/null
 +++ b/src/hold.rs
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,456 @@
 +//! Each identity's app starts at its own time after Android starts (WABP primary device).
 +//!
 +//! The identities share one Android, so each Android start would bring every app up, and back to
@@ -91,6 +93,10 @@ index 0000000..cc5e8a0
 +//!   its time, and every app behind it too. So the companion force-stops a held app (a second after
 +//!   the start): Android drops it from the queues at once, and a stopped app gets no broadcast until
 +//!   its boot, which is sent to stopped apps too.
++//! - Android 13 defers a boot broadcast to a background-restricted app until its process starts,
++//!   and then never answers the sender (`cmd` waits for good). So the companion turns that off
++//!   (`activity_manager/defer_boot_completed_broadcast = 0`, a device setting that persists), and
++//!   gives up on a boot broadcast after BROADCAST_TIMEOUT.
 +//!
 +//! - Android's start is its init's (`/proc/1`, in Android's own process namespace): in Waydroid,
 +//!   `/proc/uptime` and the boot id are the host kernel's, the same over many Android starts.
@@ -121,6 +127,8 @@ index 0000000..cc5e8a0
 +const BOOT_FLAGS: &str = "-1996488672";
 +/// How long after a held start the app is force-stopped: Android has the process by then.
 +const STOP_AFTER: Duration = Duration::from_secs(1);
++/// How long a boot broadcast may take to be delivered.
++const BROADCAST_TIMEOUT: Duration = Duration::from_secs(60);
 +pub const DEFAULT_MIN_SECONDS: u64 = 60;
 +pub const DEFAULT_MAX_SECONDS: u64 = 600;
 +/// After its time, the app is sent its boot this much later, so its start is past the time.
@@ -370,6 +378,59 @@ index 0000000..cc5e8a0
 +    Ok(())
 +}
 +
++/// Android 13 defers boot broadcasts to background-restricted apps (default 6): turned off, once per companion.
++fn no_boot_deferral() {
++    static DONE: std::sync::Once = std::sync::Once::new();
++    DONE.call_once(|| {
++        let key = ["activity_manager", "defer_boot_completed_broadcast"];
++        let now = Command::new(CMD).args(["device_config", "get"]).args(key).output();
++        let value = now.map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string()).unwrap_or_default();
++        if value == "0" {
++            return;
++        }
++        match Command::new(CMD).args(["device_config", "put"]).args(key).arg("0").status() {
++            Ok(status) if status.success() => {
++                info!("Boot broadcasts are no longer deferred by Android (defer_boot_completed_broadcast {value:?} -> 0)")
++            }
++            other => warn!("defer_boot_completed_broadcast could not be set to 0: {other:?}"),
++        }
++    });
++}
++
++/// Runs `cmd` with these arguments, for at most `limit`: its output.
++fn run_for(args: &[&str], limit: Duration) -> Result<String> {
++    let mut child = Command::new(CMD)
++        .args(args)
++        .stdout(std::process::Stdio::piped())
++        .stderr(std::process::Stdio::piped())
++        .spawn()
++        .context("cmd")?;
++    let started = std::time::Instant::now();
++    let status = loop {
++        if let Some(status) = child.try_wait().context("cmd")? {
++            break status;
++        }
++        if started.elapsed() >= limit {
++            let _ = child.kill();
++            let _ = child.wait();
++            bail!("no answer within {} s", limit.as_secs());
++        }
++        std::thread::sleep(Duration::from_millis(250));
++    };
++    let mut said = String::new();
++    if let Some(mut out) = child.stdout.take() {
++        let _ = std::io::Read::read_to_string(&mut out, &mut said);
++    }
++    if !status.success() {
++        let mut err = String::new();
++        if let Some(mut stderr) = child.stderr.take() {
++            let _ = std::io::Read::read_to_string(&mut stderr, &mut err);
++        }
++        bail!("{status}: {} {}", said.trim(), err.trim());
++    }
++    Ok(said)
++}
++
 +/// Sends the app (on its user) the `BOOT_COMPLETED` broadcast, to its own receivers, as Android does.
 +fn start(key: &str) -> Result<usize> {
 +    let (package, user) = package_and_user(key)?;
@@ -394,18 +455,17 @@ index 0000000..cc5e8a0
 +        bail!("{package} has no BOOT_COMPLETED receiver on user {user}");
 +    }
 +    // One broadcast to the package's receivers, with Android's flags and extra (its user).
-+    let sent = Command::new(CMD)
-+        .args(["activity", "broadcast", "--user", user, "-a", BOOT_COMPLETED, "-p", package, "-f", BOOT_FLAGS])
-+        .args(["--ei", "android.intent.extra.user_handle", user])
-+        .output()
-+        .context("cmd activity broadcast")?;
-+    let said = String::from_utf8_lossy(&sent.stdout);
-+    if !sent.status.success() || !said.contains("Broadcast completed") {
-+        bail!(
-+            "the broadcast to {package} failed: {} {}",
-+            said.trim(),
-+            String::from_utf8_lossy(&sent.stderr).trim()
-+        );
++    no_boot_deferral();
++    let said = run_for(
++        &[
++            "activity", "broadcast", "--user", user, "-a", BOOT_COMPLETED, "-p", package, "-f", BOOT_FLAGS,
++            "--ei", "android.intent.extra.user_handle", user,
++        ],
++        BROADCAST_TIMEOUT,
++    )
++    .with_context(|| format!("the boot broadcast to {package}"))?;
++    if !said.contains("Broadcast completed") {
++        bail!("the boot broadcast to {package}: {}", said.trim());
 +    }
 +    Ok(receivers.len())
 +}
