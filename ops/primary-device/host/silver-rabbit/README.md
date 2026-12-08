@@ -102,7 +102,7 @@ there. A running daemon is necessary, not proof that the zygote was injected. To
 ## 2. Silver Rabbit
 
     OUT=/var/tmp/silver-rabbit silver-rabbit/build.sh
-    wabp-primary-magisk module install --zip /var/tmp/silver-rabbit/silver_rabbit-v1.7.0-wabp.6-x86_64.zip
+    wabp-primary-magisk module install --zip /var/tmp/silver-rabbit/silver_rabbit-v1.7.0-wabp.7-x86_64.zip
 
 Build it outside the checkout (`OUT`; the default is `silver-rabbit/build/`): the folder holds the
 source and Cargo's build, several GB, and the sidecar image's build context is all of
@@ -113,7 +113,8 @@ workstation, not on the device's host, and copy the zip over.
 data paths, log names, installer messages), `prop-backend-aarch64-only.patch`,
 `silver-rabbit-random.patch` (random devices, private property files, exits and isolation, sections 4 to 6)
 `silver-rabbit-hold.patch` (each identity's own start, section 7), `silver-rabbit-direct.patch`
-(direct identities, section 5) and `silver-rabbit-assign.patch` (assigned exits, section 5), builds the
+(direct identities, section 5), `silver-rabbit-assign.patch` (assigned exits, section 5) and
+`silver-rabbit-gpu.patch` (the GPU for isolated apps, section 6), builds the
 x86_64 and 32-bit x86 libraries and packs the zip from the patched module files. `SOURCE_REPO` can point it at
 another copy of the source repository; it checks the commit either way.
 
@@ -479,6 +480,9 @@ and set up in its app's process before any of the app's code runs:
   disks, partitions, modules, interrupts, pressure, buses, sound cards) cannot be read.
 - **A `/sys` with only what apps need:** the processors, cgroups, BPF maps, SELinux's files and the
   GPU the app draws with, without its monitors. No disks, firmware, USB, power supply or sensors.
+  Its folders are 0755, made so on purpose (wabp.7): made with zygote's umask they were 0700, the
+  app could not get to the GPU's folder, and Mesa drew every isolated app on the CPU (llvmpipe).
+  To check an app: `cat /proc/<pid>/task/*/comm | grep -c llvmpipe` in Android is 0.
 
 It is on by default. In `use.toml`, at the end, then `silver-rabbit-templates apply`:
 

@@ -1,0 +1,83 @@
+Silver Rabbit: apps with an identity draw on the GPU again (WABP primary device, 12-08). Applied by
+build.sh after silver-rabbit-assign.patch.
+
+Isolation gives each identity's app a /sys of its own: a tmpfs holding only what apps need (the CPU
+list, cgroups, the GPU's device folder and its dev/char link). The folders made in that tmpfs took
+zygote's umask (077) and were 0700, so the app's uid could not get through /sys/devices or
+/sys/dev: Mesa and libdrm found no GPU and every such app drew with llvmpipe, on the CPU (its own
+crash at 17:19 on 12-08, and a slow, memory-hungry UI). Each folder is now made 0755. Module
+version v1.7.0-wabp.7.
+
+diff --git a/module/module.prop b/module/module.prop
+index b83f3e6..aae8056 100644
+--- a/module/module.prop
++++ b/module/module.prop
+@@ -2,3 +2,3 @@ id=silver_rabbit
+ name=Silver Rabbit
+-version=v1.7.0-wabp.6-x86_64
++version=v1.7.0-wabp.7-x86_64
+ versionCode=20261208
+diff --git a/src/isolate.rs b/src/isolate.rs
+index b2035d2..ff7bdf9 100644
+--- a/src/isolate.rs
++++ b/src/isolate.rs
+@@ -494,7 +494,7 @@ mod android {
+     use std::fs;
+     use std::os::fd::AsRawFd;
+     use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt, symlink};
+-    use std::path::Path;
++    use std::path::{Path, PathBuf};
+ 
+     /// Holds a private tmpfs while the app's files are put in place; detached again before
+     /// Android sets up the app's storage there.
+@@ -577,7 +577,7 @@ mod android {
+             let from = format!("{sys}/{keep}");
+             if Path::new(&from).is_dir() {
+                 let to = format!("/sys/{keep}");
+-                fs::create_dir_all(&to).with_context(|| to.clone())?;
++                create_dirs(&to)?;
+                 mount(Some(&from), &to, None, libc::MS_BIND | libc::MS_REC, None)?;
+             }
+         }
+@@ -585,7 +585,7 @@ mod android {
+         for (link, target, device) in &gpus {
+             let to = format!("/sys/{link}");
+             if let Some(parent) = Path::new(&to).parent() {
+-                fs::create_dir_all(parent).with_context(|| to.clone())?;
++                create_dirs(parent)?;
+             }
+             symlink(target, &to).with_context(|| to.clone())?;
+             if bound.contains(&device.as_str()) {
+@@ -593,7 +593,7 @@ mod android {
+             }
+             bound.push(device.as_str());
+             let dir = format!("/sys/{device}");
+-            fs::create_dir_all(&dir).with_context(|| dir.clone())?;
++            create_dirs(&dir)?;
+             mount(Some(&format!("{sys}/{device}")), &dir, None, libc::MS_BIND | libc::MS_REC, None)?;
+             hide_monitors(&dir, &deny)?;
+         }
+@@ -699,6 +699,23 @@ mod android {
+         Ok(())
+     }
+ 
++    /// `fs::create_dir_all` for the app's /sys, with each folder it makes open to every uid (0755).
++    /// This process has zygote's umask (077): the folders would be 0700, and the app, which is not
++    /// root, could not get through them to what is kept below (the GPU's device folder, which Mesa
++    /// and libdrm read to find the GPU, then fall back to drawing on the CPU; the CPU list).
++    fn create_dirs(path: impl AsRef<Path>) -> Result<()> {
++        let mut at = PathBuf::new();
++        for part in path.as_ref().components() {
++            at.push(part);
++            if !at.is_dir() {
++                fs::create_dir(&at).with_context(|| at.display().to_string())?;
++                fs::set_permissions(&at, fs::Permissions::from_mode(0o755))
++                    .with_context(|| at.display().to_string())?;
++            }
++        }
++        Ok(())
++    }
++
+     fn write_file(path: &str, bytes: &[u8], mode: u32) -> Result<()> {
+         fs::write(path, bytes).with_context(|| path.to_string())?;
+         std::os::unix::fs::chown(path, Some(0), Some(0)).with_context(|| path.to_string())?;
