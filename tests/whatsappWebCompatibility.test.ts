@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { checkWebCompatibility } from '../src/platform/webCompatibility/monitor';
+import { checkWebCompatibility, runningConsoleImage } from '../src/platform/webCompatibility/monitor';
 import { compatibilityIncidents, compatibilityStatus, emptyReport, HOUR, reportSchema } from '../src/platform/webCompatibility/report';
 import { checkLinkedViewport, type ViewportResult } from '../src/platform/webCompatibility/viewport';
 import { WhatsAppWebCompactAdapter } from '../src/platform/operatorConsole/whatsappWebCompact';
@@ -487,8 +487,18 @@ describe('WABP WhatsApp Web compatibility checks', () => {
   });
 });
 
+describe('the console image the monitor checks', () => {
+  it('is a console release image when the console runs one, else the release image', () => {
+    expect(runningConsoleImage({ WABP_OPERATOR_CONSOLE_IMAGE: 'registry/wabp@sha256:a' })).toBe('registry/wabp@sha256:a');
+    expect(runningConsoleImage({ WABP_OPERATOR_CONSOLE_IMAGE: 'registry/wabp@sha256:a', WABP_CONSOLE_RELEASE_IMAGE: 'registry/wabp@sha256:b' }))
+      .toBe('registry/wabp@sha256:b');
+    expect(runningConsoleImage({ WABP_OPERATOR_CONSOLE_IMAGE: 'registry/wabp@sha256:a', WABP_CONSOLE_RELEASE_IMAGE: ' ' })).toBe('registry/wabp@sha256:a');
+    expect(runningConsoleImage({})).toBe('local');
+  });
+});
+
 describe('installed version and compatibility status', () => {
-  const installed = { coreApiVersion: '0.3.53', revision: 'abc', consoleImage: null };
+  const installed = { coreApiVersion: '0.3.53', revision: 'abc', consoleRevision: null, consoleImage: null };
   const now = Date.parse('2026-12-02T12:00:00Z');
   const account = { sessionId: 'session-1', label: 'Test bot', expectedProbes: [], viewportBuild: firstBuild, probesBuild: firstBuild,
     viewportLanguages: [], checkedAt: now, issues: {} as Record<string, string> };

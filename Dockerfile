@@ -120,6 +120,9 @@ COPY packages ./packages
 COPY docs ./docs
 COPY language-packs ./language-packs
 COPY scripts ./scripts
+# What a console release may change and the contracts it keeps (docs/operator-console-release.md): both role images
+# carry it, so a console image can be checked against the running application image.
+COPY ops/release/console-component.json ./ops/release/console-component.json
 COPY tests/fixtures/whatsapp-web-compact.html tests/fixtures/whatsapp-web-workspace.tsx tests/fixtures/whatsapp-web-workspace-api.js tests/fixtures/whatsapp-web-runtime.tsx ./tests/fixtures/
 COPY tests/wa ./tests/wa
 COPY tests/identityAddressTestDouble.ts ./tests/

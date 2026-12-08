@@ -42,6 +42,7 @@ the console, signing in, backups, updating and how the parts fit together.
 | [Native WhatsApp controls](native-whatsapp-controls.md) | Account qualification, protocol evidence, Cloud Flows and provider coverage. |
 | [Compact WhatsApp Web](whatsapp-web-compact.md) | The console's floating WhatsApp Web window. |
 | [Browser soak](operator-console-browser-soak.md) | Driving the built console in Chromium for longer checks. |
+| [Console releases](operator-console-release.md) | Releasing the console alone, without restarting the bots, and the contracts it keeps with them. |
 | [Phone UI tests](phone-ui-testing.md) | Repeatable tests on a real Android phone over ADB. |
 
 ## WhatsApp transport

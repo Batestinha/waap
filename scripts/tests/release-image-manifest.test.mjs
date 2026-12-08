@@ -123,6 +123,8 @@ if "config" in remaining:
         raise SystemExit("compose config did not enable the canonical profiles: " + " ".join(remaining))
     application = os.environ.get("FAKE_COMPOSE_APPLICATION_IMAGE", os.environ["WABP_APPLICATION_IMAGE"])
     console = os.environ["WABP_OPERATOR_CONSOLE_IMAGE"]
+    # Like docker-compose.production.yml: a console release replaces only the operator console's image.
+    console_release = os.environ.get("WABP_CONSOLE_RELEASE_IMAGE") or console
     release_environment = {
         "WABP_APPLICATION_IMAGE": os.environ["WABP_APPLICATION_IMAGE"],
         "WABP_OPERATOR_CONSOLE_IMAGE": os.environ["WABP_OPERATOR_CONSOLE_IMAGE"],
@@ -139,7 +141,13 @@ if "config" in remaining:
         "START_ON_OPERATOR_CONSOLE_BOOT": "false",
         "TAILSCALE_OPERATOR_START_ON_BOOT": "false",
         "TAILSCALE_OPERATOR_RESTART_POLICY": "no",
+        "WABP_CONSOLE_RELEASE_IMAGE": os.environ.get("WABP_CONSOLE_RELEASE_IMAGE", ""),
+        "WABP_CONSOLE_RELEASE_REVISION": os.environ.get("WABP_CONSOLE_RELEASE_REVISION", ""),
     }
+    if os.environ.get("FAKE_COMPOSE_NO_CONSOLE_RELEASE"):
+        console_release = console
+        for name in ("WABP_CONSOLE_RELEASE_IMAGE", "WABP_CONSOLE_RELEASE_REVISION"):
+            operator_environment.pop(name)
     if os.path.isfile(".env"):
         with open(".env", encoding="utf-8") as config:
             for line in config:
@@ -221,7 +229,7 @@ if "config" in remaining:
                  ("operator-console-whatsapp-web","/app/data/operator-console-whatsapp-web")]]
         },
         "operator-console": {
-            "image": console,
+            "image": console_release,
             "environment": operator_environment,
             "pull_policy": "never",
             "user": "62003:62003",
@@ -263,6 +271,8 @@ if "config" in remaining:
     rendered = {"name": "whatsapp-bot-platform", "services": services}
     if os.environ.get("FAKE_RENDER_VARIANT"):
         rendered["services"]["operator-console"]["labels"] = {"variant": os.environ["FAKE_RENDER_VARIANT"]}
+    if os.environ.get("FAKE_CONSOLE_RELEASE_LEAK") and os.environ.get("WABP_CONSOLE_RELEASE_IMAGE"):
+        services["worker"]["image"] = os.environ["WABP_CONSOLE_RELEASE_IMAGE"]
     print(json.dumps(rendered))
     raise SystemExit(0)
 if account_render and "run" in remaining and "--no-build" in remaining:
@@ -339,6 +349,7 @@ if "up" in remaining:
     result = {
         "application": os.environ["WABP_APPLICATION_IMAGE"],
         "operatorConsole": os.environ["WABP_OPERATOR_CONSOLE_IMAGE"],
+        "consoleRelease": [os.environ.get("WABP_CONSOLE_RELEASE_IMAGE", ""), os.environ.get("WABP_CONSOLE_RELEASE_REVISION", "")],
         "manifestSha256": os.environ["WABP_RELEASE_IMAGE_MANIFEST_SHA256"],
         "mode": os.environ["WABP_RELEASE_MODE"],
         "managedRuntimeLaunchMode": os.environ["WABP_MANAGED_RUNTIME_LAUNCH_MODE"],
@@ -423,7 +434,9 @@ raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
     'WABP_COORDINATED_RELEASE_DIGEST',
     'WABP_MANAGED_RUNTIME_LAUNCH_MODE',
     'WABP_RELEASE_MODE',
-    'WABP_RELEASE_SOURCE_COMMIT'
+    'WABP_RELEASE_SOURCE_COMMIT',
+    'WABP_CONSOLE_RELEASE_IMAGE',
+    'WABP_CONSOLE_RELEASE_REVISION'
   ]) {
     delete environment[name];
   }
@@ -612,6 +625,65 @@ test('controls only the operator-console plane through the attested release', as
     assert.equal(output.accountBotsControlled, false);
     assert.deepEqual(output.arguments, expected);
   }
+});
+
+test('a console release replaces only the operator console image, apart from the recorded model', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const consoleRelease = `sha256:${'c'.repeat(64)}`;
+  const revision = 'd'.repeat(40);
+  const selected = { WABP_CONSOLE_RELEASE_IMAGE: consoleRelease, WABP_CONSOLE_RELEASE_REVISION: revision };
+  // The recorded model and its digest never depend on the host's console selection.
+  const plain = invoke(f, recordArgs(f, 'local-rehearsal', imageId));
+  assert.equal(plain.status, 0, plain.stderr);
+  const { manifestSha256 } = JSON.parse(plain.stdout);
+  const plainModel = JSON.parse(await readFile(f.manifest, 'utf8')).compose.modelSha256;
+  const verified = invoke(f, [
+    'verify', '--manifest', f.manifest, '--manifest-sha256', manifestSha256,
+    '--mode', 'local-rehearsal', '--repo-root', f.repo
+  ], selected);
+  assert.equal(verified.status, 0, verified.stderr);
+  const again = await fixture();
+  t.after(() => rm(again.root, { recursive: true, force: true }));
+  const recordedWithSelection = invoke(again, recordArgs(again, 'local-rehearsal', imageId), selected);
+  assert.equal(recordedWithSelection.status, 0, recordedWithSelection.stderr);
+  assert.equal(JSON.parse(await readFile(again.manifest, 'utf8')).compose.modelSha256, plainModel);
+
+  const started = invoke(f, consoleRunArgs(f, manifestSha256, 'start'), selected);
+  assert.equal(started.status, 0, started.stderr);
+  const launch = JSON.parse(started.stdout);
+  assert.deepEqual(launch.consoleRelease, [consoleRelease, revision]);
+  assert.equal(launch.operatorConsole, imageId, 'bots are still attested with the manifest console image');
+  assert.equal(launch.manifestSha256, manifestSha256);
+  assert.match(started.stderr, new RegExp(`with console release ${revision}`, 'u'));
+  const plainStart = invoke(f, consoleRunArgs(f, manifestSha256, 'start'));
+  assert.equal(plainStart.status, 0, plainStart.stderr);
+  assert.deepEqual(JSON.parse(plainStart.stdout).consoleRelease, ['', '']);
+
+  for (const [environment, message] of [
+    [{ WABP_CONSOLE_RELEASE_IMAGE: consoleRelease }, /needs both/u],
+    [{ WABP_CONSOLE_RELEASE_REVISION: revision }, /needs both/u],
+    [{ ...selected, WABP_CONSOLE_RELEASE_IMAGE: 'mutable:latest' }, /digest reference/u],
+    [{ ...selected, WABP_CONSOLE_RELEASE_REVISION: 'main' }, /exact lowercase Git commit/u],
+    [{ ...selected, FAKE_CONSOLE_RELEASE_LEAK: '1' }, /change only the operator console's image/u]
+  ]) {
+    const refused = invoke(f, consoleRunArgs(f, manifestSha256, 'start'), environment);
+    assert.notEqual(refused.status, 0, JSON.stringify(environment));
+    assert.match(refused.stderr, message);
+  }
+
+  // A release whose Compose files predate console releases ignores none of the selection silently.
+  const older = await fixture();
+  t.after(() => rm(older.root, { recursive: true, force: true }));
+  const olderRecord = invoke(older, recordArgs(older, 'local-rehearsal', imageId), { FAKE_COMPOSE_NO_CONSOLE_RELEASE: '1' });
+  assert.equal(olderRecord.status, 0, olderRecord.stderr);
+  const olderDigest = JSON.parse(olderRecord.stdout).manifestSha256;
+  const olderStart = invoke(older, consoleRunArgs(older, olderDigest, 'start'), { FAKE_COMPOSE_NO_CONSOLE_RELEASE: '1' });
+  assert.equal(olderStart.status, 0, olderStart.stderr);
+  const unsupported = invoke(older, consoleRunArgs(older, olderDigest, 'start'),
+    { ...selected, FAKE_COMPOSE_NO_CONSOLE_RELEASE: '1' });
+  assert.notEqual(unsupported.status, 0);
+  assert.match(unsupported.stderr, /do not support a console release/u);
 });
 
 test('starts and stops the private WhatsApp Web runtime when the attested Compose env enables it', async (t) => {

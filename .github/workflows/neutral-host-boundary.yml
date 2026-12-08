@@ -16,3 +16,5 @@ jobs:
         run: node scripts/check-upstream-boundary.mjs && node --test scripts/tests/upstream-boundary.test.mjs
       - name: The viewer sidecar keeps the runtime's isolation
         run: node --test scripts/tests/web-viewer-sidecar.test.mjs
+      - name: The bots load no console-owned file (console releases)
+        run: node scripts/console-component.cjs ownership && node --test scripts/tests/console-component.test.mjs

@@ -782,7 +782,8 @@ export class OperatorConsoleOperationsService {
     const row = await this.db.botSetting.findUnique({ where: { key: REPORT_KEY } });
     return compatibilityStatus(row ? reportSchema.parse(row.valueJson) : null, {
       coreApiVersion: PLUGIN_CORE_API_VERSION, revision: process.env.WABP_RELEASE_SOURCE_COMMIT || null,
-      consoleImage: process.env.WABP_OPERATOR_CONSOLE_IMAGE || null
+      consoleRevision: process.env.WABP_CONSOLE_RELEASE_REVISION?.trim() || null,
+      consoleImage: process.env.WABP_CONSOLE_RELEASE_IMAGE?.trim() || process.env.WABP_OPERATOR_CONSOLE_IMAGE || null
     });
   }
 

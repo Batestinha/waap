@@ -189,7 +189,9 @@ services:
       - "127.0.0.1:${OPERATOR_CONSOLE_PORT:-3100}:${OPERATOR_CONSOLE_PORT:-3100}"
     build: !reset null
     extra_hosts: !reset []
-    image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
+    # A console release (docs/operator-console-release.md) runs its own image in place of the manifest's console
+    # image; nothing else changes. The host selects it in runtime.env, and the bots never see it.
+    image: ${WABP_CONSOLE_RELEASE_IMAGE:-${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}}
     restart: "no"
     secrets: [wabp-web-turn-token]
     # The console backend and its on-demand WhatsApp Web Chromium share this budget.
@@ -221,6 +223,10 @@ services:
       WABP_LIFECYCLE_BROKER_SOCKET: /run/topomare/wabp/lifecycle.sock
       WABP_COORDINATED_RELEASE_DIGEST: ${WABP_COORDINATED_RELEASE_DIGEST:?WABP_COORDINATED_RELEASE_DIGEST is required}
       WABP_LIFECYCLE_BROKER_TIMEOUT_MS: ${WABP_LIFECYCLE_BROKER_TIMEOUT_MS:-1200000}
+      # The console release this container runs, if any. WABP_OPERATOR_CONSOLE_IMAGE stays the release manifest's,
+      # because the console attests the bots it launches with the release they belong to.
+      WABP_CONSOLE_RELEASE_IMAGE: ${WABP_CONSOLE_RELEASE_IMAGE:-}
+      WABP_CONSOLE_RELEASE_REVISION: ${WABP_CONSOLE_RELEASE_REVISION:-}
       # The primary-device sidecar (ops/primary-device) listens here. Until it runs, number-only
       # onboarding fails with a clear message and relinks wait; manual linking is unaffected.
       WABP_PRIMARY_DEVICE_SOCKET: /run/wabp-primary-device/primary-device.sock

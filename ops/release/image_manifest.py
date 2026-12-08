@@ -210,6 +210,13 @@ ACCOUNT_LAUNCH_OWNED_ENVIRONMENT_VARIABLES = {
     "WHATSAPP_SESSION_ID",
 }
 RUNTIME_MANIFEST_DIGEST_PLACEHOLDER = f"sha256:{'0' * 64}"
+# A console release (docs/operator-console-release.md) replaces only the operator console's image, apart from the
+# release manifest. The host selects it in the runtime environment, which its stack unit and console-run both read.
+# Every recorded or verified model, and so every account receipt, describes the manifest's own console image.
+CONSOLE_RELEASE_IMAGE_VARIABLE = "WABP_CONSOLE_RELEASE_IMAGE"
+CONSOLE_RELEASE_REVISION_VARIABLE = "WABP_CONSOLE_RELEASE_REVISION"
+CONSOLE_RELEASE_VARIABLES = (CONSOLE_RELEASE_IMAGE_VARIABLE, CONSOLE_RELEASE_REVISION_VARIABLE)
+CONSOLE_RELEASE_REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
 ALLOWED_NONCONTROL_COMPOSE_VARIABLES = {"COMPOSE_INFRA_MODE"}
 DENIED_DOCKER_VARIABLES = {
     "DOCKER_API_VERSION",
@@ -728,6 +735,9 @@ def release_environment(
 ) -> dict[str, str]:
     environment = os.environ.copy()
     reject_override_channels(repo_root, environment)
+    # Only console-run and run apply a console release, after checking it (select_console_release).
+    for name in CONSOLE_RELEASE_VARIABLES:
+        environment.pop(name, None)
     for component, environment_variable, _ in APPLICATION_IMAGE_SPECS:
         environment[environment_variable] = images[component]["configuredRef"]
     environment["WABP_POSTGRES_IMAGE"] = EXTERNAL_IMAGE_SPECS[0][2]
@@ -1444,6 +1454,75 @@ def render_and_validate_compose(
     return rendered, model_digest
 
 
+def console_release_selection(mode: str) -> dict[str, str] | None:
+    """The console release the host selected in its runtime environment, if any."""
+    image = os.environ.get(CONSOLE_RELEASE_IMAGE_VARIABLE, "")
+    revision = os.environ.get(CONSOLE_RELEASE_REVISION_VARIABLE, "")
+    if not image and not revision:
+        return None
+    if not image or not revision:
+        fail(
+            "A console release selection needs both "
+            f"{CONSOLE_RELEASE_IMAGE_VARIABLE} and {CONSOLE_RELEASE_REVISION_VARIABLE}."
+        )
+    is_registry_digest = REGISTRY_DIGEST_RE.fullmatch(image) is not None
+    if not is_registry_digest and (mode == "production" or IMAGE_ID_RE.fullmatch(image) is None):
+        fail(
+            f"{CONSOLE_RELEASE_IMAGE_VARIABLE} must be a fully qualified "
+            "registry/repository@sha256 digest reference."
+        )
+    if CONSOLE_RELEASE_REVISION_RE.fullmatch(revision) is None:
+        fail(f"{CONSOLE_RELEASE_REVISION_VARIABLE} must be an exact lowercase Git commit.")
+    return {"image": image, "revision": revision}
+
+
+def select_console_release(
+    payload: dict[str, Any],
+    repo_root: Path,
+    environment: dict[str, str],
+) -> dict[str, str] | None:
+    """Apply the host's console release to a verified launch environment. The rendered model must equal the
+    verified release's in everything but the operator console's image and its two release identity values."""
+    selection = console_release_selection(payload["mode"])
+    if selection is None:
+        return None
+    image_id_for(selection["image"])
+    render = canonical_compose_argv(
+        repo_root,
+        profiles=list(COMPOSE_PROFILES),
+        services=[],
+        subcommand=["config", "--format", "json"],
+    )
+    released = load_rendered_model(run_checked(render, cwd=repo_root, environment=environment))
+    selected_environment = {
+        **environment,
+        CONSOLE_RELEASE_IMAGE_VARIABLE: selection["image"],
+        CONSOLE_RELEASE_REVISION_VARIABLE: selection["revision"],
+    }
+    selected = load_rendered_model(run_checked(render, cwd=repo_root, environment=selected_environment))
+    validate_release_compose_model(selected, payload["mode"])
+    expected = json.loads(canonical_json_bytes(released))
+    console = expected.get("services", {}).get("operator-console")
+    if not isinstance(console, dict):
+        fail("Canonical Compose render has no operator-console service.")
+    console["image"] = selection["image"]
+    console_environment = environment_map(console, "operator-console")
+    for name, value in (
+        (CONSOLE_RELEASE_IMAGE_VARIABLE, selection["image"]),
+        (CONSOLE_RELEASE_REVISION_VARIABLE, selection["revision"]),
+    ):
+        if console_environment.get(name) != "":
+            fail(f"This release's Compose files do not support a console release ({name}).")
+        console_environment[name] = value
+    if canonical_json_bytes(selected) != canonical_json_bytes(expected):
+        fail(
+            "A console release may change only the operator console's image and its "
+            "release identity."
+        )
+    environment.update(selected_environment)
+    return selection
+
+
 def render_and_validate_account_compose(
     payload: dict[str, Any],
     repo_root: Path,
@@ -1833,6 +1912,7 @@ def run_command(args: argparse.Namespace) -> None:
     environment["WABP_RELEASE_SOURCE_COMMIT"] = payload["sourceCommit"]
     environment["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
     environment["WABP_COORDINATED_RELEASE_DIGEST"] = coordinated_digest
+    console_release = select_console_release(payload, repo_root, environment)
     release_command = canonical_compose_argv(
         repo_root,
         profiles=profiles,
@@ -1842,7 +1922,8 @@ def run_command(args: argparse.Namespace) -> None:
     )
     print(
         f"Verified {payload['mode']} WABP release manifest {file_digest} for "
-        f"{payload['sourceCommit']}.",
+        f"{payload['sourceCommit']}"
+        + (f" with console release {console_release['revision']}." if console_release else "."),
         file=sys.stderr,
         flush=True,
     )
@@ -2209,6 +2290,7 @@ def console_run_command(args: argparse.Namespace) -> None:
     environment["WABP_RELEASE_SOURCE_COMMIT"] = payload["sourceCommit"]
     environment["WABP_MANAGED_RUNTIME_LAUNCH_MODE"] = "release"
     environment["WABP_COORDINATED_RELEASE_DIGEST"] = coordinated_digest
+    console_release = select_console_release(payload, repo_root, environment)
     # The viewer runtime is its own component (ops/web-viewer): the console never starts or stops it.
     use_web_runtime = args.mode == "production" or bool(environment.get("WABP_WEB_RUNTIME_SOCKET"))
     if args.action == "start":
@@ -2227,7 +2309,9 @@ def console_run_command(args: argparse.Namespace) -> None:
     )
     print(
         f"Verified {payload['mode']} WABP operator-console release manifest "
-        f"{file_digest}; executing {args.action} without controlling account bots.",
+        f"{file_digest}"
+        + (f" with console release {console_release['revision']}" if console_release else "")
+        + f"; executing {args.action} without controlling account bots.",
         file=sys.stderr,
         flush=True,
     )

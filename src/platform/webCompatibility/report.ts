@@ -99,7 +99,8 @@ export function compatibilityIncidents(report: Report | null, now = Date.now()):
 }
 
 export interface CompatibilityStatus {
-  installed: { coreApiVersion: string; revision: string | null; consoleImage: string | null };
+  /** `revision` is the release's commit; `consoleRevision` that of a console release running on it, if any. */
+  installed: { coreApiVersion: string; revision: string | null; consoleRevision: string | null; consoleImage: string | null };
   /** `unknown`: no completed check in the last three hours. `limited`: open incidents or unavailable capabilities. */
   status: 'compatible' | 'limited' | 'unknown';
   checkedAt: string | null;

@@ -15,6 +15,11 @@ const pendingProviderReport = z.object({ sessionReadyState: z.enum(['not-started
 const startingProviderReport = z.object({ sessionReadyState: z.literal('client-created') });
 const descriptors = ACTIVE_WEB_PRIVATE_PROBES.map(probe => probe.id);
 const DAY = 24 * HOUR;
+/** The image this console runs: a console release's own (docs/operator-console-release.md), else the release's. A change
+ *  of either schedules the full suite, so a console release is checked like a release. */
+export function runningConsoleImage(env: NodeJS.ProcessEnv = process.env): string {
+  return env.WABP_CONSOLE_RELEASE_IMAGE?.trim() || env.WABP_OPERATOR_CONSOLE_IMAGE || 'local';
+}
 /**
  * How long a woken Web provider may take to finish syncing. The probe read starts an idle provider, and whatsapp-web.js
  * resolves `initialize()` before the session syncs, so the first answer is `client-created`. On 12-05 a test account's
@@ -302,7 +307,7 @@ export class WhatsAppWebCompatibilityMonitor {
       if (active.success && active.data.until > now) return { delay: Math.min(active.data.until - now, 5 * 60_000) };
       const targets = targetSchema.array().parse(target?.valueJson ?? []);
       const previous = saved ? reportSchema.parse(saved.valueJson) : emptyReport();
-      const consoleImage = process.env.WABP_OPERATOR_CONSOLE_IMAGE ?? 'local';
+      const consoleImage = runningConsoleImage();
       const changedImage = previous.consoleImage !== consoleImage;
       const next = previous.checkedAt + HOUR - now;
       if (!temporary && !changedImage && !viewerChanged(previous, viewer, changedImage) && next > 0 && JSON.stringify(targets) === JSON.stringify(previous.accounts.map(account => targetSchema.parse(account)))) return { delay: Math.min(next, 5 * 60_000) };

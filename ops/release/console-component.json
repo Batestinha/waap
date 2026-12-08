@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "wabp.console-component.v1",
+  "about": "What a console release may change and what it must keep: docs/operator-console-release.md. Checked by scripts/console-component.cjs.",
+  "owned": [
+    "src/platform/operatorConsole/**",
+    "src/platform/webCompatibility/**",
+    "vite.operator-console.config.ts",
+    "tsconfig.operator-console.json"
+  ],
+  "shared": [
+    "src/platform/operatorConsole/controlCatalog/define.ts",
+    "src/platform/operatorConsole/controlCatalog/installedPluginPanels.ts",
+    "src/platform/operatorConsole/controlCatalog/pluginControlCoverage.ts",
+    "src/platform/operatorConsole/controlCatalog/pluginPackageControls.ts",
+    "src/platform/operatorConsole/controlCatalog/types.ts",
+    "src/platform/operatorConsole/nativeOperationReceipt.ts",
+    "src/platform/operatorConsole/whatsappOperations.ts"
+  ],
+  "inert": [
+    "docs/**",
+    "tests/**",
+    "**/*.md"
+  ],
+  "runtimeEntryPoints": [
+    "scripts/account-runtime-supervisor.mjs",
+    "scripts/backup.mjs",
+    "src/runtime/**/*.ts",
+    "src/platform/jobs/processors.ts",
+    "src/plugins/**/*.ts",
+    "src/adminBot/**/*.ts"
+  ],
+  "contract": {
+    "database": [
+      "prisma/schema.prisma",
+      "prisma/migrations/**"
+    ],
+    "runtimeApi": [
+      "src/runtime/accountRuntime/httpServer.ts",
+      "src/platform/operatorConsole/runtimeBridgeClient.ts",
+      "src/platform/operatorConsole/types.ts",
+      "src/platform/operatorConsole/actionDefinitions.ts",
+      "src/platform/operatorConsole/operationsService.ts",
+      "src/platform/operatorConsole/envFile.ts",
+      "src/platform/operatorConsole/controlCatalog/**",
+      "src/platform/operatorConsole/scopeTransferConsole.ts",
+      "src/platform/config/runtimeConfig.ts",
+      "src/platform/config/configModel.ts",
+      "src/platform/jobs/queue.ts",
+      "src/platform/jobs/jobTypes.ts",
+      "src/platform/outbox/**",
+      "src/platform/whatsappControls/**",
+      "src/platform/governance/crews/**"
+    ],
+    "lifecycleBroker": [
+      "src/platform/operatorConsole/lifecycleBrokerClient.ts",
+      "src/platform/operatorConsole/standaloneLifecycleBroker.ts",
+      "src/platform/operatorConsole/accountRuntimeService.ts",
+      "src/platform/transport/whatsmeow/internal/lifecyclebroker/**",
+      "src/platform/transport/whatsmeow/cmd/wabp-lifecycle-broker/**"
+    ],
+    "plugins": [
+      "packages/plugin-sdk/package.json",
+      "packages/plugin-sdk/src/**",
+      "packages/plugin-module-loader/**",
+      "src/platform/pluginRuntime/**",
+      "src/platform/operatorConsole/pluginStoreService.ts",
+      "src/platform/operatorConsole/pluginConsoleContext.ts",
+      "src/platform/operatorConsole/consolePluginSource.ts",
+      "src/platform/operatorConsole/pluginPageService.ts",
+      "src/platform/operatorConsole/pluginPackagePages.ts",
+      "src/platform/operatorConsole/pluginSettingsLayout.ts"
+    ]
+  }
+}
