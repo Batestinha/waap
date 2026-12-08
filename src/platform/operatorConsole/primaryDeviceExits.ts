@@ -107,7 +107,9 @@ export function exitsView(status: IdentityStatus | null): ExitsView {
     assign: settings?.assign ?? {},
     exits: (status?.exitList ?? []).map((exit) => ({ ...exit, handshakeAt: exit.handshakeAt ? new Date(exit.handshakeAt * 1000).toISOString() : null })),
     keys: Object.entries(status?.keys ?? {}).map(([name, publicKey]) => ({ name, publicKey })).sort((a, b) => a.name.localeCompare(b.name)),
-    apps: Object.keys(status?.identities ?? {}).filter((key) => !(settings?.direct ?? []).includes(key)).sort(),
+    // Every app with an identity, and every app assigned one already (so a save keeps each assignment).
+    apps: [...new Set([...Object.keys(status?.identities ?? {}), ...Object.keys(settings?.assign ?? {})])]
+      .filter((key) => !(settings?.direct ?? []).includes(key)).sort(),
     recent: Object.entries(status?.requests ?? {}).map(([id, result]) => ({ id, ...result }))
       .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)).slice(0, 5)
   };

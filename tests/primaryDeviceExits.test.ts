@@ -156,5 +156,9 @@ describe('exits from the console', () => {
     });
     expect(view.exits[0]).toMatchObject({ name: 'lisbon-1', handshakeAt: '2026-12-08T17:58:00.000Z', identities: ['com.whatsapp@10'] });
     expect(exitsView(null)).toMatchObject({ reported: false, exits: [], apps: [] });
+    // An app assigned an exit stays in the list even before it has an identity, so a save keeps it.
+    const assigned = report();
+    assigned.settings!.assign = { 'com.whatsapp@11': 'spare' };
+    expect(exitsView(assigned).apps).toEqual(['com.whatsapp@10', 'com.whatsapp@11']);
   });
 });
