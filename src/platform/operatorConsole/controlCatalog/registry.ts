@@ -77,10 +77,25 @@ interface RuntimeControlContext {
 interface ControlCatalogServiceDeps {
   translationProvider?: TranslationProvider | undefined;
   operations?: Pick<OperatorConsoleOperationsService, 'commandInventory' | 'runPluginConfigurationAction'> | undefined;
+  /** How long settings must stay unchanged before the plugin's configuration-changed action runs. */
+  configurationActionQuietMs?: number | undefined;
+  /** The longest a change waits for that quiet, while settings keep changing. */
+  configurationActionMaxWaitMs?: number | undefined;
 }
 
+/**
+ * 12-08: the settings page saves as the operator types (one save every few seconds). Each save used to run the plugin's
+ * configuration-changed action at once: 15 saves of one Event Manager text in 3.5 minutes ran its job recovery 14 times on
+ * the bot, whose jobs read group members, and WhatsApp throttled the account's group reads twice. The action now runs once
+ * settings have been quiet for a while (or at the latest MAX_WAIT after the first unapplied change), and never twice at once.
+ */
+export const CONFIGURATION_ACTION_QUIET_MS = 30_000;
+export const CONFIGURATION_ACTION_MAX_WAIT_MS = 120_000;
+
 interface ConfigurationActionState {
-  rerunRequested: boolean;
+  /** When the oldest change not yet given to the action was saved; undefined when there is none. */
+  firstPendingAt: number | undefined;
+  lastRequestAt: number;
 }
 
 type PluginManifestReadSession = Map<string, Promise<PluginManifest | undefined>>;
@@ -105,6 +120,8 @@ export class ControlCatalogService {
   private readonly operations: ControlCatalogServiceDeps['operations'];
   private readonly translationProvider: TranslationProvider | undefined;
   private readonly configurationActionsByRuntime = new Map<string, ConfigurationActionState>();
+  private readonly configurationActionQuietMs: number;
+  private readonly configurationActionMaxWaitMs: number;
 
   constructor(
     private readonly config: OperatorConsoleConfig,
@@ -115,6 +132,8 @@ export class ControlCatalogService {
     this.appConfig = appConfig;
     this.operations = deps.operations;
     this.translationProvider = deps.translationProvider;
+    this.configurationActionQuietMs = deps.configurationActionQuietMs ?? CONFIGURATION_ACTION_QUIET_MS;
+    this.configurationActionMaxWaitMs = deps.configurationActionMaxWaitMs ?? CONFIGURATION_ACTION_MAX_WAIT_MS;
     this.staticControls = [...builtinControls, ...BUNDLED_OFFICIAL_PLUGIN_CONTROLS, messageCatalogControl('core'),
       ...BUNDLED_OFFICIAL_PLUGINS.filter(plugin => !plugin.manifest.configuration?.configuredMessages)
         .map(plugin => messageCatalogControl(plugin.manifest.messageNamespace, plugin.manifest.pluginId))].sort(byOrder);
@@ -1030,28 +1049,42 @@ export class ControlCatalogService {
     }
     const runtimeBindingId = runtime.runtimeBindingId;
     const key = `${runtimeBindingId}:${pluginId}`;
+    const now = Date.now();
     const pending = this.configurationActionsByRuntime.get(key);
     if (pending) {
-      pending.rerunRequested = true;
+      // The waiting (or running) action takes this change too: a running one is followed by one more run.
+      pending.lastRequestAt = now;
+      pending.firstPendingAt ??= now;
       return;
     }
-    const state: ConfigurationActionState = { rerunRequested: false };
+    const state: ConfigurationActionState = { firstPendingAt: now, lastRequestAt: now };
     this.configurationActionsByRuntime.set(key, state);
+    const quietMs = this.configurationActionQuietMs;
+    const maxWaitMs = this.configurationActionMaxWaitMs;
+    const settle = async (): Promise<void> => {
+      for (;;) {
+        const wait = Math.min(state.lastRequestAt + quietMs, (state.firstPendingAt ?? state.lastRequestAt) + maxWaitMs) - Date.now();
+        if (wait <= 0) return;
+        await new Promise<void>(resolve => setTimeout(resolve, wait).unref?.());
+      }
+    };
     const recover = async (): Promise<void> => {
-      do {
-        state.rerunRequested = false;
+      for (;;) {
+        await settle();
+        state.firstPendingAt = undefined;
         try {
           await operations.runPluginConfigurationAction(runtimeBindingId, pluginId);
         } catch {
           // Recovery is best-effort and must not turn an already-persisted config save into a failed request.
         }
-      } while (state.rerunRequested);
-    };
-    void recover().finally(() => {
-      if (this.configurationActionsByRuntime.get(key) === state) {
-        this.configurationActionsByRuntime.delete(key);
+        if (state.firstPendingAt === undefined) {
+          // Checked and removed in one step: a change saved from now on starts a new wait.
+          if (this.configurationActionsByRuntime.get(key) === state) this.configurationActionsByRuntime.delete(key);
+          return;
+        }
       }
-    });
+    };
+    void recover();
   }
 
   private async assertScopeBelongsToInstance(scopeId: string, whatsAppAccountId: string): Promise<void> {

@@ -1318,7 +1318,10 @@ describe('operator console', () => {
       operations: {
         commandInventory: vi.fn(async () => []),
         runPluginConfigurationAction
-      } as never
+      } as never,
+      // No wait for quiet here: this test is about one run at a time and the run that follows it.
+      configurationActionQuietMs: 0,
+      configurationActionMaxWaitMs: 0
     });
     const eventProfiles = [{
       id: 'night-climb',
