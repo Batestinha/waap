@@ -1,15 +1,52 @@
-# Silver Rabbit on Waydroid
+# Silver Rabbit on the primary device
 
-Silver Rabbit is a Zygisk module that gives chosen apps a different device model. This is its
-x86_64 build for Waydroid. Two things stand between it and this setup:
+Silver Rabbit is a Zygisk module that gives every app on the primary device's Android, on every
+Android user, an identity of its own: a device model, a WireGuard exit (its IP address) and a
+machine (network, kernel, boot, `/proc` and `/sys`), so that apps cannot tell they share a device.
+This is its x86_64 build for Waydroid. For WABP that means each WhatsApp and WhatsApp Business on
+each user. What that changes for the accounts already on the device is in
+[../../README.md](../../README.md#identities-silver-rabbit); read it before section 2.
 
-- It does not run on Magisk's built-in Zygisk, so a separate Zygisk has to be installed first.
+Commands below run as root from `ops/primary-device/host/`. Three things stand between Silver Rabbit
+and this device:
+
+- Android has to be rooted with Magisk (section 0).
+- Silver Rabbit does not run on Magisk's built-in Zygisk, so a separate Zygisk has to be installed (section 1).
 - Zygisk loads modules into Waydroid's x86_64 zygote, which also runs the arm64 apps through
-  Houdini, so the module needs an x86_64 library. `build.sh` makes one.
+  Houdini, so the module needs an x86_64 library. `build.sh` makes one (section 2).
 
-Both are installed with `waydroid-headless-magisk module install`, on top of
-`waydroid-headless-magisk install`. Each install restarts Android, checks the result, and takes
-the module out again if Android does not boot or the check fails.
+All three are installed with `wabp-primary-magisk`. Every install or removal restarts Android and
+checks the result; an install is taken out again if Android does not boot or the check fails. It
+runs only while the device is free, as a backup does: the sidecar runs and is not running a step of
+its own, and the host is not under I/O pressure (`/run/topomare/pressure-state.json`); otherwise it
+says why and changes nothing. It first snapshots Android's data with
+`wabp-primary-backup snapshot --if-changed` (which restarts the sidecar) and waits up to 3 min for
+the device to be free again, then stops the sidecar and Android, and starts both after.
+`install`, `remove` and `module install|remove` have `--dry-run`.
+
+## 0. Magisk
+
+The tool roots Android from Waydroid's system overlay (`waydroid.cfg` needs `mount_overlays = True`)
+with the files of the Magisk APK it knows by SHA-256: `Magisk-v31.1.apk` from
+[topjohnwu/Magisk](https://github.com/topjohnwu/Magisk/releases/tag/v31.1) (sha256 `89cefac0…`).
+It reads `setup.sh` and `waydroid-magisk.rc` from its own folder, so install the three together:
+
+    install -d /usr/local/libexec/wabp-primary-magisk
+    install -m 755 magisk/wabp-primary-magisk /usr/local/libexec/wabp-primary-magisk/
+    install -m 644 magisk/setup.sh magisk/waydroid-magisk.rc /usr/local/libexec/wabp-primary-magisk/
+    ln -sf /usr/local/libexec/wabp-primary-magisk/wabp-primary-magisk /usr/local/sbin/
+    wabp-primary-magisk install --apk Magisk-v31.1.apk
+    wabp-primary-magisk status
+
+- **No Magisk app:** `--with-app` would install it on user 0, where every app could see that
+  Android is rooted. Nothing here needs it.
+- **No root for adb:** the sidecar drives Android over adb, as the shell user. The install denies
+  that user root in Magisk's policy and checks that `su` fails for it; `--shell-root` (or
+  `wabp-primary-magisk shell-root on`) would give the sidecar's container root on the device.
+- **Its state** (what it installed, and Silver Rabbit's settings across a module upgrade) is in
+  `/var/lib/wabp-primary-magisk/`. `wabp-primary-magisk remove` takes Magisk out again;
+  `--purge` also deletes Magisk's and the modules' data in Android, Silver Rabbit's identities
+  (`random.json`) included.
 
 ## 1. A Zygisk
 
@@ -23,8 +60,8 @@ Zygisk Next share the module id `zygisksu`.
 | `ReZygisk-v1.0.0-release.zip` | [PerformanC/ReZygisk](https://github.com/PerformanC/ReZygisk/releases/tag/v1.0.0), open | `rezygisk` |
 | `Zygisk-Next-1.5.3-880-22a1bf5-release.zip` | [Dr-TSNG/ZygiskNext](https://github.com/Dr-TSNG/ZygiskNext/releases/tag/v1.5.3), closed | `zygisksu` |
 
-    waydroid-headless-magisk module install --zip ReZygisk-v1.0.0-release.zip
-    waydroid-headless-magisk status
+    wabp-primary-magisk module install --zip ReZygisk-v1.0.0-release.zip
+    wabp-primary-magisk status
 
 ReZygisk is the one shown to work in Waydroid 1.6 with its Android 13 images: NeoZygisk v2.4's
 daemon calls `reboot(2)`, which Waydroid's container policy (seccomp) answers by killing it, so
@@ -32,13 +69,18 @@ its install fails and the tool takes it out again. `status` lists each module wi
 description line; these Zygisks write their injection state there. A running daemon is
 necessary, not proof that the zygote was injected. To try another:
 
-    waydroid-headless-magisk module remove rezygisk
-    waydroid-headless-magisk module install --zip Zygisk-Next-1.5.3-880-22a1bf5-release.zip
+    wabp-primary-magisk module remove rezygisk
+    wabp-primary-magisk module install --zip Zygisk-Next-1.5.3-880-22a1bf5-release.zip
 
 ## 2. Silver Rabbit
 
-    silver-rabbit/build.sh
-    waydroid-headless-magisk module install --zip silver-rabbit/build/silver_rabbit-v1.7.0-x86_64.zip
+    OUT=/var/tmp/silver-rabbit silver-rabbit/build.sh
+    wabp-primary-magisk module install --zip /var/tmp/silver-rabbit/silver_rabbit-v1.7.0-x86_64.zip
+
+Build it outside the checkout (`OUT`; the default is `silver-rabbit/build/`): the folder holds the
+source and Cargo's build, several GB, and the sidecar image's build context is all of
+`ops/primary-device`. The release link takes 1-2 GB of memory and a lot of disk I/O: build on a
+workstation, not on the device's host, and copy the zip over.
 
 `build.sh` fetches the pinned source commit, applies `silver-rabbit-names.patch` (module id,
 data paths, log names, installer messages), `prop-backend-aarch64-only.patch` and
@@ -55,11 +97,11 @@ files of section 4 do. Waydroid runs a 32-bit zygote next to the 64-bit one, so 
 has no WebUI.
 
 The configuration is `/data/adb/silver_rabbit/config/config.toml` in Android, which is
-`/var/lib/waydroid-headless/.local/share/waydroid/data/adb/silver_rabbit/config/config.toml` on
+`/var/lib/wabp-primary/.local/share/waydroid/data/adb/silver_rabbit/config/config.toml` on
 the host. After a change, restart the app; Android itself does not need a restart.
 
 `module remove silver_rabbit` runs the module's uninstaller, which deletes that directory; the
-tool first copies `config.toml`, `use.toml` and `random.json` to `/var/lib/waydroid-headless-magisk/`
+tool first copies `config.toml`, `use.toml` and `random.json` to `/var/lib/wabp-primary-magisk/`
 (`silver_rabbit-config.toml`, `silver_rabbit-use.toml`, `silver_rabbit-random.json`), and the next
 `module install` puts them back, so a new version keeps every app's identity: remove, then install
 the new zip, then `silver-rabbit-templates sync` (the library went with the directory). To start
@@ -67,23 +109,23 @@ afresh instead, delete those copies before the install.
 
 ## 3. Template library
 
-`libexec/silver-rabbit-templates` keeps a library of about 900 device templates in Android's data,
+`silver-rabbit-templates` keeps a library of about 900 device templates in Android's data,
 at `/data/adb/silver_rabbit/library/templates/<category>/<brand>/<name>.toml`, with the library's
 `LICENSE-MIT` and a `SOURCE.json` naming the commit it came from. A timer runs it every 6 hours:
 it asks for the latest commit that changed the templates, and downloads them again only when
-that commit is new. It skips its run while host I/O pressure is high, and does nothing while
-Silver Rabbit is not installed.
+that commit is new. It skips its run while the host is under I/O pressure (its pressure state, as
+the backups read it), and does nothing while Silver Rabbit is not installed.
 
-    install -m 755 libexec/silver-rabbit-templates /usr/local/libexec/
-    ln -sf /usr/local/libexec/silver-rabbit-templates /usr/local/bin/
-    install -m 644 systemd/silver-rabbit-templates.service systemd/silver-rabbit-templates.timer /etc/systemd/system/
+    install -m 755 silver-rabbit-templates /usr/local/libexec/
+    ln -sf /usr/local/libexec/silver-rabbit-templates /usr/local/sbin/
+    install -m 644 silver-rabbit-templates.service silver-rabbit-templates.timer /etc/systemd/system/
     systemctl daemon-reload
     systemctl enable --now silver-rabbit-templates.timer
     silver-rabbit-templates sync
 
 A template in the library does nothing until you name it in
 `/data/adb/silver_rabbit/config/use.toml` (on the host, under
-`/var/lib/waydroid-headless/.local/share/waydroid/data/`), with the apps it applies to:
+`/var/lib/wabp-primary/.local/share/waydroid/data/`), with the apps it applies to:
 
     pixel_9a = ["com.google.android.apps.photos"]
     "ipad_pro_11英寸_2018" = ["com.example.app@999"]
@@ -193,24 +235,26 @@ it in `random.json`. Every process of the app, and the DNS Android looks up for 
 that exit and nowhere else, until the app is re-rolled; then it gets a new device and a new exit.
 
 The tunnels run on the host, not in Android: Android sees its usual Ethernet network, with no VPN
-and no extra interface. `libexec/silver-rabbit-net` brings them up and keeps everything in place.
-It needs `wg` (wireguard-tools), `nft` (nftables), `ip`, `nsenter` and `lxc-info`:
+and no extra interface. `silver-rabbit-net` brings them up and keeps everything in place.
+It needs `wg` (wireguard-tools, not installed on the host yet), `nft` (nftables), `ip`, `nsenter`
+and `lxc-info`:
 
-    install -m 755 libexec/silver-rabbit-net /usr/local/libexec/
-    ln -sf /usr/local/libexec/silver-rabbit-net /usr/local/bin/
-    install -m 644 systemd/silver-rabbit-net.service /etc/systemd/system/
+    apt install wireguard-tools
+    install -m 755 silver-rabbit-net /usr/local/libexec/
+    ln -sf /usr/local/libexec/silver-rabbit-net /usr/local/sbin/
+    install -m 644 silver-rabbit-net.service /etc/systemd/system/
     systemctl daemon-reload
     systemctl enable --now silver-rabbit-net.service
 
-Its first start writes `/etc/waydroid-headless/silver-rabbit-net.toml` with `enabled = false`.
-Put one wg-quick config per exit in `/etc/waydroid-headless/silver-rabbit-exits/<name>.conf`
+Its first start writes `/etc/topomare/wabp/silver-rabbit-net.toml` with `enabled = false`.
+Put one wg-quick config per exit in `/etc/topomare/wabp/silver-rabbit-exits/<name>.conf`
 (`chmod 600`: an exit that others can read is not used), a provider's or your own server's, then
 set `enabled = true`:
 
     enabled = true
     when_full = "refuse"     # or "share"
     system = "block"         # or the name of an exit
-    identity_net = "192.168.241.0/24"
+    identity_net = "10.254.241.0/24"
 
 - **An exit** is one config: an `[Interface]` with an IPv4 `Address` and a `DNS` server, and one
   `[Peer]` whose `AllowedIPs` includes `0.0.0.0/0`. Its name is the file's name. The endpoint's
@@ -245,8 +289,10 @@ Android's own (`uidrange <uid> lookup <exit's table>`, and behind it `unreachabl
 the DNS it looks up for an app under the app's uid, so it follows the same rules. The exit's
 table sends everything to the host from the exit's own address in `identity_net`; on the host,
 that address is routed into that exit alone and its DNS goes to the exit's DNS server, and an
-nftables table lets nothing from Android out by any other way. If the host's firewall filters
-forwarded traffic (firewalld), let `waydroid0` out to the `srx*` interfaces as it is let out now.
+nftables table lets nothing from Android out by any other way. The host's `FORWARD` policy is
+`DROP` (Docker's), but Waydroid's own rules accept everything in from and out to `waydroid0`, which
+covers the `srx*` interfaces too. The sidecar's adb connection to Android is let through: the table
+lets replies out, and nothing in Android ever starts a connection to the sidecar.
 
 In Android's network namespace the daemon keeps an nftables table of its own: it gives each exit's
 traffic the exit's address, and it lets an identity's network (section 6) forward out to the host
@@ -264,7 +310,7 @@ exits off, identities have no network of their own.
 
 What an identity still shares with the others here:
 - Android's own network as Java's network APIs report it: Android's address on Waydroid's network
-  (192.168.240.x), the gateway and Waydroid's DNS server address are the same for every identity;
+  (10.254.240.x here), the gateway and Waydroid's DNS server address are the same for every identity;
 - with Private DNS turned on in Android's settings, DNS goes as Android's own traffic (`system`).
 
 ## 6. Nothing shared between identities
@@ -279,7 +325,7 @@ configured, also gets a machine of its own, kept in its record in `random.json` 
 and set up in its app's process before any of the app's code runs:
 
 - **Its own network** (with exits on): a network namespace of its own, with its own address in
-  192.168.x.0/24, gateway and MAC addresses, its own `localhost` and abstract sockets, and its own
+  192.168.x.0/24 (inside Android only: the host sees only `identity_net`), gateway and MAC addresses, its own `localhost` and abstract sockets, and its own
   `/proc/net`. Its traffic goes out to its exit; it reaches neither other identities, nor Android,
   nor the host. Android's DNS for the app still goes through the app's uid rules (section 5).
 - **Its own kernel, processor and memory:** a kernel version and build of an Android 13 kernel

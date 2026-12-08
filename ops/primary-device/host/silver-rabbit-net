@@ -87,8 +87,9 @@ when_full = "refuse"
 # or the name of an exit kept for it alone.
 system = "block"
 
-# Addresses that tell the host which exit Android meant; any private /24 that is not in use. The
-# primary device's host gives Docker 192.168.0.0/16 and 172.16.0.0/12, and Waydroid 10.254.240.0/24.
+# Addresses that tell the host which exit Android meant: a private /24 that no network on the host
+# uses (ip -4 route show table all). On the primary device's host, Waydroid has 10.254.240.0/24,
+# Docker 10.240.0.0/16 and /20s from 192.168.16.0, other bridges /28s in 10.249 to 10.253.
 identity_net = "10.254.241.0/24"
 '''
 
