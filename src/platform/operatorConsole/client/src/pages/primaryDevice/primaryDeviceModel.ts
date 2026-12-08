@@ -61,6 +61,34 @@ export type AndroidUserKind = 'owner' | 'work-profile' | 'clone-profile' | 'seco
 /** Whether accounts share an app: one per app, own apps first and then shared, or two per app packed. */
 export type AppSharing = 'never' | 'when-full' | 'always';
 
+/** Whether new accounts get an identity of their own (an app's device model and exit): opt-in. */
+export type SeparateIdentities = 'never' | 'until-full' | 'always';
+
+export const SEPARATE_IDENTITIES_NAMES: Record<SeparateIdentities, string> = {
+  never: 'Never use separate identities',
+  'until-full': 'Use separate identities until the pools run out, then without',
+  always: 'Always use separate identities'
+};
+
+/** An app's identity in the capacity view (primaryDevicePlacement.ts AppIdentityView). */
+export interface AppIdentityView {
+  choice: 'own' | 'none' | 'keeps';
+  device: boolean | null;
+  exit: string | null;
+  direct: boolean;
+  ready: boolean;
+}
+
+export interface IdentitiesView {
+  separateIdentities: SeparateIdentities;
+  /** The console reaches the host's identity files. */
+  channel: boolean;
+  /** The host reported within two minutes. */
+  reported: boolean;
+  exits: { on: boolean; up: number; free: number } | null;
+  problem: string | null;
+}
+
 export interface AccountPlacement {
   app?: PrimaryDeviceApp | undefined;
   otherApp?: boolean | undefined;
@@ -79,6 +107,7 @@ export interface CapacityUserView {
     /** The accounts it holds, by name; absent from consoles before app sharing. */
     accounts?: string[] | undefined;
     free: number; limit: number; refusal?: string | undefined;
+    identity?: AppIdentityView | undefined;
   }>;
 }
 
@@ -88,6 +117,7 @@ export interface PlacementView {
   /** The share of the device's accounts in WhatsApp Business, 0 to 100; the rest in WhatsApp. */
   businessShare: number;
   appSharing: AppSharing;
+  identities: IdentitiesView;
   /** The accounts the device holds now, per app. */
   mix: Record<PrimaryDeviceApp, number>;
   revision: number;
@@ -104,6 +134,7 @@ export interface AccountPlacementView extends AccountPlacement {
   effectiveSharing: AppSharing;
   businessShare: number;
   policySharing: AppSharing;
+  separateIdentities: SeparateIdentities;
   revision: number;
 }
 
@@ -112,6 +143,27 @@ export const APP_SHARING_NAMES: Record<AppSharing, string> = {
   'when-full': 'Share when out of room',
   always: 'Share apps'
 };
+
+/** What the host reports of separate identities, in a line. */
+export function identitiesText(identities: IdentitiesView): string {
+  const choice = SEPARATE_IDENTITIES_NAMES[identities.separateIdentities];
+  if (!identities.channel) return `${choice} · the console cannot reach the host's identity service`;
+  if (!identities.reported) return `${choice} · the host has not reported identities in the last two minutes`;
+  const exits = identities.exits;
+  const pools = exits ? exits.on ? `${exits.free} of ${exits.up} exits free` : 'exits are off: identities share the host\'s address' : null;
+  return [choice, pools, identities.problem].filter(Boolean).join(' · ');
+}
+
+/** An app's identity, in words: "own identity (exit pt-lis-wg-201)". */
+export function appIdentityText(identity: AppIdentityView): string {
+  if (identity.choice === 'none') return 'the device\'s own identity';
+  const own = identity.direct ? 'own device, host\'s address' : identity.exit ? `own identity (exit ${identity.exit})` : identity.device ? 'own device, no exit yet' : 'own identity at its next start';
+  if (identity.choice === 'keeps') {
+    if (identity.device === null) return 'keeps its identity';
+    return identity.device || identity.exit ? own : 'the device\'s own identity';
+  }
+  return identity.ready ? own : 'own identity, but no exit is free';
+}
 
 /** "30 % WhatsApp · 70 % WhatsApp Business". */
 export function businessShareText(businessShare: number): string {

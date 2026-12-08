@@ -13,6 +13,7 @@ import { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSessionSe
 import { PrimaryDeviceRelinkSupervisor } from './primaryDeviceRelinkSupervisor';
 import { PrimaryDeviceOnboardingService } from './primaryDeviceOnboarding';
 import { PrimaryDeviceManagementService } from './primaryDeviceManagement';
+import { IdentityChannel } from './primaryDeviceIdentities';
 import type { WorkspaceLinker } from './primaryDeviceLinking';
 import { PrimaryDeviceClient } from '../primaryDevice/client';
 import { TelephonyClient } from '../telephony/client';
@@ -73,6 +74,8 @@ async function main(): Promise<void> {
       telephony: telephonyClient,
       workspace: linkWorkspace,
       runtimes: accountRuntimes,
+      // Separate identities (opt-in): requests to silver-rabbit-net on the host, beside the device socket.
+      identities: IdentityChannel.fromEnv(),
       audit: new PrismaAuditLogger(prisma),
       log: (line) => accountRuntimes.appendLauncherLog(line)
     })

@@ -13,6 +13,7 @@ import {
 import { formattedPhoneNumber, normalizePhoneNumber } from '../whatsapp/accountService';
 import { redactedErrorMessage } from './primaryDeviceLinking';
 import { APP_NAMES, OnboardingError, type OnboardingView, type PrimaryDeviceOnboardingService, type WorkspaceLinkView } from './primaryDeviceOnboarding';
+import type { SeparateIdentities } from './primaryDeviceIdentities';
 import {
   accountPlacementUpdateSchema, accountRequest, androidUserName, moveTargets, placementUsers, placementView, policyUpdateSchema,
   PlacementPolicyError, slotHolders, type AccountPlacement, type AppSharing, type PlacementPolicyStore, type PlacementView
@@ -26,6 +27,7 @@ const RELINK_PROVIDERS = ['whatsmeow', 'baileys'] as const;
 /** The console account a slot of the primary device holds. */
 
 const SHARING_WORDS: Record<AppSharing, string> = { never: 'never', 'when-full': 'only when out of room', always: 'always' };
+const IDENTITY_WORDS: Record<SeparateIdentities, string> = { never: 'never', 'until-full': 'until the pools run out', always: 'always' };
 export interface PrimaryDeviceSlotAccount {
   whatsAppAccountId: string;
   /** The session the account's bot runs, else the newest one bound to the account. */
@@ -144,6 +146,8 @@ export interface AccountPlacementView extends AccountPlacement {
   /** The policy's share of accounts in WhatsApp Business and its sharing setting, which the account's entry overrides. */
   businessShare: number;
   policySharing: AppSharing;
+  /** Separate identities: anything but `never` decides app sharing (effectiveSharing). */
+  separateIdentities: SeparateIdentities;
   /** The policy's revision, for a change to this account's entry. */
   revision: number;
 }
@@ -151,7 +155,7 @@ export interface AccountPlacementView extends AccountPlacement {
 export interface PrimaryDeviceManagementDeps {
   db: Pick<PrismaClient, 'whatsAppAccount' | 'whatsAppSession' | 'runtimeBinding' | 'botSetting'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'linkedDevices' | 'viewport'>;
-  onboarding: Pick<PrimaryDeviceOnboardingService, 'running' | 'latestFor' | 'recent' | 'workspaceLinking' | 'placement'>;
+  onboarding: Pick<PrimaryDeviceOnboardingService, 'running' | 'latestFor' | 'recent' | 'workspaceLinking' | 'placement' | 'identityContext'>;
   audit?: Pick<AuditLogger, 'record'> | undefined;
   log: (line: string) => void;
   now?: () => number;
@@ -205,7 +209,9 @@ export class PrimaryDeviceManagementService {
     let placement: PlacementView | null = null;
     if (policy && typeof inventory !== 'string') {
       const holders = await slotHolders(this.deps.db, inventory);
-      placement = placementView(inventory, users, policy, await this.accountNames([...new Set([...Object.keys(policy.accounts), ...holders.values()])]), holders);
+      const identities = await this.deps.onboarding.identityContext(inventory, users, policy);
+      placement = placementView(inventory, users, policy, await this.accountNames([...new Set([...Object.keys(policy.accounts), ...holders.values()])]),
+        holders, identities);
     }
     return {
       ...base,
@@ -266,7 +272,7 @@ export class PrimaryDeviceManagementService {
       available: true, slot: null, app: null, moveTo: [],
       placement: policy && request && accountId ? {
         ...own, effectiveApp: request.app ?? (policy.businessShare >= 100 ? 'business' : policy.businessShare <= 0 ? 'whatsapp' : null), effectiveSharing: request.appSharing,
-        businessShare: policy.businessShare, policySharing: policy.appSharing, revision: policy.revision
+        businessShare: policy.businessShare, policySharing: policy.appSharing, separateIdentities: policy.separateIdentities, revision: policy.revision
       } : null,
       job: number ? this.deps.onboarding.latestFor(number) : null,
       relinks: await this.relinks(whatsAppSessionId), linkedDevices: this.linkedDevicesView(whatsAppSessionId)
@@ -293,23 +299,28 @@ export class PrimaryDeviceManagementService {
       ...empty,
       slot: slot ?? null,
       app: registered ? held.app : null,
-      moveTo: registered && policy && request ? moveTargets(slots, users, policy, held, request, await slotHolders(this.deps.db, slots)) : [],
+      moveTo: registered && policy && request
+        ? moveTargets(slots, users, policy, held, request, await slotHolders(this.deps.db, slots),
+          (await this.deps.onboarding.identityContext(slots, users, policy, false, { app: held.app === 'business' ? 'whatsapp' : 'business', otherApp: false }))?.plan)
+        : [],
       ...(user ? { androidUserLabel: androidUserName(user) } : {})
     };
   }
 
-  /** Changes where new accounts go: the share of them in WhatsApp Business, and whether accounts share an app. */
+  /** Changes where new accounts go: the share of them in WhatsApp Business, app sharing, and separate identities. */
   async updatePolicy(raw: unknown): Promise<PlacementView | null> {
     const parsed = policyUpdateSchema.safeParse(raw ?? {});
-    if (!parsed.success) throw new OnboardingError(400, 'Choose the share of accounts in WhatsApp Business (0 to 100 %) and whether accounts share an app.');
+    if (!parsed.success) throw new OnboardingError(400, 'Choose the share of accounts in WhatsApp Business (0 to 100 %), whether accounts share an app, and separate identities.');
     const next = await this.placement.update(parsed.data.revision, (current) => ({
-      businessShare: parsed.data.businessShare, appSharing: parsed.data.appSharing, accounts: current.accounts
+      businessShare: parsed.data.businessShare, appSharing: parsed.data.appSharing,
+      separateIdentities: parsed.data.separateIdentities ?? current.separateIdentities, accounts: current.accounts
     })).catch(rethrowPolicyError);
-    this.deps.log(`[primary-device] Placement policy changed: ${next.businessShare} % of accounts in ${APP_NAMES.business}, app sharing ${SHARING_WORDS[next.appSharing]}.`);
+    this.deps.log(`[primary-device] Placement policy changed: ${next.businessShare} % of accounts in ${APP_NAMES.business}, app sharing ${SHARING_WORDS[next.appSharing]}, `
+      + `separate identities ${IDENTITY_WORDS[next.separateIdentities]}.`);
     await this.deps.audit?.record({
       action: 'operator_console.primary_device.placement_changed',
       targetJson: { setting: 'primaryDevice.placement' },
-      metadataJson: { businessShare: next.businessShare, appSharing: next.appSharing, revision: next.revision }
+      metadataJson: { businessShare: next.businessShare, appSharing: next.appSharing, separateIdentities: next.separateIdentities, revision: next.revision }
     }).catch(() => undefined);
     return (await this.status()).placement;
   }
@@ -333,7 +344,7 @@ export class PrimaryDeviceManagementService {
       const accounts = { ...current.accounts };
       if (Object.keys(entry).length) accounts[accountId] = entry;
       else delete accounts[accountId];
-      return { businessShare: current.businessShare, appSharing: current.appSharing, accounts };
+      return { businessShare: current.businessShare, appSharing: current.appSharing, separateIdentities: current.separateIdentities, accounts };
     }).catch(rethrowPolicyError);
     this.deps.log(`[primary-device] Placement of an account changed (session ${whatsAppSessionId}): ${entry.app ? APP_NAMES[entry.app] : 'the policy\'s share'}${entry.otherApp ? ', or the other app when full' : ''}${entry.critical ? ', critical' : ''}${entry.appSharing ? `, app sharing ${SHARING_WORDS[entry.appSharing]}` : ''}.`);
     await this.deps.audit?.record({

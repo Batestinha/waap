@@ -24,7 +24,11 @@ import {
   type WorkspaceLinker
 } from './primaryDeviceLinking';
 import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
-import { accountRequest, APP_NAMES, moveTargets, placeAccount, placementUsers, PlacementPolicyStore, slotHolders } from './primaryDevicePlacement';
+import { identityKey, identityPlan, type IdentityChannel, type IdentityStatus } from './primaryDeviceIdentities';
+import {
+  accountRequest, androidUserName, APP_NAMES, moveTargets, placeAccount, placementOrder, placementUsers, PlacementPolicyStore, slotHolders,
+  type IdentityContext, type PlacementRequest, type PlacementUser, type StoredPlacementPolicy
+} from './primaryDevicePlacement';
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
 
 /**
@@ -131,6 +135,11 @@ export interface PrimaryDeviceOnboardingDeps {
   db: Pick<PrismaClient, 'whatsAppSession' | 'runtimeBinding' | 'whatsAppProviderLink' | 'whatsAppAccount' | 'botSetting'>;
   /** Where new and moving accounts go (primaryDevicePlacement.ts); shared with the device page. */
   placement?: PlacementPolicyStore | undefined;
+  /**
+   * The files beside the primary-device socket through which the host gives apps identities of their own
+   * (primaryDeviceIdentities.ts). Without it separate identities are not applied: placement goes by app sharing alone.
+   */
+  identities?: IdentityChannel | null | undefined;
   links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'linkNewSession'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'register' | 'registration' | 'submitCode' | 'submitPin' | 'cancelRegistration' | 'linkCode'>;
   /**
@@ -144,7 +153,7 @@ export interface PrimaryDeviceOnboardingDeps {
   audit: AuditLogger;
   log: (line: string) => void;
   clock?: PrimaryDeviceClock | undefined;
-  timings?: Partial<PrimaryDeviceLinkTimings & { registrationPollMs: number; workspaceLinkMs: number; simReadyMs: number }> | undefined;
+  timings?: Partial<PrimaryDeviceLinkTimings & { registrationPollMs: number; workspaceLinkMs: number; simReadyMs: number; identityMs: number }> | undefined;
 }
 
 /**
@@ -174,14 +183,18 @@ export class PrimaryDeviceOnboardingService {
    */
   private readonly relinkAfterMove = new Set<string>();
   private readonly clock: PrimaryDeviceClock;
-  private readonly timings: PrimaryDeviceLinkTimings & { registrationPollMs: number; workspaceLinkMs: number; simReadyMs: number };
+  private readonly timings: PrimaryDeviceLinkTimings & { registrationPollMs: number; workspaceLinkMs: number; simReadyMs: number; identityMs: number };
   readonly placement: PlacementPolicyStore;
+  /** Problems with the identity channel already logged, so a failing write is logged once, not on every page view. */
+  private identityProblem: string | null = null;
 
   constructor(private readonly deps: PrimaryDeviceOnboardingDeps) {
     this.clock = deps.clock ?? systemClock;
     this.placement = deps.placement ?? new PlacementPolicyStore(deps.db, () => this.clock.now());
     // simReadyMs: switching the modem to the number's profile, and its network registering it, take up to a few minutes.
-    this.timings = { ...DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS, registrationPollMs: 3_000, workspaceLinkMs: WORKSPACE_LINK_TIMEOUT_MS, simReadyMs: 5 * 60_000, ...deps.timings };
+    // identityMs: silver-rabbit-net applies a request within a pass or two (15 s each) and Silver Rabbit's apply.
+    this.timings = { ...DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS, registrationPollMs: 3_000, workspaceLinkMs: WORKSPACE_LINK_TIMEOUT_MS, simReadyMs: 5 * 60_000,
+      identityMs: 90_000, ...deps.timings };
   }
 
   async start(raw: unknown): Promise<OnboardingView> {
@@ -240,7 +253,9 @@ export class PrimaryDeviceOnboardingService {
     const hello = await this.deps.device.hello().catch(() => null);
     const policy = await this.placement.read();
     const request = accountRequest(policy, (await this.accountSession(number))?.whatsAppAccountId);
-    return { held: true, app: slot.app, moveTo: moveTargets(slots, placementUsers(hello, slots), policy, slot, request, await slotHolders(this.deps.db, slots)), move };
+    const users = placementUsers(hello, slots);
+    const identities = await this.identityContext(slots, users, policy, false, { app: slot.app === 'business' ? 'whatsapp' : 'business', otherApp: false });
+    return { held: true, app: slot.app, moveTo: moveTargets(slots, users, policy, slot, request, await slotHolders(this.deps.db, slots), identities?.plan), move };
   }
 
   /**
@@ -517,12 +532,70 @@ export class PrimaryDeviceOnboardingService {
     if (!job.moveTo && held?.state === 'logged-out') return held;
     const policy = await this.placement.read();
     const request = accountRequest(policy, (await this.accountSession(job.number))?.whatsAppAccountId, job.moveTo ?? job.app);
-    const placed = placeAccount(slots, placementUsers(hello, slots), policy, {
-      ...request,
-      ...(job.moveTo ? { otherApp: false, nearUser: held?.androidUser } : {})
-    }, await slotHolders(this.deps.db, slots));
+    const users = placementUsers(hello, slots);
+    const placing = { ...request, ...(job.moveTo ? { otherApp: false, nearUser: held?.androidUser } : {}) };
+    const identities = await this.identityContext(slots, users, policy, false, placing);
+    const placed = placeAccount(slots, users, policy, placing, await slotHolders(this.deps.db, slots), identities?.plan);
     if (!placed.slot) throw new OnboardingError(409, placed.reason);
+    if (identities) await this.prepareIdentity(placed.slot, placed.user, policy, identities);
     return placed.slot;
+  }
+
+  /**
+   * Separate identities as the host sees them, for placement and the device page: null without a channel to the host.
+   * With `write`, also asks the host to apply the plan (the device page keeps it current after a change).
+   */
+  async identityContext(slots: readonly Slot[], users: readonly PlacementUser[], policy: StoredPlacementPolicy, write = true,
+    request?: Pick<PlacementRequest, 'app' | 'otherApp'>): Promise<IdentityContext | undefined> {
+    const channel = this.deps.identities;
+    if (!channel) return undefined;
+    const status = await channel.status();
+    const plan = identityPlan(slots, placementOrder(slots, users, policy, request), policy.separateIdentities, status);
+    if (write && !this.running()) {
+      await channel.request(policy.separateIdentities, plan).then(() => { this.identityProblem = null; }).catch((error: unknown) => {
+        const problem = redactedErrorMessage(error);
+        if (problem !== this.identityProblem) this.deps.log(`[primary-device] ${problem}`);
+        this.identityProblem = problem;
+      });
+    }
+    return { plan, status };
+  }
+
+  /**
+   * Before an account goes to an app that holds none: the app gets the identity the policy gives it (one of its own,
+   * made anew if it had one, or none), and the host must have applied that before the app opens. An app that holds an
+   * account already is shared as it is.
+   */
+  private async prepareIdentity(slot: Slot, user: PlacementUser, policy: StoredPlacementPolicy, identities: IdentityContext): Promise<void> {
+    const channel = this.deps.identities;
+    const key = identityKey(slot.app, slot.androidUser);
+    const entry = identities.plan.get(key);
+    if (!channel || !entry?.choice) return;
+    const where = `${APP_NAMES[slot.app]} on ${androidUserName(user)}`;
+    const fresh = entry.choice === 'own' && entry.reported?.device ? channel.freshFor(key) : undefined;
+    let name: string;
+    try {
+      name = await channel.request(policy.separateIdentities, identities.plan);
+    } catch (error) {
+      throw new OnboardingError(503, `${redactedErrorMessage(error)} Nothing was registered.`);
+    }
+    if (!identities.status) {
+      this.deps.log(`[primary-device] ${where}: the host does not report identities, so its identity (${entry.choice}) is asked for but not confirmed.`);
+      return;
+    }
+    const satisfied = (reported: IdentityStatus['identities'][string] | undefined) => (entry.choice === 'own'
+      ? Boolean(reported?.inScope) && (!fresh || reported?.fresh === fresh)
+      : !reported?.inScope && !reported?.device);
+    // Already as it should be (its own and in place, or none and without one): nothing to wait for.
+    if (!satisfied(entry.reported ?? undefined)) {
+      const done = await channel.applied(name, (status) => satisfied(status.identities[key]), this.timings.identityMs, (ms) => this.clock.sleep(ms));
+      if (!done) {
+        const host = (await channel.status())?.problem;
+        throw new OnboardingError(504, `The host did not give ${where} its identity within ${Math.round(this.timings.identityMs / 1000)} s, so nothing was registered. `
+          + (host ? `The host says: ${host}` : 'Check silver-rabbit-net on the host, then try again.'));
+      }
+    }
+    this.deps.log(`[primary-device] ${where}: ${entry.choice === 'own' ? (fresh ? 'an identity of its own, made anew' : 'an identity of its own') : 'no identity of its own'} before the account comes.`);
   }
 
   private async registerAndWait(job: Job, slot: Slot, verifyBySms: boolean): Promise<void> {

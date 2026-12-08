@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PrimaryDeviceOnboardingService, type OnboardingView } from '../src/platform/operatorConsole/primaryDeviceOnboarding';
+import { identityChoices, type IdentityChoice, type IdentityPlan, type IdentityStatus } from '../src/platform/operatorConsole/primaryDeviceIdentities';
 import { TelephonyRequestError, TelephonyUnavailableError } from '../src/platform/telephony/client';
 
 const DIGITS = '351910000002';
@@ -46,7 +47,7 @@ type TelephonyFake = 'ready' | 'fails' | 'not-on-card' | 'down';
 /** `lostAccount`: the account's old session exists, unbound from it, and only its provider links still name it. */
 /** `orphanBound`: besides, an older session no bot runs is still bound to the account, the most recently updated (12-06, MAG). */
 function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refused' | 'hang' | 'compat-busy' | 'compat-busy-forever'; moveFails?: boolean; lostAccount?: boolean; orphanBound?: boolean;
-  telephony?: TelephonyFake; features?: string[] } = {}): Fake {
+  telephony?: TelephonyFake; features?: string[]; identities?: HostFake } = {}): Fake {
   const f = {
     calls: [] as string[],
     registeredSlots: [] as Array<string | null>,
@@ -242,6 +243,7 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
         }
       }
     } : {}),
+    ...(options.identities ? { identities: options.identities.channel as never } : {}),
     audit: { record: async (record) => { f.audits.push(record.action); } },
     log: (line) => f.logs.push(line),
     clock: {
@@ -253,6 +255,54 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
     }
   });
   return Object.assign(f, { service });
+}
+
+/**
+ * silver-rabbit-net as the console sees it (primaryDeviceIdentities.ts): `applies` puts each request in place at once
+ * and reports it; otherwise it reports its pools but never applies anything.
+ */
+interface HostFake {
+  requests: Array<{ mode: string; apps: Record<string, IdentityChoice> }>;
+  status: IdentityStatus | null;
+  channel: unknown;
+}
+
+function host(applies: boolean, free: number, identities: IdentityStatus['identities'] = {}): HostFake {
+  const fresh = new Map<string, string>();
+  const h: HostFake = {
+    requests: [],
+    status: { format: 1, at: '2026-12-06T02:00:00.000Z', applied: null, exits: { on: true, up: 4, free, whenFull: 'refuse' }, identities, problem: null },
+    channel: null
+  };
+  h.channel = {
+    status: async () => h.status,
+    freshFor: (key: string) => {
+      const token = `fresh-${fresh.size + 1}`;
+      fresh.set(key, token);
+      return token;
+    },
+    request: async (mode: string, plan: IdentityPlan) => {
+      const apps = identityChoices(plan, fresh);
+      const name = `request-${h.requests.length + 1}`;
+      h.requests.push({ mode, apps });
+      if (applies && h.status) {
+        const reported = { ...h.status.identities };
+        for (const [key, choice] of Object.entries(apps)) {
+          reported[key] = { inScope: choice.identity === 'own', device: false, exit: null, direct: false, pinned: false, fresh: choice.fresh ?? null };
+        }
+        h.status = { ...h.status, applied: name, identities: reported };
+      }
+      return name;
+    },
+    applied: async (name: string, check: (status: IdentityStatus) => boolean, timeoutMs: number, sleep: (ms: number) => Promise<void>) => {
+      for (let waited = 0; ; waited += 2_000) {
+        if (h.status?.applied === name && check(h.status)) return h.status;
+        if (waited >= timeoutMs) return null;
+        await sleep(2_000);
+      }
+    }
+  };
+  return h;
 }
 
 async function until(f: Fake, id: string, done: (view: OnboardingView) => boolean): Promise<OnboardingView> {
@@ -648,6 +698,72 @@ describe('PrimaryDeviceOnboardingService', () => {
     spread.policy = { businessShare: 20, appSharing: 'when-full', accounts: {}, revision: 1, updatedAt: null };
     await until(spread, (await spread.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, (view) => view.state === 'code-required');
     expect(spread.registeredSlots).toEqual(['u10a1']);
+  });
+
+  it('gives a new account an app with an identity of its own, and registers only once the host has applied it (12-08)', async () => {
+    const layout = () => [slot('u0a1', '351910000009', 'registered'), slot('u0a2', null, 'free'), slot('u0b1', null, 'free'), slot('u0b2', null, 'free'),
+      slot('u10a1', null, 'free'), slot('u10a2', null, 'free'), slot('u10b1', null, 'free'), slot('u10b2', null, 'free')];
+    const until_ = { businessShare: 0, appSharing: 'always', separateIdentities: 'until-full', accounts: {}, revision: 1, updatedAt: null };
+
+    // Until the pools run out, one exit free: the work profile's WhatsApp, an app of its own, gets the identity, and
+    // the owner's WhatsApp, which holds an account, is not shared while it has room.
+    const applying = host(true, 1);
+    const own = fake({ identities: applying });
+    own.device.slots = layout();
+    own.policy = until_;
+    await until(own, (await own.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, (view) => view.state === 'code-required');
+    expect(own.registeredSlots).toEqual(['u10a1']);
+    expect(applying.requests.at(-1)).toMatchObject({ mode: 'until-full', apps: { 'com.whatsapp@10': { identity: 'own' } } });
+    expect(own.logs.some((line) => line.includes('WhatsApp on Android user 10: an identity of its own before the account comes'))).toBe(true);
+
+    // The app had an identity an account used before: it gets a new one first.
+    const used = host(true, 1, { 'com.whatsapp@10': { inScope: true, device: true, exit: 'pt-lis-wg-201', direct: false, pinned: false } });
+    const anew = fake({ identities: used });
+    anew.device.slots = layout();
+    anew.policy = until_;
+    await until(anew, (await anew.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, (view) => view.state === 'code-required');
+    expect(used.requests.at(-1)?.apps['com.whatsapp@10']).toEqual({ identity: 'own', fresh: 'fresh-1' });
+    expect(anew.logs.some((line) => line.includes('made anew'))).toBe(true);
+
+    // Always, and the host never applies the request: nothing is registered.
+    const silent = host(false, 1);
+    const waits = fake({ identities: silent });
+    waits.device.slots = layout();
+    waits.policy = { ...until_, separateIdentities: 'always' };
+    const failed = await until(waits, (await waits.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
+    expect(failed.state).toBe('failed');
+    expect(failed.error).toContain('The host did not give WhatsApp on Android user 10');
+    expect(waits.registeredSlots).toEqual([]);
+
+    // Never (the default), and a host that does not apply requests: an app without an identity needs nothing from it.
+    // The owner's WhatsApp is full, so the account goes to the work profile's, which has none.
+    const ownerFull = () => [slot('u0a1', '351910000009', 'registered'), slot('u0a2', '351910000008', 'registered'), ...layout().slice(2)];
+    const stuck = host(false, 1);
+    const plain = fake({ identities: stuck });
+    plain.device.slots = ownerFull();
+    plain.policy = { ...until_, separateIdentities: 'never' };
+    await until(plain, (await plain.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, (view) => view.state === 'code-required');
+    expect(plain.registeredSlots).toEqual(['u10a1']);
+    expect(stuck.requests.at(-1)?.apps['com.whatsapp@10']).toEqual({ identity: 'none' });
+
+    // Never, and the empty app still has an identity the host cannot take away: nothing is registered, and the
+    // connection says what the host says.
+    const blocked = host(false, 1, { 'com.whatsapp@10': { inScope: true, device: true, exit: 'pt-lis-wg-201', direct: false, pinned: false } });
+    blocked.status = { ...blocked.status!, problem: 'use.toml\'s [random] apps is not "console"' };
+    const keeps = fake({ identities: blocked });
+    keeps.device.slots = ownerFull();
+    keeps.policy = { ...until_, separateIdentities: 'never' };
+    const told = await until(keeps, (await keeps.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
+    expect(told.error).toContain('The host says: use.toml\'s [random] apps is not "console"');
+    expect(keeps.registeredSlots).toEqual([]);
+
+    // Always, and no exit free: no app, and none shared.
+    const full = fake({ identities: host(true, 0) });
+    full.device.slots = layout();
+    full.policy = { ...until_, separateIdentities: 'always' };
+    const refused = await until(full, (await full.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
+    expect(refused.error).toContain('has no identity of its own ready: every exit has an identity');
+    expect(full.registeredSlots).toEqual([]);
   });
 
   it("follows an account's own app, and goes to the other app only when the account allows it", async () => {

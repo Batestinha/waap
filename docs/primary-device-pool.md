@@ -80,6 +80,17 @@ One policy, in one file, shown and edited on a console settings page:
   every other account out of its app, and one that shares only when out of room is joined only when no app of its
   own is left for the newcomer. The bots that predate Silver Rabbit's identities (TB1, MAG, GIZ) are meant to be set
   to `never`, so no new account takes their identity.
+- `separateIdentities` (opt-in, default `never`): whether a new account gets an identity of its own, the device model
+  Silver Rabbit gives its app and the app's own exit (a WireGuard address from silver-rabbit-net):
+  - `never`: new accounts show the device as it is, from the host's address; `appSharing` decides the rest;
+  - `until-full`: a new account gets an app of its own with an identity of its own while the pools allow it (an app
+    that holds no account, and a free exit), then an app of its own without one, and only then a shared app;
+  - `always`: a new account gets an app of its own with an identity of its own, or it is not connected.
+
+  It wins over `appSharing` where they disagree, since accounts in one app share its identity: `always` never shares
+  an app, `until-full` shares one only when out of room (an account that never shares still never does). An app
+  that holds an account keeps the identity it has, whatever the setting; so do the direct identities (TB1, MAG, GIZ),
+  which the host pins.
 - `usersPerDevice` and `runningUsersPerDevice`: how many Android users a device may have, and how many may run.
   `usersPerDevice` above 4 needs `fw.max_users` set at boot.
 - `memoryBudgetPerDevice` and `hostMemoryFloor`: the service refuses to start a user or a device that would cross
@@ -92,7 +103,7 @@ One policy, in one file, shown and edited on a console settings page:
 "Performance" and "isolation" are two settings of the same policy, not two modes:
 
 - Density: high `usersPerDevice` and `appSharing: always`, one device.
-- Isolation: low `usersPerDevice`, `appSharing: never`, more devices.
+- Isolation: low `usersPerDevice`, `appSharing: never` or `separateIdentities: always`, more devices and exits.
 
 ## Placement
 
@@ -109,6 +120,33 @@ between 0 and 100 or the bot's override allows it. Critical accounts
 stop at step 1. Every step runs under the existing device lock, so placement waits for links and relinks rather
 than competing with them.
 
+### Separate identities
+
+The console decides the identity of every app that holds no account, and silver-rabbit-net on the host applies it.
+The two talk through two files beside the primary device's socket, in the volume only the console and the sidecar
+mount (`/run/wabp-primary-device` in the console):
+
+- `identity-policy.json` (the console writes it, atomically): the mode and, per app without an account
+  (`com.whatsapp@10`), `own` or `none`, with an optional `fresh` token that asks for an identity no account used.
+  Its `request` names the content. The console writes it when the device page shows a different plan, and before an
+  account goes to an app that holds none.
+- `identity-status.json` (silver-rabbit-net writes it, at most every 45 s and at each change): the request it has
+  applied, the exits up and free (up, not named by an identity, not assigned), and per app whether it is in scope,
+  has its device, its exit, and whether it is direct or pinned. The console trusts a report for two minutes.
+
+Free exits go to apps without an account in the order placement tries them (the policy's apps, each on the users by
+kind), so an exit is kept for the app the next account takes, not for one it never uses. Before an account goes to
+an app that holds none, the console asks for that app's identity (made anew when an account used the one it has),
+waits up to 90 s until the host reports it applied, and only then registers; when the host does not, nothing is
+registered and the connection says why. Without a report from the host, `until-full` goes on without confirming,
+and `always` connects nothing.
+
+On the host, silver-rabbit-net's `console` setting names the console's folder, and use.toml's `[random] apps =
+"console"` lets the console choose: the apps it chooses `own` join the list Silver Rabbit gives devices to
+(`console-apps.json`, seeded with the apps that have a device when it is first used), those it chooses `none` leave
+it (their identity is dropped and the app stopped), and an app that joins is stopped so that it gets its identity at
+its next start. Nothing else changes in Android: no restart.
+
 ## Lifecycle
 
 - At Android start, Android starts the owner and its profiles. The service starts each secondary user that holds
@@ -124,7 +162,8 @@ than competing with them.
 
 A console page listing, per device and Android user: kind, running or stopped, slots used and free per app, and
 memory used against the budget, and the accounts each app holds, so two that share an app (and its identity) show.
-Placement refusals appear there with their reason.
+With separate identities on, each app's identity too (its own with its exit, the device's, or the one it keeps), and
+the exits free. Placement refusals appear there with their reason.
 
 ## Open questions, and how to settle them
 
@@ -148,6 +187,8 @@ Placement refusals appear there with their reason.
   it may go to the other app when its own is full, its app sharing, and whether it is critical with what depends
   on it) is edited on the account's Primary device panel. Saves carry a revision, so two operators cannot
   overwrite each other.
+- "Separate identities" in the same dialog: Never (the default), Until the pools run out, or Always. While it is not
+  Never the app sharing slider is disabled, since separate identities decide sharing.
 - The console picks the slot of every new connection and move, and names it to the sidecar. A number WhatsApp
   logged out registers again where it was. Connect account may choose the app for one connection.
 - Users are tried owner, work profile, clone profile, then running secondary users; a move tries the user the

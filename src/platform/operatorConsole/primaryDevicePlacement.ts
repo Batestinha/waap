@@ -3,6 +3,9 @@ import { z } from 'zod';
 import { appSchema, type AndroidUserKind, type App, type Hello, type Slot } from '../../../packages/primary-device-protocol/src';
 import { primaryDeviceNumber } from '../primaryDevice/client';
 import { normalizePhoneNumber } from '../whatsapp/accountService';
+import {
+  identityKey, separateIdentitiesSchema, type AppIdentity, type IdentityOrder, type IdentityPlan, type IdentityStatus, type SeparateIdentities
+} from './primaryDeviceIdentities';
 
 /**
  * Where the primary device puts a new account (docs/primary-device-pool.md, build step 1). The console decides and
@@ -20,6 +23,10 @@ import { normalizePhoneNumber } from '../whatsapp/accountService';
  *   - `always`: two per app, packed onto the first Android user with room (the fewest users and app processes).
  *   An account may set its own. An account that never shares keeps every other account out of its app, and one that
  *   shares only when full is joined only when no app of its own is left for the newcomer.
+ * - `separateIdentities` (primaryDeviceIdentities.ts, opt-in): whether new accounts get an identity of their own (the
+ *   app's device model and exit). It wins over app sharing where they disagree: `always` never shares an app,
+ *   `until-full` shares one only when out of room (an account that never shares still never does), and only `never`
+ *   leaves app sharing to its own setting.
  * - Critical accounts (other systems depend on them, such as an MFA sender) go only to Android users that start
  *   with Android, and moving one needs a confirmation that names what depends on it.
  *
@@ -48,6 +55,8 @@ export const businessShareSchema = z.number().int().min(0).max(100);
 export const placementPolicySchema = z.object({
   businessShare: businessShareSchema.default(100),
   appSharing: appSharingSchema.default('always'),
+  /** Opt-in: until an operator chooses otherwise, new accounts get no identity of their own. */
+  separateIdentities: separateIdentitiesSchema.default('never'),
   /** By WhatsApp account id. */
   accounts: z.record(z.string().min(1).max(128), accountPlacementSchema).default({})
 }).strict();
@@ -73,11 +82,18 @@ const storedPolicySchema = z.preprocess(readLegacy, placementPolicySchema.extend
 }));
 export type StoredPlacementPolicy = z.infer<typeof storedPolicySchema>;
 
-export const DEFAULT_PLACEMENT_POLICY: StoredPlacementPolicy = { businessShare: 100, appSharing: 'always', accounts: {}, revision: 0, updatedAt: null };
+export const DEFAULT_PLACEMENT_POLICY: StoredPlacementPolicy = {
+  businessShare: 100, appSharing: 'always', separateIdentities: 'never', accounts: {}, revision: 0, updatedAt: null
+};
+
+/** The parts of the policy placement reads. */
+export type PlacementRules = Pick<PlacementPolicy, 'businessShare' | 'appSharing' | 'separateIdentities' | 'accounts'>;
 
 export const policyUpdateSchema = z.object({
   businessShare: businessShareSchema,
   appSharing: appSharingSchema,
+  /** Absent (a page from before it): the policy keeps the one it has. */
+  separateIdentities: separateIdentitiesSchema.optional(),
   /** The revision the operator edited: another operator's save in between refuses this one. */
   revision: z.number().int().nonnegative()
 }).strict();
@@ -227,10 +243,50 @@ function appOrder(slots: readonly Slot[], policy: Pick<PlacementPolicy, 'busines
   return oneApp && !request.otherApp ? [first] : [first, otherAppOf(first)];
 }
 
-/** Whether the account in `slot` shares its app: its own setting, else the policy's. */
-export function slotSharing(policy: Pick<PlacementPolicy, 'appSharing' | 'accounts'>, holders: SlotHolders, slot: Pick<Slot, 'key'>): AppSharing {
+/**
+ * App sharing as separate identities allow it: two accounts in one app share its identity, so `always` never shares,
+ * `until-full` shares only when out of room (or never, for an account that never does), and `never` leaves it be.
+ */
+export function effectiveSharing(identities: SeparateIdentities, sharing: AppSharing): AppSharing {
+  if (identities === 'always') return 'never';
+  if (identities === 'until-full') return sharing === 'never' ? 'never' : 'when-full';
+  return sharing;
+}
+
+/** Whether the account in `slot` shares its app: its own setting, else the policy's, as separate identities allow. */
+export function slotSharing(policy: Pick<PlacementPolicy, 'appSharing' | 'separateIdentities' | 'accounts'>, holders: SlotHolders, slot: Pick<Slot, 'key'>): AppSharing {
   const account = holders.get(slot.key);
-  return (account ? policy.accounts[account]?.appSharing : undefined) ?? policy.appSharing;
+  return effectiveSharing(policy.separateIdentities, (account ? policy.accounts[account]?.appSharing : undefined) ?? policy.appSharing);
+}
+
+/**
+ * One pass of placement: whether apps that hold an account may be shared yet, and which apps without one it takes:
+ * any, those with an identity of their own ready for an account, or those without one.
+ */
+interface Pass {
+  shareNow: boolean;
+  empty: 'any' | 'own' | 'none';
+}
+
+/**
+ * The passes for a mode: an app of its own with an identity first, then one without, then a shared one. `always`
+ * takes only the first, even with no plan: without the host no app has an identity of its own to give.
+ */
+function passes(identities: SeparateIdentities, plan: IdentityPlan | undefined): Pass[] {
+  if (identities === 'always') return [{ shareNow: false, empty: 'own' }];
+  if (!plan || identities === 'never') return [{ shareNow: false, empty: 'any' }, { shareNow: true, empty: 'any' }];
+  return [{ shareNow: false, empty: 'own' }, { shareNow: false, empty: 'none' }, { shareNow: true, empty: 'any' }];
+}
+
+/** Why an app without an account does not fit the pass, or null when it does. */
+function emptyRefusal(where: string, identity: AppIdentity | undefined, pass: Pass): string | null {
+  if (pass.empty === 'any') return null;
+  if (!identity) return `${where} has no identity of its own: the console cannot reach the host that gives them.`;
+  if (pass.empty === 'none') return identity.choice === 'none' ? null : `${where} has an identity of its own.`;
+  if (identity.choice === 'own' && identity.ready) return null;
+  return identity.choice === 'own'
+    ? `${where} has no identity of its own ready: ${identity.why ?? 'no exit is free for it'}.`
+    : `${where} gets no identity of its own: every exit has an identity.`;
 }
 
 /**
@@ -238,8 +294,8 @@ export function slotSharing(policy: Pick<PlacementPolicy, 'appSharing' | 'accoun
  * own; one that holds an account is shared, which both accounts' settings must allow: `never` on either side refuses,
  * and `when-full` on either side waits for `shareNow` (no app of its own left anywhere for the account).
  */
-function appPlace(slots: readonly Slot[], user: PlacementUser, app: App, policy: Pick<PlacementPolicy, 'appSharing' | 'accounts'>,
-  holders: SlotHolders, request: Pick<PlacementRequest, 'critical' | 'appSharing'>, shareNow: boolean):
+function appPlace(slots: readonly Slot[], user: PlacementUser, app: App, policy: Pick<PlacementPolicy, 'appSharing' | 'separateIdentities' | 'accounts'>,
+  holders: SlotHolders, request: Pick<PlacementRequest, 'critical' | 'appSharing'>, pass: Pass, plan?: IdentityPlan):
   { slot: Slot; reason: null } | { slot: null; reason: string } {
   const own = slots.filter((slot) => slot.androidUser === user.id && slot.app === app).sort((a, b) => a.index - b.index);
   const where = `${APP_NAMES[app]} on ${androidUserName(user)}`;
@@ -255,11 +311,14 @@ function appPlace(slots: readonly Slot[], user: PlacementUser, app: App, policy:
     && (candidate.index === 1 || own.some((other) => other.key !== candidate.key && other.state === 'registered')));
   if (!slot) return { slot: null, reason: `${where} has no free place.` };
   const holding = own.filter(holds);
-  if (!holding.length) return { slot, reason: null };
+  if (!holding.length) {
+    const refusal = emptyRefusal(where, plan?.get(identityKey(app, user.id)), pass);
+    return refusal ? { slot: null, reason: refusal } : { slot, reason: null };
+  }
   const theirs = holding.map((held) => slotSharing(policy, holders, held));
   if (request.appSharing === 'never') return { slot: null, reason: `${where} holds an account, and this account never shares an app.` };
   if (theirs.includes('never')) return { slot: null, reason: `${where} holds an account that never shares its app.` };
-  if (!shareNow && (request.appSharing === 'when-full' || theirs.includes('when-full'))) {
+  if (!pass.shareNow && (request.appSharing === 'when-full' || theirs.includes('when-full'))) {
     return { slot: null, reason: `${where} holds an account, and is shared only when no app of its own is free.` };
   }
   return { slot, reason: null };
@@ -269,19 +328,20 @@ function appPlace(slots: readonly Slot[], user: PlacementUser, app: App, policy:
  * The slot a new account (or a moving one) goes to, or why there is none. Apps: the wanted one (or the share's), then
  * the other when allowed. Users: the move's own user first, then by kind (owner, work profile, clone profile, running
  * secondary users). Within an app, place 1 before place 2. An app of its own anywhere comes before an app shared with
- * an account that shares only when full.
+ * an account that shares only when full. With separate identities (`plan`, from identityPlan): an app of its own with
+ * an identity of its own first; with `until-full` then one without, then a shared one; with `always` nothing else.
  */
-export function placeAccount(slots: readonly Slot[], users: readonly PlacementUser[], policy: Pick<PlacementPolicy, 'businessShare' | 'appSharing' | 'accounts'>,
-  request: PlacementRequest, holders: SlotHolders = new Map()): PlacementResult {
+export function placeAccount(slots: readonly Slot[], users: readonly PlacementUser[], policy: PlacementRules,
+  request: PlacementRequest, holders: SlotHolders = new Map(), plan?: IdentityPlan): PlacementResult {
   const apps = appOrder(slots, policy, request);
   const ordered = [...users].sort((a, b) => Number(b.id === request.nearUser) - Number(a.id === request.nearUser)
     || KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.id - b.id);
   let reasons: string[] = [];
-  for (const shareNow of [false, true]) {
+  for (const pass of passes(policy.separateIdentities, plan)) {
     reasons = [];
     for (const app of apps) {
       for (const user of ordered) {
-        const found = appPlace(slots, user, app, policy, holders, request, shareNow);
+        const found = appPlace(slots, user, app, policy, holders, request, pass, plan);
         if (found.slot) return { slot: found.slot, user, usedOtherApp: Boolean(request.app) && app !== request.app };
         reasons.push(found.reason);
       }
@@ -331,12 +391,38 @@ export interface CapacityUserView {
     limit: number;
     /** Why it takes no new account, when it takes none. */
     refusal?: string | undefined;
+    /** Its identity, with separate identities known (an identity channel to the host). */
+    identity?: AppIdentityView | undefined;
   }>;
+}
+
+/** An app's identity in the capacity view. */
+export interface AppIdentityView {
+  /** `own`: a device (and exit) of its own; `none`: the device's plain identity; `keeps`: it holds an account. */
+  choice: 'own' | 'none' | 'keeps';
+  /** What the host reports: it has its device; its exit; it keeps the host's address. null: no report. */
+  device: boolean | null;
+  exit: string | null;
+  direct: boolean;
+  /** With `own`: an exit is there for it. */
+  ready: boolean;
+}
+
+/** Separate identities in the view: the choice, and what the host reports of its pools. */
+export interface IdentitiesView {
+  separateIdentities: SeparateIdentities;
+  /** The console can reach the host's identity files (beside the primary-device socket). */
+  channel: boolean;
+  /** The host's last report, when it is recent. */
+  reported: boolean;
+  exits: { on: boolean; up: number; free: number } | null;
+  problem: string | null;
 }
 
 export interface PlacementView {
   businessShare: number;
   appSharing: AppSharing;
+  identities: IdentitiesView;
   /** The accounts the device holds or is registering, per app: the mix the share is kept close to. */
   mix: Record<App, number>;
   revision: number;
@@ -355,16 +441,33 @@ function nextView(result: PlacementResult): PlacementView['next'] {
     : { slot: null, reason: result.reason };
 }
 
+/** The identity side of the view: the plan, and the host's report. Absent: the console has no channel to the host. */
+export interface IdentityContext {
+  plan: IdentityPlan;
+  status: IdentityStatus | null;
+}
+
 /** The capacity view: per Android user and app, what it holds and can still take, and where the next accounts go. */
 export function placementView(slots: readonly Slot[], users: readonly PlacementUser[], policy: StoredPlacementPolicy,
-  accountNames: ReadonlyMap<string, string>, holders: SlotHolders = new Map()): PlacementView {
+  accountNames: ReadonlyMap<string, string>, holders: SlotHolders = new Map(), identities?: IdentityContext): PlacementView {
   const appsOf = (user: PlacementUser): App[] => (['whatsapp', 'business'] as const)
     .filter((app) => slots.some((slot) => slot.androidUser === user.id && slot.app === app) || Boolean(user.apps?.includes(app)));
-  const newAccount = { critical: false, appSharing: policy.appSharing };
+  const sharing = effectiveSharing(policy.separateIdentities, policy.appSharing);
+  const newAccount = { critical: false, appSharing: sharing };
+  const capacityPass: Pass = { shareNow: true, empty: policy.separateIdentities === 'always' ? 'own' : 'any' };
+  const plan = identities?.plan;
   const held = slots.filter(holds);
+  const status = identities?.status ?? null;
   return {
     businessShare: policy.businessShare,
     appSharing: policy.appSharing,
+    identities: {
+      separateIdentities: policy.separateIdentities,
+      channel: Boolean(identities),
+      reported: Boolean(status),
+      exits: status ? { on: status.exits.on, up: status.exits.up, free: status.exits.free } : null,
+      problem: status?.problem ?? null
+    },
     mix: { whatsapp: held.filter((slot) => slot.app === 'whatsapp').length, business: held.filter((slot) => slot.app === 'business').length },
     revision: policy.revision,
     updatedAt: policy.updatedAt,
@@ -380,8 +483,9 @@ export function placementView(slots: readonly Slot[], users: readonly PlacementU
       apps: appsOf(user).map((app) => {
         const own = slots.filter((slot) => slot.androidUser === user.id && slot.app === app);
         const holding = own.filter(holds);
-        const place = appPlace(slots, user, app, policy, holders, newAccount, true);
-        const alone = policy.appSharing === 'never' || holding.some((slot) => slotSharing(policy, holders, slot) === 'never');
+        const place = appPlace(slots, user, app, policy, holders, newAccount, capacityPass, plan);
+        const alone = sharing === 'never' || holding.some((slot) => slotSharing(policy, holders, slot) === 'never');
+        const identity = plan?.get(identityKey(app, user.id));
         const limit = Math.min(alone ? Math.max(1, holding.length) : 2, own.length);
         const installed = user.apps ? user.apps.includes(app) : own.length ? null : false;
         return {
@@ -392,12 +496,19 @@ export function placementView(slots: readonly Slot[], users: readonly PlacementU
           }),
           free: place.slot ? Math.max(0, Math.min(limit - holding.length, own.filter((slot) => slot.state === 'free').length)) : 0,
           limit,
-          ...(place.slot ? {} : { refusal: place.reason })
+          ...(place.slot ? {} : { refusal: place.reason }),
+          ...(identity ? { identity: {
+            choice: identity.choice ?? 'keeps',
+            device: identity.reported ? identity.reported.device : null,
+            exit: identity.reported?.exit ?? null,
+            direct: Boolean(identity.reported?.direct),
+            ready: identity.ready
+          } } : {})
         };
       })
     })),
-    next: nextView(placeAccount(slots, users, policy, { otherApp: false, critical: false, appSharing: policy.appSharing }, holders)),
-    nextCritical: nextView(placeAccount(slots, users, policy, { otherApp: true, critical: true, appSharing: policy.appSharing }, holders))
+    next: nextView(placeAccount(slots, users, policy, { otherApp: false, critical: false, appSharing: sharing }, holders, plan)),
+    nextCritical: nextView(placeAccount(slots, users, policy, { otherApp: true, critical: true, appSharing: sharing }, holders, plan))
   };
 }
 
@@ -405,13 +516,29 @@ export function placementView(slots: readonly Slot[], users: readonly PlacementU
 export function accountRequest(policy: PlacementPolicy, whatsAppAccountId: string | null | undefined, choice?: App): Omit<PlacementRequest, 'nearUser'> {
   const own = whatsAppAccountId ? policy.accounts[whatsAppAccountId] : undefined;
   const app = choice ?? own?.app;
-  return { ...(app ? { app } : {}), otherApp: own?.otherApp ?? false, critical: Boolean(own?.critical), appSharing: own?.appSharing ?? policy.appSharing };
+  return {
+    ...(app ? { app } : {}), otherApp: own?.otherApp ?? false, critical: Boolean(own?.critical),
+    appSharing: effectiveSharing(policy.separateIdentities, own?.appSharing ?? policy.appSharing)
+  };
 }
 
 /** The apps an account the device holds can move to now: the other app, when placement finds it a place there. */
-export function moveTargets(slots: readonly Slot[], users: readonly PlacementUser[], policy: Pick<PlacementPolicy, 'businessShare' | 'appSharing' | 'accounts'>,
-  held: Pick<Slot, 'app' | 'androidUser'>, request: Pick<PlacementRequest, 'critical' | 'appSharing'>, holders: SlotHolders = new Map()): App[] {
+export function moveTargets(slots: readonly Slot[], users: readonly PlacementUser[], policy: PlacementRules,
+  held: Pick<Slot, 'app' | 'androidUser'>, request: Pick<PlacementRequest, 'critical' | 'appSharing'>, holders: SlotHolders = new Map(),
+  plan?: IdentityPlan): App[] {
   const other = otherAppOf(held.app);
-  return placeAccount(slots, users, policy, { app: other, otherApp: false, critical: request.critical, appSharing: request.appSharing, nearUser: held.androidUser }, holders).slot
+  return placeAccount(slots, users, policy, { app: other, otherApp: false, critical: request.critical, appSharing: request.appSharing, nearUser: held.androidUser }, holders, plan).slot
     ? [other] : [];
+}
+
+/**
+ * The order placement tries apps for a request: its apps, each on the Android users by kind. Free exits go to apps
+ * without an account in this order, so an exit is kept for the app the next account would take, not one it never uses.
+ */
+export function placementOrder(slots: readonly Slot[], users: readonly PlacementUser[], policy: Pick<PlacementPolicy, 'businessShare'>,
+  request: Pick<PlacementRequest, 'app' | 'otherApp'> = { otherApp: false }): IdentityOrder {
+  return {
+    apps: appOrder(slots, policy, { critical: false, appSharing: 'always', ...request }),
+    users: [...users].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.id - b.id).map((user) => user.id)
+  };
 }

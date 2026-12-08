@@ -1,17 +1,23 @@
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { Alert, App, Button, Form, Input, Modal, Select, Slider, Switch, Typography } from 'antd';
+import { Alert, App, Button, Form, Input, Modal, Radio, Select, Slider, Space, Switch, Typography } from 'antd';
 import { Layers, Pencil, ShieldAlert, Users } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, RowIcon, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';
 import {
-  APP_SHARING_NAMES, appName, businessShareText, nextPlacementText, PRIMARY_DEVICE_API,
-  type AccountPlacementView, type AppSharing, type CapacityUserView, type PlacementView, type PrimaryDeviceApp
+  APP_SHARING_NAMES, appIdentityText, appName, businessShareText, identitiesText, nextPlacementText, PRIMARY_DEVICE_API, SEPARATE_IDENTITIES_NAMES,
+  type AccountPlacementView, type AppSharing, type CapacityUserView, type PlacementView, type PrimaryDeviceApp, type SeparateIdentities
 } from './primaryDeviceModel';
 
 /** The sharing scale, from never sharing an app to packing two accounts in each. */
 const SHARING_STEPS: AppSharing[] = ['never', 'when-full', 'always'];
 const SHARING_HELP = 'Each WhatsApp app holds up to two accounts. Accounts in one app share its identity on the device (its device model and network) and its crashes, updates and logouts. Never share apps: each account has an app of its own, for about 0.14 GB more memory per account and half the accounts per Android user. Share when out of room: an app of its own while one is free, then shared. Share apps: two per app, on the fewest Android users. An account may set its own on its Primary device panel, and one that never shares keeps every other account out of its app. Accounts already on the device stay where they are.';
+const IDENTITY_STEPS: SeparateIdentities[] = ['never', 'until-full', 'always'];
+const IDENTITY_HELP: Record<SeparateIdentities, string> = {
+  never: 'New accounts show the device as it is, from the host\'s address. App sharing below decides how many share an app.',
+  'until-full': 'A new account gets an app of its own with an identity of its own (its own device model and exit) while an app without an account and a free exit are left; after that it goes in without one, and only then shares an app. An account that never shares still never does.',
+  always: 'A new account gets an app of its own with an identity of its own, or it is not connected: when no app or no exit is free, the connection waits. Apps are never shared.'
+};
 const SHARE_HELP = 'The share of the device\'s accounts in WhatsApp Business; the rest go to WhatsApp. At 0 % or 100 % new connections use that app only. In between, each goes to the app that keeps the device\'s mix closest to the share, or to the other app when that one is full. An account may name its own app on its Primary device panel. Accounts already on the device stay where they are; Move changes their app.';
 
 function startsText(user: CapacityUserView): string {
@@ -33,7 +39,10 @@ export function PlacementSection(props: { placement: PlacementView; reload: () =
       actions={<Button icon={<Pencil size={15} />} onClick={() => setEditing(true)}>Edit</Button>}>
       <FactList facts={[
         { label: 'WhatsApp and WhatsApp Business', value: `${businessShareText(placement.businessShare)} · the device holds ${placement.mix.whatsapp} in WhatsApp and ${placement.mix.business} in WhatsApp Business now` },
-        { label: 'App sharing', value: APP_SHARING_NAMES[placement.appSharing] },
+        { label: 'Separate identities', value: identitiesText(placement.identities) },
+        { label: 'App sharing', value: placement.identities.separateIdentities === 'never'
+          ? APP_SHARING_NAMES[placement.appSharing]
+          : `Separate identities decide: ${placement.identities.separateIdentities === 'always' ? 'never shared' : 'shared only when out of room'}` },
         { label: 'The next account goes to', value: nextPlacementText(placement.next) },
         { label: 'A critical account goes to', value: nextPlacementText(placement.nextCritical) },
         { label: 'Last changed', value: placement.updatedAt ? formatWhen(placement.updatedAt) : 'Never: the defaults apply' },
@@ -66,6 +75,7 @@ function CapacityRow(props: { user: CapacityUserView }): ReactElement {
   const holders = user.apps.filter((app) => app.accounts?.length).map((app) => app.accounts!.length > 1
     ? `${app.name}: ${app.accounts!.join(' and ')} share it, and its identity`
     : `${app.name}: ${app.accounts![0]}`);
+  const identities = user.apps.filter((app) => app.identity).map((app) => `${app.name}: ${appIdentityText(app.identity!)}`);
   return <EntityRow
     leading={<RowIcon tone={tone}><Users size={16} /></RowIcon>}
     title={user.label}
@@ -73,6 +83,7 @@ function CapacityRow(props: { user: CapacityUserView }): ReactElement {
       <span>{[user.running ? 'Running' : 'Stopped', startsText(user)].join(' · ')}</span>
       <span>{user.apps.map((app) => app.installed === false ? `${app.name} not installed` : `${app.name} ${app.used} of ${app.limit}`).join(' · ') || 'No WhatsApp app'}</span>
       {holders.length ? <span>{holders.join(' · ')}</span> : null}
+      {identities.length ? <span>{identities.join(' · ')}</span> : null}
       {refusals.length ? <span className="primary-device-capacity-refusal">{refusals.join(' ')}</span> : null}
     </div>}
     meta={<StatusLabel tone={tone}>{!user.running ? 'Stopped' : free ? `Room for ${free}` : 'Full'}</StatusLabel>}
@@ -90,6 +101,7 @@ export function accountPlacementText(placement: { app?: PrimaryDeviceApp | undef
 
 interface PolicyForm {
   businessShare: number;
+  separateIdentities: SeparateIdentities;
   /** The step on the sharing scale: an index into SHARING_STEPS. */
   sharingStep: number;
 }
@@ -99,11 +111,13 @@ function PolicyModal(props: { placement: PlacementView; onClose: (saved: boolean
   const [form] = Form.useForm<PolicyForm>();
   const [saving, setSaving] = useState(false);
   const businessShare = Form.useWatch('businessShare', form);
+  const identities = Form.useWatch('separateIdentities', form) ?? props.placement.identities.separateIdentities;
   const save = async (values: PolicyForm) => {
     setSaving(true);
     try {
       await api(`${PRIMARY_DEVICE_API}/placement`, { method: 'PUT', bodyJson: {
-        businessShare: values.businessShare, appSharing: SHARING_STEPS[values.sharingStep] ?? 'always', revision: props.placement.revision
+        businessShare: values.businessShare, appSharing: SHARING_STEPS[values.sharingStep] ?? 'always', separateIdentities: values.separateIdentities,
+        revision: props.placement.revision
       } });
       message.success('Placement saved. It applies to the next connection or move.');
       props.onClose(true);
@@ -119,13 +133,27 @@ function PolicyModal(props: { placement: PlacementView; onClose: (saved: boolean
       <Button key="save" type="primary" loading={saving} onClick={() => form.submit()}>Save</Button>
     ]}>
     <Form<PolicyForm> form={form} layout="vertical" onFinish={(values) => void save(values)}
-      initialValues={{ businessShare: props.placement.businessShare, sharingStep: Math.max(0, SHARING_STEPS.indexOf(props.placement.appSharing)) }}>
+      initialValues={{ businessShare: props.placement.businessShare, sharingStep: Math.max(0, SHARING_STEPS.indexOf(props.placement.appSharing)),
+        separateIdentities: props.placement.identities.separateIdentities }}>
+      <Form.Item name="separateIdentities" label="Separate identities" extra={IDENTITY_HELP[identities]}>
+        <Radio.Group aria-label="Separate identities">
+          <Space direction="vertical">
+            {IDENTITY_STEPS.map((step) => <Radio key={step} value={step}>{SEPARATE_IDENTITIES_NAMES[step]}</Radio>)}
+          </Space>
+        </Radio.Group>
+      </Form.Item>
+      {identities !== 'never' && !props.placement.identities.reported ? <Alert type="warning" showIcon className="primary-device-identity-alert"
+        message="The host does not report identities"
+        description={props.placement.identities.channel
+          ? 'silver-rabbit-net has not reported in the last two minutes, so no account gets an identity of its own until it does.'
+          : 'The console cannot reach the host\'s identity files, so this choice is kept but not applied.'} /> : null}
       <Form.Item name="businessShare" label={`WhatsApp and WhatsApp Business: ${businessShareText(businessShare ?? props.placement.businessShare)}`} extra={SHARE_HELP}>
         <Slider min={0} max={100} step={5} marks={{ 0: 'WhatsApp', 50: 'Half each', 100: 'Business' }}
           tooltip={{ formatter: (value) => `${value ?? 0} % WhatsApp Business` }} aria-label="Share of accounts in WhatsApp Business" />
       </Form.Item>
-      <Form.Item name="sharingStep" label="App sharing" extra={SHARING_HELP}>
-        <Slider min={0} max={SHARING_STEPS.length - 1} step={null} included={false}
+      <Form.Item name="sharingStep" label="App sharing"
+        extra={identities === 'never' ? SHARING_HELP : 'Separate identities decide while they are on: accounts in one app would share its identity. This setting applies again with Never use separate identities.'}>
+        <Slider min={0} max={SHARING_STEPS.length - 1} step={null} included={false} disabled={identities !== 'never'}
           marks={Object.fromEntries(SHARING_STEPS.map((step, index) => [index, APP_SHARING_NAMES[step]]))}
           tooltip={{ formatter: (value) => APP_SHARING_NAMES[SHARING_STEPS[value ?? 0] ?? 'always'] }} aria-label="App sharing" />
       </Form.Item>
@@ -157,7 +185,8 @@ export function AccountPlacementBlock(props: { sessionId: string; placement: Acc
         ? `${appName(placement.effectiveApp)}${placement.app ? '' : ' (the policy\'s)'}`
         : `By the policy's share: ${businessShareText(placement.businessShare)}` },
       { label: 'When that app is full', value: placement.otherApp ? 'It goes to the other app' : 'It waits for a free place' },
-      { label: 'App sharing', value: `${APP_SHARING_NAMES[placement.effectiveSharing]}${placement.appSharing ? '' : ' (the policy\'s)'}` }
+      { label: 'App sharing', value: `${APP_SHARING_NAMES[placement.effectiveSharing]}${placement.separateIdentities !== 'never'
+        ? ' (separate identities decide)' : placement.appSharing ? '' : ' (the policy\'s)'}` }
     ]} />
     {editing ? <AccountPlacementModal {...props} onClose={(saved) => { setEditing(false); if (saved) props.reload(); }} /> : null}
   </div>;
@@ -209,7 +238,9 @@ function AccountPlacementModal(props: { sessionId: string; placement: AccountPla
         <Switch />
       </Form.Item>
       <Form.Item name="appSharing" label="App sharing"
-        extra="Accounts in one app share its identity on the device (its device model and network). Never share keeps this account in an app of its own and every other account out of it. It applies where the account goes next; to change the app it is in now, use Move.">
+        extra={`Accounts in one app share its identity on the device (its device model and network). Never share keeps this account in an app of its own and every other account out of it. It applies where the account goes next; to change the app it is in now, use Move.${props.placement.separateIdentities === 'always'
+          ? ' With Always use separate identities no account shares an app, whatever is chosen here.'
+          : props.placement.separateIdentities === 'until-full' ? ' With separate identities until the pools run out, an account shares only when out of room, or never.' : ''}`}>
         <Select options={[
           { value: 'policy', label: `The policy's (${APP_SHARING_NAMES[props.placement.policySharing]})` },
           { value: 'never', label: 'Never shares its app' },

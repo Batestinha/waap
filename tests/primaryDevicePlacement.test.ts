@@ -221,7 +221,9 @@ describe('primary device placement', () => {
     expect((await store.read()).revision).toBe(1);
     // A policy saved before the share and app sharing reads as the same choices, and keeps its accounts.
     row = { valueJson: { appPreference: 'whatsapp', accountsPerApp: 1, accounts: { a1: { critical: 'Sign-in codes' } }, revision: 4, updatedAt: '2026-12-07T12:00:00.000Z' } };
-    expect(await store.read()).toEqual({ businessShare: 0, appSharing: 'never', accounts: { a1: { critical: 'Sign-in codes' } }, revision: 4, updatedAt: '2026-12-07T12:00:00.000Z' });
+    // Separate identities are opt-in: a policy from before them has none.
+    expect(await store.read()).toEqual({ businessShare: 0, appSharing: 'never', separateIdentities: 'never', accounts: { a1: { critical: 'Sign-in codes' } }, revision: 4,
+      updatedAt: '2026-12-07T12:00:00.000Z' });
     row = { valueJson: { appPreference: 'business', accountsPerApp: 2, accounts: {}, revision: 2, updatedAt: null } };
     expect(await store.read()).toMatchObject({ businessShare: 100, appSharing: 'always', revision: 2 });
     expect((await store.update(2, (current) => current)).revision).toBe(3);
