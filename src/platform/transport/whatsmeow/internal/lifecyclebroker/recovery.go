@@ -36,6 +36,13 @@ type RecoveryObservation struct {
 
 const plannedRecycleWindow = 2 * time.Minute
 
+// startupGrace is how long a freshly started bot may take to answer /health before it counts as stalled. Releases
+// and Docker recreate bots outside this broker, so no planned mark covers them, and a bot with many plugins needs
+// about 20 s to open its HTTP server: on 12-08 two health checks 10 s apart restarted MAG twice right after a
+// release had recycled it, leaving login codes without a sender. A bot that exits is still recovered at once, and
+// one that hangs while starting is recovered when the grace ends (the bot's own Docker start period is 180 s).
+const startupGrace = 2 * time.Minute
+
 // isPlannedRecycle only changes a label, so every doubt answers false. The exited
 // container must be the one that announced the recycle: the announcing process started
 // inside it, announced before it exited, and recorded a graceful stop. A stop by itself
@@ -273,7 +280,9 @@ func (c *RecoveryController) tickBinding(ctx context.Context, binding RecoveryBi
 		state.OOMKills = observation.OOMKills
 		c.logf("recovery binding=%s oom_kill_count=%d", binding.ID, state.OOMKills)
 	}
-	if observation.Health {
+	starting := observation.Running && !observation.Health && !observation.StartedAt.IsZero() &&
+		now.Sub(observation.StartedAt) < startupGrace
+	if observation.Health || starting {
 		state.UnhealthyChecks = 0
 	} else {
 		state.UnhealthyChecks++

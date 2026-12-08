@@ -166,6 +166,57 @@ func TestRecoverySeparatesWhatsAppDisconnectFromProcessStall(t *testing.T) {
 	}
 }
 
+func TestRecoveryGivesAFreshlyStartedBotTimeToAnswer(t *testing.T) {
+	c, _, observer, executor, now := recoveryHarness(t)
+	// 12-08: a release recycled MAG outside the broker and its HTTP server needed ~20 s; two checks 10 s apart
+	// restarted it twice. A bot that starts slowly and then answers is left alone.
+	observer.observation = RecoveryObservation{ContainerID: "fresh", Running: true, StartedAt: *now}
+	for i := 0; i < 3; i++ {
+		*now = now.Add(10 * time.Second)
+		if err := c.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observer.observation.Health, observer.observation.Ready = true, true
+	*now = now.Add(10 * time.Second)
+	if err := c.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if executor.calls != 0 {
+		t.Fatalf("a starting bot was restarted %d times", executor.calls)
+	}
+
+	// One that never answers is recovered once the grace ends, and only then.
+	observer.observation = RecoveryObservation{ContainerID: "hung", Running: true, StartedAt: *now}
+	for *now = now.Add(10 * time.Second); now.Sub(observer.observation.StartedAt) < startupGrace; *now = now.Add(10 * time.Second) {
+		if err := c.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if executor.calls != 0 {
+		t.Fatalf("restarted %d times within the startup grace", executor.calls)
+	}
+	for i := 0; i < 2; i++ {
+		if err := c.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		*now = now.Add(10 * time.Second)
+	}
+	if executor.calls != 1 {
+		t.Fatalf("a bot hung after its startup grace was restarted %d times", executor.calls)
+	}
+
+	// A bot that exits while starting is recovered at once.
+	*now = now.Add(time.Minute)
+	observer.observation = RecoveryObservation{ContainerID: "crashed", Running: false, StartedAt: now.Add(-5 * time.Second)}
+	if err := c.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if executor.calls != 2 {
+		t.Fatalf("a bot that exited while starting was restarted %d times in total", executor.calls)
+	}
+}
+
 func TestRecoveryMemoryAndIntentGate(t *testing.T) {
 	c, bindings, observer, executor, now := recoveryHarness(t)
 	observer.observation = RecoveryObservation{ContainerID: "live", Running: true, Health: true, Ready: true, MemoryCurrent: 960, MemoryLimit: 1000, MemoryAnon: 960}
