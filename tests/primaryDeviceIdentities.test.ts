@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -201,12 +201,12 @@ describe('identity channel', () => {
 
   it('says why a request cannot be written', async () => {
     const c = channel();
-    chmodSync(c.dir, 0o500);
-    try {
-      await expect(c.request('never', plan(SLOTS(), policy({}), null))).rejects.toThrow('The identity request could not be written');
-      expect(existsSync(join(c.dir, IDENTITY_POLICY_FILE))).toBe(false);
-    } finally {
-      chmodSync(c.dir, 0o700);
-    }
+    // A folder where the request goes: the rename fails for any user, root included (the build runs tests as root).
+    mkdirSync(join(c.dir, IDENTITY_POLICY_FILE));
+    writeFileSync(join(c.dir, IDENTITY_POLICY_FILE, 'kept'), '');
+    await expect(c.request('never', plan(SLOTS(), policy({}), null))).rejects.toThrow('The identity request could not be written');
+    expect(statSync(join(c.dir, IDENTITY_POLICY_FILE)).isDirectory()).toBe(true);
+    // No temporary file left behind.
+    expect(readdirSync(c.dir)).toEqual([IDENTITY_POLICY_FILE]);
   });
 });
