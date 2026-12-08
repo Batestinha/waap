@@ -18,6 +18,7 @@ through a WireGuard exit of its own.
   and reports the identities and the free exits back (identity-status.json).
 """
 import argparse
+import base64
 import fcntl
 import hashlib
 import ipaddress
@@ -91,6 +92,20 @@ STATUS_FILE = 'identity-status.json'
 MAX_POLICY = 256 * 1024
 MAX_CONSOLE_APPS = 200
 REQUEST = re.compile(r'[A-Za-z0-9_-]{1,80}')
+# Exits from the console: requests in its folder (exit-requests/<id>.json), a config sealed to the
+# host's own key (X25519, HKDF-SHA256, AES-256-GCM), keys the host makes for a name.
+EXIT_REQUESTS = 'exit-requests'
+MAX_EXIT_REQUEST = 64 * 1024
+MAX_EXIT_CONFIG = 16 * 1024
+MAX_EXIT_REQUESTS = 20
+KEPT_RESULTS = 50
+SEAL_KEY = EXITS / '.seal-key'
+SEAL_INFO = b'silver-rabbit exit v1'
+REMOVED = EXITS / 'removed'
+HOST_KEYS = STATE.parent / 'keys'
+PRIVATE_KEY_LINE = re.compile(r'^[ \t]*PrivateKey[ \t]*=', re.IGNORECASE | re.MULTILINE)
+# wg-quick runs these as commands: a config from the console never has them.
+HOOK_LINE = re.compile(r'^[ \t]*(PreUp|PostUp|PreDown|PostDown)[ \t]*=', re.IGNORECASE | re.MULTILINE)
 TEMPLATES = pathlib.Path(os.environ.get('SILVER_RABBIT_TEMPLATES',
                                         pathlib.Path(__file__).resolve().with_name('silver-rabbit-templates')))
 IDENTITY_KEY = re.compile(r'[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*@[0-9]{1,6}')
@@ -168,12 +183,13 @@ def fingerprint(text):
 
 # --- The config and the exits ---
 
-def settings():
-    """The settings, or None when there is no config file (exits off). Raises ValueError."""
-    if not CONFIG.is_file():
+def settings(text=None):
+    """The settings (from the config file, or from `text`), or None when there is no config file
+    (exits off). Raises ValueError."""
+    if text is None and not CONFIG.is_file():
         return None
     try:
-        data = tomllib.loads(CONFIG.read_text())
+        data = tomllib.loads(CONFIG.read_text() if text is None else text)
     except tomllib.TOMLDecodeError as error:
         raise ValueError(f'{CONFIG} does not parse: {error}') from None
     unknown = sorted(set(data) - set(SETTINGS))
@@ -1071,6 +1087,275 @@ def write_status(directory, status):
         os.close(folder)
 
 
+# --- Exits from the operator console ---
+
+def b64(data):
+    return base64.b64encode(data).decode()
+
+
+def b64d(text, size=None):
+    try:
+        data = base64.b64decode(text, validate=True) if isinstance(text, str) else None
+    except ValueError:
+        data = None
+    if data is None or (size is not None and len(data) != size):
+        raise ValueError('the sealed config is not in the form the console writes')
+    return data
+
+
+def seal_key():
+    """The host's own key for configs the console seals: (private key, public key), made at first
+    use in the exits folder (root only). None without python3-cryptography."""
+    try:
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    except ImportError:
+        return None
+    if SEAL_KEY.is_file():
+        private = X25519PrivateKey.from_private_bytes(b64d(SEAL_KEY.read_text().strip(), 32))
+    else:
+        private = X25519PrivateKey.generate()
+        EXITS.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write(SEAL_KEY, b64(private.private_bytes_raw()) + '\n', 0o600)
+    return private, private.public_key().public_bytes_raw()
+
+
+def unseal(sealed, aad):
+    """A config the console sealed to the host's key, for this request (aad: its id and name)."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    keys = seal_key()
+    if keys is None:
+        raise ValueError('the host cannot open sealed configs (python3-cryptography is not installed)')
+    if not isinstance(sealed, dict) or sealed.get('alg') != 'x25519-hkdf-sha256-aes256gcm':
+        raise ValueError('the sealed config is not in the form the console writes')
+    private, public = keys
+    epk, nonce, sealed_text = b64d(sealed.get('epk'), 32), b64d(sealed.get('nonce'), 12), b64d(sealed.get('ct'))
+    if len(sealed_text) > MAX_EXIT_CONFIG + 16:
+        raise ValueError(f'the config is larger than {MAX_EXIT_CONFIG} bytes')
+    shared = private.exchange(X25519PublicKey.from_public_bytes(epk))
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=epk + public, info=SEAL_INFO).derive(shared)
+    try:
+        return AESGCM(key).decrypt(nonce, sealed_text, aad).decode()
+    except (InvalidTag, UnicodeDecodeError):
+        raise ValueError('the config does not open with the host\'s key (sealed for another host, or changed)') from None
+
+
+def host_key(name, make=False):
+    """The WireGuard key the host made for an exit by this name: (private, public), or (None, None)."""
+    path = HOST_KEYS / f'{name}.key'
+    if path.is_file():
+        private = path.read_text().strip()
+    elif make:
+        private = sh('wg', 'genkey').strip()
+        HOST_KEYS.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write(path, private + '\n', 0o600)
+    else:
+        return None, None
+    return private, sh('wg', 'pubkey', input=private + '\n').strip()
+
+
+def host_keys():
+    """The public keys of the keys the host made that no exit uses yet, by name."""
+    keys = {}
+    for path in sorted(HOST_KEYS.glob('*.key')) if HOST_KEYS.is_dir() else []:
+        if NAME.fullmatch(path.stem):
+            try:
+                keys[path.stem] = host_key(path.stem)[1]
+            except (Failed, OSError, subprocess.TimeoutExpired):
+                continue
+    return keys
+
+
+def with_private(text, private):
+    """The config with the host's key as its PrivateKey, under [Interface]."""
+    lines = text.splitlines()
+    for number, line in enumerate(lines):
+        if line.split('#', 1)[0].strip().lower() == '[interface]':
+            return '\n'.join(lines[:number + 1] + [f'PrivateKey = {private}'] + lines[number + 1:]) + '\n'
+    raise ValueError('it needs one [Interface] and one [Peer]')
+
+
+def edit_config(text, change):
+    """silver-rabbit-net.toml with when_full and the [assign] table from the console, every other
+    line (and the comments in [assign]) as it was."""
+    unknown = sorted(set(change) - {'when_full', 'assign'})
+    if unknown or not change:
+        raise ValueError(f'the console may change when_full and [assign] only, not {unknown}')
+    lines = text.splitlines()
+    if 'when_full' in change:
+        if change['when_full'] not in ('refuse', 'share'):
+            raise ValueError('when_full is "refuse" or "share"')
+        value = f'when_full = {json.dumps(change["when_full"])}'
+        first_table = next((n for n, line in enumerate(lines) if line.strip().startswith('[')), len(lines))
+        found = [n for n, line in enumerate(lines[:first_table]) if re.match(r'\s*when_full\s*=', line)]
+        if found:
+            lines[found[0]] = value
+        else:
+            lines.insert(first_table, value)
+    if 'assign' in change:
+        assign = change['assign']
+        if not isinstance(assign, dict) or len(assign) > MAX_CONSOLE_APPS or not all(
+                isinstance(key, str) and IDENTITY_KEY.fullmatch(key) and isinstance(exit, str) and NAME.fullmatch(exit)
+                for key, exit in assign.items()):
+            raise ValueError('[assign] maps identities ("com.whatsapp@10") to exits by name')
+        start = next((n for n, line in enumerate(lines) if line.strip() == '[assign]'), None)
+        body = [f'{json.dumps(key)} = {json.dumps(exit)}' for key, exit in sorted(assign.items())]
+        if start is None:
+            lines += ['', '[assign]'] + body
+        else:
+            end = next((n for n in range(start + 1, len(lines)) if lines[n].strip().startswith('[')), len(lines))
+            comments = [line for line in lines[start + 1:end] if line.strip().startswith('#')]
+            lines[start + 1:end] = comments + body + ([''] if end < len(lines) else [])
+    return '\n'.join(lines) + '\n'
+
+
+def exit_request(data, request_id, config, records):
+    """One request from the console: key (the host makes a key for a name), add (a sealed config,
+    with the host's key when it has no PrivateKey), remove, settings. Returns what was done; raises
+    ValueError saying why not. A config's text is never logged or repeated."""
+    if not isinstance(data, dict) or data.get('format') != 1 or data.get('id') != request_id:
+        raise ValueError('not a format 1 exit request')
+    op, name = data.get('op'), data.get('name')
+    if op in ('key', 'add', 'remove') and not (isinstance(name, str) and NAME.fullmatch(name)):
+        raise ValueError('an exit\'s name is letters, digits, ".", "_" and "-", 64 at most, starting with a letter or digit')
+    conf = EXITS / f'{name}.conf'
+    if op == 'key':
+        if conf.exists():
+            raise ValueError(f'{name} is an exit already')
+        public = host_key(name, make=True)[1]
+        return f'{name}: the host made a key; register its public key {public} with the provider'
+    if op == 'add':
+        if conf.exists():
+            raise ValueError(f'{name} is an exit already: remove it first')
+        text = unseal(data.get('sealed'), f'{request_id}:{name}'.encode())
+        if len(text) > MAX_EXIT_CONFIG:
+            raise ValueError(f'the config is larger than {MAX_EXIT_CONFIG} bytes')
+        if HOOK_LINE.search(text):
+            raise ValueError('the config has PreUp, PostUp, PreDown or PostDown, which run commands: take them out')
+        made = not PRIVATE_KEY_LINE.search(text)
+        if made:
+            private = host_key(name)[0]
+            if not private:
+                raise ValueError('the config has no PrivateKey, and the host made no key for this name')
+            text = with_private(text, private)
+        try:
+            parse_exit(text)
+        except ValueError as error:
+            raise ValueError(f'the config is not an exit: {error}') from None
+        EXITS.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write(conf, text if text.endswith('\n') else text + '\n', 0o600)
+        if made:
+            (HOST_KEYS / f'{name}.key').unlink()
+        return f'{name} added' + (', with the key the host made' if made else '') + '; it comes up within a pass'
+    if op == 'remove':
+        if not conf.is_file():
+            raise ValueError(f'there is no exit {name}')
+        users = sorted(key for key, entry in records.items() if entry.get('exit') == name)
+        if users:
+            raise ValueError(f'{name} is the exit of {", ".join(users)}: give those apps a new identity first')
+        assigned = sorted(key for key, exit in config['assign'].items() if exit == name)
+        if assigned:
+            raise ValueError(f'{name} is assigned to {", ".join(assigned)}: take the assignment away first')
+        if config['system'] == name:
+            raise ValueError(f'{name} is the system exit (set on the host)')
+        REMOVED.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.rename(conf, REMOVED / f'{name}.conf.{int(time.time())}')
+        return f'{name} removed; its link goes down within a pass, and its config is kept in {REMOVED}'
+    if op == 'settings':
+        change = data.get('settings')
+        if not isinstance(change, dict):
+            raise ValueError('settings is a table')
+        text = edit_config(CONFIG.read_text(), change)
+        settings(text)
+        STATE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write(STATE.parent / 'silver-rabbit-net.toml.before-console', CONFIG.read_text(), 0o600)
+        write(CONFIG, text, 0o644)
+        return 'settings saved: ' + ', '.join(
+            f'when every exit is taken: {change["when_full"]}' if key == 'when_full'
+            else f'{len(change["assign"])} assigned exits' for key in sorted(change))
+    raise ValueError(f'{str(op)[:20]} is not an exit request')
+
+
+def exit_requests(directory, config, records, console):
+    """The console's exit requests, oldest first, each once: read, removed, then applied."""
+    try:
+        folder = os.open(os.path.join(directory, EXIT_REQUESTS), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return 0
+    done = 0
+    try:
+        names = sorted(name for name in os.listdir(folder) if re.fullmatch(r'[0-9]{13}-[A-Za-z0-9_-]{1,60}\.json', name))
+        for name in names[:MAX_EXIT_REQUESTS]:
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+            except OSError:
+                # A link (or worse) where a request goes: taken away, never followed.
+                try:
+                    os.unlink(name, dir_fd=folder)
+                except OSError:
+                    pass
+                continue
+            try:
+                info = os.fstat(fd)
+                data = os.read(fd, MAX_EXIT_REQUEST + 1) if stat.S_ISREG(info.st_mode) else b''
+            finally:
+                os.close(fd)
+            os.unlink(name, dir_fd=folder)
+            request_id = name[:-5]
+            try:
+                if len(data) > MAX_EXIT_REQUEST:
+                    raise ValueError(f'the request is larger than {MAX_EXIT_REQUEST} bytes')
+                message, ok = exit_request(json.loads(data), request_id, config, records), True
+            except (ValueError, KeyError, TypeError, Failed, OSError, subprocess.TimeoutExpired) as error:
+                message, ok = str(error)[:400], False
+            console['requests'][request_id] = {'ok': ok, 'message': message,
+                                               'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+            log(f'console: exit request {request_id}: {"done" if ok else "refused"}: {message}')
+            done += 1
+            config = settings() or config
+    finally:
+        os.close(folder)
+    for old in sorted(console['requests'], key=lambda key: console['requests'][key]['at'])[:-KEPT_RESULTS]:
+        del console['requests'][old]
+    return done
+
+
+def handshakes():
+    """The last handshake of each srx link, by slot (seconds since the epoch, to the minute)."""
+    seen = {}
+    for line in sh('wg', 'show', 'all', 'latest-handshakes', check=False).splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[0].startswith(LINK) and parts[0][len(LINK):].isdigit() and parts[2].isdigit():
+            seen[int(parts[0][len(LINK):])] = int(parts[2]) // 60 * 60 or None
+    return seen
+
+
+def exit_list(config, records, memo):
+    """Every exit as the console shows it: up, last handshake, the identities on it, assigned to."""
+    exits, problems = read_exits()
+    problems.update({name: problem for name, problem in (memo.get('problems') or {}).items() if not name.startswith('(')})
+    slots = load_state()['slots']
+    seen = handshakes() if not missing_tools() else {}
+    up = set(memo.get('up', [])) if memo.get('on') else set()
+    listed = []
+    for name in sorted(set(exits) | set(problems)):
+        if not NAME.fullmatch(name):
+            continue
+        listed.append({
+            'name': name,
+            'up': name in up,
+            'handshakeAt': seen.get(slots.get(name)) if name in up else None,
+            'identities': sorted(key for key, entry in records.items() if entry.get('exit') == name),
+            'assigned': sorted(key for key, exit in config['assign'].items() if exit == name),
+            'system': config['system'] == name,
+            'problem': problems.get(name)
+        })
+    return listed
+
+
 def console_pass(memo):
     """The console's request applied, when there is a new one, and the identities reported."""
     config = settings()
@@ -1087,7 +1372,11 @@ def console_pass(memo):
     console = state.setdefault('console', {})
     console.setdefault('applied', None)
     console.setdefault('fresh', {})
+    console.setdefault('requests', {})
     records = identities()
+    if exit_requests(directory, config, records or {}, console):
+        save_state(state)
+        config = settings() or config
     pinned = set(config['direct']) | set(config['assign'])
     policy, problem = read_policy(directory)
     if not problem and policy and policy['request'] != console['applied']:
@@ -1126,7 +1415,13 @@ def console_pass(memo):
                              'direct': key in config['direct'], 'pinned': key in pinned,
                              'fresh': console['fresh'].get(key)}
                        for key in sorted(keys) if len(key) <= 160},
-        'problem': problem[:1000] if problem else None
+        'problem': problem[:1000] if problem else None,
+        'exitList': exit_list(config, records, memo),
+        'sealKey': (lambda keys: b64(keys[1]) if keys else None)(seal_key()),
+        'keys': host_keys(),
+        'requests': console['requests'],
+        'settings': {'whenFull': config['when_full'], 'system': config['system'], 'direct': config['direct'],
+                     'assign': config['assign']}
     }
     # Written when it changes, and every 45 s so the console can tell the report is recent (it
     # trusts one for two minutes).

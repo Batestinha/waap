@@ -401,6 +401,26 @@ following links, and takes only WhatsApp and WhatsApp Business on a user from a 
 blocked, so the report says so when the console chooses none for an app. Without the setting (or
 with `""`), nothing is read or written there.
 
+**Exits from the console.** With `console` set, the console also manages exits, for any provider:
+it writes requests to `exit-requests/<time>-<id>.json` in its folder, and the daemon takes each
+once (read, removed, applied) and reports the result in `identity-status.json`:
+- `key`: the host makes a WireGuard key for an exit name (kept in `/var/lib/silver-rabbit-net/keys`,
+  root only) and reports its public key, to register with a provider that takes your own key;
+- `add`: a wg-quick config, sealed by the console to the host's own key (`silver-rabbit-exits/.seal-key`,
+  made at first use; X25519, HKDF-SHA256, AES-256-GCM, bound to the request), written as
+  `<name>.conf` (mode 600). A config without `PrivateKey` gets the key the host made for that name.
+  It must read as an exit (as any config here), and may not have `PreUp`, `PostUp`, `PreDown` or
+  `PostDown`;
+- `remove`: refused while an identity has the exit, it is assigned, or it is the system exit; the
+  config moves to `silver-rabbit-exits/removed/`;
+- `settings`: `when_full` and `[assign]` only (the rest of `silver-rabbit-net.toml`, `direct` and
+  `system` among it, stays the host's); the file before is kept as
+  `/var/lib/silver-rabbit-net/silver-rabbit-net.toml.before-console`.
+
+The report lists every exit (up, last handshake to the minute, its identities, assigned to,
+problem), the host's sealing key, the public keys of keys not used yet, the last 50 results, and the
+settings. It never has a private key or a config's text. Configs dropped in by hand keep working.
+
 How the traffic is told apart: the companion adds two rules for the app's uid in Android, ahead of
 Android's own (`uidrange <uid> lookup <exit's table>`, and behind it `unreachable`). Android sends
 the DNS it looks up for an app under the app's uid, so it follows the same rules. The exit's
