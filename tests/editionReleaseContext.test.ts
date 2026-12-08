@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -74,7 +73,9 @@ describe('edition release evidence', () => {
     expect((await releaseJournal('official.event-manager', '99.0.0', dir))?.revision).toBe(c);
   });
 
-  it('every snapshot names its version and reaches back; the generator keeps descriptions without trailers', () => {
+  // The generator (scripts/edition-release-journal.py) is tested in editionReleaseJournalScript.test.ts: this file runs in
+  // the image (the console's 'edition release evidence' suite), which has neither git nor python3.
+  it('every snapshot names its version, reaches back and keeps descriptions without trailers', () => {
     for (const name of ['official.event-manager', 'official.onboarding', 'official.bot-news']) {
       const journal = JSON.parse(readFileSync(join(process.cwd(), 'docs/edition-sources', name + '.json'), 'utf8')) as
         { version: string; revision: string; coversSince?: string | null; entries: Array<{ revision: string; notes: string }> };
@@ -84,16 +85,5 @@ describe('edition release evidence', () => {
       expect(journal.entries.some(e => e.notes.includes('\n'))).toBe(true);
       expect(journal.entries.every(e => e.notes.length <= 4500 && !/co-authored-by:/i.test(e.notes))).toBe(true);
     }
-    const repo = mkdtempSync(join(tmpdir(), 'edition-git-'));
-    const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' });
-    git('init', '-q');
-    git('commit', '-q', '--allow-empty', '-m', 'First');
-    git('commit', '-q', '--allow-empty', '-m', 'Members can search editions (#3)\n\nThe search finds any word.\n\nBuilt by https://ci.example/1\nCo-Authored-By: A <a@example.invalid>');
-    const out = join(repo, 'journal.json');
-    execFileSync('python3', [join(process.cwd(), 'scripts/edition-release-journal.py'), '--checkout', repo, '--component', 'official.x',
-      '--version', '1.0.0', '--repository', 'o/x', '--output', out]);
-    const journal = JSON.parse(readFileSync(out, 'utf8')) as { coversSince: string | null; entries: Array<{ notes: string }> };
-    expect(journal.coversSince).toBeNull();
-    expect(journal.entries[0]?.notes).toBe('Members can search editions (#3)\nThe search finds any word.');
   });
 });
