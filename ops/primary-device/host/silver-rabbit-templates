@@ -37,6 +37,10 @@ SOURCE = LIBRARY / 'SOURCE.json'
 RANDOM_STATE = HOME / 'config/random.json'
 RANDOM_POOL = HOME / 'config/random-pool.json'
 RANDOM_LOCK = HOME / 'config/random.lock'
+# [random] apps = "console": the apps the operator console gives an identity of their own, as
+# silver-rabbit-net keeps them from the console's requests (package@user each).
+CONSOLE_APPS = HOME / 'config/console-apps.json'
+CONSOLE_FORMAT = 1
 POOL_FORMAT = 1
 # [isolation] in use.toml: how much earlier than the machine an identity may have booted (as in the module)
 BOOT_SPREAD_HOURS = 6
@@ -83,8 +87,10 @@ USE_EXAMPLE = '''# Templates from the library to use, by name, each with the app
 # "package@user" on one. Any installed package can be named, a system app too, but not one that runs
 # as one of Android's own uids (below 10000). apps = "user" gives every user app one instead.
 # exclude leaves apps out; enabled = false turns random devices off. On the primary device they go
-# to WhatsApp and WhatsApp Business only. Template names go above the tables below. After an
-# edit: silver-rabbit-templates apply
+# to WhatsApp and WhatsApp Business only. apps = "console" lets the operator console choose (its
+# Separate identities setting, through silver-rabbit-net): an app it chooses gets an identity of
+# its own, and an app that holds an account keeps the one it has. Template names go above the
+# tables below. After an edit: silver-rabbit-templates apply
 
 [random]
 enabled = true
@@ -548,9 +554,30 @@ def blocked(key, names):
     return key.rpartition('@')[0] in names or key in names
 
 
-def random_settings(selection):
+def console_apps(seed=True):
+    """The apps the operator console has given an identity of their own (silver-rabbit-net keeps the
+    list). Before its first request there is none: the apps with a random device now keep it, and
+    with seed the list is written so that silver-rabbit-net starts from the same apps."""
+    if CONSOLE_APPS.is_file():
+        data = json.loads(CONSOLE_APPS.read_text())
+        apps = data.get('apps') if isinstance(data, dict) and data.get('format') == CONSOLE_FORMAT else None
+        if not isinstance(apps, list) or not all(isinstance(app, str) and APP.fullmatch(app) and '@' in app
+                                                 for app in apps):
+            raise ValueError(f'{CONSOLE_APPS} is not a format {CONSOLE_FORMAT} list of package@user')
+        return sorted(set(apps))
+    apps = sorted(key for key, entry in RandomState.read()['assignments'].items() if entry.get('template'))
+    if seed:
+        write(CONSOLE_APPS, (json.dumps({'format': CONSOLE_FORMAT, 'apps': apps, 'request': None}, indent=1) + '\n')
+              .encode())
+        log(f'random: apps = "console": {CONSOLE_APPS.name} written with the apps that have a device now '
+            f'({", ".join(apps) or "none"}); the console\'s requests change it from here')
+    return apps
+
+
+def random_settings(selection, seed=True):
     """[random] in use.toml: (enabled, apps, exclude). apps is None for every user app, else the
-    packages named (package or package@user), user or system apps alike."""
+    packages named (package or package@user), user or system apps alike; with apps = "console",
+    those the operator console gives an identity of their own (console_apps)."""
     settings = selection.pop('random', {})
     if not isinstance(settings, dict):
         raise ValueError('[random] must be a table')
@@ -562,11 +589,13 @@ def random_settings(selection):
         raise ValueError('[random] wants enabled = true/false and exclude = ["package", "package@user"]')
     if apps == 'user':
         apps = None
+    elif apps == 'console':
+        apps = console_apps(seed)
     elif isinstance(apps, list) and all(isinstance(app, str) and APP.fullmatch(app) for app in apps):
         apps = sorted(set(apps))
     else:
-        raise ValueError('[random] wants apps = "user" (every user app) or a list of installed packages, '
-                         '["package", "package@user"]')
+        raise ValueError('[random] wants apps = "user" (every user app), "console" (the apps the operator console '
+                         'chooses) or a list of installed packages, ["package", "package@user"]')
     return enabled, apps, sorted(set(exclude))
 
 
@@ -846,13 +875,16 @@ def status(_args):
         if source else 'library: none (run sync)')
     try:
         selection = tomllib.loads(USE.read_text()) if USE.exists() else {}
-        enabled, apps, exclude = random_settings(selection)
+        console = (selection.get('random') or {}).get('apps') == 'console'
+        enabled, apps, exclude = random_settings(selection, seed=False)
         isolation = isolation_settings(selection)
         hold = hold_settings(selection)
         state = RandomState.read()
     except (ValueError, json.JSONDecodeError, tomllib.TOMLDecodeError) as error:
         log(f'use.toml or random.json: {error}')
         return 1
+    if console:
+        log(f'random: apps = "console": the operator console chooses ({scope(apps)} now)')
     for name, packages in selection.items():
         log(f'use.toml: {name} -> {packages}')
     if not selection:

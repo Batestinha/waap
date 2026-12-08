@@ -251,6 +251,22 @@ The files are in `/data/adb/silver_rabbit/config/`:
 
 If `random.json` stops reading, `reroll --all` sets it aside and stops every app in `apps`.
 
+**The console chooses** with `apps = "console"`: the operator console's "Separate identities"
+setting (never, until the pools run out, always) decides which apps that hold no account get an
+identity of their own, and silver-rabbit-net applies its requests (section 5, `console`). The apps
+it has chosen are in `console-apps.json` (format 1, `package@user` each). The first `apply` with
+`apps = "console"` writes it with the apps that have a random device then, so switching changes
+nothing by itself. From then on an app the console chooses joins the list and is stopped, so it
+gets its identity at its next start; an app it chooses none for leaves it, and `apply` drops its
+identity and stops it; an app asked to be fresh is re-rolled. Apps that hold an account are not
+named in its requests and stay as they are, and so do direct and assigned identities, whatever it
+asks. `status` shows the list.
+
+    [random]
+    enabled = true
+    apps = "console"
+    exclude = []
+
 **Private property files.** Every spoofed app (random device or configured) gets its own copies of
 the property files that hold its spoofed properties, and of the build.prop files, mounted for it
 alone in a mount namespace of its own and mapped over the copies its process already had. So the
@@ -370,6 +386,20 @@ address, as they always had. Identities made from then on get exits.
   everything away.
 
     silver-rabbit-net status     # exits, their handshakes, and the identities on each
+
+**The operator console** (`console = "<folder>"`, the folder beside the primary device's socket:
+`/var/lib/topomare/docker/volumes/whatsapp-bot-platform_primary-device-ipc/_data` here) asks which
+apps without an account get an identity of their own. After each pass the daemon reads the
+console's `identity-policy.json` there and, when it names a request it has not applied and
+use.toml has `[random] apps = "console"` (section 4), applies it with `silver-rabbit-templates
+apply` and `reroll`. It reports back in `identity-status.json` (mode 644, at each change and every
+45 s): the request applied, the exits up and free (up, named by no identity and assigned to none),
+each app's identity (in scope, its device, its exit, direct, pinned) and a problem, if any. The
+console's folder belongs to the console's user: the daemon reads and writes there without
+following links, and takes only WhatsApp and WhatsApp Business on a user from a request. With
+`system = "block"`, apps without an identity of their own leave as Android's own traffic and are
+blocked, so the report says so when the console chooses none for an app. Without the setting (or
+with `""`), nothing is read or written there.
 
 How the traffic is told apart: the companion adds two rules for the app's uid in Android, ahead of
 Android's own (`uidrange <uid> lookup <exit's table>`, and behind it `unreachable`). Android sends

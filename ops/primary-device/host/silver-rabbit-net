@@ -12,6 +12,10 @@ through a WireGuard exit of its own.
 - Android's own traffic (Play services, downloads, the system) leaves through the system exit,
   or is blocked, or (system = "host") leaves from the host's address as without exits; so do the
   direct identities (`direct`), which keep Android's own network: no exit, no rules.
+- With `console` set, the operator console chooses which apps without an account get an identity
+  of their own (its Separate identities setting): this daemon applies its requests
+  (identity-policy.json) through silver-rabbit-templates, with use.toml's [random] apps = "console",
+  and reports the identities and the free exits back (identity-status.json).
 """
 import argparse
 import fcntl
@@ -23,6 +27,7 @@ import pathlib
 import re
 import shlex
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -74,7 +79,20 @@ RETURN_PREF = 8999
 MODULES = ('wireguard', 'nft_chain_nat', 'nft_nat', 'nft_masq', 'nft_reject_inet', 'nft_ct')
 INTERVAL = 15
 SETTINGS = {'enabled': True, 'when_full': 'refuse', 'system': 'block', 'direct': [], 'identity_net': '10.254.241.0/24',
-            'assign': {}}
+            'assign': {}, 'console': ''}
+# The operator console's requests (console = its folder, beside the primary device's socket).
+USE = SILVER_RABBIT / 'use.toml'
+CONSOLE_APPS = SILVER_RABBIT / 'console-apps.json'
+CONSOLE_FORMAT = 1
+CONSOLE_PACKAGES = ('com.whatsapp', 'com.whatsapp.w4b')
+CONSOLE_MODES = ('never', 'until-full', 'always')
+POLICY_FILE = 'identity-policy.json'
+STATUS_FILE = 'identity-status.json'
+MAX_POLICY = 256 * 1024
+MAX_CONSOLE_APPS = 200
+REQUEST = re.compile(r'[A-Za-z0-9_-]{1,80}')
+TEMPLATES = pathlib.Path(os.environ.get('SILVER_RABBIT_TEMPLATES',
+                                        pathlib.Path(__file__).resolve().with_name('silver-rabbit-templates')))
 IDENTITY_KEY = re.compile(r'[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*@[0-9]{1,6}')
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 KEY = re.compile(r'[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=')
@@ -101,6 +119,11 @@ direct = []
 # uses (ip -4 route show table all). On the primary device's host, Waydroid has 10.254.240.0/24,
 # Docker 10.240.0.0/16 and /20s from 192.168.16.0, other bridges /28s in 10.249 to 10.253.
 identity_net = "10.254.241.0/24"
+
+# The operator console's folder (beside the primary device's socket), where it asks which apps
+# without an account get an identity of their own (identity-policy.json) and reads what there is
+# (identity-status.json). Needs [random] apps = "console" in Silver Rabbit's use.toml. "" is off.
+console = ""
 
 # Exits assigned to identities: the identity gets this exit (at its app's next start, in place of
 # the one it has), and no other identity draws it at random. An identity whose assigned exit is not
@@ -180,6 +203,9 @@ def settings():
     if result['system'] in assign.values():
         raise ValueError(f'{result["system"]} is the system exit, which no identity gets')
     result['assign'] = dict(sorted(assign.items()))
+    console = result['console']
+    if not isinstance(console, str) or (console and not os.path.isabs(console)):
+        raise ValueError('console is the absolute path of the operator console\'s folder, or "" (off)')
     try:
         net = ipaddress.IPv4Network(result['identity_net'])
     except (ValueError, TypeError):
@@ -709,6 +735,7 @@ def apply_pass(memo):
         if memo.get('on', published_enabled() or nft_table('inet')):
             teardown(stop=True, reason='switched off' if config else f'there is no {CONFIG}')
         memo['on'] = False
+        memo['up'] = []
         return {}
     memo['on'] = True
     net = config['identity_net']
@@ -808,6 +835,7 @@ def apply_pass(memo):
     for key, name in config['assign'].items():
         if name not in up:
             problems[f'({key})'] = f'its assigned exit {name} is not up, so it does not start'
+    memo['up'] = sorted(up)
     if publish(True, config['when_full'], {name: TABLE_BASE + slot for name, slot in up.items()}, ready_android,
                config['direct'], config['assign']):
         log(f'exits.json: {len(up)} exits for identities' + (f', when every exit is taken: {config["when_full"]}')
@@ -910,6 +938,208 @@ def teardown(stop, reason):
     sh('nft', 'delete', 'table', 'inet', NFT_TABLE, check=False)
 
 
+# --- The operator console's identities ---
+
+def open_in(directory, name, flags, mode=0o644):
+    """A file in the console's folder, which the console's user owns: never through a link it left
+    there, and the folder itself not through a link either."""
+    folder = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        return os.open(name, flags | os.O_NOFOLLOW, mode, dir_fd=folder)
+    finally:
+        os.close(folder)
+
+
+def read_policy(directory):
+    """The console's request: (policy, None), (None, None) without one, or (None, why it is refused)."""
+    try:
+        fd = open_in(directory, POLICY_FILE, os.O_RDONLY | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None, None
+    except OSError as error:
+        return None, f'{POLICY_FILE} does not open ({error.strerror})'
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_POLICY:
+            return None, f'{POLICY_FILE} is not a file of at most {MAX_POLICY} bytes'
+        data = json.loads(os.read(fd, MAX_POLICY + 1))
+    except ValueError:
+        return None, f'{POLICY_FILE} is not JSON'
+    finally:
+        os.close(fd)
+    if not isinstance(data, dict) or data.get('format') != 1 or not isinstance(data.get('request'), str) \
+            or not REQUEST.fullmatch(data['request']) or data.get('mode') not in CONSOLE_MODES \
+            or not isinstance(data.get('apps'), dict) or len(data['apps']) > MAX_CONSOLE_APPS:
+        return None, f'{POLICY_FILE} is not a format 1 request'
+    apps = {}
+    for key, choice in data['apps'].items():
+        package = key.rpartition('@')[0] if isinstance(key, str) else ''
+        if not IDENTITY_KEY.fullmatch(key) or package not in CONSOLE_PACKAGES or not isinstance(choice, dict) \
+                or set(choice) - {'identity', 'fresh'} or choice.get('identity') not in ('own', 'none') \
+                or ('fresh' in choice and not (isinstance(choice['fresh'], str) and REQUEST.fullmatch(choice['fresh']))):
+            return None, f'{POLICY_FILE}: {str(key)[:80]} is not WhatsApp or WhatsApp Business on a user, own or none'
+        apps[key] = {'identity': choice['identity'], **({'fresh': choice['fresh']} if 'fresh' in choice else {})}
+    return {'request': data['request'], 'mode': data['mode'], 'apps': apps}, None
+
+
+def use_apps():
+    """use.toml's [random] apps, or None when it does not read."""
+    try:
+        return (tomllib.loads(USE.read_text()).get('random') or {}).get('apps', 'user')
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def console_scope(records):
+    """The apps the console has given an identity of their own (console-apps.json), or before its
+    first request the apps with a random device now (as silver-rabbit-templates seeds it)."""
+    try:
+        data = json.loads(CONSOLE_APPS.read_text())
+    except FileNotFoundError:
+        return {key for key, entry in records.items() if entry.get('template')}
+    apps = data.get('apps') if isinstance(data, dict) and data.get('format') == CONSOLE_FORMAT else None
+    if not isinstance(apps, list) or not all(isinstance(app, str) and IDENTITY_KEY.fullmatch(app) for app in apps):
+        raise ValueError(f'{CONSOLE_APPS} is not a format {CONSOLE_FORMAT} list of package@user')
+    return set(apps)
+
+
+def templates(*args):
+    done = subprocess.run([str(TEMPLATES), *args], capture_output=True, text=True, timeout=600)
+    for line in (done.stdout + done.stderr).splitlines():
+        if line.strip():
+            log(f'templates: {line.strip()}')
+    if done.returncode:
+        raise Failed(f'silver-rabbit-templates {" ".join(args)} failed (exit {done.returncode})')
+
+
+def apply_console(policy, records, pinned, console):
+    """Applies a request: the apps it chooses own join the console's apps, those it chooses none
+    leave them (silver-rabbit-templates apply drops their identity and stops them), an app asked
+    to be fresh gets a new identity (reroll), and an app that joins without one is stopped, so it
+    gets its identity at its next start. Apps it does not name stay as they are, and so do pinned
+    (direct or assigned) identities, whatever it asks."""
+    scope = console_scope(records)
+    want, rerolls, fresh = set(scope), [], {}
+    for key, choice in sorted(policy['apps'].items()):
+        if key in pinned:
+            continue
+        if choice['identity'] == 'own':
+            want.add(key)
+            token = choice.get('fresh')
+            if token and console['fresh'].get(key) != token:
+                fresh[key] = token
+                if key in records:
+                    rerolls.append(key)
+        else:
+            want.discard(key)
+    added = sorted(want - scope)
+    if want != scope or not CONSOLE_APPS.exists():
+        write(CONSOLE_APPS, json.dumps({'format': CONSOLE_FORMAT, 'apps': sorted(want), 'request': policy['request']},
+                                       indent=1) + '\n', 0o644)
+    if want != scope:
+        templates('apply')
+        log(f'console: request {policy["request"]} ({policy["mode"]}): '
+            + '; '.join(part for part in (f'own identity: {", ".join(added)}' if added else '',
+                                          f'none: {", ".join(sorted(scope - want))}' if scope - want else '') if part))
+    if rerolls:
+        templates('reroll', *rerolls)
+        log(f'console: a new identity for {", ".join(rerolls)}, which no account used')
+    stops = [key for key in added if key not in records and key not in rerolls]
+    if stops and android_up():
+        android('; '.join(f'am force-stop --user {key.rpartition("@")[2]} {key.rpartition("@")[0]}' for key in stops),
+                timeout=120)
+        log(f'console: stopped {", ".join(stops)}, which get their identity at their next start')
+    console['fresh'].update(fresh)
+    console['applied'] = policy['request']
+
+
+def write_status(directory, status):
+    """identity-status.json, for the console: a new file renamed over the old one."""
+    folder = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    part = f'.{STATUS_FILE}.{os.getpid()}.part'
+    try:
+        try:
+            os.unlink(part, dir_fd=folder)
+        except FileNotFoundError:
+            pass
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=folder)
+        with os.fdopen(fd, 'w') as handle:
+            os.fchmod(handle.fileno(), 0o644)
+            handle.write(json.dumps(status, indent=1, sort_keys=True) + '\n')
+        os.rename(part, STATUS_FILE, src_dir_fd=folder, dst_dir_fd=folder)
+    finally:
+        os.close(folder)
+
+
+def console_pass(memo):
+    """The console's request applied, when there is a new one, and the identities reported."""
+    config = settings()
+    if not config or not config['console']:
+        return
+    directory = config['console']
+    if not os.path.isdir(directory):
+        problem = f'the console\'s folder {directory} is not there'
+        if memo.get('console_problem') != problem:
+            log(f'console: {problem}')
+        memo['console_problem'] = problem
+        return
+    state = load_state()
+    console = state.setdefault('console', {})
+    console.setdefault('applied', None)
+    console.setdefault('fresh', {})
+    records = identities()
+    pinned = set(config['direct']) | set(config['assign'])
+    policy, problem = read_policy(directory)
+    if not problem and policy and policy['request'] != console['applied']:
+        if use_apps() != 'console':
+            problem = 'use.toml\'s [random] apps is not "console", so the console\'s choices are not applied'
+        elif records is None:
+            problem = f'{IDENTITIES} does not read, so the console\'s choices are not applied'
+        else:
+            try:
+                apply_console(policy, records, pinned, console)
+            except (Failed, OSError, ValueError, subprocess.TimeoutExpired) as error:
+                problem = f'request {policy["request"]} not applied: {error}'
+            save_state(state)
+            records = identities()
+    records = records or {}
+    try:
+        scope = console_scope(records) if use_apps() == 'console' else set()
+    except ValueError as error:
+        problem, scope = problem or str(error), set()
+    if not problem and config['system'] == 'block' and policy \
+            and any(choice['identity'] == 'none' for choice in policy['apps'].values()):
+        problem = ('apps without an identity of their own leave as Android\'s own traffic, which system = "block" '
+                   'blocks')
+    on = bool(config['enabled']) and bool(memo.get('on'))
+    up = memo.get('up', []) if on else []
+    taken = {entry.get('exit') for entry in records.values() if entry.get('exit')} | set(config['assign'].values())
+    keys = (set(records) | scope | set((policy or {}).get('apps', {}))) - {''}
+    status = {
+        'format': 1,
+        'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        'applied': console['applied'],
+        'exits': {'on': on, 'up': len(up), 'free': len([name for name in up if name not in taken]),
+                  'whenFull': config['when_full']},
+        'identities': {key: {'inScope': key in scope, 'device': key in records,
+                             'exit': (records.get(key) or {}).get('exit') or None,
+                             'direct': key in config['direct'], 'pinned': key in pinned,
+                             'fresh': console['fresh'].get(key)}
+                       for key in sorted(keys) if len(key) <= 160},
+        'problem': problem[:1000] if problem else None
+    }
+    # Written when it changes, and every 45 s so the console can tell the report is recent (it
+    # trusts one for two minutes).
+    body = json.dumps({key: value for key, value in status.items() if key != 'at'}, sort_keys=True)
+    if body != memo.get('status_body') or time.monotonic() - memo.get('status_written', 0) >= 45 \
+            or not os.path.exists(os.path.join(directory, STATUS_FILE)):
+        write_status(directory, status)
+        memo['status_body'], memo['status_written'] = body, time.monotonic()
+    if memo.get('console_problem') != problem:
+        log(f'console: {problem}' if problem else 'console: requests applied')
+    memo['console_problem'] = problem
+
+
 # --- Commands ---
 
 def locked(function):
@@ -950,20 +1180,24 @@ def cmd_run(_args):
     load_modules()
     memo = {}
     while True:
-        try:
-            locked(lambda: apply_pass(memo))
-        except (Failed, OSError, ValueError, subprocess.TimeoutExpired) as error:
-            if memo.get('error') != str(error):
-                log(f'this pass failed, the next one tries again: {error}')
-            memo['error'] = str(error)
-        else:
-            memo.pop('error', None)
+        for step, slot, what in ((apply_pass, 'error', 'this pass failed'),
+                                 (console_pass, 'console_error', 'the console\'s identities failed')):
+            try:
+                locked(lambda: step(memo))
+            except (Failed, OSError, ValueError, subprocess.TimeoutExpired) as error:
+                if memo.get(slot) != str(error):
+                    log(f'{what}, the next pass tries again: {error}')
+                memo[slot] = str(error)
+            else:
+                memo.pop(slot, None)
         time.sleep(INTERVAL)
 
 
 def cmd_apply(_args):
     try:
-        problems = locked(lambda: apply_pass({}))
+        memo = {}
+        problems = locked(lambda: apply_pass(memo))
+        locked(lambda: console_pass(memo))
     except (Failed, OSError, ValueError) as error:
         log(f'failed: {error}')
         return 1
@@ -1038,6 +1272,16 @@ def cmd_status(_args):
         log(f'exit {name}: ' + '; '.join(parts))
     if not exits and not problems:
         log(f'exits: none in {EXITS}/')
+    if config and config['console']:
+        console = state.get('console') or {}
+        try:
+            scope = sorted(console_scope(records)) if use_apps() == 'console' else None
+        except ValueError as error:
+            scope = [f'({error})']
+        log(f'console: {config["console"]}; '
+            + (f'apps with an identity it chose: {", ".join(scope) or "none"}' if scope is not None
+               else 'use.toml\'s [random] apps is not "console", so its choices are not applied')
+            + f'; last request applied: {console.get("applied") or "none yet"}')
     netns = android_netns() if not missing_tools() else None
     if netns:
         rules = [rule for rule in parse_rules(sh('ip', 'rule', 'show', netns=netns, check=False))
