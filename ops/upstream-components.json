@@ -17,22 +17,6 @@
       "kind": "pinned",
       "title": "Waydroid's Wayland display: Weston 14 (libweston's private seat and input API, weston_capture_v1, the headless backend patched for switch_mode and kiosk-shell patched to place and resize Waydroid's window, both at 14.0.2) and Waydroid's composer (hotplug on a new window size; a main surface that keeps its first size, Android in a subsurface)"
     },
-    "magisk-zygisk": {
-      "kind": "pinned",
-      "title": "Root in the primary device's Android for Silver Rabbit: Magisk 31.1 (its APK's files, init script and su policy database, put in Waydroid's system overlay) and a Zygisk module (ReZygisk 1.0.0 shown to work in Waydroid 1.6's Android 13; NeoZygisk 2.4 and Zygisk Next 1.5.3 known), each known by SHA-256"
-    },
-    "silver-rabbit": {
-      "kind": "pinned",
-      "title": "Silver Rabbit's source: a Zygisk module under GPL-3.0-or-later at one pinned commit (v1.7.0), with host/silver-rabbit's three patches, built with Rust nightly, cargo-ndk and the Android NDK for Waydroid's x86_64 and x86 zygotes"
-    },
-    "silver-rabbit-templates": {
-      "kind": "live",
-      "title": "Silver Rabbit's device template library (MIT): its layout and TOML fields, fetched from GitHub when its latest commit changes"
-    },
-    "wireguard-exits": {
-      "kind": "live",
-      "title": "The WireGuard exits the primary device's identities leave through: each exit's server (a provider's or our own) and its wg-quick config"
-    },
     "cellular-modem": {
       "kind": "pinned",
       "title": "The cellular modem and eSIM card that hold the bots' numbers: the Quectel EG25-G's AT commands (3GPP 27.005/27.007 and Quectel's own), SMS PDUs (3GPP 23.040), lpac 2.3.0 over QMI for the card (SGP.22), and the carriers' USSD replies, charge SMS and inactivity terms (carrier rules, data)"
@@ -116,17 +100,17 @@
     },
     {
       "id": "primary-device",
-      "title": "The accounts' primary device: WhatsApp for Android driven over adb, its display for the console's viewer, and an identity (device, exit, machine) for WhatsApp and WhatsApp Business on it",
-      "upstreams": ["whatsapp-android", "whatsapp-protocol", "waydroid-weston", "magisk-zygisk", "silver-rabbit", "silver-rabbit-templates", "wireguard-exits"],
+      "title": "The accounts' primary device: WhatsApp for Android driven over adb, and its display for the console's viewer",
+      "upstreams": ["whatsapp-android", "whatsapp-protocol", "waydroid-weston"],
       "paths": [
         "ops/primary-device/**", "packages/primary-device/**", "packages/primary-device-protocol/**", "src/platform/primaryDevice/**",
         "src/platform/operatorConsole/primaryDeviceViewportEngine.ts"
       ],
-      "contract": "packages/primary-device-protocol (protocol 1 over primary-device.sock); PrimaryDeviceClient. The sidecar acts only on the account it is named for and proves it on the device first. The viewport: ops/primary-device/host/viewport/viewport-protocol.h between the Weston module, the host bridge and the sidecar; GET /viewport and /viewport/sessions between the sidecar and the console; PrimaryDeviceViewportEngine implements the WhatsAppWebEngine interface. The Weston module is built for one Weston major (14) and does not load on another. Resizing: VP_REC_RESIZE / VP_MSG_RESIZE between the same three, POST /viewport/sessions/:id/display between the sidecar and the console; the patched headless backend (host/viewport/weston-headless) and kiosk-shell (host/viewport/weston-kiosk-shell) match one exact Weston version; the wrapper loads the backend only with that shell and falls back to Weston's own (a fixed size) on any other. Identities (host/silver-rabbit/README.md): the module, silver-rabbit-net and silver-rabbit-templates share /data/adb/silver_rabbit/config: random.json (every app's identity, written by the companion and the templates tool under random.lock), random-pool.json (written by the templates tool, with use.toml's [random] apps: the apps that get an identity, com.whatsapp and com.whatsapp.w4b here) and exits.json (written by silver-rabbit-net; the companion gives an app its network only in the Android whose netns it names). The patches match one exact source commit, and the zip carries both x86_64 and x86 libraries. wabp-primary-magisk changes Android only while the pressure state is calm and GET /hello shows no step, and denies the shell user root.",
+      "contract": "packages/primary-device-protocol (protocol 1 over primary-device.sock); PrimaryDeviceClient. The sidecar acts only on the account it is named for and proves it on the device first. The viewport: ops/primary-device/host/viewport/viewport-protocol.h between the Weston module, the host bridge and the sidecar; GET /viewport and /viewport/sessions between the sidecar and the console; PrimaryDeviceViewportEngine implements the WhatsAppWebEngine interface. The Weston module is built for one Weston major (14) and does not load on another. Resizing: VP_REC_RESIZE / VP_MSG_RESIZE between the same three, POST /viewport/sessions/:id/display between the sidecar and the console; the patched headless backend (host/viewport/weston-headless) and kiosk-shell (host/viewport/weston-kiosk-shell) match one exact Weston version; the wrapper loads the backend only with that shell and falls back to Weston's own (a fixed size) on any other.",
       "offlineSuites": [],
       "liveTests": [],
       "release": "sidecar",
-      "rollback": "Reactivate the previous sidecar image; without it the console shows pairing codes for a person to enter, as before. Without the viewport (bridge unit stopped, or the compositor started without the module) the console opens WhatsApp Web for every account. Identities: `wabp-primary-magisk module remove silver_rabbit` (its settings and identities stay in /var/lib/wabp-primary-magisk for a later install) lets apps start as Waydroid again; exits go with `enabled = false` in /etc/topomare/wabp/silver-rabbit-net.toml, or by disabling silver-rabbit-net then `silver-rabbit-net down`; `wabp-primary-magisk remove` takes Magisk out."
+      "rollback": "Reactivate the previous sidecar image; without it the console shows pairing codes for a person to enter, as before. Without the viewport (bridge unit stopped, or the compositor started without the module) the console opens WhatsApp Web for every account."
     },
     {
       "id": "telephony",

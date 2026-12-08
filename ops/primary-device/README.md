@@ -139,58 +139,12 @@ hand works as before.
      keeps the newest 8. Its destination and window are set in the unit.
    - Take one by hand after a registration you want covered at once: `systemctl start wabp-primary-backup`
      (without `--if-changed` from a shell: `wabp-primary-backup snapshot`). `--dry-run` shows what it would do.
-6. **Identities** (not installed yet): Magisk, a Zygisk and Silver Rabbit give every WhatsApp a device
-   and an IP address of its own, per [host/silver-rabbit/README.md](host/silver-rabbit/README.md). Read
-   [Identities](#identities-silver-rabbit) first: it changes the device the registered accounts see.
 
 **Restore** (a lost or broken data directory): stop `topomare-wabp-primary-device`, `wabp-primary-session` and
 `waydroid-container`; move the old `data` aside; extract the newest snapshot as root with
 `zstd -dc <snapshot> | tar --xattrs --xattrs-include='*' --acls --numeric-owner -C /var/lib/wabp-primary/.local/share/waydroid -xpf -`;
 start the session and the sidecar again, then `POST /inventory/verify`. A snapshot from before a registration or a
 move holds that number's old registration: the account must be registered again.
-
-## Identities (Silver Rabbit)
-
-Without it, every WhatsApp on the device runs on the same Waydroid, and leaves from the host's IP address.
-WhatsApp can see that its accounts share one device. Silver Rabbit (`host/silver-rabbit/`) gives WhatsApp
-(`com.whatsapp`) and WhatsApp Business (`com.whatsapp.w4b`) an identity of their own on each Android user
-(`package@user`, on users 0 and 10). The identity is a device model and build, a WireGuard exit and a
-machine (network, kernel, boot, `/proc` and `/sys`), set up before any of the app's code runs. No other
-app gets one, and Android itself keeps Waydroid's device. Which apps is `[random] apps` in Android's
-`/data/adb/silver_rabbit/config/use.toml`: the template tool writes these two there when it first runs,
-and any installed package can be added. `host/magisk/wabp-primary-magisk` installs Magisk, a
-Zygisk and the module. `host/silver-rabbit-net` runs the exits on the host. `host/silver-rabbit-templates`
-keeps the device templates.
-
-Before it goes on in production:
-
-- **The registered accounts get a new device.** At its first start with Silver Rabbit, each WhatsApp gets a
-  random device model and build, and with exits on, a new IP address. Its registration stays, but WhatsApp
-  may take the change for a new phone. Try it first on an account that can be registered again. The
-  install snapshots Android's data first, and that snapshot is the way back (see Restore). Snapshots taken
-  later carry the identities too, in `/data/adb/silver_rabbit`.
-- **Identities are per app and user, not per account.** Accounts kept in one app on one user share its
-  device and exit. Accounts that must not be seen together need different apps or users.
-- **No exit, no start.** With exits on and `when_full = "refuse"`, a WhatsApp that cannot get an exit of its
-  own does not open, and the sidecar's steps on it fail. Have one exit for each of the two apps on each
-  user where it is installed (four for both on users 0 and 10), plus one for `system`.
-- **Install the template tool and sync right after the module.** Until the first sync writes the pool,
-  Silver Rabbit does not know `apps` yet: no WhatsApp starts, and neither does any other user app.
-- **`system = "block"` cuts Android's own traffic off,** and that of every app but the two WhatsApps:
-  Google Play services (push), the Play Store (updates) and the system's time and downloads. Unless that
-  is wanted, give `system` an exit of its own.
-- **Changing an identity stops the app.** `silver-rabbit-templates reroll`, an `exclude`, or turning exits on
-  or off force-stops the WhatsApps it changes, and a sidecar step on them then fails. These tools do not
-  ask the sidecar first. Run them while `GET /hello` shows no step, or with the sidecar stopped. The
-  6-hourly template sync does not change an existing identity. `wabp-primary-magisk` asks the sidecar and
-  stops it while Android restarts, as a backup does.
-- **What stays the same:** the sidecar's adb and its UI helper run as the shell user, outside any app, so
-  Silver Rabbit does not touch them, and the exits let adb's replies through. The viewport works through
-  Weston, outside Android. Magisk denies the shell user root (`--shell-root` would give the sidecar root
-  on the device).
-- **The host needs `wireguard-tools`** (`wg`), and a `/24` for `identity_net` that no network on the host
-  uses: `10.254.241.0/24` by default. Waydroid has `10.254.240.0/24`, and Docker has `10.240.0.0/16`
-  and `/20`s from `192.168.16.0`.
 
 ## The viewport: the device's display in the console
 
