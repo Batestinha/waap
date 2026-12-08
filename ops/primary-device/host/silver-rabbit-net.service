@@ -1,0 +1,15 @@
+[Unit]
+Description=Silver Rabbit: a WireGuard exit for every identity (an app's device and its IP address)
+Wants=network-online.target
+After=network-online.target waydroid-container.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/waydroid-headless/backup.env
+ExecStart=/usr/local/libexec/silver-rabbit-net run
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

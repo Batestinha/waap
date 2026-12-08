@@ -1,0 +1,14 @@
+[Unit]
+Description=Silver Rabbit: update the template library if it changed, and apply use.toml
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/waydroid-headless/backup.env
+ExecStart=/usr/local/libexec/silver-rabbit-templates sync
+TimeoutStartSec=10min
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=yes
+NoNewPrivileges=yes

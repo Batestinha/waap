@@ -1,0 +1,341 @@
+# Silver Rabbit on Waydroid
+
+Silver Rabbit is a Zygisk module that gives chosen apps a different device model. This is its
+x86_64 build for Waydroid. Two things stand between it and this setup:
+
+- It does not run on Magisk's built-in Zygisk, so a separate Zygisk has to be installed first.
+- Zygisk loads modules into Waydroid's x86_64 zygote, which also runs the arm64 apps through
+  Houdini, so the module needs an x86_64 library. `build.sh` makes one.
+
+Both are installed with `waydroid-headless-magisk module install`, on top of
+`waydroid-headless-magisk install`. Each install restarts Android, checks the result, and takes
+the module out again if Android does not boot or the check fails.
+
+## 1. A Zygisk
+
+The tool knows these release zips by SHA-256. Each one installs a module and starts a daemon,
+`zygiskd`. Try the open-source ones first. Only one can be installed at a time, and NeoZygisk and
+Zygisk Next share the module id `zygisksu`.
+
+| Zip | Source | Module id |
+| --- | --- | --- |
+| `NeoZygisk-v2.4-289-release.zip` | [JingMatrix/NeoZygisk](https://github.com/JingMatrix/NeoZygisk/releases/tag/v2.4), open | `zygisksu` |
+| `ReZygisk-v1.0.0-release.zip` | [PerformanC/ReZygisk](https://github.com/PerformanC/ReZygisk/releases/tag/v1.0.0), open | `rezygisk` |
+| `Zygisk-Next-1.5.3-880-22a1bf5-release.zip` | [Dr-TSNG/ZygiskNext](https://github.com/Dr-TSNG/ZygiskNext/releases/tag/v1.5.3), closed | `zygisksu` |
+
+    waydroid-headless-magisk module install --zip ReZygisk-v1.0.0-release.zip
+    waydroid-headless-magisk status
+
+ReZygisk is the one shown to work in Waydroid 1.6 with its Android 13 images: NeoZygisk v2.4's
+daemon calls `reboot(2)`, which Waydroid's container policy (seccomp) answers by killing it, so
+its install fails and the tool takes it out again. `status` lists each module with its
+description line; these Zygisks write their injection state there. A running daemon is
+necessary, not proof that the zygote was injected. To try another:
+
+    waydroid-headless-magisk module remove rezygisk
+    waydroid-headless-magisk module install --zip Zygisk-Next-1.5.3-880-22a1bf5-release.zip
+
+## 2. Silver Rabbit
+
+    silver-rabbit/build.sh
+    waydroid-headless-magisk module install --zip silver-rabbit/build/silver_rabbit-v1.7.0-x86_64.zip
+
+`build.sh` fetches the pinned source commit, applies `silver-rabbit-names.patch` (module id,
+data paths, log names, installer messages), `prop-backend-aarch64-only.patch` and
+`silver-rabbit-random.patch` (random devices, private property files, exits and isolation, sections 4 to 6), builds the
+x86_64 and 32-bit x86 libraries and packs the zip from the patched module files. `SOURCE_REPO` can point it at
+another copy of the source repository; it checks the commit either way.
+
+The patch to the property engine turns off a decoder that reads AArch64 machine code. On x86,
+properties are then spoofed in the app's process through the engine's fallback, an in-place
+copy-on-write mapping. That alone does not reach native code of arm64 apps running under Houdini,
+which reads properties through Houdini's own libc, nor programs the app runs: the private property
+files of section 4 do. Waydroid runs a 32-bit zygote next to the 64-bit one, so the zip carries
+`zygisk/x86.so` as well as `zygisk/x86_64.so`, and the install refuses a zip without both. The zip
+has no WebUI.
+
+The configuration is `/data/adb/silver_rabbit/config/config.toml` in Android, which is
+`/var/lib/waydroid-headless/.local/share/waydroid/data/adb/silver_rabbit/config/config.toml` on
+the host. After a change, restart the app; Android itself does not need a restart.
+
+`module remove silver_rabbit` runs the module's uninstaller, which deletes that directory; the
+tool first copies `config.toml`, `use.toml` and `random.json` to `/var/lib/waydroid-headless-magisk/`
+(`silver_rabbit-config.toml`, `silver_rabbit-use.toml`, `silver_rabbit-random.json`), and the next
+`module install` puts them back, so a new version keeps every app's identity: remove, then install
+the new zip, then `silver-rabbit-templates sync` (the library went with the directory). To start
+afresh instead, delete those copies before the install.
+
+## 3. Template library
+
+`libexec/silver-rabbit-templates` keeps a library of about 900 device templates in Android's data,
+at `/data/adb/silver_rabbit/library/templates/<category>/<brand>/<name>.toml`, with the library's
+`LICENSE-MIT` and a `SOURCE.json` naming the commit it came from. A timer runs it every 6 hours:
+it asks for the latest commit that changed the templates, and downloads them again only when
+that commit is new. It skips its run while host I/O pressure is high, and does nothing while
+Silver Rabbit is not installed.
+
+    install -m 755 libexec/silver-rabbit-templates /usr/local/libexec/
+    ln -sf /usr/local/libexec/silver-rabbit-templates /usr/local/bin/
+    install -m 644 systemd/silver-rabbit-templates.service systemd/silver-rabbit-templates.timer /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --now silver-rabbit-templates.timer
+    silver-rabbit-templates sync
+
+A template in the library does nothing until you name it in
+`/data/adb/silver_rabbit/config/use.toml` (on the host, under
+`/var/lib/waydroid-headless/.local/share/waydroid/data/`), with the apps it applies to:
+
+    pixel_9a = ["com.google.android.apps.photos"]
+    "ipad_pro_11英寸_2018" = ["com.example.app@999"]
+
+`silver-rabbit-templates apply` (and every sync) copies those templates into a section at the end
+of `config.toml`, with your apps. Keep your own settings above that section: it is rewritten each
+time, and removed when it would be empty. A few library templates carry their own app
+lists (Google Play services, the Play Store, chat apps); those lists are never used, only yours.
+Where your own `config.toml` already has a template of the same name, or already configures one
+of the apps, your entry wins and the tool says so. `silver-rabbit-templates status` shows the
+library's commit and what `use.toml` names. `SILVER_RABBIT_TEMPLATES_REPO` (owner/name) and
+`SILVER_RABBIT_TEMPLATES_BRANCH` can point it at another copy of the template repository.
+
+## 4. A random device for every other app
+
+Every user app that `config.toml` and `use.toml` do not name gets a random device from the
+library, on every Android user, as `package@user`: the same app on two users gets two devices.
+Silver Rabbit's companion picks it inside Android when the app's first process starts, before any
+of the app's code runs, and the app keeps it until you re-roll it. An app never runs first as
+Waydroid, and its processes never see two different devices.
+
+- **Which apps:** those that Android 13's `/data/system/packages.list` does not mark `@system` or
+  `@product` (updated system apps keep that mark), and any app not in the list yet because it was
+  installed seconds ago. On any user, including users created later, work profiles and users that
+  are not running.
+- **The pool:** every phone and tablet in the library, 762 today. 11 keep their real build; the
+  others get a fake Android 13 build in the form their brand uses (Xiaomi `V14.0.x.0.T..CNXM`,
+  vivo `compiler<date>`, OPPO epoch milliseconds, OnePlus `R.<hashes>`, Huawei and Honor
+  `<version>C00`, ...), the same one every time for a template, with a matching security patch.
+  Every device also gets a hardware and board name where its template has none. Apple devices, watches
+  (the library keeps them with the phones) and the special-purpose `transcend` templates are left
+  out.
+- **Android version:** fake builds say 13, which matches Waydroid's API level. The 11 real builds
+  say 14 to 16 while the API level stays 13: only identity and build fields are copied, never
+  `sdk_int`, `android_version`, `dpi`, `characteristics`, `custom_props` or `companion_resetprop`.
+- **The pick:** a random device among those used least so far. A re-rolled app does not get its
+  previous device back. An app's record keeps a copy of its device's fields, so library updates
+  never change the device of an app that already has one.
+- **No device, no start:** when a user app should get a device but cannot (no pool yet, a
+  `random.json` that does not read, a failed write), or its device cannot be applied in full (the
+  `Build` fields, or its private property files, below), its process ends before any of
+  its code runs: the app does not open, and Silver Rabbit's log says why. Until the first
+  `silver-rabbit-templates sync` (section 3) writes the pool, user apps without a device do not
+  start. The same goes for an app whose exit cannot be given (section 5).
+- **One identity, device and exit together:** an app's record in `random.json` is its whole
+  identity: its device, and its exit once exits are on (section 5). An app that `config.toml`
+  names has a record too, for its exit. Whatever changes the device (`reroll`, an `exclude`,
+  configuring the app yourself or no longer configuring it) drops the whole record, so the next
+  start gets a new device and a new exit together: the same device never shows up from a new
+  address, nor a new device from the old one.
+- **Changes stop the app:** `reroll`, an `exclude`, configuring an app yourself, or turning random
+  devices off changes the app's identity, so the tool force-stops the app on that user at the same
+  time, and its next start gets the new identity. While the tool holds `random.lock`, a user app
+  that is starting waits for it.
+- **Uninstalled apps** lose their identity at the next `apply` or sync (it needs Android running),
+  so a reinstall gets a new one.
+
+To leave apps out or turn this off, end `use.toml` with this table (template names go above it),
+then run `silver-rabbit-templates apply`:
+
+    [random]
+    enabled = true
+    exclude = ["com.example.bank", "com.example.other@10"]
+
+Re-roll and check:
+
+    silver-rabbit-templates reroll com.example.app@0   # a package alone: all its users; --all: every app
+    silver-rabbit-templates status                     # every identity, with its exit
+
+The files are in `/data/adb/silver_rabbit/config/`:
+- `random-pool.json`: the devices and the `[random]` settings, written by `apply` and `sync`;
+- `random.json`: every app's identity (its device, its exit, its uid), written by the companion at an
+  app's first start, and by `reroll` and `apply`;
+- `random.lock`.
+
+If `random.json` stops reading, `reroll --all` sets it aside and stops every user app.
+
+**Private property files.** Every spoofed app (random device or configured) gets its own copies of
+the property files that hold its spoofed properties, and of the build.prop files, mounted for it
+alone in a mount namespace of its own and mapped over the copies its process already had. So the
+app's own code, arm64 native code under Houdini, `getprop` and other programs it runs, and a read
+of `/system/build.prop` all see the same values. The copies also leave out read-only properties
+that tell of Waydroid or LineageOS (`ro.lineage.*`, `ro.modversion`, any `ro.*` whose name or value
+says waydroid or lineage, and build.prop comments that do), except `ro.hardware`,
+`ro.board.platform`, `ro.arch` and `ro.hardware.*`, which pick graphics drivers inside the app.
+Each device also brings its own build date (on every partition), description, flavor, host and
+user, and `Build.TYPE`, `TAGS`, `HOST`, `USER` and `TIME` follow them. If these copies cannot be
+made, an app with a random device does not start; a configured app starts with the in-process
+spoofing only.
+
+What an app can still see of Waydroid:
+- the runtime switches `waydroid.*` and `persist.waydroid.*`, which Waydroid's own code in the app
+  reads (mouse as touch, window sizes), so they stay;
+- the machine itself: the x86_64 CPU and `Build.SUPPORTED_ABIS`, the GPU, the screen (section 6 gives
+  every identity its own kernel, processor name and memory, but they stay x86);
+- signs of the spoofing rather than of Waydroid: the extra mounts in `/proc/self/mountinfo`, and
+  property files on a different device number;
+- everything, if a Zygisk puts the app back in a clean mount namespace (its denylist): keep
+  spoofed apps off the denylist.
+
+## 5. An exit for every identity
+
+With exits on, an identity is a device and an IP address: every app that has a device (a random
+one, or one `config.toml` names) also gets a WireGuard exit of its own, picked by the companion at
+the app's first start together with its device, before any of the app's code runs, and kept with
+it in `random.json`. Every process of the app, and the DNS Android looks up for it, leaves through
+that exit and nowhere else, until the app is re-rolled; then it gets a new device and a new exit.
+
+The tunnels run on the host, not in Android: Android sees its usual Ethernet network, with no VPN
+and no extra interface. `libexec/silver-rabbit-net` brings them up and keeps everything in place.
+It needs `wg` (wireguard-tools), `nft` (nftables), `ip`, `nsenter` and `lxc-info`:
+
+    install -m 755 libexec/silver-rabbit-net /usr/local/libexec/
+    ln -sf /usr/local/libexec/silver-rabbit-net /usr/local/bin/
+    install -m 644 systemd/silver-rabbit-net.service /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --now silver-rabbit-net.service
+
+Its first start writes `/etc/waydroid-headless/silver-rabbit-net.toml` with `enabled = false`.
+Put one wg-quick config per exit in `/etc/waydroid-headless/silver-rabbit-exits/<name>.conf`
+(`chmod 600`: an exit that others can read is not used), a provider's or your own server's, then
+set `enabled = true`:
+
+    enabled = true
+    when_full = "refuse"     # or "share"
+    system = "block"         # or the name of an exit
+    identity_net = "192.168.241.0/24"
+
+- **An exit** is one config: an `[Interface]` with an IPv4 `Address` and a `DNS` server, and one
+  `[Peer]` whose `AllowedIPs` includes `0.0.0.0/0`. Its name is the file's name. The endpoint's
+  address is looked up once and kept, so a provider name that points at several servers never
+  moves an exit; a new `Endpoint` in the file is looked up again. Anything else in the file
+  (`PostUp`, `Table`, ...) is not used.
+- **The pick:** a random exit no identity has, other than the app's previous one after a re-roll.
+  Apps that share a uid share an exit.
+- **when_full:** when every exit already has an identity, `refuse` leaves the new app unstarted
+  until you add an exit (or re-roll or uninstall an app), and `share` gives it the exit with the
+  fewest identities.
+- **system:** traffic of everything without an identity: Android itself, Google Play services and
+  the Play Store, the download manager, system apps, and apps left out of random devices.
+  `block` gives it no network at all (no Play Store, no app updates, no push messages); the name
+  of an exit sends it through that exit, which no identity then gets. Either way, the host's own
+  address never leaves through Waydroid. Android's check for a captive portal (a request to
+  Google before it calls a network working) is turned off, so that apps do not report no internet.
+- **No exit, no start:** an app whose recorded exit is gone (its config removed, or no longer
+  usable), or that needs an exit when none is free under `refuse`, does not start, and
+  Silver Rabbit's log says why. Put the exit back or re-roll the app. An exit that is down while
+  the app runs leaves the app without a network, never on the host's address.
+- **IPv6:** identities have none (apps fall back to IPv4), and Android's IPv6 is not forwarded.
+- **Off:** `enabled = false` stops every app with an exit; from their next start they use Android's
+  own network, from the host's address. Their exits stay recorded for when exits are on again.
+  `systemctl disable --now silver-rabbit-net` followed by `silver-rabbit-net down` takes
+  everything away.
+
+    silver-rabbit-net status     # exits, their handshakes, and the identities on each
+
+How the traffic is told apart: the companion adds two rules for the app's uid in Android, ahead of
+Android's own (`uidrange <uid> lookup <exit's table>`, and behind it `unreachable`). Android sends
+the DNS it looks up for an app under the app's uid, so it follows the same rules. The exit's
+table sends everything to the host from the exit's own address in `identity_net`; on the host,
+that address is routed into that exit alone and its DNS goes to the exit's DNS server, and an
+nftables table lets nothing from Android out by any other way. If the host's firewall filters
+forwarded traffic (firewalld), let `waydroid0` out to the `srx*` interfaces as it is let out now.
+
+In Android's network namespace the daemon keeps an nftables table of its own: it gives each exit's
+traffic the exit's address, and it lets an identity's network (section 6) forward out to the host
+only, and back only the replies: not to Android, not to another identity, not from the host. These
+rules are not in Android's `iptables`, which is the legacy one, and a host on nftables has no
+legacy tables for it. `exits.json` names the Android whose table is in place, and the companion
+gives an identity its network only in that Android: an app started in the first seconds after
+Android starts, before the daemon has caught up, does not start; it does when started again. The
+daemon loads the kernel modules it needs (`wireguard`, and nftables' NAT, masquerade and reject)
+when it starts, because the kernel loads them by itself only for the host's network namespace.
+
+Every identity also gets a network of its own (section 6): its traffic leaves its own network
+namespace into its exit's table, and the companion and this daemon keep that wiring in place. With
+exits off, identities have no network of their own.
+
+What an identity still shares with the others here:
+- Android's own network as Java's network APIs report it: Android's address on Waydroid's network
+  (192.168.240.x), the gateway and Waydroid's DNS server address are the same for every identity;
+- with Private DNS turned on in Android's settings, DNS goes as Android's own traffic (`system`).
+
+## 6. Nothing shared between identities
+
+Android lets every app read things that are the same for every app on a device, and Waydroid lets
+them read more: Android's own security policy is not loaded in the container (the kernel is the
+host's), so apps can read the host's disk serial number, firmware (DMI) data, monitor EDID and USB
+serial numbers, its kernel command line and boot id, every socket and interface counter in
+`/proc/net`, the MAC address, and they can reach each other on `localhost`. Two apps that read the
+same value, or reach each other, know they share a machine. So every identity, random or
+configured, also gets a machine of its own, kept in its record in `random.json` until a re-roll,
+and set up in its app's process before any of the app's code runs:
+
+- **Its own network** (with exits on): a network namespace of its own, with its own address in
+  192.168.x.0/24, gateway and MAC addresses, its own `localhost` and abstract sockets, and its own
+  `/proc/net`. Its traffic goes out to its exit; it reaches neither other identities, nor Android,
+  nor the host. Android's DNS for the app still goes through the app's uid rules (section 5).
+- **Its own kernel, processor and memory:** a kernel version and build of an Android 13 kernel
+  (`/proc/version`, `/proc/sys/kernel/osrelease` and `version`, Java's `os.version`), a processor
+  name and speed with only the flags common to x86-64 processors (`/proc/cpuinfo`), and a memory
+  size (`/proc/meminfo`). The hostname is `localhost`, as on a phone.
+- **Its own boot:** a boot id of its own, and a boot time up to `boot_spread_hours` earlier than the
+  machine's (a time namespace: `SystemClock.elapsedRealtime()`, `/proc/uptime`, `btime`). Both
+  change when the machine boots again, as a phone's do. Properties that hold values of this boot
+  (`ro.boottime.*`, `ro.runtime.firstboot`, `sys.system_server.start_*`, service pids, the boot
+  history, netd's IPv6 secret, serial numbers) are taken out of the app's property files.
+- **A `/proc` of its own:** other apps' processes are hidden, as Android hides them, and the files
+  that tell of the machine or count what every app does (the kernel command line, `/proc/stat`,
+  disks, partitions, modules, interrupts, pressure, buses, sound cards) cannot be read.
+- **A `/sys` with only what apps need:** the processors, cgroups, BPF maps, SELinux's files and the
+  GPU the app draws with, without its monitors. No disks, firmware, USB, power supply or sensors.
+
+It is on by default. In `use.toml`, at the end, then `silver-rabbit-templates apply`:
+
+    [isolation]
+    enabled = true
+    boot_spread_hours = 6     # 0 to 720
+
+The boot time is a trade: apps that set an alarm by elapsed time since boot (`AlarmManager` with
+`ELAPSED_REALTIME`) get it up to `boot_spread_hours` late, since Android keeps the machine's clock.
+A longer spread hides the machine's boot better; `0` keeps the machine's boot time (the boot id
+still differs). An app with an identity does not start if any of this cannot be set up, and
+Silver Rabbit's log says why; `enabled = false` turns it all off.
+
+What apps can still use to tell that two identities share a machine:
+- **What Android's system services tell every app alike**, since Silver Rabbit changes only the
+  app's own process: `ANDROID_ID` (already different for apps of different developers, but the
+  same for apps signed by one developer, and unchanged by a re-roll); the other installed apps and
+  their install times (for apps allowed to list them; the system's own packages were installed
+  when Waydroid first started); storage size and free space; memory as `ActivityManager` reports
+  it; the screen size and density; settings such as ringtones and the boot count; Android's own
+  network address (section 5). These need code in the app's Java layer, or in Android's system
+  server.
+- **What the kernel answers native code directly:** `uname()` (the host's kernel version),
+  `sysinfo()` (the machine's memory and uptime), `statfs()`, the processor itself (`CPUID`), and the
+  GPU and its driver (OpenGL and Vulkan renderer names, WebGL in WebView).
+- **`SystemClock.uptimeMillis()`** keeps the machine's clock: moving it would break touch input,
+  which comes stamped with Android's clock. An app that compares it with `elapsedRealtime()` can
+  work out the machine's boot time.
+- **Signs of Silver Rabbit itself**, the same in every identity: the extra mounts in
+  `/proc/self/mountinfo` (with the host's paths of Waydroid's data), and a `/sys` that holds little.
+- **Behaviour:** all identities' apps start again together when the machine boots, and they are
+  used by the same person.
+
+## License
+
+Silver Rabbit is a modified version of a program licensed under GPL-3.0-or-later, Copyright (c)
+2025-2026 Seyud. The zip carries that program's `LICENSE` and `NOTICES` unchanged, and
+`SILVER-RABBIT.txt`, which lists the changes and names the source commit. If you pass the zip or
+the `.so` on to anyone, also give them the corresponding source: that commit plus this folder's
+three patches.
+
+The template library is under the MIT License, Copyright (c) 2025-2026 Seyud. The sync keeps its
+`LICENSE-MIT` next to the templates, and the section it writes into `config.toml` points to it.

@@ -1,0 +1,850 @@
+#!/usr/bin/python3 -I
+import argparse
+import calendar
+import collections
+import fcntl
+import hashlib
+import io
+import json
+import os
+import pathlib
+import random
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.request
+
+try:
+    import tomllib
+except ImportError:
+    raise SystemExit('this needs Python 3.11 or later (tomllib)')
+
+
+def read_env_file(path):
+    try:
+        lines = pathlib.Path(path).read_text().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+            value = value[1:-1]
+        os.environ.setdefault(key.strip(), value)
+
+
+read_env_file('/etc/waydroid-headless/backup.env')
+
+DATA = pathlib.Path(os.environ.get('WAYDROID_HEADLESS_DATA_PARENT',
+                                   '/var/lib/waydroid-headless/.local/share/waydroid')) / 'data'
+IO_PRESSURE_MAX = os.environ.get('WAYDROID_HEADLESS_IO_PRESSURE_MAX', '5')
+REPO = os.environ.get('SILVER_RABBIT_TEMPLATES_REPO', 'Seyud/device_faker_config')
+BRANCH = os.environ.get('SILVER_RABBIT_TEMPLATES_BRANCH', 'main')
+MODULE = DATA / 'adb/modules/silver_rabbit'
+HOME = DATA / 'adb/silver_rabbit'
+CONFIG = HOME / 'config/config.toml'
+USE = HOME / 'config/use.toml'
+LIBRARY = HOME / 'library'
+SOURCE = LIBRARY / 'SOURCE.json'
+RANDOM_STATE = HOME / 'config/random.json'
+RANDOM_POOL = HOME / 'config/random-pool.json'
+RANDOM_LOCK = HOME / 'config/random.lock'
+POOL_FORMAT = 1
+# [isolation] in use.toml: how much earlier than the machine an identity may have booted (as in the module)
+BOOT_SPREAD_HOURS = 6
+MAX_BOOT_SPREAD_HOURS = 24 * 30
+STATE_FORMAT = 3
+STATE_FORMATS = (2, 3)  # 2: records without exits
+LOCK = pathlib.Path(os.environ.get('SILVER_RABBIT_LOCK', '/run/silver-rabbit-templates.lock'))
+TOKEN = r'[^/:\s]+'
+REAL_BUILD = re.compile(rf'({TOKEN})/({TOKEN})/({TOKEN}):({TOKEN})/({TOKEN})/({TOKEN}):user/release-keys')
+DEVICE_FIELDS = ('manufacturer', 'brand', 'model', 'device', 'product', 'name', 'marketname', 'fingerprint',
+                 'hardware', 'board', 'soc_model', 'build_id', 'display_id', 'incremental', 'security_patch')
+PACKAGE = re.compile(r'[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+')
+# Android 13 build IDs of the kind OEM releases carry; a fake build takes one, or its brand's own form.
+ANDROID_13_IDS = ('TP1A.220624.014', 'TP1A.220905.004', 'TP1A.221005.002', 'TQ1A.221205.011', 'TQ1A.230105.002',
+                  'TQ2A.230305.008', 'TQ2A.230405.003', 'TQ2A.230505.002', 'TQ3A.230605.012', 'TQ3A.230705.001',
+                  'TQ3A.230805.001', 'TQ3A.230901.001')
+QUALCOMM_13_IDS = ('TKQ1.220829.002', 'TKQ1.221013.002', 'TKQ1.221114.001')
+# A device's other build properties travel as 'prop:<name>' fields; the date goes on each partition's.
+BUILD_PARTITIONS = ('', 'system.', 'vendor.', 'product.', 'system_ext.', 'odm.')
+PROP_VALUE_MAX = 91
+LICENSE = 'LICENSE-MIT'
+BEGIN = '# >>> template library: written by silver-rabbit-templates from use.toml; edits here are replaced <<<'
+END = '# >>> end of template library <<<'
+SAFE = re.compile(r'\w[\w .+-]*')
+FORMAT = 1
+MAX_FILE = 64 * 1024
+MAX_TOTAL = 16 * 1024 * 1024
+MAX_FILES = 5000
+USER_AGENT = 'waydroid-headless'
+USE_EXAMPLE = '''# Templates from the library to use, by name, each with the apps it applies to.
+# The library is ../library/templates/<category>/<brand>/<name>.toml; silver-rabbit-templates
+# keeps it up to date and copies the templates named here into config.toml, with these apps
+# (a template's own packages list is not used). After an edit: silver-rabbit-templates apply
+#
+# pixel_9a = ["com.google.android.apps.photos"]
+# xiaomi_15_pro = ["com.example.app", "com.example.other@999"]
+#
+# Every other user app on every Android user gets a random device from the library when it first
+# starts, and keeps it until re-rolled (silver-rabbit-templates reroll). To leave apps out, or to
+# turn this off, add this table at the very end of the file (template names go above it), then
+# run silver-rabbit-templates apply:
+#
+# [random]
+# enabled = true
+# exclude = ["com.example.bank", "com.example.other@10"]
+#
+# Every identity (random or configured) also sees a machine of its own: its own network (with
+# exits on), hostname, boot, kernel, processor and memory, and none of the host's hardware, so that
+# no two apps can tell they share a machine. Its boot time is up to boot_spread_hours earlier than
+# the machine's: more hides the machine's boot better, but alarms an app sets by elapsed time come
+# up to that much late. To change either, add this table at the end too:
+#
+# [isolation]
+# enabled = true
+# boot_spread_hours = 6
+'''
+
+
+def log(message):
+    print(message, flush=True)
+
+
+def io_pressure():
+    try:
+        for line in pathlib.Path('/proc/pressure/io').read_text().splitlines():
+            if line.startswith('full '):
+                return float(dict(field.split('=') for field in line.split()[1:])['avg10'])
+    except (OSError, KeyError, ValueError):
+        pass
+    return None
+
+
+def fetch(url, accept):
+    request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Accept': accept})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        data = response.read(MAX_TOTAL + 1)
+    if len(data) > MAX_TOTAL:
+        raise RuntimeError(f'{url} is larger than {MAX_TOTAL} bytes')
+    return data
+
+
+def owned(path, mode):
+    if os.geteuid() == 0:
+        os.chown(path, 0, 0)
+    path.chmod(mode)
+
+
+def write(path, data, mode=0o644):
+    part = path.with_name(path.name + '.part')
+    part.write_bytes(data)
+    owned(part, mode)
+    part.rename(path)
+
+
+def latest_commit():
+    url = f'https://api.github.com/repos/{REPO}/commits?path=templates&sha={BRANCH}&per_page=1'
+    commits = json.loads(fetch(url, 'application/vnd.github+json'))
+    if not commits or not re.fullmatch(r'[0-9a-f]{40}', commits[0].get('sha', '')):
+        raise RuntimeError(f'no commit for templates/ in {REPO}@{BRANCH}')
+    return commits[0]['sha'], commits[0].get('commit', {}).get('committer', {}).get('date', '')
+
+
+def template_of(text):
+    parsed = tomllib.loads(text)
+    tables = parsed.get('templates')
+    if set(parsed) != {'templates'} or not isinstance(tables, dict) or len(tables) != 1:
+        raise ValueError('not exactly one [templates.<name>] table')
+    fields = next(iter(tables.values()))
+    if not isinstance(fields, dict):
+        raise ValueError('the template is not a table')
+    return fields
+
+
+def read_tarball(data):
+    files, license_text, total, problems = {}, None, 0, []
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz', encoding='utf-8') as archive:
+        for member in archive:
+            parts = member.name.split('/')[1:]
+            if not member.isfile() or not parts:
+                continue
+            if parts == [LICENSE]:
+                license_text = archive.extractfile(member).read(MAX_FILE)
+                continue
+            if parts[0] != 'templates' or len(parts) < 4 or not parts[-1].endswith('.toml'):
+                continue
+            rel = '/'.join(parts)
+            if not all(SAFE.fullmatch(part) and part == part.strip() for part in parts) or member.size > MAX_FILE:
+                problems.append(f'{rel}: skipped (name or size)')
+                continue
+            total += member.size
+            if total > MAX_TOTAL or len(files) >= MAX_FILES:
+                raise RuntimeError('the templates are larger than this tool accepts')
+            files[tuple(parts)] = archive.extractfile(member).read()
+    if license_text is None:
+        raise RuntimeError(f'the download has no {LICENSE}')
+    return files, license_text, problems
+
+
+def download(commit, date):
+    data = fetch(f'https://codeload.github.com/{REPO}/tar.gz/{commit}', 'application/x-gzip')
+    files, license_text, problems = read_tarball(data)
+    names = {}
+    for parts, content in sorted(files.items()):
+        rel, name = '/'.join(parts), parts[-1][:-len('.toml')]
+        try:
+            template_of(content.decode('utf-8'))
+        except (UnicodeDecodeError, ValueError, tomllib.TOMLDecodeError) as error:
+            problems.append(f'{rel}: skipped ({error})')
+            continue
+        if name in names:
+            problems.append(f'{rel}: skipped (the name {name} is taken by {names[name]})')
+            continue
+        names[name] = rel
+    if not names:
+        raise RuntimeError('the download has no usable template')
+    new = HOME / '.library.new'
+    old = HOME / '.library.old'
+    for path in (new, old):
+        if path.exists():
+            shutil.rmtree(path)
+    new.mkdir(mode=0o755)
+    owned(new, 0o755)
+    for rel in names.values():
+        target = new / rel
+        for directory in reversed(target.relative_to(new).parents[:-1]):
+            if not (new / directory).exists():
+                (new / directory).mkdir(mode=0o755)
+                owned(new / directory, 0o755)
+        write(target, files[tuple(rel.split('/'))])
+    write(new / LICENSE, license_text)
+    write(new / 'SOURCE.json', (json.dumps({
+        'format': FORMAT, 'repository': REPO, 'branch': BRANCH, 'commit': commit, 'committed': date, 'templates': len(names),
+        'fetched': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, indent=2) + '\n').encode())
+    if LIBRARY.exists():
+        LIBRARY.rename(old)
+    new.rename(LIBRARY)
+    if old.exists():
+        shutil.rmtree(old)
+    for problem in problems:
+        log(f'  {problem}')
+    log(f'library: {len(names)} templates at {commit[:12]} ({date})')
+
+
+def library():
+    found = {}
+    for path in sorted((LIBRARY / 'templates').rglob('*.toml')) if LIBRARY.is_dir() else []:
+        found.setdefault(path.stem, path)
+    return found
+
+
+def toml_value(value):
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False).replace('\x7f', '\\u007f')
+    if isinstance(value, list):
+        return '[' + ', '.join(toml_value(item) for item in value) + ']'
+    if isinstance(value, dict):
+        items = ', '.join(f'{toml_key(str(key))} = {toml_value(item)}' for key, item in value.items())
+        return '{ ' + items + ' }' if items else '{}'
+    raise ValueError(f'a {type(value).__name__} value')
+
+
+def toml_key(key):
+    return key if re.fullmatch(r'[A-Za-z0-9_-]+', key) else toml_value(key)
+
+
+def split_config(text):
+    lines = text.splitlines(keepends=True)
+    starts = [i for i, line in enumerate(lines) if line.rstrip('\n') == BEGIN]
+    ends = [i for i, line in enumerate(lines) if line.rstrip('\n') == END]
+    if not starts and not ends:
+        return text
+    if len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0] or any(line.strip() for line in lines[ends[0] + 1:]):
+        raise ValueError('the template library section must come last, with its two marker lines intact: '
+                         'put your own settings above it')
+    return ''.join(lines[:starts[0]])
+
+
+def build_date(rng, build_id):
+    """A plausible compile time for a build with this ID: within ten months after the date in it."""
+    match = re.fullmatch(r'\w{4}\.(\d{6})\.\d{3}', build_id)
+    start = calendar.timegm(time.strptime(match.group(1) if match else '230101', '%y%m%d'))
+    return start + rng.randint(20, 300) * 86400 + rng.randint(0, 86399)
+
+
+def fake_build(name, fields):
+    """An Android 13 build in the form the device's brand uses: the same for a name every time."""
+    rng = random.Random(hashlib.sha256(name.encode()).digest())
+    maker = fields['manufacturer'].lower()
+    model = fields['model']
+    build_id = {
+        'xiaomi': rng.choice(QUALCOMM_13_IDS), 'meizu': 'TKQ1.221114.001',
+        'vivo': rng.choice(('TP1A.220624.014', 'TP1A.221005.002')), 'oppo': 'TP1A.220905.001',
+        'realme': 'TP1A.220905.001', 'oneplus': 'TP1A.220905.001', 'samsung': 'TP1A.220624.014',
+        'huawei': f'{fields["brand"].upper()}{model}', 'honor': f'{fields["brand"].upper()}{model}',
+    }.get(maker) or rng.choice(ANDROID_13_IDS)
+    built = build_date(rng, build_id)
+    if maker == 'xiaomi':
+        incremental = f'V14.0.{rng.randint(1, 30)}.0.T{"".join(rng.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ", k=2))}CNXM'
+    elif maker == 'vivo':
+        incremental = 'compiler' + time.strftime('%y%m%d%H%M%S', time.gmtime(built))
+    elif maker in ('oppo', 'realme'):
+        incremental = str(built * 1000 + rng.randint(0, 999))
+    elif maker == 'oneplus':
+        incremental = f'R.{rng.getrandbits(28):07x}_{rng.getrandbits(20):05x}_{rng.getrandbits(20):05x}'
+    elif maker == 'honor':
+        incremental = f'7.1.0.{rng.randint(100, 199)}C00'
+    elif maker == 'huawei':
+        incremental = f'13.0.0.{rng.randint(100, 199)}C00'
+    elif maker == 'samsung':
+        incremental = (f'{model.removeprefix("SM-")}XXU{rng.randint(1, 4)}AW'
+                       f'{rng.choice("ABCDEFGHIJKL")}{rng.choice("ABCDEFGHI")}')
+    elif maker == 'google':
+        incremental = str(rng.randint(9000000, 10999999))
+    else:
+        incremental = str(built)
+    patch = time.gmtime(built)
+    product = fields.get('product') or fields.get('name')
+    device = fields.get('device') or product
+    return {
+        'fingerprint': f'{fields["brand"]}/{product}/{device}:13/{build_id}/{incremental}:user/release-keys',
+        'build_id': build_id,
+        'incremental': incremental,
+        'display_id': f'{model} {incremental}' if maker in ('huawei', 'honor') else build_id,
+        'security_patch': time.strftime('%Y-%m-', patch) + ('05' if patch.tm_mday >= 5 else '01'),
+        'prop:ro.build.date.utc': str(built),
+    }
+
+
+def add_build_props(name, device):
+    """The build properties that would otherwise stay Waydroid's (and LineageOS's): description,
+    flavor, date, host and user, in step with the fingerprint."""
+    rng = random.Random(hashlib.sha256(b'build:' + name.encode()).digest())
+    build = REAL_BUILD.fullmatch(device['fingerprint'])
+    product, release, build_id, incremental = build.group(2), build.group(4), build.group(5), build.group(6)
+    built = int(device.get('prop:ro.build.date.utc') or calendar.timegm(
+        time.strptime(device.get('security_patch', '2023-01-01'), '%Y-%m-%d'))
+        + rng.randint(3, 25) * 86400 + rng.randint(0, 86399))
+    date = time.strftime('%a %b %e %H:%M:%S UTC %Y', time.gmtime(built))
+    for partition in BUILD_PARTITIONS:
+        device[f'prop:ro.{partition}build.date'] = date
+        device[f'prop:ro.{partition}build.date.utc'] = str(built)
+    description = f'{product}-user {release} {build_id} {incremental} release-keys'
+    if len(description.encode()) <= PROP_VALUE_MAX:
+        device['prop:ro.build.description'] = description
+    device['prop:ro.build.flavor'] = f'{product}-user'
+    device['prop:ro.build.user'] = 'builder'
+    device['prop:ro.build.host'] = f'build-{rng.getrandbits(32):08x}'
+
+
+def fill_platform(name, device, build):
+    """Fills what the template leaves to Waydroid's own values: hardware and board, and for a real
+    build its security patch (from the date in its incremental, or else in its build ID)."""
+    rng = random.Random(hashlib.sha256(b'platform:' + name.encode()).digest())
+    maker = device['manufacturer'].lower()
+    if maker == 'google':
+        device.setdefault('hardware', device.get('device') or device.get('product', ''))
+        device.setdefault('board', device['hardware'])
+    elif maker == 'huawei':
+        device.setdefault('hardware', rng.choice(('kirin980', 'kirin990', 'kirin9000')))
+        device.setdefault('board', device.get('device') or device.get('product', ''))
+    else:
+        device.setdefault('hardware', 'qcom')
+        device.setdefault('board', rng.choice(('kona', 'lahaina', 'taro', 'kalama')))
+    if build is not None:
+        build_id, incremental = build.group(5), build.group(6)
+        stamp = re.search(r'(?<!\d)(1[5-9]\d{8})(\d{3})?(?!\d)', incremental)
+        compiled = re.fullmatch(r'compiler(\d{12})', incremental)
+        dated = re.fullmatch(r'\w{4}\.(\d{6})\..*', build_id)
+        if stamp:
+            built = int(stamp.group(1))
+        elif compiled:
+            built = calendar.timegm(time.strptime(compiled.group(1), '%y%m%d%H%M%S'))
+        elif dated:
+            built = (calendar.timegm(time.strptime(dated.group(1), '%y%m%d'))
+                     + rng.randint(20, 60) * 86400 + rng.randint(0, 86399))
+        else:
+            built = None
+        if built:
+            device.setdefault('security_patch', time.strftime('%Y-%m-01', time.gmtime(built)))
+            device.setdefault('prop:ro.build.date.utc', str(built))
+        device.setdefault('display_id', build_id)
+
+
+def device_pool():
+    """Every phone and tablet in the library, with its real build or else a fake Android 13 one.
+
+    Left out: Apple devices, watches (the library keeps them with the phones), the special-purpose
+    transcend templates, and templates without a brand, model and codename that fit in a fingerprint."""
+    pool, real, skipped = {}, [], collections.Counter()
+    for name, path in library().items():
+        if path.relative_to(LIBRARY / 'templates').parts[0] == 'transcend':
+            skipped['transcend'] += 1
+            continue
+        try:
+            fields = template_of(path.read_text())
+        except (ValueError, tomllib.TOMLDecodeError):
+            skipped['unreadable'] += 1
+            continue
+        device = {key: fields[key].strip() for key in DEVICE_FIELDS
+                  if isinstance(fields.get(key), str) and fields[key].strip()}
+        if 'apple' in (device.get('brand', '').lower(), device.get('manufacturer', '').lower()):
+            skipped['Apple'] += 1
+            continue
+        if 'watch' in name.lower() or any('watch' in device.get(key, '').lower()
+                                          for key in ('model', 'marketname', 'name', 'product')):
+            skipped['watch'] += 1
+            continue
+        if not all(device.get(key) for key in ('manufacturer', 'brand', 'model')):
+            skipped['no brand or model'] += 1
+            continue
+        build = REAL_BUILD.fullmatch(device.get('fingerprint', ''))
+        if build and build.group(1).lower() == device['brand'].lower():
+            real.append(name)
+        else:
+            build = None
+            for key in ('fingerprint', 'build_id', 'display_id', 'incremental', 'security_patch'):
+                device.pop(key, None)
+            parts = (device['brand'], device.get('product') or device.get('name'),
+                     device.get('device') or device.get('product') or device.get('name'))
+            if not all(part and re.fullmatch(TOKEN, part) for part in parts):
+                skipped['no codename that fits a fingerprint'] += 1
+                continue
+            device.update(fake_build(name, device))
+            if not REAL_BUILD.fullmatch(device['fingerprint']):
+                skipped['no codename that fits a fingerprint'] += 1
+                continue
+        fill_platform(name, device, build)
+        add_build_props(name, device)
+        if not all(device.get(key) for key in ('hardware', 'board')):
+            skipped['no codename that fits a fingerprint'] += 1
+            continue
+        if any(len(value.encode()) > PROP_VALUE_MAX for key, value in device.items() if key != 'fingerprint'):
+            skipped['a value longer than Android allows'] += 1
+            continue
+        pool[name] = device
+    return pool, sorted(real), skipped
+
+
+def android(script, timeout=60):
+    done = subprocess.run(['waydroid', 'shell', '--', 'sh', '-c', script], capture_output=True, text=True,
+                          timeout=timeout)
+    return done.stdout
+
+
+def android_up():
+    if subprocess.run(['systemctl', 'is-active', '--quiet', 'waydroid-container.service']).returncode != 0:
+        return False
+    try:
+        return android('getprop sys.boot_completed').strip() == '1'
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def android_apps():
+    """The user apps of every Android user, running or not, or None when Android cannot tell."""
+    if not android_up():
+        return None
+    try:
+        users = sorted({int(match.group(1)) for line in android('pm list users').splitlines()
+                        if (match := re.search(r'UserInfo\{(\d+):', line))})
+        if not users:
+            return None
+        script = '; '.join(f'echo "user={user}"; pm list packages -3 --user {user}; echo "rc=$?"' for user in users)
+        apps, done, user = {}, set(), None
+        for line in android(script, timeout=120).splitlines():
+            line = line.strip()
+            if line.startswith('user='):
+                user = int(line[len('user='):])
+                apps[user] = set()
+            elif line.startswith('package:') and user is not None:
+                apps[user].add(line[len('package:'):])
+            elif line == 'rc=0' and user is not None:
+                done.add(user)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return {user: apps[user] for user in done} if done == set(users) else None
+
+
+def force_stop(keys):
+    """Stops these apps (package@user), so that none of their processes keeps an identity they no
+    longer have: their next start gets the new one. Returns False when Android is not running."""
+    stops = []
+    for key in sorted(keys):
+        package, _, user = key.rpartition('@')
+        if PACKAGE.fullmatch(package) and user.isdigit():
+            stops.append(f'am force-stop --user {user} {shlex.quote(package)}')
+    if not stops or not android_up():
+        return False
+    android('; '.join(stops), timeout=120)
+    return True
+
+
+class RandomState:
+    """random.json, which the companion in Android writes when it gives an app its identity (its
+    device, and its exit when silver-rabbit-net runs), held under random.lock (flock: Android's
+    companion and silver-rabbit-net take the same lock) while this tool changes it. A record
+    without a template is a configured app's: config.toml has its device, the record its exit."""
+
+    def __enter__(self):
+        self.lock = open(RANDOM_LOCK, 'a')
+        owned(RANDOM_LOCK, 0o600)
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
+        try:
+            self.data = self.read()
+        except BaseException:
+            self.lock.close()
+            raise
+        self.before = json.dumps(self.data, sort_keys=True)
+        return self
+
+    @staticmethod
+    def read():
+        if not RANDOM_STATE.exists():
+            return {'format': STATE_FORMAT, 'assignments': {}, 'previous': {}, 'previous_exit': {}}
+        data = json.loads(RANDOM_STATE.read_text())
+        assignments = data.get('assignments') if isinstance(data, dict) else None
+        if (not isinstance(assignments, dict) or data.get('format') not in STATE_FORMATS
+                or not all(RandomState.record(entry) for entry in assignments.values())):
+            raise ValueError(f'{RANDOM_STATE} is not a format {STATE_FORMAT} state file')
+        data['format'] = STATE_FORMAT
+        data.setdefault('previous', {})
+        data.setdefault('previous_exit', {})
+        return data
+
+    @staticmethod
+    def record(entry):
+        if not isinstance(entry, dict) or not isinstance(entry.get('since'), int):
+            return False
+        template, fields = entry.get('template'), entry.get('fields', {})
+        return (isinstance(fields, dict) and (isinstance(template, str) if fields else template is None
+                                              or isinstance(template, str))
+                and isinstance(entry.get('exit', ''), str) and isinstance(entry.get('uid', 0), int))
+
+    def save(self):
+        if json.dumps(self.data, sort_keys=True) != self.before:
+            write(RANDOM_STATE, (json.dumps(self.data, indent=2, sort_keys=True, ensure_ascii=False) + '\n').encode(),
+                  mode=0o600)
+
+    def __exit__(self, *_exc):
+        self.lock.close()
+
+
+def blocked(key, names):
+    return key.rpartition('@')[0] in names or key in names
+
+
+def random_settings(selection):
+    settings = selection.pop('random', {})
+    if not isinstance(settings, dict):
+        raise ValueError('[random] must be a table')
+    unknown = sorted(set(settings) - {'enabled', 'exclude'})
+    if unknown:
+        raise ValueError(f'[random] has {unknown}: template names go above the [random] table')
+    enabled, exclude = settings.get('enabled', True), settings.get('exclude', [])
+    if not isinstance(enabled, bool) or not isinstance(exclude, list) or not all(isinstance(e, str) for e in exclude):
+        raise ValueError('[random] wants enabled = true/false and exclude = ["package", "package@user"]')
+    return enabled, sorted(set(exclude))
+
+
+def isolation_settings(selection):
+    settings = selection.pop('isolation', {})
+    if not isinstance(settings, dict):
+        raise ValueError('[isolation] must be a table')
+    unknown = sorted(set(settings) - {'enabled', 'boot_spread_hours'})
+    if unknown:
+        raise ValueError(f'[isolation] has {unknown}: template names go above the [isolation] table')
+    enabled, spread = settings.get('enabled', True), settings.get('boot_spread_hours', BOOT_SPREAD_HOURS)
+    if not isinstance(enabled, bool) or isinstance(spread, bool) or not isinstance(spread, int) \
+            or not 0 <= spread <= MAX_BOOT_SPREAD_HOURS:
+        raise ValueError(f'[isolation] wants enabled = true/false and boot_spread_hours = 0 to {MAX_BOOT_SPREAD_HOURS}')
+    return {'enabled': enabled, 'boot_spread_hours': spread}
+
+
+def write_pool(enabled, exclude, isolation):
+    """random-pool.json, which the companion reads: the devices, and the settings from use.toml."""
+    old = json.loads(RANDOM_POOL.read_text()) if RANDOM_POOL.is_file() else {}
+    if not (LIBRARY / 'templates').is_dir():
+        if old:
+            new = dict(old, enabled=enabled, exclude=exclude, isolation=isolation)
+        else:
+            log('random: no library yet, so no device pool: user apps without a device do not start until a sync')
+            return {}, old
+    else:
+        devices, real, _skipped = device_pool()
+        source = json.loads(SOURCE.read_text()) if SOURCE.is_file() else {}
+        new = {'format': POOL_FORMAT, 'enabled': enabled, 'exclude': exclude, 'isolation': isolation,
+               'library': source.get('commit', ''), 'real': real, 'devices': devices}
+    if json.dumps(new, sort_keys=True) != json.dumps(old, sort_keys=True):
+        write(RANDOM_POOL, (json.dumps(new, indent=1, sort_keys=True, ensure_ascii=False) + '\n').encode())
+    return new, old
+
+
+def describe(entry):
+    """An identity in a few words: its device and its exit."""
+    device = entry.get('template') or 'the device config.toml names'
+    return f'{device}, exit {entry["exit"]}' if entry.get('exit') else device
+
+
+def maintain(enabled, exclude, claimed, was_enabled):
+    """Drops the identities of apps whose device changed kind since (configured, excluded, or no
+    longer configured), and of apps uninstalled: device and exit together. Stops the apps whose
+    identity that withdraws."""
+    snapshot = time.time()
+    installed = android_apps()
+    with RandomState() as state:
+        assignments, withdrawn, gone = state.data['assignments'], [], []
+        for key in sorted(assignments):
+            package, _, user = key.rpartition('@')
+            random_device = bool(assignments[key].get('template'))
+            if (blocked(key, claimed) or blocked(key, exclude)) if random_device else not blocked(key, claimed):
+                withdrawn.append(key)
+            elif (installed is not None and assignments[key]['since'] < snapshot
+                    and (not user.isdigit() or package not in installed.get(int(user), set()))):
+                gone.append(key)
+        for key in withdrawn + gone:
+            reason = 'uninstalled' if key in gone else 'its device is configured, excluded or no longer configured'
+            log(f'random: {key}: identity ({describe(assignments.pop(key))}) dropped ({reason})')
+            state.data['previous'].pop(key, None)
+            state.data['previous_exit'].pop(key, None)
+        stop = set(withdrawn)
+        if was_enabled and not enabled:
+            stop |= {key for key, entry in assignments.items() if entry.get('template')}
+        state.save()
+        if stop and force_stop(stop):
+            log(f'random: stopped {len(stop)} apps whose identity was withdrawn')
+        count = sum(1 for entry in assignments.values() if entry.get('template'))
+    log(f'random: {"on" if enabled else "off"}, {count} apps have a device'
+        + ('' if installed is not None else '; Android is not running, so uninstalled apps are not pruned'))
+    return 0
+
+
+def apply(_args=None):
+    if not CONFIG.is_file():
+        log(f'Silver Rabbit is not installed here ({CONFIG} does not exist): nothing to apply')
+        return 0
+    if not USE.exists():
+        write(USE, USE_EXAMPLE.encode())
+        log(f'wrote {USE}: name the templates to use there')
+    text = CONFIG.read_text()
+    try:
+        own = split_config(text)
+    except ValueError as error:
+        log(f'config.toml: {error}; nothing changed')
+        return 1
+    parsed = {}
+    for label, source in (('config.toml', own), ('use.toml', USE.read_text())):
+        try:
+            parsed[label] = tomllib.loads(source)
+        except tomllib.TOMLDecodeError as error:
+            log(f'{label} does not parse ({error}); nothing changed')
+            return 1
+    mine, selection = parsed['config.toml'], parsed['use.toml']
+    try:
+        enabled, exclude = random_settings(selection)
+        isolation = isolation_settings(selection)
+        RandomState.read()
+    except (ValueError, json.JSONDecodeError) as error:
+        log(f'{error}; nothing changed (silver-rabbit-templates reroll --all starts the state again)')
+        return 1
+    own_templates = mine.get('templates', {})
+    claimed = {package for template in own_templates.values() for package in template.get('packages', [])}
+    claimed |= {app.get('package') for app in mine.get('apps', [])}
+    available = library()
+    chosen = {}
+    for name, packages in selection.items():
+        if not isinstance(packages, list) or not packages or not all(isinstance(p, str) and p for p in packages):
+            log(f'use.toml: {name} needs a list of package names; skipped')
+        elif name not in available:
+            log(f'use.toml: {name} is not in the library; skipped')
+        elif name in own_templates:
+            log(f'use.toml: config.toml has its own [templates.{name}], which is used; skipped')
+        else:
+            fields = {key: value for key, value in template_of(available[name].read_text()).items() if key != 'packages'}
+            fields['packages'] = packages
+            for package in packages:
+                if package in claimed:
+                    log(f'use.toml: {package} is also configured in config.toml, and that entry wins')
+            chosen[name] = fields
+    blocks, written = [], {}
+    for name, fields in chosen.items():
+        try:
+            body = ''.join(f'{toml_key(key)} = {toml_value(value)}\n' for key, value in fields.items())
+        except ValueError as error:
+            log(f'use.toml: {name} has {error}, which this tool does not write; skipped')
+            continue
+        blocks.append(f'[templates.{toml_key(name)}]\n{body}')
+        written[name] = fields
+    if blocks:
+        source = json.loads(SOURCE.read_text()) if SOURCE.is_file() else {}
+        license_path = LIBRARY / LICENSE
+        notice = next((line.strip() for line in license_path.read_text().splitlines()
+                       if line.strip().startswith('Copyright')), '') if license_path.is_file() else ''
+        header = (f'{BEGIN}\n# Templates from the library at {str(source.get("commit", "?"))[:12]}, under the MIT License'
+                  f'{", " + notice if notice else ""};\n# see /data/adb/silver_rabbit/library/{LICENSE}.\n')
+        new = own.rstrip('\n') + '\n\n' + header + '\n' + '\n'.join(blocks) + END + '\n'
+    else:
+        new = text if own == text else own.rstrip('\n') + '\n'
+    parsed = tomllib.loads(new)
+    for name, fields in written.items():
+        if parsed.get('templates', {}).get(name) != fields:
+            raise RuntimeError(f'{name} does not read back as written; config.toml not changed')
+    if new != text:
+        write(CONFIG, new.encode())
+        log(f'config.toml: {len(written)} library templates in use (restart the apps they apply to)')
+    else:
+        log(f'config.toml: unchanged, {len(written)} library templates in use')
+    claimed |= {package for fields in written.values() for package in fields['packages']}
+    pool, old = write_pool(enabled, exclude, isolation)
+    if pool:
+        log(f'random: pool of {len(pool["devices"])} devices, {len(pool.get("real", []))} with a real build')
+    return maintain(enabled, exclude, claimed, old.get('enabled', True) if old else False)
+
+
+def reroll(args):
+    if not args.all and not args.apps:
+        raise SystemExit('name the apps to re-roll (package, or package@user), or --all')
+    names = set(args.apps)
+    try:
+        with RandomState() as state:
+            assignments = state.data['assignments']
+            keys = sorted(assignments if args.all else (key for key in assignments if blocked(key, names)))
+            for key in keys:
+                entry = assignments.pop(key)
+                if entry.get('template'):
+                    state.data['previous'][key] = entry['template']
+                if entry.get('exit'):
+                    state.data['previous_exit'][key] = entry['exit']
+                log(f'random: {key}: identity ({describe(entry)}) dropped; it gets a new one when it next starts')
+            state.save()
+            stopped = force_stop(keys)
+    except (ValueError, json.JSONDecodeError) as error:
+        if not args.all:
+            log(f'{error}; nothing changed (reroll --all starts it again)')
+            return 1
+        return restart_state(error)
+    for name in sorted(names - {key.rpartition('@')[0] for key in keys} - set(keys)):
+        log(f'random: {name} has no identity')
+    if keys:
+        log(f'random: {len(keys)} apps re-rolled' + (', and stopped' if stopped else ' (Android is not running)'))
+    return 0
+
+
+def restart_state(error):
+    """reroll --all over a state file that does not read: set it aside, and stop every user app."""
+    installed = android_apps()
+    with open(RANDOM_LOCK, 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        aside = RANDOM_STATE.with_name(f'random.json.unreadable-{int(time.time())}')
+        RANDOM_STATE.rename(aside)
+        log(f'random: {error}; moved it to {aside.name}, every app gets a new identity when it next starts')
+        if installed:
+            force_stop({f'{package}@{user}' for user, packages in installed.items() for package in packages})
+            log('random: stopped every user app')
+    return 0
+
+
+def sync(args):
+    if not MODULE.is_dir() or not HOME.is_dir():
+        log('Silver Rabbit is not installed here: nothing to sync')
+        return 0
+    if IO_PRESSURE_MAX:
+        pressure = io_pressure()
+        if pressure is not None and pressure >= float(IO_PRESSURE_MAX):
+            log(f'not now: host I/O pressure (full avg10 {pressure})')
+            return 0
+    try:
+        commit, date = latest_commit()
+        source = json.loads(SOURCE.read_text()) if SOURCE.is_file() else {}
+        have = source.get('commit') if source.get('format') == FORMAT else None
+        if have == commit and (LIBRARY / 'templates').is_dir():
+            log(f'library: up to date at {commit[:12]} ({date})')
+        elif args.dry_run:
+            log(f'would download the templates at {commit[:12]} ({date}); the library has {have or "nothing"}')
+            return 0
+        else:
+            download(commit, date)
+    except (OSError, ValueError, RuntimeError, tarfile.TarError) as error:
+        log(f'sync failed, the library stays as it was: {error}')
+        return 1
+    return 0 if args.dry_run else apply()
+
+
+def status(_args):
+    source = json.loads(SOURCE.read_text()) if SOURCE.is_file() else None
+    log(f"library: {source['templates']} templates at {source['commit'][:12]}, fetched {source['fetched']}"
+        if source else 'library: none (run sync)')
+    try:
+        selection = tomllib.loads(USE.read_text()) if USE.exists() else {}
+        enabled, exclude = random_settings(selection)
+        isolation = isolation_settings(selection)
+        state = RandomState.read()
+    except (ValueError, json.JSONDecodeError, tomllib.TOMLDecodeError) as error:
+        log(f'use.toml or random.json: {error}')
+        return 1
+    for name, packages in selection.items():
+        log(f'use.toml: {name} -> {packages}')
+    if not selection:
+        log(f'use.toml: no templates named ({USE})')
+    pool = json.loads(RANDOM_POOL.read_text()) if RANDOM_POOL.is_file() else None
+    if pool is None:
+        log('random: no device pool yet: user apps without a device do not start until a sync or apply writes it')
+    else:
+        log(f"random: {'on' if pool.get('enabled') else 'off'} in Android, pool of {len(pool.get('devices', {}))} "
+            f"devices ({len(pool.get('real', []))} with a real build); excluded: {pool.get('exclude') or 'none'}")
+        shown = pool.get('isolation') or {'enabled': True, 'boot_spread_hours': BOOT_SPREAD_HOURS}
+        log(f"isolation: {'on' if shown['enabled'] else 'off'} in Android"
+            + (f", boot up to {shown['boot_spread_hours']} h before the machine's" if shown['enabled'] else ''))
+        if (enabled, exclude, isolation) != (pool.get('enabled'), pool.get('exclude'), shown):
+            log('random: use.toml has changed since: run silver-rabbit-templates apply')
+    groups = collections.defaultdict(list)
+    for key, entry in state['assignments'].items():
+        name = entry.get('template') or 'config.toml'
+        fingerprint = entry.get('fields', {}).get('fingerprint', '')
+        groups[(name, fingerprint)].append(f"{key} (exit {entry['exit']})" if entry.get('exit') else key)
+    for (name, fingerprint), keys in sorted(groups.items()):
+        log(f'random: {name}' + (f' [{fingerprint}]' if fingerprint else '') + f': {", ".join(sorted(keys))}')
+    rerolled = sorted(set(state['previous']) | set(state['previous_exit']))
+    if rerolled:
+        log(f"random: re-rolled, a new identity at next start: {', '.join(rerolled)}")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Keeps Silver Rabbit's template library up to date in Android's "
+                                                 "data, copies the templates named in use.toml into config.toml, and "
+                                                 "writes the device pool from which Android gives every other "
+                                                 "user app a random device.")
+    sub = parser.add_subparsers(dest='command', required=True)
+    s = sub.add_parser('sync', help='download the templates if they changed, then apply')
+    s.add_argument('--dry-run', action='store_true')
+    sub.add_parser('apply', help='rewrite config.toml and the device pool, and tidy the random devices, '
+                                 'without downloading')
+    r = sub.add_parser('reroll', help='give these apps a new identity (device and exit) at their next start '
+                                      '(stops them now)')
+    r.add_argument('apps', nargs='*', help='package (all users) or package@user')
+    r.add_argument('--all', action='store_true', help='every app with an identity')
+    sub.add_parser('status')
+    args = parser.parse_args()
+    if args.command == 'status':
+        return status(args)
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOCK, 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return {'sync': sync, 'apply': apply, 'reroll': reroll}[args.command](args)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

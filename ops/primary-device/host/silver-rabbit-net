@@ -1,0 +1,1014 @@
+#!/usr/bin/python3 -I
+"""Silver Rabbit's exits: every identity (an app's device and its IP address together) leaves
+through a WireGuard exit of its own.
+
+- The exits are wg-quick configs in /etc/waydroid-headless/silver-rabbit-exits/<name>.conf. This
+  daemon brings each up on the host as srx<slot>, never inside Android, so Android shows no VPN.
+- Android's companion (Silver Rabbit) gives an app its exit at its first start, records it in
+  random.json with the app's device, and routes the app's uid (and the DNS Android sends for it)
+  into the exit's routing table in Android's network namespace, before any of the app's code runs.
+- That table sends the traffic to the host from the exit's own address in identity_net, which
+  the host routes into that exit and nowhere else: if the exit is down, the traffic goes nowhere.
+- Android's own traffic (Play services, downloads, the system) leaves through the system exit,
+  or is blocked. The host's own address never leaves through Waydroid while this is on.
+"""
+import argparse
+import fcntl
+import hashlib
+import ipaddress
+import json
+import os
+import pathlib
+import re
+import shlex
+import socket
+import subprocess
+import sys
+import time
+
+try:
+    import tomllib
+except ImportError:
+    raise SystemExit('this needs Python 3.11 or later (tomllib)')
+
+
+def read_env_file(path):
+    try:
+        lines = pathlib.Path(path).read_text().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+            value = value[1:-1]
+        os.environ.setdefault(key.strip(), value)
+
+
+read_env_file('/etc/waydroid-headless/backup.env')
+
+DATA = pathlib.Path(os.environ.get('WAYDROID_HEADLESS_DATA_PARENT',
+                                   '/var/lib/waydroid-headless/.local/share/waydroid')) / 'data'
+SILVER_RABBIT = DATA / 'adb/silver_rabbit/config'
+IDENTITIES = SILVER_RABBIT / 'random.json'
+IDENTITIES_LOCK = SILVER_RABBIT / 'random.lock'
+PUBLISHED = SILVER_RABBIT / 'exits.json'
+ETC = pathlib.Path(os.environ.get('SILVER_RABBIT_NET_ETC', '/etc/waydroid-headless'))
+CONFIG = ETC / 'silver-rabbit-net.toml'
+EXITS = ETC / 'silver-rabbit-exits'
+STATE = pathlib.Path(os.environ.get('SILVER_RABBIT_NET_STATE', '/var/lib/silver-rabbit-net/state.json'))
+LOCK = pathlib.Path(os.environ.get('SILVER_RABBIT_NET_LOCK', '/run/silver-rabbit-net.lock'))
+LXC_PATH = '/var/lib/waydroid/lxc'
+LXC_NAME = 'waydroid'
+BRIDGE = 'waydroid0'
+ANDROID_IF = 'eth0'
+PUBLISH_FORMAT = 1
+STATE_FORMAT = 1
+TABLE_BASE = 52000
+MAX_SLOT = 250
+LINK = 'srx'
+NFT_TABLE = 'silver_rabbit'
+# The companion's rules in Android: the lookup into an exit's table, and the unreachable guard.
+ANDROID_PREFS = (9000, 9001)
+# The host's: each exit's address into its table, the rest of identity_net nowhere, Android's own
+# traffic into the system exit, the rest of it nowhere.
+EXIT_PREF, IDENTITY_PREF, SYSTEM_PREF, ANDROID_PREF = 5200, 5201, 5202, 5203
+HOST_PREFS = (EXIT_PREF, IDENTITY_PREF, SYSTEM_PREF, ANDROID_PREF)
+LAST_METRIC = 4294967295
+# Each identity's own network (the companion makes it as the identity's app starts): a namespace
+# pinned at NETNS_DIR/<link> in Android, joined to Android's by a veth pair, sri<link> on
+# Android's side. What comes back from the host goes to it through IDENTITY_TABLE.
+IDENTITY_LINK = 'sri'
+NETNS_DIR = '/dev/silver_rabbit/net'
+IDENTITY_TABLE = 52999
+RETURN_PREF = 8999
+# Kernel modules for the nftables expressions and links used here. The kernel loads them on its own
+# only for the host's network namespace, not for Android's, so they are loaded up front.
+MODULES = ('wireguard', 'nft_chain_nat', 'nft_nat', 'nft_masq', 'nft_reject_inet', 'nft_ct')
+INTERVAL = 15
+SETTINGS = {'enabled': True, 'when_full': 'refuse', 'system': 'block', 'identity_net': '192.168.241.0/24'}
+NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
+KEY = re.compile(r'[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=')
+CONFIG_EXAMPLE = '''# Silver Rabbit's exits: every identity (an app's device and its IP address) leaves through a
+# WireGuard exit of its own, one wg-quick config per exit in silver-rabbit-exits/<name>.conf
+# (a provider's config, or your own server's). Each needs Address, DNS and AllowedIPs = 0.0.0.0/0.
+
+enabled = true
+
+# A new identity when every exit already has one: "refuse" (the app does not start until an exit
+# is free) or "share" (the exit with the fewest identities).
+when_full = "refuse"
+
+# Android's own traffic (Play services and the Play Store, downloads, time, the system): "block",
+# or the name of an exit kept for it alone.
+system = "block"
+
+# Addresses that tell the host which exit Android meant; any private /24 that is not in use.
+identity_net = "192.168.241.0/24"
+'''
+
+
+class Failed(RuntimeError):
+    pass
+
+
+def log(message):
+    print(message, flush=True)
+
+
+def sh(*command, input=None, netns=None, check=True):
+    """Runs a command on the host, or in Android's network namespace (netns: its init's pid), with
+    the host's own tools. Returns its output."""
+    command = [str(part) for part in command]
+    if netns:
+        command = ['nsenter', f'--net=/proc/{netns}/ns/net', '--'] + command
+    done = subprocess.run(command, input=input, capture_output=True, text=True, timeout=60)
+    if check and done.returncode != 0:
+        raise Failed(f'{shlex.join(command)}: {(done.stderr or done.stdout).strip() or f"exit {done.returncode}"}')
+    return done.stdout
+
+
+def write(path, text, mode):
+    part = path.with_name(path.name + '.part')
+    part.write_text(text)
+    if os.geteuid() == 0:
+        os.chown(part, 0, 0)
+    part.chmod(mode)
+    part.rename(path)
+
+
+def fingerprint(text):
+    return 'sr:' + hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+# --- The config and the exits ---
+
+def settings():
+    """The settings, or None when there is no config file (exits off). Raises ValueError."""
+    if not CONFIG.is_file():
+        return None
+    try:
+        data = tomllib.loads(CONFIG.read_text())
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f'{CONFIG} does not parse: {error}') from None
+    unknown = sorted(set(data) - set(SETTINGS))
+    if unknown:
+        raise ValueError(f'{CONFIG} has {unknown}, which this tool does not know')
+    result = dict(SETTINGS, **data)
+    if not isinstance(result['enabled'], bool):
+        raise ValueError('enabled is true or false')
+    if result['when_full'] not in ('refuse', 'share'):
+        raise ValueError('when_full is "refuse" or "share"')
+    if not isinstance(result['system'], str) or not (result['system'] == 'block' or NAME.fullmatch(result['system'])):
+        raise ValueError('system is "block" or the name of an exit')
+    try:
+        net = ipaddress.IPv4Network(result['identity_net'])
+    except (ValueError, TypeError):
+        raise ValueError('identity_net is an IPv4 network such as "192.168.241.0/24"') from None
+    if net.prefixlen > 24 or not net.is_private:
+        raise ValueError('identity_net is a private network of at least 254 addresses (a /24 or larger)')
+    result['identity_net'] = net
+    return result
+
+
+def parse_exit(text):
+    """An exit from a wg-quick config. Raises ValueError, saying what is wrong."""
+    sections = []
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.split('#', 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith('[') and line.endswith(']'):
+            sections.append((line[1:-1].strip().lower(), {}))
+            continue
+        if not sections or '=' not in line:
+            raise ValueError(f'line {number} is neither a [section] nor key = value')
+        key, value = (part.strip() for part in line.split('=', 1))
+        sections[-1][1].setdefault(key.lower(), []).extend(item.strip() for item in value.split(',') if item.strip())
+    interfaces = [keys for name, keys in sections if name == 'interface']
+    peers = [keys for name, keys in sections if name == 'peer']
+    if len(interfaces) != 1 or len(peers) != 1:
+        raise ValueError('it needs one [Interface] and one [Peer]')
+    interface, peer = interfaces[0], peers[0]
+
+    def first(keys, name, label):
+        values = keys.get(name)
+        if not values:
+            raise ValueError(f'it has no {label}')
+        return values[0]
+
+    def v4(values, kind):
+        for value in values:
+            try:
+                parsed = kind(value)
+            except ValueError:
+                continue
+            if parsed.version == 4:
+                return parsed
+        return None
+
+    private = first(interface, 'privatekey', 'PrivateKey')
+    public = first(peer, 'publickey', 'PublicKey')
+    preshared = (peer.get('presharedkey') or [None])[0]
+    for label, key in (('PrivateKey', private), ('PublicKey', public), ('PresharedKey', preshared)):
+        if key is not None and not KEY.fullmatch(key):
+            raise ValueError(f'its {label} is not a WireGuard key')
+    address = v4(interface.get('address', []), ipaddress.ip_interface)
+    if address is None:
+        raise ValueError('it has no IPv4 Address')
+    dns = v4(interface.get('dns', []), ipaddress.ip_address)
+    if dns is None:
+        raise ValueError('it has no IPv4 DNS server (DNS = ...), which its identities\' DNS goes to')
+    allowed = []
+    for value in peer.get('allowedips', []):
+        try:
+            allowed.append(ipaddress.ip_network(value, strict=False))
+        except ValueError:
+            raise ValueError(f'its AllowedIPs has {value!r}') from None
+    if ipaddress.IPv4Network('0.0.0.0/0') not in allowed:
+        raise ValueError('its AllowedIPs leaves out 0.0.0.0/0, so it is not an exit for everything')
+    match = re.fullmatch(r'\[([0-9A-Fa-f:.]+)\]:(\d+)|([^\s:\[\]]+):(\d+)', first(peer, 'endpoint', 'Endpoint'))
+    if not match:
+        raise ValueError('its Endpoint is not host:port')
+    host, port = match.group(1) or match.group(3), int(match.group(2) or match.group(4))
+    try:
+        mtu = int((interface.get('mtu') or ['1420'])[0])
+        keepalive = int((peer.get('persistentkeepalive') or ['25'])[0])
+    except ValueError:
+        raise ValueError('its MTU or PersistentKeepalive is not a number') from None
+    if not 1280 <= mtu <= 1500 or not 0 <= keepalive <= 65535 or not 0 < port < 65536:
+        raise ValueError('its MTU, PersistentKeepalive or Endpoint port is out of range')
+    return {'private_key': private, 'public_key': public, 'preshared_key': preshared, 'address': str(address),
+            'dns': str(dns), 'host': host, 'port': port, 'mtu': mtu, 'keepalive': keepalive}
+
+
+def pin(name, exit, pins):
+    """The endpoint's address, resolved once and kept, so that a name with several addresses never
+    moves an exit to another server. A new Endpoint in the config is resolved again."""
+    endpoint = f'{exit["host"]}:{exit["port"]}'
+    known = pins.get(name)
+    if known and known.get('endpoint') == endpoint:
+        return known['ip']
+    try:
+        address = str(ipaddress.ip_address(exit['host']))
+    except ValueError:
+        found = socket.getaddrinfo(exit['host'], exit['port'], type=socket.SOCK_DGRAM)
+        addresses = [info[4][0] for info in found if info[0] == socket.AF_INET]
+        addresses += [info[4][0] for info in found if info[0] == socket.AF_INET6]
+        if not addresses:
+            raise ValueError(f'{exit["host"]} does not resolve') from None
+        address = addresses[0]
+    pins[name] = {'endpoint': endpoint, 'ip': address}
+    return address
+
+
+def wg_config(exit, address):
+    host = f'[{address}]' if ':' in address else address
+    lines = ['[Interface]', f'PrivateKey = {exit["private_key"]}', '', '[Peer]', f'PublicKey = {exit["public_key"]}']
+    if exit['preshared_key']:
+        lines.append(f'PresharedKey = {exit["preshared_key"]}')
+    lines += [f'Endpoint = {host}:{exit["port"]}', 'AllowedIPs = 0.0.0.0/0',
+              f'PersistentKeepalive = {exit["keepalive"]}']
+    return '\n'.join(lines) + '\n'
+
+
+def read_exits():
+    """{name: exit} and {name: problem} for the configs in the exits folder."""
+    exits, problems = {}, {}
+    paths = sorted(EXITS.glob('*.conf')) if EXITS.is_dir() else []
+    for path in paths:
+        name = path.stem
+        if not NAME.fullmatch(name):
+            problems[name] = 'its name is not letters, digits, ".", "_" and "-" (64 at most)'
+            continue
+        try:
+            if path.stat().st_mode & 0o077:
+                problems[name] = f'others can read its private key: chmod 600 {path}'
+                continue
+            exits[name] = parse_exit(path.read_text())
+        except (OSError, UnicodeDecodeError, ValueError) as error:
+            problems[name] = str(error)
+    return exits, problems
+
+
+def identities():
+    """random.json's records, or None when it does not read (then nothing is taken away)."""
+    try:
+        data = json.loads(IDENTITIES.read_text()) if IDENTITIES.exists() else {'assignments': {}}
+        assignments = data['assignments']
+        if not isinstance(assignments, dict) or not all(isinstance(entry, dict) for entry in assignments.values()):
+            return None
+        return assignments
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def load_state():
+    try:
+        data = json.loads(STATE.read_text())
+        if data.get('format') == STATE_FORMAT:
+            data.setdefault('slots', {})
+            data.setdefault('pins', {})
+            return data
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {'format': STATE_FORMAT, 'slots': {}, 'pins': {}}
+
+
+def save_state(state):
+    STATE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    text = json.dumps(state, indent=1, sort_keys=True) + '\n'
+    if not STATE.exists() or STATE.read_text() != text:
+        write(STATE, text, 0o600)
+
+
+def allot(names, state, keep):
+    """A slot (1 to 250) per exit, the same one for as long as an exit exists or an identity
+    names it; a slot is never handed on while an identity could still be routed to it."""
+    slots = state['slots']
+    for name in [name for name in slots if name not in names and name not in keep]:
+        del slots[name]
+    taken = set(slots.values())
+    free = (slot for slot in range(1, MAX_SLOT + 1) if slot not in taken)
+    missing = {}
+    for name in sorted(names):
+        if name not in slots:
+            slot = next(free, None)
+            if slot is None:
+                missing[name] = f'there are no slots left ({MAX_SLOT} exits at most)'
+                continue
+            slots[name] = slot
+    return missing
+
+
+# --- Reading the kernel's state ---
+
+def parse_rules(text):
+    rules = []
+    for line in text.splitlines():
+        pref, colon, rest = line.partition(':')
+        if not colon or not pref.strip().isdigit():
+            continue
+        words = rest.split()
+
+        def after(word):
+            return words[words.index(word) + 1] if word in words[:-1] else None
+
+        rules.append({'pref': int(pref), 'from': after('from') or 'all', 'iif': after('iif'),
+                      'uid': after('uidrange'), 'table': after('lookup'), 'unreachable': 'unreachable' in words})
+    return rules
+
+
+def rule_args(rule):
+    args = ['pref', str(rule['pref'])]
+    if rule.get('from', 'all') != 'all':
+        args += ['from', rule['from']]
+    if rule.get('iif'):
+        args += ['iif', rule['iif']]
+    if rule.get('uid'):
+        args += ['uidrange', rule['uid']]
+    return args + (['lookup', str(rule['table'])] if rule.get('table') else ['unreachable'])
+
+
+def parse_routes(text, tables):
+    """{table: [route line without its table]} for these tables in `ip route show table all`."""
+    found = {}
+    for line in text.splitlines():
+        words = line.split()
+        if 'table' in words[:-1]:
+            at = words.index('table')
+            table = words[at + 1]
+            if table.isdigit() and int(table) in tables:
+                found.setdefault(int(table), []).append(' '.join(words[:at] + words[at + 2:]))
+    return found
+
+
+def links():
+    """{slot: (alias, up)} for the host's srx links."""
+    found = {}
+    for link in json.loads(sh('ip', '-j', 'link', 'show') or '[]'):
+        match = re.fullmatch(rf'{LINK}(\d+)', link.get('ifname', ''))
+        if match:
+            found[int(match.group(1))] = (link.get('ifalias', ''), 'UP' in link.get('flags', []))
+    return found
+
+
+def android_netns():
+    """The pid of Android's init, whose network namespace is Android's; None when it is not running."""
+    try:
+        pid = sh('lxc-info', '-P', LXC_PATH, '-n', LXC_NAME, '-p', '-H', check=False).strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return int(pid) if pid.isdigit() and pathlib.Path(f'/proc/{pid}/ns/net').exists() else None
+
+
+def android_address(netns):
+    for entry in json.loads(sh('ip', '-4', '-j', 'address', 'show', 'dev', ANDROID_IF, netns=netns) or '[]'):
+        for info in entry.get('addr_info', []):
+            if info.get('family') == 'inet' and info.get('local'):
+                return info['local']
+    return None
+
+
+def bridge_mac():
+    for link in json.loads(sh('ip', '-j', 'link', 'show', 'dev', BRIDGE, check=False) or '[]'):
+        return link.get('address') or None
+    return None
+
+
+def netns_id(pid):
+    """The network namespace of a process, as the inode its processes see in /proc/self/ns/net."""
+    try:
+        return os.stat(f'/proc/{pid}/ns/net').st_ino
+    except OSError:
+        return None
+
+
+def nft_table(family, netns=None):
+    return sh('nft', 'list', 'table', family, NFT_TABLE, netns=netns, check=False)
+
+
+def nft_intact(family, mark, ruleset, netns=None):
+    """Whether the table is the one written last: its fingerprint, and every chain and rule of the
+    ruleset still in it (a chain or rule taken away leaves the fingerprint behind)."""
+    listed = nft_table(family, netns=netns)
+    if mark not in listed:
+        return False
+    have = {' '.join(line.split()) for line in listed.splitlines()}
+    want = [' '.join(line.split()) for line in ruleset.splitlines()
+            if line.strip().startswith(('chain ', 'iifname ', 'oifname ', 'ip ', 'meta ', 'th '))]
+    return all(line in have for line in want)
+
+
+def nft_replace(family, body, netns=None):
+    """Replaces the table in one transaction, so there is never a moment without it."""
+    sh('nft', '-f', '-', input=f'table {family} {NFT_TABLE}\ndelete table {family} {NFT_TABLE}\n{body}', netns=netns)
+
+
+def android(script, timeout=60):
+    done = subprocess.run(['waydroid', 'shell', '--', 'sh', '-c', script], capture_output=True, text=True,
+                          timeout=timeout)
+    return done.stdout
+
+
+def android_up():
+    try:
+        return android('getprop sys.boot_completed').strip() == '1'
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+# --- What the kernel should have ---
+
+def host_ruleset(exits, system, net):
+    """exits: [(source, link, dns)] of the identities' exits; system: (link, dns) or None (blocked)."""
+    rules = [f'\tcomment "{{fingerprint}}"',
+             '\tchain prerouting {', '\t\ttype nat hook prerouting priority dstnat; policy accept;']
+    for source, _link, dns in exits:
+        rules.append(f'\t\tiifname "{BRIDGE}" ip saddr {source} meta l4proto {{ tcp, udp }} th dport 53 dnat ip to {dns}')
+    if system:
+        rules.append(f'\t\tiifname "{BRIDGE}" ip saddr != {net} meta l4proto {{ tcp, udp }} th dport 53 '
+                     f'dnat ip to {system[1]}')
+    rules += ['\t}', '\tchain input {', '\t\ttype filter hook input priority filter; policy accept;',
+              f'\t\tiifname "{BRIDGE}" ip saddr {net} drop']
+    if not system:
+        rules.append(f'\t\tiifname "{BRIDGE}" meta l4proto {{ tcp, udp }} th dport 53 reject')
+    rules += ['\t}', '\tchain forward {', '\t\ttype filter hook forward priority filter; policy accept;',
+              f'\t\toifname "{LINK}*" tcp flags & (syn | rst) == syn tcp option maxseg size set rt mtu',
+              f'\t\tiifname "{BRIDGE}" jump from_android', '\t}',
+              '\tchain from_android {', '\t\tct direction reply accept', '\t\tmeta nfproto ipv6 drop']
+    for source, link, _dns in exits:
+        rules.append(f'\t\tip saddr {source} oifname "{link}" accept')
+    if system:
+        rules.append(f'\t\tip saddr != {net} oifname "{system[0]}" accept')
+    rules += ['\t\tdrop', '\t}', '\tchain postrouting {',
+              '\t\ttype nat hook postrouting priority srcnat; policy accept;',
+              f'\t\toifname "{LINK}*" masquerade', '\t}']
+    body = '\n'.join(rules)
+    mark = fingerprint(body)
+    return mark, f'table inet {NFT_TABLE} {{\n' + body.replace('{fingerprint}', mark) + '\n}\n'
+
+
+def android_ruleset(sources):
+    """Android's traffic for an exit leaves from the exit's address: the host tells exits apart by it.
+    An identity's network reaches the exit only, never Android itself, and nothing reaches it but
+    the replies (not from another identity, not from the host). These rules are in nftables: Android's
+    own iptables is the legacy one, which a host on nftables does not have."""
+    rules = ['\tcomment "{fingerprint}"', '\tchain postrouting {',
+             '\t\ttype nat hook postrouting priority srcnat; policy accept;']
+    rules += [f'\t\toifname "{ANDROID_IF}" rt ip nexthop {source} snat to {source}' for source in sources]
+    rules += ['\t}', '\tchain input {', '\t\ttype filter hook input priority filter; policy accept;',
+              f'\t\tiifname "{IDENTITY_LINK}*" drop', '\t}',
+              '\tchain forward {', '\t\ttype filter hook forward priority filter; policy accept;',
+              f'\t\tiifname "{IDENTITY_LINK}*" oifname "{ANDROID_IF}" accept',
+              f'\t\tiifname "{ANDROID_IF}" oifname "{IDENTITY_LINK}*" ct state established,related accept',
+              f'\t\tiifname "{IDENTITY_LINK}*" drop', f'\t\toifname "{IDENTITY_LINK}*" drop', '\t}']
+    body = '\n'.join(rules)
+    mark = fingerprint(body)
+    return mark, f'table ip {NFT_TABLE} {{\n' + body.replace('{fingerprint}', mark) + '\n}\n'
+
+
+def host_rules(sources, system_table, net):
+    want = [{'pref': EXIT_PREF, 'from': source, 'iif': BRIDGE, 'table': table} for source, table in sources]
+    want.append({'pref': IDENTITY_PREF, 'from': str(net), 'iif': BRIDGE})
+    if system_table:
+        want.append({'pref': SYSTEM_PREF, 'iif': BRIDGE, 'table': system_table})
+    want.append({'pref': ANDROID_PREF, 'iif': BRIDGE})
+    return want
+
+
+def sync_rules(want, prefs, netns=None):
+    """Adds the missing rules first, then takes away the others at these prefs."""
+    have = [rule for rule in parse_rules(sh('ip', 'rule', 'show', netns=netns)) if rule['pref'] in prefs]
+    have_args = {tuple(rule_args(rule)) for rule in have}
+    want_args = [tuple(rule_args(rule)) for rule in want]
+    for args in want_args:
+        if args not in have_args:
+            sh('ip', 'rule', 'add', *args, netns=netns)
+    for args in have_args - set(want_args):
+        sh('ip', 'rule', 'del', *args, netns=netns)
+
+
+def sync_tables(want, netns=None):
+    """want: {table: [(kind, route args, route line)]}; tables in our range not in it are emptied."""
+    tables = range(TABLE_BASE + 1, TABLE_BASE + MAX_SLOT + 1)
+    have = parse_routes(sh('ip', '-4', 'route', 'show', 'table', 'all', netns=netns), tables)
+    for table, routes in want.items():
+        for args, line in routes:
+            if line not in have.get(table, []):
+                sh('ip', '-4', 'route', 'replace', *args, 'table', table, netns=netns)
+    for table in set(have) - set(want):
+        sh('ip', '-4', 'route', 'flush', 'table', table, netns=netns)
+
+
+def collect(netns, enabled):
+    """Takes away the companion's rules of every uid that no longer has an identity with an exit
+    (an app uninstalled or re-rolled, a uid Android gave to another app), under random.lock."""
+    if not IDENTITIES_LOCK.parent.is_dir():
+        return 0
+    with open(IDENTITIES_LOCK, 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        keep = set()
+        if enabled:
+            records = identities()
+            if records is None:
+                return 0
+            keep = {entry['uid'] for entry in records.values() if entry.get('exit') and isinstance(entry.get('uid'), int)}
+        taken = 0
+        for family in ('-4', '-6'):
+            try:
+                rules = parse_rules(sh('ip', family, 'rule', 'show', netns=netns))
+            except Failed:
+                if family == '-6':
+                    continue
+                raise
+            stale = [rule for rule in rules if rule['pref'] in ANDROID_PREFS and rule['uid']
+                     and int(rule['uid'].split('-')[0]) not in keep]
+            for rule in sorted(stale, key=lambda rule: rule['unreachable']):
+                sh('ip', family, 'rule', 'del', *rule_args(rule), netns=netns)
+                taken += 1
+        wanted = set()
+        if enabled:
+            wanted = {link_name(entry.get('machine')) for entry in records.values() if entry.get('exit')} - {None}
+        dropped = sorted(identity_networks(netns) - wanted)
+        for name in dropped:
+            drop_network(netns, name)
+        if dropped:
+            log(f'Android: took away {len(dropped)} networks of identities that are gone')
+        return taken
+
+
+def link_name(machine):
+    """An identity's network's name, from its MAC address, as the companion names it."""
+    parts = machine.get('mac', '').split(':') if isinstance(machine, dict) else []
+    name = IDENTITY_LINK + ''.join(parts[1:])
+    return name if len(parts) == 6 and re.fullmatch(rf'{IDENTITY_LINK}[0-9a-f]{{10}}', name) else None
+
+
+def identity_networks(netns):
+    """The identity networks in Android: their links, pins and rules."""
+    names = {link.get('ifname', '') for link in json.loads(sh('ip', '-j', 'link', 'show', netns=netns) or '[]')}
+    names |= {rule['iif'] for rule in parse_rules(sh('ip', 'rule', 'show', netns=netns)) if rule['iif']}
+    pins = pathlib.Path(f'/proc/{netns}/root{NETNS_DIR}')
+    names |= {path.name for path in pins.iterdir()} if pins.is_dir() else set()
+    return {name for name in names if re.fullmatch(rf'{IDENTITY_LINK}[0-9a-f]{{10}}', name)}
+
+
+def drop_network(netns, name):
+    sh('ip', 'link', 'del', name, netns=netns, check=False)
+    for rule in parse_rules(sh('ip', 'rule', 'show', netns=netns, check=False)):
+        if rule['iif'] == name:
+            sh('ip', 'rule', 'del', *rule_args(rule), netns=netns, check=False)
+    unpin(netns, name)
+
+
+def unpin(netns, name):
+    """The pin of an identity's network namespace: unmounted in Android, then gone. Android's
+    umount runs in Android's pid namespace too: in its mount namespace alone, /proc is Android's
+    and has no /proc/self for it, and Android's linker cannot start a program without it."""
+    pin = f'{NETNS_DIR}/{name}'
+    try:
+        done = subprocess.run(['nsenter', f'--target={netns}', '--mount', '--pid', '--', '/system/bin/umount', '-l',
+                               pin], capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        log(f'Android: umount {pin} did not end within 30 s')
+    else:
+        if done.returncode and 'Invalid argument' not in done.stderr and 'No such file' not in done.stderr:
+            log(f'Android: umount {pin}: {done.stderr.strip() or done.returncode}')
+    try:
+        os.unlink(f'/proc/{netns}/root{pin}')
+    except OSError:
+        pass
+
+
+def sync_identity_networks(netns):
+    """What the companion sets for the identity networks, put back when Android took it away (netd
+    turns forwarding off when tethering stops): forwarding and the way back. The forward rules are
+    in android_ruleset."""
+    if not any(link.get('ifname', '').startswith(IDENTITY_LINK)
+               for link in json.loads(sh('ip', '-j', 'link', 'show', netns=netns) or '[]')):
+        return
+    if sh('sysctl', '-n', 'net.ipv4.ip_forward', netns=netns).strip() != '1':
+        sh('sysctl', '-q', '-w', 'net.ipv4.ip_forward=1', netns=netns)
+        log('Android: forwarding was off; on again for the identity networks')
+    back = {'pref': RETURN_PREF, 'iif': ANDROID_IF, 'table': str(IDENTITY_TABLE)}
+    if not any(rule == dict(back, **{'from': 'all', 'uid': None, 'unreachable': False})
+               for rule in parse_rules(sh('ip', 'rule', 'show', netns=netns))):
+        sh('ip', 'rule', 'add', *rule_args(back), netns=netns)
+
+
+def publish(enabled, when_full, tables, android=None):
+    """exits.json for the companion: which exits there are and their tables in Android, no keys, and
+    `android_netns`, the network namespace (its inode) of the Android whose rules are in place: the
+    companion gives an identity a network only in that Android."""
+    if not SILVER_RABBIT.is_dir():
+        return False
+    text = json.dumps({'format': PUBLISH_FORMAT, 'enabled': enabled, 'when_full': when_full,
+                       'android_netns': android,
+                       'exits': {name: {'table': table} for name, table in sorted(tables.items())}},
+                      indent=1, sort_keys=True) + '\n'
+    if PUBLISHED.is_file() and PUBLISHED.read_text() == text:
+        return False
+    write(PUBLISHED, text, 0o644)
+    return True
+
+
+def published_enabled():
+    try:
+        return json.loads(PUBLISHED.read_text()).get('enabled') is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+# --- Passes ---
+
+def bring_up(slot, exit, address):
+    link = f'{LINK}{slot}'
+    sh('ip', 'link', 'del', link, check=False)
+    sh('ip', 'link', 'add', link, 'type', 'wireguard')
+    try:
+        sh('wg', 'setconf', link, '/dev/stdin', input=wg_config(exit, address))
+        sh('ip', '-4', 'address', 'add', exit['address'], 'dev', link)
+        sh('ip', 'link', 'set', 'dev', link, 'mtu', exit['mtu'], 'alias', exit['fingerprint'])
+        sh('ip', 'link', 'set', 'dev', link, 'up')
+    except Failed:
+        sh('ip', 'link', 'del', link, check=False)
+        raise
+
+
+def apply_pass(memo):
+    """One pass: the host, then Android, then exits.json, then the stale rules. Returns problems."""
+    config = settings()
+    on = bool(config and config['enabled'])
+    if not on:
+        if memo.get('on', published_enabled() or nft_table('inet')):
+            teardown(stop=True, reason='switched off' if config else f'there is no {CONFIG}')
+        memo['on'] = False
+        return {}
+    memo['on'] = True
+    net = config['identity_net']
+    state = load_state()
+    exits, problems = read_exits()
+    records = identities()
+    named = {entry.get('exit') for entry in (records or {}).values() if entry.get('exit')}
+    system_name = None if config['system'] == 'block' else config['system']
+    problems.update(allot(set(exits), state, named | {system_name} if records is not None else set(state['slots'])))
+    ready = {}
+    for name, exit in sorted(exits.items()):
+        if name in problems or name not in state['slots']:
+            continue
+        try:
+            address = pin(name, exit, state['pins'])
+        except (OSError, ValueError) as error:
+            problems[name] = f'its Endpoint does not resolve: {error}'
+            continue
+        exit['endpoint'] = address
+        exit['fingerprint'] = fingerprint(wg_config(exit, address) + f'{exit["address"]} {exit["mtu"]}')
+        ready[name] = exit
+    save_state(state)
+
+    # WireGuard links on the host.
+    have = links()
+    slots = {name: state['slots'][name] for name in ready}
+    for name, slot in sorted(slots.items()):
+        alias, up = have.get(slot, ('', False))
+        if alias == ready[name]['fingerprint'] and up:
+            continue
+        try:
+            bring_up(slot, ready[name], ready[name]['endpoint'])
+            log(f'exit {name}: up as {LINK}{slot}, endpoint {ready[name]["endpoint"]}:{ready[name]["port"]}')
+        except Failed as error:
+            problems[name] = f'it does not come up: {error}'
+    for slot in sorted(set(have) - set(slots.values())):
+        sh('ip', 'link', 'del', f'{LINK}{slot}', check=False)
+        log(f'{LINK}{slot}: taken down (its exit is gone)')
+    up = {name: slot for name, slot in slots.items() if name not in problems}
+    system = None
+    if system_name:
+        if system_name in up:
+            system = up.pop(system_name)
+        else:
+            problems.setdefault(system_name, 'it is not here')
+            problems['(system)'] = f'the system exit {system_name} is not up, so Android\'s own traffic is blocked'
+
+    def source(slot):
+        return str(net.network_address + slot)
+
+    # The host: the kill switch first, then the rules, then the tables.
+    identity_exits = [(source(slot), f'{LINK}{slot}', ready[name]['dns']) for name, slot in sorted(up.items())]
+    system_rules = (f'{LINK}{system}', ready[system_name]['dns']) if system else None
+    mark, ruleset = host_ruleset(identity_exits, system_rules, net)
+    if not nft_intact('inet', mark, ruleset):
+        nft_replace('inet', ruleset)
+        log(f'host: nftables table inet {NFT_TABLE} written ({len(identity_exits)} exits, system traffic '
+            + (f'through {system_name})' if system else 'blocked)'))
+    sync_rules(host_rules([(source(slot), TABLE_BASE + slot) for slot in sorted(up.values())],
+                          TABLE_BASE + system if system else None, net), HOST_PREFS)
+    tables = {}
+    for slot in sorted(set(up.values()) | ({system} if system else set())):
+        table = TABLE_BASE + slot
+        tables[table] = [(['unreachable', 'default', 'metric', LAST_METRIC], f'unreachable default metric {LAST_METRIC}'),
+                         (['default', 'dev', f'{LINK}{slot}'], f'default dev {LINK}{slot} scope link')]
+    sync_tables(tables)
+
+    # Android: each identity exit's table leads to the host from the exit's address.
+    netns = android_netns()
+    mac = bridge_mac()
+    address = android_address(netns) if netns else None
+    ready_android = None
+    if netns and mac and address:
+        back = [str(net), 'via', address, 'dev', BRIDGE]
+        if sh('ip', '-4', 'route', 'show', 'exact', str(net)).split() != back:
+            sh('ip', '-4', 'route', 'replace', *back)
+        mark, ruleset = android_ruleset([source(slot) for slot in sorted(up.values())])
+        if not nft_intact('ip', mark, ruleset, netns=netns):
+            nft_replace('ip', ruleset, netns=netns)
+            log(f'Android: nftables table ip {NFT_TABLE} written ({len(up)} exits)')
+        sync_tables({TABLE_BASE + slot: [(['default', 'via', source(slot), 'dev', ANDROID_IF, 'onlink'],
+                                          f'default via {source(slot)} dev {ANDROID_IF} onlink')]
+                     for slot in sorted(up.values())}, netns=netns)
+        sync_neighbours(netns, net, {source(slot) for slot in up.values()}, mac)
+        sync_identity_networks(netns)
+        ready_android = netns_id(netns)
+        if memo.get('captive') != netns and android_up():
+            captive_off(state)
+            memo['captive'] = netns
+    elif netns:
+        problems['(Android)'] = f'Android is running but its {ANDROID_IF} address or the {BRIDGE} bridge is not there yet'
+
+    if publish(True, config['when_full'], {name: TABLE_BASE + slot for name, slot in up.items()}, ready_android):
+        log(f'exits.json: {len(up)} exits for identities' + (f', when every exit is taken: {config["when_full"]}'))
+    if netns:
+        taken = collect(netns, True)
+        if taken:
+            log(f'Android: took away {taken} rules of uids that no longer have an identity')
+    for name, problem in sorted(problems.items()):
+        if memo.get('problems', {}).get(name) != problem:
+            log(f'exit {name}: {problem}' if not name.startswith('(') else f'{name[1:-1]}: {problem}')
+    memo['problems'] = problems
+    return problems
+
+
+def sync_neighbours(netns, net, sources, mac):
+    """Each exit's address in Android is the host's bridge, permanently: no ARP for it."""
+    have = {}
+    for entry in json.loads(sh('ip', '-4', '-j', 'neigh', 'show', 'dev', ANDROID_IF, netns=netns) or '[]'):
+        if entry.get('dst') and ipaddress.IPv4Address(entry['dst']) in net:
+            have[entry['dst']] = (entry.get('lladdr', ''), 'PERMANENT' in entry.get('state', []))
+    for source in sorted(sources):
+        if have.get(source) != (mac, True):
+            sh('ip', 'neigh', 'replace', source, 'lladdr', mac, 'dev', ANDROID_IF, 'nud', 'permanent', netns=netns)
+    for source in sorted(set(have) - set(sources)):
+        sh('ip', 'neigh', 'del', source, 'dev', ANDROID_IF, netns=netns, check=False)
+
+
+def captive_off(state):
+    """Android checks its network through Google before it calls it validated; with Android's own
+    traffic blocked (or its exit down) that check fails, and apps that ask say there is no
+    internet. Off, Android calls the network validated."""
+    current = android('settings get global captive_portal_mode').strip()
+    if current != '0':
+        state['captive_was'] = state.get('captive_was', current)
+        save_state(state)
+        android('settings put global captive_portal_mode 0')
+        log('Android: captive portal check off (it would go out as Android\'s own traffic)')
+
+
+def force_stop_identities():
+    records = identities() or {}
+    stops = []
+    for key, entry in sorted(records.items()):
+        package, _, user = key.rpartition('@')
+        if entry.get('exit') and re.fullmatch(r'[A-Za-z][A-Za-z0-9_.]*', package) and user.isdigit():
+            stops.append(f'am force-stop --user {user} {shlex.quote(package)}')
+    if stops and android_up():
+        android('; '.join(stops), timeout=120)
+        log(f'Android: stopped {len(stops)} apps with an exit, which use Android\'s own network from their next start')
+
+
+def teardown(stop, reason):
+    """Exits off: exits.json says so first, then the apps with an exit stop, then everything this
+    tool put in Android and on the host goes."""
+    log(f'exits off ({reason}): taking everything down')
+    publish(False, 'refuse', {})
+    if stop:
+        force_stop_identities()
+    netns = android_netns()
+    if netns:
+        collect(netns, False)
+        for rule in parse_rules(sh('ip', 'rule', 'show', netns=netns, check=False)):
+            if rule['pref'] == RETURN_PREF and rule['table'] == str(IDENTITY_TABLE):
+                sh('ip', 'rule', 'del', *rule_args(rule), netns=netns, check=False)
+        sh('ip', '-4', 'route', 'flush', 'table', IDENTITY_TABLE, netns=netns, check=False)
+        sh('nft', 'delete', 'table', 'ip', NFT_TABLE, netns=netns, check=False)
+        sync_tables({}, netns=netns)
+        try:
+            config = settings()
+        except ValueError:
+            config = None
+        net = (config or {}).get('identity_net') or ipaddress.IPv4Network(SETTINGS['identity_net'])
+        for entry in json.loads(sh('ip', '-4', '-j', 'neigh', 'show', 'dev', ANDROID_IF, netns=netns, check=False) or '[]'):
+            if entry.get('dst') and ipaddress.IPv4Address(entry['dst']) in net:
+                sh('ip', 'neigh', 'del', entry['dst'], 'dev', ANDROID_IF, netns=netns, check=False)
+        state = load_state()
+        if 'captive_was' in state and android_up():
+            was = state.pop('captive_was')
+            android('settings delete global captive_portal_mode' if was in ('', 'null')
+                    else f'settings put global captive_portal_mode {shlex.quote(was)}')
+            save_state(state)
+    sync_rules([], HOST_PREFS)
+    sync_tables({})
+    try:
+        net = (settings() or {}).get('identity_net') or ipaddress.IPv4Network(SETTINGS['identity_net'])
+    except ValueError:
+        net = ipaddress.IPv4Network(SETTINGS['identity_net'])
+    sh('ip', '-4', 'route', 'del', str(net), check=False)
+    for slot in sorted(links()):
+        sh('ip', 'link', 'del', f'{LINK}{slot}', check=False)
+    sh('nft', 'delete', 'table', 'inet', NFT_TABLE, check=False)
+
+
+# --- Commands ---
+
+def locked(function):
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOCK, 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return function()
+
+
+def missing_tools():
+    return [tool for tool in ('ip', 'wg', 'nft', 'nsenter', 'lxc-info') if not any(
+        os.access(os.path.join(directory, tool), os.X_OK) for directory in os.environ.get('PATH', '').split(':'))]
+
+
+def load_modules():
+    """The kernel modules this tool needs, loaded while it starts (see MODULES); one that does not
+    load is only logged: it may be built into the kernel."""
+    try:
+        done = subprocess.run(['modprobe', '-a', *MODULES], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log(f'kernel modules not loaded ({error}): if a pass fails with "No such file or directory", '
+            f'load them on the host: modprobe -a {" ".join(MODULES)}')
+        return
+    if done.returncode:
+        log(f'modprobe -a {" ".join(MODULES)}: {done.stderr.strip() or done.returncode}')
+
+
+def cmd_run(_args):
+    missing = missing_tools()
+    if missing:
+        log(f'missing tools: {", ".join(missing)} (wireguard-tools, nftables, iproute2, util-linux, lxc)')
+        return 1
+    if not CONFIG.exists():
+        ETC.mkdir(parents=True, exist_ok=True)
+        write(CONFIG, CONFIG_EXAMPLE.replace('enabled = true', 'enabled = false'), 0o644)
+        EXITS.mkdir(mode=0o700, exist_ok=True)
+        log(f'wrote {CONFIG} (enabled = false): put exits in {EXITS}/, then set enabled = true')
+    load_modules()
+    memo = {}
+    while True:
+        try:
+            locked(lambda: apply_pass(memo))
+        except (Failed, OSError, ValueError, subprocess.TimeoutExpired) as error:
+            if memo.get('error') != str(error):
+                log(f'this pass failed, the next one tries again: {error}')
+            memo['error'] = str(error)
+        else:
+            memo.pop('error', None)
+        time.sleep(INTERVAL)
+
+
+def cmd_apply(_args):
+    try:
+        problems = locked(lambda: apply_pass({}))
+    except (Failed, OSError, ValueError) as error:
+        log(f'failed: {error}')
+        return 1
+    return 1 if problems else 0
+
+
+def cmd_down(_args):
+    return locked(lambda: teardown(stop=True, reason='silver-rabbit-net down')) or 0
+
+
+def cmd_status(_args):
+    try:
+        config = settings()
+    except ValueError as error:
+        log(f'config: {error}')
+        return 1
+    if not config or not config['enabled']:
+        log(f'exits: off ({"enabled = false in " + str(CONFIG) if config else "there is no " + str(CONFIG)}); '
+            'apps use Android\'s own network, from the host\'s address')
+    else:
+        log(f'exits: on; when every exit is taken: {config["when_full"]}; Android\'s own traffic: '
+            + ('blocked' if config['system'] == 'block' else f'through exit {config["system"]}'))
+    state = load_state()
+    exits, problems = read_exits()
+    records = identities()
+    if records is None:
+        log(f'identities: {IDENTITIES} does not read')
+        records = {}
+    by_exit = {}
+    for key, entry in sorted(records.items()):
+        if entry.get('exit'):
+            by_exit.setdefault(entry['exit'], []).append(key)
+    try:
+        published = json.loads(PUBLISHED.read_text()).get('exits', {}) if PUBLISHED.is_file() else {}
+    except (OSError, ValueError, AttributeError):
+        published = {}
+    have = links() if not missing_tools() else {}
+    for name in sorted(set(exits) | set(problems) | set(by_exit) | set(state['slots'])):
+        slot = state['slots'].get(name)
+        parts = []
+        if name in problems:
+            parts.append(f'not usable: {problems[name]}')
+        elif name not in exits:
+            parts.append('its config is gone')
+        if slot:
+            pinned = state['pins'].get(name, {}).get('ip')
+            parts.append(f'{LINK}{slot}' + (f', endpoint {pinned}' if pinned else '')
+                         + ('' if slot in have else ', not up'))
+            if slot in have:
+                handshake = sh('wg', 'show', f'{LINK}{slot}', 'latest-handshakes', check=False).split()
+                when = int(handshake[1]) if len(handshake) > 1 and handshake[1].isdigit() else 0
+                parts.append(f'last handshake {int(time.time()) - when} s ago' if when else 'no handshake yet')
+        if config and name == config['system']:
+            parts.append('the system exit')
+            if by_exit.get(name):
+                parts.append('identities on it do not start: re-roll them')
+        elif config and config['enabled'] and name not in published:
+            parts.append('not offered to Android')
+        keys = by_exit.get(name, [])
+        parts.append(f'{len(keys)} identities' + (f': {", ".join(keys)}' if keys else ''))
+        log(f'exit {name}: ' + '; '.join(parts))
+    if not exits and not problems:
+        log(f'exits: none in {EXITS}/')
+    netns = android_netns() if not missing_tools() else None
+    if netns:
+        rules = [rule for rule in parse_rules(sh('ip', 'rule', 'show', netns=netns, check=False))
+                 if rule['pref'] in ANDROID_PREFS and rule['uid']]
+        log(f'Android: {len({rule["uid"] for rule in rules})} uids routed to an exit, '
+            f'{len(identity_networks(netns))} identity networks')
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Brings up a WireGuard exit for every Silver Rabbit identity '
+                                                 '(an app\'s device and its IP address), and routes each app '
+                                                 'in Android through its own.')
+    sub = parser.add_subparsers(dest='command', required=True)
+    sub.add_parser('run', help='keep everything in place (the service)')
+    sub.add_parser('apply', help='one pass')
+    sub.add_parser('down', help='take everything down and stop the apps with an exit (stop the service first)')
+    sub.add_parser('status')
+    args = parser.parse_args()
+    return {'run': cmd_run, 'apply': cmd_apply, 'down': cmd_down, 'status': cmd_status}[args.command](args)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

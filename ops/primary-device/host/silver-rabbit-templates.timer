@@ -1,0 +1,10 @@
+[Unit]
+Description=Silver Rabbit: check the template library for changes every 6 hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:20:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
