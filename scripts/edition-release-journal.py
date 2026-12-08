@@ -52,12 +52,17 @@ def history(checkout, commit, days, max_entries):
     if len(rows) > max_entries:
         rows = rows[:max_entries]
         covers = rows[-1][1]
-    shallow = git(checkout, "rev-parse", "--is-shallow-repository").strip() == "true"
     if rows and not rows[-1][2].strip() and len(rows) < max_entries:
-        # A commit without parents: the repository's first commit, or where a shallow clone stops (nothing before it
-        # can be read there, so only what follows it is covered).
-        covers = rows[-1][1] if shallow else None
+        # A commit without parents: the repository's first commit (the whole history is listed), or where a shallow
+        # clone stops (git lists those in its shallow file; nothing before them can be read, so only what follows is covered).
+        covers = rows[-1][1] if rows[-1][0] in shallow_boundaries(checkout) else None
     return rows, covers
+
+
+def shallow_boundaries(checkout):
+    path = Path(git(checkout, "rev-parse", "--git-path", "shallow").strip())
+    path = path if path.is_absolute() else Path(checkout) / path
+    return set(path.read_text().split()) if path.exists() else set()
 
 
 def journal(checkout, revision, component, version, repository, release_notes=False, days=120, max_entries=3000, body_chars=None):
