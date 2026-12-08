@@ -94,7 +94,8 @@ function EditablePluginSettings(props: RoutedPageProps) {
   );
   const instance = asArray(selectedSettings.data?.pluginInstances).map(asRecord).find(row => row.pluginId === pluginId);
   const lifecycle = useOperatorActionRunner(() => { selectedSettings.reload(); controls.reload(); }, runtimeBindingId);
-  const sections = asArray(options.settingsSections).map(asRecord).map(section => ({ id: stringValue(section.id, stringValue(section.title).toLowerCase().replace(/[^a-z0-9]+/g, '-')), title: stringValue(section.title), controlIds: asArray(section.controlIds).map(String) }));
+  const sections = asArray(options.settingsSections).map(asRecord).map(section => ({ id: stringValue(section.id, stringValue(section.title).toLowerCase().replace(/[^a-z0-9]+/g, '-')), title: stringValue(section.title), controlIds: asArray(section.controlIds).map(String),
+    ...(stringValue(section.page) ? { page: stringValue(section.page) } : {}) }));
   const plugin = asArray(asRecord(store.data).plugins).map(asRecord).find(row => stringValue(row.pluginId) === pluginId);
   const scopeOptions = [...(allowAccountDefault ? [{ value: '', label: 'Bot defaults · all chats' }] : []),
     ...scopeRows.map(scope => ({ value: stringValue(scope.id), label: stringValue(scope.name, 'Unnamed Shared Settings entry') }))];

@@ -101,6 +101,32 @@ describe('the one order every plugin settings page follows', () => {
     expect(pages(small, { controls: panel }).map(page => page.id)).toEqual(['general', 'bot-defaults', 'parents']);
   });
 
+  it('puts sections that name the same page on one page, in the package order, under the first one\'s id', () => {
+    const named = (title: string, paths: string[], page?: string) => ({ ...section(title, paths), ...(page ? { page } : {}) });
+    const result = pages([named('General', ['enabled']), named('New events', many('event'), 'General'), named('Links', many('link'), 'Spam and raids'),
+      named('Group rules', many('rule')), named('Flood', many('flood'), 'Spam and raids'), named('Raids', many('raid'), 'spam and raids'),
+      named('Cache', many('cache'), 'Advanced'), named('Overview', many('view'), 'Dashboard')]);
+    expect(result.map(row => [row.id, row.title, row.sections.map(item => item.id)])).toEqual([
+      ['general', 'General', ['general', 'new-events']],
+      ['links', 'Spam and raids', ['links', 'flood', 'raids']],
+      ['group-rules', 'Group rules', ['group-rules']],
+      ['overview', 'Dashboard', ['overview']],
+      ['advanced', 'Advanced', ['cache']]
+    ]);
+    // A link to any of a shared page's sections still opens that page; the package's sections are left as given.
+    expect(result.find(row => row.sections.some(item => item.id === 'raids'))!.id).toBe('links');
+  });
+
+  it('accepts a section\'s page in a package and hands it to the console', () => {
+    const declared = metadata({ settings: { sections: [{ id: 'early', title: 'Earlier', controlIds: ['plugin.example.test.first'], page: 'Together' },
+      { id: 'late', title: 'Later', controlIds: ['plugin.example.test.second'], page: 'Together' }] } });
+    expect(page(declared).pages[0]!.rendererOptions!.settingsSections).toEqual([
+      { id: 'early', title: 'Earlier', controlIds: ['plugin.example.test.first'], page: 'Together' },
+      { id: 'late', title: 'Later', controlIds: ['plugin.example.test.second'], page: 'Together' }
+    ]);
+    expect(() => metadata({ settings: { sections: [{ id: 'early', title: 'Earlier', controlIds: [], page: ' ' }] } })).toThrow();
+  });
+
   it('loses no setting, repeats none and leaves the sections it was given alone', () => {
     const input = [section('Limits and retention', ['max', 'exemptGroupChatIds']), section('Closing', ['tie', 'enabled'])];
     const before = structuredClone(input);

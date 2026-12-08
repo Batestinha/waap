@@ -278,7 +278,9 @@ export type OperatorConsolePluginPanel = z.infer<typeof operatorConsolePluginPan
 
 export const pluginOperatorConsoleMetadataSchema = z.object({
   settings: z.object({
-    sections: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9-]*$/), title: z.string().min(1), controlIds: z.array(z.string().min(1)) }).strict()).min(1),
+    sections: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9-]*$/), title: z.string().min(1), controlIds: z.array(z.string().min(1)),
+      /** The page (tab) the section is shown on, with the other sections naming it, each under its own heading. */
+      page: z.string().trim().min(1).max(60).optional() }).strict()).min(1),
     routeAliases: z.array(z.string().regex(/^\/(?!\/)[A-Za-z0-9/_:.-]+$/)).optional()
   }).strict().optional(),
   configPaths: z.array(pluginConfigPathSchema).default([]),
