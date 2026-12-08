@@ -4,8 +4,17 @@ import {
   carrierRuleBodySchema,
   effectiveRule,
   LEASE_MAX_MS,
-  SUPPORTED_TELEPHONY_PROTOCOLS,
-  type profilePatchSchema,
+  redactNumbers,
+  TELEPHONY_PROTOCOL,
+  TELEPHONY_PROTOCOL_2,
+  type profilePatchV2Schema,
+  type CodeExpect,
+  type HelloV2,
+  type LeaseCodeV2,
+  type LeaseV2,
+  type MessageV2,
+  type Outbox,
+  type ProfileV2,
   type Call,
   type CarrierRule,
   type CarrierRuleBody,
@@ -19,14 +28,15 @@ import {
   type RetentionTarget,
   type RuleOverrides,
   type TelephonyEvent
-} from '../../telephony-protocol/src';
+} from '../../protocol/src';
 import { AtChannel, type Port } from './at';
 import { EuiccError, type CardProfile, type Euicc } from './euicc';
 import { Modem, type ModemInfo } from './modem';
-import { isCarrierMessage, maskCodes, whatsAppCode } from './otp';
-import { concatKey, decodePdu, joinParts, PduError, type DeliverPdu } from './pdu';
+import { DEFAULT_CONSUMER, type Consumer } from './consumers';
+import { isCarrierMessage, maskCodes, matchCode, type CodeMatch } from './otp';
+import { concatKey, decodePdu, encodeSubmit, joinParts, PduError, type DeliverPdu } from './pdu';
 import { label, readBalance, ruleFor, runVisit, schedule, visitNeeded, type EventOutcome, type VisitPorts } from './retention';
-import { newProfile, sameIccid, StateStore, type StoredProfile } from './store';
+import { newProfile, sameIccid, StateStore, type StoredMessage, type StoredProfile } from './store';
 
 export class ServiceError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -59,6 +69,8 @@ export interface ServiceConfig {
   pollMs: number;
   /** One second of call time; shorter only in tests. */
   secondMs: number;
+  /** Who may use the service (consumers.ts). */
+  consumers: Consumer[];
 }
 
 export const DEFAULT_CONFIG: Omit<ServiceConfig, 'revision' | 'retentionTarget'> = {
@@ -69,16 +81,17 @@ export const DEFAULT_CONFIG: Omit<ServiceConfig, 'revision' | 'retentionTarget'>
   attachTimeoutMs: 120_000,
   reconnectMs: 15_000,
   pollMs: 1_500,
-  secondMs: 1_000
+  secondMs: 1_000,
+  consumers: [DEFAULT_CONSUMER]
 };
 
-type TaskKind = 'registration' | 'check' | 'download' | 'card' | 'retention' | 'home';
-const PRIORITY: Record<TaskKind, number> = { registration: 0, check: 1, download: 2, card: 2, retention: 3, home: 4 };
+type TaskKind = 'registration' | 'check' | 'send' | 'download' | 'card' | 'retention' | 'home';
+const PRIORITY: Record<TaskKind, number> = { registration: 0, check: 1, send: 1, download: 2, card: 2, retention: 3, home: 4 };
 /** Tasks a more urgent one interrupts at their next safe point. */
 const PREEMPTIBLE: ReadonlyArray<TaskKind> = ['retention', 'home'];
 /**
- * A WhatsApp code sent this long before a registration lease began, or after it ended, still belongs to it: the network
- * timestamps the SMS when the SMSC took it, and WhatsApp may send a code again just after the registration finished.
+ * A code sent this long before a code lease began, or after it ended, still belongs to it: the network timestamps the
+ * SMS when the SMSC took it, and a sender may send a code again just after the registration finished.
  */
 const CODE_GRACE_MS = 2 * 60_000;
 
@@ -90,7 +103,13 @@ interface Task {
   run: (signal: AbortSignal) => Promise<void>;
 }
 
-interface LeaseRecord extends Omit<Lease, 'codeWaiting'> {
+interface LeaseRecord extends Omit<Lease, 'codeWaiting' | 'purpose'> {
+  /** The consumer that took it: only it sees the lease. */
+  consumer: string;
+  /** Protocol 2's free label; protocol 1's registration or check. */
+  purpose: string;
+  /** What a code lease waits for (protocol 1's registration: WhatsApp's code). Null: the number only. */
+  expect: CodeExpect | null;
   code: { code: string; receivedAt: string } | null;
   collected: boolean;
   ttlMs: number;
@@ -141,6 +160,9 @@ export class TelephonyService {
   private current: Task | null = null;
   private readonly leases = new Map<string, LeaseRecord>();
   private readonly downloads = new Map<string, Download>();
+  private readonly outbox = new Map<string, Outbox & { consumer: string }>();
+  /** When each consumer sent, for its hourly limit. */
+  private readonly sendTimes = new Map<string, number[]>();
   private readonly carrierWaiters: CarrierWaiter[] = [];
   private readonly cardLock = new Mutex();
   private readonly drainLock = new Mutex();
@@ -326,7 +348,7 @@ export class TelephonyService {
     return Boolean(this.current) || this.queue.length > 0;
   }
 
-  private holder(): Hello['holder'] {
+  private holder(): HelloV2['holder'] {
     const kind = this.current?.kind;
     if (!kind) return null;
     return kind === 'card' ? 'download' : kind;
@@ -499,42 +521,79 @@ export class TelephonyService {
 
   private receive(pdu: DeliverPdu, profile: StoredProfile | null): void {
     const now = this.clock();
-    const code = whatsAppCode(pdu.sender, pdu.text);
+    const sent = pdu.sentAt ? Date.parse(pdu.sentAt) : now.getTime();
     const carrier = profile?.carrier ? this.store.carrier(profile.carrier) : undefined;
     const rule = profile ? ruleFor(profile, carrier)?.rule : undefined;
     const isCarrier = Boolean(rule && isCarrierMessage(pdu.sender, pdu.text, rule.chargeSms.senders, rule.chargeSms.regex));
-    const message: Message = {
+
+    // Code leases on this profile: an open one takes the code (the one holding the number first, else the oldest); one
+    // that just ended makes it a late code.
+    let matched: CodeMatch | null = null;
+    let lease: LeaseRecord | undefined;
+    let late: LeaseRecord | undefined;
+    const waiting = profile
+      ? [...this.leases.values()]
+        .filter((l) => l.expect && l.profileId === profile.id && sent >= Date.parse(l.createdAt) - CODE_GRACE_MS)
+        .sort((x, y) => Number(y.state === 'ready') - Number(x.state === 'ready'))
+      : [];
+    for (const l of waiting) {
+      const found = matchCode(l.expect!, pdu.sender, pdu.text);
+      if (!found) continue;
+      if (!l.finishedAt) {
+        lease = l;
+        matched = found;
+        break;
+      }
+      if (!late && sent <= l.finishedAt + CODE_GRACE_MS) {
+        late = l;
+        matched = found;
+      }
+    }
+    // Otherwise the watches of whoever answers for the number: its owner, or the admins while nobody owns it.
+    let watched: { consumer: Consumer; expect: CodeExpect } | undefined;
+    if (!lease && !late) {
+      for (const consumer of this.answerFor(profile)) {
+        for (const expect of consumer.watch) {
+          const found = matchCode(expect, pdu.sender, pdu.text);
+          if (found) {
+            matched = found;
+            watched = { consumer, expect };
+            break;
+          }
+        }
+        if (watched) break;
+      }
+    }
+    // A WhatsApp code is masked even where nobody waits or watches for it.
+    const whatsapp = matched?.preset === 'whatsapp' ? matched : matchCode({ preset: 'whatsapp' }, pdu.sender, pdu.text);
+    let body = matched ? matched.masked : pdu.text;
+    if (whatsapp && whatsapp !== matched) body = maskCodes(body);
+    const message: StoredMessage = {
       id: randomUUID(),
       profileId: profile?.id ?? null,
       sender: pdu.sender.slice(0, 32),
-      body: (code ? maskCodes(pdu.text) : pdu.text).slice(0, 2000),
-      kind: code ? 'whatsapp-code' : isCarrier ? 'carrier' : 'other',
+      body: body.slice(0, 2000),
+      kind: (matched ?? whatsapp) ? ((matched ?? whatsapp)!.preset === 'whatsapp' ? 'whatsapp-code' : 'code') : isCarrier ? 'carrier' : 'other',
       sentAt: pdu.sentAt,
       receivedAt: now.toISOString()
     };
     this.store.state.messages.push(message);
     this.store.journal('sms', message.kind, profile ? label(profile) : 'unknown profile');
-    if (code) {
-      const sent = pdu.sentAt ? Date.parse(pdu.sentAt) : now.getTime();
-      const ours = (l: LeaseRecord) => l.purpose === 'registration' && Boolean(profile) && l.profileId === profile!.id
-        && sent >= Date.parse(l.createdAt) - CODE_GRACE_MS;
-      const lease = [...this.leases.values()].find((l) => ours(l) && !l.finishedAt);
-      // Sent while one of our registrations ran (or just after it ended): a late or repeated code, not someone else's.
-      const ended = lease ? undefined : [...this.leases.values()].find((l) => ours(l) && l.finishedAt && sent <= l.finishedAt + CODE_GRACE_MS);
-      if (lease) {
-        // A newer code replaces one not collected yet, and is handed out even after an earlier one was (a resend).
-        lease.code = { code, receivedAt: now.toISOString() };
-        lease.collected = false;
-        this.store.journal('code', 'received-for-lease', profile ? label(profile) : '');
-      } else if (ended) {
-        this.store.journal('code', 'arrived-after-its-registration', profile ? label(profile) : '');
-      } else {
-        this.store.event('unsolicited-code', 'critical', profile?.id ?? null,
-          `A WhatsApp verification code reached ${profile ? label(profile) : 'a profile'} while no registration was running here: someone may be trying to register this number elsewhere.`);
-      }
+    const where = profile ? label(profile) : 'a profile';
+    if (lease && matched) {
+      // A newer code replaces one not collected yet, and is handed out even after an earlier one was (a resend).
+      lease.code = { code: matched.code, receivedAt: now.toISOString() };
+      lease.collected = false;
+      this.store.journal('code', 'received-for-lease', profile ? label(profile) : '');
+    } else if (late) {
+      // Sent while one of our leases ran (or just after it ended): a late or repeated code, not someone else's.
+      this.store.journal('code', 'arrived-after-its-registration', profile ? label(profile) : '');
+    } else if (watched) {
+      this.store.event('unsolicited-code', 'critical', profile?.id ?? null, watched.expect.preset === 'whatsapp'
+        ? `A WhatsApp verification code reached ${where} while no registration was running here: someone may be trying to register this number elsewhere.`
+        : `A code ${watched.expect.senders ? `from ${watched.expect.senders.join(', ')} ` : ''}reached ${where} while no lease waited for it: someone may be using this number elsewhere.`);
     }
     if (isCarrier && profile) {
-      const sent = pdu.sentAt ? Date.parse(pdu.sentAt) : now.getTime();
       for (const waiter of this.carrierWaiters.splice(0)) {
         if (waiter.profileId === profile.id && sent >= waiter.since) waiter.resolve(true);
         else this.carrierWaiters.push(waiter);
@@ -542,19 +601,59 @@ export class TelephonyService {
     }
   }
 
+  /** The consumers that answer for a number: its owner, or every admin while nobody owns it. */
+  private answerFor(profile: StoredProfile | null): Consumer[] {
+    const owner = profile?.owner ? this.config.consumers.find((c) => c.name === profile.owner) : undefined;
+    return owner ? [owner] : this.config.consumers.filter((c) => c.role === 'admin');
+  }
+
+  /** Whether a consumer may see and use a number: an admin any, a consumer the ones it owns. */
+  private sees(consumer: Consumer, profileId: string | null): boolean {
+    if (consumer.role === 'admin') return true;
+    if (!profileId) return false;
+    return this.store.profile(profileId)?.owner === consumer.name;
+  }
+
   // ---- Leases ----------------------------------------------------------------------------------
 
-  requestLease(number: string, purpose: 'registration' | 'check', ttlMs?: number): Lease {
-    const profile = this.store.profileByNumber(number);
-    if (!profile) throw new ServiceError(404, 'not-on-card', 'No profile on the card carries this number.');
+  /** The consumer protocol 1's methods act for when none is named: the first that speaks protocol 1, else an admin. */
+  primaryConsumer(): Consumer {
+    return this.config.consumers.find((c) => c.protocol1) ?? this.config.consumers.find((c) => c.role === 'admin') ?? DEFAULT_CONSUMER;
+  }
+
+  ownerOf(profileId: string): string | null {
+    return this.store.profile(profileId)?.owner ?? null;
+  }
+
+  /** Protocol 1: a registration lease waits for WhatsApp's code; a check lease only makes the number reachable. */
+  requestLease(number: string, purpose: 'registration' | 'check', ttlMs?: number, consumer = this.primaryConsumer()): Lease {
+    return this.leaseView(this.takeLease(consumer, { number, purpose, expect: purpose === 'registration' ? { preset: 'whatsapp' } : null, ttlMs }));
+  }
+
+  /** Protocol 2: a lease that waits for the code `expect` describes, or (without it) only makes the number reachable. */
+  requestLeaseV2(consumer: Consumer, input: { number: string; purpose: string; expect?: CodeExpect | undefined; ttlMs?: number | undefined }): LeaseV2 {
+    return this.leaseViewV2(this.takeLease(consumer, { number: input.number, purpose: input.purpose, expect: input.expect ?? null, ttlMs: input.ttlMs }));
+  }
+
+  private takeLease(consumer: Consumer, input: { number: string; purpose: string; expect: CodeExpect | null; ttlMs?: number | undefined }): LeaseRecord {
+    const profile = this.store.profileByNumber(input.number);
+    // A number the consumer may not use looks like one that is not on the card.
+    if (!profile || !this.sees(consumer, profile.id)) throw new ServiceError(404, 'not-on-card', 'No profile on the card carries this number.');
     this.forgetOldLeases();
-    const ttl = Math.min(ttlMs ?? (purpose === 'registration' ? 35 * 60_000 : 10 * 60_000), LEASE_MAX_MS);
+    const open = [...this.leases.values()].filter((l) => l.consumer === consumer.name && !l.finishedAt).length;
+    if (open >= consumer.maxLeases) {
+      throw new ServiceError(429, 'too-many-leases', `This consumer holds ${open} leases, its most at once: release one first.`);
+    }
+    const { purpose, expect } = input;
+    const ttl = Math.min(input.ttlMs ?? (expect ? 35 * 60_000 : 10 * 60_000), LEASE_MAX_MS);
     let release!: () => void;
     const released = new Promise<void>((resolve) => (release = resolve));
     const lease: LeaseRecord = {
       id: randomUUID(),
-      number,
+      number: input.number,
+      consumer: consumer.name,
       purpose,
+      expect,
       profileId: profile.id,
       state: 'queued',
       detail: null,
@@ -568,8 +667,9 @@ export class TelephonyService {
       finishedAt: null
     };
     this.leases.set(lease.id, lease);
-    this.store.journal('lease', 'requested', `${purpose} ${label(profile)}`);
-    void this.enqueue(purpose, async (signal) => {
+    const what = `${purpose} ${label(profile)} for ${consumer.name}`;
+    this.store.journal('lease', 'requested', what);
+    void this.enqueue(expect ? 'registration' : 'check', async (signal) => {
       if (lease.finishedAt) return;
       await this.activate(profile, signal, (phase) => {
         if (!lease.finishedAt) lease.state = phase;
@@ -580,7 +680,7 @@ export class TelephonyService {
       lease.readyAt = this.clock().toISOString();
       lease.expiresAt = new Date(this.clock().getTime() + ttl).toISOString();
       lease.detail = null;
-      this.store.journal('lease', 'ready', `${purpose} ${label(profile)}`);
+      this.store.journal('lease', 'ready', what);
       let timer: NodeJS.Timeout | undefined;
       const expired = new Promise<'expired'>((resolve) => (timer = setTimeout(() => resolve('expired'), ttl)));
       const outcome = await Promise.race([released.then(() => 'released' as const), expired]);
@@ -589,22 +689,33 @@ export class TelephonyService {
       lease.finishedAt = this.clock().getTime();
       // A code nobody collected is not kept.
       lease.code = null;
-      this.store.journal('lease', lease.state, `${purpose} ${label(profile)}`);
+      this.store.journal('lease', lease.state, what);
     }).catch((error: unknown) => {
       lease.state = 'failed';
       lease.detail = (error as Error).message.slice(0, 300);
       lease.finishedAt = this.clock().getTime();
       this.store.journal('lease', 'failed', lease.detail);
     });
-    return this.leaseView(lease);
+    return lease;
   }
 
-  lease(id: string): Lease {
-    return this.leaseView(this.leaseRecord(id));
+  lease(id: string, consumer = this.primaryConsumer()): Lease {
+    return this.leaseView(this.leaseRecord(id, consumer));
   }
 
-  releaseLease(id: string): Lease {
-    const lease = this.leaseRecord(id);
+  leaseV2(consumer: Consumer, id: string): LeaseV2 {
+    return this.leaseViewV2(this.leaseRecord(id, consumer));
+  }
+
+  releaseLease(id: string, consumer = this.primaryConsumer()): Lease {
+    return this.leaseView(this.endLease(this.leaseRecord(id, consumer)));
+  }
+
+  releaseLeaseV2(consumer: Consumer, id: string): LeaseV2 {
+    return this.leaseViewV2(this.endLease(this.leaseRecord(id, consumer)));
+  }
+
+  private endLease(lease: LeaseRecord): LeaseRecord {
     if (!lease.finishedAt) {
       lease.state = 'released';
       lease.finishedAt = this.clock().getTime();
@@ -612,27 +723,50 @@ export class TelephonyService {
       // A lease still queued ends when its turn comes (its task sees it finished).
       lease.release();
     }
-    return this.leaseView(lease);
+    return lease;
   }
 
-  /** The WhatsApp code that reached the lease's number, handed out once. */
-  collectCode(id: string): LeaseCode {
-    const lease = this.leaseRecord(id);
+  /** The code that reached the lease's number, handed out once. */
+  collectCode(id: string, consumer = this.primaryConsumer()): LeaseCode {
+    return this.takeCode(this.leaseRecord(id, consumer));
+  }
+
+  collectCodeV2(consumer: Consumer, id: string): LeaseCodeV2 {
+    return this.takeCode(this.leaseRecord(id, consumer));
+  }
+
+  private takeCode(lease: LeaseRecord): LeaseCode {
     if (!lease.code) return { code: null, receivedAt: null, collected: lease.collected };
     const { code, receivedAt } = lease.code;
     lease.collected = true;
     lease.code = null;
-    this.store.journal('code', 'collected', lease.purpose);
+    this.store.journal('code', 'collected', `${lease.purpose} for ${lease.consumer}`);
     return { code, receivedAt, collected: false };
   }
 
-  private leaseRecord(id: string): LeaseRecord {
+  /** A lease only its own consumer sees; any other gets the answer for a lease that does not exist. */
+  private leaseRecord(id: string, consumer: Consumer): LeaseRecord {
     const lease = this.leases.get(id);
-    if (!lease) throw new ServiceError(404, 'no-lease', 'No such lease.');
+    if (!lease || lease.consumer !== consumer.name) throw new ServiceError(404, 'no-lease', 'No such lease.');
     return lease;
   }
 
   private leaseView(lease: LeaseRecord): Lease {
+    return {
+      id: lease.id,
+      number: lease.number,
+      purpose: lease.purpose === 'registration' || lease.purpose === 'check' ? lease.purpose : lease.expect ? 'registration' : 'check',
+      profileId: lease.profileId,
+      state: lease.state,
+      detail: lease.detail,
+      createdAt: lease.createdAt,
+      readyAt: lease.readyAt,
+      expiresAt: lease.expiresAt,
+      codeWaiting: Boolean(lease.code) && !lease.collected
+    };
+  }
+
+  private leaseViewV2(lease: LeaseRecord): LeaseV2 {
     return {
       id: lease.id,
       number: lease.number,
@@ -643,6 +777,7 @@ export class TelephonyService {
       createdAt: lease.createdAt,
       readyAt: lease.readyAt,
       expiresAt: lease.expiresAt,
+      expectsCode: Boolean(lease.expect),
       codeWaiting: Boolean(lease.code) && !lease.collected
     };
   }
@@ -820,14 +955,33 @@ export class TelephonyService {
     return this.store.state.profiles.map((p) => this.profileView(p));
   }
 
+  profileViewV2(profile: StoredProfile): ProfileV2 {
+    return { ...this.profileView(profile), owner: profile.owner };
+  }
+
+  profilesV2(consumer: Consumer): ProfileV2[] {
+    return this.store.state.profiles.filter((p) => this.sees(consumer, p.id)).map((p) => this.profileViewV2(p));
+  }
+
   private requireProfile(id: string): StoredProfile {
     const profile = this.store.profile(id);
     if (!profile) throw new ServiceError(404, 'no-profile', 'No such profile.');
     return profile;
   }
 
-  patchProfile(id: string, patch: z.infer<typeof profilePatchSchema>): Profile {
+  patchProfile(id: string, patch: z.infer<typeof profilePatchV2Schema>): Profile {
+    return this.profileView(this.applyPatch(id, patch));
+  }
+
+  patchProfileV2(id: string, patch: z.infer<typeof profilePatchV2Schema>): ProfileV2 {
+    return this.profileViewV2(this.applyPatch(id, patch));
+  }
+
+  private applyPatch(id: string, patch: z.infer<typeof profilePatchV2Schema>): StoredProfile {
     const profile = this.requireProfile(id);
+    if (patch.owner && !this.config.consumers.some((c) => c.name === patch.owner)) {
+      throw new ServiceError(400, 'no-consumer', 'No consumer has this name.');
+    }
     if (patch.number !== undefined && patch.number !== null) {
       const holder = this.store.profileByNumber(patch.number);
       if (holder && holder.id !== profile.id) throw new ServiceError(409, 'number-taken', 'Another profile already carries this number.');
@@ -854,9 +1008,10 @@ export class TelephonyService {
         void this.cardLock.run(() => this.euicc.nickname(profile.iccid, nickname)).catch((error: unknown) => this.store.journal('card', 'nickname-failed', (error as Error).message));
       }
     }
-    this.store.journal('profile', 'updated', `${label(profile)} by ${patch.updatedBy}`);
+    if (patch.owner !== undefined) profile.owner = patch.owner;
+    this.store.journal('profile', 'updated', `${label(profile)} by ${patch.updatedBy}${patch.owner !== undefined ? `, owner ${patch.owner ?? 'none'}` : ''}`);
     this.store.save();
-    return this.profileView(profile);
+    return profile;
   }
 
   async deleteProfile(id: string, iccidTail: string, updatedBy: string): Promise<void> {
@@ -957,9 +1112,11 @@ export class TelephonyService {
 
   // ---- Views -----------------------------------------------------------------------------------
 
-  hello(): Hello {
+  /** Protocol 1's hello: what the modem and card are doing. */
+  hello(consumer = this.primaryConsumer()): Hello {
+    const holder = this.holder();
     return {
-      protocols: [...SUPPORTED_TELEPHONY_PROTOCOLS],
+      protocols: consumer.protocol1 ? [TELEPHONY_PROTOCOL, TELEPHONY_PROTOCOL_2] : [TELEPHONY_PROTOCOL_2],
       revision: this.config.revision,
       modem: {
         present: Boolean(this.modem),
@@ -971,22 +1128,113 @@ export class TelephonyService {
       card: { present: this.card.present, profiles: this.store.state.profiles.length, freeBytes: this.card.freeBytes },
       activeProfileId: this.activeProfile()?.id ?? null,
       busy: this.busy(),
-      holder: this.holder(),
+      // Protocol 1 knows no sending: an SMS on its way out holds the modem like a check.
+      holder: holder === 'send' ? 'check' : holder,
       stateId: this.store.state.stateId,
       lastEventSeq: this.store.state.eventSeq
     };
   }
 
+  helloV2(consumer: Consumer): HelloV2 {
+    const visible = this.store.state.profiles.filter((p) => this.sees(consumer, p.id)).length;
+    const active = this.activeProfile();
+    return {
+      ...this.hello(consumer),
+      // A consumer learns how many of the card's numbers are its own, and which is active only when it is.
+      card: { present: this.card.present, profiles: visible, freeBytes: consumer.role === 'admin' ? this.card.freeBytes : null },
+      activeProfileId: active && this.sees(consumer, active.id) ? active.id : null,
+      holder: this.holder(),
+      consumer: { name: consumer.name, role: consumer.role }
+    };
+  }
+
+  /** Protocol 1: every message; codes other than WhatsApp's show as `other` (their code is masked all the same). */
   messages(profileId: string | null, limit: number): Message[] {
-    return this.store.state.messages.filter((m) => !profileId || m.profileId === profileId).slice(-limit).reverse();
+    return this.store.state.messages.filter((m) => !profileId || m.profileId === profileId).slice(-limit).reverse()
+      .map((m) => ({ ...m, kind: m.kind === 'code' ? 'other' : m.kind }));
+  }
+
+  messagesV2(consumer: Consumer, profileId: string | null, limit: number): MessageV2[] {
+    return this.store.state.messages
+      .filter((m) => (!profileId || m.profileId === profileId) && this.sees(consumer, m.profileId))
+      .slice(-limit).reverse()
+      .map((m) => ({ ...m, kind: m.kind === 'whatsapp-code' ? 'code' : m.kind }));
   }
 
   calls(profileId: string | null, limit: number): Call[] {
     return this.store.state.calls.filter((c) => !profileId || c.profileId === profileId).slice(-limit).reverse();
   }
 
+  callsV2(consumer: Consumer, profileId: string | null, limit: number): Call[] {
+    return this.store.state.calls.filter((c) => (!profileId || c.profileId === profileId) && this.sees(consumer, c.profileId))
+      .slice(-limit).reverse();
+  }
+
   events(since: number, limit: number): TelephonyEvent[] {
     return this.store.state.events.filter((e) => e.seq > since).slice(0, limit);
+  }
+
+  /** A consumer sees events about its own numbers, and the modem's and card's. */
+  eventsV2(consumer: Consumer, since: number, limit: number): TelephonyEvent[] {
+    // A code on a profile the service does not know is the admins' (only they watch for one there).
+    const shared = (e: TelephonyEvent) => e.profileId === null && (consumer.role === 'admin' || e.kind !== 'unsolicited-code');
+    return this.store.state.events.filter((e) => e.seq > since && (shared(e) || this.sees(consumer, e.profileId)))
+      .slice(0, limit);
+  }
+
+  // ---- Sending ---------------------------------------------------------------------------------
+
+  /** One SMS from a profile the consumer may use, queued like a lease: the profile becomes active to send it. */
+  send(consumer: Consumer, input: { profileId: string; to: string; text: string }): Outbox {
+    const profile = this.store.profile(input.profileId);
+    if (!profile || !this.sees(consumer, profile.id)) throw new ServiceError(404, 'no-profile', 'No such profile.');
+    try {
+      encodeSubmit(input.to, input.text);
+    } catch (error) {
+      throw new ServiceError(400, 'invalid-sms', error instanceof PduError ? error.message : 'The SMS cannot be encoded.');
+    }
+    const now = this.clock().getTime();
+    const recent = (this.sendTimes.get(consumer.name) ?? []).filter((t) => now - t < 60 * 60_000);
+    if (recent.length >= consumer.sendsPerHour) {
+      throw new ServiceError(429, 'send-limit', `This consumer may send ${consumer.sendsPerHour} SMS an hour.`);
+    }
+    this.sendTimes.set(consumer.name, [...recent, now]);
+    const created = this.clock().toISOString();
+    const job: Outbox & { consumer: string } = {
+      id: randomUUID(), profileId: profile.id, state: 'queued', reference: null, error: null, createdAt: created, updatedAt: created,
+      consumer: consumer.name
+    };
+    this.outbox.set(job.id, job);
+    const set = (patch: Partial<Outbox>) => Object.assign(job, patch, { updatedAt: this.clock().toISOString() });
+    // While a lease holds this very profile, the SMS goes now (the AT channel takes one command at a time): a consumer
+    // that must text a keyword to get its code sends it from inside the lease that waits for the code.
+    const held = this.activeProfile()?.id === profile.id && this.simReady
+      && [...this.leases.values()].some((l) => l.state === 'ready' && !l.finishedAt && l.profileId === profile.id);
+    this.store.journal('send', 'queued', `${label(profile)} for ${consumer.name}${held ? ', within a lease' : ''}`);
+    const work = async (signal?: AbortSignal) => {
+      if (signal) await this.activate(profile, signal);
+      set({ state: 'sending' });
+      const reference = await this.requireModem().sendSms(input.to, input.text);
+      if (reference < 0) throw new Error('The network did not accept the SMS.');
+      set({ state: 'sent', reference });
+      this.store.journal('send', 'sent', `${label(profile)} for ${consumer.name}`);
+    };
+    void (held ? work() : this.enqueue('send', work)).catch((error: unknown) => {
+      set({ state: 'failed', error: redactNumbers((error as Error).message).slice(0, 300) });
+      this.store.journal('send', 'failed', (error as Error).message);
+    });
+    return this.outboxView(job);
+  }
+
+  sendState(consumer: Consumer, id: string): Outbox {
+    const job = this.outbox.get(id);
+    if (!job || job.consumer !== consumer.name) throw new ServiceError(404, 'no-send', 'No such SMS.');
+    return this.outboxView(job);
+  }
+
+  private outboxView(job: Outbox & { consumer: string }): Outbox {
+    const { consumer: _consumer, ...view } = job;
+    return view;
   }
 
   /** For tests: the queue is empty and nothing runs. */

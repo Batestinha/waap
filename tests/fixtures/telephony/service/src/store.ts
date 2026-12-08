@@ -7,6 +7,7 @@ import {
   carrierIdSchema,
   carrierRuleBodySchema,
   carrierRuleSchema,
+  consumerNameSchema,
   eventSchema,
   messageSchema,
   networkSchema,
@@ -18,7 +19,7 @@ import {
   type CarrierRule,
   type CarrierRuleBody,
   type TelephonyEvent
-} from '../../telephony-protocol/src';
+} from '../../protocol/src';
 
 /**
  * The sidecar's memory between restarts, one JSON file in the state volume, written whole and
@@ -50,9 +51,15 @@ const storedProfileSchema = z.object({
   lastRetentionTryAt: z.string().datetime().nullable(),
   retentionDetail: z.string().max(300).nullable(),
   /** When each warning was last raised, so a daily check does not repeat it every visit. */
-  warnedAt: z.record(z.string(), z.string().datetime())
+  warnedAt: z.record(z.string(), z.string().datetime()),
+  /** The consumer that owns the number (protocol 2), or null: only admins see and use it. */
+  owner: consumerNameSchema.nullable().default(null)
 });
 export type StoredProfile = z.infer<typeof storedProfileSchema>;
+
+/** As protocol 1's message, plus `code`: an SMS that carried another code than WhatsApp's (masked too). */
+const storedMessageSchema = messageSchema.extend({ kind: z.enum(['whatsapp-code', 'code', 'carrier', 'other']) }).strict();
+export type StoredMessage = z.infer<typeof storedMessageSchema>;
 
 const stateSchema = z.object({
   version: z.literal(1),
@@ -60,7 +67,7 @@ const stateSchema = z.object({
   stateId: z.string().uuid().default(() => randomUUID()),
   profiles: z.array(storedProfileSchema),
   carriers: z.array(carrierRuleSchema),
-  messages: z.array(messageSchema),
+  messages: z.array(storedMessageSchema),
   calls: z.array(callSchema),
   events: z.array(eventSchema),
   eventSeq: z.number().int().min(0)
@@ -72,7 +79,7 @@ const KEEP_CALLS = 500;
 const KEEP_EVENTS = 1000;
 
 export function profileIdOf(iccid: string): string {
-  return `p${createHash('sha256').update(`wabp-telephony-profile:${iccid}`).digest('hex').slice(0, 12)}`;
+  return `p${createHash('sha256').update(`telephony-profile:${iccid}`).digest('hex').slice(0, 12)}`;
 }
 
 export function newProfile(iccid: string, now: Date): StoredProfile {
@@ -98,7 +105,8 @@ export function newProfile(iccid: string, now: Date): StoredProfile {
     retentionFailures: 0,
     lastRetentionTryAt: null,
     retentionDetail: null,
-    warnedAt: {}
+    warnedAt: {},
+    owner: null
   };
 }
 

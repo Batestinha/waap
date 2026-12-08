@@ -3,10 +3,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { carrierRuleBodySchema, type CarrierRuleBody } from '../packages/telephony-protocol/src';
-import { createTelephonyServer, listen } from '../packages/telephony/src/server';
-import { DEFAULT_CONFIG, TelephonyService } from '../packages/telephony/src/service';
-import { StateStore } from '../packages/telephony/src/store';
-import { deliverPdu, FakeCard, FakeModem } from '../packages/telephony/test/fakes';
+import { createTelephonyServer, listen } from './fixtures/telephony/service/src/server';
+import { DEFAULT_CONFIG, TelephonyService } from './fixtures/telephony/service/src/service';
+import { StateStore } from './fixtures/telephony/service/src/store';
+import { deliverPdu, FakeCard, FakeModem } from './fixtures/telephony/service/test/fakes';
 import { TelephonyClient, TelephonyRequestError, TelephonyUnavailableError } from '../src/platform/telephony/client';
 import { TelephonyManagementService } from '../src/platform/operatorConsole/telephonyManagement';
 import { classifyNotificationAudit } from '../src/platform/operatorConsole/notificationPolicy';
@@ -30,7 +30,10 @@ function rule(patch: Partial<CarrierRuleBody> = {}): CarrierRuleBody {
   });
 }
 
-/** The real sidecar (packages/telephony) on a Unix socket, with the scripted modem and card of its own tests. */
+/**
+ * The real telephony service (Batestinha/telephony, copied into tests/fixtures/telephony) on a Unix socket, with the
+ * scripted modem and card of its own tests.
+ */
 async function sidecar(): Promise<{ socket: string; modem: FakeModem; dir: string }> {
   const dir = mkdtempSync(path.join(tmpdir(), 'wabp-telephony-console-'));
   const card = new FakeCard();

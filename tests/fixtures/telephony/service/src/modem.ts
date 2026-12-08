@@ -1,4 +1,4 @@
-import type { Network } from '../../telephony-protocol/src';
+import type { Network } from '../../protocol/src';
 import { AtChannel, AtError, quote } from './at';
 import { alphabetOf, encodeSubmit } from './pdu';
 
