@@ -1,5 +1,5 @@
 [Unit]
-Description=Silver Rabbit: check the template library for changes every 6 hours
+Description=WABP primary device: check Silver Rabbit's template library for changes every 6 hours
 
 [Timer]
 OnCalendar=*-*-* 00/6:20:00

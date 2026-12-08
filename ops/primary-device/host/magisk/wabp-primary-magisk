@@ -1,33 +1,23 @@
 #!/usr/bin/python3 -I
+"""Magisk in the primary device's Android, and the Zygisk and Silver Rabbit modules
+(ops/primary-device/host/silver-rabbit/README.md).
+
+Every change restarts Android with the sidecar stopped, as wabp-primary-backup does, and only while the device is
+free: the sidecar runs and is not running a step of its own, and the host is not under I/O pressure.
+"""
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import pathlib
 import shutil
+import socket
 import subprocess
 import sys
 import time
 import zipfile
 
-
-def read_env_file(path):
-    try:
-        lines = pathlib.Path(path).read_text().splitlines()
-    except OSError:
-        return
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith('#') or '=' not in line:
-            continue
-        key, value = line.split('=', 1)
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
-            value = value[1:-1]
-        os.environ.setdefault(key.strip(), value)
-
-
-read_env_file('/etc/waydroid-headless/backup.env')
 
 WAYDROID = pathlib.Path('/var/lib/waydroid')
 OVERLAY = WAYDROID / 'overlay'
@@ -35,15 +25,16 @@ FILES = OVERLAY / 'system/etc/waydroid-magisk'
 FILES_IN_ANDROID = '/system/etc/waydroid-magisk'
 RC = OVERLAY / 'system/etc/init/waydroid-magisk.rc'
 ROOTFS = WAYDROID / 'rootfs'
-DATA = pathlib.Path(os.environ.get('WAYDROID_HEADLESS_DATA_PARENT',
-                                   '/var/lib/waydroid-headless/.local/share/waydroid')) / 'data'
-STATE = pathlib.Path(os.environ.get('WAYDROID_HEADLESS_MAGISK_STATE', '/var/lib/waydroid-headless-magisk'))
-IN_USE = os.environ.get('WAYDROID_HEADLESS_IN_USE', '')
-IO_PRESSURE_MAX = os.environ.get('WAYDROID_HEADLESS_IO_PRESSURE_MAX', '5')
-DRIVERS = os.environ.get('WAYDROID_HEADLESS_DRIVER_UNITS', '').split()
-BACKUP = os.environ.get('WAYDROID_HEADLESS_BACKUP', '/usr/local/libexec/waydroid-headless-backup')
+DATA = pathlib.Path(os.environ.get('WABP_PRIMARY_DATA_PARENT', '/var/lib/wabp-primary/.local/share/waydroid')) / 'data'
+STATE = pathlib.Path(os.environ.get('WABP_PRIMARY_MAGISK_STATE', '/var/lib/wabp-primary-magisk'))
+PRESSURE = os.environ.get('WABP_PRESSURE_STATE', '/run/topomare/pressure-state.json')
+IPC_VOLUME = os.environ.get('WABP_PRIMARY_IPC_VOLUME', 'whatsapp-bot-platform_primary-device-ipc')
+BACKUP = os.environ.get('WABP_PRIMARY_BACKUP', '/usr/local/libexec/wabp-primary-backup')
 HERE = pathlib.Path(__file__).resolve().parent
-ANDROID = ['waydroid-headless-session.service', 'waydroid-container.service']
+ANDROID = ['wabp-primary-session.service', 'waydroid-container.service']
+# The sidecar drives the device: it stops before Android and starts after it, as for a backup.
+SIDECAR = 'topomare-wabp-primary-device.service'
+DRIVERS = [SIDECAR]
 APP = 'com.topjohnwu.magisk'
 SHELL_UID = 2000
 BOOT_TIMEOUT = 240
@@ -106,26 +97,52 @@ def android_running():
     return subprocess.run(['systemctl', 'is-active', '--quiet', 'waydroid-container.service']).returncode == 0
 
 
-def io_pressure():
+def sidecar_get(path):
+    """GET on the sidecar's socket: (status, parsed body or None). As in wabp-primary-backup."""
+    mountpoint = subprocess.run(['docker', 'volume', 'inspect', '-f', '{{.Mountpoint}}', IPC_VOLUME],
+                                check=True, capture_output=True, text=True).stdout.strip()
+    sock_path = pathlib.Path(mountpoint) / 'primary-device.sock'
+
+    class Connection(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.settimeout(30)
+            self.sock.connect(str(sock_path))
+
+    connection = Connection('localhost')
     try:
-        for line in pathlib.Path('/proc/pressure/io').read_text().splitlines():
-            if line.startswith('full '):
-                return float(dict(field.split('=') for field in line.split()[1:])['avg10'])
-    except (OSError, KeyError, ValueError):
-        pass
-    return None
+        connection.request('GET', path)
+        response = connection.getresponse()
+        body = response.read().decode()
+    finally:
+        connection.close()
+    try:
+        return response.status, json.loads(body)
+    except ValueError:
+        return response.status, None
 
 
 def in_use():
-    if IO_PRESSURE_MAX:
-        pressure = io_pressure()
-        if pressure is not None and pressure >= float(IO_PRESSURE_MAX):
-            return f'host I/O pressure (full avg10 {pressure})'
-    if IN_USE:
-        done = subprocess.run(IN_USE, shell=True, capture_output=True, text=True)
-        if done.returncode != 0:
-            reason = (done.stdout.strip() or done.stderr.strip() or f'exit {done.returncode}').splitlines()[0]
-            return f'in use: {reason}'
+    """Why Android should not be restarted now, or None (the same reasons as wabp-primary-backup's)."""
+    if PRESSURE and pathlib.Path(PRESSURE).exists():
+        try:
+            state = json.loads(pathlib.Path(PRESSURE).read_text())
+        except (OSError, ValueError) as error:
+            return f'the host pressure state {PRESSURE} is unreadable ({error.__class__.__name__})'
+        if state.get('ioFullAvg10', 0) >= 5 or state.get('consecutiveIoSamples') or state.get('emergencyMode'):
+            return f"host I/O pressure (io10 {state.get('ioFullAvg10')}, streak {state.get('consecutiveIoSamples')})"
+    if subprocess.run(['systemctl', 'is-active', '--quiet', SIDECAR]).returncode != 0:
+        return 'the sidecar is stopped: someone is driving the device by hand'
+    try:
+        status, hello = sidecar_get('/hello')
+        if status != 200 or not isinstance(hello, dict):
+            return f'the sidecar answers {status}'
+        # A person in the console's viewport also makes the sidecar busy; only its own steps hold this up.
+        holder = hello.get('holder', 'journey' if hello.get('busy') else None)
+        if holder == 'journey':
+            return 'the sidecar is running a step'
+    except (OSError, subprocess.CalledProcessError) as error:
+        return f'the sidecar does not answer ({error.__class__.__name__})'
     return None
 
 
@@ -171,8 +188,9 @@ def magisk_problem(code):
 
 
 def shell_root(grant):
-    sql = (f'REPLACE INTO policies (uid,policy,until,logging,notification) VALUES({SHELL_UID},2,0,0,0)' if grant
-           else f'DELETE FROM policies WHERE uid={SHELL_UID}')
+    """Magisk's su policy for the shell user (adb, which the sidecar uses): allow (2) or deny (1), never the
+    default, which would ask in an app that is not there."""
+    sql = f'REPLACE INTO policies (uid,policy,until,logging,notification) VALUES({SHELL_UID},{2 if grant else 1},0,0,0)'
     out = android(f'{TMP}/magisk --sqlite "{sql}" && echo SQL-OK')
     if 'SQL-OK' not in out:
         raise RuntimeError(f'magisk --sqlite failed: {out!r}')
@@ -186,8 +204,6 @@ def shell_root(grant):
 
 def start_all():
     subprocess.run(['systemctl', 'start', ANDROID[0]])
-    if not DRIVERS:
-        return
     subprocess.run(['systemctl', 'start', *DRIVERS])
     deadline = time.monotonic() + DRIVER_TIMEOUT
     while time.monotonic() < deadline:
@@ -200,9 +216,8 @@ def start_all():
 
 
 def restart_android(change):
-    log(f'stopping Android at {time.strftime("%H:%M:%S", time.gmtime())}Z')
-    if DRIVERS:
-        run('systemctl', 'stop', *DRIVERS)
+    log(f'stopping the sidecar and Android at {time.strftime("%H:%M:%S", time.gmtime())}Z')
+    run('systemctl', 'stop', *DRIVERS)
     run('systemctl', 'stop', *ANDROID)
     if rootfs_mounted():
         run('systemctl', 'start', ANDROID[0])
@@ -289,8 +304,7 @@ def install(args):
             problem = restart_android(put_files_in)
             failed = problem or magisk_problem(code)
             if failed is None:
-                if args.shell_root:
-                    shell_root(True)
+                shell_root(args.shell_root)
                 if args.with_app:
                     out = android(f'pm install --user 0 -r {FILES_IN_ANDROID}/magisk.apk', timeout=120)
                     if 'Success' not in out:
@@ -567,7 +581,7 @@ def module_install(args):
         if kind == 'silver_rabbit':
             save_silver_rabbit_config()
             restore_silver_rabbit_config()
-        staged = STAGING / f'waydroid-headless-{module_id}.zip'
+        staged = STAGING / f'wabp-primary-{module_id}.zip'
         write(staged, data, 0o644)
         try:
             out = android(f'{TMP}/magisk --install-module /data/local/tmp/{staged.name} 2>&1; echo "EXIT=$?"',
@@ -652,12 +666,16 @@ def module_remove(args):
 def main():
     if os.geteuid() != 0:
         raise SystemExit('run as root')
-    parser = argparse.ArgumentParser(description="Roots Waydroid's Android with Magisk, from Waydroid's system overlay.")
+    parser = argparse.ArgumentParser(description="Roots the primary device's Android with Magisk, from Waydroid's system overlay, "
+                                                 "for the Zygisk and Silver Rabbit modules.")
     sub = parser.add_subparsers(dest='command', required=True)
     i = sub.add_parser('install')
     i.add_argument('--apk', required=True)
     i.add_argument('--with-app', action='store_true')
-    i.add_argument('--no-shell-root', dest='shell_root', action='store_false')
+    # The sidecar drives Android over adb as the shell user: root for that user would be root for the sidecar's
+    # container. Nothing here needs it (this tool works through `waydroid shell`), so it is asked for.
+    i.add_argument('--shell-root', dest='shell_root', action='store_true',
+                   help='let the shell user (adb, so the sidecar) become root with su; not needed')
     i.add_argument('--dry-run', action='store_true')
     r = sub.add_parser('remove')
     r.add_argument('--purge', action='store_true')
@@ -665,7 +683,7 @@ def main():
     sub.add_parser('status')
     s = sub.add_parser('shell-root')
     s.add_argument('state', choices=['on', 'off'])
-    m = sub.add_parser('module', help='a Zygisk, then Silver Rabbit, as Magisk modules (see silver-rabbit/README.md)')
+    m = sub.add_parser('module', help='a Zygisk, then Silver Rabbit, as Magisk modules (see host/silver-rabbit/README.md)')
     msub = m.add_subparsers(dest='module_command', required=True)
     mi = msub.add_parser('install')
     mi.add_argument('--zip', required=True, help='a Zygisk release zip this tool knows, or a Silver Rabbit build')

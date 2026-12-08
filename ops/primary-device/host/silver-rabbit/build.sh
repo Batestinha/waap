@@ -59,7 +59,7 @@ note = f'''Silver Rabbit is a modified version of the program named in NOTICES, 
 under the GNU General Public License version 3 or later (see LICENSE). Its copyright notice is in
 NOTICES and stays with every copy.
 
-Changes, made by waydroid-headless on 2026-12-07:
+Changes, made for WABP's primary device in December 2026:
 - renamed: module id silver_rabbit, data in /data/adb/silver_rabbit;
 - built for x86_64 and x86 (zygisk/x86_64.so, zygisk/x86.so), with the property-backend decoder, which reads AArch64
   machine code, turned off there so that the existing in-place copy-on-write fallback is used;
@@ -70,7 +70,7 @@ Changes, made by waydroid-headless on 2026-12-07:
   namespace of its own, mapped over its existing ones too, with the properties that tell of
   Waydroid or LineageOS removed; Build.TYPE, TAGS, HOST, USER and TIME follow its properties;
 - each spoofed app's identity is its device and its exit (a WireGuard tunnel on the host, which
-  waydroid-headless's silver-rabbit-net brings up), recorded together in random.json; the
+  the host's silver-rabbit-net brings up), recorded together in random.json; the
   companion routes the app's uid into its exit before the app starts, and an app whose exit
   cannot be given does not start;
 - each identity also sees a machine of its own, set up in its app's process before the app runs:
@@ -80,7 +80,7 @@ Changes, made by waydroid-headless on 2026-12-07:
 - the arm64 library and the WebUI are left out.
 
 Corresponding source: commit {commit} of the original program, with
-{", ".join(patches.split())} from waydroid-headless/silver-rabbit applied.
+{", ".join(patches.split())} from WABP's ops/primary-device/host/silver-rabbit applied.
 '''
 skip = {'.gitignore', 'zygisk/arm64-v8a.so'}
 with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as out:

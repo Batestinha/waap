@@ -2,7 +2,7 @@
 """Silver Rabbit's exits: every identity (an app's device and its IP address together) leaves
 through a WireGuard exit of its own.
 
-- The exits are wg-quick configs in /etc/waydroid-headless/silver-rabbit-exits/<name>.conf. This
+- The exits are wg-quick configs in /etc/topomare/wabp/silver-rabbit-exits/<name>.conf. This
   daemon brings each up on the host as srx<slot>, never inside Android, so Android shows no VPN.
 - Android's companion (Silver Rabbit) gives an app its exit at its first start, records it in
   random.json with the app's device, and routes the app's uid (and the DNS Android sends for it)
@@ -32,31 +32,12 @@ except ImportError:
     raise SystemExit('this needs Python 3.11 or later (tomllib)')
 
 
-def read_env_file(path):
-    try:
-        lines = pathlib.Path(path).read_text().splitlines()
-    except OSError:
-        return
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith('#') or '=' not in line:
-            continue
-        key, value = line.split('=', 1)
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
-            value = value[1:-1]
-        os.environ.setdefault(key.strip(), value)
-
-
-read_env_file('/etc/waydroid-headless/backup.env')
-
-DATA = pathlib.Path(os.environ.get('WAYDROID_HEADLESS_DATA_PARENT',
-                                   '/var/lib/waydroid-headless/.local/share/waydroid')) / 'data'
+DATA = pathlib.Path(os.environ.get('WABP_PRIMARY_DATA_PARENT', '/var/lib/wabp-primary/.local/share/waydroid')) / 'data'
 SILVER_RABBIT = DATA / 'adb/silver_rabbit/config'
 IDENTITIES = SILVER_RABBIT / 'random.json'
 IDENTITIES_LOCK = SILVER_RABBIT / 'random.lock'
 PUBLISHED = SILVER_RABBIT / 'exits.json'
-ETC = pathlib.Path(os.environ.get('SILVER_RABBIT_NET_ETC', '/etc/waydroid-headless'))
+ETC = pathlib.Path(os.environ.get('SILVER_RABBIT_NET_ETC', '/etc/topomare/wabp'))
 CONFIG = ETC / 'silver-rabbit-net.toml'
 EXITS = ETC / 'silver-rabbit-exits'
 STATE = pathlib.Path(os.environ.get('SILVER_RABBIT_NET_STATE', '/var/lib/silver-rabbit-net/state.json'))
@@ -89,7 +70,7 @@ RETURN_PREF = 8999
 # only for the host's network namespace, not for Android's, so they are loaded up front.
 MODULES = ('wireguard', 'nft_chain_nat', 'nft_nat', 'nft_masq', 'nft_reject_inet', 'nft_ct')
 INTERVAL = 15
-SETTINGS = {'enabled': True, 'when_full': 'refuse', 'system': 'block', 'identity_net': '192.168.241.0/24'}
+SETTINGS = {'enabled': True, 'when_full': 'refuse', 'system': 'block', 'identity_net': '10.254.241.0/24'}
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
 KEY = re.compile(r'[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=')
 CONFIG_EXAMPLE = '''# Silver Rabbit's exits: every identity (an app's device and its IP address) leaves through a
@@ -106,8 +87,9 @@ when_full = "refuse"
 # or the name of an exit kept for it alone.
 system = "block"
 
-# Addresses that tell the host which exit Android meant; any private /24 that is not in use.
-identity_net = "192.168.241.0/24"
+# Addresses that tell the host which exit Android meant; any private /24 that is not in use. The
+# primary device's host gives Docker 192.168.0.0/16 and 172.16.0.0/12, and Waydroid 10.254.240.0/24.
+identity_net = "10.254.241.0/24"
 '''
 
 
@@ -167,7 +149,7 @@ def settings():
     try:
         net = ipaddress.IPv4Network(result['identity_net'])
     except (ValueError, TypeError):
-        raise ValueError('identity_net is an IPv4 network such as "192.168.241.0/24"') from None
+        raise ValueError('identity_net is an IPv4 network such as "10.254.241.0/24"') from None
     if net.prefixlen > 24 or not net.is_private:
         raise ValueError('identity_net is a private network of at least 254 addresses (a /24 or larger)')
     result['identity_net'] = net

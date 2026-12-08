@@ -318,7 +318,7 @@ index f619a1f..9a1c042 100644
 -            let mut response = CompanionResponse::ok();
 -            response.spec = crate::spec::lookup_first(&request.keys);
 +            // Its identity: the device config.toml names, else a random one for a user app,
-+            // and its exit (waydroid-headless).
++            // and its exit (WABP primary device).
 +            let configured = crate::spec::lookup_first(&request.keys);
 +            let response = match crate::random::spec_for(&request.keys, request.uid, configured) {
 +                Ok(given) => {
@@ -343,7 +343,7 @@ index f619a1f..9a1c042 100644
  #[derive(Serialize, Deserialize, Debug)]
  pub struct SpecRequest {
      pub keys: Vec<String>,
-+    /// The app's uid, which its exit's rules are for (waydroid-headless).
++    /// The app's uid, which its exit's rules are for (WABP primary device).
 +    #[serde(default)]
 +    pub uid: Option<u32>,
  }
@@ -357,7 +357,7 @@ index f619a1f..9a1c042 100644
 +    #[serde(default)]
 +    pub strict: bool,
 +    /// `GetSpec`: what the module does to the app's process so that it shares nothing with
-+    /// other identities (waydroid-headless).
++    /// other identities (WABP primary device).
 +    #[serde(default)]
 +    pub isolation: Option<crate::isolate::Isolation>,
  }
@@ -432,7 +432,7 @@ index 0000000..cbc2951
 --- /dev/null
 +++ b/src/exits.rs
 @@ -0,0 +1,445 @@
-+//! Each identity's exit (waydroid-headless): the WireGuard tunnel on the host that a spoofed
++//! Each identity's exit (WABP primary device): the WireGuard tunnel on the host that a spoofed
 +//! app's traffic leaves through, so that its identity is a device and an IP address together.
 +//!
 +//! - `silver-rabbit-net`, on the host, brings the exits up, routes each exit's table in
@@ -885,7 +885,7 @@ index 45ee9f6..52e1c4c 100644
      Ok(())
  }
  
-+/// The `Build` fields whose values come from properties only (waydroid-headless): TYPE and TAGS
++/// The `Build` fields whose values come from properties only (WABP primary device): TYPE and TAGS
 +/// (from the fingerprint), HOST, USER and TIME, set from the app's final property map so Java
 +/// agrees with native reads.
 +pub fn hook_build_extras(
@@ -947,7 +947,7 @@ index 45ee9f6..52e1c4c 100644
      Ok(())
  }
 +
-+/// Java's `os.version`, the kernel version (waydroid-headless): Android computes it in zygote and
++/// Java's `os.version`, the kernel version (WABP primary device): Android computes it in zygote and
 +/// refuses `System.setProperty` for it, so it is changed in the table of unchangeable properties.
 +pub fn set_os_version(env: &mut EnvUnowned, release: &str) -> anyhow::Result<()> {
 +    let applied = env
@@ -978,7 +978,7 @@ index 0000000..94cd45b
 --- /dev/null
 +++ b/src/isolate.rs
 @@ -0,0 +1,818 @@
-+//! Nothing shared between identities (waydroid-headless): what an identity's app sees of the
++//! Nothing shared between identities (WABP primary device): what an identity's app sees of the
 +//! machine it runs on is its own.
 +//!
 +//! Android lets every app read things that are the same for every app on one device, and Waydroid
@@ -1918,7 +1918,7 @@ index cb70ccc..188454b 100644
                  );
              }
  
-+            // waydroid-headless: private copies of the property files and build.prop files,
++            // WABP primary device: private copies of the property files and build.prop files,
 +            // mounted for this app alone and mapped over its own, so that arm64 code under
 +            // Houdini, programs it runs and file reads see the same values, deletions included
 +            // (src/private_props.rs). They also replace what the in-process patch missed.
@@ -1947,7 +1947,7 @@ index cb70ccc..188454b 100644
              warn!("Unreadable-context property synth failed: {e:#}");
          }
  
-+        // waydroid-headless: what the app sees of the machine is its identity's alone: its
++        // WABP primary device: what the app sees of the machine is its identity's alone: its
 +        // network, hostname, boot, kernel, processor and memory, and a /proc and /sys without
 +        // the machine's own (src/isolate.rs). An app that should have it does not start without.
 +        if let Some(isolation) = &isolation {
@@ -2035,7 +2035,7 @@ index 0000000..070a86b
 --- /dev/null
 +++ b/src/private_props.rs
 @@ -0,0 +1,414 @@
-+//! Private property files for each spoofed app (waydroid-headless).
++//! Private property files for each spoofed app (WABP primary device).
 +//!
 +//! The in-process copy-on-write patch only reaches the property areas this process has
 +//! mapped already. Whatever maps the property files afresh would read the real values: arm64
@@ -2455,7 +2455,7 @@ index 0000000..6612676
 --- /dev/null
 +++ b/src/random.rs
 @@ -0,0 +1,686 @@
-+//! Every spoofed app's identity (waydroid-headless): its device, a random one for every user
++//! Every spoofed app's identity (WABP primary device): its device, a random one for every user
 +//! app that config.toml does not name, and its exit (see [`crate::exits`]).
 +//!
 +//! The companion picks both while the app's first process is still in zygote, before any of

@@ -24,27 +24,8 @@ except ImportError:
     raise SystemExit('this needs Python 3.11 or later (tomllib)')
 
 
-def read_env_file(path):
-    try:
-        lines = pathlib.Path(path).read_text().splitlines()
-    except OSError:
-        return
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith('#') or '=' not in line:
-            continue
-        key, value = line.split('=', 1)
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
-            value = value[1:-1]
-        os.environ.setdefault(key.strip(), value)
-
-
-read_env_file('/etc/waydroid-headless/backup.env')
-
-DATA = pathlib.Path(os.environ.get('WAYDROID_HEADLESS_DATA_PARENT',
-                                   '/var/lib/waydroid-headless/.local/share/waydroid')) / 'data'
-IO_PRESSURE_MAX = os.environ.get('WAYDROID_HEADLESS_IO_PRESSURE_MAX', '5')
+DATA = pathlib.Path(os.environ.get('WABP_PRIMARY_DATA_PARENT', '/var/lib/wabp-primary/.local/share/waydroid')) / 'data'
+PRESSURE = os.environ.get('WABP_PRESSURE_STATE', '/run/topomare/pressure-state.json')
 REPO = os.environ.get('SILVER_RABBIT_TEMPLATES_REPO', 'Seyud/device_faker_config')
 BRANCH = os.environ.get('SILVER_RABBIT_TEMPLATES_BRANCH', 'main')
 MODULE = DATA / 'adb/modules/silver_rabbit'
@@ -84,7 +65,7 @@ FORMAT = 1
 MAX_FILE = 64 * 1024
 MAX_TOTAL = 16 * 1024 * 1024
 MAX_FILES = 5000
-USER_AGENT = 'waydroid-headless'
+USER_AGENT = 'silver-rabbit-templates'
 USE_EXAMPLE = '''# Templates from the library to use, by name, each with the apps it applies to.
 # The library is ../library/templates/<category>/<brand>/<name>.toml; silver-rabbit-templates
 # keeps it up to date and copies the templates named here into config.toml, with these apps
@@ -119,12 +100,13 @@ def log(message):
 
 
 def io_pressure():
+    """Why the host is too busy for a download now (its pressure state, as the backups read it), or None."""
     try:
-        for line in pathlib.Path('/proc/pressure/io').read_text().splitlines():
-            if line.startswith('full '):
-                return float(dict(field.split('=') for field in line.split()[1:])['avg10'])
-    except (OSError, KeyError, ValueError):
-        pass
+        state = json.loads(pathlib.Path(PRESSURE).read_text()) if PRESSURE else {}
+    except (OSError, ValueError):
+        return None
+    if state.get('ioFullAvg10', 0) >= 5 or state.get('consecutiveIoSamples') or state.get('emergencyMode'):
+        return f"host I/O pressure (io10 {state.get('ioFullAvg10')}, streak {state.get('consecutiveIoSamples')})"
     return None
 
 
@@ -760,11 +742,10 @@ def sync(args):
     if not MODULE.is_dir() or not HOME.is_dir():
         log('Silver Rabbit is not installed here: nothing to sync')
         return 0
-    if IO_PRESSURE_MAX:
-        pressure = io_pressure()
-        if pressure is not None and pressure >= float(IO_PRESSURE_MAX):
-            log(f'not now: host I/O pressure (full avg10 {pressure})')
-            return 0
+    pressure = io_pressure()
+    if pressure:
+        log(f'not now: {pressure}')
+        return 0
     try:
         commit, date = latest_commit()
         source = json.loads(SOURCE.read_text()) if SOURCE.is_file() else {}

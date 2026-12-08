@@ -1,11 +1,11 @@
 [Unit]
-Description=Silver Rabbit: update the template library if it changed, and apply use.toml
+Description=WABP primary device: update Silver Rabbit's template library if it changed, and apply use.toml
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=oneshot
-EnvironmentFile=-/etc/waydroid-headless/backup.env
+Environment=WABP_PRESSURE_STATE=/run/topomare/pressure-state.json
 ExecStart=/usr/local/libexec/silver-rabbit-templates sync
 TimeoutStartSec=10min
 Nice=10
