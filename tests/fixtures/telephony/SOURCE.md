@@ -5,7 +5,7 @@ consumer. These files are copied from it, unchanged, so `tests/telephony.test.ts
 client (`src/platform/telephony/client.ts`) against the real service, with the service's own scripted modem and
 card (`service/test/fakes.ts`).
 
-- Source: `Batestinha/telephony` at `81ed324a51f87f84daf909938ad239522ed70529`
+- Source: `Batestinha/telephony` at `9f99a20ed5367000ec80ef836fe56194b01be50d` (protocol 2, #1)
 - Copied: `protocol/src/index.ts`, `service/src/` (without `main.ts`, the process entry point), `service/test/fakes.ts`
 
 They are test code only: the console imports its own copy of the protocol, `packages/telephony-protocol`, which
@@ -15,7 +15,7 @@ update the commit above:
 ```sh
 rev=<commit>; src=<checkout of Batestinha/telephony>
 git -C "$src" show "$rev:protocol/src/index.ts" > tests/fixtures/telephony/protocol/src/index.ts
-for f in at euicc modem otp pdu retention server service store; do
+for f in at consumers euicc modem otp pdu retention server service store; do
   git -C "$src" show "$rev:service/src/$f.ts" > "tests/fixtures/telephony/service/src/$f.ts"
 done
 git -C "$src" show "$rev:service/test/fakes.ts" > tests/fixtures/telephony/service/test/fakes.ts

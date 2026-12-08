@@ -441,6 +441,127 @@ export const routes = {
   runRetention: { method: 'POST', path: '/retention/:id/run', request: retentionRunSchema, response: profileSchema }
 } as const;
 
+// ---- Protocol 2: consumers, owned numbers, code leases, sending -----------------------------------
+//
+// Served under /v2 on every consumer's socket. A request's consumer is the socket it came in on:
+// nothing in a request names one. Protocol 1 (the routes above) stays on sockets whose consumer
+// has `protocol1` (an admin), with its WhatsApp-shaped leases and messages unchanged.
+
+export const TELEPHONY_PROTOCOL_2 = 2;
+export const V2_PREFIX = '/v2';
+
+export const consumerNameSchema = z.string().regex(/^[a-z][a-z0-9-]{1,31}$/, 'a-z, 0-9 and -, starting with a letter');
+/** `admin`: the card, carrier rules, owners and every number. `consumer`: only the numbers it owns. */
+export const consumerRoleSchema = z.enum(['admin', 'consumer']);
+export type ConsumerRole = z.infer<typeof consumerRoleSchema>;
+
+/**
+ * What a code lease waits for. `preset: whatsapp` is WhatsApp's and WhatsApp Business's code (protocol 1's
+ * registration lease). Otherwise an SMS counts when its sender is one of `senders` (as the SMS names it, a name or
+ * digits; case ignored) and `pattern` finds the code in its text: the named group `code`, else the first group,
+ * else the whole match. Without a pattern, a code is 4 to 8 digits, optionally split once by a dash or a space.
+ * Without senders, any sender counts.
+ */
+export const codeExpectSchema = z.object({
+  preset: z.enum(['whatsapp']).optional(),
+  senders: z.array(z.string().trim().min(1).max(32)).min(1).max(10).optional(),
+  pattern: z.string().min(1).max(200).refine(compiles, 'Not a valid regular expression.').optional()
+}).strict()
+  .refine((e) => e.preset !== undefined || e.senders !== undefined || e.pattern !== undefined, 'Name a preset, senders or a pattern.')
+  .refine((e) => e.preset === undefined || (e.senders === undefined && e.pattern === undefined), 'A preset stands alone.');
+export type CodeExpect = z.infer<typeof codeExpectSchema>;
+
+/** A code as protocol 2 hands it out: letters or digits, separators removed. */
+export const codeV2Schema = z.string().regex(/^[A-Za-z0-9]{4,12}$/);
+
+export const leaseRequestV2Schema = z.object({
+  number: numberSchema,
+  /** A label for the journal and the queue, such as "bank sign-up". */
+  purpose: z.string().trim().min(1).max(40),
+  /** A code lease: what it waits for. Without it, the lease only makes the number reachable. */
+  expect: codeExpectSchema.optional(),
+  ttlMs: z.number().int().min(60_000).max(LEASE_MAX_MS).optional()
+}).strict();
+export const leaseV2Schema = z.object({
+  id: z.string().uuid(),
+  number: numberSchema,
+  purpose: z.string().max(40),
+  profileId: profileIdSchema,
+  state: leaseStateSchema,
+  detail: z.string().max(300).nullable(),
+  createdAt: z.string().datetime(),
+  readyAt: z.string().datetime().nullable(),
+  expiresAt: z.string().datetime().nullable(),
+  expectsCode: z.boolean(),
+  codeWaiting: z.boolean()
+}).strict();
+export type LeaseV2 = z.infer<typeof leaseV2Schema>;
+export const leaseCodeV2Schema = z.object({
+  code: codeV2Schema.nullable(),
+  receivedAt: z.string().datetime().nullable(),
+  collected: z.boolean()
+}).strict();
+export type LeaseCodeV2 = z.infer<typeof leaseCodeV2Schema>;
+
+/** `code`: an SMS that carried a code (a lease's, a watched one, or a WhatsApp code); its code is masked. */
+export const messageV2Schema = messageSchema.extend({ kind: z.enum(['code', 'carrier', 'other']) }).strict();
+export type MessageV2 = z.infer<typeof messageV2Schema>;
+
+export const profileV2Schema = profileSchema.extend({
+  /** The consumer that owns the number, or null: only admins see and use it. */
+  owner: consumerNameSchema.nullable()
+}).strict();
+export type ProfileV2 = z.infer<typeof profileV2Schema>;
+export const profileListV2Schema = z.object({ profiles: z.array(profileV2Schema) }).strict();
+export const profilePatchV2Schema = profilePatchSchema.extend({ owner: consumerNameSchema.nullable().optional() }).strict();
+
+export const helloV2Schema = helloSchema.extend({
+  holder: z.enum(['registration', 'check', 'send', 'retention', 'download', 'home']).nullable(),
+  consumer: z.object({ name: consumerNameSchema, role: consumerRoleSchema })
+});
+export type HelloV2 = z.infer<typeof helloV2Schema>;
+
+/** One SMS (160 GSM characters, or 70 others), sent from a profile the consumer owns. */
+export const outboxRequestSchema = z.object({
+  profileId: profileIdSchema,
+  to: numberSchema,
+  text: z.string().min(1).max(160)
+}).strict();
+export const outboxSchema = z.object({
+  id: z.string().uuid(),
+  profileId: profileIdSchema,
+  state: z.enum(['queued', 'sending', 'sent', 'failed']),
+  /** The network's message reference, once sent. */
+  reference: z.number().int().nullable(),
+  error: z.string().max(300).nullable(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime()
+}).strict();
+export type Outbox = z.infer<typeof outboxSchema>;
+
+export const routesV2 = {
+  hello: { method: 'GET', path: '/v2/hello', response: helloV2Schema },
+  carriers: { method: 'GET', path: '/v2/carriers', response: carrierListSchema },
+  putCarrier: { method: 'PUT', path: '/v2/carriers/:id', request: carrierPutSchema, response: carrierRuleSchema, admin: true },
+  deleteCarrier: { method: 'DELETE', path: '/v2/carriers/:id', admin: true },
+  profiles: { method: 'GET', path: '/v2/profiles', response: profileListV2Schema },
+  patchProfile: { method: 'PATCH', path: '/v2/profiles/:id', request: profilePatchV2Schema, response: profileV2Schema, admin: true },
+  deleteProfile: { method: 'POST', path: '/v2/profiles/:id/delete', request: profileDeleteSchema, admin: true },
+  ussd: { method: 'POST', path: '/v2/profiles/:id/ussd', request: ussdRequestSchema, response: ussdResultSchema, admin: true },
+  download: { method: 'POST', path: '/v2/profiles/downloads', request: downloadRequestSchema, response: downloadSchema, admin: true },
+  downloadState: { method: 'GET', path: '/v2/profiles/downloads/:id', response: downloadSchema, admin: true },
+  lease: { method: 'POST', path: '/v2/leases', request: leaseRequestV2Schema, response: leaseV2Schema },
+  leaseState: { method: 'GET', path: '/v2/leases/:id', response: leaseV2Schema },
+  leaseCode: { method: 'GET', path: '/v2/leases/:id/code', response: leaseCodeV2Schema },
+  releaseLease: { method: 'DELETE', path: '/v2/leases/:id', response: leaseV2Schema },
+  messages: { method: 'GET', path: '/v2/messages', response: z.object({ messages: z.array(messageV2Schema) }).strict() },
+  send: { method: 'POST', path: '/v2/outbox', request: outboxRequestSchema, response: outboxSchema },
+  sendState: { method: 'GET', path: '/v2/outbox/:id', response: outboxSchema },
+  calls: { method: 'GET', path: '/v2/calls', response: z.object({ calls: z.array(callSchema) }).strict() },
+  events: { method: 'GET', path: '/v2/events', response: z.object({ events: z.array(eventSchema) }).strict() },
+  runRetention: { method: 'POST', path: '/v2/retention/:id/run', request: retentionRunSchema, response: profileV2Schema, admin: true }
+} as const;
+
 // ---- Shared helpers -----------------------------------------------------------------------------
 
 /** Digits of 8 or more joined by short runs of separators (spaces, NBSP, bidi marks, dashes). */
