@@ -189,9 +189,9 @@ services:
       - "127.0.0.1:${OPERATOR_CONSOLE_PORT:-3100}:${OPERATOR_CONSOLE_PORT:-3100}"
     build: !reset null
     extra_hosts: !reset []
-    # A console release (docs/operator-console-release.md) runs its own image in place of the manifest's console
-    # image; nothing else changes. The host selects it in runtime.env, and the bots never see it.
-    image: ${WABP_CONSOLE_RELEASE_IMAGE:-${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}}
+    # A console release (docs/operator-console-release.md) replaces this image through docker-compose.console-release.yml;
+    # nothing else changes. The host selects it in runtime.env, and the bots never see it.
+    image: ${WABP_OPERATOR_CONSOLE_IMAGE:?WABP_OPERATOR_CONSOLE_IMAGE is release-manifest-owned}
     restart: "no"
     secrets: [wabp-web-turn-token]
     # The console backend and its on-demand WhatsApp Web Chromium share this budget.

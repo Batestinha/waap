@@ -1,0 +1,7 @@
+# A console release (docs/operator-console-release.md): the operator console runs the image the host selected in
+# runtime.env, in place of the release manifest's. ops/release/image_manifest.py adds this file only for a verified
+# selection, and only after checking that the rendered model differs from the release's in this image and the
+# console's two release identity values alone. The release's own Compose files name only release-manifest images.
+services:
+  operator-console:
+    image: ${WABP_CONSOLE_RELEASE_IMAGE:?WABP_CONSOLE_RELEASE_IMAGE is selected by the host}

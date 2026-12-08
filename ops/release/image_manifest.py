@@ -217,6 +217,9 @@ CONSOLE_RELEASE_IMAGE_VARIABLE = "WABP_CONSOLE_RELEASE_IMAGE"
 CONSOLE_RELEASE_REVISION_VARIABLE = "WABP_CONSOLE_RELEASE_REVISION"
 CONSOLE_RELEASE_VARIABLES = (CONSOLE_RELEASE_IMAGE_VARIABLE, CONSOLE_RELEASE_REVISION_VARIABLE)
 CONSOLE_RELEASE_REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
+# The release's own Compose files name only release-manifest images (the host's release authority requires it). A
+# selected console release's image comes from this file, which only a verified selection adds.
+CONSOLE_RELEASE_COMPOSE_FILE = "docker-compose.console-release.yml"
 ALLOWED_NONCONTROL_COMPOSE_VARIABLES = {"COMPOSE_INFRA_MODE"}
 DENIED_DOCKER_VARIABLES = {
     "DOCKER_API_VERSION",
@@ -763,6 +766,7 @@ def canonical_compose_argv(
     services: list[str],
     subcommand: list[str],
     security_overlay: Path | None = None,
+    console_release: bool = False,
 ) -> list[str]:
     command = [
         "docker",
@@ -772,6 +776,8 @@ def canonical_compose_argv(
         command.extend(
             ["--file", str(canonical_compose_path(repo_root, file_name))]
         )
+    if console_release:
+        command.extend(["--file", str(console_release_compose_path(repo_root))])
     if security_overlay is not None:
         command.extend(["--file", str(security_overlay)])
     command.extend(["--project-name", COMPOSE_PROJECT_NAME])
@@ -780,6 +786,17 @@ def canonical_compose_argv(
     command.extend(subcommand)
     command.extend(services)
     return command
+
+
+def console_release_compose_path(repo_root: Path) -> Path:
+    compose_path = repo_root / CONSOLE_RELEASE_COMPOSE_FILE
+    try:
+        metadata = compose_path.lstat()
+    except OSError:
+        fail(f"This release's Compose files do not support a console release ({CONSOLE_RELEASE_COMPOSE_FILE}).")
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        fail(f"Console release Compose file must be a regular non-symlink: {compose_path}")
+    return compose_path
 
 
 def strict_account_env_path(env_root: Path, value: Path) -> Path:
@@ -1487,19 +1504,23 @@ def select_console_release(
     if selection is None:
         return None
     image_id_for(selection["image"])
-    render = canonical_compose_argv(
-        repo_root,
-        profiles=list(COMPOSE_PROFILES),
-        services=[],
-        subcommand=["config", "--format", "json"],
-    )
-    released = load_rendered_model(run_checked(render, cwd=repo_root, environment=environment))
+
+    def render(with_console_release: bool) -> list[str]:
+        return canonical_compose_argv(
+            repo_root,
+            profiles=list(COMPOSE_PROFILES),
+            services=[],
+            subcommand=["config", "--format", "json"],
+            console_release=with_console_release,
+        )
+
+    released = load_rendered_model(run_checked(render(False), cwd=repo_root, environment=environment))
     selected_environment = {
         **environment,
         CONSOLE_RELEASE_IMAGE_VARIABLE: selection["image"],
         CONSOLE_RELEASE_REVISION_VARIABLE: selection["revision"],
     }
-    selected = load_rendered_model(run_checked(render, cwd=repo_root, environment=selected_environment))
+    selected = load_rendered_model(run_checked(render(True), cwd=repo_root, environment=selected_environment))
     validate_release_compose_model(selected, payload["mode"])
     expected = json.loads(canonical_json_bytes(released))
     console = expected.get("services", {}).get("operator-console")
@@ -1919,6 +1940,7 @@ def run_command(args: argparse.Namespace) -> None:
         services=services,
         subcommand=["up", "-d", "--no-build", "--pull", "never"],
         security_overlay=security_overlay,
+        console_release=console_release is not None,
     )
     print(
         f"Verified {payload['mode']} WABP release manifest {file_digest} for "
@@ -2306,6 +2328,7 @@ def console_run_command(args: argparse.Namespace) -> None:
         services=[],
         subcommand=subcommand,
         security_overlay=security_overlay,
+        console_release=console_release is not None,
     )
     print(
         f"Verified {payload['mode']} WABP operator-console release manifest "

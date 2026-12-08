@@ -99,9 +99,17 @@ account_prefix.extend([
     "--project-name",
     "wa-bot-binding-a",
 ])
+# A selected console release adds its own file after the release's (docker-compose.console-release.yml).
+console_release_prefix = expected_prefix[:5] + [
+    "--file",
+    os.path.join(os.getcwd(), "docker-compose.console-release.yml"),
+] + expected_prefix[5:]
 account_render = arguments[:len(account_prefix)] == account_prefix
+with_console_release = arguments[:len(console_release_prefix)] == console_release_prefix
 if account_render:
     remaining = arguments[len(account_prefix):]
+elif with_console_release:
+    remaining = arguments[len(console_release_prefix):]
 elif arguments[:len(expected_prefix)] == expected_prefix:
     remaining = arguments[len(expected_prefix):]
 else:
@@ -123,8 +131,8 @@ if "config" in remaining:
         raise SystemExit("compose config did not enable the canonical profiles: " + " ".join(remaining))
     application = os.environ.get("FAKE_COMPOSE_APPLICATION_IMAGE", os.environ["WABP_APPLICATION_IMAGE"])
     console = os.environ["WABP_OPERATOR_CONSOLE_IMAGE"]
-    # Like docker-compose.production.yml: a console release replaces only the operator console's image.
-    console_release = os.environ.get("WABP_CONSOLE_RELEASE_IMAGE") or console
+    # Like docker-compose.console-release.yml: a console release replaces only the operator console's image.
+    console_release = os.environ["WABP_CONSOLE_RELEASE_IMAGE"] if with_console_release else console
     release_environment = {
         "WABP_APPLICATION_IMAGE": os.environ["WABP_APPLICATION_IMAGE"],
         "WABP_OPERATOR_CONSOLE_IMAGE": os.environ["WABP_OPERATOR_CONSOLE_IMAGE"],
@@ -350,6 +358,7 @@ if "up" in remaining:
         "application": os.environ["WABP_APPLICATION_IMAGE"],
         "operatorConsole": os.environ["WABP_OPERATOR_CONSOLE_IMAGE"],
         "consoleRelease": [os.environ.get("WABP_CONSOLE_RELEASE_IMAGE", ""), os.environ.get("WABP_CONSOLE_RELEASE_REVISION", "")],
+        "consoleReleaseFile": with_console_release,
         "manifestSha256": os.environ["WABP_RELEASE_IMAGE_MANIFEST_SHA256"],
         "mode": os.environ["WABP_RELEASE_MODE"],
         "managedRuntimeLaunchMode": os.environ["WABP_MANAGED_RUNTIME_LAUNCH_MODE"],
@@ -405,6 +414,7 @@ raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
       ''
     ].join('\n')),
     writeFile(path.join(repo, 'docker-compose.production.yml'), 'services: {}\n'),
+    writeFile(path.join(repo, 'docker-compose.console-release.yml'), 'services: {}\n'),
     writeFile(path.join(repo, 'docker-compose.topomare-mfa.yml'), 'services: {}\n'),
     writeFile(path.join(repo, 'docker-compose.external-infra.yml'), 'services: {}\n'),
     writeFile(path.join(repo, 'docker-compose.workspace-connector.yml'), [
@@ -653,12 +663,14 @@ test('a console release replaces only the operator console image, apart from the
   assert.equal(started.status, 0, started.stderr);
   const launch = JSON.parse(started.stdout);
   assert.deepEqual(launch.consoleRelease, [consoleRelease, revision]);
+  assert.equal(launch.consoleReleaseFile, true, 'the console release image comes from its own Compose file');
   assert.equal(launch.operatorConsole, imageId, 'bots are still attested with the manifest console image');
   assert.equal(launch.manifestSha256, manifestSha256);
   assert.match(started.stderr, new RegExp(`with console release ${revision}`, 'u'));
   const plainStart = invoke(f, consoleRunArgs(f, manifestSha256, 'start'));
   assert.equal(plainStart.status, 0, plainStart.stderr);
   assert.deepEqual(JSON.parse(plainStart.stdout).consoleRelease, ['', '']);
+  assert.equal(JSON.parse(plainStart.stdout).consoleReleaseFile, false);
 
   for (const [environment, message] of [
     [{ WABP_CONSOLE_RELEASE_IMAGE: consoleRelease }, /needs both/u],
@@ -684,6 +696,11 @@ test('a console release replaces only the operator console image, apart from the
     { ...selected, FAKE_COMPOSE_NO_CONSOLE_RELEASE: '1' });
   assert.notEqual(unsupported.status, 0);
   assert.match(unsupported.stderr, /do not support a console release/u);
+  // Nor does one without the console release Compose file.
+  await rm(path.join(f.repo, 'docker-compose.console-release.yml'));
+  const withoutFile = invoke(f, consoleRunArgs(f, manifestSha256, 'start'), selected);
+  assert.notEqual(withoutFile.status, 0);
+  assert.match(withoutFile.stderr, /do not support a console release \(docker-compose\.console-release\.yml\)/u);
 });
 
 test('starts and stops the private WhatsApp Web runtime when the attested Compose env enables it', async (t) => {

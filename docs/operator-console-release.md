@@ -52,14 +52,17 @@ WABP_CONSOLE_RELEASE_IMAGE=<registry>@sha256:<digest>
 WABP_CONSOLE_RELEASE_REVISION=<40-character commit>
 ```
 
-Two things read it:
+`ops/release/image_manifest.py` reads it when it starts the stack or the console:
 
-- `docker-compose.production.yml` runs the operator console from `WABP_CONSOLE_RELEASE_IMAGE` when it is
-  set, and from the release's console image otherwise.
-- `ops/release/image_manifest.py` checks the selection before it starts anything. It must be an immutable
-  image reference and an exact commit. The Compose model it produces must differ from the release's only
-  in the console's image and these two values. Both settings are left out of the recorded model, so the
-  release manifest, its digest and every receipt bound to it stay the same.
+- It checks the selection before it starts anything. It must be an immutable image reference and an
+  exact commit.
+- Only then does it add `docker-compose.console-release.yml`, which runs the operator console from
+  `WABP_CONSOLE_RELEASE_IMAGE`. The release's own Compose files name only release manifest images, as
+  the host's release authority requires.
+- The Compose model it produces must differ from the release's only in the console's image and these two
+  values.
+- Both settings are left out of the recorded model, so the release manifest, its digest and every receipt
+  bound to it stay the same.
 
 The console reports its release in the compatibility status (`installed.consoleRevision`). The monitor
 checks the image the console actually runs.
