@@ -29,6 +29,8 @@ export interface ViewportResult {
   linkCodeIssue?: string | undefined;
   /** The app the account is registered in; a WhatsApp Business account also runs the Business tools journey. */
   app?: WhatsAppApp | undefined;
+  /** How many of WhatsApp's answers were 429 during the journey: WhatsApp rate-limited the account's Web session. */
+  rateLimited?: number | undefined;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 300);
@@ -81,7 +83,7 @@ export async function checkLinkedViewport(input: {
   const languages: string[] = [];
   const result = (status: ViewportResult['status'], detail: string): ViewportResult =>
     ({ build, status, detail, languages, ...(probes ? { probeReport: probes } : {}), ...(linkCode ? { linkCodeIssue: linkCode.slice(0, 300) } : {}),
-      ...(app ? { app } : {}) });
+      ...(app ? { app } : {}), ...(watch.rateLimits ? { rateLimited: watch.rateLimits } : {}) });
   let health: CompactLayoutHealth | undefined;
   let adapter: WhatsAppWebCompactAdapter | undefined;
   let navigation: Awaited<ReturnType<typeof localizedNavigation>> | undefined;

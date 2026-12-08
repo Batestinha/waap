@@ -84,6 +84,26 @@ describe('saveViewerEvidence', () => {
     expect(handlers.size).toBe(0);
   });
 
+  it('counts the 429 answers of WhatsApp\'s own hosts, which mean WhatsApp rate-limited the account', () => {
+    const handlers = new Map<string, (value: unknown) => void>();
+    const page = {
+      on: (event: string, handler: (value: unknown) => void) => { handlers.set(event, handler); },
+      off: (event: string) => { handlers.delete(event); }
+    } as unknown as Page;
+    const watch = watchPageSignals(page);
+    const respond = (status: number, url: string) => handlers.get('response')?.({ status: () => status, url: () => url });
+    respond(429, 'https://web.whatsapp.com/ajax/bz?__a=1');
+    respond(429, 'https://static.whatsapp.net/rsrc.php/v4/x.js');
+    respond(200, 'https://web.whatsapp.com/');
+    respond(400, 'https://crashlogs.whatsapp.net/wa_fls_upload_check');
+    respond(429, 'https://example.com/whatsapp.com');
+    respond(429, 'https://notwhatsapp.com/ajax');
+    respond(429, 'not a url');
+    expect(watch.rateLimits).toBe(2);
+    watch.stop();
+    expect(handlers.size).toBe(0);
+  });
+
   it('keeps the latest 20 of each kind and leaves other kinds alone', async () => {
     const dir = path.join(home, 'compat-evidence');
     await saveViewerEvidence(fakePage('https://web.whatsapp.com/'), 'attachment', { signals: [] });

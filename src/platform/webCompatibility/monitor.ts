@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { ACTIVE_WEB_PRIVATE_PROBES } from '../transport/privateProbes';
+import { DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY } from '../transport/privateMessageSafety';
 import { applyProbeReport, buildSchema, emptyReport, HOUR, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type AccountReport, type Report, type Target, type ViewerIdentity } from './report';
 import { runWebCompatibilitySuites, type WebCompatibilitySuiteFailure } from './suites';
 import type { ViewportResult } from './viewport';
@@ -21,6 +22,21 @@ const DAY = 24 * HOUR;
  * the console viewer, which made the private-probe check depend on a linked viewer profile.
  */
 export const PROBE_READY_WAIT = { limitMs: 90_000, pollMs: 5_000 };
+
+/**
+ * After WhatsApp answers 429 to an account's Web session, the account's live checks pause like WABP's own sends after
+ * WhatsApp throttles them (Standard): 6 hours, doubled by each 429 within a day of the last one, up to a day. On 12-07
+ * the checks kept loading WhatsApp Web for a rate-limited fixture account every hour, and each failed again.
+ */
+const { throttlePauseMs, maxThrottlePauseMs, strikeResetAfterMs } = DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY;
+/** What a failed step's page signals show of a 429, also in reports written before the console counted them. */
+const RATE_LIMIT_SIGNAL = /status of 429\b/;
+
+function noteRateLimit(account: AccountReport, seenAt: number): void {
+  const previous = account.rateLimit;
+  const streak = previous && seenAt - previous.seenAt <= strikeResetAfterMs ? previous.streak + 1 : 1;
+  account.rateLimit = { seenAt, until: seenAt + Math.min(throttlePauseMs * 2 ** (streak - 1), maxThrottlePauseMs), streak };
+}
 
 interface Checks {
   prepareRuntime(sessionId: string, signal: AbortSignal): Promise<void>;
@@ -47,7 +63,8 @@ async function runtimeProbes(checks: Pick<Checks, 'probes' | 'probeReadyWait'>, 
   return sample;
 }
 
-async function checkAccount(account: AccountReport, checks: Checks, signal: AbortSignal, observed: Set<string>): Promise<void> {
+/** Whether WhatsApp answered 429 during the account's live checks. */
+async function checkAccount(account: AccountReport, checks: Checks, signal: AbortSignal, observed: Set<string>): Promise<boolean> {
   let checkViewerProbes = false;
   account.viewportLanguages = [];
   const probeIds = [...(checks.probeIds ?? descriptors)];
@@ -72,8 +89,10 @@ async function checkAccount(account: AccountReport, checks: Checks, signal: Abor
     account.issues.probeSession = 'Check the runtime and its linked WhatsApp Web feature provider. A fresh probe report was unavailable.';
   }
   signal.throwIfAborted();
+  let rateLimited = false;
   try {
     const layout = await checks.viewport(account.sessionId, signal, checkViewerProbes, account.groupName);
+    rateLimited = Boolean(layout.rateLimited) || RATE_LIMIT_SIGNAL.test(layout.detail);
     if (checkViewerProbes && layout.probeReport) recordProbes(layout.probeReport, 'viewer');
     else if (checkViewerProbes && layout.probeNote) account.issues.probeSession = layout.probeNote;
     if (layout.build) { account.viewportBuild = layout.build; observed.add(layout.build); }
@@ -93,6 +112,7 @@ async function checkAccount(account: AccountReport, checks: Checks, signal: Abor
   } catch {
     account.issues.viewportSession = 'The test viewer was interrupted or unavailable. WABP will retry.';
   }
+  return rateLimited;
 }
 
 /**
@@ -148,7 +168,12 @@ export async function checkWebCompatibility(
     else delete account.designated;
     if (target.designated && !target.groupName) account.issues.groupTarget = 'Choose a fixture group in the test account’s WhatsApp Web session information.';
     else delete account.issues.groupTarget;
-    if (checkAllAccounts || changedFixture || !account.checkedAt || now - account.checkedAt >= DAY) {
+    if (!account.rateLimit && account.checkedAt && RATE_LIMIT_SIGNAL.test(account.issues.viewport ?? '')) noteRateLimit(account, account.checkedAt);
+    // Paused: no browser and no test bot for this account, whatever else changed. Its last results stand.
+    const paused = Boolean(account.rateLimit && now < account.rateLimit.until);
+    const pauseEnded = Boolean(account.rateLimit && account.checkedAt < account.rateLimit.until);
+    if (!paused && (checkAllAccounts || changedFixture || pauseEnded || !account.checkedAt || now - account.checkedAt >= DAY)) {
+      let rateLimited = false;
       try {
         if (target.designated) {
           try {
@@ -160,7 +185,7 @@ export async function checkWebCompatibility(
           }
         } else delete account.issues.runtimeStart;
         signal.throwIfAborted();
-        await checkAccount(account, checks, signal, observed);
+        rateLimited = await checkAccount(account, checks, signal, observed);
       } finally {
         if (target.designated) {
           try {
@@ -172,7 +197,14 @@ export async function checkWebCompatibility(
         }
       }
       account.checkedAt = Date.now();
+      if (rateLimited) noteRateLimit(account, account.checkedAt);
     }
+    const limit = account.rateLimit;
+    if (limit && Date.now() < limit.until) {
+      account.issues.rateLimited = 'WhatsApp answered 429 (too many requests) to this account’s WhatsApp Web session at ' +
+        new Date(limit.seenAt).toISOString() + '. Its live checks pause until ' + new Date(limit.until).toISOString() +
+        ', as WABP’s sends pause after WhatsApp throttles them. Another 429 within a day of this one doubles the next pause.';
+    } else delete account.issues.rateLimited;
     report.accounts.push(account);
   }
   signal.throwIfAborted();

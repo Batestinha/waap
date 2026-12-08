@@ -338,6 +338,78 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     expect(compatibilityIncidents(next).map(i => i.detail)).toContain('Web build ' + firstBuild + ' · es · sticker picker');
   });
 
+  it('pauses an account\'s live checks after WhatsApp answers 429, as WABP\'s sends pause after a throttle', async () => {
+    const runners = checks();
+    const targets = [{ ...target('limited'), designated: true as const, groupName: 'Fixture' }, target('other')];
+    const throttled: ViewportResult = { build: firstBuild, status: 'failed', detail: 'en_GB · attachment image decoding · editor missing', rateLimited: 43 };
+    const passed: ViewportResult = { build: firstBuild, status: 'passed', detail: '' };
+    runners.viewport.mockImplementation(async (sessionId: string) => sessionId === 'limited' ? throttled : passed);
+    let state = await checkWebCompatibility(emptyReport(), targets, runners, signal);
+    const limited = () => state.accounts.find(account => account.sessionId === 'limited')!;
+    // Time passes for the account: its last check, the 429 and the end of its pause move back together.
+    const age = (ms: number) => { const account = limited(); account.checkedAt -= ms; account.rateLimit!.seenAt -= ms; account.rateLimit!.until -= ms; };
+    let seenAt = limited().checkedAt;
+    expect(limited().rateLimit).toEqual({ seenAt, until: seenAt + 6 * HOUR, streak: 1 });
+    expect(limited().issues.rateLimited).toContain('429');
+    expect(compatibilityIncidents(state).map(entry => entry.id)).toContain('whatsapp-web-compatibility:limited:rateLimited');
+    expect(state.accounts.find(account => account.sessionId === 'other')!.issues).toEqual({});
+
+    // A new public build checks every account but the paused one: no browser and no test bot for it.
+    runners.viewport.mockClear();
+    runners.prepareRuntime.mockClear();
+    runners.published.mockResolvedValue(secondBuild);
+    state = await checkWebCompatibility(state, targets, runners, signal, state.consoleImage, { runtime: 'r2', chromium: 'c', driver: 'd' });
+    expect(runners.viewport.mock.calls.map(call => call[0])).toEqual(['other']);
+    expect(runners.prepareRuntime).not.toHaveBeenCalled();
+    expect(limited().checkedAt).toBe(seenAt);
+    expect(limited().issues.viewport).toContain('attachment image decoding');
+
+    // Once the pause is over it is checked again, without waiting for a new build; a clean journey closes the incident.
+    age(7 * HOUR);
+    runners.viewport.mockClear();
+    runners.viewport.mockResolvedValue({ ...passed, build: secondBuild });
+    state = await checkWebCompatibility(state, targets, runners, signal);
+    expect(runners.viewport.mock.calls.map(call => call[0])).toEqual(['limited']);
+    expect(limited().issues).toEqual({});
+    expect(limited().rateLimit).toMatchObject({ streak: 1 });
+
+    // Another 429 within a day of the last doubles the pause, up to a day.
+    runners.viewport.mockResolvedValue(throttled);
+    runners.published.mockResolvedValue('2.3000.102');
+    state = await checkWebCompatibility(state, targets, runners, signal);
+    seenAt = limited().checkedAt;
+    expect(limited().rateLimit).toEqual({ seenAt, until: seenAt + 12 * HOUR, streak: 2 });
+    age(13 * HOUR);
+    state = await checkWebCompatibility(state, targets, runners, signal);
+    seenAt = limited().checkedAt;
+    expect(limited().rateLimit).toEqual({ seenAt, until: seenAt + 24 * HOUR, streak: 3 });
+    // Still paused a day later is not checked; the first 429 after a day without one starts over at 6 hours.
+    age(23 * HOUR);
+    runners.viewport.mockClear();
+    state = await checkWebCompatibility(state, targets, runners, signal);
+    expect(runners.viewport.mock.calls.map(call => call[0])).toEqual([]);
+    age(2 * HOUR);
+    state = await checkWebCompatibility(state, targets, runners, signal);
+    seenAt = limited().checkedAt;
+    expect(limited().rateLimit).toEqual({ seenAt, until: seenAt + 6 * HOUR, streak: 1 });
+  });
+
+  it('pauses an account whose last failure, saved before the console counted 429s, shows one', async () => {
+    const runners = checks();
+    let state = await checkWebCompatibility(emptyReport(), [target('giz')], runners, signal, 'old-image');
+    const account = state.accounts[0]!;
+    account.checkedAt -= HOUR;
+    account.issues.viewport = 'Web build 2.3000.100 · en_GB · attachment image decoding · editor missing, canvas missing · last page signals: ' +
+      'console.error: Failed to load resource: the server responded with a status of 429 () ; console.warn: x';
+    const seenAt = account.checkedAt;
+    runners.viewport.mockClear();
+    // A console deployment checks every account, but not this one.
+    state = await checkWebCompatibility(state, [target('giz')], runners, signal, 'new-image');
+    expect(runners.viewport).not.toHaveBeenCalled();
+    expect(state.accounts[0]!.rateLimit).toEqual({ seenAt, until: seenAt + 6 * HOUR, streak: 1 });
+    expect(state.accounts[0]!.issues.rateLimited).toContain(new Date(seenAt + 6 * HOUR).toISOString());
+  });
+
   it('puts the last output of a suite that failed twice into its incident', async () => {
     const runners = checks();
     runners.suites.mockResolvedValue([{ name: 'authenticated Chromium viewer', output: 'Error: overlay did not appear within 15000 ms' }]);

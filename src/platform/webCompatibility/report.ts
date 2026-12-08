@@ -25,6 +25,11 @@ const accountSchema = targetSchema.extend({
   /** The app the last live journey found the account registered in; Business accounts also run the Business tools journey. */
   viewportApp: z.enum(['business', 'personal']).optional(),
   checkedAt: z.number().default(0),
+  /**
+   * The last time WhatsApp answered 429 to the account's Web session, the end of the pause of its live checks that
+   * followed, and how many 429s in a row (each within a day of the last) led to it. Kept after the pause, for the streak.
+   */
+  rateLimit: z.object({ seenAt: z.number(), until: z.number(), streak: z.number().int().min(1) }).optional(),
   issues: z.record(z.string())
 });
 export type AccountReport = z.infer<typeof accountSchema>;
@@ -68,6 +73,7 @@ const titles: Record<string, string> = {
   viewportSession: 'WhatsApp Web viewport check could not run', probeSession: 'WhatsApp Web private-probe check could not run',
   viewport: 'WhatsApp Web viewport layout failed', runner: 'WhatsApp Web test runner unavailable',
   linkCode: 'The primary device cannot link WhatsApp Web workspaces',
+  rateLimited: 'WhatsApp Web checks paused after a rate limit',
   worker: 'WhatsApp Web compatibility checks are overdue'
 };
 const startupTime = Date.now();

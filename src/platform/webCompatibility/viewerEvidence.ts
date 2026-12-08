@@ -1,7 +1,7 @@
 import { copyFile, lstat, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Browser, ConsoleMessage, HTTPRequest, Page } from 'puppeteer';
+import type { Browser, ConsoleMessage, HTTPRequest, HTTPResponse, Page } from 'puppeteer';
 
 /** Kept per kind: 20 failures, a .png and a .json each. */
 const KEPT_FILES = 40;
@@ -59,12 +59,19 @@ export async function importViewerEvidence(from: string): Promise<number> {
   return kinds.size;
 }
 
-/** Console errors, page errors and failed requests while a viewer journey runs (no query strings). */
-export function watchPageSignals(page: Page): { signals: string[]; stop: () => void } {
+/** WhatsApp's own hosts, whose 429 answers mean WhatsApp rate-limited the account's Web session. */
+const WHATSAPP_HOST = /(^|\.)whatsapp\.(?:com|net)$/;
+
+/**
+ * Console errors, page errors and failed requests while a viewer journey runs (no query strings), and how many
+ * of WhatsApp's answers were 429 (too many requests).
+ */
+export function watchPageSignals(page: Page): { signals: string[]; rateLimits: number; stop: () => void } {
   const signals: string[] = [];
+  const watch = { signals, rateLimits: 0, stop: () => undefined as void };
   // A page without an event emitter (test doubles) has nothing to watch; the journey must still run.
   const emitter = page as unknown as { on?: unknown; off?: unknown };
-  if (typeof emitter.on !== 'function' || typeof emitter.off !== 'function') return { signals, stop: () => undefined };
+  if (typeof emitter.on !== 'function' || typeof emitter.off !== 'function') return watch;
   const note = (kind: string, text: string) => {
     signals.push(kind + ': ' + text.replace(/\s+/g, ' ').trim().slice(0, 200));
     if (signals.length > 40) signals.shift();
@@ -73,8 +80,16 @@ export function watchPageSignals(page: Page): { signals: string[]; stop: () => v
   const onConsole = (message: ConsoleMessage) => { if (message.type() === 'error' || message.type() === 'warn') note('console.' + message.type(), message.text()); };
   const onPageError = (error: unknown) => note('pageerror', error instanceof Error ? error.message : String(error));
   const onRequestFailed = (request: HTTPRequest) => note('requestfailed', withoutQuery(request.url()) + ' ' + (request.failure()?.errorText ?? ''));
+  const onResponse = (response: HTTPResponse) => {
+    if (response.status() !== 429) return;
+    try { if (WHATSAPP_HOST.test(new URL(response.url()).hostname)) watch.rateLimits++; } catch { /* not a URL */ }
+  };
   page.on('console', onConsole);
   page.on('pageerror', onPageError);
   page.on('requestfailed', onRequestFailed);
-  return { signals, stop: () => { page.off('console', onConsole); page.off('pageerror', onPageError); page.off('requestfailed', onRequestFailed); } };
+  page.on('response', onResponse);
+  watch.stop = () => {
+    page.off('console', onConsole); page.off('pageerror', onPageError); page.off('requestfailed', onRequestFailed); page.off('response', onResponse);
+  };
+  return watch;
 }
