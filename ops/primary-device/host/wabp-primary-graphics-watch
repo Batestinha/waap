@@ -1,0 +1,199 @@
+#!/usr/bin/python3 -I
+"""Restarts the primary device's Android when its graphics buffers keep failing.
+
+  wabp-primary-graphics-watch [--dry-run]
+
+After a GPU hang (12-08 19:16Z) Android's buffer allocator stayed broken: every new graphics buffer failed, the
+apps lost their windows, and the console's Primary viewer showed black for hours. Only an Android restart cured it.
+The sidecar notices (packages/primary-device/src/graphics.ts) and says so at GET /graphics; it cannot restart
+Android itself. This job, run by its timer every two minutes, does: when the sidecar reports `failing`, it stops the
+sidecar and Android, starts Android, waits for it to boot and starts the sidecar again, as wabp-primary-backup does
+(about 20 s; linked devices, and so the bots, keep running; the WhatsApp apps come back as they do after any
+Android start).
+
+It leaves the device alone, and tries again at its next run, while the device is in use: the sidecar is stopped
+(someone is driving the device by hand, or a backup or another restart runs), the sidecar runs a step of its own, a
+backup runs, or the host is under I/O pressure. A person in the console's viewer does not hold it up: the screen they
+look at is black. At most one restart an hour and MAX_PER_DAY a day: a restart that did not cure it is left to a
+person (the journal says so, once), never retried in a loop.
+
+Settings come from the environment (the unit sets them): WABP_PRESSURE_STATE (a JSON file with ioFullAvg10 /
+consecutiveIoSamples / emergencyMode; unset: no I/O gate).
+"""
+import argparse
+import http.client
+import json
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import time
+
+PRESSURE = os.environ.get('WABP_PRESSURE_STATE', '')
+IPC_VOLUME = os.environ.get('WABP_PRIMARY_IPC_VOLUME', 'whatsapp-bot-platform_primary-device-ipc')
+STATE = pathlib.Path(os.environ.get('WABP_PRIMARY_GRAPHICS_STATE', '/var/lib/wabp-primary-graphics-watch/state.json'))
+SIDECAR = 'topomare-wabp-primary-device.service'
+ANDROID = ['wabp-primary-session.service', 'waydroid-container.service']
+BACKUP = 'wabp-primary-backup.service'
+MIN_GAP = 3600
+MAX_PER_DAY = 4
+BOOT_TIMEOUT = 240
+
+
+def log(message):
+    print(message, flush=True)
+
+
+def run(*args, **kwargs):
+    return subprocess.run(list(args), check=True, text=True, **kwargs)
+
+
+def active(unit):
+    return subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
+
+
+def sidecar_get(path):
+    """GET on the sidecar's socket: (status, parsed body or None)."""
+    mount = run('docker', 'volume', 'inspect', '-f', '{{.Mountpoint}}', IPC_VOLUME, capture_output=True).stdout.strip()
+    sock_path = pathlib.Path(mount) / 'primary-device.sock'
+
+    class Connection(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.settimeout(30)
+            self.sock.connect(str(sock_path))
+
+    connection = Connection('localhost')
+    try:
+        connection.request('GET', path)
+        response = connection.getresponse()
+        body = response.read().decode()
+    finally:
+        connection.close()
+    try:
+        return response.status, json.loads(body)
+    except ValueError:
+        return response.status, None
+
+
+def read_state():
+    try:
+        state = json.loads(STATE.read_text())
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_state(state):
+    STATE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    part = STATE.with_name(STATE.name + '.part')
+    part.write_text(json.dumps(state, indent=1) + '\n')
+    part.rename(STATE)
+
+
+def held_up():
+    """Why Android should not be restarted now, or None."""
+    if not all(active(unit) for unit in ANDROID):
+        return 'Android is not running'
+    if not active(SIDECAR):
+        return 'the sidecar is stopped: someone is driving the device by hand, or a backup or a restart runs'
+    if active(BACKUP):
+        return 'a backup runs'
+    if PRESSURE:
+        try:
+            state = json.loads(pathlib.Path(PRESSURE).read_text())
+        except (OSError, ValueError) as error:
+            return f'the host pressure state is unreadable ({error.__class__.__name__})'
+        if state.get('ioFullAvg10', 0) >= 5 or state.get('consecutiveIoSamples') or state.get('emergencyMode'):
+            return f"host I/O pressure (io10 {state.get('ioFullAvg10')}, streak {state.get('consecutiveIoSamples')})"
+    status, hello = sidecar_get('/hello')
+    if status != 200 or not isinstance(hello, dict):
+        return f'the sidecar answers {status}'
+    holder = hello.get('holder', 'journey' if hello.get('busy') else None)
+    if holder == 'journey':
+        return 'the sidecar is running a step'
+    return None
+
+
+def booted():
+    try:
+        out = subprocess.run(['waydroid', 'shell', '--', 'getprop', 'sys.boot_completed'],
+                             capture_output=True, text=True, timeout=20).stdout.strip()
+    except subprocess.TimeoutExpired:
+        return False
+    return out == '1'
+
+
+def restart_android():
+    log(f'stopping the sidecar and Android at {time.strftime("%H:%M:%S", time.gmtime())}Z')
+    try:
+        run('systemctl', 'stop', SIDECAR)
+        run('systemctl', 'stop', *ANDROID)
+    finally:
+        # Android and the sidecar come back whatever happened above.
+        started = time.monotonic()
+        subprocess.run(['systemctl', 'start', ANDROID[0]])
+        while time.monotonic() - started < BOOT_TIMEOUT and not booted():
+            time.sleep(5)
+        up = booted()
+        subprocess.run(['systemctl', 'start', SIDECAR])
+        log(f'Android {"booted" if up else "NOT booted"} after {round(time.monotonic() - started)} s; '
+            f'the sidecar started again at {time.strftime("%H:%M:%S", time.gmtime())}Z')
+    return up
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('--dry-run', action='store_true', help='say what it would do, change nothing')
+    args = parser.parse_args()
+    if not all(active(unit) for unit in ANDROID) or not active(SIDECAR):
+        return 0
+    try:
+        status, graphics = sidecar_get('/graphics')
+    except OSError as error:
+        log(f'the sidecar does not answer ({error.__class__.__name__}); nothing to do')
+        return 0
+    if status == 404:
+        log('this sidecar has no graphics watch (GET /graphics answers 404); nothing to do')
+        return 0
+    if status != 200 or not isinstance(graphics, dict):
+        log(f'the sidecar answers {status} to GET /graphics; nothing to do')
+        return 0
+    if graphics.get('state') != 'failing':
+        if args.dry_run:
+            log(f"graphics: {graphics.get('state')}; nothing to do")
+        return 0
+
+    what = (f"Android's graphics buffers keep failing since {graphics.get('since')} "
+            f"({graphics.get('failures')} in the last 5 minutes, Android up {graphics.get('androidSeconds')} s)")
+    state = read_state()
+    now = time.time()
+    restarts = [t for t in state.get('restarts', []) if isinstance(t, (int, float)) and now - t < 86400]
+    if restarts and (now - restarts[-1] < MIN_GAP or len(restarts) >= MAX_PER_DAY):
+        # A restart did not cure it: a person looks. Said once per restart, not every two minutes.
+        if state.get('warned') != restarts[-1]:
+            log(f'WARNING: {what}, after the restart at {time.strftime("%H:%M", time.gmtime(restarts[-1]))}Z. '
+                f'Not restarting again ({len(restarts)} in the last day; at most one an hour and {MAX_PER_DAY} a day): '
+                'check the GPU (journalctl -k | grep i915) and restart wabp-primary-session.service by hand.')
+            if not args.dry_run:
+                write_state({**state, 'restarts': restarts, 'warned': restarts[-1]})
+        return 0
+    try:
+        reason = held_up()
+    except OSError as error:
+        reason = f'the sidecar does not answer ({error.__class__.__name__})'
+    if reason:
+        log(f'{what}; waiting: {reason}')
+        return 0
+    if args.dry_run:
+        log(f'{what}; would restart Android now')
+        return 0
+    log(f'{what}; restarting Android')
+    # Recorded first: a restart cut short still counts against the hourly limit.
+    write_state({**state, 'restarts': restarts + [now]})
+    return 0 if restart_android() else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -139,6 +139,15 @@ hand works as before.
      keeps the newest 8. Its destination and window are set in the unit.
    - Take one by hand after a registration you want covered at once: `systemctl start wabp-primary-backup`
      (without `--if-changed` from a shell: `wabp-primary-backup snapshot`). `--dry-run` shows what it would do.
+6. **Graphics watch.** Copy `host/wabp-primary-graphics-watch` to `/usr/local/libexec/` (mode 0755), and
+   `wabp-primary-graphics-watch.service` and `.timer` to `/etc/systemd/system/`; then
+   `systemctl enable --now wabp-primary-graphics-watch.timer`. Every two minutes it reads the sidecar's
+   `GET /graphics` and restarts Android (about 20 s, the sidecar stopped around it, as a backup does) when the sidecar
+   reports that Android's graphics buffers keep failing (see Pitfalls, 12-08). It waits while the sidecar is stopped
+   or runs a step, a backup runs or the host is under I/O pressure; an operator's viewer does not hold it up (its
+   screen is black). At most one restart an hour and 4 a day: one that did not cure it leaves a WARNING in
+   `journalctl -u wabp-primary-graphics-watch` for a person. `wabp-primary-graphics-watch --dry-run` shows what it
+   would do.
 
 **Restore** (a lost or broken data directory): stop `topomare-wabp-primary-device`, `wabp-primary-session` and
 `waydroid-container`; move the old `data` aside; extract the newest snapshot as root with
@@ -352,6 +361,16 @@ account is on the device. Each account keeps its workspace as one of its four li
   the open fails and says so. Android 13 here has no `clipboard_overlay_enabled` flag, so the popup cannot be turned
   off; the same Mesa stack also crashed the composer (12-06) and Business's renderer (12-08), so any drawing can
   set this off.
+- **After a GPU hang, Android can lose all its graphics buffers (12-08).** The GPU hung at 19:16Z (`i915 ... GPU
+  HANG`, a failed engine reset, then a chip reset). Android kept running, but from 19:32Z every new graphics buffer
+  failed (`GraphicBufferAllocator: Failed to allocate (720 x 1600) ... : 5`, at least once a minute, idle or not):
+  apps lost their windows (`dequeueBuffer failed`, `Surface lost`) and the console's Primary viewer showed black
+  with only Android's navigation bar for hours, while everything else looked healthy (Android booted, WhatsApp in
+  front, frames flowing, no crash). A check that finds the frames flowing is not enough; only an Android restart
+  cured it. The sidecar now reads the allocator's failures once a minute (`graphics.ts`: 3 in 5 minutes, at two
+  checks in a row, never in an Android's first 5 minutes), journals `graphics failing`, turns an open viewer busy
+  with the reason instead of black frames, and answers `GET /graphics`, which the host's graphics watch (setup,
+  step 6) reads to restart Android.
 - **A fresh WhatsApp shows a "custom ROM" alert.** Journeys dismiss it with its second button (*Cancel*;
   *OK* in Business). Business titles it with its own `alertTitle` id, so the alert is known by its message.
 - **Both apps share view ids.** A journey reads only its own app's nodes, and starts the app again when BACK

@@ -647,3 +647,62 @@ test('viewport: the display never changes size while WhatsApp is pinned', async 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("viewport: while Android's graphics buffers fail, the session says why instead of showing black, then shows again", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pd-viewport-graphics-'));
+  const bridge = new FakeBridge(join(dir, 'viewport.sock'));
+  await bridge.listen();
+  const presented: string[] = [];
+  const journey = { present: async (_user: number, number: string) => { await sleep(20); presented.push(number); } };
+  const adb = new FakeAndroid();
+  const inventory = new Inventory(join(dir, 'inventory.json'), [0]);
+  inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [{ name: 'Bot', digits: NUMBER }] });
+  const service = new PrimaryDeviceService(adb as never, { forApp: () => journey } as never, inventory, 'test', join(dir, 'journal.log'));
+  let viewport: Viewport | undefined;
+  const relay = new ViewportBridge(bridge.path, Viewport.bridgeHandlers(() => viewport, () => undefined));
+  viewport = new Viewport(relay, service, { width: 720, height: 1600 }, 0);
+  relay.start();
+  const server = createPrimaryDeviceServer(service, viewport);
+  const socket = join(dir, 'pd.sock');
+  await listen(server, socket);
+  const problem = 'Android cannot draw its screen: its graphics buffers keep failing since 19:32 UTC.';
+  try {
+    await until('the bridge hello', () => relay.connected);
+    const opened = await call(socket, 'POST', '/viewport/sessions', { number: NUMBER });
+    assert.equal(opened.json.state, 'shown');
+    const id = opened.json.id as string;
+    const stream = await openStream(socket, id);
+    await until('watch', () => bridge.watching);
+
+    viewport.graphicsChanged(problem);
+    await until('busy with the reason', () => states(stream.messages).at(-1) === 'busy');
+    assert.deepEqual((await call(socket, 'GET', `/viewport/sessions/${id}`)).json.detail, problem);
+    const framesBefore = stream.messages.filter((m) => m.type === VIEWPORT_MESSAGE.frame).length;
+    bridge.frame(1);
+    await sleep(30);
+    assert.equal(stream.messages.filter((m) => m.type === VIEWPORT_MESSAGE.frame).length, framesBefore, 'no black frames');
+
+    viewport.graphicsChanged(null);
+    await until('shown again', () => states(stream.messages).at(-1) === 'shown');
+    assert.equal(presented.length, 2, 'the account is proved again before frames flow');
+    bridge.frame(2);
+    await until('frames again', () => stream.messages.filter((m) => m.type === VIEWPORT_MESSAGE.frame).length > framesBefore);
+    stream.res.destroy();
+    await until('unwatch', () => !bridge.watching);
+
+    // A viewer that opens while they fail gets its account proved, and the reason instead of frames.
+    viewport.graphicsChanged(problem);
+    const again = await call(socket, 'POST', '/viewport/sessions', { number: NUMBER });
+    assert.equal(again.status, 200);
+    assert.equal(again.json.state, 'busy');
+    assert.equal(again.json.detail, problem);
+    assert.equal(presented.length, 3);
+    assert.equal((await call(socket, 'DELETE', `/viewport/sessions/${again.json.id as string}`)).status, 200);
+  } finally {
+    relay.stop();
+    server.closeAllConnections();
+    server.close();
+    bridge.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

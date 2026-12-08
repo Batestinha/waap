@@ -14,6 +14,7 @@ import {
   viewportInputRequestSchema,
   viewportOpenRequestSchema
 } from '../../primary-device-protocol/src';
+import type { GraphicsWatch } from './graphics';
 import { PrimaryDeviceService, ServiceError } from './service';
 import { Viewport, ViewportError } from './viewport';
 
@@ -50,7 +51,7 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 
-export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewport?: Viewport): Server {
+export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewport?: Viewport, graphics?: Pick<GraphicsWatch, 'status'>): Server {
   return createServer((request, response) => {
     void (async () => {
       const url = new URL(request.url ?? '/', 'http://primary-device');
@@ -62,6 +63,8 @@ export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewpor
         // The container health check: the process answers. Never touches the device.
         if (method === 'GET' && path === '/health') return send(response, 200, { ok: true });
         if (method === 'GET' && path === '/hello') return send(response, 200, await service.hello());
+        // For the host's wabp-primary-graphics-watch (graphics.ts); the console does not read it.
+        if (graphics && method === 'GET' && path === '/graphics') return send(response, 200, graphics.status());
         if (method === 'GET' && path === '/inventory') return send(response, 200, inventorySchema.parse({ slots: service.inventorySlots() }));
         if (method === 'POST' && path === '/inventory/verify') return send(response, 200, { slots: await service.verifyInventory() });
         if (method === 'POST' && path === '/link-code') {

@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { PRIMARY_DEVICE_SOCKET_NAME } from '../../primary-device-protocol/src';
 import { Adb } from './adb';
+import { GraphicsWatch } from './graphics';
 import { Inventory } from './inventory';
 import { createPrimaryDeviceServer, listen } from './server';
 import { PrimaryDeviceService } from './service';
@@ -67,10 +68,13 @@ async function main(): Promise<void> {
   const bridge = new ViewportBridge(c.viewportSocket, Viewport.bridgeHandlers(() => viewport, (line) => service.journal('viewport', 'note', line)));
   viewport = new Viewport(bridge, service, c.display);
   bridge.start();
-  const server = createPrimaryDeviceServer(service, viewport);
+  const graphics = new GraphicsWatch(adb, (outcome, detail) => service.journal('graphics', outcome, detail), (problem) => viewport?.graphicsChanged(problem));
+  graphics.start();
+  const server = createPrimaryDeviceServer(service, viewport, graphics);
   await listen(server, join(c.run, PRIMARY_DEVICE_SOCKET_NAME));
   service.journal('start', 'listening', `revision ${c.revision}`);
   const stop = () => {
+    graphics.stop();
     server.close();
     // A viewer's display size and density do not outlive the sidecar: the next steps (and a backup's
     // Android restart) find the display as it starts. At most a few seconds.

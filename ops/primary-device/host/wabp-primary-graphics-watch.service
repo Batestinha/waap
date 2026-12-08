@@ -1,0 +1,16 @@
+[Unit]
+Description=WABP primary device: restart Android when its graphics buffers keep failing
+# Reads the sidecar's GET /graphics; restarts Android (about 20 s, sidecar stopped around it; linked devices, and so
+# the bots, keep running) only when it reports failing buffers, at most once an hour. See the script's header.
+After=wabp-primary-session.service topomare-wabp-primary-device.service
+
+[Service]
+Type=oneshot
+Environment=WABP_PRESSURE_STATE=/run/topomare/pressure-state.json
+ExecStart=/usr/local/libexec/wabp-primary-graphics-watch
+TimeoutStartSec=10min
+Nice=10
+IOSchedulingClass=idle
+# Its lines go out at notice, and only those: the manager's "Starting" and "Finished" every two minutes do not.
+SyslogLevel=notice
+LogLevelMax=notice

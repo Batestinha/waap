@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { redactNumbers, splitCallingCode } from '../../../packages/primary-device-protocol/src';
+import { GRAPHICS_SCRIPT, GraphicsWatch, parseGraphicsReading } from '../../../packages/primary-device/src/graphics';
 import { Inventory } from '../../../packages/primary-device/src/inventory';
 import { classify, ownNodes } from '../../../packages/primary-device/src/screens';
 import { createPrimaryDeviceServer, listen } from '../../../packages/primary-device/src/server';
@@ -718,6 +719,103 @@ test("showing an account turns Android's on-screen keyboard off on every Android
     const journal = readFileSync(join(dir, 'journal.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { op: string; outcome: string });
     assert.deepEqual(journal.map((entry) => `${entry.op} ${entry.outcome}`), ['soft-keyboard omitted', 'soft-keyboard failed', 'soft-keyboard omitted']);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// `logcat -v epoch` as the primary device writes it (12-08); the failure is the one every new buffer hit from
+// 19:32Z after the GPU hang at 19:16Z.
+const FAILED = (epoch: number) => `         ${epoch}.017   163   163 E GraphicBufferAllocator: Failed to allocate (720 x 1600) layerCount 1 format 1 usage 1b00: 5`;
+const graphicsOut = (androidSeconds: number, failures: number[]) =>
+  [`graphics-check up=${460000 + androidSeconds}.77 init=${460000}000000000`, ...failures.map(FAILED)].join('\n') + '\n';
+
+test('graphics: reads Android\'s age and the allocator\'s failures from the check', () => {
+  assert.deepEqual(parseGraphicsReading(graphicsOut(777, [])), { androidSeconds: 777, failures: [] });
+  const reading = parseGraphicsReading(graphicsOut(4000, [1796772813, 1796772873])
+    + '         1796772880.100   163   163 E GraphicBufferAllocator: something else\n');
+  assert.deepEqual(reading, { androidSeconds: 4000, failures: [1796772813, 1796772873] });
+  assert.throws(() => parseGraphicsReading('sh: logcat: not found\n'), /did not answer/);
+  // One shell command for adb (it joins its arguments); the window is the watch's.
+  assert.match(GRAPHICS_SCRIPT, /-s GraphicBufferAllocator:E/);
+  assert.match(GRAPHICS_SCRIPT, /\$\(\(\$\(date \+%s\) - 300\)\)/);
+});
+
+test('graphics: failing after two checks in a row, never in the first minutes of an Android start, ok at the first clean check', async () => {
+  const outputs: Array<string | Error> = [];
+  const commands: string[][] = [];
+  const adb = {
+    shell: async (args: string[]) => {
+      commands.push(args);
+      const next = outputs.shift();
+      if (next instanceof Error) throw next;
+      return { code: 0, stdout: next ?? '', stderr: '' };
+    }
+  };
+  const journal: string[] = [];
+  const changes: Array<string | null> = [];
+  const watch = new GraphicsWatch(adb as never, (outcome, detail) => journal.push(`${outcome}: ${detail}`), (problem) => changes.push(problem), () => Date.UTC(2026, 11, 8, 19, 40));
+  const failing = [1796766720, 1796766780, 1796766840];
+  assert.equal(watch.status().state, 'unknown');
+
+  // A young Android fails a buffer or more while its display comes up: not judged.
+  outputs.push(graphicsOut(120, failing), graphicsOut(200, failing));
+  await watch.check();
+  assert.equal((await watch.check()).state, 'ok');
+
+  // One failing check is not enough; the second in a row is.
+  outputs.push(graphicsOut(4000, failing), graphicsOut(4060, [...failing, 1796766900]));
+  assert.equal((await watch.check()).state, 'ok');
+  const status = await watch.check();
+  assert.equal(status.state, 'failing');
+  assert.equal(status.failures, 4);
+  assert.equal(status.since, new Date(1796766720 * 1000).toISOString());
+  assert.equal(changes.length, 1);
+  assert.match(changes[0]!, /^Android cannot draw its screen: its graphics buffers keep failing since \d\d:\d\d UTC\. The host restarts Android/);
+  assert.equal(watch.problem(), changes[0]);
+  assert.equal(journal.length, 1);
+  assert.match(journal[0]!, /^failing: 4 graphics buffers failed in 300 s, since /);
+
+  // adb gone (Android restarting): the state stays; the error is kept.
+  outputs.push(new Error('adb shell timed out after 20000 ms'));
+  const unread = await watch.check();
+  assert.equal(unread.state, 'failing');
+  assert.equal(unread.error, 'adb shell timed out after 20000 ms');
+  assert.equal(unread.since, status.since);
+
+  // Still failing: no new report; then the first clean check.
+  outputs.push(graphicsOut(4180, failing), graphicsOut(4240, [1796766900]));
+  assert.equal((await watch.check()).state, 'failing');
+  assert.equal(changes.length, 1);
+  const clean = await watch.check();
+  assert.equal(clean.state, 'ok');
+  assert.equal(clean.since, null);
+  assert.deepEqual(changes, [changes[0], null]);
+  assert.match(journal.at(-1)!, /^recovered: /);
+  assert.equal(watch.problem(), null);
+  assert.ok(commands.every((c) => c.length === 1 && c[0] === GRAPHICS_SCRIPT));
+});
+
+test('server: GET /graphics answers the watch\'s status', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pd-graphics-'));
+  const inventory = new Inventory(join(dir, 'inventory.json'), [0]);
+  const service = new PrimaryDeviceService({} as never, {} as never, inventory, 'test', join(dir, 'journal.log'));
+  const status = { state: 'failing' as const, since: '2026-12-08T19:32:11.000Z', failures: 5, androidSeconds: 9000, checkedAt: '2026-12-08T22:00:00.000Z', error: null };
+  const server = createPrimaryDeviceServer(service, undefined, { status: () => status });
+  const socket = join(dir, 'pd.sock');
+  await listen(server, socket);
+  try {
+    const answer = await new Promise<{ status: number; json: unknown }>((resolve, reject) => {
+      const req = request({ socketPath: socket, path: '/graphics', method: 'GET' }, (res) => {
+        let text = '';
+        res.on('data', (chunk) => { text += chunk; });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, json: JSON.parse(text) }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.deepEqual(answer, { status: 200, json: status });
+  } finally {
+    server.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

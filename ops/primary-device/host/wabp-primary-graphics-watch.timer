@@ -1,0 +1,10 @@
+[Unit]
+Description=WABP primary device: check every two minutes whether Android's graphics buffers keep failing
+
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

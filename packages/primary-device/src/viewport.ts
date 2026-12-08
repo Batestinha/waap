@@ -517,6 +517,8 @@ export class Viewport {
   private unpinning: Promise<void> = Promise.resolve();
   /** A size change lifted the pin on purpose: the guard leaves the display alone until it is set again. */
   private resizing = false;
+  /** Why Android cannot draw its screen (graphics.ts); null while it can. A session shows it instead of black frames. */
+  private graphicsProblem: string | null = null;
 
   /** `display`: the size the device's own steps expect (the display's size when Weston starts). */
   constructor(
@@ -614,6 +616,10 @@ export class Viewport {
       // A step that took the device as the show let go has made the session busy; it shows again after.
       if (session.state !== 'showing' || this.device.deviceHolder() === 'journey') {
         if (session.state === 'showing') this.setState(session, 'busy', 'The primary device is running another step.');
+        return;
+      }
+      if (this.graphicsProblem) {
+        this.setState(session, 'busy', this.graphicsProblem);
         return;
       }
       this.setState(session, 'shown', null);
@@ -731,6 +737,20 @@ export class Viewport {
     if (session?.control) this.release(session, 'preempted', true);
     // Control granted but not taken yet (control() resumes after the device hold): it gives the device back.
     else this.preemptPending = true;
+  }
+
+  /**
+   * Android's graphics buffers began or stopped failing (graphics.ts). While they fail, the display has nothing
+   * but black to show: the session says why instead, and shows its account again once they work.
+   */
+  graphicsChanged(problem: string | null): void {
+    const before = this.graphicsProblem;
+    this.graphicsProblem = problem;
+    const session = this.session;
+    if (!session) return;
+    if (problem && session.state === 'shown') this.setState(session, 'busy', problem);
+    else if (!problem && before && session.state === 'busy' && session.detail === before
+      && this.device.deviceHolder() !== 'journey') void this.show(session);
   }
 
   /** Another step took the device: stop frames; show the account again once it lets go. */
