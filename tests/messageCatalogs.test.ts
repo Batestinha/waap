@@ -3,6 +3,8 @@ import type { PrismaClient } from '@prisma/client';
 import { MessageCatalogService, messageCatalogSettingKey, sourceMessageCatalogSettingKey, messageTextDefinitions, seedMessageCatalog, refreshUntouchedMessageCatalog } from '../src/platform/i18n/messageCatalogs';
 import { I18nService } from '../src/platform/i18n/i18nService';
 import type { TranslationProviderInput } from '../src/platform/i18n/languagePackTranslation';
+import { translatePendingConfiguredText } from '../src/platform/i18n/configuredTextTranslation';
+import type { ConfiguredMessages } from '../packages/plugin-sdk/src/configuration';
 import { CORE_EN_MESSAGES } from '../src/platform/i18n/defaultCatalog';
 
 const seeds = { en: { 'example.plugin.reply': 'Hello {name}', 'example.plugin.other': 'Other reply' },
@@ -34,8 +36,14 @@ function harness() {
   const prisma = db as unknown as PrismaClient;
   const service = new MessageCatalogService(prisma, 'account-a');
   const edit = { namespace: 'example.plugin', seeds, scopeId: 'scope-a', fieldPath: ['catalogs', 'en', 'example.plugin.reply'],
-    expectedValue: 'Hello {name}', value: 'Welcome {name}', scopeLocale: 'pt-PT', provider: async () => provider };
-  return { rows, db, prisma, service, edit, provider };
+    expectedValue: 'Hello {name}', value: 'Welcome {name}', scopeLocale: 'pt-PT' };
+  /** What the console's background queue does once editing pauses. */
+  const translate = async (fieldIds: string[], scopeId: string | undefined = 'scope-a') => {
+    const copy = { messages: (await service.read(edit.namespace, seeds, scopeId)).messages } as Record<string, unknown>;
+    await translatePendingConfiguredText({ config: copy, namespace: edit.namespace, scopeLocale: 'pt-PT', fieldIds, provider: async () => provider });
+    return { copy, apply: () => service.applyTranslations({ namespace: edit.namespace, seeds, scopeId, translated: copy.messages as ConfiguredMessages, fieldIds }) };
+  };
+  return { rows, db, prisma, service, edit, provider, translate };
 }
 
 describe('host-owned editable bot messages', () => {
@@ -122,18 +130,24 @@ describe('host-owned editable bot messages', () => {
     expect(Object.values(core.catalogs).every(catalog => Object.keys(catalog).length === Object.keys(CORE_EN_MESSAGES).length)).toBe(true);
   });
 
-  it('translates only the edited source, saves its variants together, and leaves plugin configuration alone', async () => {
+  it('stores the edited source at once, queues only its translation, and leaves plugin configuration alone', async () => {
     const h = harness();
     await h.service.read(h.edit.namespace, seeds, 'scope-a');
-    expect(h.provider.translateBatch).not.toHaveBeenCalled();
     expect(h.db.runtimeSetting.create).not.toHaveBeenCalled();
-    const saved = await h.service.save(h.edit);
+    const { messages: saved, pending } = await h.service.save(h.edit);
+    // 12-09: the save never waits for the AI; the other language keeps its last wording until the queue runs.
+    expect(h.provider.translateBatch).not.toHaveBeenCalled();
+    expect(pending).toEqual(['example.plugin.reply']);
+    expect(saved.catalogs.en!['example.plugin.reply']).toBe('Welcome {name}');
+    expect(saved.catalogs['pt-PT']!['example.plugin.reply']).toBe('Olá {name}');
+    expect(h.rows[0]!.key).toBe(messageCatalogSettingKey('example.plugin', 'scope-a'));
+    const translation = await h.translate(pending);
     expect(h.provider.translateBatch).toHaveBeenCalledTimes(1);
     expect(h.provider.translateBatch.mock.calls[0]![0].entries).toHaveLength(1);
-    expect(saved.catalogs.en!['example.plugin.reply']).toBe('Welcome {name}');
-    expect(saved.catalogs['pt-PT']!['example.plugin.reply']).toBe('[pt-PT] Welcome {name}');
-    expect(saved.catalogs['pt-PT']!['example.plugin.other']).toBe('Outra resposta');
-    expect(h.rows[0]!.key).toBe(messageCatalogSettingKey('example.plugin', 'scope-a'));
+    expect(await translation.apply()).toEqual(['example.plugin.reply']);
+    const stored = (await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages;
+    expect(stored.catalogs['pt-PT']!['example.plugin.reply']).toBe('[pt-PT] Welcome {name}');
+    expect(stored.catalogs['pt-PT']!['example.plugin.other']).toBe('Outra resposta');
     expect(h.db.pluginInstance.findMany).not.toHaveBeenCalled();
   });
 
@@ -147,11 +161,8 @@ describe('host-owned editable bot messages', () => {
     expect(i18n.translator(locale.locale, locale.languagePackScopes)('example.plugin.reply', { name: 'Sam' })).toBe('Welcome Sam');
   });
 
-  it('keeps storage untouched if translation fails and rejects arbitrary keys, locales and variables', async () => {
+  it('rejects arbitrary keys, locales and variables, and a failed translation changes nothing', async () => {
     const h = harness();
-    h.provider.translateBatch.mockRejectedValueOnce(new Error('offline'));
-    await expect(h.service.save(h.edit)).rejects.toThrow('Nothing was saved');
-    expect(h.rows).toEqual([]);
     for (const change of [
       { fieldPath: ['catalogs', 'pt-PT', 'example.plugin.reply'] },
       { fieldPath: ['catalogs', 'en', 'core.cancel.cancelled'] },
@@ -159,15 +170,29 @@ describe('host-owned editable bot messages', () => {
       { value: 'Hi {secret}' }, { value: '{{if name}}Hi{{/if}}' }
     ]) await expect(h.service.save({ ...h.edit, ...change })).rejects.toThrow();
     expect(h.rows).toEqual([]);
+    const { pending } = await h.service.save(h.edit);
+    const before = structuredClone(h.rows);
+    h.provider.translateBatch.mockRejectedValueOnce(new Error('offline'));
+    await expect(h.translate(pending)).rejects.toThrow('Automatic translation to pt-PT failed');
+    expect(h.rows).toEqual(before);
   });
 
-  it('rejects stale editors and a concurrent save while the provider is working', async () => {
+  it('rejects stale editors, and a translation never replaces a newer edit', async () => {
     const h = harness();
-    await h.service.save(h.edit);
+    const { pending } = await h.service.save(h.edit);
     await expect(h.service.save(h.edit)).rejects.toThrow('edited elsewhere');
-    h.provider.translateBatch.mockImplementationOnce(async () => { h.rows[0]!.updatedAt = new Date(h.rows[0]!.updatedAt.getTime() + 10); return [{ namespace: h.edit.namespace, key: 'example.plugin.reply', translated: 'Again', warnings: [] }]; });
-    await expect(h.service.save({ ...h.edit, expectedValue: 'Welcome {name}', value: 'Again' })).rejects.toThrow('Messages changed while saving');
-    expect((await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages.catalogs.en!['example.plugin.reply']).toBe('Welcome {name}');
+    const translation = await h.translate(pending);
+    // The operator kept typing while the AI worked: that translation is of the old wording.
+    await h.service.save({ ...h.edit, expectedValue: 'Welcome {name}', value: 'Again {name}' });
+    expect(await translation.apply()).toEqual([]);
+    const stored = (await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages;
+    expect(stored.catalogs.en!['example.plugin.reply']).toBe('Again {name}');
+    expect(stored.catalogs['pt-PT']!['example.plugin.reply']).toBe('Olá {name}');
+    h.rows[0]!.updatedAt = new Date(0);
+    const later = await h.translate(pending);
+    const row = h.rows[0]!; const original = h.db.runtimeSetting.updateMany.getMockImplementation()!;
+    h.db.runtimeSetting.updateMany.mockImplementationOnce(async input => { row.updatedAt = new Date(row.updatedAt.getTime() + 5); return original(input); });
+    await expect(later.apply()).rejects.toThrow('Messages changed while translating');
   });
 
   it('isolates accounts and scopes, inherits bot defaults and refreshes live translators after edits', async () => {

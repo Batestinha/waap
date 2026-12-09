@@ -12,6 +12,7 @@ import { useOperatorDraftActivity } from '../app/editActivity';
 import { ConfiguredTextContext, OriginalLanguageControl, TranslationPreview } from '../components/ConfiguredTextContext';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
 import { MessageAttachmentRail } from './MessageAttachmentRail';
+import { flushTextTranslation } from '../components/TextTranslationNotice';
 
 export interface TextEditorCapabilities { variables: BuilderTemplateVariable[]; mentions?: TemplateMentionCapabilities | undefined; dialect?: 'token-substitution-v1' | 'conditional-values-v2' | undefined; activation?: 'always' | 'when-used' | undefined; maxLength?: number | undefined;
   /** Core API 0.3.73: where the text goes in WhatsApp, and other plugins' text variable sets it offers. */
@@ -56,7 +57,7 @@ export function ConfiguredMessagesBuilder(props: OperatorControlBuilderProps & {
     : (selected && props.textCapabilities?.(rawProfile, selected.path))
       ?? { variables: (selected?.variables ?? []).map(token => ({ token, label: humanize(token), sampleValue: `[${humanize(token)}]` })), dialect: selected?.dialect };
   return <Space direction="vertical" className="full-width configured-messages-builder" size="middle">
-    <Typography.Text type="secondary">Write in the message's original language. Saving automatically updates other languages; the bot uses the selected conversation or recipient language. Updates keep your saved wording.</Typography.Text>
+    <Typography.Text type="secondary">Write in the message's original language. Other languages are translated automatically about 30 seconds after you stop editing; the bot uses the selected conversation or recipient language. Updates keep your saved wording.</Typography.Text>
     <WorkbenchLayout className={`configured-messages-workbench${showEditor ? ' is-editing' : ''}`}
       rail={<div ref={pickerRef} tabIndex={-1} className="configured-messages-picker"><EntityRail title={`${visible.length} messages`}>
         <Space direction="vertical" className="full-width" size="middle">
@@ -128,6 +129,9 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { entry: TextEntry
       } });
       saved.current = draft;
       if (props.drafts.get(`${entry.id}:${locale}`) === draft) props.drafts.delete(`${entry.id}:${locale}`);
+      // "Update translations" asks for them now, not after the quiet period that follows typing.
+      if (force) await flushTextTranslation({ controlId: control.descriptor.id, runtimeBindingId: stringValue(props.context.runtimeBindingId),
+        scopeId: stringValue(props.context.scopeId) || undefined }).catch(() => undefined);
     } catch (reason) { setError(errorMessage(reason)); }
     finally { pending.current = false; setSaving(false); }
   };
@@ -140,14 +144,14 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { entry: TextEntry
       templateActivation={props.capabilities.activation} maxLength={props.capabilities.maxLength} surface={props.capabilities.surface} integrationSets={props.capabilities.integrationSets} mentionSupport={Boolean(props.capabilities.mentions)} multiline onCommit={() => void save()} onChange={value => { props.drafts.set(`${entry.id}:${locale}`, value); setDraft(value); }}
       preview={draft.replace(/\{([A-Za-z0-9_]+)\}/gu, (match, token: string) => props.capabilities.variables.find(variable => variable.token === token)?.sampleValue ?? match)} />
     {error ? <Alert type="error" message="Draft kept; text has not been saved" description={error} action={<Button onClick={() => { setError(''); void save(true, true); }}>Retry</Button>} />
-      : <Typography.Text type="secondary" role="status">{saving ? 'Saving and translating…' : dirty ? 'Unsaved changes' : 'Saved'}</Typography.Text>}
+      : <Typography.Text type="secondary" role="status">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'Saved'}</Typography.Text>}
     {(entry.catalogKey || entry.destination === 'Message') && stringValue(props.context.runtimeBindingId)
       ? <MessageAttachmentRail runtimeBindingId={stringValue(props.context.runtimeBindingId)} scopeId={stringValue(props.context.scopeId)} slotKey={entry.catalogKey ?? `${props.control.descriptor.id}:${entry.id}`} />
       : null}
     {!entry.catalogKey ? <OriginalLanguageControl path={entry.path.slice(0, -1)} disabled={saving || dirty} /> : null}
     <TranslationPreview values={entry.values} source={entry.defaultLocale} communityLocale={props.communityLocale} />
     <Button icon={<RefreshCw size={15} />} disabled={saving || dirty || Boolean(error)} onClick={() => void save(true)}>Update translations</Button>
-    {saving || dirty ? <Typography.Text type="secondary">This is the last saved wording. The translation updates when saving finishes.</Typography.Text> : null}
+    {saving || dirty ? <Typography.Text type="secondary">These are the last translations. New ones follow about 30 seconds after you stop editing.</Typography.Text> : null}
   </Space>;
 }
 

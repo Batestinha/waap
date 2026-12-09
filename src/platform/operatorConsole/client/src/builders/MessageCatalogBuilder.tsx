@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import { queueControlMutation } from '../api/controlMutations';
 import { asRecord, stringValue } from '../components/value';
 import type { ControlValueResponse } from '../types';
+import { announceTextSaved, TextTranslationNotice } from '../components/TextTranslationNotice';
 import { ConfiguredMessagesBuilder } from './ConfiguredMessagesBuilder';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
 
@@ -12,7 +13,13 @@ export function MessageCatalogBuilder(props: OperatorControlBuilderProps) {
   useEffect(() => setControl(props.control), [props.control]);
   const runtimeBindingId = stringValue(props.context.runtimeBindingId);
   const scopeId = stringValue(props.context.scopeId);
-  return <ConfiguredMessagesBuilder {...props} control={control} controls={[control]}
+  const reload = () => {
+    const query = new URLSearchParams({ runtimeBindingId, ...(scopeId ? { scopeId } : {}) });
+    void api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(control.descriptor.id)}?${query.toString()}`).then(setControl).catch(() => undefined);
+  };
+  return <>
+    <TextTranslationNotice controlId={control.descriptor.id} runtimeBindingId={runtimeBindingId} scopeId={scopeId || undefined} onTranslated={reload} />
+    <ConfiguredMessagesBuilder {...props} control={control} controls={[control]}
     config={{ messages: asRecord(control.effectiveValue) }} communityLocale={stringValue(props.context.communityLocale, 'en')}
     onConfigSaved={async (_next, _message, options) => {
       if (!options?.fieldEdit) throw new Error('Select a source message to edit.');
@@ -23,5 +30,7 @@ export function MessageCatalogBuilder(props: OperatorControlBuilderProps) {
         });
         setControl(saved);
       });
-    }} />;
+      announceTextSaved();
+    }} />
+  </>;
 }

@@ -587,18 +587,32 @@ describe('operator console container runtime catalog', () => {
       ...SELECTED_RUNTIME, scopeId: 'scope-1', fieldPath: ['$text', 'pt-PT'],
       expectedValue: seeded.$text['pt-PT'], value: 'Vou guiar-te na criação do evento.', translateFromSource: true
     });
-    const stored = db.state.pluginInstances[0]?.configJson as {
+    type Stored = {
       messages: { defaultLocale: string };
       eventProfiles: Array<{ label: { defaultLocale: string } }>;
       subgroupSuggestionConversion: { preFlowNotice: { template: unknown } };
     };
+    let stored = db.state.pluginInstances[0]?.configJson as Stored;
+    // The edit is stored as the original at once; English keeps its previous wording until the background translation.
+    expect(stored.subgroupSuggestionConversion.preFlowNotice.template).toEqual({
+      $text: { 'pt-PT': 'Vou guiar-te na criação do evento.', en: seeded.$text.en },
+      defaultLocale: 'pt-PT'
+    });
+    expect(stored.messages.defaultLocale).toBe('pt-PT');
+    expect(stored.eventProfiles.every(profile => profile.label.defaultLocale === 'pt-PT')).toBe(true);
+    const scope = { ...SELECTED_RUNTIME, scopeId: 'scope-1' };
+    expect((await service.textTranslationStatus(controlId, scope)).pending).toBe(1);
+
+    await service.flushTextTranslation(controlId, scope);
+    await service.runDueTextTranslations();
+    stored = db.state.pluginInstances[0]?.configJson as Stored;
     // The test provider copies the source wording into every other language.
     expect(stored.subgroupSuggestionConversion.preFlowNotice.template).toEqual({
       $text: { 'pt-PT': 'Vou guiar-te na criação do evento.', en: 'Vou guiar-te na criação do evento.' },
       defaultLocale: 'pt-PT'
     });
-    expect(stored.messages.defaultLocale).toBe('pt-PT');
-    expect(stored.eventProfiles.every(profile => profile.label.defaultLocale === 'pt-PT')).toBe(true);
+    expect(await service.textTranslationStatus(controlId, scope)).toMatchObject({ pending: 0, attempts: 0 });
+    service.stopBackgroundWork();
   });
 
   it('patches top-level plugin enabled controls through plugin scope enablement', async () => {

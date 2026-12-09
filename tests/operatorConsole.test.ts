@@ -1435,20 +1435,31 @@ describe('operator console', () => {
     await service.patchControl('plugin.official.community-events.eventProfiles', fieldEdit);
     await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, value: 'Stale edit' })).rejects.toThrow('edited elsewhere');
     await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, fieldPath: ['__proto__', 'polluted'] })).rejects.toThrow();
-    const labels = (pluginInstance as { configJson: { eventProfiles: Array<{ label: { $text: Record<string, string> } }> } }).configJson.eventProfiles[0]!.label.$text;
-    expect(labels.en).toBe('Saved field edit');
-    expect(labels['pt-PT']).toBe('Translated: Saved field edit');
-    const beforeFailure = structuredClone(pluginInstance);
+    const controlId = 'plugin.official.community-events.eventProfiles';
+    const scope = { runtimeBindingId: 'runtime-1', scopeId: 'scope-1' };
+    const label = () => (pluginInstance as { configJson: { eventProfiles: Array<{ label: { $text: Record<string, string> } }> } }).configJson.eventProfiles[0]!.label.$text;
+    // 12-09: saves never wait for the AI. Translations follow from the background queue once editing pauses.
+    expect(translationProvider.translateBatch).not.toHaveBeenCalled();
+    expect(label().en).toBe('Saved field edit');
+    expect(label()['pt-PT']).not.toBe('Translated: Saved field edit');
+    expect((await service.textTranslationStatus(controlId, scope)).pending).toBeGreaterThan(0);
+    await service.flushTextTranslation(controlId, scope);
+    await service.runDueTextTranslations();
+    expect(label()['pt-PT']).toBe('Translated: Saved field edit');
+    expect(await service.textTranslationStatus(controlId, scope)).toMatchObject({ pending: 0, attempts: 0 });
+    // A failing AI no longer loses the save: the text is stored, the old translation stays and the translation retries.
     translationProvider.translateBatch.mockRejectedValueOnce(new Error('provider unavailable'));
-    await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, expectedValue: 'Saved field edit', value: 'Failed edit' })).rejects.toThrow('Nothing was saved');
-    expect(pluginInstance).toEqual(beforeFailure);
-    translationProvider.translateBatch.mockImplementationOnce(async input => {
-      const current = pluginInstance as { updatedAt: Date };
-      current.updatedAt = new Date(current.updatedAt.getTime() + 1);
-      return input.entries.map(entry => ({ namespace: entry.namespace, key: entry.key, translated: entry.source, warnings: [] }));
-    });
-    await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, expectedValue: 'Saved field edit', value: 'Concurrent edit' })).rejects.toThrow('Configuration changed while saving');
-    expect(labels.en).toBe('Saved field edit');
+    await service.patchControl(controlId, { ...fieldEdit, expectedValue: 'Saved field edit', value: 'Kept while the AI fails' });
+    await service.flushTextTranslation(controlId, scope);
+    await service.runDueTextTranslations();
+    expect(label()).toMatchObject({ en: 'Kept while the AI fails', 'pt-PT': 'Translated: Saved field edit' });
+    expect(await service.textTranslationStatus(controlId, scope)).toMatchObject({ pending: 1, attempts: 1, lastError: 'No AI account translated it to pt-PT.' });
+    // A translation stored in the background is not a conflict for an editor that still shows the older one.
+    const shown = structuredClone((await service.controlValue(controlId, scope)).effectiveValue) as Array<{ label: { $text: Record<string, string> } }>;
+    shown[0]!.label.$text['pt-PT'] = 'Older generated translation';
+    await service.patchControl(controlId, { ...scope, value: shown, expectedValue: shown });
+    expect(label()).toMatchObject({ en: 'Kept while the AI fails', 'pt-PT': 'Translated: Saved field edit' });
+    service.stopBackgroundWork();
     pluginInstance = undefined;
     const initial = await service.controlValue('plugin.official.community-events.eventProfiles', { runtimeBindingId: 'runtime-1', scopeId: 'scope-1' });
     const initialLabel = (initial.effectiveValue as Array<{ label: { $text: Record<string, string> } }>)[0]!.label.$text.en;

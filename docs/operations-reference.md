@@ -718,8 +718,17 @@ At startup, WABP saves current package and installed language-pack wording as
 account-owned configuration without calling AI. Existing saved wording wins;
 upgrades seed only new keys. Legacy plugin catalogs use separate host storage,
 preserving their existing configuration and custom builders. Fields start with
-the current wording. Source edits and translations save together; a failure or
-concurrent edit preserves the draft and leaves saved text unchanged.
+the current wording. A source edit is stored at once, without the AI; a
+concurrent edit preserves the draft and leaves saved text unchanged. Since 12-09
+its translations follow in the background, once editing has paused for 30 s (at
+most 2 minutes after the first change, or at once when the editor is left or
+**Update translations** is pressed). Until then each other language keeps its
+previous translation, and the settings page says which texts are waiting. A
+failed translation never undoes the save: it retries after 1, 2, 5, 10, 30 and
+then every 60 minutes, and the page shows the next try with a **Try now** button.
+The queue is kept in `JobRecord` rows (`configured-text-translation`), so a
+console restart resumes it. Translations stored in the background never count
+as an edit conflict.
 
 Plugins can declare `configuration.configuredMessages` and `configuration.localizedText` using SDK 0.3.25 / core API 0.3.13. Saved community catalogs use `messages` with a version, owning namespace, default language and language catalogs. Authored fields use the SDK localized-text value and remain canonical at their existing config paths. Runtime hydration uses the router's selected language or the scope/identity language for background work. The translator reads fresh saved catalogs when resolving a scoped operation, and never falls back to package wording for a namespace owned by that community.
 

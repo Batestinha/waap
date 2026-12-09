@@ -21,7 +21,11 @@ import { CORE_EN_MESSAGES, CORE_PT_PT_SECURITY_MESSAGES } from '../../i18n/defau
 import { MessageCatalogService, messageTextDefinitions, namespacedCatalog } from '../../i18n/messageCatalogs';
 import type { MessageCatalog } from '../../i18n/types';
 import { messageCatalogControl } from './messageCatalogControls';
-import { configuredTextTranslationProvider, translateChangedConfiguredText, translateConfiguredText } from '../../i18n/configuredTextTranslation';
+import { applyTranslatedConfiguredText, authoredConfiguredText, configuredTextTranslationProvider, deferChangedConfiguredText,
+  deferConfiguredFieldTranslation, translatePendingConfiguredText } from '../../i18n/configuredTextTranslation';
+import { logger } from '../../logging/logger';
+import { MemoryTextTranslationJobStore, PrismaTextTranslationJobStore, TextTranslationQueue, type TextTranslationJobStore,
+  type TextTranslationStatus, type TextTranslationTarget } from './textTranslationQueue';
 import { sourceSeededTextInLocale } from '../../i18n/seededTextLocale';
 import type { TranslationProvider } from '../../i18n/languagePackTranslation';
 import { BUNDLED_OFFICIAL_PLUGINS, BUNDLED_OFFICIAL_PLUGIN_CONTROLS } from '../../../plugins/official';
@@ -83,6 +87,10 @@ interface ControlCatalogServiceDeps {
   configurationActionQuietMs?: number | undefined;
   /** The longest a change waits for that quiet, while settings keep changing. */
   configurationActionMaxWaitMs?: number | undefined;
+  /** 12-09: how long saved text must stay unchanged before it is translated, and the longest it waits for that. */
+  textTranslationQuietMs?: number | undefined;
+  textTranslationMaxWaitMs?: number | undefined;
+  textTranslationJobs?: TextTranslationJobStore | undefined;
 }
 
 /**
@@ -126,6 +134,8 @@ export class ControlCatalogService {
   private readonly configurationActionsByRuntime = new Map<string, ConfigurationActionState>();
   private readonly configurationActionQuietMs: number;
   private readonly configurationActionMaxWaitMs: number;
+  private readonly textTranslations: TextTranslationQueue;
+  private readonly backgroundChangeListeners = new Set<() => void>();
 
   constructor(
     private readonly config: OperatorConsoleConfig,
@@ -138,6 +148,12 @@ export class ControlCatalogService {
     this.translationProvider = deps.translationProvider;
     this.configurationActionQuietMs = deps.configurationActionQuietMs ?? CONFIGURATION_ACTION_QUIET_MS;
     this.configurationActionMaxWaitMs = deps.configurationActionMaxWaitMs ?? CONFIGURATION_ACTION_MAX_WAIT_MS;
+    const jobTable = (db as PrismaClient & { jobRecord?: { upsert?: unknown } }).jobRecord;
+    this.textTranslations = new TextTranslationQueue({
+      store: deps.textTranslationJobs ?? (typeof jobTable?.upsert === 'function' ? new PrismaTextTranslationJobStore(db) : new MemoryTextTranslationJobStore()),
+      run: (target, fieldIds, commit) => this.translateSavedText(target, fieldIds, commit),
+      quietMs: deps.textTranslationQuietMs, maxWaitMs: deps.textTranslationMaxWaitMs
+    });
     this.staticControls = [...builtinControls, ...BUNDLED_OFFICIAL_PLUGIN_CONTROLS, messageCatalogControl('core'),
       ...BUNDLED_OFFICIAL_PLUGINS.filter(plugin => !plugin.manifest.configuration?.configuredMessages)
         .map(plugin => messageCatalogControl(plugin.manifest.messageNamespace, plugin.manifest.pluginId))].sort(byOrder);
@@ -237,6 +253,40 @@ export class ControlCatalogService {
     const i18n = new I18nService({ db: this.db, whatsAppAccountId: runtime.whatsAppAccountId });
     await i18n.loadInstalledLanguagePacks();
     return (context.scopeId ? await i18n.resolveScopeLocale(context.scopeId) : await i18n.resolveGlobalLocale()).locale;
+  }
+
+  /** Resume saved-text translations a previous console process left waiting. */
+  async startBackgroundWork(): Promise<void> {
+    try {
+      const resumed = await this.textTranslations.start();
+      if (resumed) logger.info({ resumed }, 'Resumed saved-text translations');
+    } catch (error) {
+      logger.warn({ err: error }, 'Could not resume saved-text translations');
+    }
+  }
+
+  stopBackgroundWork(): void {
+    this.textTranslations.stop();
+  }
+
+  /** Told when the console changes stored settings by itself, such as a finished translation. */
+  onBackgroundChange(listener: () => void): () => void {
+    this.backgroundChangeListeners.add(listener);
+    return () => this.backgroundChangeListeners.delete(listener);
+  }
+
+  async textTranslationStatus(controlId: string, context: ControlReadContext): Promise<TextTranslationStatus> {
+    return this.textTranslations.status(await this.textTranslationTarget(await this.getControlDescriptor(controlId), context));
+  }
+
+  /** The editor was left, or the operator asked for translations now. */
+  async flushTextTranslation(controlId: string, context: ControlReadContext, options: { retryNow?: boolean | undefined } = {}): Promise<TextTranslationStatus> {
+    return this.textTranslations.flush(await this.textTranslationTarget(await this.getControlDescriptor(controlId), context), options);
+  }
+
+  /** Tests: run the translations that are due now. */
+  async runDueTextTranslations(): Promise<void> {
+    await this.textTranslations.runDue();
   }
 
   async controlValue(id: string, context: ControlReadContext = {}): Promise<ControlValueResponse> {
@@ -569,9 +619,80 @@ export class ControlCatalogService {
   private async patchMessageCatalog(descriptor: ControlDescriptor, patch: PatchControlInput): Promise<void> {
     if (!patch.fieldPath || !Object.hasOwn(patch, 'expectedValue') || patch.clear) throw httpError(400, 'Save one source message with its previous value.');
     const { runtime, namespace, seeds, scopeSeeds } = await this.messageCatalogInput(descriptor, patch);
-    await new MessageCatalogService(this.db, runtime.whatsAppAccountId).save({ namespace, seeds, scopeSeeds, scopeId: patch.scopeId,
-      fieldPath: patch.fieldPath, expectedValue: patch.expectedValue, value: patch.value, scopeLocale: await this.scopeLocale(patch),
-      provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime), { feature: namespace, scopeId: patch.scopeId, accountId: runtime.whatsAppAccountId }) });
+    const scopeLocale = await this.scopeLocale(patch);
+    const target: TextTranslationTarget = { kind: 'message-catalog', controlId: descriptor.id, runtimeBindingId: runtime.runtimeBindingId,
+      namespace, ...(patch.scopeId ? { scopeId: patch.scopeId } : {}) };
+    await this.textTranslations.withLock(target, async () => {
+      const { pending } = await new MessageCatalogService(this.db, runtime.whatsAppAccountId).save({ namespace, seeds, scopeSeeds, scopeId: patch.scopeId,
+        fieldPath: patch.fieldPath!, expectedValue: patch.expectedValue, value: patch.value, scopeLocale });
+      await this.textTranslations.schedule(target, pending);
+    });
+  }
+
+  /**
+   * The background half of a text save: translate the fields queued by saves, from a copy read now, then store the
+   * translations under the save lock wherever the source is still the one translated.
+   */
+  private async translateSavedText(target: TextTranslationTarget, fieldIds: string[], commit: (done: string[]) => Promise<void>): Promise<void> {
+    const runtime = await this.runtimeControlContext({ runtimeBindingId: target.runtimeBindingId });
+    const scopeLocale = await this.scopeLocale({ runtimeBindingId: target.runtimeBindingId, ...(target.scopeId ? { scopeId: target.scopeId } : {}) });
+    if (target.kind === 'message-catalog') {
+      const descriptor = await this.getControlDescriptor(target.controlId);
+      const { namespace, seeds, scopeSeeds } = await this.messageCatalogInput(descriptor, { runtimeBindingId: target.runtimeBindingId, scopeId: target.scopeId });
+      const catalogs = new MessageCatalogService(this.db, runtime.whatsAppAccountId);
+      const copy = { messages: (await catalogs.read(namespace, seeds, target.scopeId, scopeSeeds)).messages } as Record<string, unknown>;
+      await translatePendingConfiguredText({ config: copy, namespace, scopeLocale, fieldIds,
+        provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime), { feature: namespace, scopeId: target.scopeId, accountId: runtime.whatsAppAccountId }) });
+      await this.textTranslations.withLock(target, async () => {
+        await commit(await catalogs.applyTranslations({ namespace, seeds, scopeSeeds, scopeId: target.scopeId,
+          translated: copy.messages as Parameters<MessageCatalogService['applyTranslations']>[0]['translated'], fieldIds }));
+      });
+      for (const listener of this.backgroundChangeListeners) listener();
+      return;
+    }
+    const manifest = await this.pluginManifest(target.pluginId);
+    if (!manifest) throw httpError(503, `Plugin ${target.pluginId} is not installed.`);
+    const read = () => this.db.pluginInstance.findUnique({ where: { pluginId_scopeId: { pluginId: target.pluginId, scopeId: target.scopeId } },
+      select: { id: true, configJson: true, enabled: true, updatedAt: true } });
+    const snapshot = await read();
+    const copy = cloneJsonRecord(snapshot?.configJson);
+    await translatePendingConfiguredText({ config: copy, namespace: manifest.pluginId, scopeLocale, fieldIds,
+      provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime), { feature: manifest.pluginId, scopeId: target.scopeId, accountId: runtime.whatsAppAccountId }) });
+    const stored = await this.textTranslations.withLock(target, async () => {
+      const latest = await read();
+      if (!latest) { await commit(fieldIds); return undefined; }
+      const candidate = cloneJsonRecord(latest.configJson);
+      const done = applyTranslatedConfiguredText({ config: candidate, translated: copy, namespace: manifest.pluginId, fieldIds });
+      if (!isDeepStrictEqual(candidate, cloneJsonRecord(latest.configJson))) {
+        // The plugin's own checks (lengths, template syntax, allowed variables) apply to translations too.
+        manifest.configSchema.parse(await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, target.scopeId, manifest, cloneJsonRecord(candidate)));
+        const result = await this.db.pluginInstance.updateMany({ where: { id: latest.id, updatedAt: latest.updatedAt }, data: { configJson: candidate as Prisma.InputJsonObject } });
+        if (result.count !== 1) throw httpError(409, 'Configuration changed while translating.');
+      }
+      await commit(done);
+      return done.length ? latest : undefined;
+    });
+    if (!stored) return;
+    for (const listener of this.backgroundChangeListeners) listener();
+    // Plugins that apply wording to WhatsApp (such as group descriptions in the community's language) need the new text.
+    const manager = await this.scopeConfigurationManager(runtime, manifest);
+    await manager.scopeConfigurationChanged(manifest, target.scopeId, stored.enabled === true);
+    if (manifest.configuration?.changedActionId) this.schedulePluginConfigurationAction(runtime, manifest.pluginId);
+  }
+
+  private async textTranslationTarget(descriptor: ControlDescriptor, context: ControlReadContext): Promise<TextTranslationTarget> {
+    const runtime = await this.runtimeControlContext(context);
+    if (context.scopeId) await this.assertScopeBelongsToInstance(context.scopeId, runtime.whatsAppAccountId);
+    if (descriptor.storage.kind === 'plugin-scope-config') {
+      if (!context.scopeId) throw httpError(400, `Control ${descriptor.id} requires scopeId.`);
+      return { kind: 'plugin-scope-config', controlId: descriptor.id, runtimeBindingId: runtime.runtimeBindingId,
+        pluginId: descriptor.storage.pluginId, scopeId: context.scopeId };
+    }
+    if (descriptor.storage.kind === 'message-catalog') {
+      return { kind: 'message-catalog', controlId: descriptor.id, runtimeBindingId: runtime.runtimeBindingId,
+        namespace: descriptor.storage.namespace, ...(context.scopeId ? { scopeId: context.scopeId } : {}) };
+    }
+    throw httpError(400, `Control ${descriptor.id} has no translated text.`);
   }
 
   private async readPluginScopeConfig(descriptor: ControlDescriptor, context: ControlReadContext, session?: PluginManifestReadSession): Promise<ControlValueResponse> {
@@ -949,111 +1070,117 @@ export class ControlCatalogService {
       }
       return;
     }
-    const existing = await this.db.pluginInstance.findUnique({
-      where: {
-        pluginId_scopeId: {
-          pluginId: descriptor.storage.pluginId,
-          scopeId
-        }
-      },
-      select: { id: true, configJson: true, enabled: true, updatedAt: true }
-    });
-    const stored = cloneJsonRecord(existing?.configJson);
-    const next = descriptor.storage.path === 'messages'
-      ? await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, stored) : stored;
-    // Compare against the same effective default the editor was shown, including
-    // first-time setup where no stored control value exists yet.
-    if (getPath(next, descriptor.storage.path) === undefined && Object.hasOwn(context, 'expectedValue')) {
-      const defaults = await this.pluginDefaultConfig(descriptor.storage.pluginId, undefined, runtime.whatsAppAccountId, scopeId);
-      const fallback = await this.seededDefaultInScopeLocale(descriptor.storage.pluginId, scopeId,
-        await this.contextualPluginDefaultValue(descriptor, runtime, scopeId, getPath(defaults, descriptor.storage.path) ?? descriptor.defaultValue), context);
-      setPath(next, descriptor.storage.path, structuredClone(fallback));
-    }
-    if (descriptor.ui.dynamicOptions?.source === 'workspace-capabilities' && value !== undefined) {
-      const options = await this.dynamicOptionsForPluginControl(descriptor, runtime, scopeId) ?? [];
-      const previous = getPath(next, descriptor.storage.path);
-      const retained = Array.isArray(previous) ? previous : [];
-      if (!Array.isArray(value) || value.some(item => !retained.includes(item) && !options.some(option => option.value === item))) {
-        throw httpError(400, 'Select permissions from the current Workspace capability catalog.');
-      }
-    }
-    if (context.fieldPath) {
-      const root = getPath(next, descriptor.storage.path);
-      for (const guard of context.fieldGuards ?? []) {
-        const actual = guard.path.reduce<unknown>((value, key) => value && typeof value === 'object' && Object.hasOwn(value, key) ? (value as Record<string | number, unknown>)[key] : undefined, root);
-        if (actual !== guard.expectedValue) throw httpError(409, 'This item moved or was renamed. Your draft has been kept; reopen it before saving.');
-      }
-      let parent = root as Record<string | number, unknown>;
-      for (const segment of context.fieldPath.slice(0, -1)) {
-        if (!parent || typeof parent !== 'object' || !Object.hasOwn(parent, segment)) throw httpError(409, 'This item changed. Reopen it before saving.');
-        parent = parent[segment] as Record<string | number, unknown>;
-      }
-      const key = context.fieldPath.at(-1)!;
-      if (!parent || typeof parent !== 'object' || !isDeepStrictEqual(parent[key] ?? null, context.expectedValue)) {
-        throw httpError(409, 'This text was edited elsewhere. Your draft has been kept; reopen the item to review the saved version.');
-      }
-      parent[key] = value;
-    } else {
-      if (Object.hasOwn(context, 'expectedValue') && !isDeepStrictEqual(getPath(next, descriptor.storage.path), context.expectedValue)) {
-        throw httpError(409, 'These settings changed elsewhere. Your draft has been kept.');
-      }
-      setPath(next, descriptor.storage.path, value);
-    }
-    const validatedInput = manifest.scopeClock?.timezoneConfigPaths.length
-      ? bindScopeClockDefaults(next, manifest.scopeClock, (await new ScopeClockService(this.db, runtime.whatsAppAccountId).clockFor(scopeId)).timezone)
-      : next;
-    let parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, validatedInput)), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
-    if (!isRecord(parsed)) {
-      throw httpError(400, `Plugin ${descriptor.storage.pluginId} config schema must resolve to an object.`);
-    }
-    // Text this scope has not stored yet is a seed: it starts in the scope's language.
-    const scopeLocale = manifest.configuration?.localizedText ? await this.scopeLocale(context) : undefined;
-    if (scopeLocale) sourceSeededTextInLocale(parsed, existing?.configJson ?? undefined, scopeLocale);
-    if (manifest.configuration?.configuredMessages && manifest.configuration.localizedText) {
-      const translation = {
-        config: parsed, namespace: manifest.pluginId,
-        scopeLocale: scopeLocale!,
-        provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime), { feature: manifest.pluginId, scopeId, accountId: runtime.whatsAppAccountId })
-      };
-      if (context.fieldPath) {
-        await translateConfiguredText({ ...translation,
-          sourceLocale: context.sourceLocale,
-          fieldPath: [...descriptor.storage.path.split('.'), ...context.fieldPath] });
-      } else {
-        await translateChangedConfiguredText({ ...translation,
-          previous: seededPrevious(manifest.configSchema.parse(await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, cloneJsonRecord(existing?.configJson))) as Record<string, unknown>, existing?.configJson, scopeLocale!) });
-      }
-      // Validate translated lengths, template syntax and allowed variables too.
-      parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(parsed), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
-    } else if (context.translateFromSource) {
-      throw httpError(400, 'This plugin does not support automatic saved-text translation.');
-    }
-    const publicMessages = manifest.configuration?.configuredMessages
-      ? (await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, {})).messages : undefined;
-    const forStorage = compactConfiguredMessages(parsed, publicMessages, cloneJsonRecord(existing?.configJson).messages);
-    if (existing) {
-      const result = await this.db.pluginInstance.updateMany({
-        where: { id: existing.id, updatedAt: existing.updatedAt },
-        data: { configJson: forStorage as Prisma.InputJsonObject }
+    const storage = descriptor.storage;
+    const target: TextTranslationTarget = { kind: 'plugin-scope-config', controlId: descriptor.id, runtimeBindingId: runtime.runtimeBindingId,
+      pluginId: storage.pluginId, scopeId };
+    // Saves and background translations of this plugin's settings take turns, so neither overwrites the other.
+    const saved = await this.textTranslations.withLock(target, async () => {
+      const existing = await this.db.pluginInstance.findUnique({
+        where: {
+          pluginId_scopeId: {
+            pluginId: storage.pluginId,
+            scopeId
+          }
+        },
+        select: { id: true, configJson: true, enabled: true, updatedAt: true }
       });
-      if (result.count !== 1) throw httpError(409, 'Configuration changed while saving. Your draft has been kept; retry the edit.');
-    } else await this.db.pluginInstance.create({
-      data: {
-        pluginId: descriptor.storage.pluginId,
-        scopeId,
-        enabled: false,
-        configJson: forStorage as Prisma.InputJsonObject
+      const stored = cloneJsonRecord(existing?.configJson);
+      const next = storage.path === 'messages'
+        ? await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, stored) : stored;
+      // Compare against the same effective default the editor was shown, including
+      // first-time setup where no stored control value exists yet.
+      if (getPath(next, storage.path) === undefined && Object.hasOwn(context, 'expectedValue')) {
+        const defaults = await this.pluginDefaultConfig(storage.pluginId, undefined, runtime.whatsAppAccountId, scopeId);
+        const fallback = await this.seededDefaultInScopeLocale(storage.pluginId, scopeId,
+          await this.contextualPluginDefaultValue(descriptor, runtime, scopeId, getPath(defaults, storage.path) ?? descriptor.defaultValue), context);
+        setPath(next, storage.path, structuredClone(fallback));
       }
-    }).catch((error: unknown) => {
-      if (isRecord(error) && error.code === 'P2002') throw httpError(409, 'Configuration was created elsewhere. Your draft has been kept; reopen it before saving.');
-      throw error;
+      if (descriptor.ui.dynamicOptions?.source === 'workspace-capabilities' && value !== undefined) {
+        const options = await this.dynamicOptionsForPluginControl(descriptor, runtime, scopeId) ?? [];
+        const previous = getPath(next, storage.path);
+        const retained = Array.isArray(previous) ? previous : [];
+        if (!Array.isArray(value) || value.some(item => !retained.includes(item) && !options.some(option => option.value === item))) {
+          throw httpError(400, 'Select permissions from the current Workspace capability catalog.');
+        }
+      }
+      if (context.fieldPath) {
+        const root = getPath(next, storage.path);
+        for (const guard of context.fieldGuards ?? []) {
+          const actual = guard.path.reduce<unknown>((value, key) => value && typeof value === 'object' && Object.hasOwn(value, key) ? (value as Record<string | number, unknown>)[key] : undefined, root);
+          if (actual !== guard.expectedValue) throw httpError(409, 'This item moved or was renamed. Your draft has been kept; reopen it before saving.');
+        }
+        let parent = root as Record<string | number, unknown>;
+        for (const segment of context.fieldPath.slice(0, -1)) {
+          if (!parent || typeof parent !== 'object' || !Object.hasOwn(parent, segment)) throw httpError(409, 'This item changed. Reopen it before saving.');
+          parent = parent[segment] as Record<string | number, unknown>;
+        }
+        const key = context.fieldPath.at(-1)!;
+        if (!parent || typeof parent !== 'object' || !isDeepStrictEqual(parent[key] ?? null, context.expectedValue)) {
+          throw httpError(409, 'This text was edited elsewhere. Your draft has been kept; reopen the item to review the saved version.');
+        }
+        parent[key] = value;
+      } else {
+        // Translations change in the background, so only the authored wording can conflict.
+        if (Object.hasOwn(context, 'expectedValue')
+          && !isDeepStrictEqual(authoredConfiguredText(getPath(next, storage.path)), authoredConfiguredText(context.expectedValue))) {
+          throw httpError(409, 'These settings changed elsewhere. Your draft has been kept.');
+        }
+        setPath(next, storage.path, value);
+      }
+      const validatedInput = manifest.scopeClock?.timezoneConfigPaths.length
+        ? bindScopeClockDefaults(next, manifest.scopeClock, (await new ScopeClockService(this.db, runtime.whatsAppAccountId).clockFor(scopeId)).timezone)
+        : next;
+      let parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, validatedInput)), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
+      if (!isRecord(parsed)) {
+        throw httpError(400, `Plugin ${storage.pluginId} config schema must resolve to an object.`);
+      }
+      // Text this scope has not stored yet is a seed: it starts in the scope's language.
+      const scopeLocale = manifest.configuration?.localizedText ? await this.scopeLocale(context) : undefined;
+      if (scopeLocale) sourceSeededTextInLocale(parsed, existing?.configJson ?? undefined, scopeLocale);
+      // 12-09: translations follow in the background once editing pauses (textTranslationQueue.ts); the save never waits for the AI.
+      let pendingText: string[] = [];
+      if (manifest.configuration?.configuredMessages && manifest.configuration.localizedText) {
+        const translation = { config: parsed, namespace: manifest.pluginId, scopeLocale: scopeLocale! };
+        pendingText = context.fieldPath
+          ? deferConfiguredFieldTranslation({ ...translation, sourceLocale: context.sourceLocale,
+            fieldPath: [...storage.path.split('.'), ...context.fieldPath] })
+          : deferChangedConfiguredText({ ...translation,
+            previous: seededPrevious(manifest.configSchema.parse(await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, cloneJsonRecord(existing?.configJson))) as Record<string, unknown>, existing?.configJson, scopeLocale!) });
+        // Validate kept translations, copied wording, lengths, template syntax and allowed variables too.
+        parsed = preserveStoredScopeClockDefaults(manifest.configSchema.parse(parsed), manifest.scopeClock, cloneJsonRecord(existing?.configJson));
+      } else if (context.translateFromSource) {
+        throw httpError(400, 'This plugin does not support automatic saved-text translation.');
+      }
+      const publicMessages = manifest.configuration?.configuredMessages
+        ? (await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, scopeId, manifest, {})).messages : undefined;
+      const forStorage = compactConfiguredMessages(parsed, publicMessages, cloneJsonRecord(existing?.configJson).messages);
+      if (existing) {
+        const result = await this.db.pluginInstance.updateMany({
+          where: { id: existing.id, updatedAt: existing.updatedAt },
+          data: { configJson: forStorage as Prisma.InputJsonObject }
+        });
+        if (result.count !== 1) throw httpError(409, 'Configuration changed while saving. Your draft has been kept; retry the edit.');
+      } else await this.db.pluginInstance.create({
+        data: {
+          pluginId: storage.pluginId,
+          scopeId,
+          enabled: false,
+          configJson: forStorage as Prisma.InputJsonObject
+        }
+      }).catch((error: unknown) => {
+        if (isRecord(error) && error.code === 'P2002') throw httpError(409, 'Configuration was created elsewhere. Your draft has been kept; reopen it before saving.');
+        throw error;
+      });
+      await this.textTranslations.schedule(target, pendingText);
+      return { parsed, enabled: existing?.enabled === true };
     });
+    const parsed = saved.parsed;
     await this.syncConfigurationPermissions(manifest, parsed);
     // The settings page writes config directly. Plugins such as the group
     // administration assistant apply that config from scope.configuration.changed,
     // which PluginManager.configure queues and this path otherwise skipped.
     const manager = await this.scopeConfigurationManager(runtime, manifest);
-    await manager.scopeConfigurationChanged(manifest, scopeId, existing?.enabled === true);
+    await manager.scopeConfigurationChanged(manifest, scopeId, saved.enabled);
     if (manifest.configuration?.changedActionId) {
       this.schedulePluginConfigurationAction(runtime, manifest.pluginId);
     }
