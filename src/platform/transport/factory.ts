@@ -117,6 +117,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     policy: options.groupControlPolicy,
     snapshots,
     pluginQueuePriority: options.pluginQueuePriority,
+    typing: true,
     currentBotWid: async () => whatsmeow.getCurrentBotWid(),
     logger
   });
