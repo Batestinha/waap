@@ -1,4 +1,5 @@
 import { recordStatistic } from '../../platform/statistics/runtime';
+import { runWithPaceTier } from '../../platform/transport/paceGate';
 import { withConfiguredTextLocale } from '../../platform/i18n/configuredTextContext';
 import type { CommandRouteInput, CommandContext, CommandResponse, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
 export type { CommandRouteInput, CommandContext, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
@@ -281,7 +282,8 @@ export class CommandRouter {
       };
     }
 
-    const result = await this.executeRegistered(context, delegated, resolved);
+    // A command is a direct request: what it asks of WhatsApp is interactive (pace gate tiers).
+    const result = await runWithPaceTier('interactive', () => this.executeRegistered(context, delegated, resolved));
     if (this.statisticsBinding) {
       const { registration } = resolved;
       const name = [registration.metadata.pluginId ?? 'core', registration.namespace, registration.subcommand].join('/');

@@ -902,7 +902,7 @@ describe('operator console container runtime catalog', () => {
     const { service: highBaseService } = fixture({ db: highBaseDb });
     await expect(highBaseService.patchControl(
       'runtime.transport.groupControlGovernor.baseCooldownMs',
-      { ...SELECTED_RUNTIME, value: 1_000_000 }
+      { ...SELECTED_RUNTIME, value: 5_000_000 }
     )).rejects.toThrow('maximum cooldown must be at least the base cooldown');
     expect(highBaseDb.state.runtimeSetting).toBeNull();
 

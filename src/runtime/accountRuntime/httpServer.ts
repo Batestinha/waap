@@ -11,6 +11,8 @@ import { z } from 'zod';
 import type { AppConfig } from '../../platform/config/runtimeConfig';
 import type { TransportProviderRuntimeId, TransportStatusSnapshot } from '../../platform/transport/transportTypes';
 import { WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES, transportFeatureMethodNames } from '../../platform/transport/capabilities';
+// Operator actions are direct requests: interactive (pace gate tiers).
+import { runWithPaceTier } from '../../platform/transport/paceGate';
 import type { PluginRuntimeActivationSnapshot } from '../../platform/pluginRuntime/runtime/pluginRuntimeActivationSession';
 import {
   CREW_RELAY_HEADER,
@@ -160,9 +162,9 @@ export function createServer(input: {
       }, 10_000);
       heartbeat.unref();
       try {
-        const result = await input.runtimeActions.execute(actionId, request.body ?? {}, (progress) => {
+        const result = await runWithPaceTier('interactive', () => input.runtimeActions!.execute(actionId, request.body ?? {}, (progress) => {
           write({ ...progress, type: 'progress', actionId });
-        });
+        }));
         write({ type: 'complete', actionId, result });
       } catch (error) {
         write({
@@ -181,7 +183,7 @@ export function createServer(input: {
     return {
       ok: true,
       actionId,
-      result: await input.runtimeActions.execute(actionId, request.body ?? {})
+      result: await runWithPaceTier('interactive', () => input.runtimeActions!.execute(actionId, request.body ?? {}))
     };
   });
 

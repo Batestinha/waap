@@ -3,6 +3,7 @@ import { statisticsOrigin, type StatisticsTraffic } from '../statistics/context'
 import { isDeepStrictEqual } from 'node:util';
 import { crewReservedPrivateSend, isPrivateMessageHeldError, type PrivateMessageHeldError } from '../transport/privateMessageSafety';
 import { isTransportGroupNotFoundError } from '../transport/transportErrors';
+import { runWithPaceTier } from '../transport/paceGate';
 import { CrewPrivateDelivery, type CrewReservationMarker, type CrewRoute } from '../governance/crews/crewPrivateDelivery';
 import { executeNativeOnce } from '../operatorConsole/nativeOperationReceipt';
 import { readFormParent } from '../whatsappControls/formReply';
@@ -672,7 +673,9 @@ export class OutboxService {
 
   private async deliver(row: OutboxMessage, transport: TransportAdapter): Promise<OutboundSendResult | CrewHandoffReceipt | void> {
     const payload = readOutboxPayload(row);
-    return withBotSendOrigin(outboxSendOrigin(payload), () => this.deliverPayload(row, payload, transport));
+    // Pace gate tiers (user 12-09): a reply to a command or a flow goes ahead of background messages and may use the reserve.
+    const tier = row.deliveryClass === OutboxDeliveryClass.INTERACTIVE ? 'interactive' : 'background';
+    return runWithPaceTier(tier, () => withBotSendOrigin(outboxSendOrigin(payload), () => this.deliverPayload(row, payload, transport)));
   }
 
   private async deliverPayload(row: OutboxMessage, payload: OutboxPayload, transport: TransportAdapter): Promise<OutboundSendResult | CrewHandoffReceipt | void> {

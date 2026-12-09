@@ -73,8 +73,10 @@ describe('traffic settings within their limits', () => {
     const tighter = trafficLimitsFromSetting({ groupControlGovernor: { lookupBurst: { max: 5 }, mutationSpacingMs: { min: 5_000 } } });
     expect(groupControlGovernorPolicyFromSetting({ lookupBurst: 10, mutationSpacingMs: 2_000 }, tighter)).toMatchObject({ lookupBurst: 5, mutationSpacingMs: 5_000 });
     // Limits never make the policy contradict itself: the longest cooldown follows a raised first one.
-    const longPause = trafficLimitsFromSetting({ groupControlGovernor: { baseCooldownMs: { min: 2_000_000 } } });
-    expect(groupControlGovernorPolicyFromSetting({}, longPause)).toMatchObject({ baseCooldownMs: 2_000_000, maxCooldownMs: 2_000_000 });
+    const longPause = trafficLimitsFromSetting({ groupControlGovernor: { baseCooldownMs: { min: 7_200_000, max: 7_200_000 } } });
+    expect(groupControlGovernorPolicyFromSetting({}, longPause)).toMatchObject({ baseCooldownMs: 7_200_000, maxCooldownMs: 7_200_000 });
+    // User 12-09: the first pause after a rate limit is at least 5 minutes; an old saved 60 s is raised to it.
+    expect(groupControlGovernorPolicyFromSetting({ baseCooldownMs: 60_000 })).toMatchObject({ baseCooldownMs: 300_000 });
 
     expect(privateMessageSafetyPolicyFromSetting({ privateBurst: 500 }).privateBurst).toBe(20);
     expect(privateMessageSafetyPolicyFromSetting({ privateBurst: 500 },
@@ -92,7 +94,7 @@ describe('traffic settings within their limits', () => {
     // A row saved with the retired budgets still saves when one of its other values changes.
     expect(() => validateRuntimeSettingValue(GROUP_CONTROL_GOVERNOR_SETTING_KEY, { mutationsPerHour: 60, readSpacingMs: 2_000 })).not.toThrow();
     expect(() => validateRuntimeSettingValue(PRIVATE_MESSAGE_SAFETY_SETTING_KEY, { firstContactsPerDay: 3, privateSpacingMs: 3_000 })).not.toThrow();
-    expect(() => validateRuntimeSettingValue(GROUP_CONTROL_GOVERNOR_SETTING_KEY, { baseCooldownMs: 1_000_000 }))
+    expect(() => validateRuntimeSettingValue(GROUP_CONTROL_GOVERNOR_SETTING_KEY, { baseCooldownMs: 5_000_000 }))
       .toThrow('maximum cooldown must be at least the base cooldown');
     expect(() => validateRuntimeSettingValue(PRIVATE_MESSAGE_SAFETY_SETTING_KEY, { privateBurst: 500 })).not.toThrow();
     expect(() => validateRuntimeSettingValue(PRIVATE_MESSAGE_SAFETY_SETTING_KEY, { privateSpacingMs: 0 })).toThrow();

@@ -29,7 +29,6 @@ import {
 } from '../../../../.cache/official-plugin-tests/community-events/src/serviceApi';
 import { eventsMessages } from '../../../../.cache/official-plugin-tests/community-events/src/messages';
 import { identityAddressResolution, testMessageActor } from '../../../identityAddressTestDouble';
-import { createTestGroupControlGovernorRuntime } from '../../../support/groupControlGovernor';
 
 const REQUIRED_CREATOR = {
   identityId: 'identity:user@c.us',
@@ -283,7 +282,6 @@ describe('official.community-subgroups', () => {
       adapter: primary,
       capabilities: transportCapabilitySet(['start', 'stop', 'sendText', 'pinMessage'])
     }, {
-      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       identityAddresses: {
         resolveDeliveryAddress: async (wid) => wid,
         resolveGroupParticipantAddress: async (wid) => wid,

@@ -7,7 +7,6 @@ import { transportProviderMetadata } from '../../src/platform/transport/provider
 import { createTransportRouter, TransportCapabilityError } from '../../src/platform/transport/router';
 import { TransportProviderUnavailableError } from '../../src/platform/transport/transportErrors';
 import { MockTransportAdapter } from '../support/transportTypes';
-import { createTestGroupControlGovernorRuntime } from '../support/groupControlGovernor';
 
 describe('Transport capabilities with whatsmeow as the only transport', () => {
   it('owns every former Baileys-only operation on whatsmeow', () => {
@@ -33,7 +32,7 @@ describe('Transport capabilities with whatsmeow as the only transport', () => {
   it('sends owner-only deactivation once through whatsmeow', async () => {
     const whatsmeow = new MockTransportAdapter('whatsmeow@mock');
     const advertised = transportCapabilitySet(['start', 'stop', 'deactivateCommunity']);
-    const transport = createTransportRouter({ id: 'whatsmeow', adapter: whatsmeow, capabilities: advertised }, { groupControlGovernor: createTestGroupControlGovernorRuntime() });
+    const transport = createTransportRouter({ id: 'whatsmeow', adapter: whatsmeow, capabilities: advertised }, {});
 
     await transport.start({});
     await expect(transport.deactivateCommunity('community@g.us')).resolves.toBeUndefined();
@@ -50,7 +49,7 @@ describe('Transport capabilities with whatsmeow as the only transport', () => {
     const whatsmeow = new MockTransportAdapter('whatsmeow@mock');
     const transport = createTransportRouter({
       id: 'whatsmeow', adapter: whatsmeow, capabilities: transportCapabilitySet(['start', 'stop', 'sendText'])
-    }, { groupControlGovernor: createTestGroupControlGovernorRuntime() });
+    }, {});
 
     await expect(transport.setGroupPicture('group@g.us', {
       filename: 'icon.png',
@@ -73,7 +72,7 @@ describe('Transport capabilities with whatsmeow as the only transport', () => {
       'listCommunityGroupSuggestions',
       'rejectCommunityGroupSuggestion'
     ]);
-    const transport = createTransportRouter({ id: 'whatsmeow', adapter: whatsmeow, capabilities: advertised }, { groupControlGovernor: createTestGroupControlGovernorRuntime() });
+    const transport = createTransportRouter({ id: 'whatsmeow', adapter: whatsmeow, capabilities: advertised }, {});
     const suggestion = {
       communityJid: '120363000000000005@g.us',
       childGroupJid: '120363000000000009@g.us',

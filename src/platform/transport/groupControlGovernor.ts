@@ -10,6 +10,7 @@ import {
 import { MemoryGroupControlBudgetStore, type GroupControlBucketPolicy, type GroupControlBudgetStore, type GroupControlPaceClass } from './groupControlBudgetStore';
 import { TransportRateLimitError, findTransportRateLimitError } from './transportErrors';
 import { consumeTransportRateLimitObservation } from './transportRateLimitObservation';
+import { paceReserve, type PaceTier } from './pace';
 
 export type TransportGroupControlPolicy =
   | { lane: 'bypass' }
@@ -161,14 +162,25 @@ export interface GroupControlGovernorPolicy {
   createSpacingMs: number;
   contactSaveIntervalMs: number;
   contactSaveBurst: number;
+  /** Pace gate (user 12-09, no exceptions): media downloads (incoming media, sticker images). */
+  mediaIntervalMs: number;
+  mediaBurst: number;
+  /** Read receipts ("blue ticks"). */
+  receiptIntervalMs: number;
+  receiptBurst: number;
+  /** Presence: "typing…" and "recording…". */
+  presenceIntervalMs: number;
+  presenceBurst: number;
 }
 
 /** Burst sizes, not durations: a slower preset divides them instead of multiplying. */
-export const GROUP_CONTROL_BUDGET_KEYS = ['lookupBurst', 'changeBurst', 'createBurst', 'contactSaveBurst'] as const satisfies ReadonlyArray<keyof GroupControlGovernorPolicy>;
+export const GROUP_CONTROL_BUDGET_KEYS = ['lookupBurst', 'changeBurst', 'createBurst', 'contactSaveBurst', 'mediaBurst', 'receiptBurst',
+  'presenceBurst'] as const satisfies ReadonlyArray<keyof GroupControlGovernorPolicy>;
 
 /** Pace keys of the policy (user 12-09): a policy saved before them takes its preset's values for them. */
 export const GROUP_CONTROL_PACE_KEYS = ['lookupIntervalMs', 'lookupBurst', 'changeIntervalMs', 'changeBurst', 'createIntervalMs', 'createBurst',
-  'createSpacingMs', 'contactSaveIntervalMs', 'contactSaveBurst'] as const satisfies ReadonlyArray<keyof GroupControlGovernorPolicy>;
+  'createSpacingMs', 'contactSaveIntervalMs', 'contactSaveBurst', 'mediaIntervalMs', 'mediaBurst', 'receiptIntervalMs', 'receiptBurst',
+  'presenceIntervalMs', 'presenceBurst'] as const satisfies ReadonlyArray<keyof GroupControlGovernorPolicy>;
 
 /** Hourly and daily budgets replaced by rates on 12-09; still found in saved settings and dropped when read. */
 export const RETIRED_GROUP_CONTROL_POLICY_KEYS = ['mutationsPerHour', 'mutationsPerDay', 'readsPerHour'] as const;
@@ -181,15 +193,18 @@ const DAY = 24 * HOUR;
  * Standard (user 12-09, from WhatsApp's documentation, field reports of other WhatsApp clients and this deployment's own
  * rate limits; docs/private-message-safety.md): lookups 1 s apart, one per 5 s, 10 at once; group changes 2 s apart, one
  * per 10 s, 4 at once; creations a minute apart, one an hour, 3 at once; contact and account changes one per 10 s, 5 at once.
+ * The pace gate's classes (12-09, no exceptions): media downloads one per 2 s, 10 at once; read receipts one per 2 s, 20 at
+ * once; "typing…" one per 2 s, 10 at once. After WhatsApp rate-limits the account, all of its traffic stops for 5 minutes,
+ * doubling up to an hour (12-08: MAG was rate-limited again right after a 60 s pause).
  */
 export const DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY = {
   mutationSpacingMs: 2_000,
   readSpacingMs: 1_000,
   spacingJitterMs: 500,
-  baseCooldownMs: 60_000,
-  maxCooldownMs: 15 * 60_000,
+  baseCooldownMs: 5 * MINUTE,
+  maxCooldownMs: HOUR,
   cooldownJitterMs: 5_000,
-  strikeResetAfterMs: 30 * 60_000,
+  strikeResetAfterMs: HOUR,
   maxEligibilityWaitMs: 10_000,
   lookupIntervalMs: 5_000,
   lookupBurst: 10,
@@ -199,8 +214,23 @@ export const DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY = {
   createBurst: 3,
   createSpacingMs: MINUTE,
   contactSaveIntervalMs: 10_000,
-  contactSaveBurst: 5
+  contactSaveBurst: 5,
+  mediaIntervalMs: 2_000,
+  mediaBurst: 10,
+  receiptIntervalMs: 2_000,
+  receiptBurst: 20,
+  presenceIntervalMs: 2_000,
+  presenceBurst: 10
 } as const satisfies GroupControlGovernorPolicy;
+
+/**
+ * The shortest pause after WhatsApp rate-limits the account (user 12-09: "at least 5 min, doubling"), whatever an account's
+ * saved settings or limits say.
+ */
+export const WHATSAPP_STOP_MIN_MS = 5 * MINUTE;
+
+/** Connecting, pairing and unlinking (pace gate): 3 at once, then one every 2 minutes. Not a setting. */
+export const SESSION_PACE = { intervalMs: 2 * MINUTE, burst: 3, spacingMs: 0 } as const;
 
 /**
  * The default traffic limits of the group-control policy: how low or high each value may be set for an account until
@@ -210,8 +240,8 @@ export const GROUP_CONTROL_GOVERNOR_DEFAULT_LIMITS: Record<keyof GroupControlGov
   mutationSpacingMs: { min: 1_000, max: MINUTE },
   readSpacingMs: { min: 500, max: 10_000 },
   spacingJitterMs: { min: 0, max: 10_000 },
-  baseCooldownMs: { min: 1_000, max: HOUR },
-  maxCooldownMs: { min: 1_000, max: DAY },
+  baseCooldownMs: { min: WHATSAPP_STOP_MIN_MS, max: HOUR },
+  maxCooldownMs: { min: WHATSAPP_STOP_MIN_MS, max: DAY },
   cooldownJitterMs: { min: 0, max: MINUTE },
   strikeResetAfterMs: { min: MINUTE, max: DAY },
   maxEligibilityWaitMs: { min: 0, max: MINUTE },
@@ -223,7 +253,13 @@ export const GROUP_CONTROL_GOVERNOR_DEFAULT_LIMITS: Record<keyof GroupControlGov
   createBurst: { min: 1, max: 6 },
   createSpacingMs: { min: 30_000, max: DAY },
   contactSaveIntervalMs: { min: 5_000, max: HOUR },
-  contactSaveBurst: { min: 1, max: 10 }
+  contactSaveBurst: { min: 1, max: 10 },
+  mediaIntervalMs: { min: 1_000, max: HOUR },
+  mediaBurst: { min: 1, max: 20 },
+  receiptIntervalMs: { min: 1_000, max: HOUR },
+  receiptBurst: { min: 1, max: 40 },
+  presenceIntervalMs: { min: 1_000, max: HOUR },
+  presenceBurst: { min: 1, max: 20 }
 };
 
 /** Which bucket a group-control method draws on. */
@@ -250,6 +286,10 @@ export function groupControlBucketPolicy(policy: GroupControlGovernorPolicy, pac
     case 'groupChange': return { intervalMs: policy.changeIntervalMs, burst: policy.changeBurst, spacingMs: 0 };
     case 'groupCreate': return { intervalMs: policy.createIntervalMs, burst: policy.createBurst, spacingMs: policy.createSpacingMs };
     case 'contactSave': return { intervalMs: policy.contactSaveIntervalMs, burst: policy.contactSaveBurst, spacingMs: 0 };
+    case 'media': return { intervalMs: policy.mediaIntervalMs, burst: policy.mediaBurst, spacingMs: 0 };
+    case 'receipt': return { intervalMs: policy.receiptIntervalMs, burst: policy.receiptBurst, spacingMs: 0 };
+    case 'presence': return { intervalMs: policy.presenceIntervalMs, burst: policy.presenceBurst, spacingMs: 0 };
+    case 'session': return { ...SESSION_PACE };
   }
 }
 
@@ -257,7 +297,11 @@ const PACE_CLASS_LABELS: Record<GroupControlPaceClass, string> = {
   lookup: 'lookups',
   groupChange: 'group changes',
   groupCreate: 'group and community creations',
-  contactSave: 'contact and account changes'
+  contactSave: 'contact and account changes',
+  media: 'media downloads',
+  receipt: 'read receipts',
+  presence: 'typing indicators',
+  session: 'connections and pairing'
 };
 
 export interface GroupControlGovernorClock {
@@ -280,6 +324,9 @@ export interface GroupControlGovernorOptions {
   random?: (() => number) | undefined;
   logger?: GroupControlGovernorLogger | undefined;
   onEvent?: ((event: GroupControlGovernorEvent) => void) | undefined;
+  /** The shortest pause after a rate limit. Default (and in production): WHATSAPP_STOP_MIN_MS. Tests of the pause's
+   * mechanics may lower it. */
+  minimumStopMs?: number | undefined;
 }
 
 export type GroupControlGovernorEventType =
@@ -351,12 +398,22 @@ export interface GroupControlGovernorRuntime {
   status(): GroupControlGovernorStatus;
   /** When calls of a pace class queued now would start and finish (read-only; see GroupControlGovernor.outlook). */
   outlook?(paceClass: GroupControlPaceClass, count?: number): Promise<{ startAt: number; doneAt: number; queued: number; pausedUntil?: number | undefined }>;
+  /** Pace gate: when WhatsApp's stop on the account ends, if one is running (see GroupControlGovernor.stoppedUntil). */
+  stoppedUntil?(): Promise<number | undefined>;
+  /** Pace gate: WhatsApp rate-limited a call outside the governor's queue; the whole account stops. */
+  noteProviderRateLimit?(method: RoutedTransportMethodName, error: TransportRateLimitError): Promise<void>;
   close(): Promise<void>;
 }
 
 export interface GroupControlGovernorRunOptions {
+  /** An interactive read (governorPriority): the same as `tier: 'interactive'`, and only for reads. */
   priority?: 'interactive' | undefined;
   signal?: AbortSignal | undefined;
+  /** Pace gate: who is waiting (pace.ts). Critical work goes first and never waits for the pace; interactive reads go ahead
+   * of background ones; background work leaves the reserve. Default: background, or interactive with `priority`. */
+  tier?: PaceTier | undefined;
+  /** Pace gate: the class when the call's arguments decide it (operateChat: a lookup, a contact change...). */
+  paceClass?: GroupControlPaceClass | undefined;
 }
 
 export function createGroupControlGovernorRuntime(
@@ -367,6 +424,8 @@ export function createGroupControlGovernorRuntime(
     run: (method, operation, options) => governor.run(method, operation, options),
     status: () => governor.status(),
     outlook: (paceClass, count) => governor.outlook(paceClass, count),
+    stoppedUntil: () => governor.stoppedUntil(),
+    noteProviderRateLimit: (method, error) => governor.noteProviderRateLimit(method, error),
     close: async () => {
       const failures: unknown[] = [];
       try {
@@ -409,7 +468,10 @@ class GroupControlCooldownStoreTimeoutError extends Error {
 interface QueuedOperation {
   method: RoutedTransportMethodName;
   priority: 'mutation' | 'read';
+  /** Goes ahead of ordinary reads (an interactive or critical read). */
   interactive: boolean;
+  tier: PaceTier;
+  paceClass: GroupControlPaceClass;
   signal?: AbortSignal | undefined;
   abortListener?: (() => void) | undefined;
   operation: () => Promise<unknown>;
@@ -439,6 +501,7 @@ export class GroupControlGovernor {
   private readonly policyProvider: GroupControlGovernorOptions['policy'];
   private readonly logger: GroupControlGovernorLogger | undefined;
   private readonly onEvent: GroupControlGovernorOptions['onEvent'];
+  private readonly minimumStopMs: number;
   private readonly counters: GroupControlGovernorCounters = {
     bypassed: 0,
     queued: 0,
@@ -479,6 +542,7 @@ export class GroupControlGovernor {
     this.random = options.random ?? Math.random;
     this.logger = options.logger;
     this.onEvent = options.onEvent;
+    this.minimumStopMs = options.minimumStopMs ?? WHATSAPP_STOP_MIN_MS;
   }
 
   run<T>(
@@ -489,7 +553,11 @@ export class GroupControlGovernor {
     if (this.closed) {
       return Promise.reject(new GroupControlGovernorClosedError(this.accountId));
     }
-    const trafficPolicy = TRANSPORT_GROUP_CONTROL_POLICIES[method];
+    const tablePolicy = TRANSPORT_GROUP_CONTROL_POLICIES[method] as TransportGroupControlPolicy;
+    // The pace gate may name the class from the call's arguments; such a call is always queued.
+    const trafficPolicy: TransportGroupControlPolicy = options.paceClass
+      ? { lane: 'group_control', priority: options.paceClass === 'lookup' ? 'read' : 'mutation' }
+      : tablePolicy;
     if (options.priority === 'interactive' && trafficPolicy.lane !== 'bypass' && trafficPolicy.priority !== 'read') {
       return Promise.reject(new Error('Interactive group-control priority is only available for reads.'));
     }
@@ -506,10 +574,14 @@ export class GroupControlGovernor {
 
     this.counters.queued += 1;
     const result = new Promise<T>((resolve, reject) => {
+      const tier: PaceTier = options.tier ?? (options.priority === 'interactive' ? 'interactive' : 'background');
       const entry: QueuedOperation = {
         method,
         priority: trafficPolicy.priority,
-        interactive: options.priority === 'interactive',
+        // Changes keep their order (two changes to one group must not swap); only critical ones go first.
+        interactive: tier === 'critical' || (tier === 'interactive' && trafficPolicy.priority === 'read'),
+        tier,
+        paceClass: options.paceClass ?? groupControlPaceClass(method) ?? (trafficPolicy.priority === 'read' ? 'lookup' : 'groupChange'),
         ...(options.signal ? { signal: options.signal } : {}),
         operation,
         resolve: (value) => resolve(value as T),
@@ -725,7 +797,7 @@ export class GroupControlGovernor {
       if (budgetRetryAtMs !== undefined && waitMs > policy.maxEligibilityWaitMs) {
         this.counters.localDeferrals += 1;
         this.emit('locally_deferred', entry, { waitMs, retryAtMs: budgetRetryAtMs });
-        const what = PACE_CLASS_LABELS[groupControlPaceClass(entry.method) ?? (entry.priority === 'read' ? 'lookup' : 'groupChange')];
+        const what = PACE_CLASS_LABELS[entry.paceClass];
         throw new TransportRateLimitError({
           providerId: 'transport-governor',
           method: entry.method,
@@ -770,11 +842,59 @@ export class GroupControlGovernor {
     }
   }
 
-  /** Takes one token from the method's pace bucket; returns when to retry if the pace doesn't allow a call now. */
+  /**
+   * Takes one token from the call's pace bucket; returns when to retry if the pace doesn't allow a call now. Background
+   * calls leave the reserve; critical calls take a token whatever the level (pace.ts tiers).
+   */
   private async takeBudget(entry: QueuedOperation, policy: GroupControlGovernorPolicy, nowMs: number): Promise<number | undefined> {
-    const paceClass = groupControlPaceClass(entry.method) ?? (entry.priority === 'read' ? 'lookup' : 'groupChange');
-    const taken = await this.budgetStore.take(this.accountId, paceClass, nowMs, groupControlBucketPolicy(policy, paceClass));
+    const bucket = groupControlBucketPolicy(policy, entry.paceClass);
+    const taken = await this.budgetStore.take(this.accountId, entry.paceClass, nowMs, bucket, {
+      reserve: paceReserve(entry.tier, bucket.burst),
+      force: entry.tier === 'critical'
+    });
     return taken.ok ? undefined : taken.retryAtMs;
+  }
+
+  /**
+   * When WhatsApp's stop on the account ends, if one is running (pace gate, user 12-09: no exceptions): after a rate limit
+   * on any of the account's traffic, nothing of it goes, critical work included, until the pause is over. Read from the
+   * shared store, so every process of the account sees it.
+   */
+  async stoppedUntil(): Promise<number | undefined> {
+    if (this.shouldAttemptCooldownStore()) {
+      try {
+        const persisted = await this.runCooldownStoreOperation('read', () => this.cooldownStore.read(this.accountId));
+        this.cachedCooldown = mergeCooldown(this.cachedCooldown, persisted);
+        this.noteCooldownStoreSuccess();
+      } catch (error) {
+        if (!this.closed) this.noteCooldownStoreFailure(this.syntheticEntry('getKnownGroups'), error);
+      }
+    }
+    const untilMs = this.cachedCooldown?.untilMs;
+    return untilMs !== undefined && untilMs > this.now() ? untilMs : undefined;
+  }
+
+  /** Pace gate: WhatsApp rate-limited a call outside the queue (a message, a download...). The whole account stops. */
+  async noteProviderRateLimit(method: RoutedTransportMethodName, error: TransportRateLimitError): Promise<void> {
+    if (error.source !== 'provider') return;
+    this.counters.providerRateLimits += 1;
+    const policy = validatePolicy(await this.policyProvider());
+    await this.recordProviderRateLimit(this.syntheticEntry(method), error, policy);
+    this.logger?.warn({
+      accountId: this.accountId,
+      method,
+      outcome: error.outcome,
+      retryAtMs: this.cachedCooldown?.untilMs,
+      strikeCount: this.cachedCooldown?.strikeCount
+    }, 'WhatsApp rate-limited the account; all of its WhatsApp traffic pauses');
+  }
+
+  /** A stand-in queue entry for events about calls that never were in the queue. */
+  private syntheticEntry(method: RoutedTransportMethodName): QueuedOperation {
+    return {
+      method, priority: 'mutation', interactive: false, tier: 'background', paceClass: 'groupChange',
+      operation: async () => undefined, resolve: () => undefined, reject: () => undefined
+    };
   }
 
   /**
@@ -811,10 +931,11 @@ export class GroupControlGovernor {
     const fallbackStrikeCount = prior && nowMs - prior.lastRateLimitAtMs <= policy.strikeResetAfterMs
       ? prior.strikeCount + 1
       : 1;
+    // User 12-09: at least 5 minutes, doubling, whatever the account's settings and limits say.
     const recordInput = {
       nowMs,
-      baseCooldownMs: policy.baseCooldownMs,
-      maxCooldownMs: policy.maxCooldownMs,
+      baseCooldownMs: Math.max(policy.baseCooldownMs, this.minimumStopMs),
+      maxCooldownMs: Math.max(policy.maxCooldownMs, policy.baseCooldownMs, this.minimumStopMs),
       jitterMs: policy.cooldownJitterMs,
       jitterUnit,
       strikeResetAfterMs: policy.strikeResetAfterMs,
@@ -867,6 +988,9 @@ export class GroupControlGovernor {
   }
 
   private takeNextEntry(): QueuedOperation | undefined {
+    // Critical work (pace.ts tiers) always goes first.
+    const criticalIndex = this.queue.findIndex((entry) => entry.tier === 'critical');
+    if (criticalIndex >= 0) return this.queue.splice(criticalIndex, 1)[0];
     const interactiveIndex = this.queue.findIndex((entry) => entry.interactive);
     const ordinaryIndex = this.queue.findIndex((entry) => !entry.interactive);
     const useInteractive = interactiveIndex >= 0 && (
@@ -1043,6 +1167,12 @@ export function validatePolicy(policy: GroupControlGovernorPolicy): GroupControl
   requireNonNegativeInteger(policy.createSpacingMs, 'creation spacing');
   requirePositiveInteger(policy.contactSaveIntervalMs, 'contact change interval');
   requirePositiveInteger(policy.contactSaveBurst, 'contact change burst');
+  requirePositiveInteger(policy.mediaIntervalMs, 'media download interval');
+  requirePositiveInteger(policy.mediaBurst, 'media download burst');
+  requirePositiveInteger(policy.receiptIntervalMs, 'read receipt interval');
+  requirePositiveInteger(policy.receiptBurst, 'read receipt burst');
+  requirePositiveInteger(policy.presenceIntervalMs, 'typing indicator interval');
+  requirePositiveInteger(policy.presenceBurst, 'typing indicator burst');
   if (policy.maxCooldownMs < policy.baseCooldownMs) {
     throw new Error('Group-control maximum cooldown must be at least the base cooldown.');
   }

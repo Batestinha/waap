@@ -22,6 +22,7 @@ import {
 } from './privateMessageSafety';
 import { logger } from '../logging/logger';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
+import { createPacedTransport, PaceGate } from './paceGate';
 import type { ReadArchivedGroupHistory } from './groupHistoryBundle';
 
 export interface CreateRuntimeTransportOptions {
@@ -29,7 +30,7 @@ export interface CreateRuntimeTransportOptions {
   createNewWhatsmeowDevice?: boolean | undefined;
   isIngressOpen?: (() => boolean) | undefined;
   groupControlPolicy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
-  /** Account-wide private message limits. Every runtime that sends for an account must pass these. */
+  /** Account-wide message limits. Without them the transport refuses every message (pace gate: nothing goes unpaced). */
   privateMessagePolicy?: (() => PrivateMessageSafetyPolicy | Promise<PrivateMessageSafetyPolicy>) | undefined;
   /** Whether the person has ever written to this account privately. */
   isKnownPrivateContact?: ((chatId: string) => Promise<boolean>) | undefined;
@@ -48,6 +49,10 @@ export interface CreateRuntimeTransportOptions {
   >;
 }
 
+/**
+ * The only way a process gets a WhatsApp transport: the providers behind the router, behind the pace gate (user 12-09:
+ * "the pacing can have no exceptions"; paceGate.ts).
+ */
 export function createRuntimeTransport(config: AppConfig, options: CreateRuntimeTransportOptions): TransportAdapter {
   const nativeGroupMutationPolicy = async () => {
     const policy = await options.groupControlPolicy();
@@ -95,13 +100,25 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     readArchivedGroupHistory: options.readArchivedGroupHistory
   });
   // whatsmeow is the only transport (Baileys was removed on 12-09): nothing to choose, prefer or fall back to.
-  const transport: TransportAdapter = createTransportRouter(createWhatsmeowTransportProvider(whatsmeow), {
+  const router: TransportAdapter = createTransportRouter(createWhatsmeowTransportProvider(whatsmeow), {
     identityAddresses: options.identityAddresses,
-    groupControlGovernor,
-    privateMessageSafety,
     closeNativeGroupMutationPacer: () => featureNativeGroupMutations.close()
   });
-  return transport;
+  const gate = new PaceGate({
+    accountId: config.WHATSAPP_ACCOUNT_ID,
+    governor: groupControlGovernor,
+    privateMessageSafety,
+    budgetStore,
+    policy: options.groupControlPolicy,
+    logger
+  });
+  return createPacedTransport(router, gate, {
+    close: async () => {
+      const results = await Promise.allSettled([groupControlGovernor.close(), ...(privateMessageSafety ? [privateMessageSafety.close()] : [])]);
+      const failures = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
+      if (failures.length) throw failures.length === 1 ? failures[0] : new AggregateError(failures, 'The pace gate failed to close.');
+    }
+  });
 }
 
 export function createWhatsmeowTransportProvider(adapter: TransportAdapter): TransportProviderBinding {

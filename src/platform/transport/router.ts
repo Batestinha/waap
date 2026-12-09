@@ -1,5 +1,4 @@
 import type {
-  GroupControlReadOptions,
   PollVoteReadback,
   PollVoteUpdate,
   TransportAdapter,
@@ -31,8 +30,6 @@ import {
   loadTransportFileBuffer,
   OUTBOUND_DOCUMENT_MAX_BYTES
 } from './transportFileLoader';
-import type { GroupControlGovernorRuntime } from './groupControlGovernor';
-import { groupMessageTargetChatId, isGroupMessageOperation, privateSendTargetChatId, type PrivateMessageSafety, HOST_AUTHENTICATION_CODE_SEND, CREW_RESERVED_PRIVATE_SEND } from './privateMessageSafety';
 
 export const TRANSPORT_PROVIDER_STATUS_TIMEOUT_MS = 2_000;
 
@@ -87,10 +84,8 @@ export interface TransportProviderBinding {
   capabilities: ReadonlySet<TransportMethodName>;
 }
 
+/** Routing only: every call's pace is the pace gate's (paceGate.ts), which wraps the router. */
 export interface TransportRouterOptions {
-  groupControlGovernor: GroupControlGovernorRuntime;
-  /** Account-wide limits on private messages, applied to every sender before any provider is called. */
-  privateMessageSafety?: PrivateMessageSafety | undefined;
   closeNativeGroupMutationPacer?: (() => void) | undefined;
   identityAddresses?: {
     resolveDeliveryAddress(wid: string, providerId: TransportProviderRuntimeId): Promise<string>;
@@ -191,24 +186,6 @@ function requiredProviderIdForInvocation(
   return providerId || undefined;
 }
 
-function groupControlGovernorRunOptions(
-  methodName: TransportMethodName,
-  args: readonly unknown[]
-): { priority?: 'interactive' | undefined; signal?: AbortSignal | undefined } | undefined {
-  if (!GROUP_CONTROL_READ_OPTION_METHODS.has(methodName) || !isRecord(args[1])) {
-    return undefined;
-  }
-  const options = args[1] as GroupControlReadOptions;
-  const signal = isAbortSignal(options.signal) ? options.signal : undefined;
-  if (options.governorPriority !== 'interactive' && !signal) {
-    return undefined;
-  }
-  return {
-    ...(options.governorPriority === 'interactive' ? { priority: 'interactive' as const } : {}),
-    ...(signal ? { signal } : {})
-  };
-}
-
 function transportMethodRequiresIdentityAddresses(methodName: TransportMethodName): boolean {
   return PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS.has(methodName)
     || GROUP_PARTICIPANT_ADDRESS_SECOND_ARGUMENT_METHODS.has(methodName)
@@ -219,27 +196,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isAbortSignal(value: unknown): value is AbortSignal {
-  return typeof value === 'object'
-    && value !== null
-    && 'aborted' in value
-    && typeof (value as AbortSignal).addEventListener === 'function'
-    && typeof (value as AbortSignal).removeEventListener === 'function';
-}
-
 class TransportRouterCore {
   private readonly provider: TransportProviderBinding;
   private readonly identityAddresses: TransportRouterOptions['identityAddresses'];
-  private readonly groupControlGovernor: GroupControlGovernorRuntime;
-  private readonly privateMessageSafety: PrivateMessageSafety | undefined;
   private readonly closeNativeGroupMutationPacer: (() => void) | undefined;
   private started = false;
 
   constructor(provider: TransportProviderBinding, options: TransportRouterOptions) {
     this.provider = provider;
     this.identityAddresses = options.identityAddresses;
-    this.groupControlGovernor = options.groupControlGovernor;
-    this.privateMessageSafety = options.privateMessageSafety;
     this.closeNativeGroupMutationPacer = options.closeNativeGroupMutationPacer;
   }
 
@@ -258,21 +223,16 @@ class TransportRouterCore {
     } catch (error) {
       failures.push(error);
     }
-    // close() fences admission synchronously. Provider shutdown starts without
-    // waiting for the drain because stopping a socket may be what releases an
-    // in-flight transport operation.
-    const results = await Promise.allSettled([
-      this.groupControlGovernor.close(),
-      this.stopProviderForShutdown(),
-      ...(this.privateMessageSafety ? [this.privateMessageSafety.close()] : [])
-    ]);
+    // The pace gate fences admission and drains its queue while the provider stops here: stopping a socket may be what
+    // releases an in-flight transport operation.
+    const results = await Promise.allSettled([this.stopProviderForShutdown()]);
     this.started = false;
     failures.push(...results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []));
     if (failures.length === 1) {
       throw failures[0];
     }
     if (failures.length > 1) {
-      throw new AggregateError(failures, 'The group-control governor and the WhatsApp provider failed to stop.');
+      throw new AggregateError(failures, 'The native group pacer and the WhatsApp provider failed to stop.');
     }
   }
 
@@ -310,29 +270,8 @@ class TransportRouterCore {
     if (methodName === 'stop') {
       return this.stop();
     }
-    // Every private message passes the account's private message safety first, whoever sends it.
-    const privateChatId = this.privateMessageSafety ? privateSendTargetChatId(methodName, args) : undefined;
-    const sendOptions = privateChatId && methodName === 'sendText' ? args[2] as Record<PropertyKey, unknown> | undefined : undefined;
-    // A crew-reserved send already counted against this account's budget when its employer chose it.
-    if (privateChatId && sendOptions?.[CREW_RESERVED_PRIVATE_SEND] !== true) {
-      await this.privateMessageSafety!.admit(privateChatId, {
-        hostAuthenticationCode: sendOptions?.[HOST_AUTHENTICATION_CODE_SEND] === true
-      });
-    }
-    // Human pace (Core API 0.3.61): group messages and message operations have their own spacing and budgets.
-    if (this.privateMessageSafety && !privateChatId && isGroupMessageOperation(methodName, args)) {
-      await this.privateMessageSafety.admitGroupMessage(groupMessageTargetChatId(args));
-    }
-    try {
-      return await this.groupControlGovernor.run(
-        methodName,
-        () => this.invokeRouted(methodName, args),
-        groupControlGovernorRunOptions(methodName, args)
-      );
-    } catch (error) {
-      if (privateChatId) await this.privateMessageSafety!.noteSendFailure(error);
-      throw error;
-    }
+    // Paced before it gets here: the pace gate (paceGate.ts) wraps the router.
+    return this.invokeRouted(methodName, args);
   }
 
   private async invokeRouted(methodName: TransportMethodName, args: readonly unknown[]): Promise<unknown> {
