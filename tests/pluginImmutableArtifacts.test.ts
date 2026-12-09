@@ -38,7 +38,7 @@ describe('immutable plugin artifacts', () => {
   it('retains active code, installation identity and settings when changed bytes reuse a published version', async () => {
     const { source, archive } = fixture();
     const store = createPluginDb();
-    const instance = { id: 'keep-instance', pluginId: 'vendor.immutable', scopeId: 'keep-scope', enabled: true, configJson: { custom: 'keep' } };
+    const instance = { id: 'keep-instance', pluginId: 'vendor.immutable', botProfileId: 'keep-scope', enabled: true, configJson: { custom: 'keep' } };
     store.pluginInstances.push(instance);
     const manager = new PluginManager(store.db, [], { record: async () => undefined }, { installDir: temp(), allowSideload: true });
     await manager.installSource('archive', archive, 'VERIFIED');

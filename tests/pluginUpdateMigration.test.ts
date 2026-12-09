@@ -22,7 +22,7 @@ describe('plugin update migrations', () => {
     const store = createPluginDb();
     store.pluginInstances.push({
       pluginId: 'vendor.migrator',
-      scopeId: 'scope-1',
+      botProfileId: 'scope-1',
       enabled: true,
       configJson: { apiKey: 'preserved' }
     });
@@ -39,7 +39,7 @@ describe('plugin update migrations', () => {
     expect(store.pluginInstances).toEqual([
       {
         pluginId: 'vendor.migrator',
-        scopeId: 'scope-1',
+        botProfileId: 'scope-1',
         enabled: true,
         configJson: { apiKey: 'preserved' }
       }

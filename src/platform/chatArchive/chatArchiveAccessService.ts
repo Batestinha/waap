@@ -228,7 +228,7 @@ export class ChatArchiveAccessService {
 }
 
 function communityAccessParents(
-  memberships: Array<{ group?: { chatId?: string | null; scopes?: Array<{ scopeId: string }> | null } | null }>,
+  memberships: Array<{ group?: { chatId?: string | null; chatProfiles?: Array<{ botProfileId: string }> | null } | null }>,
   policy: ChatArchiveAccessPolicy
 ): string[] {
   if (policy.communityMemberAccess !== false) {
@@ -236,7 +236,7 @@ function communityAccessParents(
   }
   const scopePolicies = policy.scopePolicies ?? {};
   return uniqueStrings(memberships
-    .filter((membership) => (membership.group?.scopes ?? []).some((scope) => scopePolicies[scope.scopeId]?.communityMemberAccess === true))
+    .filter((membership) => (membership.group?.chatProfiles ?? []).some((link) => scopePolicies[link.botProfileId]?.communityMemberAccess === true))
     .map((membership) => membership.group?.chatId ?? '')
     .filter(Boolean));
 }

@@ -229,7 +229,7 @@ describe('operator console container runtime catalog', () => {
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstances: [{
         pluginId: 'official.nl-assistant',
-        scopeId: 'scope-1',
+        botProfileId: 'scope-1',
         enabled: true,
         configJson: { enabled: true, maxWorkflowTurns: 8 },
         updatedAt: new Date('2026-06-16T11:00:00Z')
@@ -272,7 +272,7 @@ describe('operator console container runtime catalog', () => {
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstances: [{
         pluginId: 'official.nl-assistant',
-        scopeId: 'scope-1',
+        botProfileId: 'scope-1',
         enabled: true,
         configJson: { enabled: true, maxWorkflowTurns: 8 },
         updatedAt: new Date('2026-06-16T11:00:00Z')
@@ -312,7 +312,7 @@ describe('operator console container runtime catalog', () => {
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstances: [{
         pluginId: 'official.nl-assistant',
-        scopeId: 'scope-1',
+        botProfileId: 'scope-1',
         enabled: false,
         configJson: { enabled: true, maxWorkflowTurns: 8 },
         updatedAt: new Date('2026-06-16T11:00:00Z')
@@ -397,7 +397,7 @@ describe('operator console container runtime catalog', () => {
     expect(updated).toMatchObject({ effectiveValue: 1024, source: 'db' });
     expect(db.state.pluginInstances[0]).toMatchObject({
       pluginId: 'official.piwigo-gallery',
-      scopeId: 'scope-1',
+      botProfileId: 'scope-1',
       enabled: false,
       configJson: expect.objectContaining({
         enabled: false,
@@ -508,7 +508,7 @@ describe('operator console container runtime catalog', () => {
     });
     expect(db.state.pluginInstances[0]).toMatchObject({
       pluginId: 'official.community-events',
-      scopeId: 'scope-1',
+      botProfileId: 'scope-1',
       enabled: false,
       configJson: expect.objectContaining({
         subgroupSuggestionConversion: {
@@ -553,7 +553,7 @@ describe('operator console container runtime catalog', () => {
       }],
       pluginInstances: [{
         pluginId: 'official.piwigo-gallery',
-        scopeId: 'scope-1',
+        botProfileId: 'scope-1',
         enabled: false,
         configJson: { enabled: true, maxFileBytes: 1024 },
         updatedAt: new Date('2026-06-16T11:00:00Z')
@@ -634,7 +634,7 @@ describe('operator console container runtime catalog', () => {
     expect(value).toMatchObject({ effectiveValue: true, source: 'db', dbOverride: true });
     expect(db.state.pluginInstances[0]).toMatchObject({
       pluginId: 'official.piwigo-gallery',
-      scopeId: 'scope-1',
+      botProfileId: 'scope-1',
       enabled: true,
       configJson: expect.objectContaining({
         enabled: true
@@ -664,7 +664,7 @@ describe('operator console container runtime catalog', () => {
     });
     expect(db.state.pluginInstances[0]).toMatchObject({
       pluginId: 'official.piwigo-gallery',
-      scopeId: 'scope-1',
+      botProfileId: 'scope-1',
       configJson: expect.objectContaining({
         mediaDumpDocumentsHint: 'Send those as documents and I will upload them.'
       })
@@ -703,7 +703,7 @@ describe('operator console container runtime catalog', () => {
     });
     expect(db.state.pluginInstances[0]).toMatchObject({
       pluginId: 'official.piwigo-gallery',
-      scopeId: 'scope-1',
+      botProfileId: 'scope-1',
       configJson: expect.objectContaining({
         newAlbumAnnouncementTemplate: 'Novo álbum {album} em {site}, por {user}.'
       })
@@ -3052,7 +3052,7 @@ function fakeDb(seed: {
   }> | undefined;
   pluginInstances?: Array<{
     pluginId: string;
-    scopeId: string;
+    botProfileId: string;
     enabled: boolean;
     configJson: Record<string, unknown>;
     updatedAt: Date;
@@ -3134,7 +3134,7 @@ function fakeDb(seed: {
     pluginInstances: Array<{
       id: string;
       pluginId: string;
-      scopeId: string;
+      botProfileId: string;
       enabled: boolean;
       configJson: Record<string, unknown>;
       updatedAt: Date;
@@ -3536,7 +3536,7 @@ function fakeDb(seed: {
     chatProfile: {
       findMany: async (input: {
         where: {
-          scopeId?: string;
+          botProfileId?: string;
           groupId?: string;
           directlyAttached?: boolean;
           inheritedFromCommunityGroupId?: { not?: null };
@@ -3550,13 +3550,13 @@ function fakeDb(seed: {
           .filter((group) => !input.where.group?.runtimeBindingId || group.runtimeBindingId === input.where.group.runtimeBindingId)
           .flatMap((group) => group.scopeIds.map((scopeId) => ({
             id: `${scopeId}:${group.id}`,
-            scopeId,
+            botProfileId: scopeId,
             groupId: group.id,
             directlyAttached: true,
             inheritedFromCommunityGroupId: null,
             group: groupRecord(group, { includeScopes: false })
           })))
-          .filter((row) => !input.where.scopeId || row.scopeId === input.where.scopeId)
+          .filter((row) => !input.where.botProfileId || row.botProfileId === input.where.botProfileId)
           .filter((row) => !input.where.groupId || row.groupId === input.where.groupId)
           .filter((row) => input.where.directlyAttached === undefined || row.directlyAttached === input.where.directlyAttached)
           .filter((row) => !input.where.inheritedFromCommunityGroupId?.not || row.inheritedFromCommunityGroupId !== null);
@@ -3583,7 +3583,7 @@ function fakeDb(seed: {
         );
         return group ? groupRecord(group, {
           select: input.select,
-          includeScopes: Boolean(input.include?.scopes),
+          includeScopes: Boolean(input.include?.chatProfiles),
           includeCoverageGrants: Boolean(input.include?.topologyCoverageGrants)
         }) : null;
       }
@@ -3591,17 +3591,17 @@ function fakeDb(seed: {
     pluginInstance: {
       findMany: async ({ where }: { where?: { pluginId?: string } } = {}) =>
         state.pluginInstances.filter(instance => !where?.pluginId || instance.pluginId === where.pluginId),
-      findUnique: async (input: { where: { pluginId_botProfileId: { pluginId: string; scopeId: string } }; select?: unknown }) => {
+      findUnique: async (input: { where: { pluginId_botProfileId: { pluginId: string; botProfileId: string } }; select?: unknown }) => {
         const key = input.where.pluginId_botProfileId;
-        return state.pluginInstances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId) ?? null;
+        return state.pluginInstances.find((instance) => instance.pluginId === key.pluginId && instance.botProfileId === key.botProfileId) ?? null;
       },
       upsert: async (input: {
-        where: { pluginId_botProfileId: { pluginId: string; scopeId: string } };
-        create: { pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> };
+        where: { pluginId_botProfileId: { pluginId: string; botProfileId: string } };
+        create: { pluginId: string; botProfileId: string; enabled: boolean; configJson: Record<string, unknown> };
         update: { enabled?: boolean; configJson: Record<string, unknown> };
       }) => {
         const key = input.where.pluginId_botProfileId;
-        const existing = state.pluginInstances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId);
+        const existing = state.pluginInstances.find((instance) => instance.pluginId === key.pluginId && instance.botProfileId === key.botProfileId);
         if (existing) {
           existing.enabled = input.update.enabled ?? existing.enabled;
           existing.configJson = input.update.configJson;
@@ -3611,7 +3611,7 @@ function fakeDb(seed: {
         const created = {
           id: `plugin-instance-${state.pluginInstances.length + 1}`,
           pluginId: input.create.pluginId,
-          scopeId: input.create.scopeId,
+          botProfileId: input.create.botProfileId,
           enabled: input.create.enabled,
           configJson: input.create.configJson,
           updatedAt: new Date('2026-06-16T12:00:00Z')
@@ -3622,13 +3622,13 @@ function fakeDb(seed: {
       // Control catalog saves use optimistic concurrency (updateMany on id + updatedAt) and create
       // for new scopes, as in ControlCatalogService.patchPluginScopeConfig since 2026-10-15.
       updateMany: async (input: {
-        where: { id?: string; updatedAt?: Date; pluginId?: string; scopeId?: string };
+        where: { id?: string; updatedAt?: Date; pluginId?: string; botProfileId?: string };
         data: { enabled?: boolean; configJson?: Record<string, unknown> };
       }) => {
         const matches = state.pluginInstances.filter((instance) =>
           (input.where.id === undefined || instance.id === input.where.id) &&
           (input.where.pluginId === undefined || instance.pluginId === input.where.pluginId) &&
-          (input.where.scopeId === undefined || instance.scopeId === input.where.scopeId) &&
+          (input.where.botProfileId === undefined || instance.botProfileId === input.where.botProfileId) &&
           (input.where.updatedAt === undefined || instance.updatedAt.getTime() === input.where.updatedAt.getTime()));
         for (const instance of matches) {
           if (input.data.enabled !== undefined) instance.enabled = input.data.enabled;
@@ -3638,10 +3638,10 @@ function fakeDb(seed: {
         return { count: matches.length };
       },
       create: async (input: {
-        data: { pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> };
+        data: { pluginId: string; botProfileId: string; enabled: boolean; configJson: Record<string, unknown> };
       }) => {
         if (state.pluginInstances.some((instance) =>
-          instance.pluginId === input.data.pluginId && instance.scopeId === input.data.scopeId)) {
+          instance.pluginId === input.data.pluginId && instance.botProfileId === input.data.botProfileId)) {
           throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
         }
         const created = { id: `plugin-instance-${state.pluginInstances.length + 1}`, ...input.data,
@@ -3721,13 +3721,13 @@ function matchesGroupWhere(group: ReturnType<typeof fakeDb>['state']['groups'][n
     if (communityMetadata.is.isCommunity !== undefined && group.communityMetadata.isCommunity !== communityMetadata.is.isCommunity) return false;
     if (communityMetadata.is.isCommunityAnnounce !== undefined && group.communityMetadata.isCommunityAnnounce !== communityMetadata.is.isCommunityAnnounce) return false;
   }
-  const scopes = where.scopes as {
-    some?: { scopeId?: string | { in: string[] }; directlyAttached?: boolean };
+  const scopes = where.chatProfiles as {
+    some?: { botProfileId?: string | { in: string[] }; directlyAttached?: boolean };
   } | undefined;
-  if (scopes?.some?.scopeId) {
-    const matchesScope = typeof scopes.some.scopeId === 'string'
-      ? group.scopeIds.includes(scopes.some.scopeId)
-      : scopes.some.scopeId.in.some((scopeId) => group.scopeIds.includes(scopeId));
+  if (scopes?.some?.botProfileId) {
+    const matchesScope = typeof scopes.some.botProfileId === 'string'
+      ? group.scopeIds.includes(scopes.some.botProfileId)
+      : scopes.some.botProfileId.in.some((scopeId) => group.scopeIds.includes(scopeId));
     if (!matchesScope) return false;
   }
   return true;
@@ -3750,15 +3750,15 @@ function groupRecord(
     managementMode: group.managementMode,
     communityMetadata: group.communityMetadata ?? null,
     topologyCoverageGrants: group.coverageGrant ? [{ id: `grant:${group.id}`, ...group.coverageGrant }] : [],
-    scopes: group.scopeIds.map((scopeId) => ({
+    chatProfiles: group.scopeIds.map((scopeId) => ({
       id: `${scopeId}:${group.id}`,
-      scopeId,
+      botProfileId: scopeId,
       directlyAttached: true,
       inheritedFromCommunityGroupId: null
     }))
   };
   if (!options.includeScopes) {
-    record.scopes = [];
+    record.chatProfiles = [];
   }
   if (!options.includeCoverageGrants) {
     record.topologyCoverageGrants = [];

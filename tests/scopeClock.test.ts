@@ -16,7 +16,7 @@ function harness() {
     { id: 'unset', parentScopeId: null, whatsAppAccountId: 'account', timezone: null },
     { id: 'foreign', parentScopeId: null, whatsAppAccountId: 'other', timezone: 'Asia/Tokyo' }
   ];
-  const instances = [{ pluginId: 'example.glasshouse', scopeId: 'child', enabled: true, configJson: { local: { zone: 'invalid legacy timezone' }, value: 7 } }];
+  const instances = [{ pluginId: 'example.glasshouse', botProfileId: 'child', enabled: true, configJson: { local: { zone: 'invalid legacy timezone' }, value: 7 } }];
   const db = {
     botProfile: {
       findFirst: vi.fn(async ({ where }: any) => scopes.find((scope) => scope.id === where.id && scope.whatsAppAccountId === where.whatsAppAccountId) ?? null),

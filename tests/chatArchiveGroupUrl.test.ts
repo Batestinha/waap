@@ -18,7 +18,7 @@ describe('group archive links', () => {
     expect(db.botProfile.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
       id: { in: ['workspace'] }, whatsAppAccountId: 'account', kind: { not: 'GLOBAL' },
       pluginInstances: { some: { pluginId: 'official.chat-archive', enabled: true } },
-      groups: { some: { groupId: 'group' } }
+      chats: { some: { groupId: 'group' } }
     } }));
   });
   it('does not invent a link for missing chats, unlinked groups or unavailable workspaces', async () => {

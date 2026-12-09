@@ -206,7 +206,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
     }
     const addedGalleryOverrides: string[] = [];
     for (const item of galleryOverrides) {
-      const where = { pluginId: piwigoId, scopeId: item.scopeId, whatsAppAccountId: item.accountId, identityId: item.identityId };
+      const where = { pluginId: piwigoId, botProfileId: item.scopeId, whatsAppAccountId: item.accountId, identityId: item.identityId };
       const prior = galleryIdentities.find(i => i.botProfileId === item.scopeId && i.identityId === item.identityId && i.whatsAppAccountId === item.accountId);
       if (prior) await tx.pluginIdentityConfig.update({ where: { id: prior.id }, data: { configJson: asJson(item.mapped) } });
       else addedGalleryOverrides.push((await tx.pluginIdentityConfig.create({ data: { ...where, configJson: asJson(item.mapped) } })).id);
@@ -216,7 +216,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
       await tx.pluginIdentityConfig.update({ where: { id: row.id }, data: { configJson: asJson(split.manager) } });
       for (const [pluginId, settings] of [[calendarId, split.calendar], [piwigoId, split.piwigo]] as const) {
         if (!settings) continue;
-        const where = { pluginId, whatsAppAccountId: row.whatsAppAccountId, scopeId: row.botProfileId, identityId: row.identityId };
+        const where = { pluginId, whatsAppAccountId: row.whatsAppAccountId, botProfileId: row.botProfileId, identityId: row.identityId };
         if (!await tx.pluginIdentityConfig.findFirst({ where })) await tx.pluginIdentityConfig.create({ data: { ...where, configJson: asJson(settings) } });
       }
     }

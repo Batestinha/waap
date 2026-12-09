@@ -471,9 +471,9 @@ interface RecoveryGroupRecord {
   managementMode: ManagementMode;
   createdAt: Date;
   updatedAt: Date;
-  scopes: Array<{
-    scopeId: string;
-    scope: {
+  chatProfiles: Array<{
+    botProfileId: string;
+    botProfile: {
       id: string;
       name: string;
       kind: BotProfileKind;
@@ -493,10 +493,10 @@ function groupRecord(input: { enrollmentStatus: EnrollmentStatus }): RecoveryGro
     managementMode: ManagementMode.MANAGE,
     createdAt: new Date('2026-06-10T00:00:00.000Z'),
     updatedAt: new Date('2026-06-10T01:00:00.000Z'),
-    scopes: [
+    chatProfiles: [
       {
-        scopeId: 'scope-1',
-        scope: {
+        botProfileId: 'scope-1',
+        botProfile: {
           id: 'scope-1',
           name: 'Ops',
           kind: BotProfileKind.GROUP_BUNDLE,
@@ -512,9 +512,9 @@ function groupRecord(input: { enrollmentStatus: EnrollmentStatus }): RecoveryGro
 function cloneGroup(group: RecoveryGroupRecord): RecoveryGroupRecord {
   return {
     ...group,
-    scopes: group.scopes.map((link) => ({
+    chatProfiles: group.chatProfiles.map((link) => ({
       ...link,
-      scope: { ...link.scope }
+      botProfile: { ...link.botProfile }
     })),
     capabilitySnapshots: [...group.capabilitySnapshots]
   };

@@ -143,7 +143,7 @@ describe('permission inspection commands', () => {
 
     effectivePermissions.mockResolvedValueOnce({ kind: 'scope-not-found', scopeId: 'missing-scope' });
     await expect(route(router, '/pm effective user@c.us missing-scope')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'Scope not found: missing-scope' }
+      response: { kind: 'text', text: 'Bot Profile not found: missing-scope' }
     });
 
     effectivePermissions.mockResolvedValueOnce({ kind: 'principal-not-found', targetWid: 'missing@c.us' });

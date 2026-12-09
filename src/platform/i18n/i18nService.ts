@@ -613,7 +613,7 @@ export class I18nService {
     const translated: Array<{ id: string; updatedAt: Date; configJson: Prisma.InputJsonObject }> = [];
     if ((subjectKind === 'SCOPE' || subjectKind === 'GLOBAL') && db.pluginInstance?.findMany) {
       const rows = await db.pluginInstance.findMany({
-        where: { botProfile: { whatsAppAccountId: this.whatsAppAccountId }, ...(subjectKind === 'SCOPE' ? { scopeId: subjectId } : {}) }
+        where: { botProfile: { whatsAppAccountId: this.whatsAppAccountId }, ...(subjectKind === 'SCOPE' ? { botProfileId: subjectId } : {}) }
       });
       for (const row of rows) {
         const candidate = row.configJson as Record<string, unknown>;

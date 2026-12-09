@@ -284,7 +284,7 @@ function helpFixture(
           chatId: candidate.chatId,
           displayName: candidate.displayName,
           enrollmentStatus: 'ENROLLED',
-          scopes: [{ scopeId: candidate.scopeId }],
+          chatProfiles: [{ botProfileId: candidate.scopeId }],
           communityMetadata: candidate.linkedParentChatId
             ? { linkedParentChatId: candidate.linkedParentChatId }
             : null

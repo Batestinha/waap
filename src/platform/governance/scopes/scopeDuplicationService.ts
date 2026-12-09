@@ -224,7 +224,7 @@ export class ScopeDuplicationService {
               whatsAppAccountId: this.whatsAppAccountId,
               pluginId: config.pluginId,
               identityId: config.identityId,
-              scopeId: destination.id,
+              botProfileId: destination.id,
               configJson: copyJson(config.configJson)
             }))
           });

@@ -10,7 +10,7 @@ function harness() {
   vi.stubEnv('DATABASE_URL', 'postgresql://fixture:fixture@127.0.0.1:1/fixture');
   vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:1');
   vi.stubEnv('SECRET_ENCRYPTION_KEY', '0'.repeat(64));
-  let stored = { id: 'config-1', scopeId: 'scope-1', pluginId: 'official.community-events', updatedAt: new Date('2026-10-15'), configJson: eventsManifest.configSchema.parse({}) };
+  let stored = { id: 'config-1', botProfileId: 'scope-1', pluginId: 'official.community-events', updatedAt: new Date('2026-10-15'), configJson: eventsManifest.configSchema.parse({}) };
   const provider = { name: 'test', translateBatch: vi.fn(async (input: TranslationProviderInput) => input.entries.map(entry => ({
     namespace: entry.namespace, key: entry.key, translated: entry.source, warnings: []
   }))) };
@@ -31,7 +31,7 @@ describe('saved text when changing scope language', () => {
   it('stores and validates missing translations with the language preference, then reuses them', async () => {
     const h = harness();
     await h.i18n.setLocalePreference('SCOPE', 'scope-1', 'fr');
-    expect(h.db.pluginInstance.findMany).toHaveBeenCalledWith({ where: { scope: { whatsAppAccountId: 'account-1' }, scopeId: 'scope-1' } });
+    expect(h.db.pluginInstance.findMany).toHaveBeenCalledWith({ where: { botProfile: { whatsAppAccountId: 'account-1' }, botProfileId: 'scope-1' } });
     expect(h.db.$transaction).toHaveBeenCalledTimes(1);
     expect(h.db.pluginInstance.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'config-1', updatedAt: new Date('2026-10-15') } }));
     expect(h.db.localePreference.upsert).toHaveBeenCalledTimes(1);

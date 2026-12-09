@@ -80,6 +80,11 @@ export interface OperatorConsoleRegistryStatus extends OperatorConsoleRegistrySo
   registryName?: string | undefined;
 }
 
+/** Store responses keep the stored name `scopeId` for a plugin instance's Bot Profile, as before the rename. */
+function storedInstanceRow<T extends { botProfileId: string }>({ botProfileId, ...row }: T): Omit<T, 'botProfileId'> & { scopeId: string } {
+  return { ...row, scopeId: botProfileId };
+}
+
 export interface PluginStoreResponse {
   generatedAt: string;
   coreApiVersion: string;
@@ -232,7 +237,7 @@ export class PluginStoreService {
       this.db.pluginInstance.findMany({
         where: { botProfile: { whatsAppAccountId: context.whatsAppAccountId } },
         orderBy: [{ pluginId: 'asc' }, { botProfileId: 'asc' }]
-      })
+      }).then((rows) => rows.map(storedInstanceRow))
     ]);
     return {
       generatedAt: new Date().toISOString(),
@@ -258,7 +263,7 @@ export class PluginStoreService {
       this.db.pluginInstance.findMany({
         ...(context ? { where: { botProfile: { whatsAppAccountId: context.whatsAppAccountId } } } : {}),
         orderBy: [{ pluginId: 'asc' }, { botProfileId: 'asc' }]
-      }),
+      }).then((rows) => rows.map(storedInstanceRow)),
       this.pluginRuntimeActivationSummary(context)
     ]);
     return {

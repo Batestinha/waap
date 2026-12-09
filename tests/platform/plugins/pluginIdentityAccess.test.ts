@@ -9,17 +9,17 @@ function fixture() {
   const ownScope = { id: 'scope-1', name: 'Fixture scope', whatsAppAccountId: 'account-1' };
   const foreignScope = { id: 'foreign-scope', name: 'Private foreign scope', whatsAppAccountId: 'account-2' };
   const rows = [
-    { pluginId: 'fixture.unrelated', scopeId: 'ancestor', enabled: true, configJson: { enabled: true, value: 'parent' } },
-    { pluginId: 'fixture.unrelated', scopeId: ownScope.id, enabled: true, configJson: { value: 'child' } },
-    { pluginId: 'fixture.unrelated', scopeId: ownScope.id, enabled: false, configJson: { secret: 'disabled-layer' } },
-    { pluginId: 'other.plugin', scopeId: ownScope.id, enabled: true, configJson: { secret: 'other-plugin' } }
+    { pluginId: 'fixture.unrelated', botProfileId: 'ancestor', enabled: true, configJson: { enabled: true, value: 'parent' } },
+    { pluginId: 'fixture.unrelated', botProfileId: ownScope.id, enabled: true, configJson: { value: 'child' } },
+    { pluginId: 'fixture.unrelated', botProfileId: ownScope.id, enabled: false, configJson: { secret: 'disabled-layer' } },
+    { pluginId: 'other.plugin', botProfileId: ownScope.id, enabled: true, configJson: { secret: 'other-plugin' } }
   ];
   const db = {
     identityAccessRecord: { findMany: vi.fn(async () => [{ group }, { group }]) },
     botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
       [ownScope, foreignScope].find(scope => scope.id === where.id && scope.whatsAppAccountId === where.whatsAppAccountId) ?? null) },
-    pluginInstance: { findMany: vi.fn(async ({ where }: { where: { pluginId: string; enabled: boolean; scopeId: { in: string[] } } }) =>
-      rows.filter(row => row.pluginId === where.pluginId && row.enabled === where.enabled && where.scopeId.in.includes(row.scopeId))) }
+    pluginInstance: { findMany: vi.fn(async ({ where }: { where: { pluginId: string; enabled: boolean; botProfileId: { in: string[] } } }) =>
+      rows.filter(row => row.pluginId === where.pluginId && row.enabled === where.enabled && where.botProfileId.in.includes(row.botProfileId))) }
   };
   vi.spyOn(PluginScopeResolver.prototype, 'resolveGroupScopes').mockResolvedValue([
     { scopeId: ownScope.id, groupId: group.id, groupWid: group.chatId, managementMode: 'MANAGE' },
@@ -40,7 +40,7 @@ describe('host-bound plugin identity access', () => {
     expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ runtimeBindingId: 'runtime-1', identityId: 'identity-1', active: true,
       sourceKind: { in: ['MANAGED_GROUP_ADMIN', 'MANAGED_GROUP_MEMBER'] }, group: { is: { runtimeBindingId: 'runtime-1', enrollmentStatus: 'ENROLLED' } } }) }));
     expect(lineage).toHaveBeenCalledTimes(1);
-    expect(db.pluginInstance.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ pluginId: 'fixture.unrelated', scope: { whatsAppAccountId: 'account-1' } }) }));
+    expect(db.pluginInstance.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ pluginId: 'fixture.unrelated', botProfile: { whatsAppAccountId: 'account-1' } }) }));
   });
 
   it('has no address lookup path and does not return a subject after membership disappears or the issuer changes', async () => {

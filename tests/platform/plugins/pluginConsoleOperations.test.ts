@@ -152,8 +152,8 @@ it('binds configuration CAS to its account, plugin and unchanged revision while 
     await expect(f.context.configuration.compareAndSet('owned-scope', { id: 'instance-fixture', updatedAt: f.updatedAt },
       { title: 'Changed', timezone: 'invalid-legacy-input' })).resolves.toEqual({ count: 1 });
     expect(f.db.pluginInstance.updateMany).toHaveBeenCalledWith({
-      where: { id: 'instance-fixture', pluginId: 'fixture.garden', scopeId: 'owned-scope', updatedAt: f.updatedAt,
-        scope: { whatsAppAccountId: 'account-fixture' } },
+      where: { id: 'instance-fixture', pluginId: 'fixture.garden', botProfileId: 'owned-scope', updatedAt: f.updatedAt,
+        botProfile: { whatsAppAccountId: 'account-fixture' } },
       data: { configJson: { title: 'Changed', timezone: 'Asia/Tokyo' } }
     });
     await expect(f.context.clockFor('owned-scope')).resolves.toMatchObject({ timezone: 'Europe/Lisbon' });

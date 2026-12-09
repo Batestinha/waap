@@ -91,8 +91,8 @@ describe('ScopeDuplicationService', () => {
     }]);
     const copiedPlugins = harness.tx.pluginInstance.createMany.mock.calls[0]?.[0].data;
     expect(copiedPlugins).toEqual([
-      { pluginId: 'plugin.one', scopeId: DESTINATION_ID, enabled: true, configJson: { mode: 'one' } },
-      { pluginId: 'plugin.two', scopeId: DESTINATION_ID, enabled: false, configJson: { mode: 'two' } }
+      { pluginId: 'plugin.one', botProfileId: DESTINATION_ID, enabled: true, configJson: { mode: 'one' } },
+      { pluginId: 'plugin.two', botProfileId: DESTINATION_ID, enabled: false, configJson: { mode: 'two' } }
     ]);
     expect(JSON.stringify(copiedPlugins)).not.toContain('instance-1');
     expect(JSON.stringify(copiedPlugins)).not.toContain('createdAt');
@@ -158,7 +158,7 @@ describe('ScopeDuplicationService', () => {
 
     expect(harness.tx.chatProfile.findMany).toHaveBeenCalledWith({
       where: {
-        scopeId: SOURCE_ID,
+        botProfileId: SOURCE_ID,
         directlyAttached: true,
         inheritedFromCommunityGroupId: null,
         group: {
@@ -171,7 +171,7 @@ describe('ScopeDuplicationService', () => {
     });
     expect(harness.tx.chatProfile.createMany).toHaveBeenCalledWith({
       data: [{
-        scopeId: DESTINATION_ID,
+        botProfileId: DESTINATION_ID,
         groupId: 'group-direct',
         directlyAttached: true,
         inheritedFromCommunityGroupId: null
@@ -238,7 +238,7 @@ describe('ScopeDuplicationService', () => {
     expect(harness.tx.pluginIdentityConfig.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         whatsAppAccountId: ACCOUNT_ID,
-        scopeId: SOURCE_ID
+        botProfileId: SOURCE_ID
       }
     }));
     expect(result.counts.pluginIdentityConfigs).toBe(1);

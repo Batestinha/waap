@@ -496,7 +496,7 @@ export class AccountManager {
       return this.db.waIdentity.findMany({
         where: { accessRecords: { some: { runtimeBindingId: this.runtimeBindingId, active: true,
           sourceKind: plane === 'group_admin' ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : { in: MANAGED_GROUP_SOURCES },
-          group: { is: { enrollmentStatus: EnrollmentStatus.ENROLLED, ...(scopeId ? { scopes: { some: { scopeId } } } : {}) } }
+          group: { is: { enrollmentStatus: EnrollmentStatus.ENROLLED, ...(scopeId ? { chatProfiles: { some: { botProfileId: scopeId } } } : {}) } }
         } } },
         select: { wid: true, displayName: true }
       });

@@ -144,8 +144,8 @@ describe('plugin dependencies', () => {
     ]);
     await manager.install('vendor.app');
     fixture.store.pluginInstances.push(
-      { pluginId: 'vendor.dep', scopeId: 'scope-1', enabled: true, configJson: {} },
-      { pluginId: 'vendor.app', scopeId: 'scope-1', enabled: true, configJson: {} }
+      { pluginId: 'vendor.dep', botProfileId: 'scope-1', enabled: true, configJson: {} },
+      { pluginId: 'vendor.app', botProfileId: 'scope-1', enabled: true, configJson: {} }
     );
 
     await expect(manager.remove('vendor.dep')).resolves.toMatchObject({

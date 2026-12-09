@@ -10,8 +10,8 @@ describe('community-owned wording', () => {
       'pt-PT': { 'example.events.reply': 'Olá {name}' }
     } };
     const db = { pluginInstance: { findMany: vi.fn(async () => [
-      { scopeId: 'community', pluginId: 'example.events', configJson: { messages } },
-      { scopeId: 'community', pluginId: 'example.polls', configJson: { messages: { templateVersion: 2, invitation: 'Existing plugin template' } } }
+      { botProfileId: 'community', pluginId: 'example.events', configJson: { messages } },
+      { botProfileId: 'community', pluginId: 'example.polls', configJson: { messages: { templateVersion: 2, invitation: 'Existing plugin template' } } }
     ]) },
       localePreference: { findUnique: vi.fn(async () => null) }
     } as unknown as PrismaClient;

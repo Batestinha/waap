@@ -49,7 +49,7 @@ describe('plugin configuration migrations', () => {
     const tx = {
       pluginDataRecord: { findFirst: vi.fn(async () => backup ? { id: 'backup' } : null), create: vi.fn(async (input: any) => { backup = input.data; }) },
       botProfile: { findMany: vi.fn(async () => [{ id: 'scope-a', parentScopeId: null }]) },
-      pluginInstance: { findMany: vi.fn(async () => [{ id: 'instance-a', scopeId: 'scope-a', configJson: source }]), update: vi.fn() },
+      pluginInstance: { findMany: vi.fn(async () => [{ id: 'instance-a', botProfileId: 'scope-a', configJson: source }]), update: vi.fn() },
       pluginIdentityConfig: { findMany: vi.fn(async () => []) },
       languagePackInstallation: { findMany: vi.fn(async () => []) }
     };

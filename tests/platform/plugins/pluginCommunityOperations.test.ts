@@ -130,7 +130,7 @@ describe('PluginCommunityOperations', () => {
         runtimeBindingId: 'runtime-1',
         enrollmentStatus: 'ENROLLED',
         topologyCoverageGrants: { some: { enabled: true } },
-        scopes: { some: { scopeId: 'scope-1', directlyAttached: true } }
+        chatProfiles: { some: { botProfileId: 'scope-1', directlyAttached: true } }
       },
       orderBy: { chatId: 'asc' },
       select: { chatId: true }

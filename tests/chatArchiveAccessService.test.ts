@@ -249,13 +249,13 @@ function accessDbHarness(input: {
           chatId?: { in?: string[] };
           communityMetadata?: { is?: { linkedParentChatId?: { in?: string[] } } };
         };
-        select?: { scopes?: unknown };
+        select?: { chatProfiles?: unknown };
       }) => {
         const ids = (args.where as { id?: { in?: string[] } } | undefined)?.id?.in;
         if (ids) {
           return (input.registry ?? []).filter((group) => ids.includes(group.id)).map((group) => ({ id: group.id, chatId: group.chatId }));
         }
-        if (args.select?.scopes) {
+        if (args.select?.chatProfiles) {
           const readableChatIds = args.where?.chatId?.in;
           return (input.scopedGroups ?? []).filter((group) =>
             !readableChatIds || readableChatIds.includes(group.chatId));
@@ -276,9 +276,9 @@ function accessDbHarness(input: {
       })
     },
     chatProfile: {
-      findMany: vi.fn(async (args: { where: { scopeId: { in: string[] } } }) => (input.scopeLinks ?? [])
-        .filter((link) => args.where.scopeId.in.includes(link.scopeId))
-        .map((link) => ({ scopeId: link.scopeId, groupId: link.groupId, group: { chatId: link.chatId } })))
+      findMany: vi.fn(async (args: { where: { botProfileId: { in: string[] } } }) => (input.scopeLinks ?? [])
+        .filter((link) => args.where.botProfileId.in.includes(link.scopeId))
+        .map((link) => ({ botProfileId: link.scopeId, groupId: link.groupId, group: { chatId: link.chatId } })))
     }
   };
 }
@@ -286,8 +286,8 @@ function accessDbHarness(input: {
 function scopedGroup(chatId: string, scopes: Array<[scopeId: string, scopeName: string]>) {
   return {
     chatId,
-    scopes: scopes.map(([scopeId, scopeName]) => ({
-      scope: { id: scopeId, name: scopeName }
+    chatProfiles: scopes.map(([scopeId, scopeName]) => ({
+      botProfile: { id: scopeId, name: scopeName }
     }))
   };
 }
@@ -312,7 +312,7 @@ function membership(chatId: string, scopeIds: string[] = [], evidence?: {
         isHidden: evidence.isHidden ?? null,
         visibilityObservedAt: evidence.visibilityObservedAt ?? new Date()
       } : null,
-      scopes: scopeIds.map((scopeId) => ({ scopeId }))
+      chatProfiles: scopeIds.map((scopeId) => ({ botProfileId: scopeId }))
     }
   };
 }

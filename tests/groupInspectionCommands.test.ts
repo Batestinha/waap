@@ -71,7 +71,7 @@ describe('group inspection commands', () => {
       displayName: 'Deleted Group',
       enrollmentStatus: EnrollmentStatus.ENROLLED,
       managementMode: ManagementMode.MANAGE,
-      scopes: [{ scopeId: 'scope-1' }]
+      chatProfiles: [{ botProfileId: 'scope-1' }]
     };
     const db = {
       groupRegistry: {
@@ -319,8 +319,8 @@ describe('group inspection commands', () => {
     await expect(manager.detach('scope-community', GROUP_CHAT_ID)).resolves.toBe(1);
 
     expect(upsert).toHaveBeenCalledWith({
-      where: { botProfileId_groupId: { scopeId: 'scope-community', groupId: 'child-group' } },
-      create: { scopeId: 'scope-community', groupId: 'child-group', directlyAttached: true },
+      where: { botProfileId_groupId: { botProfileId: 'scope-community', groupId: 'child-group' } },
+      create: { botProfileId: 'scope-community', groupId: 'child-group', directlyAttached: true },
       update: { directlyAttached: true }
     });
     expect(update).toHaveBeenCalledWith({
@@ -384,7 +384,7 @@ describe('group inspection commands', () => {
         })),
         findMany: vi.fn(async () => [{
           id: 'child-scope-link',
-          scopeId: 'scope-community',
+          botProfileId: 'scope-community',
           directlyAttached: false,
           inheritedFromCommunityGroupId: 'community-group'
         }]),
@@ -441,7 +441,7 @@ describe('group inspection commands', () => {
 
     await manager.listGroups('scope-1');
     expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { runtimeBindingId: 'test-bot', scopes: { some: { scopeId: 'scope-1' } } }
+      where: { runtimeBindingId: 'test-bot', chatProfiles: { some: { botProfileId: 'scope-1' } } }
     }));
 
     await expect(manager.listGroups('missing')).resolves.toEqual({
@@ -1130,8 +1130,8 @@ describe('group inspection commands', () => {
               displayName: 'Ops Community',
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
-              scopes: [{
-                scope: { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE, memberCollection: true }
+              chatProfiles: [{
+                botProfile: { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE, memberCollection: true }
               }]
             };
           }
@@ -1181,9 +1181,9 @@ describe('group inspection commands', () => {
       }
     });
     expect(db.chatProfile.upsert).toHaveBeenCalledWith({
-      where: { botProfileId_groupId: { scopeId: 'scope-community', groupId: 'child-group' } },
+      where: { botProfileId_groupId: { botProfileId: 'scope-community', groupId: 'child-group' } },
       create: {
-        scopeId: 'scope-community',
+        botProfileId: 'scope-community',
         groupId: 'child-group',
         directlyAttached: false,
         inheritedFromCommunityGroupId: 'community-group',
@@ -1280,8 +1280,8 @@ describe('group inspection commands', () => {
               displayName: 'Ops Community',
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
-              scopes: [{
-                scope: { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE, memberCollection: true }
+              chatProfiles: [{
+                botProfile: { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE, memberCollection: true }
               }]
             };
           }
@@ -1292,8 +1292,8 @@ describe('group inspection commands', () => {
       chatProfile: {
         findMany: vi.fn(async ({ where }: { where: { groupId?: string } }) =>
           where.groupId === 'community-group'
-            ? [{ scope: { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE } }]
-            : [{ id: 'link-1', scopeId: 'scope-community', directlyAttached: false, inheritedFromCommunityGroupId: 'community-group' }]
+            ? [{ botProfile: { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE } }]
+            : [{ id: 'link-1', botProfileId: 'scope-community', directlyAttached: false, inheritedFromCommunityGroupId: 'community-group' }]
         ),
         upsert: vi.fn(async () => ({}))
       }
@@ -1502,8 +1502,8 @@ describe('group inspection commands', () => {
               displayName: 'Ops Community',
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
-              scopes: [{
-                scope: { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE, memberCollection: true }
+              chatProfiles: [{
+                botProfile: { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE, memberCollection: true }
               }]
             };
           }
@@ -1620,9 +1620,9 @@ function groupRecord(input: {
     managementMode: ManagementMode.OBSERVE,
     createdAt: new Date('2026-06-10T00:00:00.000Z'),
     updatedAt: new Date('2026-06-10T01:00:00.000Z'),
-    scopes: [
+    chatProfiles: [
       {
-        scope: {
+        botProfile: {
           id: 'scope-1',
           name: 'Ops',
           kind: BotProfileKind.GROUP_BUNDLE,

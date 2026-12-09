@@ -19,9 +19,9 @@ describe('PluginScopeResolver', () => {
               communityMetadata: {
                 linkedParentChatId: 'community@g.us'
               },
-              scopes: [
-                { scopeId: 'community-scope', inheritedFromCommunityGroupId: 'community-group' },
-                { scopeId: 'child-scope', inheritedFromCommunityGroupId: null }
+              chatProfiles: [
+                { botProfileId: 'community-scope', inheritedFromCommunityGroupId: 'community-group' },
+                { botProfileId: 'child-scope', inheritedFromCommunityGroupId: null }
               ]
             };
           }
@@ -51,15 +51,15 @@ describe('PluginScopeResolver', () => {
       },
       chatProfile: {
         findMany: vi.fn(async ({ where }: {
-          where: { scopeId?: string; groupId?: string };
+          where: { botProfileId?: string; groupId?: string };
         }) =>
-          where.scopeId === 'child-scope'
+          where.botProfileId === 'child-scope'
             ? [{
                 id: 'scope-group-child',
                 groupId: 'child-group'
               }]
             : where.groupId === 'child-group'
-              ? [{ id: 'scope-group-community', scopeId: 'community-scope' }]
+              ? [{ id: 'scope-group-community', botProfileId: 'community-scope' }]
             : []
         )
       }
@@ -107,8 +107,8 @@ describe('PluginScopeResolver', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               communityMetadata: null,
-              scopes: [
-                { scopeId: 'child-scope' }
+              chatProfiles: [
+                { botProfileId: 'child-scope' }
               ]
             };
           }
@@ -119,8 +119,8 @@ describe('PluginScopeResolver', () => {
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
               communityMetadata: null,
-              scopes: [
-                { scopeId: 'other-scope' }
+              chatProfiles: [
+                { botProfileId: 'other-scope' }
               ]
             };
           }

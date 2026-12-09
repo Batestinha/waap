@@ -72,7 +72,7 @@ describe('official plugin id migration', () => {
         expect.objectContaining({
           id: 'events-new',
           pluginId: 'official.event-manager',
-          scopeId: 'scope-1',
+          botProfileId: 'scope-1',
           enabled: true,
           configJson: {
             enabled: true,
@@ -82,7 +82,7 @@ describe('official plugin id migration', () => {
         expect.objectContaining({
           id: 'history-old',
           pluginId: 'official.archive-courier',
-          scopeId: 'scope-2',
+          botProfileId: 'scope-2',
           enabled: true,
           configJson: { introText: 'Welcome.' }
         })
@@ -130,7 +130,7 @@ describe('official plugin id migration', () => {
     state.pluginInstances.push({
       id: 'events-legacy-config',
       pluginId: 'official.event-manager',
-      scopeId: 'scope-legacy',
+      botProfileId: 'scope-legacy',
       enabled: true,
       configJson: {
         eventProfiles: [{
@@ -185,7 +185,7 @@ describe('official plugin id migration', () => {
     state.pluginInstances.push({
       id: 'events-legacy-publication',
       pluginId: 'official.event-manager',
-      scopeId: 'scope-publication',
+      botProfileId: 'scope-publication',
       enabled: true,
       configJson: {
         calendars: [{
@@ -230,21 +230,21 @@ function migrationState() {
       {
         id: 'events-old',
         pluginId: 'official.events',
-        scopeId: 'scope-1',
+        botProfileId: 'scope-1',
         enabled: true,
         configJson: { enabled: true, timezone: 'UTC' }
       },
       {
         id: 'events-new',
         pluginId: 'official.event-manager',
-        scopeId: 'scope-1',
+        botProfileId: 'scope-1',
         enabled: false,
         configJson: { timezone: 'Europe/Lisbon' }
       },
       {
         id: 'history-old',
         pluginId: 'official.archive-history-on-join',
-        scopeId: 'scope-2',
+        botProfileId: 'scope-2',
         enabled: true,
         configJson: { introText: 'Welcome.' }
       }

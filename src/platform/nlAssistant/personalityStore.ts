@@ -71,7 +71,7 @@ export class AssistantPersonalityStore {
     return undefined;
   }
   private link(a: PersonalityAddress) {
-    return { scopeId: a.scopeId, scope: { whatsAppAccountId: this.account, account: { identityId: a.botIdentityId } },
+    return { botProfileId: a.scopeId, botProfile: { whatsAppAccountId: this.account, account: { identityId: a.botIdentityId } },
       group: { chatId: a.groupWid, runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' as const } };
   }
   async groupProfile(a: PersonalityAddress): Promise<ScopePersonality | undefined> {

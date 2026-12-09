@@ -137,7 +137,7 @@ describe('official.nl-assistant', () => {
     await harness.run('/assistant personality forget');
     expect(configure).not.toHaveBeenCalled();
     const denied = assistantHarness({ personality, canConfigureScope: false });
-    await expect(denied.run('/assistant personality active')).resolves.toMatchObject({ text: expect.stringContaining('whole scope') });
+    await expect(denied.run('/assistant personality active')).resolves.toMatchObject({ text: expect.stringContaining('whole Bot Profile') });
     expect(configure).not.toHaveBeenCalled();
     await harness.run('/assistant personality review');
     const address = { botIdentityId: 'identity-bot', groupWid: 'group@g.us', scopeId: 'scope-1' };
@@ -221,7 +221,7 @@ describe('official.nl-assistant', () => {
       text: expect.stringContaining('accounts=')
     });
     await expect(harness.run('/assistant on')).resolves.toMatchObject({
-      text: 'Assistant natural-language mode is enabled for this scope.'
+      text: 'Assistant natural-language mode is enabled for this Bot Profile.'
     });
     expect(harness.config.enabled).toBe(true);
     await harness.run('/assistant off');

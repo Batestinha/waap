@@ -10,7 +10,7 @@ export interface TestPluginDb {
   whatsAppAccounts: Array<{ id: string }>;
   pluginInstallations: Array<Record<string, any>>;
   pluginDefinitions: Array<Record<string, any>>;
-  pluginInstances: Array<{ pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> }>;
+  pluginInstances: Array<{ pluginId: string; botProfileId: string; enabled: boolean; configJson: Record<string, unknown> }>;
   pluginIdentityConfigs: Array<Record<string, any>>;
   pluginDataMigrations: Array<Record<string, any>>;
   pluginDataRecords: Array<Record<string, any>>;
@@ -139,9 +139,9 @@ export function createPluginDb(): TestPluginDb {
       delete: vi.fn(async ({ where }: { where: { id: string } }) => deleteById(state.pluginQuotaUsages, where.id, 'plugin quota usage'))
     },
     pluginInstance: {
-      findUnique: vi.fn(async ({ where }: { where: { pluginId_botProfileId: { pluginId: string; scopeId: string } } }) => {
+      findUnique: vi.fn(async ({ where }: { where: { pluginId_botProfileId: { pluginId: string; botProfileId: string } } }) => {
         const key = where.pluginId_botProfileId;
-        return state.pluginInstances.find((row) => row.pluginId === key.pluginId && row.scopeId === key.scopeId) ?? null;
+        return state.pluginInstances.find((row) => row.pluginId === key.pluginId && row.botProfileId === key.botProfileId) ?? null;
       }),
       findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
         state.pluginInstances.filter((row) => matchesWhere(row, where ?? {}))
@@ -164,9 +164,9 @@ export function createPluginDb(): TestPluginDb {
         }
         return { count: rows.length };
       }),
-      upsert: vi.fn(async ({ where, create, update }: { where: { pluginId_botProfileId: { pluginId: string; scopeId: string } }; create: any; update: any }) => {
+      upsert: vi.fn(async ({ where, create, update }: { where: { pluginId_botProfileId: { pluginId: string; botProfileId: string } }; create: any; update: any }) => {
         const key = where.pluginId_botProfileId;
-        const row = state.pluginInstances.find((candidate) => candidate.pluginId === key.pluginId && candidate.scopeId === key.scopeId);
+        const row = state.pluginInstances.find((candidate) => candidate.pluginId === key.pluginId && candidate.botProfileId === key.botProfileId);
         if (row) {
           Object.assign(row, update);
           return row;

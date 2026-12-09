@@ -75,9 +75,9 @@ describe('ScopeManager.deleteScope', () => {
       scopeId: 'scope-root',
       deletedScopeIds: scopeIds
     });
-    expect(tx.chatProfile.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
-    expect(tx.pluginInstance.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
-    expect(tx.pluginIdentityConfig.deleteMany).toHaveBeenCalledWith({ where: { whatsAppAccountId: 'profile-1', scopeId: { in: scopeIds } } });
+    expect(tx.chatProfile.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: scopeIds } } });
+    expect(tx.pluginInstance.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: scopeIds } } });
+    expect(tx.pluginIdentityConfig.deleteMany).toHaveBeenCalledWith({ where: { whatsAppAccountId: 'profile-1', botProfileId: { in: scopeIds } } });
     expect(tx.pluginDataRecord.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
     expect(tx.roleAssignment.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });
     expect(tx.permissionOverride.deleteMany).toHaveBeenCalledWith({ where: { scopeId: { in: scopeIds } } });

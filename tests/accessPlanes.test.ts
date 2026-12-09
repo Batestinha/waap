@@ -231,9 +231,9 @@ describe('IdentityAccessService', () => {
           is: {
             runtimeBindingId: 'runtime-1',
             enrollmentStatus: EnrollmentStatus.ENROLLED,
-            scopes: {
+            chatProfiles: {
               some: {
-                scope: { whatsAppAccountId: 'account-1' }
+                botProfile: { whatsAppAccountId: 'account-1' }
               }
             }
           }
@@ -250,7 +250,7 @@ describe('IdentityAccessService', () => {
         findUnique: vi.fn(async () => ({
           id: 'group-1',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
-          scopes: [{ scopeId: 'scope-1' }]
+          chatProfiles: [{ botProfileId: 'scope-1' }]
         }))
       },
       waIdentity: {
@@ -350,7 +350,7 @@ function currentMembershipDb(records: Array<{
     enrollmentStatus: EnrollmentStatus.ENROLLED,
     managementMode: ManagementMode.MANAGE,
     communityMetadata: null,
-    scopes: [{ scopeId: 'scope-1' }]
+    chatProfiles: [{ botProfileId: 'scope-1' }]
   };
   return identityTransactionDb({
     records,

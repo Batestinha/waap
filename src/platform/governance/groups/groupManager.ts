@@ -2286,12 +2286,12 @@ function toCommunityInheritancePolicySummary(
   communityGroup: {
     chatId: string;
     displayName: string;
-    scopes?: Array<{
-      scope: Pick<GroupScopeSummary, 'id' | 'name' | 'kind'>;
+    chatProfiles?: Array<{
+      botProfile: Pick<GroupScopeSummary, 'id' | 'name' | 'kind'>;
     }>;
   },
   policy: { enabled: boolean; createdAt?: Date | undefined; updatedAt?: Date | undefined } | null | undefined,
-  inheritedScopes = communityGroup.scopes?.map((link) => link.scope) ?? []
+  inheritedScopes = communityGroup.chatProfiles?.map((link) => link.botProfile) ?? []
 ): CommunityInheritancePolicySummary {
   return {
     communityChatId: communityGroup.chatId,

@@ -35,31 +35,31 @@ describe('plugin lifecycle commands', () => {
     await expect(route(router, '/plugin install vendor.plugin 1.0.0')).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: `Installed vendor.plugin@1.0.0 from ARCHIVE with trust VERIFIED. It is not enabled in any scope until /plugin enable is used.\n${ACTIVATION_REPLY}`
+        text: `Installed vendor.plugin@1.0.0 from ARCHIVE with trust VERIFIED. It is not enabled in any Bot Profile until /plugin enable is used.\n${ACTIVATION_REPLY}`
       }
     });
     await expect(route(router, '/plugin install-source directory /tmp/vendor local-dev')).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: `Installed vendor.plugin@1.0.0 from DIRECTORY with trust LOCAL_DEV. It is not enabled in any scope until /plugin enable is used.\n${ACTIVATION_REPLY}`
+        text: `Installed vendor.plugin@1.0.0 from DIRECTORY with trust LOCAL_DEV. It is not enabled in any Bot Profile until /plugin enable is used.\n${ACTIVATION_REPLY}`
       }
     });
     await expect(route(router, '/plugin update vendor.plugin')).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: `Updated vendor.plugin@1.0.0 from ARCHIVE with trust VERIFIED. Existing scope config was preserved.\n${ACTIVATION_REPLY}`
+        text: `Updated vendor.plugin@1.0.0 from ARCHIVE with trust VERIFIED. Existing Bot Profile config was preserved.\n${ACTIVATION_REPLY}`
       }
     });
     await expect(route(router, '/plugin remove vendor.plugin')).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: `Removed plugin vendor.plugin. Disabled plugins: none. Scope config was preserved. Purged database files: 0 (0 bytes).\n${ACTIVATION_REPLY}`
+        text: `Removed plugin vendor.plugin. Disabled plugins: none. Bot Profile config was preserved. Purged database files: 0 (0 bytes).\n${ACTIVATION_REPLY}`
       }
     });
     await expect(route(router, '/plugin remove vendor.plugin force purge-data')).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: `Removed plugin vendor.plugin. Disabled plugins: none. Scope config was preserved. Purged database files: 0 (0 bytes).\n${ACTIVATION_REPLY}`
+        text: `Removed plugin vendor.plugin. Disabled plugins: none. Bot Profile config was preserved. Purged database files: 0 (0 bytes).\n${ACTIVATION_REPLY}`
       }
     });
     await expect(route(router, '/plugin removal-abandon vendor.plugin account:one process-old')).resolves.toMatchObject({

@@ -219,13 +219,13 @@ describe('CommandGuard community scope authorization', () => {
               communityMetadata: {
                 linkedParentChatId: 'community@g.us'
               },
-              scopes: [
+              chatProfiles: [
                 {
-                  scopeId: 'community-scope',
+                  botProfileId: 'community-scope',
                   inheritedFromCommunityGroupId: 'community-group'
                 },
                 {
-                  scopeId: 'child-scope',
+                  botProfileId: 'child-scope',
                   inheritedFromCommunityGroupId: null
                 }
               ]
@@ -258,9 +258,9 @@ describe('CommandGuard private plugin managed target authorization', () => {
     const other = managedGroup({ id: 'a-group', chatId: 'a@g.us', displayName: 'A', scopeId: 'held-scope' });
     const base = privateManagedDb({ accessRecords: [], groups: [group, other], enabledScopes: ['held-scope'] });
     const findFirst = base.botProfile.findFirst;
-    const db = { ...base, scope: { ...base.botProfile, findFirst: vi.fn(async (args: { where: { id?: string; kind?: string }; select?: { groups?: unknown } }) =>
-      args.select?.groups && args.where.id === 'held-scope'
-        ? { id: 'held-scope', name: 'Held', groups: [{ group: other }, { group }] }
+    const db = { ...base, botProfile: { ...base.botProfile, findFirst: vi.fn(async (args: { where: { id?: string; kind?: string }; select?: { chats?: unknown } }) =>
+      args.select?.chats && args.where.id === 'held-scope'
+        ? { id: 'held-scope', name: 'Held', chats: [{ group: other }, { group }] }
         : findFirst(args)) } };
     const source = { reachFor: vi.fn(async (_identityId: string, pluginId: string) => pluginId === 'test.registration' || pluginId === 'official.integration-manager' ? reach : []) };
     const guard = new CommandGuard(db as never, 'test-bot', 'test-bot', undefined, undefined, source);
@@ -949,7 +949,7 @@ interface PrivateManagedGroup {
   enrollmentStatus: EnrollmentStatus;
   managementMode: ManagementMode;
   communityMetadata: { linkedParentChatId: string | null } | null;
-  scopes: Array<{ scopeId: string }>;
+  chatProfiles: Array<{ botProfileId: string }>;
 }
 
 function privateManagedDb(input: {
@@ -963,8 +963,8 @@ function privateManagedDb(input: {
   const scopes = new Map<string, { id: string; parentScopeId: string | null; whatsAppAccountId: string }>();
   scopes.set('scope-global', { id: 'scope-global', parentScopeId: null, whatsAppAccountId: 'test-bot' });
   for (const group of input.groups) {
-    for (const scope of group.scopes) {
-      scopes.set(scope.scopeId, { id: scope.scopeId, parentScopeId: null, whatsAppAccountId: 'test-bot' });
+    for (const scope of group.chatProfiles) {
+      scopes.set(scope.botProfileId, { id: scope.botProfileId, parentScopeId: null, whatsAppAccountId: 'test-bot' });
     }
   }
 
@@ -1047,8 +1047,8 @@ function privateManagedDb(input: {
       findMany: vi.fn(async () => [])
     },
     pluginInstance: {
-      findFirst: vi.fn(async ({ where }: { where: { scopeId?: { in?: string[] } } }) => {
-        const scopeIds = where.scopeId?.in ?? [];
+      findFirst: vi.fn(async ({ where }: { where: { botProfileId?: { in?: string[] } } }) => {
+        const scopeIds = where.botProfileId?.in ?? [];
         return scopeIds.some((scopeId) => input.enabledScopes.includes(scopeId))
           ? { id: 'plugin-instance', pluginId: 'official.relay' }
           : null;
@@ -1142,7 +1142,7 @@ function managedGroup(input: {
     communityMetadata: input.linkedParentChatId
       ? { linkedParentChatId: input.linkedParentChatId }
       : null,
-    scopes: [{ scopeId: input.scopeId }]
+    chatProfiles: [{ botProfileId: input.scopeId }]
   };
 }
 

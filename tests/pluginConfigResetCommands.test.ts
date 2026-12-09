@@ -114,7 +114,7 @@ describe('plugin config reset commands', () => {
     await expect(route(router, '/plugin config-unset example.plugin apiKey')).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: 'No explicit config override apiKey is set for example.plugin in scope scope-global.'
+        text: 'No explicit config override apiKey is set for example.plugin in Bot Profile scope-global.'
       }
     });
 
@@ -133,7 +133,7 @@ describe('plugin config reset commands', () => {
     await expect(route(router, '/plugin config-unset example.plugin apiKey')).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: 'Removed explicit config override apiKey for example.plugin in scope scope-global. It now falls back to inherited or default config.'
+        text: 'Removed explicit config override apiKey for example.plugin in Bot Profile scope-global. It now falls back to inherited or default config.'
       }
     });
     expect(unsetConfig).toHaveBeenLastCalledWith('example.plugin', 'scope-global', 'apiKey', 'identity-admin');
@@ -168,7 +168,7 @@ describe('plugin config reset commands', () => {
     await expect(route(router, '/plugin config-unset example.plugin --scope scope-explicit apiKey')).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: 'Removed explicit config override apiKey for example.plugin in scope scope-explicit. It now falls back to inherited or default config.'
+        text: 'Removed explicit config override apiKey for example.plugin in Bot Profile scope-explicit. It now falls back to inherited or default config.'
       }
     });
     expect(unsetConfig).toHaveBeenCalledWith('example.plugin', 'scope-explicit', 'apiKey', 'identity-admin');
@@ -211,13 +211,13 @@ describe('plugin config reset commands', () => {
       removedKeys: 0
     });
     await expect(route(router, '/plugin config-reset example.plugin')).resolves.toMatchObject({
-      response: { kind: 'text', text: 'example.plugin already has no explicit config overrides in scope scope-global.' }
+      response: { kind: 'text', text: 'example.plugin already has no explicit config overrides in Bot Profile scope-global.' }
     });
 
     await expect(route(router, '/plugin config-reset example.plugin')).resolves.toMatchObject({
       response: {
         kind: 'text',
-        text: 'Removed 2 explicit config override(s) for example.plugin in scope scope-global. It now uses inherited or default config.'
+        text: 'Removed 2 explicit config override(s) for example.plugin in Bot Profile scope-global. It now uses inherited or default config.'
       }
     });
     expect(resetConfig).toHaveBeenLastCalledWith('example.plugin', 'scope-global', 'identity-admin');
@@ -229,7 +229,7 @@ describe('plugin config reset commands', () => {
       pluginInstances: [
         {
           pluginId: 'example.plugin',
-          scopeId: 'scope-global',
+          botProfileId: 'scope-global',
           enabled: true,
           configJson: {
             apiKey: 'secret-token',
@@ -281,7 +281,7 @@ describe('plugin config reset commands', () => {
       pluginInstances: [
         {
           pluginId: 'example.plugin',
-          scopeId: 'scope-global',
+          botProfileId: 'scope-global',
           enabled: true,
           configJson: { apiKey: 'secret-token', authMode: 'session_login' }
         }
@@ -326,7 +326,7 @@ describe('plugin config reset commands', () => {
       pluginInstances: [
         {
           pluginId: 'example.plugin',
-          scopeId: 'scope-global',
+          botProfileId: 'scope-global',
           enabled: true,
           configJson: { apiKey: 'secret-token', authMode: 'api_key' }
         }
@@ -447,7 +447,7 @@ function message(body: string): NormalizedMessage {
 }
 
 function pluginDb(input: {
-  pluginInstances: Array<{ pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> }>;
+  pluginInstances: Array<{ pluginId: string; botProfileId: string; enabled: boolean; configJson: Record<string, unknown> }>;
 }) {
   const instances = input.pluginInstances.map((instance, index) => ({
     id: `plugin-instance-${index + 1}`,
@@ -464,20 +464,20 @@ function pluginDb(input: {
       )
     },
     pluginInstance: {
-      findUnique: vi.fn(async ({ where }: { where: { pluginId_botProfileId: { pluginId: string; scopeId: string } } }) => {
+      findUnique: vi.fn(async ({ where }: { where: { pluginId_botProfileId: { pluginId: string; botProfileId: string } } }) => {
         const key = where.pluginId_botProfileId;
-        return instances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId) ?? null;
+        return instances.find((instance) => instance.pluginId === key.pluginId && instance.botProfileId === key.botProfileId) ?? null;
       }),
-      findMany: vi.fn(async ({ where }: { where: { pluginId: string; scopeId: { in: string[] } } }) =>
-        instances.filter((instance) => instance.pluginId === where.pluginId && where.scopeId.in.includes(instance.scopeId))
+      findMany: vi.fn(async ({ where }: { where: { pluginId: string; botProfileId: { in: string[] } } }) =>
+        instances.filter((instance) => instance.pluginId === where.pluginId && where.botProfileId.in.includes(instance.botProfileId))
       ),
       upsert: vi.fn(async ({ where, create, update }: {
-        where: { pluginId_botProfileId: { pluginId: string; scopeId: string } };
-        create: { pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> };
+        where: { pluginId_botProfileId: { pluginId: string; botProfileId: string } };
+        create: { pluginId: string; botProfileId: string; enabled: boolean; configJson: Record<string, unknown> };
         update: { configJson: Record<string, unknown> };
       }) => {
         const key = where.pluginId_botProfileId;
-        const existing = instances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId);
+        const existing = instances.find((instance) => instance.pluginId === key.pluginId && instance.botProfileId === key.botProfileId);
         if (existing) {
           existing.configJson = update.configJson;
           return existing;

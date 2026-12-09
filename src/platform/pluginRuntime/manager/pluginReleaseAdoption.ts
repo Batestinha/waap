@@ -249,7 +249,7 @@ export function adoptionDigest(value: unknown): string {
 }
 function cleanJson(value: unknown): unknown { return JSON.parse(JSON.stringify(value)); }
 /** A row as stored: the Prisma field `botProfileId` is the column `scopeId`. */
-function storedKeys<T extends { botProfileId?: string | null }>(row: T): Omit<T, 'botProfileId'> & { scopeId?: string | null } {
+function storedKeys<T extends { botProfileId?: string | null }>(row: T): Omit<T, 'botProfileId'> & { scopeId: string | null | undefined } {
   const { botProfileId, ...rest } = row;
   return { ...rest, scopeId: botProfileId };
 }

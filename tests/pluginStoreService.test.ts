@@ -38,7 +38,7 @@ describe('PluginStoreService', () => {
 
     expect(response.plugins).toContainEqual(expect.objectContaining({ pluginId: 'vendor.installed', installed: true }));
     expect(response.installations).toHaveLength(1);
-    expect(instanceRead).toHaveBeenCalledWith(expect.objectContaining({ where: { scope: { whatsAppAccountId: 'account-1' } } }));
+    expect(instanceRead).toHaveBeenCalledWith(expect.objectContaining({ where: { botProfile: { whatsAppAccountId: 'account-1' } } }));
     expect(runtimeLoad).not.toHaveBeenCalled();
     expect(registryRead).not.toHaveBeenCalled();
   });
@@ -475,7 +475,7 @@ describe('PluginStoreService', () => {
     expect(store.pluginInstances).toEqual([
       expect.objectContaining({
         pluginId: 'official.piwigo-gallery',
-        scopeId: 'scope-1',
+        botProfileId: 'scope-1',
         enabled: true,
         configJson: expect.objectContaining({ enabled: true })
       })
@@ -681,7 +681,7 @@ describe('PluginStoreService', () => {
     expect(store.pluginInstances).toEqual([
       expect.objectContaining({
         pluginId: 'vendor.restart',
-        scopeId: 'scope-1',
+        botProfileId: 'scope-1',
         enabled: true,
         configJson: { enabled: true }
       })

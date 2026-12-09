@@ -5782,7 +5782,7 @@ describe('operator console', () => {
             enrollmentStatus: 'ENROLLED',
             managementMode: 'OBSERVE',
             communityMetadata: null,
-            scopes: [{ scope: { id: 'scope-1', name: 'Scope One', kind: 'TEAM' } }]
+            chatProfiles: [{ botProfile: { id: 'scope-1', name: 'Scope One', kind: 'TEAM' } }]
           },
           {
             id: 'group-unscoped',
@@ -5791,7 +5791,7 @@ describe('operator console', () => {
             enrollmentStatus: 'ENROLLED',
             managementMode: 'OBSERVE',
             communityMetadata: null,
-            scopes: []
+            chatProfiles: []
           },
           {
             id: 'group-discovered',
@@ -5800,7 +5800,7 @@ describe('operator console', () => {
             enrollmentStatus: 'DISCOVERED',
             managementMode: 'OBSERVE',
             communityMetadata: null,
-            scopes: []
+            chatProfiles: []
           },
           {
             id: 'invalid-private-group',
@@ -5809,7 +5809,7 @@ describe('operator console', () => {
             enrollmentStatus: 'DISCOVERED',
             managementMode: 'OBSERVE',
             communityMetadata: null,
-            scopes: []
+            chatProfiles: []
           }
         ])
       },

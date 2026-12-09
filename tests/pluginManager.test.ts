@@ -527,7 +527,7 @@ describe('PluginManager', () => {
 
     expect(store.pluginInstances[0]).toMatchObject({
       pluginId: 'example.toggle',
-      scopeId: 'scope-1',
+      botProfileId: 'scope-1',
       enabled: true,
       configJson: {
         enabled: true,
@@ -557,13 +557,13 @@ describe('PluginManager', () => {
       pluginInstances: [
         {
           pluginId: 'example.plugin',
-          scopeId: 'global',
+          botProfileId: 'global',
           enabled: true,
           configJson: { baseUrl: 'https://photos.example.test/' }
         },
         {
           pluginId: 'example.plugin',
-          scopeId: 'group',
+          botProfileId: 'group',
           enabled: false,
           configJson: { authMode: 'session_login' }
         }
@@ -599,13 +599,13 @@ describe('PluginManager', () => {
       pluginInstances: [
         {
           pluginId: 'example.plugin',
-          scopeId: 'global',
+          botProfileId: 'global',
           enabled: true,
           configJson: { baseUrl: 'https://photos.example.test/' }
         },
         {
           pluginId: 'example.plugin',
-          scopeId: 'group',
+          botProfileId: 'group',
           enabled: false,
           configJson: { authMode: 'session_login' }
         }
@@ -641,7 +641,7 @@ describe('PluginManager', () => {
     expect(db.pluginInstance.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         pluginId: { in: ['example.plugin'] },
-        scopeId: { in: ['global', 'community', 'group'] }
+        botProfileId: { in: ['global', 'community', 'group'] }
       }
     }));
   });
@@ -656,7 +656,7 @@ describe('PluginManager', () => {
       pluginInstances: [
         {
           pluginId: assistantManifest.pluginId,
-          scopeId: 'global',
+          botProfileId: 'global',
           enabled: true,
           configJson: {
             enabled: true,
@@ -671,7 +671,7 @@ describe('PluginManager', () => {
         },
         {
           pluginId: assistantManifest.pluginId,
-          scopeId: 'group',
+          botProfileId: 'group',
           enabled: true,
           configJson: {
             acknowledgement: {
@@ -729,13 +729,13 @@ describe('PluginManager', () => {
       pluginInstances: [
         {
           pluginId: 'example.plugin',
-          scopeId: 'global',
+          botProfileId: 'global',
           enabled: true,
           configJson: { baseUrl: 'https://photos.example.test/', authMode: 'api_key' }
         },
         {
           pluginId: 'example.plugin',
-          scopeId: 'group',
+          botProfileId: 'group',
           enabled: false,
           configJson: { defaultCloseMinutes: 30 }
         }
@@ -744,13 +744,13 @@ describe('PluginManager', () => {
         {
           pluginId: 'example.plugin',
           identityId: 'identity-1',
-          scopeId: null,
+          botProfileId: null,
           configJson: { authMode: 'session_login' }
         },
         {
           pluginId: 'example.plugin',
           identityId: 'identity-1',
-          scopeId: 'group',
+          botProfileId: 'group',
           configJson: { defaultCloseMinutes: 10 }
         }
       ]
@@ -798,7 +798,7 @@ describe('PluginManager', () => {
       pluginInstances: [
         {
           pluginId: assistantManifest.pluginId,
-          scopeId: 'global',
+          botProfileId: 'global',
           enabled: true,
           configJson: {
             enabled: true,
@@ -817,7 +817,7 @@ describe('PluginManager', () => {
         {
           pluginId: assistantManifest.pluginId,
           identityId: 'identity-1',
-          scopeId: 'group',
+          botProfileId: 'group',
           configJson: {
             quota: {
               enabled: true,
@@ -868,7 +868,7 @@ describe('PluginManager', () => {
       pluginInstances: [
         {
           pluginId: assistantManifest.pluginId,
-          scopeId: 'global',
+          botProfileId: 'global',
           enabled: true,
           configJson: {
             enabled: true,
@@ -883,7 +883,7 @@ describe('PluginManager', () => {
         {
           pluginId: assistantManifest.pluginId,
           identityId: 'identity-1',
-          scopeId: 'group',
+          botProfileId: 'group',
           configJson: {
             acknowledgement: {
               text: 'Identity ack'
@@ -917,7 +917,7 @@ describe('PluginManager', () => {
       pluginInstances: [
         {
           pluginId: 'example.plugin',
-          scopeId: 'global',
+          botProfileId: 'global',
           enabled: true,
           configJson: { authMode: 'api_key' }
         }
@@ -926,7 +926,7 @@ describe('PluginManager', () => {
         {
           pluginId: 'example.plugin',
           identityId: 'identity-1',
-          scopeId: null,
+          botProfileId: null,
           configJson: { authMode: 'session_login' }
         }
       ]
@@ -959,7 +959,7 @@ describe('PluginManager', () => {
       pluginInstances: [
         {
           pluginId: 'example.plugin',
-          scopeId: 'global',
+          botProfileId: 'global',
           enabled: true,
           configJson: { authMode: 'api_key' }
         }
@@ -1007,13 +1007,13 @@ describe('PluginManager', () => {
       pluginInstances: [
         {
           pluginId: 'example.plugin',
-          scopeId: 'global',
+          botProfileId: 'global',
           enabled: true,
           configJson: { defaultCloseMinutes: 45 }
         },
         {
           pluginId: 'example.plugin',
-          scopeId: 'group',
+          botProfileId: 'group',
           enabled: false,
           configJson: {}
         }
@@ -1054,13 +1054,13 @@ describe('PluginManager', () => {
       pluginInstances: [
         {
           pluginId: 'example.plugin',
-          scopeId: 'community',
+          botProfileId: 'community',
           enabled: true,
           configJson: { defaultCloseMinutes: 30, authMode: 'api_key' }
         },
         {
           pluginId: 'example.plugin',
-          scopeId: 'group',
+          botProfileId: 'group',
           enabled: false,
           configJson: { authMode: 'session_login' }
         }
@@ -1177,9 +1177,9 @@ function sourceBackedInstallation(plugin: BotPlugin, dataVersion: string): Recor
 
 function createDb(input: {
   scopes: Record<string, string | null>;
-  pluginInstances: Array<{ pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> }>;
+  pluginInstances: Array<{ pluginId: string; botProfileId: string; enabled: boolean; configJson: Record<string, unknown> }>;
   identities?: Array<{ id: string; wid: string }> | undefined;
-  pluginIdentityConfigs?: Array<{ pluginId: string; identityId: string; scopeId: string | null; configJson: Record<string, unknown> }> | undefined;
+  pluginIdentityConfigs?: Array<{ pluginId: string; identityId: string; botProfileId: string | null; configJson: Record<string, unknown> }> | undefined;
   groups?: Array<{
     id: string;
     chatId: string;
@@ -1211,33 +1211,33 @@ function createDb(input: {
       })
     },
     pluginInstance: {
-      findUnique: vi.fn(async ({ where }: { where: { pluginId_botProfileId: { pluginId: string; scopeId: string } } }) => {
+      findUnique: vi.fn(async ({ where }: { where: { pluginId_botProfileId: { pluginId: string; botProfileId: string } } }) => {
         const key = where.pluginId_botProfileId;
-        return input.pluginInstances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId) ?? null;
+        return input.pluginInstances.find((instance) => instance.pluginId === key.pluginId && instance.botProfileId === key.botProfileId) ?? null;
       }),
       findFirst: vi.fn(async ({ where }: {
         where: {
           pluginId: string;
           enabled?: boolean | undefined;
-          scopeId?: string | { in: string[] } | undefined;
+          botProfileId?: string | { in: string[] } | undefined;
         };
       }) =>
         input.pluginInstances.find((instance) =>
           instance.pluginId === where.pluginId &&
           (where.enabled === undefined || instance.enabled === where.enabled) &&
-          scopeIdMatches(instance.scopeId, where.scopeId)
+          scopeIdMatches(instance.botProfileId, where.botProfileId)
         ) ?? null
       ),
       findMany: vi.fn(async ({ where }: {
         where: {
           pluginId: string | { in: string[] };
-          scopeId: { in: string[] };
+          botProfileId: { in: string[] };
           enabled?: boolean | undefined;
         };
       }) =>
         input.pluginInstances.filter((instance) =>
           pluginIdMatches(instance.pluginId, where.pluginId) &&
-          where.scopeId.in.includes(instance.scopeId) &&
+          where.botProfileId.in.includes(instance.botProfileId) &&
           (where.enabled === undefined || instance.enabled === where.enabled)
         )
       )
@@ -1247,42 +1247,42 @@ function createDb(input: {
         where: {
           pluginId: string;
           identityId: string;
-          scopeId: string | null;
+          botProfileId: string | null;
         };
       }) =>
         pluginIdentityConfigs.find((config) =>
           config.pluginId === where.pluginId &&
           config.identityId === where.identityId &&
-          config.scopeId === where.scopeId
+          config.botProfileId === where.botProfileId
         ) ?? null
       ),
       findMany: vi.fn(async ({ where }: {
         where: {
           pluginId: string;
           identityId: string;
-          OR: Array<{ scopeId: string | null }>;
+          OR: Array<{ botProfileId: string | null }>;
         };
       }) => {
-        const scopeIds = where.OR.map((condition) => condition.scopeId);
+        const scopeIds = where.OR.map((condition) => condition.botProfileId);
         return pluginIdentityConfigs.filter((config) =>
           config.pluginId === where.pluginId &&
           config.identityId === where.identityId &&
-          scopeIds.includes(config.scopeId)
+          scopeIds.includes(config.botProfileId)
         );
       }),
       upsert: vi.fn(async ({ where, create, update }: {
         where: {
           pluginId_identityId_scopeId?: { pluginId: string; identityId: string; scopeId: string };
-          whatsAppAccountId_pluginId_identityId_botProfileId?: { pluginId: string; identityId: string; scopeId: string };
+          whatsAppAccountId_pluginId_identityId_botProfileId?: { pluginId: string; identityId: string; botProfileId: string };
         };
-        create: { pluginId: string; identityId: string; scopeId: string; configJson: Record<string, unknown> };
+        create: { pluginId: string; identityId: string; botProfileId: string; configJson: Record<string, unknown> };
         update: { configJson: Record<string, unknown> };
       }) => {
         const key = where.whatsAppAccountId_pluginId_identityId_botProfileId ?? where.pluginId_identityId_scopeId!;
         const existing = pluginIdentityConfigs.find((config) =>
           config.pluginId === key.pluginId &&
           config.identityId === key.identityId &&
-          config.scopeId === key.scopeId
+          config.botProfileId === ('botProfileId' in key ? key.botProfileId : key.scopeId)
         );
         if (existing) {
           existing.configJson = update.configJson;
@@ -1307,7 +1307,7 @@ function createDb(input: {
         return existing;
       }),
       deleteMany: vi.fn(async ({ where }: {
-        where: { pluginId: string; identityId: string; scopeId: string };
+        where: { pluginId: string; identityId: string; botProfileId: string };
       }) => {
         const before = pluginIdentityConfigs.length;
         for (let index = pluginIdentityConfigs.length - 1; index >= 0; index -= 1) {
@@ -1318,7 +1318,7 @@ function createDb(input: {
           if (
             config.pluginId === where.pluginId &&
             config.identityId === where.identityId &&
-            config.scopeId === where.scopeId
+            config.botProfileId === where.botProfileId
           ) {
             pluginIdentityConfigs.splice(index, 1);
           }
@@ -1360,12 +1360,12 @@ function createDb(input: {
       upsert: vi.fn(async () => ({}))
     },
     chatProfile: {
-      findMany: vi.fn(async ({ where }: { where: { scopeId?: string; groupId?: string } }) => {
-        if (where.scopeId) {
+      findMany: vi.fn(async ({ where }: { where: { botProfileId?: string; groupId?: string } }) => {
+        if (where.botProfileId) {
           return groups
             .filter((group) =>
-              group.scopeIds?.includes(where.scopeId!) ||
-              group.inheritedScopeIds?.includes(where.scopeId!)
+              group.scopeIds?.includes(where.botProfileId!) ||
+              group.inheritedScopeIds?.includes(where.botProfileId!)
             )
             .map((group, index) => ({
               id: `scope-group-${index}`,
@@ -1373,9 +1373,9 @@ function createDb(input: {
             }));
         }
         const group = groups.find((candidate) => candidate.id === where.groupId);
-        return (group?.inheritedScopeIds ?? []).map((scopeId, index) => ({
+        return (group?.inheritedScopeIds ?? []).map((botProfileId, index) => ({
           id: `inherited-scope-group-${index}`,
-          scopeId
+          botProfileId
         }));
       })
     },
