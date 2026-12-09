@@ -72,7 +72,7 @@
       "paths": [
         "src/platform/operatorConsole/whatsappWeb*.ts",
         "src/platform/operatorConsole/client/src/pages/whatsappWeb/**",
-        "src/platform/webCompatibility/{businessTools,chatPanels,groupInfo,panelControls,publishedWebBuild,viewerEvidence,viewerLanguage,viewport}.ts",
+        "src/platform/webCompatibility/{businessTools,chatPanels,groupInfo,panelControls,viewerEvidence,viewerLanguage,viewport}.ts",
         "scripts/whatsapp-web-runtime/**",
         "ops/web-viewer/**",
         "packages/web-viewer-protocol/**",
@@ -142,7 +142,8 @@
       "upstreams": ["whatsapp-web", "whatsapp-protocol", "chromium", "whatsapp-web.js", "wa-js", "baileys", "whatsmeow"],
       "paths": [
         "src/platform/transport/baileys*.ts",
-        "src/platform/transport/{whatsappWebVersion,whatsappWebNormalizer,clientFactory,whatsmeowRpcAdapter}.ts"
+        "src/platform/transport/{whatsappWebVersion,whatsappWebNormalizer,clientFactory,whatsmeowRpcAdapter}.ts",
+        "src/platform/webCompatibility/publishedWebBuild.ts"
       ],
       "contract": "src/platform/transport/transportTypes.ts, which stays in core.",
       "offlineSuites": ["WhatsApp transport adapters"],
