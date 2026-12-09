@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, unlinkSync } from 'node:fs';
+import { chmodSync, existsSync, statSync, unlinkSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { z } from 'zod';
 import {
@@ -6,12 +7,11 @@ import {
   carrierPutSchema,
   downloadRequestSchema,
   leaseRequestSchema,
-  leaseRequestV2Schema,
+  lifecycleRequestSchema,
   outboxRequestSchema,
   profileDeleteSchema,
   profileIdSchema,
   profilePatchSchema,
-  profilePatchV2Schema,
   retentionRunSchema,
   ussdRequestSchema,
   V2_PREFIX
@@ -43,7 +43,7 @@ function send(response: ServerResponse, status: number, payload: unknown): void 
   response.end(text);
 }
 
-function parse<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown): T {
+function parse<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
   const result = schema.safeParse(value);
   // Never echo the input back: it may hold a number or an activation code.
   if (!result.success) {
@@ -59,7 +59,7 @@ function intParam(url: URL, name: string, fallback: number, max: number): number
 
 interface Request {
   method: string;
-  /** The path without /v2. */
+  /** The path after /v2. */
   path: string;
   url: URL;
   request: IncomingMessage;
@@ -67,25 +67,25 @@ interface Request {
 }
 
 /**
- * The HTTP API on one consumer's socket. Protocol 2 lives under /v2 and sees what the consumer may see; protocol 1
- * (no prefix) answers only when the consumer speaks it. Without a consumer: the service's protocol 1 consumer.
+ * The HTTP API on one consumer's socket: routes under /v2, which see what the consumer may see. A read-only socket
+ * answers their GET routes only, as its consumer (`readSocket`).
  */
-export function createTelephonyServer(service: TelephonyService, consumer: Consumer = service.primaryConsumer()): Server {
+export function createTelephonyServer(service: TelephonyService, consumer: Consumer, options: { readOnly?: boolean } = {}): Server {
+  const readOnly = options.readOnly ?? false;
   return createServer((request, response) => {
     void (async () => {
       const url = new URL(request.url ?? '/', 'http://telephony');
       const method = request.method ?? 'GET';
       const v2 = url.pathname === V2_PREFIX || url.pathname.startsWith(`${V2_PREFIX}/`);
-      const path = v2 ? url.pathname.slice(V2_PREFIX.length) || '/' : url.pathname;
-      const r: Request = { method, path, url, request, response };
+      const r: Request = { method, path: url.pathname.slice(V2_PREFIX.length) || '/', url, request, response };
       try {
         // The container health check: the process answers. Never touches the modem.
         if (method === 'GET' && url.pathname === '/health') return send(response, 200, { ok: true });
-        const handled = v2 ? await protocol2(service, consumer, r) : consumer.protocol1 ? await protocol1(service, consumer, r) : false;
-        if (handled) return;
-        if (!v2 && !consumer.protocol1) {
-          return send(response, 404, { error: 'not-found', message: `This socket speaks protocol 2: its routes start with ${V2_PREFIX}.` });
+        if (readOnly && method !== 'GET') {
+          return send(response, 403, { error: 'read-only', message: 'This socket only reads: it answers GET under /v2.' });
         }
+        if (!v2) return send(response, 404, { error: 'not-found', message: `This socket speaks protocol 2: its routes start with ${V2_PREFIX}.` });
+        if (await protocol2(service, consumer, r)) return;
         send(response, 404, { error: 'not-found', message: `No route ${method} ${url.pathname.replace(/\d{6,}/g, '<n>')}.` });
       } catch (error) {
         if (error instanceof ServiceError) return send(response, error.status, { error: error.code, message: error.message });
@@ -98,15 +98,15 @@ export function createTelephonyServer(service: TelephonyService, consumer: Consu
 
 const routes = {
   carrier: /^\/carriers\/([^/]+)$/,
-  profile: /^\/profiles\/(p[0-9a-f]{12})(\/(ussd|delete))?$/,
+  profile: /^\/profiles\/(p[0-9a-f]{12})(\/(ussd|delete|lifecycle))?$/,
   download: /^\/profiles\/downloads\/([0-9a-f-]{36})$/,
   lease: /^\/leases\/([0-9a-f-]{36})(\/code)?$/,
   retention: /^\/retention\/(p[0-9a-f]{12})\/run$/,
   outbox: /^\/outbox\/([0-9a-f-]{36})$/
 };
 
-/** The admin routes, the same in both protocols but for the profile's shape (protocol 2 adds its owner). */
-async function admin(service: TelephonyService, r: Request, patchSchema: typeof profilePatchSchema | typeof profilePatchV2Schema, v2: boolean): Promise<boolean> {
+/** The card, carrier rules, owners, USSD and retention runs. */
+async function admin(service: TelephonyService, r: Request): Promise<boolean> {
   const { method, path, response, request } = r;
   const carrier = routes.carrier.exec(path);
   const profile = routes.profile.exec(path);
@@ -138,8 +138,8 @@ async function admin(service: TelephonyService, r: Request, patchSchema: typeof 
     const id = parse(profileIdSchema, profile[1]);
     const action = profile[3];
     if (method === 'PATCH' && !action) {
-      const input = parse(patchSchema, await body(request));
-      send(response, 200, v2 ? service.patchProfileV2(id, input) : service.patchProfile(id, input));
+      const input = parse(profilePatchSchema, await body(request));
+      send(response, 200, service.patchProfile(id, input));
       return true;
     }
     if (method === 'POST' && action === 'ussd') {
@@ -157,10 +157,10 @@ async function admin(service: TelephonyService, r: Request, patchSchema: typeof 
   if (retention && method === 'POST') {
     const id = parse(profileIdSchema, retention[1]);
     const input = parse(retentionRunSchema, await body(request));
-    const before = service.profiles().find((p) => p.id === id);
-    if (!before) throw new ServiceError(404, 'no-profile', 'No such profile.');
+    const before = service.profileById(id);
+    service.requireOnAir(id);
     service.visit(id, input.force).catch(() => undefined);
-    send(response, 202, v2 ? { ...before, owner: service.ownerOf(id) } : before);
+    send(response, 202, before);
     return true;
   }
   return false;
@@ -173,55 +173,36 @@ function adminRoute(method: string, path: string): boolean {
   return routes.profile.test(path) && method !== 'GET';
 }
 
-async function protocol1(service: TelephonyService, consumer: Consumer, r: Request): Promise<boolean> {
-  const { method, path, url, response, request } = r;
-  const lease = routes.lease.exec(path);
-  if (method === 'GET' && path === '/hello') return sent(response, 200, service.hello(consumer));
-  if (method === 'GET' && path === '/carriers') return sent(response, 200, { carriers: service.carriers() });
-  if (method === 'GET' && path === '/profiles') return sent(response, 200, { profiles: service.profiles() });
-  if (await admin(service, r, profilePatchSchema, false)) return true;
-  if (method === 'POST' && path === '/leases') {
-    const input = parse(leaseRequestSchema, await body(request));
-    return sent(response, 202, service.requestLease(input.number, input.purpose, input.ttlMs, consumer));
-  }
-  if (lease) {
-    const [, id, code] = lease;
-    if (method === 'GET' && code) return sent(response, 200, service.collectCode(id!, consumer));
-    if (method === 'GET' && !code) return sent(response, 200, service.lease(id!, consumer));
-    if (method === 'DELETE' && !code) return sent(response, 200, service.releaseLease(id!, consumer));
-  }
-  if (method === 'GET' && path === '/messages') {
-    return sent(response, 200, { messages: service.messages(profileParam(url), intParam(url, 'limit', 50, 500)) });
-  }
-  if (method === 'GET' && path === '/calls') {
-    return sent(response, 200, { calls: service.calls(profileParam(url), intParam(url, 'limit', 50, 500)) });
-  }
-  if (method === 'GET' && path === '/events') {
-    return sent(response, 200, { events: service.events(intParam(url, 'since', 0, Number.MAX_SAFE_INTEGER), intParam(url, 'limit', 200, 500)) });
-  }
-  return false;
-}
-
 async function protocol2(service: TelephonyService, consumer: Consumer, r: Request): Promise<boolean> {
   const { method, path, url, response, request } = r;
   const lease = routes.lease.exec(path);
   const outbox = routes.outbox.exec(path);
-  if (method === 'GET' && path === '/hello') return sent(response, 200, service.helloV2(consumer));
+  if (method === 'GET' && path === '/hello') return sent(response, 200, service.hello(consumer));
   if (method === 'GET' && path === '/carriers') return sent(response, 200, { carriers: service.carriers() });
-  if (method === 'GET' && path === '/profiles') return sent(response, 200, { profiles: service.profilesV2(consumer) });
+  if (method === 'GET' && path === '/profiles') return sent(response, 200, { profiles: service.profiles(consumer) });
+  // A number's owner changes its lifecycle, and its label, note and collection, as an admin does.
+  const own = routes.profile.exec(path);
+  if (own && method === 'POST' && own[3] === 'lifecycle') {
+    const input = parse(lifecycleRequestSchema, await body(request));
+    return sent(response, 200, await service.changeLifecycle(consumer, parse(profileIdSchema, own[1]), input));
+  }
+  if (own && method === 'PATCH' && !own[3] && consumer.role !== 'admin') {
+    const input = parse(profilePatchSchema, await body(request));
+    return sent(response, 200, service.patchOwnProfile(consumer, parse(profileIdSchema, own[1]), input));
+  }
   if (adminRoute(method, path)) {
     if (consumer.role !== 'admin') throw new ServiceError(403, 'admin-only', 'Only an admin consumer may do this.');
-    if (await admin(service, r, profilePatchV2Schema, true)) return true;
+    if (await admin(service, r)) return true;
   }
   if (method === 'POST' && path === '/leases') {
-    const input = parse(leaseRequestV2Schema, await body(request));
-    return sent(response, 202, service.requestLeaseV2(consumer, input));
+    const input = parse(leaseRequestSchema, await body(request));
+    return sent(response, 202, service.requestLease(consumer, input));
   }
   if (lease) {
     const [, id, code] = lease;
-    if (method === 'GET' && code) return sent(response, 200, service.collectCodeV2(consumer, id!));
-    if (method === 'GET' && !code) return sent(response, 200, service.leaseV2(consumer, id!));
-    if (method === 'DELETE' && !code) return sent(response, 200, service.releaseLeaseV2(consumer, id!));
+    if (method === 'GET' && code) return sent(response, 200, service.collectCode(consumer, id!));
+    if (method === 'GET' && !code) return sent(response, 200, service.lease(consumer, id!));
+    if (method === 'DELETE' && !code) return sent(response, 200, service.releaseLease(consumer, id!));
   }
   if (method === 'POST' && path === '/outbox') {
     const input = parse(outboxRequestSchema, await body(request));
@@ -229,13 +210,13 @@ async function protocol2(service: TelephonyService, consumer: Consumer, r: Reque
   }
   if (outbox && method === 'GET') return sent(response, 200, service.sendState(consumer, outbox[1]!));
   if (method === 'GET' && path === '/messages') {
-    return sent(response, 200, { messages: service.messagesV2(consumer, profileParam(url), intParam(url, 'limit', 50, 500)) });
+    return sent(response, 200, { messages: service.messages(consumer, profileParam(url), intParam(url, 'limit', 50, 500)) });
   }
   if (method === 'GET' && path === '/calls') {
-    return sent(response, 200, { calls: service.callsV2(consumer, profileParam(url), intParam(url, 'limit', 50, 500)) });
+    return sent(response, 200, { calls: service.calls(consumer, profileParam(url), intParam(url, 'limit', 50, 500)) });
   }
   if (method === 'GET' && path === '/events') {
-    return sent(response, 200, { events: service.eventsV2(consumer, intParam(url, 'since', 0, Number.MAX_SAFE_INTEGER), intParam(url, 'limit', 200, 500)) });
+    return sent(response, 200, { events: service.events(consumer, intParam(url, 'since', 0, Number.MAX_SAFE_INTEGER), intParam(url, 'limit', 200, 500)) });
   }
   return false;
 }
@@ -250,12 +231,20 @@ function sent(response: ServerResponse, status: number, payload: unknown): true 
   return true;
 }
 
-/** Listens on a Unix socket readable and writable by the owner and its consumer's group only. */
-export async function listen(server: Server, socketPath: string): Promise<void> {
+/**
+ * Listens on a Unix socket readable and writable by the owner and its consumer's group only. The socket takes its
+ * directory's group only when the directory is setgid (a consumer's volume: mode 2750); otherwise it gets the
+ * service's own group, and a consumer in another group cannot connect. Returns a warning when that happened.
+ */
+export async function listen(server: Server, socketPath: string): Promise<string | null> {
   if (existsSync(socketPath)) unlinkSync(socketPath);
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(socketPath, () => resolve());
   });
   chmodSync(socketPath, 0o660);
+  const socketGid = statSync(socketPath).gid;
+  const dirGid = statSync(dirname(socketPath)).gid;
+  return socketGid === dirGid ? null
+    : `${socketPath} is in group ${socketGid}, its directory in group ${dirGid}: that group cannot connect. Make the directory setgid (a volume's mode=2750).`;
 }

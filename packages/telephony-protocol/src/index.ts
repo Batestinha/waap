@@ -1,47 +1,59 @@
 /**
- * The protocol between the operator console (core) and the telephony sidecar (`ops/telephony`):
- * the cellular modem whose eSIM card holds the numbers of WABP's WhatsApp accounts.
+ * The protocol between Greenhouse (a telephony service) and its consumers: the cellular modem whose eSIM card holds
+ * prepaid numbers, and the numbers' owners.
  *
- * Transport: HTTP/1.1 with JSON bodies over a Unix socket that only the console mounts. Numbers
- * are E.164 digits without "+", and travel only in bodies. Verification codes are handed out once,
- * only to the lease that asked for them, and never logged by either side.
+ * Transport: HTTP/1.1 with JSON bodies over Unix sockets, one per consumer, each mounted only by its consumer. The
+ * socket a request comes in on is its consumer: nothing in a request names one. Routes start with /v2. Protocol 1,
+ * which knew one consumer and WhatsApp's codes only, is retired. Numbers are E.164 digits without "+", and travel only
+ * in bodies. Verification codes are handed out once, only to the lease that asked for them, and never logged by either
+ * side.
  *
- * Who decides what: the core decides which numbers need a code and when, and what to tell people.
- * The sidecar owns the modem and its card: which profile is active, when retention runs, and the
- * carrier rules (data the operator edits, never code).
+ * Who decides what: a consumer decides which of its numbers needs a code and when, and what to tell people. The
+ * service owns the modem and its card: which profile is active, when retention runs, and the carrier rules (data an
+ * admin edits, never code). An admin gives numbers their owners; an owner sees and uses its own numbers only.
  *
- * The modem has one SIM interface, so only one profile of the card is active at a time. Everything
- * that needs a number reachable takes a lease; leases run one at a time, by priority.
+ * The modem has one SIM interface, so only one profile of the card is active at a time. Everything that needs a
+ * number reachable takes a lease; leases run one at a time, by priority.
  */
 import { z } from 'zod';
 
-export const TELEPHONY_PROTOCOL = 1;
-export const SUPPORTED_TELEPHONY_PROTOCOLS = [1] as const;
-/** The socket inside the shared volume. */
+export const TELEPHONY_PROTOCOL = 2;
+export const SUPPORTED_TELEPHONY_PROTOCOLS = [2] as const;
+/** Every route starts with it. */
+export const V2_PREFIX = '/v2';
+/** The socket inside each consumer's volume. */
 export const TELEPHONY_SOCKET_NAME = 'telephony.sock';
 
 export const numberSchema = z.string().regex(/^[1-9]\d{6,14}$/, 'E.164 digits without +');
-/** Opaque ids the sidecar gives profiles; never an ICCID (that identifies the card's subscription). */
+/** Opaque ids the service gives profiles; never an ICCID (that identifies the card's subscription). */
 export const profileIdSchema = z.string().regex(/^p[0-9a-f]{12}$/);
 export const carrierIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{1,31}$/);
+
+export const consumerNameSchema = z.string().regex(/^[a-z][a-z0-9-]{1,31}$/, 'a-z, 0-9 and -, starting with a letter');
+/** `admin`: the card, carrier rules, owners and every number. `consumer`: only the numbers it owns. */
+export const consumerRoleSchema = z.enum(['admin', 'consumer']);
+export type ConsumerRole = z.infer<typeof consumerRoleSchema>;
 
 // ---- Carrier rules: data, never code ------------------------------------------------------------
 
 /**
- * What keeps a prepaid number alive differs per carrier and plan, and carriers change it. The
- * sidecar ships seed rules marked `unconfirmed`; the operator confirms or edits them in the console,
- * and may add carriers. A seed never overwrites a rule the operator edited.
+ * What keeps a prepaid number alive differs per carrier and plan, and carriers change it. The service ships seed
+ * rules marked `unconfirmed`; an admin confirms or edits them, and may add carriers. A seed never overwrites a rule
+ * an admin edited.
  *
  * Qualifying events, tried in the rule's order until one is proved:
- *   call  an outgoing call that connects for at least `call.minConnectedSeconds`
- *   sms   an outgoing SMS
- *   ussd  a USSD request (some carriers count it; most do not)
- *   data  a small data transfer through the modem's own IP stack (never the host's network)
- *   topup passive: a balance that went up between two reads counts as activity
+ *   call          an outgoing call that connects for at least `call.minConnectedSeconds`
+ *   sms           an outgoing SMS
+ *   ussd          a USSD request (some carriers count it; most do not)
+ *   data          a small data transfer through the modem's own IP stack (never the host's network)
+ *   topup         passive: a balance that went up between two reads counts as activity
+ *   incoming-sms  an SMS the number receives from a caller (another service instance, on its own modem, whose line
+ *                 the carrier charges): proved by its arrival. For carriers that keep a number alive when it
+ *                 receives paid traffic.
  */
-export const qualifyingEventSchema = z.enum(['call', 'sms', 'ussd', 'data', 'topup']);
+export const qualifyingEventSchema = z.enum(['call', 'sms', 'ussd', 'data', 'topup', 'incoming-sms']);
 export type QualifyingEvent = z.infer<typeof qualifyingEventSchema>;
-export const ACTIVE_EVENTS: ReadonlyArray<QualifyingEvent> = ['call', 'sms', 'ussd', 'data'];
+export const ACTIVE_EVENTS: ReadonlyArray<QualifyingEvent> = ['call', 'sms', 'ussd', 'data', 'incoming-sms'];
 
 /** Where a retention call or SMS goes: a fixed number, the card's next profile, or the install's default. */
 export const retentionTargetSchema = z.discriminatedUnion('kind', [
@@ -84,32 +96,48 @@ export const smsSettingsSchema = z.object({
   target: retentionTargetSchema,
   text: z.string().min(1).max(140)
 }).strict();
+/** A caller's name, as the bank's GREENHOUSE_CALLERS lists it. */
+export const callerNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+
+/** An incoming SMS: what the caller sends, and which caller (else any that answers, in the order configured). */
+export const incomingSettingsSchema = z.object({
+  text: z.string().min(1).max(140),
+  caller: callerNameSchema.nullable().default(null)
+}).strict();
+export type IncomingSettings = z.infer<typeof incomingSettingsSchema>;
+
 export const topUpSchema = z.object({
   everyDays: z.number().int().min(1).max(3650).nullable(),
   reminderDays: z.number().int().min(0).max(365)
 }).strict();
 
+/** ISO 3166-1 alpha-2, upper case: the country whose carrier the rule describes. */
+export const countrySchema = z.string().regex(/^[A-Z]{2}$/, 'An ISO 3166-1 alpha-2 code such as PT');
+
 /**
- * One carrier rule. `balanceRegex` captures the amount (named group `amount`, or the first group;
- * "12,34" and "12.34" both read). `validityRegex` captures a date (named group `date`, or the first
- * group: dd-mm-yyyy, dd/mm/yyyy, dd.mm.yyyy or yyyy-mm-dd).
+ * One carrier rule. `balanceRegex` captures the amount (named group `amount`, or the first group; "12,34" and "12.34"
+ * both read). `validityRegex` captures a date (named group `date`, or the first group: dd-mm-yyyy, dd/mm/yyyy,
+ * dd.mm.yyyy or yyyy-mm-dd).
  */
-export const carrierRuleBodySchema = z.object({
+const ruleObjectSchema = z.object({
   name: z.string().trim().min(1).max(60),
   /** `confirmed` once someone checked the carrier's terms; seeds start `unconfirmed`. */
   status: z.enum(['unconfirmed', 'confirmed']),
   /** Where the values come from: terms, a support answer, a third-party page. */
   source: z.string().trim().max(500),
+  /** Where the carrier operates; null for a rule written before rules had countries. */
+  country: countrySchema.nullable().default(null),
   /** Days without a qualifying event after which the carrier stops or cancels the number. */
   inactivityDays: z.number().int().min(1).max(3650),
   /** Act this many days before the window ends. */
   marginDays: z.number().int().min(0).max(3650),
   /** Every profile is enabled at least this often to receive queued SMS and read the balance. */
   visitEveryDays: z.number().int().min(1).max(365),
-  qualifyingEvents: z.array(qualifyingEventSchema).min(1).max(5)
+  qualifyingEvents: z.array(qualifyingEventSchema).min(1).max(6)
     .refine((events) => new Set(events).size === events.length, 'An event is listed twice.'),
   call: callSettingsSchema.nullable(),
   sms: smsSettingsSchema.nullable(),
+  incoming: incomingSettingsSchema.nullable().default(null),
   ussd: z.object({
     balanceCode: ussdCodeSchema.nullable(),
     balanceRegex: patternSchema,
@@ -129,30 +157,37 @@ export const carrierRuleBodySchema = z.object({
   proof: proofSchema,
   /** Warn when the balance falls below this (the carrier's currency). */
   lowBalance: z.number().min(0).max(10_000).nullable(),
-  /** Plans that need a recharge every so often: the sidecar cannot top up, so it reminds. */
+  /** Plans that need a recharge every so often: the service cannot top up, so it reminds. */
   topUp: topUpSchema.nullable()
-}).strict()
-  .refine((rule) => rule.marginDays < rule.inactivityDays, { message: 'The margin must be shorter than the inactivity window.', path: ['marginDays'] })
-  .refine((rule) => !rule.qualifyingEvents.includes('call') || rule.call, { message: 'A call event needs call settings.', path: ['call'] })
-  .refine((rule) => !rule.qualifyingEvents.includes('sms') || rule.sms, { message: 'An SMS event needs SMS settings.', path: ['sms'] })
-  .refine((rule) => !rule.qualifyingEvents.includes('ussd') || rule.ussd.balanceCode, { message: 'A USSD event needs a USSD code.', path: ['ussd', 'balanceCode'] })
-  .refine((rule) => !rule.qualifyingEvents.includes('data') || rule.data, { message: 'A data event needs data settings.', path: ['data'] })
-  .refine((rule) => rule.proof !== 'balance-drop' || (rule.ussd.balanceCode && rule.ussd.balanceRegex), {
-    message: 'Proof by balance needs the balance USSD code and its pattern.', path: ['proof']
-  })
-  .refine((rule) => rule.proof !== 'charge-sms' || rule.chargeSms.regex || rule.chargeSms.senders.length, {
-    message: 'Proof by charge SMS needs its senders or pattern.', path: ['proof']
-  });
+}).strict();
+
+function checkRule(rule: z.infer<typeof ruleObjectSchema>, ctx: z.RefinementCtx): void {
+  const fail = (message: string, path: Array<string | number>) => ctx.addIssue({ code: z.ZodIssueCode.custom, message, path });
+  if (rule.marginDays >= rule.inactivityDays) fail('The margin must be shorter than the inactivity window.', ['marginDays']);
+  if (rule.qualifyingEvents.includes('call') && !rule.call) fail('A call event needs call settings.', ['call']);
+  if (rule.qualifyingEvents.includes('sms') && !rule.sms) fail('An SMS event needs SMS settings.', ['sms']);
+  if (rule.qualifyingEvents.includes('incoming-sms') && !rule.incoming) fail('An incoming SMS event needs incoming settings.', ['incoming']);
+  if (rule.qualifyingEvents.includes('ussd') && !rule.ussd.balanceCode) fail('A USSD event needs a USSD code.', ['ussd', 'balanceCode']);
+  if (rule.qualifyingEvents.includes('data') && !rule.data) fail('A data event needs data settings.', ['data']);
+  if (rule.proof === 'balance-drop' && !(rule.ussd.balanceCode && rule.ussd.balanceRegex)) {
+    fail('Proof by balance needs the balance USSD code and its pattern.', ['proof']);
+  }
+  if (rule.proof === 'charge-sms' && !(rule.chargeSms.regex || rule.chargeSms.senders.length)) {
+    fail('Proof by charge SMS needs its senders or pattern.', ['proof']);
+  }
+}
+
+export const carrierRuleBodySchema = ruleObjectSchema.superRefine(checkRule);
 export type CarrierRuleBody = z.infer<typeof carrierRuleBodySchema>;
 
 export const carrierRuleSchema = z.object({
   id: carrierIdSchema,
   rule: carrierRuleBodySchema,
-  /** seed: as shipped. edited: changed by an operator (seeds never overwrite it). */
+  /** seed: as shipped. edited: changed by an admin (seeds never overwrite it). */
   origin: z.enum(['seed', 'edited']),
   version: z.number().int().min(1),
   updatedAt: z.string().datetime(),
-  /** Who changed it, as the console names the operator. */
+  /** Who changed it, as its admin names itself. */
   updatedBy: z.string().max(120).nullable()
 }).strict();
 export type CarrierRule = z.infer<typeof carrierRuleSchema>;
@@ -160,14 +195,14 @@ export const carrierListSchema = z.object({ carriers: z.array(carrierRuleSchema)
 export const carrierPutSchema = z.object({ rule: carrierRuleBodySchema, updatedBy: z.string().trim().min(1).max(120) }).strict();
 
 /**
- * Per-profile overrides of a carrier rule, field by field: the effective rule is the carrier's with
- * these on top, validated as a whole.
+ * Per-profile overrides of a carrier rule, field by field: the effective rule is the carrier's with these on top,
+ * validated as a whole.
  */
 export const ruleOverridesSchema = z.object({
   inactivityDays: z.number().int().min(1).max(3650).optional(),
   marginDays: z.number().int().min(0).max(3650).optional(),
   visitEveryDays: z.number().int().min(1).max(365).optional(),
-  qualifyingEvents: z.array(qualifyingEventSchema).min(1).max(5).optional(),
+  qualifyingEvents: z.array(qualifyingEventSchema).min(1).max(6).optional(),
   call: callSettingsSchema.nullable().optional(),
   sms: smsSettingsSchema.nullable().optional(),
   proof: proofSchema.optional(),
@@ -176,7 +211,7 @@ export const ruleOverridesSchema = z.object({
 }).strict();
 export type RuleOverrides = z.infer<typeof ruleOverridesSchema>;
 
-// ---- Modem, card and profiles -------------------------------------------------------------------
+// ---- Modem, card and numbers --------------------------------------------------------------------
 
 export const networkSchema = z.object({
   registered: z.boolean(),
@@ -207,6 +242,25 @@ export const retentionStateSchema = z.enum([
   'not-configured'
 ]);
 
+/**
+ * Where a number stands on the platform:
+ *   active     on the card: visited, kept alive, leased;
+ *   leaving    being taken out to a phone (the carrier issues a new eSIM or SIM for it): nothing runs on it, and its
+ *              profile stays on the card until the phone works;
+ *   out        in a phone: its profile is off the card; the platform still keeps it alive where a caller can
+ *              (incoming-sms), and otherwise reminds its owner before its deadline;
+ *   discarded  given up (spam, no longer needed): nothing keeps it alive.
+ */
+export const lifecycleSchema = z.enum(['active', 'leaving', 'out', 'discarded']);
+export type Lifecycle = z.infer<typeof lifecycleSchema>;
+
+/** The last activity that counted: an event the service ran or saw, or `reported` by its owner for a number in a phone. */
+export const lastActivitySchema = z.union([qualifyingEventSchema, z.literal('reported')]);
+export type LastActivity = z.infer<typeof lastActivitySchema>;
+
+export const labelSchema = z.string().trim().min(1).max(80);
+export const noteSchema = z.string().trim().min(1).max(500);
+
 export const profileSchema = z.object({
   id: profileIdSchema,
   /** The ICCID's last 4 digits, to tell profiles apart on the card. */
@@ -227,10 +281,10 @@ export const profileSchema = z.object({
   balance: balanceSchema.nullable(),
   /** As the carrier's USSD reply states it (yyyy-mm-dd). */
   validUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
-  /** The last qualifying event that counted (proved, or run with proof `none`), and what it was. */
+  /** The last activity that counted (proved, run with proof `none`, or reported), and what it was. */
   lastQualifyingAt: z.string().datetime().nullable(),
-  lastQualifyingEvent: qualifyingEventSchema.nullable(),
-  /** The last top-up the sidecar saw (balance went up). */
+  lastQualifyingEvent: lastActivitySchema.nullable(),
+  /** The last top-up the service saw (balance went up). */
   lastTopUpAt: z.string().datetime().nullable(),
   retention: z.object({
     state: retentionStateSchema,
@@ -242,17 +296,33 @@ export const profileSchema = z.object({
     ruleOrigin: z.enum(['seed', 'edited', 'override']).nullable(),
     failures: z.number().int().min(0),
     detail: z.string().max(300).nullable()
-  }).strict()
+  }).strict(),
+  /** The consumer that owns the number, or null: only admins see and use it. */
+  owner: consumerNameSchema.nullable(),
+  /** What the number is for ("given to the gym"). */
+  label: labelSchema.nullable(),
+  note: noteSchema.nullable(),
+  lifecycle: lifecycleSchema,
+  /** Its profile is on the card. False once it was taken out, or when its profile went missing. */
+  onCard: z.boolean(),
+  /** Enabled this often to pick up SMS the network holds while it is off the air; null: only retention visits. */
+  collectEveryHours: z.number().int().min(1).max(168).nullable(),
+  lastCollectedAt: z.string().datetime().nullable()
 }).strict();
 export type Profile = z.infer<typeof profileSchema>;
 export const profileListSchema = z.object({ profiles: z.array(profileSchema) }).strict();
 
+/** An owner may change its own numbers' label, note and collectEveryHours; everything else is an admin's. */
 export const profilePatchSchema = z.object({
   number: numberSchema.nullable().optional(),
   carrier: carrierIdSchema.nullable().optional(),
   nickname: z.string().trim().min(1).max(64).nullable().optional(),
   overrides: ruleOverridesSchema.optional(),
   home: z.literal(true).optional(),
+  owner: consumerNameSchema.nullable().optional(),
+  label: labelSchema.nullable().optional(),
+  note: noteSchema.nullable().optional(),
+  collectEveryHours: z.number().int().min(1).max(168).nullable().optional(),
   updatedBy: z.string().trim().min(1).max(120)
 }).strict();
 
@@ -262,6 +332,32 @@ export const profileDeleteSchema = z.object({
   updatedBy: z.string().trim().min(1).max(120)
 }).strict();
 
+const iccidTailSchema = z.string().regex(/^\d{4}$/);
+const byField = { updatedBy: z.string().trim().min(1).max(120) };
+
+/**
+ * A change of a number's lifecycle (`POST /v2/profiles/:id/lifecycle`), by an admin or the number's owner:
+ *   take-out   active → leaving: stop using it while the carrier moves it to a phone;
+ *   cancel     leaving → active: the move did not happen;
+ *   taken-out  leaving → out: the phone works; its profile is deleted from the card (name the ICCID's last 4 digits);
+ *   discard    → discarded; with `iccidTail`, its profile is deleted from the card too;
+ *   restore    discarded → active (its profile on the card) or out (not);
+ *   bring-back out or discarded → active: `profileId`, a new profile for the same number downloaded to the card,
+ *              becomes this number's (admins only: a new profile has no owner yet);
+ *   activity   out: its owner used it in its phone, which counts as its activity.
+ */
+export const lifecycleRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('take-out'), ...byField }).strict(),
+  z.object({ action: z.literal('cancel'), ...byField }).strict(),
+  z.object({ action: z.literal('taken-out'), iccidTail: iccidTailSchema, ...byField }).strict(),
+  z.object({ action: z.literal('discard'), iccidTail: iccidTailSchema.optional(), ...byField }).strict(),
+  z.object({ action: z.literal('restore'), ...byField }).strict(),
+  z.object({ action: z.literal('bring-back'), profileId: profileIdSchema, ...byField }).strict(),
+  z.object({ action: z.literal('activity'), ...byField }).strict()
+]);
+export type LifecycleRequest = z.infer<typeof lifecycleRequestSchema>;
+
+/** What the modem and card are doing, as the asking consumer may see it. */
 export const helloSchema = z.object({
   protocols: z.array(z.number().int()),
   revision: z.string(),
@@ -276,40 +372,64 @@ export const helloSchema = z.object({
   card: z.object({
     /** The eUICC answers (lpac reads it). */
     present: z.boolean(),
+    /** How many of its numbers the consumer sees (an admin: all). */
     profiles: z.number().int().min(0),
-    /** Free space in bytes, when the card says. */
+    /** Free space in bytes, when the card says; admins only. */
     freeBytes: z.number().int().min(0).nullable()
   }),
+  /** The active profile, when the consumer sees it. */
   activeProfileId: profileIdSchema.nullable(),
   busy: z.boolean(),
   /** What holds the modem now. */
-  holder: z.enum(['registration', 'check', 'retention', 'download', 'home']).nullable(),
+  holder: z.enum(['registration', 'check', 'send', 'retention', 'download', 'home']).nullable(),
   /**
-   * The sidecar's state, and its newest event's sequence number (0: none yet). Event numbers belong to one state: a
+   * The service's state, and its newest event's sequence number (0: none yet). Event numbers belong to one state: a
    * reader whose cursor names another state starts again from 0.
    */
-  stateId: z.string().max(64).optional(),
-  lastEventSeq: z.number().int().min(0).optional()
+  stateId: z.string().max(64),
+  lastEventSeq: z.number().int().min(0),
+  /** Who the socket says is asking. */
+  consumer: z.object({ name: consumerNameSchema, role: consumerRoleSchema })
 });
-// Not strict: the sidecar and the core are released apart, so a field a newer sidecar adds must not
-// make an older core lose the telephony page.
+// Not strict: the service and its consumers are released apart, so a field a newer service adds must not make an
+// older consumer lose its page.
 export type Hello = z.infer<typeof helloSchema>;
 
-// ---- Leases: a number reachable for a while -----------------------------------------------------
+// ---- Leases: a number reachable for a while, and the code that reaches it ------------------------
 
-export const leasePurposeSchema = z.enum(['registration', 'check']);
 export const leaseStateSchema = z.enum(['queued', 'switching', 'attaching', 'ready', 'failed', 'released', 'expired']);
 export const LEASE_MAX_MS = 40 * 60_000;
+
+/**
+ * What a code lease waits for, or what a consumer watches for on its numbers outside leases. An SMS counts when its
+ * sender is one of `senders` (as the SMS names it, a name or digits; case ignored) and `pattern` finds the code in its
+ * text (case ignored): the named group `code`, else the first group, else the whole match. Without a pattern, a code
+ * is 4 to 8 digits, optionally split once by a dash or a space. Without senders, any sender counts. `name` says whose
+ * code it is ("WhatsApp"), for the events that tell of it. The code is masked wherever it appears in the stored text.
+ */
+export const codeExpectSchema = z.object({
+  name: z.string().trim().min(1).max(40).optional(),
+  senders: z.array(z.string().trim().min(1).max(32)).min(1).max(10).optional(),
+  pattern: z.string().min(1).max(200).refine(compiles, 'Not a valid regular expression.').optional()
+}).strict().refine((e) => e.senders !== undefined || e.pattern !== undefined, 'Name senders or a pattern.');
+export type CodeExpect = z.infer<typeof codeExpectSchema>;
+
+/** A code as the service hands it out: letters or digits, separators removed. */
+export const codeSchema = z.string().regex(/^[A-Za-z0-9]{4,12}$/);
+
 export const leaseRequestSchema = z.object({
   number: numberSchema,
-  purpose: leasePurposeSchema,
+  /** A label for the journal and the queue, such as "bank sign-up". */
+  purpose: z.string().trim().min(1).max(40),
+  /** A code lease: what it waits for. Without it, the lease only makes the number reachable. */
+  expect: codeExpectSchema.optional(),
   /** How long the number stays reachable once ready; at most LEASE_MAX_MS. */
   ttlMs: z.number().int().min(60_000).max(LEASE_MAX_MS).optional()
 }).strict();
 export const leaseSchema = z.object({
   id: z.string().uuid(),
   number: numberSchema,
-  purpose: z.enum(['registration', 'check', 'retention']),
+  purpose: z.string().max(40),
   profileId: profileIdSchema,
   state: leaseStateSchema,
   /** Why the lease failed, or what it waits for, without numbers. */
@@ -317,14 +437,15 @@ export const leaseSchema = z.object({
   createdAt: z.string().datetime(),
   readyAt: z.string().datetime().nullable(),
   expiresAt: z.string().datetime().nullable(),
-  /** A WhatsApp code arrived for this lease and waits to be collected (GET /leases/:id/code). */
+  expectsCode: z.boolean(),
+  /** A code arrived for this lease and waits to be collected (GET /v2/leases/:id/code). */
   codeWaiting: z.boolean()
 }).strict();
 export type Lease = z.infer<typeof leaseSchema>;
 
-/** The WhatsApp verification code that reached the lease's number, handed out once. */
+/** The code that reached the lease's number, handed out once. */
 export const leaseCodeSchema = z.object({
-  code: z.string().regex(/^\d{6}$/).nullable(),
+  code: codeSchema.nullable(),
   receivedAt: z.string().datetime().nullable(),
   /** The code was already handed out. */
   collected: z.boolean()
@@ -333,15 +454,18 @@ export type LeaseCode = z.infer<typeof leaseCodeSchema>;
 
 // ---- Messages, calls, events --------------------------------------------------------------------
 
+/**
+ * An SMS one of the consumer's numbers received. `code`: it carried a code a lease waited for or a consumer watched
+ * for, which is masked (•) unless the consumer reads its numbers' SMS whole. `carrier`: from the number's carrier.
+ */
 export const messageSchema = z.object({
   id: z.string().uuid(),
   profileId: profileIdSchema.nullable(),
   /** As the SMS names its sender: a number (digits) or a name such as "WhatsApp". */
   sender: z.string().max(32),
-  /** WhatsApp codes are masked (•••-•••). */
   body: z.string().max(2000),
-  kind: z.enum(['whatsapp-code', 'carrier', 'other']),
-  /** The network's timestamp, then when the modem gave it to the sidecar. */
+  kind: z.enum(['code', 'carrier', 'other']),
+  /** The network's timestamp, then when the modem gave it to the service. */
   sentAt: z.string().datetime().nullable(),
   receivedAt: z.string().datetime()
 }).strict();
@@ -358,6 +482,13 @@ export const callSchema = z.object({
 }).strict();
 export type Call = z.infer<typeof callSchema>;
 
+/**
+ * Among them:
+ *   unsolicited-code    a watched-for code reached a number while no lease waited for it;
+ *   lifecycle           a number was taken out, discarded, restored or brought back;
+ *   profile-missing     a number's profile left the card without being deleted here;
+ *   retention-reminder  a number in a phone needs activity only its owner can give it, by a date.
+ */
 export const eventKindSchema = z.enum([
   'unsolicited-code',
   'retention-done',
@@ -370,7 +501,10 @@ export const eventKindSchema = z.enum([
   'profile-added',
   'modem-missing',
   'modem-back',
-  'card-missing'
+  'card-missing',
+  'lifecycle',
+  'profile-missing',
+  'retention-reminder'
 ]);
 export const eventSchema = z.object({
   seq: z.number().int().min(1),
@@ -383,11 +517,31 @@ export const eventSchema = z.object({
 }).strict();
 export type TelephonyEvent = z.infer<typeof eventSchema>;
 
-// ---- Downloads ----------------------------------------------------------------------------------
+// ---- Sending ------------------------------------------------------------------------------------
+
+/** One SMS (160 GSM characters, or 70 others), sent from a profile the consumer owns. */
+export const outboxRequestSchema = z.object({
+  profileId: profileIdSchema,
+  to: numberSchema,
+  text: z.string().min(1).max(160)
+}).strict();
+export const outboxSchema = z.object({
+  id: z.string().uuid(),
+  profileId: profileIdSchema,
+  state: z.enum(['queued', 'sending', 'sent', 'failed']),
+  /** The network's message reference, once sent. */
+  reference: z.number().int().nullable(),
+  error: z.string().max(300).nullable(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime()
+}).strict();
+export type Outbox = z.infer<typeof outboxSchema>;
+
+// ---- The card: downloads, USSD, retention runs (admins) -----------------------------------------
 
 /**
- * `activationCode` is the carrier's LPA string (`LPA:1$<SM-DP+>$<matching id>`), from its QR code.
- * It is single-use and treated like a code: never logged or echoed.
+ * `activationCode` is the carrier's LPA string (`LPA:1$<SM-DP+>$<matching id>`), from its QR code. It is single-use and
+ * treated like a code: never logged or echoed.
  */
 export const downloadRequestSchema = z.object({
   activationCode: z.string().trim().regex(/^LPA:1\$[^$\s]{3,255}\$[^$\s]{0,255}(\$[^$\s]{0,255})?$/i, 'An LPA:1$… activation code'),
@@ -418,26 +572,30 @@ export const retentionRunSchema = z.object({ force: z.boolean().default(false) }
 
 export const errorSchema = z.object({ error: z.string(), message: z.string() }).strict();
 
-/** Routes (method + path) → request and response schemas. */
+/** Routes (method + path) → request and response schemas. `admin`: admins only. */
 export const routes = {
-  hello: { method: 'GET', path: '/hello', response: helloSchema },
-  carriers: { method: 'GET', path: '/carriers', response: carrierListSchema },
-  putCarrier: { method: 'PUT', path: '/carriers/:id', request: carrierPutSchema, response: carrierRuleSchema },
-  deleteCarrier: { method: 'DELETE', path: '/carriers/:id' },
-  profiles: { method: 'GET', path: '/profiles', response: profileListSchema },
-  patchProfile: { method: 'PATCH', path: '/profiles/:id', request: profilePatchSchema, response: profileSchema },
-  deleteProfile: { method: 'POST', path: '/profiles/:id/delete', request: profileDeleteSchema },
-  ussd: { method: 'POST', path: '/profiles/:id/ussd', request: ussdRequestSchema, response: ussdResultSchema },
-  download: { method: 'POST', path: '/profiles/downloads', request: downloadRequestSchema, response: downloadSchema },
-  downloadState: { method: 'GET', path: '/profiles/downloads/:id', response: downloadSchema },
-  lease: { method: 'POST', path: '/leases', request: leaseRequestSchema, response: leaseSchema },
-  leaseState: { method: 'GET', path: '/leases/:id', response: leaseSchema },
-  leaseCode: { method: 'GET', path: '/leases/:id/code', response: leaseCodeSchema },
-  releaseLease: { method: 'DELETE', path: '/leases/:id', response: leaseSchema },
-  messages: { method: 'GET', path: '/messages', response: z.object({ messages: z.array(messageSchema) }).strict() },
-  calls: { method: 'GET', path: '/calls', response: z.object({ calls: z.array(callSchema) }).strict() },
-  events: { method: 'GET', path: '/events', response: z.object({ events: z.array(eventSchema) }).strict() },
-  runRetention: { method: 'POST', path: '/retention/:id/run', request: retentionRunSchema, response: profileSchema }
+  hello: { method: 'GET', path: '/v2/hello', response: helloSchema },
+  carriers: { method: 'GET', path: '/v2/carriers', response: carrierListSchema },
+  putCarrier: { method: 'PUT', path: '/v2/carriers/:id', request: carrierPutSchema, response: carrierRuleSchema, admin: true },
+  deleteCarrier: { method: 'DELETE', path: '/v2/carriers/:id', admin: true },
+  profiles: { method: 'GET', path: '/v2/profiles', response: profileListSchema },
+  // An owner may patch its own numbers' label, note and collectEveryHours; everything else is an admin's.
+  patchProfile: { method: 'PATCH', path: '/v2/profiles/:id', request: profilePatchSchema, response: profileSchema },
+  lifecycle: { method: 'POST', path: '/v2/profiles/:id/lifecycle', request: lifecycleRequestSchema, response: profileSchema },
+  deleteProfile: { method: 'POST', path: '/v2/profiles/:id/delete', request: profileDeleteSchema, admin: true },
+  ussd: { method: 'POST', path: '/v2/profiles/:id/ussd', request: ussdRequestSchema, response: ussdResultSchema, admin: true },
+  download: { method: 'POST', path: '/v2/profiles/downloads', request: downloadRequestSchema, response: downloadSchema, admin: true },
+  downloadState: { method: 'GET', path: '/v2/profiles/downloads/:id', response: downloadSchema, admin: true },
+  lease: { method: 'POST', path: '/v2/leases', request: leaseRequestSchema, response: leaseSchema },
+  leaseState: { method: 'GET', path: '/v2/leases/:id', response: leaseSchema },
+  leaseCode: { method: 'GET', path: '/v2/leases/:id/code', response: leaseCodeSchema },
+  releaseLease: { method: 'DELETE', path: '/v2/leases/:id', response: leaseSchema },
+  messages: { method: 'GET', path: '/v2/messages', response: z.object({ messages: z.array(messageSchema) }).strict() },
+  send: { method: 'POST', path: '/v2/outbox', request: outboxRequestSchema, response: outboxSchema },
+  sendState: { method: 'GET', path: '/v2/outbox/:id', response: outboxSchema },
+  calls: { method: 'GET', path: '/v2/calls', response: z.object({ calls: z.array(callSchema) }).strict() },
+  events: { method: 'GET', path: '/v2/events', response: z.object({ events: z.array(eventSchema) }).strict() },
+  runRetention: { method: 'POST', path: '/v2/retention/:id/run', request: retentionRunSchema, response: profileSchema, admin: true }
 } as const;
 
 // ---- Shared helpers -----------------------------------------------------------------------------
@@ -447,8 +605,19 @@ const NUMBER_PATTERN = /[+‪-‮⁦-⁩]*\d(?:[\W_]{0,3}\d){7,}[‪-‮⁦-⁩]
 
 /** For logs and journals: hides anything that looks like a phone number. Codes are never logged at all. */
 export function redactNumbers(text: string): string {
-  return text.replace(NUMBER_PATTERN, '<number>');
+  // Dates are set aside first, as a token of letters, which no number can run through, then put back.
+  const dates: string[] = [];
+  const shielded = text.replace(ISO_DATES, (date) => {
+    dates.push(date);
+    return DATE_TOKEN;
+  });
+  let next = 0;
+  return shielded.replace(NUMBER_PATTERN, '<number>').replaceAll(DATE_TOKEN, () => dates[next++] ?? '');
 }
+
+/** Dates as the service writes them (2027-01-31): eight digits, but no phone number. */
+const ISO_DATES = /(?<!\d)(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)/g;
+const DATE_TOKEN = '\u0001DATE\u0001';
 
 /** A number as people may see it in the console: the last three digits. */
 export function maskNumber(number: string): string {

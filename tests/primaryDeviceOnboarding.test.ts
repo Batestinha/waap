@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PrimaryDeviceOnboardingService, type OnboardingView } from '../src/platform/operatorConsole/primaryDeviceOnboarding';
 import { identityChoices, type IdentityChoice, type IdentityPlan, type IdentityStatus } from '../src/platform/operatorConsole/primaryDeviceIdentities';
-import { TelephonyRequestError, TelephonyUnavailableError } from '../src/platform/telephony/client';
+import { TelephonyRequestError, TelephonyUnavailableError, WHATSAPP_CODE, type LeaseRequest } from '../src/platform/telephony/client';
 
 const DIGITS = '351910000002';
 
@@ -37,8 +37,8 @@ interface Fake {
 }
 
 /**
- * The telephony sidecar: `ready` holds the number and switches to it; `fails` cannot bring its profile up; `not-on-card`
- * does not hold it; `down` does not answer.
+ * Greenhouse: `ready` holds the number and switches to it; `fails` cannot bring its profile up; `not-on-card` does not
+ * hold it (or did not give it to the console); `down` does not answer.
  */
 type TelephonyFake = 'ready' | 'fails' | 'not-on-card' | 'down';
 
@@ -219,11 +219,12 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
     } : {}),
     ...(options.telephony ? {
       telephony: {
-        requestLease: async (number: string, purpose: string, ttlMs?: number) => {
+        requestLease: async ({ number, purpose, expect: code, ttlMs }: LeaseRequest) => {
           expect(number).toBe(DIGITS);
+          expect(code).toEqual(WHATSAPP_CODE);
           expect(ttlMs).toBeLessThanOrEqual(40 * 60_000);
           if (options.telephony === 'not-on-card') throw new TelephonyRequestError(404, 'not-on-card', 'No profile on the card carries this number.');
-          if (options.telephony === 'down') throw new TelephonyUnavailableError('The telephony sidecar is not reachable: ENOENT.');
+          if (options.telephony === 'down') throw new TelephonyUnavailableError('Greenhouse is not reachable: ENOENT.');
           f.calls.push(`sim lease for ${purpose}`);
           leasePolls = 0;
           return leaseView('switching');
@@ -404,7 +405,7 @@ describe('PrimaryDeviceOnboardingService', () => {
     const id = (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
     const view = await until(f, id, finished);
     expect(view.state).toBe('done');
-    expect(f.calls.slice(0, 5)).toEqual(['verify inventory', 'sim lease for registration', 'register New bot', 'submit code 6', 'release sim lease']);
+    expect(f.calls.slice(0, 5)).toEqual(['verify inventory', 'sim lease for WhatsApp registration', 'register New bot', 'submit code 6', 'release sim lease']);
     expect(f.audits).toEqual(['operator_console.telephony.code_entered', 'operator_console.whatsapp.account.onboarded']);
     expect(f.logs.join('\n')).toContain("Entered WhatsApp's code for New bot from its SIM.");
     expect(f.logs.join('\n')).not.toContain(DIGITS);
@@ -441,7 +442,7 @@ describe('PrimaryDeviceOnboardingService', () => {
     const id = (await failed.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id;
     const view = await until(failed, id, (v) => v.state === 'code-required');
     expect(view.code).toEqual({ channel: 'sms', destination: null });
-    expect(failed.calls).toEqual(['verify inventory', 'sim lease for registration', 'release sim lease', 'register New bot']);
+    expect(failed.calls).toEqual(['verify inventory', 'sim lease for WhatsApp registration', 'release sim lease', 'register New bot']);
     expect(failed.logs.join('\n')).toContain("New bot's SIM did not come up");
     await failed.service.cancel(id);
   });

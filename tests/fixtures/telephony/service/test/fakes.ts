@@ -1,6 +1,19 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { CodeExpect } from '../../protocol/src';
 import type { Port } from '../src/at';
+import { parseConsumers } from '../src/consumers';
 import type { CardInfo, CardProfile, Euicc } from '../src/euicc';
 import { packSeptets, gsm7Septets } from '../src/pdu';
+
+/**
+ * WhatsApp's verification code, as the host's consumers file has WABP watch for it (deploy/topomare/consumers.json),
+ * and as WABP's registration leases expect it.
+ */
+export function whatsAppExpect(): CodeExpect {
+  const file = JSON.parse(readFileSync(join(process.cwd(), 'deploy/topomare/consumers.json'), 'utf8'));
+  return parseConsumers(file).find((c) => c.name === 'wabp')!.watch[0]!;
+}
 
 /** The card both fakes share: which profiles exist and which one is enabled. */
 export class FakeCard implements Euicc {
@@ -56,7 +69,7 @@ interface FakeCall {
 }
 
 /**
- * A scripted Quectel modem behind the Port interface: SIM state follows the card, the network
+ * A scripted modem behind the Port interface, Quectel's dialect or SIMCom's (`vendor`): SIM state follows the card, the network
  * registers the active profile, SMS sit in the modem's store, USSD replies come as URCs, and an
  * outgoing call is answered (or not) as the test sets.
  */
@@ -72,6 +85,8 @@ export class FakeModem implements Port {
   private nextIndex = 0;
   commands: string[] = [];
   sent: Array<{ length: number; pdu: string }> = [];
+  /** Called with each SMS the modem sends (its SUBMIT PDU): a test may deliver it to another fake modem. */
+  onSend: (pdu: string) => void = () => undefined;
   ussdReplies = new Map<string, string>();
   /** Seconds after dialing when the far end answers; null: never. */
   answerAfterMs: number | null = 0;
@@ -83,7 +98,7 @@ export class FakeModem implements Port {
   needsRadioCycle = false;
   private pendingIccid: string | null = null;
 
-  constructor(readonly card: FakeCard) {
+  constructor(readonly card: FakeCard, readonly vendor: 'quectel' | 'simcom' = 'quectel') {
     card.onEnable = (iccid) => {
       if (this.needsRadioCycle) {
         this.activeIccid = null;
@@ -106,6 +121,7 @@ export class FakeModem implements Port {
         this.awaitingPayload = false;
         this.sent.push({ length: this.pendingLength, pdu });
         this.reply(['+CMGS: 7', 'OK']);
+        this.onSend(pdu);
       }
       return;
     }
@@ -160,10 +176,18 @@ export class FakeModem implements Port {
   private handle(command: string): void {
     this.commands.push(command);
     const ok = (lines: string[] = []) => this.reply([...lines, 'OK']);
-    if (/^(ATE0|AT\+CMEE=2|AT\+CMGF=0|AT\+CSCS=.*|AT\+CPMS=.*|AT\+CNMI=.*|AT\+CLIP=1|AT\+CREG=1|AT\+CEREG=1|AT\+QCFG=.*|AT\+QURCCFG=.*)$/.test(command)) return ok();
-    if (command === 'ATI') return ok(['Quectel', 'EG25', 'Revision: EG25GGBR07A08M2G']);
+    const simcom = this.vendor === 'simcom';
+    if (/^(ATE0|AT\+CMEE=2|AT\+CMGF=0|AT\+CSCS=.*|AT\+CPMS=.*|AT\+CNMI=.*|AT\+CLIP=1|AT\+CREG=1|AT\+CEREG=1)$/.test(command)) return ok();
+    if (/^(AT\+QCFG=.*|AT\+QURCCFG=.*)$/.test(command)) return simcom ? this.reply(['ERROR']) : ok();
+    if (command === 'ATI') {
+      return ok(simcom
+        ? ['Manufacturer: SIMCOM INCORPORATED', 'Model: A7670E-FASE', 'Revision: A7670M7_V1.11.1', 'IMEI: 860000000000000']
+        : ['Quectel', 'EG25', 'Revision: EG25GGBR07A08M2G']);
+    }
     if (command === 'AT+CPIN?') return this.simReady() ? ok(['+CPIN: READY']) : this.reply(['+CME ERROR: 10']);
-    if (command === 'AT+QCCID') return this.simReady() ? ok([`+QCCID: ${this.activeIccid}${this.iccidSuffix}`]) : this.reply(['+CME ERROR: 10']);
+    if (command === (simcom ? 'AT+CICCID' : 'AT+QCCID')) {
+      return this.simReady() ? ok([`${simcom ? '+ICCID' : '+QCCID'}: ${this.activeIccid}${this.iccidSuffix}`]) : this.reply(['+CME ERROR: 10']);
+    }
     if (command === 'AT+CREG?') return ok([`+CREG: 1,${this.simReady() && this.registered ? 1 : 0}`]);
     if (command === 'AT+CEREG?') return ok([`+CEREG: 1,${this.simReady() && this.registered ? 1 : 2}`]);
     if (command === 'AT+COPS?') return ok([this.simReady() && this.registered ? '+COPS: 0,0,"MEO",7' : '+COPS: 0']);

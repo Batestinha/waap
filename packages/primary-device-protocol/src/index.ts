@@ -188,9 +188,9 @@ export const registrationRequestSchema = z.object({
   /** Optional, without `slot`: the app to register in when it has a free slot. */
   app: appSchema.optional(),
   /**
-   * Optional: the number's SIM is ready to receive WhatsApp's SMS (the telephony sidecar holds it), so a screen that
-   * offers a missed call or another device should take the SMS instead. Send only to a sidecar whose hello lists
-   * VERIFY_BY_SMS_FEATURE: older ones refuse the field.
+   * Optional: the number's SIM is ready to receive WhatsApp's SMS (Greenhouse, the telephony platform, holds it), so a
+   * screen that offers a missed call or another device should take the SMS instead. Send only to a sidecar whose hello
+   * lists VERIFY_BY_SMS_FEATURE: older ones refuse the field.
    */
   verifyBy: z.literal('sms').optional()
 }).strict();

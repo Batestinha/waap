@@ -276,8 +276,8 @@ services:
       # The primary-device sidecar (ops/primary-device), e.g. /run/wabp-primary-device/primary-device.sock.
       # Empty: no primary device; pairing codes are entered by hand.
       WABP_PRIMARY_DEVICE_SOCKET: ${WABP_PRIMARY_DEVICE_SOCKET:-}
-      # The telephony sidecar (ops/telephony), e.g. /run/wabp-telephony/telephony.sock: the modem and eSIM card that
-      # hold the bots' numbers. Empty: WhatsApp's codes are entered by hand, and no retention runs.
+      # Greenhouse, the telephony platform that holds the bots' numbers (Batestinha/greenhouse), e.g.
+      # /run/wabp-telephony/telephony.sock: the console's consumer socket there. Empty: WhatsApp's codes are entered by hand.
       WABP_TELEPHONY_SOCKET: ${WABP_TELEPHONY_SOCKET:-}
       # WhatsApp Web windows open at once, beside the primary device's display. The viewer
       # (WEB_VIEWER_MAX_BROWSERS) must allow one browser more, for a compatibility check.
@@ -478,8 +478,9 @@ volumes:
       type: tmpfs
       device: tmpfs
       o: "size=1m,uid=62003,gid=62003,mode=0700,nosuid,nodev,noexec"
-  # The telephony sidecar's socket. The sidecar runs as its own user (62004) in WABP's group: it owns the directory, the
-  # console (62003) reaches the socket through the group and can create nothing there.
+  # Where the console reaches Greenhouse's socket: an empty placeholder until Greenhouse is installed. Greenhouse
+  # creates its own volume for the console's socket (its user 62015, WABP's group, setgid); an install that runs it
+  # mounts that volume here instead. Owner and mode are fixed when a volume is created, so this one keeps its options.
   telephony-ipc:
     driver: local
     driver_opts:

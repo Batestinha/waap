@@ -5,7 +5,7 @@ import type { AuditLogger } from '../audit/auditLog';
 import { primaryDeviceNumber, PrimaryDeviceRequestError, type PrimaryDeviceClient } from '../primaryDevice/client';
 import { slotHolding, VERIFY_BY_SMS_FEATURE, type App, type Hello, type Registration, type Slot } from '../../../packages/primary-device-protocol/src';
 import type { Lease } from '../../../packages/telephony-protocol/src';
-import { TelephonyRequestError, type TelephonyClient } from '../telephony/client';
+import { TelephonyRequestError, WHATSAPP_CODE, type TelephonyClient } from '../telephony/client';
 import { formattedPhoneNumber, normalizePhoneNumber } from '../whatsapp/accountService';
 import {
   DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS,
@@ -86,7 +86,7 @@ interface Job extends OnboardingView {
   registrationId?: string | undefined;
   /** A code or PIN handed to the device, still being checked by WhatsApp. */
   submitting?: Promise<void> | undefined;
-  /** The telephony sidecar's lease that keeps the number's SIM reachable while it registers, and whether it is ready. */
+  /** Greenhouse's lease that keeps the number's SIM reachable while it registers, and whether it is ready. */
   simLeaseId?: string | undefined;
   simReady?: boolean | undefined;
   /** Reading the SIM's code failed once already: logged once, the person types the code. */
@@ -143,8 +143,8 @@ export interface PrimaryDeviceOnboardingDeps {
   links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'linkNewSession'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'register' | 'registration' | 'submitCode' | 'submitPin' | 'cancelRegistration' | 'linkCode'>;
   /**
-   * The modem and eSIM card that hold the bots' numbers (ops/telephony). With it, a number on the card registers
-   * without a person: its SIM is made reachable first, and WhatsApp's SMS code is entered from it.
+   * Greenhouse, the telephony platform that holds the bots' numbers (Batestinha/greenhouse). With it, a number it gave
+   * the console registers without a person: its SIM is made reachable first, and WhatsApp's SMS code is entered from it.
    */
   telephony?: Pick<TelephonyClient, 'requestLease' | 'lease' | 'leaseCode' | 'releaseLease'> | null | undefined;
   /** Links the account's console WhatsApp Web workspace; without it onboarding links bot providers only. */
@@ -639,15 +639,15 @@ export class PrimaryDeviceOnboardingService {
 
   /**
    * Makes the number's eSIM profile the modem's active one before WhatsApp sends its code: an SMS to a profile that is
-   * not active waits at the carrier until it is. Never stops onboarding: without the telephony sidecar, for a number not
-   * on its card, or when the switch fails, a person enters the code as before.
+   * not active waits at the carrier until it is. Never stops onboarding: without Greenhouse, for a number it did not give
+   * the console (or not on its card), or when the switch fails, a person enters the code as before.
    */
   private async takeSimLease(job: Job): Promise<void> {
     const telephony = this.deps.telephony;
     if (!telephony) return;
     let lease: Lease;
     try {
-      lease = await telephony.requestLease(job.number, 'registration', SIM_LEASE_MS);
+      lease = await telephony.requestLease({ number: job.number, purpose: 'WhatsApp registration', expect: WHATSAPP_CODE, ttlMs: SIM_LEASE_MS });
     } catch (error) {
       if (!(error instanceof TelephonyRequestError && error.code === 'not-on-card')) {
         this.deps.log(`[telephony] ${job.displayName}'s SIM could not be made reachable (${redactedErrorMessage(error)}); WhatsApp's code is entered by hand.`);

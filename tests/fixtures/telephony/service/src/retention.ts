@@ -4,8 +4,9 @@ import {
   effectiveRule,
   parseAmount,
   parseDate,
-  type CarrierRule,
   type CarrierRuleBody,
+  type CarrierRule,
+  type IncomingSettings,
   type QualifyingEvent,
   type RetentionTarget
 } from '../../protocol/src';
@@ -82,6 +83,8 @@ export interface VisitPorts {
   call(number: string, minConnectedSeconds: number, answerTimeoutSeconds: number): Promise<EventOutcome>;
   sms(number: string, text: string): Promise<EventOutcome>;
   ping(apn: string, host: string): Promise<EventOutcome>;
+  /** Asks a caller to text the visited profile's number, and waits for that SMS to arrive. */
+  incomingSms(settings: IncomingSettings): Promise<EventOutcome>;
   /** Waits for a carrier SMS (the rule's senders or pattern) received after `since`. */
   carrierSms(since: Date, timeoutMs: number): Promise<boolean>;
   /** The number a target names, or null when nothing is configured. */
@@ -90,7 +93,7 @@ export interface VisitPorts {
 }
 
 export function label(profile: StoredProfile): string {
-  return profile.nickname ?? `profile …${profile.iccid.slice(-4)}`;
+  return profile.label ?? profile.nickname ?? `profile …${profile.iccid.slice(-4)}`;
 }
 
 function warn(store: StateStore, profile: StoredProfile, kind: Parameters<StateStore['event']>[0], severity: 'info' | 'warning' | 'critical', message: string, now: Date): void {
@@ -135,6 +138,9 @@ async function perform(event: QualifyingEvent, rule: CarrierRuleBody, profile: S
     case 'data':
       if (!rule.data) return { completed: false, detail: 'no data settings' };
       return ports.ping(rule.data.apn, rule.data.host);
+    case 'incoming-sms':
+      if (!rule.incoming) return { completed: false, detail: 'no incoming settings' };
+      return ports.incomingSms(rule.incoming);
     case 'topup':
       return { completed: false, detail: 'a top-up is passive' };
   }
@@ -183,10 +189,12 @@ export async function runVisit(
     for (const event of events) {
       if (ports.aborted()) break;
       const eventStart = clock();
-      const balanceBefore = rule.proof === 'balance-drop' && event !== events[0] ? (await readBalance(rule, ports).catch(() => null))?.amount ?? null : before.amount;
+      // An incoming SMS is proved by its arrival: the number's own balance does not move, and its carrier sends nothing.
+      const incoming = event === 'incoming-sms';
+      const balanceBefore = rule.proof === 'balance-drop' && !incoming && event !== events[0] ? (await readBalance(rule, ports).catch(() => null))?.amount ?? null : before.amount;
       const outcome = await perform(event, rule, profile, ports).catch((error: unknown) => ({ completed: false, detail: (error as Error).message }));
       let ok = false;
-      if (rule.proof === 'event-completed') ok = outcome.completed;
+      if (incoming || rule.proof === 'event-completed') ok = outcome.completed;
       else if (rule.proof === 'none') ok = outcome.completed;
       else if (rule.proof === 'charge-sms') ok = outcome.completed && await ports.carrierSms(eventStart, 90_000);
       else if (rule.proof === 'balance-drop') {
@@ -207,7 +215,10 @@ export async function runVisit(
       profile.lastQualifyingEvent = proved;
       profile.retentionFailures = 0;
       profile.lastRetentionTryAt = finished.toISOString();
-      if (rule.proof === 'none') {
+      if (proved === 'incoming-sms') {
+        profile.retentionDetail = 'Proved by its arrival: incoming-sms.';
+        store.event('retention-done', 'info', profile.id, `Retention for ${name}: an SMS from a caller arrived.`);
+      } else if (rule.proof === 'none') {
         profile.retentionDetail = `Ran ${proved}; the rule has no proof that it counted.`;
         store.event('retention-unproven', 'warning', profile.id, `Retention for ${name} ran (${proved}) but nothing proves it counted: give its carrier rule a proof.`);
       } else {
