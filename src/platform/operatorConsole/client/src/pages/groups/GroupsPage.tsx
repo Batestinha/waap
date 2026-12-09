@@ -1,4 +1,5 @@
 import { failedOperationSteps, nativeControlOperationProgress, OperationResultSummary } from './NativeOperationResult';
+import { CrewChatBots } from './CrewChatBots';
 import { NativeOperationStatus } from './NativeOperationStatus';
 import { GroupMembershipActivity } from './GroupMembershipActivity';
 import { GroupPhotoInput, NativeTargetPicker } from './nativeControlInputs';
@@ -755,6 +756,8 @@ export function ScopesTab(props: {
   const target = groupManagementBody(props.runtimeBindingId);
   return (
     <Space direction="vertical" size="middle" className="full-width">
+      {props.runtimeBindingId ? <CrewChatBots chatId={props.group.chatId} displayName={props.group.displayName || props.group.chatId}
+        runtimeBindingId={props.runtimeBindingId} profiles={props.scopes} onChanged={props.onChanged} /> : null}
       <Form
         form={form}
         layout="vertical"

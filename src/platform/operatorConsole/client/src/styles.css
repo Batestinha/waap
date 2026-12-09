@@ -3920,3 +3920,5 @@ button.m-row-main { cursor:pointer; }
   .dovecote-page .m-row-heading { flex-direction:column; align-items:flex-start; gap:4px; }
   .dovecote-page .m-row-meta { justify-content:flex-start; }
 }
+.crew-chat-bots { padding:8px 12px; border:1px solid var(--m-border); border-radius:8px; }
+.crew-chat-bots .crew-select { min-width:220px; }
