@@ -119,6 +119,8 @@ import { coreFlowControlCommand } from '../../platform/commands/reservedCommands
 import { PrivateManagedTargetFlow } from '../../adminBot/router/privateManagedTargetFlow';
 import { PrivateContextFlow } from '../../adminBot/router/privateContextFlow';
 import { PrivateContextResolver } from '../../platform/governance/units/privateContextResolver';
+import { contextForAssistantTarget, expandAssistantTargetsByProfile, rememberedAssistantTarget } from '../../platform/governance/units/assistantProfiles';
+import { withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
 import { assistantFlowExecution } from '../../adminBot/flows/assistantFlow';
 import { isAttachmentMessage, routeIncomingInteraction } from '../../adminBot/router/incomingInteractionRouter';
 import { HelpNavigationPrompt } from '../../adminBot/router/helpNavigationPrompt';
@@ -2328,7 +2330,8 @@ async function main(): Promise<void> {
     }
   };
 
-  type ManagedPrivateAssistantTarget = PrivateManagedTarget & { plane: 'managed_group' };
+  // Bot Profiles v2: a target may stand for one of the person's profiles in its unit (the assistant follows profiles).
+  type ManagedPrivateAssistantTarget = PrivateManagedTarget & { plane: 'managed_group'; botProfileId?: string | undefined };
   type PrivateAssistantTarget = ManagedPrivateAssistantTarget | {
     id: string;
     scopeId: string;
@@ -2339,6 +2342,7 @@ async function main(): Promise<void> {
     matchNames: string[];
     internalMatchIds: string[];
     plane: 'platform_admin';
+    botProfileId?: undefined;
   };
 
   type PrivateAssistantTargetResolution =
@@ -2406,6 +2410,13 @@ async function main(): Promise<void> {
       return true;
     }
 
+    const chosenProfileId = target.target.botProfileId;
+    if (chosenProfileId && selected) {
+      // The person answered "which one?": remember it, as for commands (Bot Profiles v2, 30 min after last use).
+      const context = contextForAssistantTarget(target.target, await privateContexts.contextsFor(actorAddress.identityId));
+      if (context) await privateContexts.remember({ identityId: actorAddress.identityId, context });
+    }
+    const answer = async (): Promise<boolean> => {
     const assistantConfig = parseAssistantConfig(
       (await scopeSettings.resolveConfig(
         assistantManifest.pluginId,
@@ -2545,6 +2556,11 @@ async function main(): Promise<void> {
       }
     }
     return true;
+    };
+    // Settings, clock and language come from the chosen profile, not from whichever one the unit's main group uses.
+    return chosenProfileId
+      ? withScopeClockContext({ scopeId: target.target.scopeId, botProfileId: chosenProfileId }, answer)
+      : answer();
   };
   // Private replies come from the assistant even though they skip the plugin hook.
   const handlePrivateAssistantFallback = (
@@ -2624,6 +2640,13 @@ async function main(): Promise<void> {
         question: selection.question
       };
     }
+    if ((await scopeSettings.profilesMode()).v2) {
+      // Bot Profiles v2: ask once; the person's remembered answer (shared with commands) settles it.
+      const contexts = await privateContexts.contextsFor(actorAddress.identityId);
+      const remembered = rememberedAssistantTarget(selection.targets,
+        await privateContexts.rememberedChoice(actorAddress.identityId, undefined, contexts));
+      if (remembered) return { kind: 'target', target: remembered, question: text };
+    }
     return {
       kind: 'ambiguous',
       targets: selection.targets
@@ -2655,6 +2678,24 @@ async function main(): Promise<void> {
     actorIdentityId: string
   ): Promise<ManagedPrivateAssistantTarget[]> => {
     const actorAddress = { identityId: actorIdentityId };
+    const v2 = (await scopeSettings.profilesMode()).v2;
+    const contexts = v2 ? await privateContexts.contextsFor(actorAddress.identityId) : [];
+    // Bot Profiles v2: a unit the person holds profiles in is checked per profile below.
+    const inContexts = (scopeId: string) => contexts.some((context) => context.source !== 'PRIVATE' && context.unitId === scopeId);
+    const usableHere = async (target: { scopeId: string; groupId?: string | undefined; groupWid?: string | undefined }) => {
+      const assistantConfig = parseAssistantConfig(
+        (await scopeSettings.resolveConfig(assistantManifest.pluginId, target.scopeId, actorAddress.identityId)).config
+      );
+      if (!assistantConfig.enabled) return false;
+      return (await explainManagedAssistantAccess({
+        actorIdentityId: actorAddress.identityId,
+        scopeId: target.scopeId,
+        groupId: target.groupId,
+        groupWid: target.groupWid,
+        config: assistantConfig,
+        explainPermission: explainPluginPermission
+      })).allowed;
+    };
     const targets = await privateManagedTargetResolver.list({
       actorIdentityId: actorAddress.identityId,
       pluginId: assistantManifest.pluginId,
@@ -2662,29 +2703,17 @@ async function main(): Promise<void> {
       // A private request is about the community, not about whichever
       // sibling group happens to sort first (often an event subgroup).
       preferCommunityParent: true,
-      enabledFor: (pluginId, scopeId) => scopeSettings.isEnabled(pluginId, scopeId),
-      available: async (target) => {
-        const assistantConfig = parseAssistantConfig(
-          (await scopeSettings.resolveConfig(
-            assistantManifest.pluginId,
-            target.scopeId,
-            actorAddress.identityId
-          )).config
-        );
-        if (!assistantConfig.enabled) {
-          return false;
-        }
-        return (await explainManagedAssistantAccess({
-          actorIdentityId: actorAddress.identityId,
-          scopeId: target.scopeId,
-          groupId: target.groupId,
-          groupWid: target.groupWid,
-          config: assistantConfig,
-          explainPermission: explainPluginPermission
-        })).allowed;
-      }
+      enabledFor: async (pluginId, scopeId) => inContexts(scopeId) || scopeSettings.isEnabled(pluginId, scopeId),
+      available: async (target) => inContexts(target.scopeId) || usableHere(target)
     });
-    return targets.map((target) => ({ ...target, plane: 'managed_group' }));
+    const managed = targets.map((target) => ({ ...target, plane: 'managed_group' as const }));
+    if (!v2) return managed;
+    return expandAssistantTargetsByProfile({
+      targets: managed,
+      contexts,
+      usable: (target, context) => withScopeClockContext({ scopeId: context.unitId, botProfileId: context.botProfileId }, async () =>
+        await scopeSettings.isEnabled(assistantManifest.pluginId, context.unitId) && await usableHere(target))
+    });
   };
 
   privateAssistantScopeFlow = new PrivateAssistantScopeFlow(
