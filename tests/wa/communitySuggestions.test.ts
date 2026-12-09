@@ -1,15 +1,15 @@
-import type { BinaryNode } from '@whiskeysockets/baileys';
+import type { ProtocolNode as BinaryNode } from '../../src/platform/transport/protocol/protocolNode';
 import { describe, expect, it, vi } from 'vitest';
 import {
   BAILEYS_QUERY_SUGGESTED_GROUPS_ID,
   buildCommunityGroupSuggestionsMexIq,
   buildRejectCommunityGroupSuggestionIq,
-  listBaileysCommunityGroupSuggestions,
-  mutateBaileysCommunitySuggestion,
+  listCommunityGroupSuggestions,
+  mutateCommunitySuggestion,
   parseCommunityGroupSuggestionsMexResponse,
   parseRejectCommunityGroupSuggestionResponse,
-  rejectBaileysCommunityGroupSuggestion
-} from '../../src/platform/transport/baileysCommunitySuggestions';
+  rejectCommunityGroupSuggestion
+} from '../../src/platform/transport/protocol/communitySuggestions';
 import type { CommunityGroupSuggestion } from '../../src/platform/transport/transportTypes';
 import { TransportRateLimitError } from '../../src/platform/transport/transportErrors';
 
@@ -19,13 +19,13 @@ const joinedSubgroupHintJid = '120363411345804281@g.us';
 const creatorJid = '120363952630421@lid';
 const creatorPnJid = '351999000101@s.whatsapp.net';
 
-describe('Baileys community group suggestion feature gap', () => {
+describe('Community group suggestion feature gap', () => {
   it('reads the provisional JID and creator from the native new-subgroup receipt', async () => {
     const query = vi.fn(async (request: BinaryNode): Promise<BinaryNode> => ({
       tag: 'iq', attrs: { id: requestId(request), type: 'result' },
       content: [{ tag: 'sub_group_suggestion', attrs: { jid: childGroupJid, creator: creatorJid, creation: '1760000000' } }]
     }));
-    expect(await mutateBaileysCommunitySuggestion({ generateMessageTag: () => 'suggest-1', query }, communityJid, joinedSubgroupHintJid, {
+    expect(await mutateCommunitySuggestion({ providerId: 'whatsmeow' as const, generateMessageTag: () => 'suggest-1', query }, communityJid, joinedSubgroupHintJid, {
       kind: 'submit-new', title: 'Hidden subgroup', hidden: true
     })).toEqual({ status: 'submitted', childGroupJid });
     expect(query.mock.calls[0]?.[0].content).toEqual([{ tag: 'sub_group_suggestion', attrs: {}, content: [
@@ -39,8 +39,8 @@ describe('Baileys community group suggestion feature gap', () => {
       suggestionNode(childGroupJid, creatorJid, 'Same display title'),
       suggestionNode('120363411345804280@g.us', '120363952630422@lid', 'Same display title')
     ]));
-    const suggestions = await listBaileysCommunityGroupSuggestions({
-      generateMessageTag: () => 'mex-1',
+    const suggestions = await listCommunityGroupSuggestions({
+      providerId: 'whatsmeow' as const, generateMessageTag: () => 'mex-1',
       query
     }, communityJid, joinedSubgroupHintJid);
 
@@ -91,8 +91,8 @@ describe('Baileys community group suggestion feature gap', () => {
 
   it('requires an exact joined subgroup hint before sending the MEX query', async () => {
     const query = vi.fn();
-    await expect(listBaileysCommunityGroupSuggestions({
-      generateMessageTag: () => 'mex-1',
+    await expect(listCommunityGroupSuggestions({
+      providerId: 'whatsmeow' as const, generateMessageTag: () => 'mex-1',
       query
     }, communityJid, 'not-a-group')).rejects.toThrow(/joinedSubgroupHintJid.*exact.*WhatsApp JID/i);
     expect(query).not.toHaveBeenCalled();
@@ -100,8 +100,8 @@ describe('Baileys community group suggestion feature gap', () => {
 
   it('rejects the parent community itself as the joined subgroup hint', async () => {
     const query = vi.fn();
-    await expect(listBaileysCommunityGroupSuggestions({
-      generateMessageTag: () => 'mex-1',
+    await expect(listCommunityGroupSuggestions({
+      providerId: 'whatsmeow' as const, generateMessageTag: () => 'mex-1',
       query
     }, communityJid, communityJid)).rejects.toThrow(/joined child group, not the parent community/i);
     expect(query).not.toHaveBeenCalled();
@@ -170,8 +170,8 @@ describe('Baileys community group suggestion feature gap', () => {
         : rejectionResponse(requestId(request), suggestion);
     });
 
-    await expect(rejectBaileysCommunityGroupSuggestion({
-      generateMessageTag: vi.fn()
+    await expect(rejectCommunityGroupSuggestion({
+      providerId: 'whatsmeow' as const, generateMessageTag: vi.fn()
         .mockReturnValueOnce('mex-1')
         .mockReturnValueOnce('reject-2'),
       query
@@ -212,8 +212,8 @@ describe('Baileys community group suggestion feature gap', () => {
   it('is idempotent when strict readback proves the exact suggestion is already absent', async () => {
     const query = vi.fn(async (request: BinaryNode) => mexResponse(requestId(request), []));
 
-    await expect(rejectBaileysCommunityGroupSuggestion({
-      generateMessageTag: () => 'mex-1',
+    await expect(rejectCommunityGroupSuggestion({
+      providerId: 'whatsmeow' as const, generateMessageTag: () => 'mex-1',
       query
     }, { communityJid, childGroupJid, creatorJid }, joinedSubgroupHintJid))
       .resolves.toEqual({ status: 'already-absent' });
@@ -236,8 +236,8 @@ describe('Baileys community group suggestion feature gap', () => {
       return mexResponse(requestId(request), []);
     });
 
-    await expect(rejectBaileysCommunityGroupSuggestion({
-      generateMessageTag: vi.fn()
+    await expect(rejectCommunityGroupSuggestion({
+      providerId: 'whatsmeow' as const, generateMessageTag: vi.fn()
         .mockReturnValueOnce('mex-1')
         .mockReturnValueOnce('reject-2')
         .mockReturnValueOnce('mex-3'),
@@ -251,16 +251,16 @@ describe('Baileys community group suggestion feature gap', () => {
 
     expect(() => parseRejectCommunityGroupSuggestionResponse(
       rejectionResponse('reject-1', suggestion, false, { error: '429' }),
-      { requestId: 'reject-1', suggestion }
+      { requestId: 'reject-1', suggestion, providerId: 'whatsmeow' as const }
     )).toThrow(TransportRateLimitError);
     try {
       parseRejectCommunityGroupSuggestionResponse(
         rejectionResponse('reject-1', suggestion, false, { error: '429' }),
-        { requestId: 'reject-1', suggestion }
+        { requestId: 'reject-1', suggestion, providerId: 'whatsmeow' as const }
       );
     } catch (error) {
       expect(error).toMatchObject({
-        providerId: 'baileys',
+        providerId: 'whatsmeow',
         method: 'rejectCommunityGroupSuggestion',
         outcome: 'rejected',
         statusCode: 429
@@ -276,7 +276,8 @@ describe('Baileys community group suggestion feature gap', () => {
       content: []
     }, {
       requestId: 'reject-1',
-      suggestion
+      suggestion,
+      providerId: 'whatsmeow' as const
     })).toThrow(/uncorrelated/i);
 
     expect(() => parseRejectCommunityGroupSuggestionResponse({
@@ -285,7 +286,8 @@ describe('Baileys community group suggestion feature gap', () => {
       content: [{ tag: 'sub_group_suggestions_action', attrs: {}, content: [] }]
     }, {
       requestId: 'reject-1',
-      suggestion
+      suggestion,
+      providerId: 'whatsmeow' as const
     })).toThrow(/exactly one reject child/i);
   });
 
@@ -298,7 +300,8 @@ describe('Baileys community group suggestion feature gap', () => {
       { error: '500' }
     ), {
       requestId: 'reject-1',
-      suggestion
+      suggestion,
+      providerId: 'whatsmeow' as const
     })).toThrow(/row error 500/i);
 
     expect(() => parseRejectCommunityGroupSuggestionResponse(rejectionResponse(
@@ -308,7 +311,8 @@ describe('Baileys community group suggestion feature gap', () => {
       { code: '404' }
     ), {
       requestId: 'reject-1',
-      suggestion
+      suggestion,
+      providerId: 'whatsmeow' as const
     })).toThrow(/unexpected code metadata/i);
 
     const responseWithChild = rejectionResponse('reject-1', suggestion);
@@ -321,7 +325,8 @@ describe('Baileys community group suggestion feature gap', () => {
     echoed.content = [{ tag: 'suggestion_not_found', attrs: {} }];
     expect(() => parseRejectCommunityGroupSuggestionResponse(responseWithChild, {
       requestId: 'reject-1',
-      suggestion
+      suggestion,
+      providerId: 'whatsmeow' as const
     })).toThrow(/unexpected child metadata/i);
   });
 
@@ -335,7 +340,8 @@ describe('Baileys community group suggestion feature gap', () => {
     actionWithError.attrs.error = '500';
     expect(() => parseRejectCommunityGroupSuggestionResponse(responseWithActionError, {
       requestId: 'reject-1',
-      suggestion
+      suggestion,
+      providerId: 'whatsmeow' as const
     })).toThrow(/action container returned unexpected attributes: error/i);
 
     const responseWithRejectError = rejectionResponse('reject-1', suggestion);
@@ -347,7 +353,8 @@ describe('Baileys community group suggestion feature gap', () => {
     rejectWithError.attrs.error = '500';
     expect(() => parseRejectCommunityGroupSuggestionResponse(responseWithRejectError, {
       requestId: 'reject-1',
-      suggestion
+      suggestion,
+      providerId: 'whatsmeow' as const
     })).toThrow(/reject container returned unexpected attributes: error/i);
   });
 
@@ -356,8 +363,8 @@ describe('Baileys community group suggestion feature gap', () => {
       suggestionNode(childGroupJid, '120363952630999@lid')
     ]));
 
-    await expect(rejectBaileysCommunityGroupSuggestion({
-      generateMessageTag: () => 'mex-1',
+    await expect(rejectCommunityGroupSuggestion({
+      providerId: 'whatsmeow' as const, generateMessageTag: () => 'mex-1',
       query
     }, { communityJid, childGroupJid, creatorJid }, joinedSubgroupHintJid))
       .resolves.toEqual({ status: 'already-absent' });

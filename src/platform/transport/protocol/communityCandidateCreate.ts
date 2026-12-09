@@ -1,11 +1,11 @@
-import type { BinaryNode } from '@whiskeysockets/baileys';
+import type { ProtocolNode as BinaryNode } from './protocolNode';
 import {
   groupParticipantIdentityEvidenceSchema,
   GroupParticipantIdentityCorrelationError,
   type GroupParticipantIdentityEvidence,
   type GroupParticipantIdentityObservation
-} from '../identity/groupParticipantIdentityEvidence';
-import type { IdentityAddressService } from '../identity/identityAddressService';
+} from '../../identity/groupParticipantIdentityEvidence';
+import type { IdentityAddressService } from '../../identity/identityAddressService';
 
 const GROUP_SERVER_JID = '@g.us';
 
@@ -14,29 +14,29 @@ type ParticipantIdentityAuthority = Pick<
   'correlateGroupParticipantEvidence'
 >;
 
-export interface BaileysCommunityCandidateInviteEvidence {
+export interface CommunityCandidateInviteEvidence {
   code: string;
   expiration: string;
 }
 
-export interface BaileysCommunityCandidateCreatorOutcome {
+export interface CommunityCandidateCreatorOutcome {
   identityId: string;
   evidenceDigest: string;
   requestedJid: string;
   acceptedAtCreation: boolean;
   observation: GroupParticipantIdentityObservation | null;
   errorCode: number | null;
-  invite: BaileysCommunityCandidateInviteEvidence | null;
-  addRequest: BaileysCommunityCandidateInviteEvidence | null;
+  invite: CommunityCandidateInviteEvidence | null;
+  addRequest: CommunityCandidateInviteEvidence | null;
 }
 
-export interface BaileysCommunityCandidateCreateResult {
+export interface CommunityCandidateCreateResult {
   groupJid: string;
   subject: string | null;
-  creatorOutcome: BaileysCommunityCandidateCreatorOutcome;
+  creatorOutcome: CommunityCandidateCreatorOutcome;
 }
 
-export interface BaileysCommunityCandidateCreatedEnvelope {
+export interface CommunityCandidateCreatedEnvelope {
   groupJid: string;
   subject: string | null;
 }
@@ -46,23 +46,23 @@ export interface BaileysCommunityCandidateCreatedEnvelope {
  * not be accepted. Callers must checkpoint this child instead of treating the
  * operation as an unlocated pre-create failure and creating a duplicate.
  */
-export class BaileysCommunityCandidateCreatedResponseError extends Error {
+export class CommunityCandidateCreatedResponseError extends Error {
   readonly cause: unknown;
 
   constructor(
-    readonly created: BaileysCommunityCandidateCreatedEnvelope,
+    readonly created: CommunityCandidateCreatedEnvelope,
     cause: unknown
   ) {
     super(
       `WhatsApp created community subgroup ${created.groupJid}, but its creator outcome was invalid: ` +
       `${cause instanceof Error ? cause.message : String(cause)}`
     );
-    this.name = 'BaileysCommunityCandidateCreatedResponseError';
+    this.name = 'CommunityCandidateCreatedResponseError';
     this.cause = cause;
   }
 }
 
-export function buildBaileysCommunityCandidateCreateIq(input: {
+export function buildCommunityCandidateCreateIq(input: {
   requestId: string;
   subject: string;
   createKey: string;
@@ -81,7 +81,7 @@ export function buildBaileysCommunityCandidateCreateIq(input: {
   assertPhoneNumberJid(requestedJid, 'authoritative creator target');
   const privacyToken = input.privacyToken;
   if (privacyToken !== undefined && privacyToken.byteLength === 0) {
-    throw new Error('Baileys community candidate privacy token must not be empty.');
+    throw new Error('Community candidate privacy token must not be empty.');
   }
 
   const participant: BinaryNode = {
@@ -126,7 +126,7 @@ export function buildBaileysCommunityCandidateCreateIq(input: {
   };
 }
 
-export function parseBaileysCommunityCandidateCreateResponse(
+export function parseCommunityCandidateCreateResponse(
   identityAddresses: ParticipantIdentityAuthority,
   value: unknown,
   expected: {
@@ -134,7 +134,7 @@ export function parseBaileysCommunityCandidateCreateResponse(
     subject: string;
     creatorEvidence: GroupParticipantIdentityEvidence;
   }
-): BaileysCommunityCandidateCreateResult {
+): CommunityCandidateCreateResult {
   assertNonEmpty(expected.requestId, 'request id');
   assertNonEmpty(expected.subject, 'subject');
   const creatorEvidence = groupParticipantIdentityEvidenceSchema.parse(expected.creatorEvidence);
@@ -167,7 +167,7 @@ export function parseBaileysCommunityCandidateCreateResponse(
   const createdEnvelope = {
     groupJid,
     subject: typeof group.attrs.subject === 'string' ? group.attrs.subject : null
-  } satisfies BaileysCommunityCandidateCreatedEnvelope;
+  } satisfies CommunityCandidateCreatedEnvelope;
   try {
     if (groupSelection.deferredSiblingError) {
       throw groupSelection.deferredSiblingError;
@@ -222,18 +222,18 @@ export function parseBaileysCommunityCandidateCreateResponse(
       }
     };
   } catch (error) {
-    if (error instanceof BaileysCommunityCandidateCreatedResponseError) {
+    if (error instanceof CommunityCandidateCreatedResponseError) {
       throw error;
     }
-    throw new BaileysCommunityCandidateCreatedResponseError(createdEnvelope, error);
+    throw new CommunityCandidateCreatedResponseError(createdEnvelope, error);
   }
 }
 
 interface ParsedParticipantRow {
   observation: GroupParticipantIdentityObservation;
   errorCode: number | null;
-  invite: BaileysCommunityCandidateInviteEvidence | null;
-  addRequest: BaileysCommunityCandidateInviteEvidence | null;
+  invite: CommunityCandidateInviteEvidence | null;
+  addRequest: CommunityCandidateInviteEvidence | null;
 }
 
 function parseParticipantRow(row: BinaryNode): ParsedParticipantRow {
@@ -285,7 +285,7 @@ function parseParticipantRow(row: BinaryNode): ParsedParticipantRow {
   };
 }
 
-function parseAttributeInvite(row: BinaryNode): BaileysCommunityCandidateInviteEvidence | null {
+function parseAttributeInvite(row: BinaryNode): CommunityCandidateInviteEvidence | null {
   const code = row.attrs.invite_code;
   const expiration = row.attrs.invite_code_exp;
   if (code === undefined && expiration === undefined) {
@@ -301,7 +301,7 @@ function parseAttributeInvite(row: BinaryNode): BaileysCommunityCandidateInviteE
 function parseInviteNode(
   node: BinaryNode,
   tag: 'invite' | 'add_request'
-): BaileysCommunityCandidateInviteEvidence {
+): CommunityCandidateInviteEvidence {
   // Validate any provider expansion children structurally without interpreting
   // them as identity or delivery evidence.
   nodeChildren(node, `community candidate creator ${tag}`);
@@ -447,6 +447,6 @@ function assertNumericUserJid(value: string, label: string): void {
 
 function assertNonEmpty(value: string, label: string): void {
   if (!value.trim()) {
-    throw new Error(`Baileys community candidate ${label} must not be empty.`);
+    throw new Error(`Community candidate ${label} must not be empty.`);
   }
 }

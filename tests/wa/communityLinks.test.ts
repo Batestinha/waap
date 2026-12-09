@@ -2,21 +2,21 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildGroupParticipantIdentityEvidence } from '../../src/platform/identity/groupParticipantIdentityEvidence';
 import { IdentityAddressTestDouble } from '../identityAddressTestDouble';
 import {
-  BaileysCommunityLinkPreconditionError,
-  BaileysCommunityMutationRowError,
-  buildBaileysCommunityMutationIq,
-  buildBaileysCommunityLinkedGroupsReadIq,
-  buildBaileysPendingInviteV4ClearIq,
-  clearBaileysPendingInviteV4ForParticipants,
-  fetchBaileysCommunityLinkedGroupJids,
-  mutateBaileysCommunityGroup,
-  parseBaileysCommunityMutationResponse,
-  parseBaileysCommunityLinkedGroupsReadResponse,
-  parseBaileysPendingInviteV4ClearResponse,
-  probeBaileysCommunityLinkReadiness,
-  assertBaileysCommunityLinkReadiness,
-  assertBaileysCommunitySubgroupCandidateParentReadiness
-} from '../../src/platform/transport/baileysCommunityLinks';
+  CommunityLinkPreconditionError,
+  CommunityMutationRowError,
+  buildCommunityMutationIq,
+  buildCommunityLinkedGroupsReadIq,
+  buildPendingInviteV4ClearIq,
+  clearPendingInviteV4ForParticipants,
+  fetchCommunityLinkedGroupJids,
+  mutateCommunityGroup,
+  parseCommunityMutationResponse,
+  parseCommunityLinkedGroupsReadResponse,
+  parsePendingInviteV4ClearResponse,
+  probeCommunityLinkReadiness,
+  assertCommunityLinkReadiness,
+  assertCommunitySubgroupCandidateParentReadiness
+} from '../../src/platform/transport/protocol/communityLinks';
 
 const childJid = '120363400000000001@g.us';
 const parentJid = '120363400000000002@g.us';
@@ -42,9 +42,9 @@ function participantEvidence(
   });
 }
 
-describe('Baileys community link protocol boundary', () => {
+describe('Community link protocol boundary', () => {
   it('owns the exact correlated sub_groups read without rc13 metadata duplication', async () => {
-    const query = vi.fn(async (request: ReturnType<typeof buildBaileysCommunityLinkedGroupsReadIq>) => ({
+    const query = vi.fn(async (request: ReturnType<typeof buildCommunityLinkedGroupsReadIq>) => ({
       tag: 'iq',
       attrs: { id: request.attrs.id, type: 'result', from: parentJid },
       content: [{
@@ -63,7 +63,7 @@ describe('Baileys community link protocol boundary', () => {
       }]
     }));
 
-    await expect(fetchBaileysCommunityLinkedGroupJids({
+    await expect(fetchCommunityLinkedGroupJids({
       generateMessageTag: () => 'request-read-1',
       query
     } as never, parentJid)).resolves.toEqual({
@@ -113,7 +113,7 @@ describe('Baileys community link protocol boundary', () => {
       }]
     };
 
-    expect(parseBaileysCommunityLinkedGroupsReadResponse(response, {
+    expect(parseCommunityLinkedGroupsReadResponse(response, {
       requestId: 'request-read-expanded',
       parentCommunityJid: parentJid
     })).toEqual({
@@ -143,14 +143,14 @@ describe('Baileys community link protocol boundary', () => {
         content: [{ tag: 'sub_groups', attrs: {}, content: rows }]
       } : {})
     };
-    expect(() => parseBaileysCommunityLinkedGroupsReadResponse(response, {
+    expect(() => parseCommunityLinkedGroupsReadResponse(response, {
       requestId: 'request-read-1',
       parentCommunityJid: parentJid
     })).toThrow();
   });
 
   it('builds the exact community-link IQ and parses its correlated semantic row', async () => {
-    const query = vi.fn(async (request: ReturnType<typeof buildBaileysCommunityMutationIq>) => ({
+    const query = vi.fn(async (request: ReturnType<typeof buildCommunityMutationIq>) => ({
       tag: 'iq',
       attrs: { id: request.attrs.id, type: 'result', from: parentJid },
       content: [{
@@ -163,7 +163,7 @@ describe('Baileys community link protocol boundary', () => {
         }]
       }]
     }));
-    const result = await mutateBaileysCommunityGroup({
+    const result = await mutateCommunityGroup({
       generateMessageTag: () => 'request-1',
       query
     } as never, 'link', childJid, parentJid);
@@ -195,7 +195,7 @@ describe('Baileys community link protocol boundary', () => {
   });
 
   it('places the hidden marker on the group being attached', () => {
-    const iq = buildBaileysCommunityMutationIq({
+    const iq = buildCommunityMutationIq({
       requestId: 'link-1', childGroupJid: childJid, parentCommunityJid: parentJid, operation: 'link', hidden: true
     });
     expect(iq.content).toEqual([{ tag: 'links', attrs: {}, content: [{
@@ -205,7 +205,7 @@ describe('Baileys community link protocol boundary', () => {
   });
 
   it('preserves exact participant-transfer error 403 without negating group-row success', () => {
-    expect(parseBaileysCommunityMutationResponse(linkResponse({
+    expect(parseCommunityMutationResponse(linkResponse({
       children: [{
         tag: 'participant',
         attrs: { jid: '351911111111@s.whatsapp.net', error: '403' }
@@ -216,12 +216,12 @@ describe('Baileys community link protocol boundary', () => {
   });
 
   it.each([400, 429, 433])('classifies nested group-row error %s even though the outer IQ is result', (statusCode) => {
-    expect(() => parseBaileysCommunityMutationResponse(
+    expect(() => parseCommunityMutationResponse(
       linkResponse({ groupAttrs: { jid: childJid, error: String(statusCode) } }),
       linkExpected()
-    )).toThrow(BaileysCommunityMutationRowError);
+    )).toThrow(CommunityMutationRowError);
     try {
-      parseBaileysCommunityMutationResponse(
+      parseCommunityMutationResponse(
         linkResponse({ groupAttrs: { jid: childJid, error: String(statusCode) } }),
         linkExpected()
       );
@@ -236,14 +236,14 @@ describe('Baileys community link protocol boundary', () => {
   });
 
   it('preserves a participant-row 429 as structured mutation evidence', () => {
-    expect(() => parseBaileysCommunityMutationResponse(linkResponse({
+    expect(() => parseCommunityMutationResponse(linkResponse({
       children: [{
         tag: 'participant',
         attrs: { jid: '351911111111@s.whatsapp.net', error: '429' }
       }]
-    }), linkExpected())).toThrow(BaileysCommunityMutationRowError);
+    }), linkExpected())).toThrow(CommunityMutationRowError);
     try {
-      parseBaileysCommunityMutationResponse(linkResponse({
+      parseCommunityMutationResponse(linkResponse({
         children: [{
           tag: 'participant',
           attrs: { jid: '351911111111@s.whatsapp.net', error: '429' }
@@ -268,11 +268,11 @@ describe('Baileys community link protocol boundary', () => {
       attrs: { jid: '351911111111@s.whatsapp.net', error: '404' }
     }] })]
   ])('rejects %s as an unknown semantic outcome', (_label, response) => {
-    expect(() => parseBaileysCommunityMutationResponse(response, linkExpected())).toThrow();
+    expect(() => parseCommunityMutationResponse(response, linkExpected())).toThrow();
   });
 
   it('accepts schema-known unlink orphan cleanup metadata', () => {
-    expect(parseBaileysCommunityMutationResponse({
+    expect(parseCommunityMutationResponse({
       tag: 'iq',
       attrs: { id: 'request-1', type: 'result', from: parentJid },
       content: [{
@@ -292,7 +292,7 @@ describe('Baileys community link protocol boundary', () => {
 
 describe('Baileys pending invite-v4 correction boundary', () => {
   it('builds a targeted revoke IQ for exact persisted PN and LID invite evidence', () => {
-    expect(buildBaileysPendingInviteV4ClearIq({
+    expect(buildPendingInviteV4ClearIq({
       requestId: 'request-2',
       childGroupJid: childJid,
       participantJids: ['351911111111@s.whatsapp.net', '10000000000029@lid']
@@ -321,7 +321,7 @@ describe('Baileys pending invite-v4 correction boundary', () => {
       '351922222222@s.whatsapp.net',
       '94467279667268@lid'
     );
-    expect(parseBaileysPendingInviteV4ClearResponse(identityAddresses, {
+    expect(parsePendingInviteV4ClearResponse(identityAddresses, {
       tag: 'iq',
       attrs: { id: 'request-2', type: 'result', from: childJid },
       content: [{
@@ -381,7 +381,7 @@ describe('Baileys pending invite-v4 correction boundary', () => {
         content: [{ tag: 'participant', attrs: { jid: '351911111111@s.whatsapp.net' } }]
       }]
     }));
-    await expect(clearBaileysPendingInviteV4ForParticipants(identityAddresses, {
+    await expect(clearPendingInviteV4ForParticipants(identityAddresses, {
       generateMessageTag: () => 'request-3',
       query
     } as never, childJid, [participantEvidence('creator-id', '351911111111@s.whatsapp.net')]))
@@ -394,7 +394,7 @@ describe('Baileys pending invite-v4 correction boundary', () => {
 describe('Baileys community-link read-only preflight', () => {
   it('proves the exact parent community and bot administration before candidate creation', async () => {
     const socket = probeSocket();
-    await expect(assertBaileysCommunitySubgroupCandidateParentReadiness(
+    await expect(assertCommunitySubgroupCandidateParentReadiness(
       identityAddresses,
       socket as never,
       parentJid
@@ -412,7 +412,7 @@ describe('Baileys community-link read-only preflight', () => {
 
   it('blocks linking when fresh same-socket metadata omits a required participant without inventing V4 state', async () => {
     const socket = probeSocket();
-    const result = await probeBaileysCommunityLinkReadiness(
+    const result = await probeCommunityLinkReadiness(
       identityAddresses,
       socket as never,
       childJid,
@@ -446,7 +446,7 @@ describe('Baileys community-link read-only preflight', () => {
   });
 
   it('does not require creator/superadmin when the connected account is an admin', async () => {
-    await expect(assertBaileysCommunityLinkReadiness(
+    await expect(assertCommunityLinkReadiness(
       identityAddresses,
       probeSocket() as never,
       childJid,
@@ -456,17 +456,17 @@ describe('Baileys community-link read-only preflight', () => {
 
   it('fails closed before mutation when the parent is not a community', async () => {
     const socket = probeSocket({ parentIsCommunity: false });
-    const probe = await probeBaileysCommunityLinkReadiness(identityAddresses, socket as never, childJid, parentJid);
+    const probe = await probeCommunityLinkReadiness(identityAddresses, socket as never, childJid, parentJid);
     expect(probe).toMatchObject({
       readyForMutation: false,
       blockers: [expect.objectContaining({ code: 'parent_not_community' })]
     });
-    await expect(assertBaileysCommunityLinkReadiness(
+    await expect(assertCommunityLinkReadiness(
       identityAddresses,
       socket as never,
       childJid,
       parentJid
-    )).rejects.toBeInstanceOf(BaileysCommunityLinkPreconditionError);
+    )).rejects.toBeInstanceOf(CommunityLinkPreconditionError);
   });
 });
 

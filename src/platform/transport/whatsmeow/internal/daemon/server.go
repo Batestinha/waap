@@ -356,6 +356,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/groups/invite-code", s.handleGetGroupInviteCode)
 	mux.HandleFunc("POST /v1/groups/revoke-invite", s.handleRevokeGroupInvite)
 	mux.HandleFunc("POST /v1/groups/leave", s.handleLeaveGroup)
+	// Requests the runtime builds itself (community links, suggestions, catalog); see protocol_bridge.go.
+	mux.HandleFunc("POST /v1/protocol/iq", s.handleProtocolIQ)
+	mux.HandleFunc("POST /v1/protocol/privacy-token", s.handleProtocolPrivacyToken)
+	mux.HandleFunc("GET /v1/community-mutation-ledger", s.handleReadCommunityMutationLedger)
+	mux.HandleFunc("PUT /v1/community-mutation-ledger", s.handleWriteCommunityMutationLedger)
 	return mux
 }
 

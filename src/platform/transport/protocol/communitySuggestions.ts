@@ -1,17 +1,18 @@
-import type { BinaryNode, WASocket } from '@whiskeysockets/baileys';
+import type { ProtocolNode as BinaryNode } from './protocolNode';
+import type { ProtocolSocket } from './protocolSocket';
 import type {
   CommunityGroupSuggestion,
   CommunityGroupSuggestionRejectionResult,
   CommunitySuggestionOperation
-} from './transportTypes';
-import { TransportRateLimitError } from './transportErrors';
+} from '../transportTypes';
+import { TransportRateLimitError } from '../transportErrors';
 
 // Persisted operation exported by WA Web's QuerySuggestedGroups document.
 export const BAILEYS_QUERY_SUGGESTED_GROUPS_ID = '23972005349071865';
 
-type CommunitySuggestionSocket = Pick<WASocket, 'generateMessageTag' | 'query'>;
+type CommunitySuggestionSocket = Pick<ProtocolSocket, 'generateMessageTag' | 'query' | 'providerId'>;
 
-export async function listBaileysCommunityGroupSuggestions(
+export async function listCommunityGroupSuggestions(
   socket: CommunitySuggestionSocket,
   communityJid: string,
   joinedSubgroupHintJid: string
@@ -30,14 +31,14 @@ export async function listBaileysCommunityGroupSuggestions(
   });
 }
 
-export async function rejectBaileysCommunityGroupSuggestion(
+export async function rejectCommunityGroupSuggestion(
   socket: CommunitySuggestionSocket,
   suggestion: CommunityGroupSuggestion,
   joinedSubgroupHintJid: string
 ): Promise<CommunityGroupSuggestionRejectionResult> {
   assertCommunityGroupSuggestion(suggestion);
   assertJoinedSubgroupHintJid(suggestion.communityJid, joinedSubgroupHintJid);
-  const current = await listBaileysCommunityGroupSuggestions(
+  const current = await listCommunityGroupSuggestions(
     socket,
     suggestion.communityJid,
     joinedSubgroupHintJid
@@ -77,7 +78,8 @@ export async function rejectBaileysCommunityGroupSuggestion(
   }));
   const result = parseRejectCommunityGroupSuggestionResponse(response, {
     requestId,
-    suggestion: exactSuggestion
+    suggestion: exactSuggestion,
+    providerId: socket.providerId
   });
   if (result === 'rejected') {
     return { status: 'rejected' };
@@ -85,7 +87,7 @@ export async function rejectBaileysCommunityGroupSuggestion(
 
   // A relay-side not-found result can be a concurrent idempotent rejection. It
   // is successful only after a strict authoritative readback proves absence.
-  const readback = await listBaileysCommunityGroupSuggestions(
+  const readback = await listCommunityGroupSuggestions(
     socket,
     suggestion.communityJid,
     joinedSubgroupHintJid
@@ -97,7 +99,7 @@ export async function rejectBaileysCommunityGroupSuggestion(
 }
 
 /** The Baileys fork's suggestion mutations with candidate payloads from Cobalt's typed stanzas. */
-export async function mutateBaileysCommunitySuggestion(
+export async function mutateCommunitySuggestion(
   socket: CommunitySuggestionSocket,
   communityJid: string,
   hintGroupJid: string,
@@ -110,7 +112,7 @@ export async function mutateBaileysCommunitySuggestion(
   if (operation.kind === 'approve') {
     const proposed = { communityJid, childGroupJid: operation.childGroupJid, creatorJid: operation.creatorJid };
     assertCommunityGroupSuggestion(proposed);
-    const matches = matchingSuggestions(await listBaileysCommunityGroupSuggestions(socket, communityJid, hintGroupJid), proposed);
+    const matches = matchingSuggestions(await listCommunityGroupSuggestions(socket, communityJid, hintGroupJid), proposed);
     if (matches.length !== 1 || !matches[0]) throw new Error('Refresh the community and choose an exact current suggestion.');
     const iq = buildCommunitySuggestionDecisionIq(requestId, matches[0]);
     const response = assertIqResult(await socket.query(iq), requestId, 'community group suggestion approval');
@@ -121,7 +123,7 @@ export async function mutateBaileysCommunitySuggestion(
         row.attrs.creator !== proposed.creatorJid || row.attrs.jid !== proposed.childGroupJid) {
       throw new Error('WhatsApp did not confirm the requested subgroup approval.');
     }
-    const current = await listBaileysCommunityGroupSuggestions(socket, communityJid, hintGroupJid);
+    const current = await listCommunityGroupSuggestions(socket, communityJid, hintGroupJid);
     if (matchingSuggestions(current, proposed).length) throw new Error('WhatsApp still lists that suggestion as pending.');
     return { status: 'approved', childGroupJid: proposed.childGroupJid };
   }
@@ -311,7 +313,7 @@ function buildCommunitySuggestionActionIq(input: {
 
 export function parseRejectCommunityGroupSuggestionResponse(
   value: unknown,
-  expected: { requestId: string; suggestion: CommunityGroupSuggestion }
+  expected: { requestId: string; suggestion: CommunityGroupSuggestion; providerId: ProtocolSocket['providerId'] }
 ): 'rejected' | 'not-found' {
   assertRequestId(expected.requestId);
   assertCommunityGroupSuggestion(expected.suggestion);
@@ -363,7 +365,7 @@ export function parseRejectCommunityGroupSuggestionResponse(
       { statusCode: 429 }
     );
     throw new TransportRateLimitError({
-      providerId: 'baileys',
+      providerId: expected.providerId,
       method: 'rejectCommunityGroupSuggestion',
       source: 'provider',
       outcome: 'rejected',
@@ -439,7 +441,7 @@ function requiredRequestId(value: string): string {
 
 function assertRequestId(value: string): void {
   if (typeof value !== 'string' || value.length === 0 || value !== value.trim()) {
-    throw new Error('Baileys generated an invalid request ID for the community suggestion protocol.');
+    throw new Error('The WhatsApp session generated an invalid request ID for the community suggestion protocol.');
   }
 }
 
@@ -480,7 +482,7 @@ function binaryNode(value: unknown, context: string): BinaryNode {
       throw new Error(`${context} contains a non-string attribute.`);
     }
   }
-  return valueRecord as BinaryNode;
+  return valueRecord as unknown as BinaryNode;
 }
 
 function requiredAttribute(node: BinaryNode, key: string, context: string): string {

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { buildGroupParticipantIdentityEvidence } from '../../src/platform/identity/groupParticipantIdentityEvidence';
 import {
-  BaileysCommunityCandidateCreatedResponseError,
-  buildBaileysCommunityCandidateCreateIq,
-  parseBaileysCommunityCandidateCreateResponse
-} from '../../src/platform/transport/baileysCommunityCandidateCreate';
+  CommunityCandidateCreatedResponseError,
+  buildCommunityCandidateCreateIq,
+  parseCommunityCandidateCreateResponse
+} from '../../src/platform/transport/protocol/communityCandidateCreate';
 import { IdentityAddressTestDouble } from '../identityAddressTestDouble';
 
 const creatorPn = '351999000105@s.whatsapp.net';
@@ -20,9 +20,9 @@ const creatorEvidence = buildGroupParticipantIdentityEvidence({
 });
 const identityAddresses = new IdentityAddressTestDouble();
 
-describe('Baileys community candidate group-create protocol boundary', () => {
+describe('Community candidate group-create protocol boundary', () => {
   it('sets hidden visibility in the same request as the parent link', () => {
-    const iq = buildBaileysCommunityCandidateCreateIq({
+    const iq = buildCommunityCandidateCreateIq({
       requestId: 'request', subject: 'Hidden subgroup', createKey: 'key',
       parentCommunityJid: 'community@g.us', creatorEvidence, hidden: true
     });
@@ -33,7 +33,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
   });
 
   it('requires approval in the initial subgroup creation when requested', () => {
-    const iq = buildBaileysCommunityCandidateCreateIq({ requestId: 'request', subject: 'Managed',
+    const iq = buildCommunityCandidateCreateIq({ requestId: 'request', subject: 'Managed',
       createKey: 'key', parentCommunityJid: 'community@g.us', creatorEvidence,
       membershipApprovalMode: true });
     expect(iq.content).toEqual([expect.objectContaining({ content: expect.arrayContaining([{
@@ -43,7 +43,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
 
   it('builds an exact atomic linked-parent create IQ with the IAS-owned creator PN and privacy token', () => {
     const privacyToken = Uint8Array.from([1, 2, 3, 4]);
-    expect(buildBaileysCommunityCandidateCreateIq({
+    expect(buildCommunityCandidateCreateIq({
       requestId: 'create-request-1',
       subject: 'Event group',
       createKey: 'create-key-1',
@@ -84,7 +84,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
   });
 
   it('omits rather than fabricates privacy-token content when IAS has no token evidence', () => {
-    expect(buildBaileysCommunityCandidateCreateIq({
+    expect(buildCommunityCandidateCreateIq({
       requestId: 'create-request-1',
       subject: 'Event group',
       createKey: 'create-key-1',
@@ -104,7 +104,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
         ]
       }]
     });
-    const request = buildBaileysCommunityCandidateCreateIq({
+    const request = buildCommunityCandidateCreateIq({
       requestId: 'create-request-1',
       subject: 'Event group',
       createKey: 'create-key-1',
@@ -124,7 +124,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
   });
 
   it('rejects an invalid parent before building a create IQ', () => {
-    expect(() => buildBaileysCommunityCandidateCreateIq({
+    expect(() => buildCommunityCandidateCreateIq({
       requestId: 'create-request-1',
       subject: 'Event group',
       createKey: 'create-key-1',
@@ -134,7 +134,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
   });
 
   it('correlates an accepted LID creator row exclusively through IAS evidence', () => {
-    const result = parseBaileysCommunityCandidateCreateResponse(
+    const result = parseCommunityCandidateCreateResponse(
       identityAddresses,
       createResponse({
         participantRows: [
@@ -180,7 +180,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
       attrs: { version: '2' },
       content: [{ tag: 'opaque', attrs: { value: 'preserved-by-provider' } }]
     });
-    expect(parseBaileysCommunityCandidateCreateResponse(identityAddresses, {
+    expect(parseCommunityCandidateCreateResponse(identityAddresses, {
       tag: 'iq',
       attrs: { id: 'create-request-1', type: 'result', from: '@g.us' },
       content: [
@@ -195,7 +195,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
   });
 
   it('ignores unrelated well-formed participant and invite expansion metadata', () => {
-    const result = parseBaileysCommunityCandidateCreateResponse(
+    const result = parseCommunityCandidateCreateResponse(
       identityAddresses,
       createResponse({
         participantRows: [{
@@ -235,7 +235,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
   });
 
   it('preserves a creator rejection and its add_request evidence', () => {
-    const result = parseBaileysCommunityCandidateCreateResponse(
+    const result = parseCommunityCandidateCreateResponse(
       identityAddresses,
       createResponse({
         participantRows: [{
@@ -263,7 +263,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
   });
 
   it('preserves raw invite attributes without treating an invite as acceptance', () => {
-    const result = parseBaileysCommunityCandidateCreateResponse(
+    const result = parseCommunityCandidateCreateResponse(
       identityAddresses,
       createResponse({
         participantRows: [{
@@ -290,7 +290,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
   });
 
   it('makes an omitted creator row explicit instead of inferring acceptance from group creation', () => {
-    const result = parseBaileysCommunityCandidateCreateResponse(
+    const result = parseCommunityCandidateCreateResponse(
       identityAddresses,
       createResponse({
         participantRows: [{
@@ -321,7 +321,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
       }]
     }));
 
-    expect(failure).toBeInstanceOf(BaileysCommunityCandidateCreatedResponseError);
+    expect(failure).toBeInstanceOf(CommunityCandidateCreatedResponseError);
     expect(failure).toMatchObject({
       created: {
         groupJid: '120363400000000001@g.us',
@@ -338,7 +338,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
       content: [createGroupNode(), { tag: 'provider_extension', attrs: { version: 2 } }]
     });
 
-    expect(failure).toBeInstanceOf(BaileysCommunityCandidateCreatedResponseError);
+    expect(failure).toBeInstanceOf(CommunityCandidateCreatedResponseError);
     expect(failure).toMatchObject({
       created: {
         groupJid: '120363400000000001@g.us',
@@ -361,7 +361,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
       }]
     }));
 
-    expect(failure).toBeInstanceOf(BaileysCommunityCandidateCreatedResponseError);
+    expect(failure).toBeInstanceOf(CommunityCandidateCreatedResponseError);
     expect(failure).toMatchObject({
       created: {
         groupJid: '120363400000000001@g.us',
@@ -381,7 +381,7 @@ describe('Baileys community candidate group-create protocol boundary', () => {
       content: [createGroupNode(), createGroupNode()]
     }]
   ])('rejects a strict response with %s', (_label, response) => {
-    expect(() => parseBaileysCommunityCandidateCreateResponse(
+    expect(() => parseCommunityCandidateCreateResponse(
       identityAddresses,
       response,
       expected()
@@ -400,7 +400,7 @@ function expected() {
 
 function parseFailure(response: unknown): unknown {
   try {
-    parseBaileysCommunityCandidateCreateResponse(
+    parseCommunityCandidateCreateResponse(
       identityAddresses,
       response,
       expected()

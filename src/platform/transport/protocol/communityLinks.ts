@@ -1,21 +1,26 @@
-import type { BinaryNode, GroupMetadata, GroupParticipant, WASocket } from '@whiskeysockets/baileys';
+import type { ProtocolNode as BinaryNode } from './protocolNode';
+import type {
+  ProtocolGroupMetadata as GroupMetadata,
+  ProtocolGroupParticipant as GroupParticipant,
+  ProtocolSocket
+} from './protocolSocket';
 import {
   groupParticipantIdentityEvidenceSchema,
   GroupParticipantIdentityCorrelationError,
   type GroupParticipantIdentityEvidence,
   type GroupParticipantIdentityObservation
-} from '../identity/groupParticipantIdentityEvidence';
-import type { IdentityAddressService } from '../identity/identityAddressService';
+} from '../../identity/groupParticipantIdentityEvidence';
+import type { IdentityAddressService } from '../../identity/identityAddressService';
 import {
   findTransportRateLimitError,
   normalizeStructuredTransportRateLimitError
-} from './transportErrors';
+} from '../transportErrors';
 
-export type BaileysCommunityMutationOperation = 'link' | 'unlink';
+export type CommunityMutationOperation = 'link' | 'unlink';
 
 type CommunityLinkSocket = Pick<
-  WASocket,
-  'generateMessageTag' | 'groupMetadata' | 'query' | 'user'
+  ProtocolSocket,
+  'generateMessageTag' | 'groupMetadata' | 'query' | 'user' | 'providerId'
 >;
 
 type ParticipantIdentityAuthority = Pick<
@@ -30,24 +35,24 @@ const UNLINK_GROUP_ROW_ERROR_CODES = new Set([400, 401, 404, 406, 429, 500, 530]
 const LINK_PARTICIPANT_ERROR_CODE = 403;
 const PENDING_INVITE_ALREADY_ABSENT_ERROR_CODE = 404;
 
-export interface BaileysCommunityParticipantFailure {
+export interface CommunityParticipantFailure {
   jid: string;
   errorCode: 403;
 }
 
-export interface BaileysCommunityMutationResult {
-  operation: BaileysCommunityMutationOperation;
+export interface CommunityMutationResult {
+  operation: CommunityMutationOperation;
   childGroupJid: string;
   parentCommunityJid: string;
-  participantFailures: readonly BaileysCommunityParticipantFailure[];
+  participantFailures: readonly CommunityParticipantFailure[];
 }
 
-export interface BaileysCommunityLinkedGroupsReadResult {
+export interface CommunityLinkedGroupsReadResult {
   parentCommunityJid: string;
   linkedGroupJids: readonly string[];
 }
 
-export type BaileysCommunityLinkProbeBlockerCode =
+export type CommunityLinkProbeBlockerCode =
   | 'connected_identity_unavailable'
   | 'child_metadata_unreadable'
   | 'child_metadata_mismatch'
@@ -62,12 +67,12 @@ export type BaileysCommunityLinkProbeBlockerCode =
   | 'parent_bot_not_participant'
   | 'parent_bot_not_admin';
 
-export interface BaileysCommunityLinkProbeBlocker {
-  code: BaileysCommunityLinkProbeBlockerCode;
+export interface CommunityLinkProbeBlocker {
+  code: CommunityLinkProbeBlockerCode;
   message: string;
 }
 
-export interface BaileysCommunityLinkGroupProbe {
+export interface CommunityLinkGroupProbe {
   requestedJid: string;
   observedJid: string | null;
   subject: string | null;
@@ -83,14 +88,14 @@ export interface BaileysCommunityLinkGroupProbe {
   metadataError: string | null;
 }
 
-export interface BaileysCommunityLinkReadiness {
+export interface CommunityLinkReadiness {
   observedAt: string;
   childGroupJid: string;
   parentCommunityJid: string;
   readyForMutation: boolean;
-  blockers: readonly BaileysCommunityLinkProbeBlocker[];
-  child: BaileysCommunityLinkGroupProbe;
-  parent: BaileysCommunityLinkGroupProbe;
+  blockers: readonly CommunityLinkProbeBlocker[];
+  child: CommunityLinkGroupProbe;
+  parent: CommunityLinkGroupProbe;
   expectedParticipantIdentities: readonly {
     identityId: string;
     evidenceDigest: string;
@@ -105,28 +110,28 @@ export interface BaileysCommunityLinkReadiness {
   parentMetadata?: GroupMetadata | undefined;
 }
 
-export type BaileysCommunityLinkReady = BaileysCommunityLinkReadiness & {
+export type CommunityLinkReady = CommunityLinkReadiness & {
   readyForMutation: true;
   childMetadata: GroupMetadata;
   parentMetadata: GroupMetadata;
 };
 
-export interface BaileysCommunitySubgroupCandidateParentReadiness {
+export interface CommunitySubgroupCandidateParentReadiness {
   observedAt: string;
   parentCommunityJid: string;
   readyForCreation: boolean;
-  blockers: readonly BaileysCommunityLinkProbeBlocker[];
-  parent: BaileysCommunityLinkGroupProbe;
+  blockers: readonly CommunityLinkProbeBlocker[];
+  parent: CommunityLinkGroupProbe;
   parentMetadata?: GroupMetadata | undefined;
 }
 
-export type BaileysCommunitySubgroupCandidateParentReady =
-  BaileysCommunitySubgroupCandidateParentReadiness & {
+export type CommunitySubgroupCandidateParentReady =
+  CommunitySubgroupCandidateParentReadiness & {
     readyForCreation: true;
     parentMetadata: GroupMetadata;
   };
 
-export interface BaileysPendingInviteV4ClearResult {
+export interface PendingInviteV4ClearResult {
   childGroupJid: string;
   participants: readonly {
     identityId: string;
@@ -136,41 +141,41 @@ export interface BaileysPendingInviteV4ClearResult {
   }[];
 }
 
-export interface BaileysPendingInviteV4ClearTarget {
+export interface PendingInviteV4ClearTarget {
   participantEvidence: GroupParticipantIdentityEvidence;
   requestedJid: string;
 }
 
-export class BaileysCommunityLinkPreconditionError extends Error {
-  readonly probe: BaileysCommunityLinkReadiness;
+export class CommunityLinkPreconditionError extends Error {
+  readonly probe: CommunityLinkReadiness;
 
-  constructor(probe: BaileysCommunityLinkReadiness) {
+  constructor(probe: CommunityLinkReadiness) {
     super(
       probe.blockers.length > 0
         ? probe.blockers.map((blocker) => blocker.message).join(' ')
-        : 'Baileys community link prerequisites were not established.'
+        : 'Community link prerequisites were not established.'
     );
-    this.name = 'BaileysCommunityLinkPreconditionError';
+    this.name = 'CommunityLinkPreconditionError';
     this.probe = probe;
   }
 }
 
-export class BaileysCommunitySubgroupCandidateParentPreconditionError extends Error {
-  readonly probe: BaileysCommunitySubgroupCandidateParentReadiness;
+export class CommunitySubgroupCandidateParentPreconditionError extends Error {
+  readonly probe: CommunitySubgroupCandidateParentReadiness;
 
-  constructor(probe: BaileysCommunitySubgroupCandidateParentReadiness) {
+  constructor(probe: CommunitySubgroupCandidateParentReadiness) {
     super(
       probe.blockers.length > 0
         ? probe.blockers.map((blocker) => blocker.message).join(' ')
-        : 'Baileys community parent prerequisites were not established before subgroup candidate creation.'
+        : 'Community parent prerequisites were not established before subgroup candidate creation.'
     );
-    this.name = 'BaileysCommunitySubgroupCandidateParentPreconditionError';
+    this.name = 'CommunitySubgroupCandidateParentPreconditionError';
     this.probe = probe;
   }
 }
 
-export class BaileysCommunityMutationRowError extends Error {
-  readonly operation: BaileysCommunityMutationOperation;
+export class CommunityMutationRowError extends Error {
+  readonly operation: CommunityMutationOperation;
   readonly childGroupJid: string;
   readonly parentCommunityJid: string;
   readonly statusCode: number;
@@ -178,7 +183,7 @@ export class BaileysCommunityMutationRowError extends Error {
   readonly participantJid: string | undefined;
 
   constructor(input: {
-    operation: BaileysCommunityMutationOperation;
+    operation: CommunityMutationOperation;
     childGroupJid: string;
     parentCommunityJid: string;
     statusCode: number;
@@ -191,7 +196,7 @@ export class BaileysCommunityMutationRowError extends Error {
       `under ${input.parentCommunityJid} with ${scope}-row error ${input.statusCode}` +
       `${input.participantJid ? ` for ${input.participantJid}` : ''}.`
     );
-    this.name = 'BaileysCommunityMutationRowError';
+    this.name = 'CommunityMutationRowError';
     this.operation = input.operation;
     this.childGroupJid = input.childGroupJid;
     this.parentCommunityJid = input.parentCommunityJid;
@@ -201,7 +206,7 @@ export class BaileysCommunityMutationRowError extends Error {
   }
 }
 
-export class BaileysPendingInviteV4ClearRowError extends Error {
+export class PendingInviteV4ClearRowError extends Error {
   readonly childGroupJid: string;
   readonly participantJid: string;
   readonly statusCode: number;
@@ -211,7 +216,7 @@ export class BaileysPendingInviteV4ClearRowError extends Error {
       `WhatsApp rejected pending invite-v4 revocation for ${participantJid} ` +
       `in ${childGroupJid} with participant-row error ${statusCode}.`
     );
-    this.name = 'BaileysPendingInviteV4ClearRowError';
+    this.name = 'PendingInviteV4ClearRowError';
     this.childGroupJid = childGroupJid;
     this.participantJid = participantJid;
     this.statusCode = statusCode;
@@ -224,28 +229,29 @@ export class BaileysPendingInviteV4ClearRowError extends Error {
  * helper reads its local IndexedDB. The probe reports that limitation instead of
  * substituting the unrelated membership-approval request list.
  */
-export async function probeBaileysCommunityLinkReadiness(
+export async function probeCommunityLinkReadiness(
   identityAddresses: ParticipantIdentityAuthority,
   socket: CommunityLinkSocket,
   childGroupJid: string,
   parentCommunityJid: string,
   expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = []
-): Promise<BaileysCommunityLinkReadiness> {
+): Promise<CommunityLinkReadiness> {
   assertGroupJid(childGroupJid, 'childGroupJid');
   assertGroupJid(parentCommunityJid, 'parentCommunityJid');
   if (childGroupJid === parentCommunityJid) {
     throw new Error('A WhatsApp community cannot be linked as its own child group.');
   }
   const expectedEvidence = parseDistinctParticipantEvidence(expectedParticipantEvidence);
-  const connectedEvidence = await resolveBaileysConnectedParticipantEvidence(
+  const connectedEvidence = await resolveConnectedParticipantEvidence(
     identityAddresses,
-    socket.user
+    socket.user,
+    socket.providerId
   ).catch(() => undefined);
-  const blockers: BaileysCommunityLinkProbeBlocker[] = [];
+  const blockers: CommunityLinkProbeBlocker[] = [];
   if (!connectedEvidence) {
     blockers.push({
       code: 'connected_identity_unavailable',
-      message: 'Baileys does not expose the connected account identity for community linking.'
+      message: 'The WhatsApp session does not expose the connected account identity for community linking.'
     });
   }
 
@@ -254,13 +260,13 @@ export async function probeBaileysCommunityLinkReadiness(
   if (childResult.status === 'rejected') {
     blockers.push({
       code: 'child_metadata_unreadable',
-      message: `Baileys could not read fresh child metadata for ${childGroupJid}: ${errorMessage(childResult.reason)}`
+      message: `Could not read fresh child metadata for ${childGroupJid}: ${errorMessage(childResult.reason)}`
     });
   } else {
     if (normalizedJid(childResult.value.id) !== childGroupJid) {
       blockers.push({
         code: 'child_metadata_mismatch',
-        message: `Baileys child metadata identified ${childResult.value.id || 'no group'}, not ${childGroupJid}.`
+        message: `Child metadata identified ${childResult.value.id || 'no group'}, not ${childGroupJid}.`
       });
     }
     if (childResult.value.isCommunity === true) {
@@ -277,17 +283,17 @@ export async function probeBaileysCommunityLinkReadiness(
       });
     }
     const childSelf = connectedEvidence
-      ? findBaileysParticipantByIdentityEvidence(identityAddresses, childResult.value, connectedEvidence)
+      ? findParticipantByIdentityEvidence(identityAddresses, childResult.value, connectedEvidence)
       : undefined;
     if (!childSelf) {
       blockers.push({
         code: 'child_bot_not_participant',
-        message: `The connected Baileys account is not a participant in child group ${childGroupJid}.`
+        message: `The connected account is not a participant in child group ${childGroupJid}.`
       });
     } else if (!participantIsAdmin(childSelf)) {
       blockers.push({
         code: 'child_bot_not_admin',
-        message: `The connected Baileys account is not an admin of child group ${childGroupJid}.`
+        message: `The connected account is not an admin of child group ${childGroupJid}.`
       });
     }
   }
@@ -297,13 +303,13 @@ export async function probeBaileysCommunityLinkReadiness(
   if (parentResult.status === 'rejected') {
     blockers.push({
       code: 'parent_metadata_unreadable',
-      message: `Baileys could not read fresh parent metadata for ${parentCommunityJid}: ${errorMessage(parentResult.reason)}`
+      message: `Could not read fresh parent metadata for ${parentCommunityJid}: ${errorMessage(parentResult.reason)}`
     });
   } else {
     if (normalizedJid(parentResult.value.id) !== parentCommunityJid) {
       blockers.push({
         code: 'parent_metadata_mismatch',
-        message: `Baileys parent metadata identified ${parentResult.value.id || 'no group'}, not ${parentCommunityJid}.`
+        message: `Parent metadata identified ${parentResult.value.id || 'no group'}, not ${parentCommunityJid}.`
       });
     }
     if (parentResult.value.isCommunity !== true) {
@@ -313,17 +319,17 @@ export async function probeBaileysCommunityLinkReadiness(
       });
     }
     const parentSelf = connectedEvidence
-      ? findBaileysParticipantByIdentityEvidence(identityAddresses, parentResult.value, connectedEvidence)
+      ? findParticipantByIdentityEvidence(identityAddresses, parentResult.value, connectedEvidence)
       : undefined;
     if (!parentSelf) {
       blockers.push({
         code: 'parent_bot_not_participant',
-        message: `The connected Baileys account is not a participant in parent community ${parentCommunityJid}.`
+        message: `The connected account is not a participant in parent community ${parentCommunityJid}.`
       });
     } else if (!participantIsAdmin(parentSelf)) {
       blockers.push({
         code: 'parent_bot_not_admin',
-        message: `The connected Baileys account is not an admin of parent community ${parentCommunityJid}.`
+        message: `The connected account is not an admin of parent community ${parentCommunityJid}.`
       });
     }
   }
@@ -368,14 +374,14 @@ export async function probeBaileysCommunityLinkReadiness(
   };
 }
 
-export async function assertBaileysCommunityLinkReadiness(
+export async function assertCommunityLinkReadiness(
   identityAddresses: ParticipantIdentityAuthority,
   socket: CommunityLinkSocket,
   childGroupJid: string,
   parentCommunityJid: string,
   expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = []
-): Promise<BaileysCommunityLinkReady> {
-  const probe = await probeBaileysCommunityLinkReadiness(
+): Promise<CommunityLinkReady> {
+  const probe = await probeCommunityLinkReadiness(
     identityAddresses,
     socket,
     childGroupJid,
@@ -383,9 +389,9 @@ export async function assertBaileysCommunityLinkReadiness(
     expectedParticipantEvidence
   );
   if (!probe.readyForMutation || !probe.childMetadata || !probe.parentMetadata) {
-    throw new BaileysCommunityLinkPreconditionError(probe);
+    throw new CommunityLinkPreconditionError(probe);
   }
-  return probe as BaileysCommunityLinkReady;
+  return probe as CommunityLinkReady;
 }
 
 /**
@@ -393,21 +399,22 @@ export async function assertBaileysCommunityLinkReadiness(
  * atomic community subgroup create. This prevents an invalid/stale parent
  * decision from producing a child under the wrong community.
  */
-export async function assertBaileysCommunitySubgroupCandidateParentReadiness(
+export async function assertCommunitySubgroupCandidateParentReadiness(
   identityAddresses: ParticipantIdentityAuthority,
   socket: CommunityLinkSocket,
   parentCommunityJid: string
-): Promise<BaileysCommunitySubgroupCandidateParentReady> {
+): Promise<CommunitySubgroupCandidateParentReady> {
   assertGroupJid(parentCommunityJid, 'parentCommunityJid');
-  const connectedEvidence = await resolveBaileysConnectedParticipantEvidence(
+  const connectedEvidence = await resolveConnectedParticipantEvidence(
     identityAddresses,
-    socket.user
+    socket.user,
+    socket.providerId
   ).catch(() => undefined);
-  const blockers: BaileysCommunityLinkProbeBlocker[] = [];
+  const blockers: CommunityLinkProbeBlocker[] = [];
   if (!connectedEvidence) {
     blockers.push({
       code: 'connected_identity_unavailable',
-      message: 'Baileys does not expose the connected account identity for subgroup candidate creation.'
+      message: 'The WhatsApp session does not expose the connected account identity for subgroup candidate creation.'
     });
   }
   const parentResult = await settledMetadata(socket, parentCommunityJid);
@@ -415,13 +422,13 @@ export async function assertBaileysCommunitySubgroupCandidateParentReadiness(
   if (parentResult.status === 'rejected') {
     blockers.push({
       code: 'parent_metadata_unreadable',
-      message: `Baileys could not read fresh parent metadata for ${parentCommunityJid}: ${errorMessage(parentResult.reason)}`
+      message: `Could not read fresh parent metadata for ${parentCommunityJid}: ${errorMessage(parentResult.reason)}`
     });
   } else {
     if (normalizedJid(parentResult.value.id) !== parentCommunityJid) {
       blockers.push({
         code: 'parent_metadata_mismatch',
-        message: `Baileys parent metadata identified ${parentResult.value.id || 'no group'}, not ${parentCommunityJid}.`
+        message: `Parent metadata identified ${parentResult.value.id || 'no group'}, not ${parentCommunityJid}.`
       });
     }
     if (parentResult.value.isCommunity !== true) {
@@ -431,21 +438,21 @@ export async function assertBaileysCommunitySubgroupCandidateParentReadiness(
       });
     }
     const parentSelf = connectedEvidence
-      ? findBaileysParticipantByIdentityEvidence(identityAddresses, parentResult.value, connectedEvidence)
+      ? findParticipantByIdentityEvidence(identityAddresses, parentResult.value, connectedEvidence)
       : undefined;
     if (!parentSelf) {
       blockers.push({
         code: 'parent_bot_not_participant',
-        message: `The connected Baileys account is not a participant in parent community ${parentCommunityJid}.`
+        message: `The connected account is not a participant in parent community ${parentCommunityJid}.`
       });
     } else if (!participantIsAdmin(parentSelf)) {
       blockers.push({
         code: 'parent_bot_not_admin',
-        message: `The connected Baileys account is not an admin of parent community ${parentCommunityJid}.`
+        message: `The connected account is not an admin of parent community ${parentCommunityJid}.`
       });
     }
   }
-  const probe: BaileysCommunitySubgroupCandidateParentReadiness = {
+  const probe: CommunitySubgroupCandidateParentReadiness = {
     observedAt: new Date().toISOString(),
     parentCommunityJid,
     readyForCreation: blockers.length === 0,
@@ -454,18 +461,18 @@ export async function assertBaileysCommunitySubgroupCandidateParentReadiness(
     ...(parentResult.status === 'fulfilled' ? { parentMetadata: parentResult.value } : {})
   };
   if (!probe.readyForCreation || !probe.parentMetadata) {
-    throw new BaileysCommunitySubgroupCandidateParentPreconditionError(probe);
+    throw new CommunitySubgroupCandidateParentPreconditionError(probe);
   }
-  return probe as BaileysCommunitySubgroupCandidateParentReady;
+  return probe as CommunitySubgroupCandidateParentReady;
 }
 
-export async function clearBaileysPendingInviteV4ForParticipants(
+export async function clearPendingInviteV4ForParticipants(
   identityAddresses: ParticipantIdentityAuthority,
   socket: CommunityLinkSocket,
   childGroupJid: string,
   participantEvidence: readonly GroupParticipantIdentityEvidence[]
-): Promise<BaileysPendingInviteV4ClearResult> {
-  return clearBaileysPendingInviteV4ForTargets(
+): Promise<PendingInviteV4ClearResult> {
+  return clearPendingInviteV4ForTargets(
     identityAddresses,
     socket,
     childGroupJid,
@@ -476,12 +483,12 @@ export async function clearBaileysPendingInviteV4ForParticipants(
   );
 }
 
-export async function clearBaileysPendingInviteV4ForTargets(
+export async function clearPendingInviteV4ForTargets(
   identityAddresses: ParticipantIdentityAuthority,
   socket: CommunityLinkSocket,
   childGroupJid: string,
-  targets: readonly BaileysPendingInviteV4ClearTarget[]
-): Promise<BaileysPendingInviteV4ClearResult> {
+  targets: readonly PendingInviteV4ClearTarget[]
+): Promise<PendingInviteV4ClearResult> {
   assertGroupJid(childGroupJid, 'childGroupJid');
   const expectedTargets = parseDistinctPendingInviteV4Targets(identityAddresses, targets);
   if (expectedTargets.length === 0) {
@@ -489,39 +496,39 @@ export async function clearBaileysPendingInviteV4ForTargets(
   }
   const requestedJids = expectedTargets.map((target) => target.requestedJid);
   const requestId = requiredRequestId(socket.generateMessageTag());
-  const response = await socket.query(buildBaileysPendingInviteV4ClearIq({
+  const response = await socket.query(buildPendingInviteV4ClearIq({
     requestId,
     childGroupJid,
     participantJids: requestedJids
   }));
-  return parseBaileysPendingInviteV4ClearResponse(identityAddresses, response, {
+  return parsePendingInviteV4ClearResponse(identityAddresses, response, {
     requestId,
     childGroupJid,
     targets: expectedTargets
   });
 }
 
-export async function mutateBaileysCommunityGroup(
+export async function mutateCommunityGroup(
   socket: CommunityLinkSocket,
-  operation: BaileysCommunityMutationOperation,
+  operation: CommunityMutationOperation,
   childGroupJid: string,
   parentCommunityJid: string,
   hidden = false
-): Promise<BaileysCommunityMutationResult> {
+): Promise<CommunityMutationResult> {
   assertGroupJid(childGroupJid, 'childGroupJid');
   assertGroupJid(parentCommunityJid, 'parentCommunityJid');
   if (childGroupJid === parentCommunityJid) {
     throw new Error('A WhatsApp community cannot be mutated as its own child group.');
   }
   const requestId = requiredRequestId(socket.generateMessageTag());
-  const response = await socket.query(buildBaileysCommunityMutationIq({
+  const response = await socket.query(buildCommunityMutationIq({
     requestId,
     operation,
     childGroupJid,
     parentCommunityJid,
     hidden
   }));
-  return parseBaileysCommunityMutationResponse(response, {
+  return parseCommunityMutationResponse(response, {
     requestId,
     operation,
     childGroupJid,
@@ -529,23 +536,23 @@ export async function mutateBaileysCommunityGroup(
   });
 }
 
-export async function fetchBaileysCommunityLinkedGroupJids(
+export async function fetchCommunityLinkedGroupJids(
   socket: CommunityLinkSocket,
   parentCommunityJid: string
-): Promise<BaileysCommunityLinkedGroupsReadResult> {
+): Promise<CommunityLinkedGroupsReadResult> {
   assertGroupJid(parentCommunityJid, 'parentCommunityJid');
   const requestId = requiredRequestId(socket.generateMessageTag());
-  const response = await socket.query(buildBaileysCommunityLinkedGroupsReadIq({
+  const response = await socket.query(buildCommunityLinkedGroupsReadIq({
     requestId,
     parentCommunityJid
   }));
-  return parseBaileysCommunityLinkedGroupsReadResponse(response, {
+  return parseCommunityLinkedGroupsReadResponse(response, {
     requestId,
     parentCommunityJid
   });
 }
 
-export function buildBaileysCommunityLinkedGroupsReadIq(input: {
+export function buildCommunityLinkedGroupsReadIq(input: {
   requestId: string;
   parentCommunityJid: string;
 }): BinaryNode {
@@ -563,13 +570,13 @@ export function buildBaileysCommunityLinkedGroupsReadIq(input: {
   };
 }
 
-export function parseBaileysCommunityLinkedGroupsReadResponse(
+export function parseCommunityLinkedGroupsReadResponse(
   value: unknown,
   expected: {
     requestId: string;
     parentCommunityJid: string;
   }
-): BaileysCommunityLinkedGroupsReadResult {
+): CommunityLinkedGroupsReadResult {
   assertRequestId(expected.requestId);
   assertGroupJid(expected.parentCommunityJid, 'parentCommunityJid');
   const response = correlatedResultIq(
@@ -622,9 +629,9 @@ export function parseBaileysCommunityLinkedGroupsReadResponse(
   };
 }
 
-export function buildBaileysCommunityMutationIq(input: {
+export function buildCommunityMutationIq(input: {
   requestId: string;
-  operation: BaileysCommunityMutationOperation;
+  operation: CommunityMutationOperation;
   childGroupJid: string;
   parentCommunityJid: string;
   hidden?: boolean | undefined;
@@ -661,15 +668,15 @@ export function buildBaileysCommunityMutationIq(input: {
   };
 }
 
-export function parseBaileysCommunityMutationResponse(
+export function parseCommunityMutationResponse(
   value: unknown,
   expected: {
     requestId: string;
-    operation: BaileysCommunityMutationOperation;
+    operation: CommunityMutationOperation;
     childGroupJid: string;
     parentCommunityJid: string;
   }
-): BaileysCommunityMutationResult {
+): CommunityMutationResult {
   assertRequestId(expected.requestId);
   assertGroupJid(expected.childGroupJid, 'childGroupJid');
   assertGroupJid(expected.parentCommunityJid, 'parentCommunityJid');
@@ -720,7 +727,7 @@ export function parseBaileysCommunityMutationResponse(
         `WhatsApp community ${expected.operation} returned unknown group-row error ${statusCode}.`
       );
     }
-    throw new BaileysCommunityMutationRowError({
+    throw new CommunityMutationRowError({
       operation: expected.operation,
       childGroupJid: expected.childGroupJid,
       parentCommunityJid: expected.parentCommunityJid,
@@ -739,7 +746,7 @@ export function parseBaileysCommunityMutationResponse(
   };
 }
 
-export function buildBaileysPendingInviteV4ClearIq(input: {
+export function buildPendingInviteV4ClearIq(input: {
   requestId: string;
   childGroupJid: string;
   participantJids: readonly string[];
@@ -772,15 +779,15 @@ export function buildBaileysPendingInviteV4ClearIq(input: {
   };
 }
 
-export function parseBaileysPendingInviteV4ClearResponse(
+export function parsePendingInviteV4ClearResponse(
   identityAddresses: ParticipantIdentityAuthority,
   value: unknown,
   expected: {
     requestId: string;
     childGroupJid: string;
-    targets: readonly BaileysPendingInviteV4ClearTarget[];
+    targets: readonly PendingInviteV4ClearTarget[];
   }
-): BaileysPendingInviteV4ClearResult {
+): PendingInviteV4ClearResult {
   assertRequestId(expected.requestId);
   assertGroupJid(expected.childGroupJid, 'childGroupJid');
   const expectedTargets = parseDistinctPendingInviteV4Targets(identityAddresses, expected.targets);
@@ -834,7 +841,7 @@ export function parseBaileysPendingInviteV4ClearResponse(
     }
     const statusCode = strictStatusCode(error, 'pending invite-v4 revoke participant row');
     if (statusCode !== PENDING_INVITE_ALREADY_ABSENT_ERROR_CODE) {
-      throw new BaileysPendingInviteV4ClearRowError(expected.childGroupJid, jid, statusCode);
+      throw new PendingInviteV4ClearRowError(expected.childGroupJid, jid, statusCode);
     }
     statuses.set(matchedEvidence.identityId, { status: 'already_absent', observed });
   }
@@ -854,22 +861,22 @@ export function parseBaileysPendingInviteV4ClearResponse(
   };
 }
 
-export function isBaileysCommunityMutationRowError(
+export function isCommunityMutationRowError(
   error: unknown
-): error is BaileysCommunityMutationRowError {
-  return error instanceof BaileysCommunityMutationRowError;
+): error is CommunityMutationRowError {
+  return error instanceof CommunityMutationRowError;
 }
 
-export function isBaileysPendingInviteV4ClearRowError(
+export function isPendingInviteV4ClearRowError(
   error: unknown
-): error is BaileysPendingInviteV4ClearRowError {
-  return error instanceof BaileysPendingInviteV4ClearRowError;
+): error is PendingInviteV4ClearRowError {
+  return error instanceof PendingInviteV4ClearRowError;
 }
 
-export function isBaileysCommunityLinkPreconditionError(
+export function isCommunityLinkPreconditionError(
   error: unknown
-): error is BaileysCommunityLinkPreconditionError {
-  return error instanceof BaileysCommunityLinkPreconditionError;
+): error is CommunityLinkPreconditionError {
+  return error instanceof CommunityLinkPreconditionError;
 }
 
 function linkResultGroup(response: BinaryNode): BinaryNode {
@@ -895,12 +902,12 @@ function unlinkResultGroup(response: BinaryNode): BinaryNode {
 function parseLinkParticipantFailures(
   group: BinaryNode,
   expected: {
-    operation: BaileysCommunityMutationOperation;
+    operation: CommunityMutationOperation;
     childGroupJid: string;
     parentCommunityJid: string;
   }
-): BaileysCommunityParticipantFailure[] {
-  const failures: BaileysCommunityParticipantFailure[] = [];
+): CommunityParticipantFailure[] {
+  const failures: CommunityParticipantFailure[] = [];
   for (const child of nodeChildren(group, 'community link group result')) {
     if (child.tag === 'hidden_group') {
       assertNoAttributes(child, 'community link hidden_group result');
@@ -920,7 +927,7 @@ function parseLinkParticipantFailures(
       'community link participant failure'
     );
     if (errorCode === 429) {
-      throw new BaileysCommunityMutationRowError({
+      throw new CommunityMutationRowError({
         operation: expected.operation,
         childGroupJid: expected.childGroupJid,
         parentCommunityJid: expected.parentCommunityJid,
@@ -940,7 +947,7 @@ function parseLinkParticipantFailures(
   return failures;
 }
 
-function parseUnlinkChildren(group: BinaryNode): readonly BaileysCommunityParticipantFailure[] {
+function parseUnlinkChildren(group: BinaryNode): readonly CommunityParticipantFailure[] {
   if (nodeChildren(group, 'community unlink group result').length !== 0) {
     throw new Error('WhatsApp community unlink result returned unexpected child metadata.');
   }
@@ -955,7 +962,7 @@ async function settledMetadata(
     return { status: 'fulfilled', value: await socket.groupMetadata(jid) };
   } catch (reason) {
     const normalized = normalizeStructuredTransportRateLimitError(reason, {
-      providerId: 'baileys',
+      providerId: socket.providerId,
       method: 'communityMetadataRead',
       outcome: 'rejected'
     });
@@ -971,7 +978,7 @@ function groupProbe(
   requestedJid: string,
   result: PromiseSettledResult<GroupMetadata>,
   connectedEvidence: GroupParticipantIdentityEvidence | undefined
-): BaileysCommunityLinkGroupProbe {
+): CommunityLinkGroupProbe {
   if (result.status === 'rejected') {
     return {
       requestedJid,
@@ -991,7 +998,7 @@ function groupProbe(
   }
   const metadata = result.value;
   const self = connectedEvidence
-    ? findBaileysParticipantByIdentityEvidence(identityAddresses, metadata, connectedEvidence)
+    ? findParticipantByIdentityEvidence(identityAddresses, metadata, connectedEvidence)
     : undefined;
   return {
     requestedJid,
@@ -1026,7 +1033,7 @@ function parseDistinctParticipantEvidence(
     if (baileysTargets.has(value.providerTargets.baileys)) {
       throw new GroupParticipantIdentityCorrelationError(
         'ambiguous_alias',
-        `Baileys participant target ${value.providerTargets.baileys} belongs to multiple authoritative identities.`
+        `Participant target ${value.providerTargets.baileys} belongs to multiple authoritative identities.`
       );
     }
     identityIds.add(value.identityId);
@@ -1037,8 +1044,8 @@ function parseDistinctParticipantEvidence(
 
 function parseDistinctPendingInviteV4Targets(
   identityAddresses: ParticipantIdentityAuthority,
-  values: readonly BaileysPendingInviteV4ClearTarget[]
-): BaileysPendingInviteV4ClearTarget[] {
+  values: readonly PendingInviteV4ClearTarget[]
+): PendingInviteV4ClearTarget[] {
   const evidence = parseDistinctParticipantEvidence(
     values.map((value) => value.participantEvidence)
   );
@@ -1120,24 +1127,25 @@ function observedParticipantIdentity(
   };
 }
 
-export async function resolveBaileysConnectedParticipantEvidence(
+export async function resolveConnectedParticipantEvidence(
   identityAddresses: ParticipantIdentityAuthority,
-  contact: { id?: string | undefined; lid?: string | undefined; phoneNumber?: string | undefined } | undefined
+  contact: { id?: string | undefined; lid?: string | undefined; phoneNumber?: string | undefined } | undefined,
+  providerId: ProtocolSocket['providerId']
 ): Promise<GroupParticipantIdentityEvidence> {
   const observation = connectedParticipantIdentityObservation(contact);
-  const resolved = await identityAddresses.resolveStableIdentity(observation.jid, 'baileys');
+  const resolved = await identityAddresses.resolveStableIdentity(observation.jid, providerId);
   const evidence = await identityAddresses.resolveGroupParticipantEvidenceByIdentityId(resolved.identityId);
   const matched = identityAddresses.correlateGroupParticipantEvidence([evidence], observation);
   if (matched.identityId !== resolved.identityId) {
     throw new GroupParticipantIdentityCorrelationError(
       'contradictory_aliases',
-      `Connected Baileys participant aliases resolved to conflicting identity ${matched.identityId}.`
+      `Connected participant aliases resolved to conflicting identity ${matched.identityId}.`
     );
   }
   return evidence;
 }
 
-export function findBaileysParticipantByIdentityEvidence(
+export function findParticipantByIdentityEvidence(
   identityAddresses: ParticipantIdentityAuthority,
   metadata: GroupMetadata,
   evidence: GroupParticipantIdentityEvidence
@@ -1184,14 +1192,14 @@ function connectedParticipantIdentityObservation(
   contact: { id?: string | undefined; lid?: string | undefined; phoneNumber?: string | undefined } | undefined
 ): GroupParticipantIdentityObservation {
   const jid = normalizedJid(contact?.id ?? contact?.phoneNumber ?? contact?.lid);
-  assertNumericUserJid(jid, 'connected Baileys participant JID');
+  assertNumericUserJid(jid, 'connected participant JID');
   const lid = normalizedJid(contact?.lid);
   if (lid && !/^\d+@lid$/.test(lid)) {
-    throw new Error('Connected Baileys participant lid must be an exact numeric LID JID.');
+    throw new Error('Connected participant lid must be an exact numeric LID JID.');
   }
   const phoneNumber = normalizedJid(contact?.phoneNumber);
   if (phoneNumber) {
-    assertPhoneNumberJid(phoneNumber, 'connected Baileys participant phoneNumber');
+    assertPhoneNumberJid(phoneNumber, 'connected participant phoneNumber');
   }
   return {
     jid,
@@ -1305,7 +1313,7 @@ function requiredRequestId(value: string): string {
 
 function assertRequestId(value: string): void {
   if (!value.trim()) {
-    throw new Error('Baileys community operation requires a non-empty IQ request id.');
+    throw new Error('Community operation requires a non-empty IQ request id.');
   }
 }
 

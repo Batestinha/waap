@@ -99,34 +99,37 @@ import type {
 } from './transportTypes';
 import { quotedMessageIdFromQuotePolicy } from './transportTypes';
 import {
-  assertBaileysCommunityLinkReadiness,
-  assertBaileysCommunitySubgroupCandidateParentReadiness,
-  clearBaileysPendingInviteV4ForParticipants,
-  clearBaileysPendingInviteV4ForTargets,
-  findBaileysParticipantByIdentityEvidence,
-  fetchBaileysCommunityLinkedGroupJids,
-  isBaileysCommunityLinkPreconditionError,
-  isBaileysCommunityMutationRowError,
-  isBaileysPendingInviteV4ClearRowError,
-  mutateBaileysCommunityGroup,
-  probeBaileysCommunityLinkReadiness,
-  resolveBaileysConnectedParticipantEvidence,
-  type BaileysCommunityMutationOperation,
-  type BaileysCommunityLinkReady
-} from './baileysCommunityLinks';
+  assertCommunityLinkReadiness,
+  assertCommunitySubgroupCandidateParentReadiness,
+  clearPendingInviteV4ForParticipants,
+  clearPendingInviteV4ForTargets,
+  findParticipantByIdentityEvidence,
+  fetchCommunityLinkedGroupJids,
+  isCommunityLinkPreconditionError,
+  isCommunityMutationRowError,
+  isPendingInviteV4ClearRowError,
+  mutateCommunityGroup,
+  probeCommunityLinkReadiness,
+  resolveConnectedParticipantEvidence,
+  type CommunityMutationOperation,
+  type CommunityLinkReady
+} from './protocol/communityLinks';
 import {
-  listBaileysCommunityGroupSuggestions,
-  rejectBaileysCommunityGroupSuggestion,
-  mutateBaileysCommunitySuggestion
-} from './baileysCommunitySuggestions';
+  listCommunityGroupSuggestions,
+  rejectCommunityGroupSuggestion,
+  mutateCommunitySuggestion
+} from './protocol/communitySuggestions';
 import {
-  BaileysCommunityCandidateCreatedResponseError,
-  buildBaileysCommunityCandidateCreateIq,
-  parseBaileysCommunityCandidateCreateResponse,
-  type BaileysCommunityCandidateCreateResult,
-  type BaileysCommunityCandidateCreatedEnvelope
-} from './baileysCommunityCandidateCreate';
+  CommunityCandidateCreatedResponseError,
+  buildCommunityCandidateCreateIq,
+  parseCommunityCandidateCreateResponse,
+  type CommunityCandidateCreateResult,
+  type CommunityCandidateCreatedEnvelope
+} from './protocol/communityCandidateCreate';
 import { readBaileysTrustedContactPrivacyToken } from './baileysTrustedContactToken';
+import { baileysProtocolSocket, rawBaileysSocket } from './baileysProtocolSocket';
+import { CommunityOperations } from './protocol/communityOperations';
+import { COMMUNITY_MUTATION_LEDGER_FILENAME, fileCommunityMutationLedgerStore } from './protocol/communityLedgerStores';
 import type { GroupHistoryReaders, ReadLinkedGroupHistory } from './baileysGroupHistorySource';
 import { sendBaileysGroupHistory } from './baileysGroupHistorySender';
 import { canSendAddedGroupHistory } from './baileysGroupHistory';
@@ -246,7 +249,7 @@ type BaileysCommunityLinkObservationState =
   | 'unreadable';
 
 interface BaileysCommunityMutationLedgerEntry {
-  operation: BaileysCommunityMutationOperation;
+  operation: CommunityMutationOperation;
   childGroupJid: string;
   parentCommunityJid: string;
   state: BaileysCommunityMutationLedgerState;
@@ -308,8 +311,7 @@ export class BaileysAdapter implements TransportAdapter {
   private readonly messages = new Map<string, WAMessage>();
   private readonly groupHistoryReaders: GroupHistoryReaders;
   private readonly chatMessages = new Map<string, WAMessage[]>();
-  private communityMutationTail: Promise<void> = Promise.resolve();
-  private communityMutationLedger: Map<string, BaileysCommunityMutationLedgerEntry> | undefined;
+  private readonly community: CommunityOperations;
 
   constructor(
     private readonly config: AppConfig,
@@ -321,6 +323,24 @@ export class BaileysAdapter implements TransportAdapter {
     this.configuredPasskeySigner = options.signPasskeyAssertion;
     this.identityAddresses = options.identityAddresses;
     this.nativeGroupMutations = options.nativeGroupMutationPacer ?? new NativeGroupMutationPacer();
+    this.community = new CommunityOperations({
+      providerId: 'baileys',
+      lifecycleGeneration: () => this.lifecycleGeneration,
+      isRunning: () => this.running,
+      requireReadySocket: async () => baileysProtocolSocket(await this.requireReadySocket()),
+      isCurrentSocket: (socket) => this.ready && this.socket !== undefined && rawBaileysSocket(socket) === this.socket,
+      identityAuthority: () => this.requireParticipantIdentityAuthority(),
+      rememberGroups: (groups) => this.rememberGroups(groups as unknown as readonly Partial<GroupMetadata>[]),
+      runNativeGroupMutation: (operation) => this.nativeGroupMutations.run(operation),
+      readTrustedContactPrivacyToken: async (socket, evidence) => {
+        const raw = rawBaileysSocket(socket);
+        if (!raw) {
+          throw new Error('The community operation socket is not a Baileys session.');
+        }
+        return readBaileysTrustedContactPrivacyToken(raw, evidence);
+      },
+      ledgerStore: fileCommunityMutationLedgerStore(() => join(this.authPath, COMMUNITY_MUTATION_LEDGER_FILENAME))
+    });
   }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
@@ -463,7 +483,7 @@ export class BaileysAdapter implements TransportAdapter {
 
   private async shutdownSocketLifecycle(logoutReason?: string): Promise<void> {
     const reconnect = this.reconnectInFlight;
-    const communityMutations = this.communityMutationTail;
+    const communityMutations = this.community.pendingMutations();
     this.running = false;
     this.lifecycleGeneration += 1;
     this.clearReconnectTimer();
@@ -778,27 +798,69 @@ export class BaileysAdapter implements TransportAdapter {
     };
   }
 
-  async operateCommunitySuggestions(communityJid: string, hintGroupJid: string, operation: CommunitySuggestionOperation): Promise<unknown> {
-    return this.serializeCommunityMutation(async () => {
-      const socket = await this.requireReadySocket();
-      return this.nativeGroupMutations.run(() => mutateBaileysCommunitySuggestion(socket, communityJid, hintGroupJid, operation));
-    });
+  operateCommunitySuggestions(communityJid: string, hintGroupJid: string, operation: CommunitySuggestionOperation): Promise<unknown> {
+    return this.community.operateCommunitySuggestions(communityJid, hintGroupJid, operation);
   }
 
-  async listCommunityGroupSuggestions(
-    communityJid: string,
-    joinedSubgroupHintJid: string
-  ): Promise<CommunityGroupSuggestion[]> {
-    const socket = await this.requireReadySocket();
-    return listBaileysCommunityGroupSuggestions(socket, communityJid, joinedSubgroupHintJid);
+  listCommunityGroupSuggestions(communityJid: string, joinedSubgroupHintJid: string): Promise<CommunityGroupSuggestion[]> {
+    return this.community.listCommunityGroupSuggestions(communityJid, joinedSubgroupHintJid);
   }
 
-  async rejectCommunityGroupSuggestion(
+  rejectCommunityGroupSuggestion(
     suggestion: CommunityGroupSuggestion,
     joinedSubgroupHintJid: string
   ): Promise<CommunityGroupSuggestionRejectionResult> {
-    const socket = await this.requireReadySocket();
-    return rejectBaileysCommunityGroupSuggestion(socket, suggestion, joinedSubgroupHintJid);
+    return this.community.rejectCommunityGroupSuggestion(suggestion, joinedSubgroupHintJid);
+  }
+
+  createCommunitySubgroupCandidate(
+    title: string,
+    parentCommunityJid: string,
+    creatorEvidenceInput: GroupParticipantIdentityEvidence,
+    membershipApprovalMode = false,
+    options: { hidden?: boolean | undefined } = {}
+  ): Promise<CreatedCommunitySubgroupCandidate> {
+    return this.community.createCommunitySubgroupCandidate(
+      title, parentCommunityJid, creatorEvidenceInput, membershipApprovalMode, options
+    );
+  }
+
+  probeCommunitySubgroupLink(
+    childGroupJid: string,
+    parentCommunityJid: string,
+    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = []
+  ) {
+    return this.community.probeCommunitySubgroupLink(childGroupJid, parentCommunityJid, expectedParticipantEvidence);
+  }
+
+  rearmNeverAttemptedCommunitySubgroupLink(
+    childGroupJid: string,
+    parentCommunityJid: string
+  ): Promise<CommunitySubgroupLinkRearmResult> {
+    return this.community.rearmNeverAttemptedCommunitySubgroupLink(childGroupJid, parentCommunityJid);
+  }
+
+  clearCommunityPendingInviteV4Participants(
+    childGroupJid: string,
+    participantEvidence: readonly GroupParticipantIdentityEvidence[]
+  ): Promise<CommunityPendingInviteV4ClearResult> {
+    return this.community.clearCommunityPendingInviteV4Participants(childGroupJid, participantEvidence);
+  }
+
+  linkCommunityGroup(
+    childGroupJid: string,
+    parentCommunityJid: string,
+    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = [],
+    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = [],
+    options: CommunitySubgroupLinkOptions = {}
+  ): Promise<void> {
+    return this.community.linkCommunityGroup(
+      childGroupJid, parentCommunityJid, expectedParticipantEvidence, pendingInviteV4ProviderEvidence, options
+    );
+  }
+
+  unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
+    return this.community.unlinkCommunityGroup(childGroupJid, parentCommunityJid);
   }
 
   async getKnownContacts(): Promise<KnownContact[]> {
@@ -834,319 +896,6 @@ export class BaileysAdapter implements TransportAdapter {
     }
     this.rememberGroups([created]);
     return createdGroupResult(created, title, participantJids);
-  }
-
-  async createCommunitySubgroupCandidate(
-    title: string,
-    parentCommunityJid: string,
-    creatorEvidenceInput: GroupParticipantIdentityEvidence,
-    membershipApprovalMode = false,
-    options: { hidden?: boolean | undefined } = {}
-  ): Promise<CreatedCommunitySubgroupCandidate> {
-    const operationGeneration = this.lifecycleGeneration;
-    return this.serializeCommunityMutation(async () => {
-      let parentJid: string;
-      let creatorEvidence: GroupParticipantIdentityEvidence;
-      try {
-        parentJid = requireBaileysGroupJid(parentCommunityJid);
-        creatorEvidence = groupParticipantIdentityEvidenceSchema.parse(creatorEvidenceInput);
-        requireBaileysGroupParticipantJid(creatorEvidence.providerTargets.baileys);
-      } catch (error) {
-        throw communitySubgroupPreCreateError({
-          title,
-          participantCount: 1,
-          parentCommunityJid,
-          phase: 'validate_request',
-          certainty: 'not_created',
-          error
-        });
-      }
-      let socket: WASocket;
-      try {
-        this.assertCommunityMutationGeneration(operationGeneration);
-        socket = await this.requireReadySocket();
-        this.assertCommunityMutationGeneration(operationGeneration);
-      } catch (error) {
-        throw communitySubgroupPreCreateError({
-          title,
-          participantCount: 1,
-          parentCommunityJid: parentJid,
-          phase: 'require_provider',
-          certainty: 'not_created',
-          error
-        });
-      }
-      try {
-        const parentReadiness = await assertBaileysCommunitySubgroupCandidateParentReadiness(
-          this.requireParticipantIdentityAuthority(),
-          socket,
-          parentJid
-        );
-        this.assertCommunityMutationGeneration(operationGeneration);
-        if (socket !== this.socket || !this.ready) {
-          throw this.communityMutationGenerationError(operationGeneration);
-        }
-        this.rememberGroups([parentReadiness.parentMetadata]);
-      } catch (error) {
-        throw communitySubgroupPreCreateError({
-          title,
-          participantCount: 1,
-          parentCommunityJid: parentJid,
-          phase: 'validate_parent',
-          certainty: 'not_created',
-          error
-        });
-      }
-      let createRequest: ReturnType<typeof buildBaileysCommunityCandidateCreateIq>;
-      let createRequestId: string;
-      try {
-        // WhatsApp adds the connected bot implicitly. The one explicit
-        // participant is the initiating event/command creator; all remaining
-        // attendees are reconciled best-effort after the atomic parent link.
-        // This first-class raw boundary preserves the creator's exact
-        // participant result and supplies the IAS-authorized trusted-contact
-        // token when Baileys has one; generic communityCreateGroup drops both
-        // pieces of evidence.
-        this.assertCommunityMutationGeneration(operationGeneration);
-        if (socket !== this.socket || !this.ready) {
-          throw this.communityMutationGenerationError(operationGeneration);
-        }
-        const privacyToken = await readBaileysTrustedContactPrivacyToken(
-          socket,
-          creatorEvidence
-        );
-        const baileys = await this.importBaileys();
-        createRequestId = socket.generateMessageTag();
-        createRequest = buildBaileysCommunityCandidateCreateIq({
-          requestId: createRequestId,
-          subject: title,
-          createKey: baileys.generateMessageIDV2(),
-          parentCommunityJid: parentJid,
-          membershipApprovalMode,
-          hidden: options.hidden,
-          creatorEvidence,
-          ...(privacyToken ? { privacyToken } : {})
-        });
-      } catch (error) {
-        throw communitySubgroupPreCreateError({
-          title,
-          participantCount: 1,
-          parentCommunityJid: parentJid,
-          phase: 'group_create',
-          certainty: 'not_created',
-          error
-        });
-      }
-      try {
-        this.assertCommunityMutationGeneration(operationGeneration);
-        if (socket !== this.socket || !this.ready) {
-          throw this.communityMutationGenerationError(operationGeneration);
-        }
-      } catch (error) {
-        throw communitySubgroupPreCreateError({
-          title,
-          participantCount: 1,
-          parentCommunityJid: parentJid,
-          phase: 'group_create',
-          certainty: 'not_created',
-          error
-        });
-      }
-      let createResponse: unknown;
-      try {
-        createResponse = await socket.query(createRequest);
-      } catch (error) {
-        throw communitySubgroupPreCreateError({
-          title,
-          participantCount: 1,
-          parentCommunityJid: parentJid,
-          phase: 'group_create',
-          certainty: isDefinitiveGroupCreateRejection(error) ? 'not_created' : 'unknown',
-          error
-        });
-      }
-      let rawCreated: BaileysCommunityCandidateCreateResult;
-      try {
-        rawCreated = parseBaileysCommunityCandidateCreateResponse(
-          this.requireParticipantIdentityAuthority(),
-          createResponse,
-          {
-            requestId: createRequestId,
-            subject: title,
-            creatorEvidence
-          }
-        );
-      } catch (error) {
-        if (error instanceof BaileysCommunityCandidateCreatedResponseError) {
-          const created = withMissingCommunitySubgroupCreator(
-            createdCommunityCandidateGroupResultFromEnvelope(error.created, title, creatorEvidence),
-            creatorEvidence
-          );
-          const candidate = communitySubgroupCandidateResult(
-            created,
-            parentJid,
-            creatorEvidence
-          );
-          try {
-            await this.checkpointAtomicCommunitySubgroupLink(
-              candidate.chatId,
-              parentJid,
-              operationGeneration
-            );
-          } catch (checkpointError) {
-            throw new TransportCommunitySubgroupCandidateCreationError(
-              'baileys',
-              platformWid(parentJid),
-              candidate,
-              checkpointError,
-              {
-                mutationDisposition: 'not_attempted',
-                recoveryDisposition: 'operator_required'
-              }
-            );
-          }
-          throw new TransportCommunitySubgroupCandidateCreationError(
-            'baileys',
-            platformWid(parentJid),
-            candidate,
-            new TransportCommunityLinkPreconditionError(
-              candidate.chatId,
-              platformWid(parentJid),
-              'creator_membership_unreadable',
-              'WhatsApp created the community subgroup, but the initiating-creator result could not be validated; fresh membership recovery is required.',
-              { cause: error }
-            ),
-            { mutationDisposition: 'not_attempted' }
-          );
-        }
-        throw communitySubgroupPreCreateError({
-          title,
-          participantCount: 1,
-          parentCommunityJid: parentJid,
-          phase: 'group_create',
-          certainty: 'unknown',
-          error
-        });
-      }
-      let created = createdCommunityCandidateGroupResult(rawCreated, title);
-      const candidate = communitySubgroupCandidateResult(created, parentJid, creatorEvidence);
-      try {
-        await this.checkpointAtomicCommunitySubgroupLink(
-          candidate.chatId,
-          parentJid,
-          operationGeneration
-        );
-      } catch (error) {
-        created = withPendingCommunitySubgroupCreatorVerification(created, creatorEvidence);
-        throw new TransportCommunitySubgroupCandidateCreationError(
-          'baileys',
-          platformWid(parentJid),
-          communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
-          error,
-          {
-            mutationDisposition: 'not_attempted',
-            recoveryDisposition: 'operator_required'
-          }
-        );
-      }
-      if (rawCreated.creatorOutcome.errorCode === 429) {
-        // Creation itself is complete and durably checkpointed. Preserve the
-        // candidate, defer all provider readback until after cooldown, and let
-        // verify-only recovery establish creator membership later.
-        created = withPendingCommunitySubgroupCreatorVerification(created, creatorEvidence);
-        return observeCreatedGroupParticipantRateLimit(
-          communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
-          'baileys',
-          'createCommunitySubgroupCandidate'
-        );
-      }
-      if (
-        operationGeneration !== this.lifecycleGeneration ||
-        socket !== this.socket ||
-        !this.ready
-      ) {
-        created = withPendingCommunitySubgroupCreatorVerification(created, creatorEvidence);
-        throw new TransportCommunitySubgroupCandidateCreationError(
-          'baileys',
-          platformWid(parentJid),
-          communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
-          this.communityMutationGenerationError(operationGeneration),
-          {
-            mutationDisposition: 'not_attempted',
-            recoveryDisposition: 'verify_only'
-          }
-        );
-      }
-      try {
-        const readiness = await assertBaileysCommunityLinkReadiness(
-          this.requireParticipantIdentityAuthority(),
-          socket,
-          created.chatId,
-          parentJid,
-          [creatorEvidence]
-        );
-        this.assertCommunityMutationGeneration(operationGeneration);
-        if (socket !== this.socket || !this.ready) {
-          throw this.communityMutationGenerationError(operationGeneration);
-        }
-        await this.assertAtomicCommunitySubgroupParent(
-          socket,
-          readiness.childMetadata,
-          created.chatId,
-          parentJid,
-          operationGeneration
-        );
-        created = withConfirmedCommunitySubgroupCreator(created, creatorEvidence);
-        this.rememberGroups([readiness.childMetadata, readiness.parentMetadata]);
-      } catch (error) {
-        if (
-          isBaileysCommunityLinkPreconditionError(error)
-          && error.probe.missingExpectedParticipantIdentityIds.includes(creatorEvidence.identityId)
-          && error.probe.blockers.every((blocker) => blocker.code === 'required_participant_missing')
-          && error.probe.childMetadata
-          && error.probe.parentMetadata
-        ) {
-          try {
-            await this.assertAtomicCommunitySubgroupParent(
-              socket,
-              error.probe.childMetadata,
-              created.chatId,
-              parentJid,
-              operationGeneration
-            );
-            created = withMissingCommunitySubgroupCreator(created, creatorEvidence);
-            this.rememberGroups([error.probe.childMetadata, error.probe.parentMetadata]);
-            return observeCreatedGroupParticipantRateLimit(
-              communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
-              'baileys',
-              'createCommunitySubgroupCandidate'
-            );
-          } catch (parentError) {
-            created = withPendingCommunitySubgroupCreatorVerification(created, creatorEvidence);
-            throw new TransportCommunitySubgroupCandidateCreationError(
-              'baileys',
-              platformWid(parentJid),
-              communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
-              parentError,
-              { mutationDisposition: 'not_attempted' }
-            );
-          }
-        }
-        created = withPendingCommunitySubgroupCreatorVerification(created, creatorEvidence);
-        throw new TransportCommunitySubgroupCandidateCreationError(
-          'baileys',
-          platformWid(parentJid),
-          communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
-          error,
-          { mutationDisposition: 'not_attempted' }
-        );
-      }
-      return observeCreatedGroupParticipantRateLimit(
-        communitySubgroupCandidateResult(created, parentJid, creatorEvidence),
-        'baileys',
-        'createCommunitySubgroupCandidate'
-      );
-    });
   }
 
   async createCommunity(title: string, options?: CreateCommunityOptions): Promise<CreatedCommunity> {
@@ -1207,11 +956,12 @@ export class BaileysAdapter implements TransportAdapter {
     const socket = await this.requireReadySocket();
     const metadata = await this.groupMetadata(chatId);
     const identityAddresses = this.requireParticipantIdentityAuthority();
-    const botEvidence = await resolveBaileysConnectedParticipantEvidence(
+    const botEvidence = await resolveConnectedParticipantEvidence(
       identityAddresses,
-      socket.user
+      socket.user,
+      'baileys'
     );
-    const bot = findBaileysParticipantByIdentityEvidence(
+    const bot = findParticipantByIdentityEvidence(
       identityAddresses,
       metadata,
       botEvidence
@@ -1510,106 +1260,6 @@ export class BaileysAdapter implements TransportAdapter {
     return await socket.groupRevokeInvite(requireBaileysJid(chatId)) ?? null;
   }
 
-  async probeCommunitySubgroupLink(
-    childGroupJid: string,
-    parentCommunityJid: string,
-    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = []
-  ) {
-    const childJid = requireBaileysGroupJid(childGroupJid);
-    const parentJid = requireBaileysGroupJid(parentCommunityJid);
-    const socket = await this.requireReadySocket();
-    const probe = await probeBaileysCommunityLinkReadiness(
-      this.requireParticipantIdentityAuthority(),
-      socket,
-      childJid,
-      parentJid,
-      expectedParticipantEvidence
-    );
-    const { childMetadata: _childMetadata, parentMetadata: _parentMetadata, ...publicProbe } = probe;
-    return publicProbe;
-  }
-
-  async rearmNeverAttemptedCommunitySubgroupLink(
-    childGroupJid: string,
-    parentCommunityJid: string
-  ): Promise<CommunitySubgroupLinkRearmResult> {
-    const childJid = requireBaileysGroupJid(childGroupJid);
-    const parentJid = requireBaileysGroupJid(parentCommunityJid);
-    const operationGeneration = this.lifecycleGeneration;
-    return this.serializeCommunityMutation(async () => this.rearmNeverAttemptedCommunityLink(
-      childJid,
-      parentJid,
-      operationGeneration
-    ));
-  }
-
-  async clearCommunityPendingInviteV4Participants(
-    childGroupJid: string,
-    participantEvidence: readonly GroupParticipantIdentityEvidence[]
-  ): Promise<CommunityPendingInviteV4ClearResult> {
-    const childJid = requireBaileysGroupJid(childGroupJid);
-    const operationGeneration = this.lifecycleGeneration;
-    return this.serializeCommunityMutation(async () => {
-      const socket = await this.requireReadySocket();
-      this.assertCommunityMutationGeneration(operationGeneration);
-      const cleared = await clearBaileysPendingInviteV4ForParticipants(
-        this.requireParticipantIdentityAuthority(),
-        socket,
-        childJid,
-        participantEvidence
-      );
-      this.assertCommunityMutationGeneration(operationGeneration);
-      if (socket !== this.socket || !this.ready) {
-        throw this.communityMutationGenerationError(operationGeneration);
-      }
-      return {
-        childGroupJid: platformWid(cleared.childGroupJid),
-        participants: cleared.participants.map((participant) => ({
-          identityId: participant.identityId,
-          requestedWid: platformWid(participant.requestedJid),
-          observed: participant.observed,
-          status: participant.status
-        }))
-      };
-    });
-  }
-
-  async linkCommunityGroup(
-    childGroupJid: string,
-    parentCommunityJid: string,
-    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = [],
-    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = [],
-    options: CommunitySubgroupLinkOptions = {}
-  ): Promise<void> {
-    const childJid = requireBaileysGroupJid(childGroupJid);
-    const parentJid = requireBaileysGroupJid(parentCommunityJid);
-    const operationGeneration = this.lifecycleGeneration;
-    await this.serializeCommunityMutation(async () => {
-      await this.performVerifiedCommunityLinkMutation(
-        'link',
-        childJid,
-        parentJid,
-        operationGeneration,
-        expectedParticipantEvidence,
-        pendingInviteV4ProviderEvidence,
-        options.mutationPolicy ?? 'allow',
-        options.hidden === true
-      );
-    });
-  }
-
-  async unlinkCommunityGroup(childGroupJid: string, parentCommunityJid: string): Promise<void> {
-    const operationGeneration = this.lifecycleGeneration;
-    await this.serializeCommunityMutation(async () => {
-      await this.performVerifiedCommunityLinkMutation(
-        'unlink',
-        childGroupJid,
-        parentCommunityJid,
-        operationGeneration
-      );
-    });
-  }
-
   async leaveGroup(chatId: string): Promise<void> {
     const socket = await this.requireReadySocket();
     await socket.groupLeave(requireBaileysJid(chatId));
@@ -1714,7 +1364,7 @@ export class BaileysAdapter implements TransportAdapter {
   private async resetAuthForPairing(clearRegisteredAuth: boolean): Promise<void> {
     const registration = await baileysAuthRegistrationStatus(this.authPath);
     if (registration === 'missing') {
-      await rm(join(this.authPath, BAILEYS_COMMUNITY_MUTATION_LEDGER_FILENAME), { force: true });
+      await rm(join(this.authPath, COMMUNITY_MUTATION_LEDGER_FILENAME), { force: true });
       this.clearAccountScopedState();
       return;
     }
@@ -1732,7 +1382,7 @@ export class BaileysAdapter implements TransportAdapter {
     this.groups.clear();
     this.messages.clear();
     this.chatMessages.clear();
-    this.communityMutationLedger = undefined;
+    this.community.forgetLedgerCache();
   }
 
   private async requireReadySocket(): Promise<WASocket> {
@@ -1761,7 +1411,7 @@ export class BaileysAdapter implements TransportAdapter {
   > {
     if (!this.identityAddresses) {
       throw new Error(
-        'Baileys community participant operations require the runtime IdentityAddressService instance.'
+        'Community participant operations require the runtime IdentityAddressService instance.'
       );
     }
     return this.identityAddresses;
@@ -2264,1284 +1914,6 @@ export class BaileysAdapter implements TransportAdapter {
     validateBaileysParticipantMutationResults(method, results, participantJids.length);
   }
 
-  private serializeCommunityMutation<T>(operation: () => Promise<T>): Promise<T> {
-    const current = this.communityMutationTail.then(operation, operation);
-    this.communityMutationTail = current.then(
-      () => undefined,
-      () => undefined
-    );
-    return current;
-  }
-
-  /**
-   * The subgroup create IQ already carried linked_parent. Burn the one explicit
-   * link-mutation epoch before exposing the child to callers so every later
-   * completion/recovery call can only verify that atomic relationship.
-   */
-  private async checkpointAtomicCommunitySubgroupLink(
-    childGroupJid: string,
-    parentCommunityJid: string,
-    operationGeneration: number
-  ): Promise<void> {
-    const childJid = requireBaileysGroupJid(childGroupJid);
-    const parentJid = requireBaileysGroupJid(parentCommunityJid);
-    await this.putCommunityMutationLedgerEntry(
-      communityMutationLedgerKey(childJid, parentJid),
-      {
-        operation: 'link',
-        childGroupJid: childJid,
-        parentCommunityJid: parentJid,
-        state: 'verify_only',
-        mutationEpoch: BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS,
-        observationCount: 0,
-        negativeObservationCount: 0,
-        // No standalone <links> mutation was attempted. The atomic create
-        // consumes that mutation budget by carrying linked_parent itself.
-        lastMutationOutcome: 'not_attempted',
-        readbackOnly: true,
-        recordedAt: new Date().toISOString()
-      },
-      operationGeneration
-    );
-  }
-
-  private async assertAtomicCommunitySubgroupParent(
-    socket: WASocket,
-    childMetadata: GroupMetadata,
-    childGroupJid: string,
-    parentCommunityJid: string,
-    operationGeneration: number
-  ): Promise<void> {
-    const childJid = requireBaileysGroupJid(childGroupJid);
-    const parentJid = requireBaileysGroupJid(parentCommunityJid);
-    const observedParent = platformWid(childMetadata.linkedParent) || null;
-    let parentListsChild: boolean | null = null;
-    let parentLinkedGroupsError: string | undefined;
-    try {
-      const linkedGroups = await fetchBaileysCommunityLinkedGroupJids(socket, parentJid);
-      parentListsChild = linkedGroups.linkedGroupJids.some(
-        (groupJid) => platformWid(groupJid) === platformWid(childJid)
-      );
-    } catch (error) {
-      parentLinkedGroupsError = errorMessage(error);
-    }
-    this.assertCommunityMutationGeneration(operationGeneration);
-    if (socket !== this.socket || !this.ready) {
-      throw this.communityMutationGenerationError(operationGeneration);
-    }
-    if (
-      observedParent === platformWid(parentJid) ||
-      parentListsChild === true
-    ) {
-      logger.info({
-        childGroupJid: childJid,
-        parentCommunityJid: parentJid,
-        childLinkedParent: observedParent,
-        parentListsChild
-      }, 'Baileys atomic community subgroup creation verified');
-      return;
-    }
-    const conflictingParent = Boolean(observedParent && observedParent !== platformWid(parentJid));
-    throw new TransportCommunityLinkError(
-      'link',
-      'baileys',
-      platformWid(childJid),
-      platformWid(parentJid),
-      'not_attempted',
-      [{
-        attempt: 1,
-        childParentCommunityJid: observedParent,
-        parentListsChild,
-        ...(parentLinkedGroupsError ? { parentLinkedGroupsError } : {})
-      }],
-      new Error(conflictingParent
-        ? `Atomic community subgroup create returned conflicting parent ${observedParent}.`
-        : 'WhatsApp acknowledged atomic community subgroup creation, but the parent relationship is not readable yet.'),
-      conflictingParent ? 'operator_required' : 'verify_only'
-    );
-  }
-
-  private assertCommunityMutationGeneration(operationGeneration: number): void {
-    if (!this.running || operationGeneration !== this.lifecycleGeneration) {
-      throw this.communityMutationGenerationError(operationGeneration);
-    }
-  }
-
-  private communityMutationGenerationError(operationGeneration: number): TransportProviderUnavailableError {
-    return new TransportProviderUnavailableError(
-      'baileys',
-      `Baileys lifecycle changed during community mutation ` +
-      `(started ${operationGeneration}, current ${this.lifecycleGeneration}).`
-    );
-  }
-
-  private async rearmNeverAttemptedCommunityLink(
-    childGroupJid: string,
-    parentCommunityJid: string,
-    operationGeneration: number
-  ): Promise<CommunitySubgroupLinkRearmResult> {
-    this.assertCommunityMutationGeneration(operationGeneration);
-    const ledgerKey = communityMutationLedgerKey(childGroupJid, parentCommunityJid);
-    const entry = await this.communityMutationLedgerEntry(ledgerKey, operationGeneration);
-    if (!entry) {
-      throw new Error(
-        `No durable Baileys community-link reconciliation exists for ${childGroupJid} ` +
-        `under ${parentCommunityJid}.`
-      );
-    }
-    if (
-      entry.operation !== 'link' ||
-      entry.state !== 'operator_required' ||
-      entry.mutationEpoch !== 0 ||
-      entry.lastMutationOutcome !== 'not_attempted'
-    ) {
-      throw this.communityMutationReconciliationError(
-        entry,
-        {
-          state: 'unreadable',
-          evidence: {
-            attempt: 1,
-            childParentCommunityJid: null,
-            parentListsChild: null
-          }
-        },
-        'operator_required',
-        'This durable community mutation is not an exact never-attempted epoch-zero link halt.'
-      );
-    }
-
-    const socket = await this.requireReadySocket();
-    this.assertCommunityMutationGeneration(operationGeneration);
-    if (socket !== this.socket || !this.ready) {
-      throw this.communityMutationGenerationError(operationGeneration);
-    }
-    let readiness: BaileysCommunityLinkReady;
-    try {
-      readiness = await assertBaileysCommunityLinkReadiness(
-        this.requireParticipantIdentityAuthority(),
-        socket,
-        childGroupJid,
-        parentCommunityJid
-      );
-    } catch (error) {
-      if (!isBaileysCommunityLinkPreconditionError(error)) {
-        throw error;
-      }
-      const observedParent = platformWid(error.probe.child.linkedParent);
-      throw this.communityMutationReconciliationError(
-        entry,
-        {
-          state: observedParent && observedParent !== platformWid(parentCommunityJid)
-            ? 'conflict'
-            : 'unreadable',
-          evidence: {
-            attempt: 1,
-            childParentCommunityJid: observedParent || null,
-            parentListsChild: null,
-            childMetadataError: error.message
-          }
-        },
-        'operator_required',
-        'Fresh Baileys readiness did not permit explicit link rearming.',
-        'not_attempted',
-        error
-      );
-    }
-    this.assertCommunityMutationGeneration(operationGeneration);
-    if (socket !== this.socket || !this.ready) {
-      throw this.communityMutationGenerationError(operationGeneration);
-    }
-    this.rememberGroups([readiness.childMetadata, readiness.parentMetadata]);
-    const linkedGroups = await fetchBaileysCommunityLinkedGroupJids(socket, parentCommunityJid);
-    this.assertCommunityMutationGeneration(operationGeneration);
-    if (socket !== this.socket || !this.ready) {
-      throw this.communityMutationGenerationError(operationGeneration);
-    }
-
-    const observedParent = platformWid(readiness.childMetadata.linkedParent);
-    const parentListsChild = linkedGroups.linkedGroupJids.some(
-      (groupJid) => platformWid(groupJid) === platformWid(childGroupJid)
-    );
-    if (observedParent || parentListsChild) {
-      const observation: BaileysCommunityLinkObservation = {
-        state: observedParent && observedParent !== platformWid(parentCommunityJid)
-          ? 'conflict'
-          : parentListsChild
-            ? 'linked'
-            : 'unreadable',
-        evidence: {
-          attempt: 1,
-          childParentCommunityJid: observedParent || null,
-          parentListsChild
-        }
-      };
-      throw this.communityMutationReconciliationError(
-        entry,
-        observation,
-        'operator_required',
-        'The exact child and parent do not have strict authoritative unlinked state.'
-      );
-    }
-
-    const mutationAllowed = {
-      ...entry,
-      state: 'mutation_allowed',
-      negativeObservationCount: Math.min(
-        entry.negativeObservationCount + 1,
-        BAILEYS_COMMUNITY_STABLE_NEGATIVE_OBSERVATIONS
-      ),
-      recordedAt: new Date().toISOString()
-    } satisfies BaileysCommunityMutationLedgerEntry;
-    await this.putCommunityMutationLedgerEntry(
-      ledgerKey,
-      mutationAllowed,
-      operationGeneration
-    );
-    return {
-      childGroupJid: platformWid(childGroupJid),
-      parentCommunityJid: platformWid(parentCommunityJid),
-      recoveryDisposition: 'mutation_allowed',
-      mutationDisposition: 'not_attempted',
-      evidence: {
-        attempt: 1,
-        childParentCommunityJid: null,
-        parentListsChild: false
-      }
-    };
-  }
-
-  private async performVerifiedCommunityLinkMutation(
-    operation: BaileysCommunityMutationOperation,
-    childGroupJid: string,
-    parentCommunityJid: string,
-    operationGeneration: number,
-    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = [],
-    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = [],
-    mutationPolicy: NonNullable<CommunitySubgroupLinkOptions['mutationPolicy']> = 'allow',
-    hidden = false
-  ): Promise<void> {
-    const childJid = requireBaileysGroupJid(childGroupJid);
-    const parentJid = requireBaileysGroupJid(parentCommunityJid);
-    const participantEvidence = expectedParticipantEvidence.map((value) =>
-      groupParticipantIdentityEvidenceSchema.parse(value));
-    this.assertCommunityMutationGeneration(operationGeneration);
-    const ledgerKey = communityMutationLedgerKey(childJid, parentJid);
-    let persistedMutation = await this.communityMutationLedgerEntry(
-      ledgerKey,
-      operationGeneration
-    );
-    if (persistedMutation && persistedMutation.operation !== operation) {
-      const observation = await this.observeCommunityLinkWithBaileys(
-        childJid,
-        parentJid,
-        operationGeneration
-      );
-      if (communityLinkObservationMatches(observation.state, operation)) {
-        if (operation === 'link' && mutationPolicy === 'verify_only') {
-          await this.checkpointAtomicCommunitySubgroupLink(
-            childJid,
-            parentJid,
-            operationGeneration
-          );
-        } else {
-          await this.deleteCommunityMutationLedgerEntry(ledgerKey, operationGeneration);
-        }
-        return;
-      }
-      if (communityLinkObservationMatches(observation.state, persistedMutation.operation)) {
-        await this.deleteCommunityMutationLedgerEntry(ledgerKey, operationGeneration);
-        persistedMutation = undefined;
-      } else {
-        const operatorRequired = {
-          ...persistedMutation,
-          state: 'operator_required',
-          observationCount: Math.min(
-            persistedMutation.observationCount + 1,
-            BAILEYS_COMMUNITY_VERIFY_ONLY_MAX_OBSERVATIONS
-          ),
-          negativeObservationCount: 0,
-          recordedAt: new Date().toISOString()
-        } satisfies BaileysCommunityMutationLedgerEntry;
-        await this.putCommunityMutationLedgerEntry(
-          ledgerKey,
-          operatorRequired,
-          operationGeneration
-        );
-        throw this.communityMutationReconciliationError(
-          operatorRequired,
-          observation,
-          'operator_required',
-          `A requested ${operation} cannot supersede an unresolved durable ` +
-          `${persistedMutation.operation} mutation.`
-        );
-      }
-    }
-
-    if (operation === 'link' && mutationPolicy === 'verify_only') {
-      const upgradingReadbackOnly = persistedMutation?.readbackOnly !== true;
-      const readbackOnlyEntry = persistedMutation?.operation === 'link'
-        ? {
-            ...persistedMutation,
-            state: persistedMutation.state === 'operator_required'
-              ? 'operator_required' as const
-              : 'verify_only' as const,
-            mutationEpoch: BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS,
-            observationCount: upgradingReadbackOnly ? 0 : persistedMutation.observationCount,
-            negativeObservationCount: upgradingReadbackOnly
-              ? 0
-              : persistedMutation.negativeObservationCount,
-            readbackOnly: true as const,
-            recordedAt: new Date().toISOString()
-          }
-        : {
-            operation: 'link' as const,
-            childGroupJid: childJid,
-            parentCommunityJid: parentJid,
-            state: 'verify_only' as const,
-            mutationEpoch: BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS,
-            observationCount: 0,
-            negativeObservationCount: 0,
-            lastMutationOutcome: 'not_attempted' as const,
-            readbackOnly: true as const,
-            recordedAt: new Date().toISOString()
-          };
-      if (
-        !persistedMutation ||
-        persistedMutation.readbackOnly !== true ||
-        persistedMutation.mutationEpoch !== BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS ||
-        persistedMutation.state === 'pending' ||
-        persistedMutation.state === 'mutation_allowed'
-      ) {
-        await this.putCommunityMutationLedgerEntry(
-          ledgerKey,
-          readbackOnlyEntry,
-          operationGeneration
-        );
-      }
-      const readbackResolved = await this.reconcilePersistedCommunityMutation(
-        ledgerKey,
-        readbackOnlyEntry,
-        operationGeneration,
-        participantEvidence,
-        pendingInviteV4ProviderEvidence
-      );
-      if (readbackResolved) {
-        return;
-      }
-      throw new TransportProviderUnavailableError(
-        'baileys',
-        `Verify-only community-link reconciliation for ${childJid} returned without a result.`
-      );
-    }
-
-    if (persistedMutation?.operation === operation) {
-      if (operation === 'link' && Boolean(persistedMutation.hidden) !== hidden) {
-        throw new Error('Resolve the pending community link with its original visibility before changing the selection.');
-      }
-      const persistedResolved = await this.reconcilePersistedCommunityMutation(
-        ledgerKey,
-        persistedMutation,
-        operationGeneration,
-        participantEvidence,
-        pendingInviteV4ProviderEvidence
-      );
-      if (persistedResolved) {
-        return;
-      }
-    }
-
-    if (operation === 'link') {
-      await this.executeCommunityMutationEpoch(ledgerKey, {
-        operation,
-        ...(hidden ? { hidden: true } : {}),
-        childGroupJid: childJid,
-        parentCommunityJid: parentJid,
-        state: 'pending',
-        mutationEpoch: 1,
-        observationCount: 0,
-        negativeObservationCount: 0,
-        lastMutationOutcome: 'pending',
-        recordedAt: new Date().toISOString()
-      }, operationGeneration, participantEvidence, pendingInviteV4ProviderEvidence);
-      return;
-    }
-
-    const before = await this.observeCommunityLinkWithBaileys(
-      childJid,
-      parentJid,
-      operationGeneration
-    );
-    if (communityLinkObservationMatches(before.state, operation)) {
-      return;
-    }
-    if (!communityLinkObservationMatches(before.state, oppositeCommunityMutation(operation))) {
-      const preflightEntry = {
-        operation,
-        childGroupJid: childJid,
-        parentCommunityJid: parentJid,
-        state: before.state === 'conflict' ? 'operator_required' : 'verify_only',
-        mutationEpoch: 0,
-        observationCount: 1,
-        negativeObservationCount: 0,
-        lastMutationOutcome: 'not_attempted',
-        recordedAt: new Date().toISOString()
-      } satisfies BaileysCommunityMutationLedgerEntry;
-      await this.putCommunityMutationLedgerEntry(
-        ledgerKey,
-        preflightEntry,
-        operationGeneration
-      );
-      throw new TransportCommunityLinkError(
-        operation,
-        'baileys',
-        platformWid(childJid),
-        platformWid(parentJid),
-        'not_attempted',
-        [before.evidence],
-        new Error('Baileys could not establish authoritative pre-mutation child and parent state.'),
-        before.state === 'conflict' ? 'operator_required' : 'verify_only'
-      );
-    }
-
-    await this.executeCommunityMutationEpoch(ledgerKey, {
-      operation,
-      childGroupJid: childJid,
-      parentCommunityJid: parentJid,
-      state: 'pending',
-      mutationEpoch: 1,
-      observationCount: 0,
-      negativeObservationCount: 0,
-      lastMutationOutcome: 'pending',
-      recordedAt: new Date().toISOString()
-    }, operationGeneration);
-  }
-
-  private async reconcilePersistedCommunityMutation(
-    ledgerKey: string,
-    entry: BaileysCommunityMutationLedgerEntry,
-    operationGeneration: number,
-    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = [],
-    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = []
-  ): Promise<boolean> {
-    const observation = await this.observeCommunityLinkWithBaileys(
-      entry.childGroupJid,
-      entry.parentCommunityJid,
-      operationGeneration
-    );
-    if (communityLinkObservationMatches(observation.state, entry.operation)) {
-      if (entry.readbackOnly) {
-        await this.putCommunityMutationLedgerEntry(
-          ledgerKey,
-          {
-            ...entry,
-            state: 'verify_only',
-            mutationEpoch: BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS,
-            observationCount: 0,
-            negativeObservationCount: 0,
-            recordedAt: new Date().toISOString()
-          },
-          operationGeneration
-        );
-      } else {
-        await this.deleteCommunityMutationLedgerEntry(ledgerKey, operationGeneration);
-      }
-      return true;
-    }
-    if (entry.state === 'operator_required') {
-      throw this.communityMutationReconciliationError(
-        entry,
-        observation,
-        'operator_required',
-        'The durable Baileys community mutation reached its bounded automatic reconciliation limit.'
-      );
-    }
-    if (entry.state === 'mutation_allowed') {
-      if (!communityLinkObservationMatches(
-        observation.state,
-        oppositeCommunityMutation(entry.operation)
-      )) {
-        const observationCount = entry.observationCount + 1;
-        const operatorRequired = observation.state === 'conflict' ||
-          observationCount >= BAILEYS_COMMUNITY_VERIFY_ONLY_MAX_OBSERVATIONS;
-        const nextEntry = {
-          ...entry,
-          state: operatorRequired ? 'operator_required' : 'verify_only',
-          observationCount,
-          negativeObservationCount: 0,
-          recordedAt: new Date().toISOString()
-        } satisfies BaileysCommunityMutationLedgerEntry;
-        await this.putCommunityMutationLedgerEntry(ledgerKey, nextEntry, operationGeneration);
-        throw this.communityMutationReconciliationError(
-          nextEntry,
-          observation,
-          nextEntry.state === 'operator_required' ? 'operator_required' : 'verify_only',
-          'Baileys state changed before the next bounded community mutation epoch.'
-        );
-      }
-      if (entry.mutationEpoch >= BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS) {
-        const operatorRequired = {
-          ...entry,
-          state: 'operator_required',
-          observationCount: entry.observationCount + 1,
-          recordedAt: new Date().toISOString()
-        } satisfies BaileysCommunityMutationLedgerEntry;
-        await this.putCommunityMutationLedgerEntry(
-          ledgerKey,
-          operatorRequired,
-          operationGeneration
-        );
-        throw this.communityMutationReconciliationError(
-          operatorRequired,
-          observation,
-          'operator_required',
-          'Baileys community mutation exhausted its bounded mutation epochs.'
-        );
-      }
-      await this.executeCommunityMutationEpoch(ledgerKey, {
-        ...entry,
-        state: 'pending',
-        mutationEpoch: entry.mutationEpoch + 1,
-        observationCount: entry.observationCount,
-        negativeObservationCount: entry.negativeObservationCount,
-        lastMutationOutcome: 'pending',
-        recordedAt: new Date().toISOString()
-      }, operationGeneration, expectedParticipantEvidence, pendingInviteV4ProviderEvidence);
-      return true;
-    }
-
-    const observationCount = entry.observationCount + 1;
-    const strictNegative = communityLinkObservationMatches(
-      observation.state,
-      oppositeCommunityMutation(entry.operation)
-    );
-    const negativeObservationCount = strictNegative
-      ? entry.negativeObservationCount + 1
-      : 0;
-    const conflict = observation.state === 'conflict';
-    const stableNegative = negativeObservationCount >= BAILEYS_COMMUNITY_STABLE_NEGATIVE_OBSERVATIONS;
-    const observationBudgetExhausted = observationCount >= BAILEYS_COMMUNITY_VERIFY_ONLY_MAX_OBSERVATIONS;
-    const state: BaileysCommunityMutationLedgerState = conflict ||
-      (stableNegative && entry.mutationEpoch >= BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS) ||
-      (!stableNegative && observationBudgetExhausted)
-      ? 'operator_required'
-      : stableNegative
-        ? 'mutation_allowed'
-        : 'verify_only';
-    const nextEntry = {
-      ...entry,
-      state,
-      observationCount,
-      negativeObservationCount,
-      recordedAt: new Date().toISOString()
-    } satisfies BaileysCommunityMutationLedgerEntry;
-    await this.putCommunityMutationLedgerEntry(ledgerKey, nextEntry, operationGeneration);
-    throw this.communityMutationReconciliationError(
-      nextEntry,
-      observation,
-      state,
-      state === 'mutation_allowed'
-        ? 'Stable authoritative absence permits one later bounded community mutation epoch.'
-        : state === 'operator_required'
-          ? 'Baileys community mutation requires explicit operator reconciliation.'
-          : 'Baileys community mutation remains in durable readback-only verification.'
-    );
-  }
-
-  private async executeCommunityMutationEpoch(
-    ledgerKey: string,
-    pendingEntry: BaileysCommunityMutationLedgerEntry,
-    operationGeneration: number,
-    expectedParticipantEvidence: readonly GroupParticipantIdentityEvidence[] = [],
-    pendingInviteV4ProviderEvidence: readonly PendingInviteV4ProviderEvidence[] = []
-  ): Promise<void> {
-    let mutationSocket: WASocket;
-    let readiness: BaileysCommunityLinkReady | undefined;
-    let pendingInviteClearStarted = false;
-    let pendingInviteClearCompleted = false;
-    try {
-      this.assertCommunityMutationGeneration(operationGeneration);
-      mutationSocket = await this.requireReadySocket();
-      this.assertCommunityMutationGeneration(operationGeneration);
-      if (pendingEntry.operation === 'link') {
-        const linkedGroups = await fetchBaileysCommunityLinkedGroupJids(
-          mutationSocket,
-          pendingEntry.parentCommunityJid
-        );
-        this.assertCommunityMutationGeneration(operationGeneration);
-        if (mutationSocket !== this.socket || !this.ready) {
-          throw this.communityMutationGenerationError(operationGeneration);
-        }
-        if (linkedGroups.linkedGroupJids.some(
-          (groupJid) => platformWid(groupJid) === platformWid(pendingEntry.childGroupJid)
-        )) {
-          const childResult = await Promise.allSettled([
-            mutationSocket.groupMetadata(pendingEntry.childGroupJid)
-          ]).then(([result]) => result!);
-          this.assertCommunityMutationGeneration(operationGeneration);
-          if (mutationSocket !== this.socket || !this.ready) {
-            throw this.communityMutationGenerationError(operationGeneration);
-          }
-          if (
-            childResult.status === 'fulfilled' &&
-            platformWid(childResult.value.id) !== platformWid(pendingEntry.childGroupJid)
-          ) {
-            throw new TransportCommunityLinkError(
-              'link',
-              'baileys',
-              platformWid(pendingEntry.childGroupJid),
-              platformWid(pendingEntry.parentCommunityJid),
-              'not_attempted',
-              [{
-                attempt: 1,
-                childParentCommunityJid: null,
-                parentListsChild: true,
-                childMetadataError: `Baileys group metadata identified ${childResult.value.id}.`
-              }],
-              new Error('Baileys returned mismatched child metadata for an existing parent link.'),
-              'operator_required'
-            );
-          }
-          const observedParent = childResult.status === 'fulfilled'
-            ? platformWid(childResult.value.linkedParent)
-            : '';
-          if (observedParent && observedParent !== platformWid(pendingEntry.parentCommunityJid)) {
-            throw new TransportCommunityLinkError(
-              'link',
-              'baileys',
-              platformWid(pendingEntry.childGroupJid),
-              platformWid(pendingEntry.parentCommunityJid),
-              'not_attempted',
-              [{
-                attempt: 1,
-                childParentCommunityJid: observedParent,
-                parentListsChild: true
-              }],
-              new Error(`Child metadata names conflicting parent ${observedParent}.`),
-              'operator_required'
-            );
-          }
-          await this.deleteCommunityMutationLedgerEntry(ledgerKey, operationGeneration);
-          return;
-        }
-        readiness = await assertBaileysCommunityLinkReadiness(
-          this.requireParticipantIdentityAuthority(),
-          mutationSocket,
-          pendingEntry.childGroupJid,
-          pendingEntry.parentCommunityJid,
-          expectedParticipantEvidence
-        );
-        this.assertCommunityMutationGeneration(operationGeneration);
-        if (mutationSocket !== this.socket || !this.ready) {
-          throw this.communityMutationGenerationError(operationGeneration);
-        }
-        this.rememberGroups([readiness.childMetadata, readiness.parentMetadata]);
-        if (pendingInviteV4ProviderEvidence.length > 0) {
-          pendingInviteClearStarted = true;
-          const cleared = await this.nativeGroupMutations.run(() =>
-            clearBaileysPendingInviteV4ForTargets(
-              this.requireParticipantIdentityAuthority(),
-              mutationSocket,
-              pendingEntry.childGroupJid,
-              pendingInviteV4ProviderEvidence.map((entry) => ({
-                participantEvidence: entry.participantEvidence,
-                requestedJid: entry.providerWid
-              }))
-            )
-          );
-          pendingInviteClearCompleted = true;
-          this.assertCommunityMutationGeneration(operationGeneration);
-          if (mutationSocket !== this.socket || !this.ready) {
-            throw this.communityMutationGenerationError(operationGeneration);
-          }
-          logger.info({
-            childGroupJid: pendingEntry.childGroupJid,
-            parentCommunityJid: pendingEntry.parentCommunityJid,
-            participants: cleared.participants
-          }, 'Cleared expected absent attendee invite-v4 state before community link');
-        }
-        logger.info({
-          childGroupJid: pendingEntry.childGroupJid,
-          parentCommunityJid: pendingEntry.parentCommunityJid,
-          childParticipantCount: readiness.childMetadata.participants.length,
-          parentParticipantCount: readiness.parentMetadata.participants.length,
-          childAddressingMode: readiness.childMetadata.addressingMode,
-          childJoinApprovalMode: readiness.childMetadata.joinApprovalMode === true,
-          childLinkedParent: readiness.childMetadata.linkedParent ?? null,
-          pendingInviteV4ServerQueryable: readiness.pendingInviteV4.serverQueryable,
-          missingExpectedParticipantIdentityIds: readiness.missingExpectedParticipantIdentityIds
-        }, 'Baileys community link prerequisites verified');
-        if (
-          platformWid(readiness.childMetadata.linkedParent) ===
-          platformWid(pendingEntry.parentCommunityJid)
-        ) {
-          const alreadyLinkedPending = {
-            ...pendingEntry,
-            state: 'verify_only',
-            // Child-positive evidence is authoritative enough to forbid a link
-            // re-mutation even while the parent community list is still
-            // propagating. Preserve the exhausted one-IQ mutation budget so a
-            // later pair of negative reads can only escalate to an operator.
-            mutationEpoch: BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS,
-            observationCount: 1,
-            negativeObservationCount: 0,
-            lastMutationOutcome: 'not_attempted',
-            recordedAt: new Date().toISOString()
-          } satisfies BaileysCommunityMutationLedgerEntry;
-          await this.putCommunityMutationLedgerEntry(
-            ledgerKey,
-            alreadyLinkedPending,
-            operationGeneration
-          );
-          throw this.communityMutationReconciliationError(
-            alreadyLinkedPending,
-            {
-              state: 'unreadable',
-              evidence: {
-                attempt: 1,
-                childParentCommunityJid: platformWid(readiness.childMetadata.linkedParent) || null,
-                parentListsChild: false
-              }
-            },
-            'verify_only',
-            'Child metadata already names the requested parent, but the parent community does not yet list the child.',
-            'not_attempted'
-          );
-        }
-      }
-    } catch (error) {
-      if (error instanceof TransportCommunityLinkError) {
-        throw error;
-      }
-      if (error instanceof TransportProviderUnavailableError && !pendingInviteClearStarted) {
-        throw error;
-      }
-      const boundedPreparationFailure = pendingInviteClearStarted &&
-        !pendingInviteClearCompleted;
-      const observationBudgetExhausted = pendingEntry.observationCount >=
-        BAILEYS_COMMUNITY_VERIFY_ONLY_MAX_OBSERVATIONS;
-      const operatorRequired = isBaileysPendingInviteV4ClearRowError(error) ||
-        (boundedPreparationFailure && observationBudgetExhausted) ||
-        (isBaileysCommunityLinkPreconditionError(error) && error.probe.blockers.some((blocker) => (
-          blocker.code === 'child_is_community' ||
-          blocker.code === 'child_linked_elsewhere' ||
-          blocker.code === 'child_bot_not_participant' ||
-          blocker.code === 'child_bot_not_admin' ||
-          blocker.code === 'parent_not_community' ||
-          blocker.code === 'parent_bot_not_participant' ||
-          blocker.code === 'parent_bot_not_admin'
-        ))) || observationBudgetExhausted;
-      const readinessEntry = {
-        ...pendingEntry,
-        state: operatorRequired ? 'operator_required' : 'verify_only',
-        mutationEpoch: Math.max(0, pendingEntry.mutationEpoch - 1),
-        observationCount: Math.min(
-          pendingEntry.observationCount + 1,
-          BAILEYS_COMMUNITY_VERIFY_ONLY_MAX_OBSERVATIONS
-        ),
-        negativeObservationCount: 0,
-        lastMutationOutcome: 'not_attempted',
-        recordedAt: new Date().toISOString()
-      } satisfies BaileysCommunityMutationLedgerEntry;
-      await this.putCommunityMutationLedgerEntry(
-        ledgerKey,
-        readinessEntry,
-        operationGeneration
-      );
-      throw new TransportCommunityLinkError(
-        pendingEntry.operation,
-        'baileys',
-        platformWid(pendingEntry.childGroupJid),
-        platformWid(pendingEntry.parentCommunityJid),
-        'not_attempted',
-        [{
-          attempt: 1,
-          childParentCommunityJid: null,
-          parentListsChild: null,
-          childMetadataError: errorMessage(error)
-        }],
-        normalizeBaileysRateLimitCause(
-          pendingEntry.operation === 'link' ? 'linkCommunityGroup' : 'unlinkCommunityGroup',
-          error,
-          'not_attempted'
-        ),
-        operatorRequired ? 'operator_required' : 'verify_only'
-      );
-    }
-
-    await this.putCommunityMutationLedgerEntry(
-      ledgerKey,
-      pendingEntry,
-      operationGeneration
-    );
-
-    let mutationDisposition: TransportCommunityLinkMutationDisposition = 'outcome_unknown';
-    let mutationError: unknown;
-    let lastMutationOutcome: BaileysCommunityMutationOutcome;
-    try {
-      this.assertCommunityMutationGeneration(operationGeneration);
-      const socket = mutationSocket;
-      this.assertCommunityMutationGeneration(operationGeneration);
-      if (socket !== this.socket || !this.ready) {
-        throw this.communityMutationGenerationError(operationGeneration);
-      }
-      const mutation = await this.nativeGroupMutations.run(() =>
-        mutateBaileysCommunityGroup(
-          socket,
-          pendingEntry.operation,
-          pendingEntry.childGroupJid,
-          pendingEntry.parentCommunityJid,
-          pendingEntry.hidden === true
-        )
-      );
-      if (mutation.participantFailures.length > 0) {
-        logger.warn({
-          operation: pendingEntry.operation,
-          childGroupJid: pendingEntry.childGroupJid,
-          parentCommunityJid: pendingEntry.parentCommunityJid,
-          participantFailures: mutation.participantFailures
-        }, 'WhatsApp linked the community subgroup with participant-transfer failures');
-      }
-      if (socket !== this.socket || !this.ready) {
-        throw this.communityMutationGenerationError(operationGeneration);
-      }
-      this.assertCommunityMutationGeneration(operationGeneration);
-      mutationDisposition = 'acknowledged';
-      lastMutationOutcome = 'acknowledged';
-    } catch (error) {
-      mutationError = error;
-      if (isBaileysCommunityMutationRowError(error) && error.scope === 'group') {
-        mutationDisposition = 'not_attempted';
-        lastMutationOutcome = 'rejected';
-      } else {
-        lastMutationOutcome = baileysIqErrorCode(error) === 429
-          ? 'rate_overlimit'
-          : 'outcome_unknown';
-      }
-      logger.warn(
-        {
-          err: error,
-          operation: pendingEntry.operation,
-          childGroupJid: pendingEntry.childGroupJid,
-          parentCommunityJid: pendingEntry.parentCommunityJid,
-          mutationEpoch: pendingEntry.mutationEpoch,
-          ...(isBaileysCommunityMutationRowError(error)
-            ? {
-                whatsappMutationRowScope: error.scope,
-                whatsappMutationRowStatusCode: error.statusCode
-              }
-            : {})
-        },
-        'Baileys community mutation returned an error; verifying authoritative Baileys state'
-      );
-    }
-    if (isBaileysCommunityMutationRowError(mutationError) && mutationError.scope === 'group') {
-      const rejectedEntry = {
-        ...pendingEntry,
-        state: 'operator_required',
-        observationCount: 0,
-        negativeObservationCount: 0,
-        lastMutationOutcome: 'rejected',
-        recordedAt: new Date().toISOString()
-      } satisfies BaileysCommunityMutationLedgerEntry;
-      await this.putCommunityMutationLedgerEntry(
-        ledgerKey,
-        rejectedEntry,
-        operationGeneration
-      );
-      throw new TransportCommunityLinkError(
-        pendingEntry.operation,
-        'baileys',
-        platformWid(pendingEntry.childGroupJid),
-        platformWid(pendingEntry.parentCommunityJid),
-        'not_attempted',
-        [{
-          attempt: 1,
-          childParentCommunityJid: readiness?.child.linkedParent ?? null,
-          parentListsChild: null,
-          parentLinkedGroupsError: mutationError.message
-        }],
-        normalizeBaileysRateLimitCause(
-          pendingEntry.operation === 'link' ? 'linkCommunityGroup' : 'unlinkCommunityGroup',
-          mutationError,
-          mutationDisposition === 'not_attempted' ? 'rejected' : 'unknown'
-        ),
-        'operator_required'
-      );
-    }
-    const verifyingEntry = {
-      ...pendingEntry,
-      state: 'verify_only',
-      observationCount: 0,
-      negativeObservationCount: 0,
-      lastMutationOutcome,
-      recordedAt: new Date().toISOString()
-    } satisfies BaileysCommunityMutationLedgerEntry;
-    await this.putCommunityMutationLedgerEntry(
-      ledgerKey,
-      verifyingEntry,
-      operationGeneration
-    );
-
-    const throttledCause = mutationError === undefined
-      ? undefined
-      : normalizeBaileysRateLimitCause(
-        pendingEntry.operation === 'link' ? 'linkCommunityGroup' : 'unlinkCommunityGroup',
-        mutationError,
-        'unknown'
-      );
-
-    if (throttledCause && findTransportRateLimitError(throttledCause)) {
-      // A provider throttle ends this logical call immediately. The durable
-      // verify-only entry prevents replay; authoritative readback belongs to a
-      // later recovery call after the account cooldown has elapsed.
-      throw this.communityMutationReconciliationError(
-        verifyingEntry,
-        {
-          state: 'unreadable',
-          evidence: {
-            attempt: 1,
-            childParentCommunityJid: readiness?.child.linkedParent ?? null,
-            parentListsChild: null,
-            parentLinkedGroupsError: 'Readback deferred because the provider rate limit is active.'
-          }
-        },
-        'verify_only',
-        'Baileys mutation was rate-limited; authoritative readback is deferred until after cooldown.',
-        mutationDisposition,
-        throttledCause
-      );
-    }
-
-    let observation: BaileysCommunityLinkObservation;
-    try {
-      observation = await this.observeCommunityLinkWithBaileys(
-        pendingEntry.childGroupJid,
-        pendingEntry.parentCommunityJid,
-        operationGeneration
-      );
-    } catch (error) {
-      const normalized = normalizeBaileysRateLimitCause(
-        pendingEntry.operation === 'link' ? 'linkCommunityGroup' : 'unlinkCommunityGroup',
-        error,
-        'rejected'
-      );
-      if (!findTransportRateLimitError(normalized)) {
-        throw error;
-      }
-      throw this.communityMutationReconciliationError(
-        verifyingEntry,
-        {
-          state: 'unreadable',
-          evidence: {
-            attempt: 1,
-            childParentCommunityJid: readiness?.child.linkedParent ?? null,
-            parentListsChild: null,
-            parentLinkedGroupsError: 'Provider readback was rate-limited after the mutation.'
-          }
-        },
-        'verify_only',
-        'Baileys acknowledged the mutation, but verification was rate-limited and is deferred until cooldown.',
-        mutationDisposition,
-        normalized
-      );
-    }
-    if (communityLinkObservationMatches(observation.state, pendingEntry.operation)) {
-      if (throttledCause && findTransportRateLimitError(throttledCause)) {
-        throw this.communityMutationReconciliationError(
-          verifyingEntry,
-          observation,
-          'verify_only',
-          'Baileys readback confirmed the community state, but the provider throttle still requires an account cooldown.',
-          'outcome_unknown',
-          throttledCause
-        );
-      }
-      await this.deleteCommunityMutationLedgerEntry(ledgerKey, operationGeneration);
-      return;
-    }
-    const strictNegative = communityLinkObservationMatches(
-      observation.state,
-      oppositeCommunityMutation(pendingEntry.operation)
-    );
-    const observedEntry = {
-      ...verifyingEntry,
-      observationCount: 1,
-      negativeObservationCount: strictNegative ? 1 : 0,
-      state: observation.state === 'conflict' ? 'operator_required' : 'verify_only',
-      recordedAt: new Date().toISOString()
-    } satisfies BaileysCommunityMutationLedgerEntry;
-    await this.putCommunityMutationLedgerEntry(
-      ledgerKey,
-      observedEntry,
-      operationGeneration
-    );
-    throw this.communityMutationReconciliationError(
-      observedEntry,
-      observation,
-      observedEntry.state === 'operator_required' ? 'operator_required' : 'verify_only',
-      observedEntry.state === 'operator_required'
-        ? 'Baileys reported a conflicting community parent after mutation.'
-        : 'Baileys mutation outcome is persisted for bounded readback-only verification.',
-      mutationDisposition,
-      mutationError
-    );
-  }
-
-  private communityMutationReconciliationError(
-    entry: BaileysCommunityMutationLedgerEntry,
-    observation: BaileysCommunityLinkObservation,
-    recoveryDisposition: 'verify_only' | 'mutation_allowed' | 'operator_required',
-    message: string,
-    mutationDisposition = communityMutationDisposition(entry),
-    cause?: unknown
-  ): TransportCommunityLinkError {
-    const normalizedCause = cause === undefined
-      ? new Error(
-          `${message} Epoch ${entry.mutationEpoch}/${BAILEYS_COMMUNITY_MUTATION_MAX_EPOCHS}; ` +
-          `observation ${entry.observationCount}/${BAILEYS_COMMUNITY_VERIFY_ONLY_MAX_OBSERVATIONS}; ` +
-          `last outcome ${entry.lastMutationOutcome}.`
-        )
-      : normalizeBaileysRateLimitCause(
-          entry.operation === 'link' ? 'linkCommunityGroup' : 'unlinkCommunityGroup',
-          cause,
-          mutationDisposition === 'not_attempted' ? 'rejected' : 'unknown'
-        );
-    return new TransportCommunityLinkError(
-      entry.operation,
-      'baileys',
-      platformWid(entry.childGroupJid),
-      platformWid(entry.parentCommunityJid),
-      mutationDisposition,
-      [observation.evidence],
-      normalizedCause,
-      recoveryDisposition
-    );
-  }
-
-  private async observeCommunityLinkWithBaileys(
-    childGroupJid: string,
-    parentCommunityJid: string,
-    operationGeneration: number
-  ): Promise<BaileysCommunityLinkObservation> {
-    this.assertCommunityMutationGeneration(operationGeneration);
-    const parentJid = platformWid(parentCommunityJid);
-    const socket = await this.requireReadySocket();
-    this.assertCommunityMutationGeneration(operationGeneration);
-    if (socket !== this.socket || !this.ready) {
-      return {
-        state: 'unreadable',
-        evidence: {
-          attempt: 1,
-          childParentCommunityJid: null,
-          parentListsChild: null,
-          parentLinkedGroupsError: 'Baileys socket generation changed before parent link readback.'
-        }
-      };
-    }
-    const parentResult = await Promise.allSettled([
-      fetchBaileysCommunityLinkedGroupJids(socket, parentCommunityJid)
-    ]).then(([result]) => result!);
-    this.assertCommunityMutationGeneration(operationGeneration);
-    if (socket !== this.socket || !this.ready) {
-      return {
-        state: 'unreadable',
-        evidence: {
-          attempt: 1,
-          childParentCommunityJid: null,
-          parentListsChild: null,
-          parentLinkedGroupsError: 'Baileys socket generation changed during parent link readback.'
-        }
-      };
-    }
-    if (parentResult.status === 'rejected') {
-      const normalized = normalizeBaileysRateLimitCause(
-        'communityLinkReadback',
-        parentResult.reason,
-        'rejected'
-      );
-      if (findTransportRateLimitError(normalized)) {
-        throw normalized;
-      }
-      return {
-        state: 'unreadable',
-        evidence: {
-          attempt: 1,
-          childParentCommunityJid: null,
-          parentListsChild: null,
-          parentLinkedGroupsError: errorMessage(parentResult.reason)
-        }
-      };
-    }
-    const parentListsChild = parentResult.value.linkedGroupJids.some(
-      (groupJid) => platformWid(groupJid) === platformWid(childGroupJid)
-    );
-    const childResult = await Promise.allSettled([
-      socket.groupMetadata(childGroupJid)
-    ]).then(([result]) => result!);
-    this.assertCommunityMutationGeneration(operationGeneration);
-    if (socket !== this.socket || !this.ready) {
-      return {
-        state: 'unreadable',
-        evidence: {
-          attempt: 1,
-          childParentCommunityJid: null,
-          parentListsChild,
-          childMetadataError: 'Baileys socket generation changed during child link readback.'
-        }
-      };
-    }
-    let evidence: TransportCommunityLinkVerificationEvidence;
-    if (childResult.status === 'rejected') {
-      const normalized = normalizeBaileysRateLimitCause(
-        'communityLinkReadback',
-        childResult.reason,
-        'rejected'
-      );
-      if (findTransportRateLimitError(normalized)) {
-        throw normalized;
-      }
-    }
-    if (
-      childResult.status === 'fulfilled' &&
-      platformWid(childResult.value.id) === platformWid(childGroupJid)
-    ) {
-      this.rememberGroups([childResult.value]);
-      evidence = {
-        attempt: 1,
-        childParentCommunityJid: platformWid(childResult.value.linkedParent) || null,
-        parentListsChild
-      };
-      if (
-        evidence.childParentCommunityJid &&
-        evidence.childParentCommunityJid !== parentJid
-      ) {
-        return { state: 'conflict', evidence };
-      }
-    } else {
-      evidence = {
-        attempt: 1,
-        childParentCommunityJid: null,
-        parentListsChild,
-        childMetadataError: childResult.status === 'rejected'
-          ? errorMessage(childResult.reason)
-          : `Baileys group metadata did not identify ${childGroupJid}.`
-      };
-    }
-    if (parentListsChild) {
-      return { state: 'linked', evidence };
-    }
-    return {
-      state: evidence.childMetadataError || evidence.childParentCommunityJid === parentJid
-        ? 'unreadable'
-        : 'unlinked',
-      evidence
-    };
-  }
-
-  private async communityMutationLedgerEntry(
-    key: string,
-    operationGeneration: number
-  ): Promise<BaileysCommunityMutationLedgerEntry | undefined> {
-    const ledger = await this.loadCommunityMutationLedger(operationGeneration);
-    this.assertCommunityMutationGeneration(operationGeneration);
-    return ledger.get(key);
-  }
-
-  private async putCommunityMutationLedgerEntry(
-    key: string,
-    entry: BaileysCommunityMutationLedgerEntry,
-    operationGeneration: number
-  ): Promise<void> {
-    const ledger = await this.loadCommunityMutationLedger(operationGeneration);
-    this.assertCommunityMutationGeneration(operationGeneration);
-    const previous = ledger.get(key);
-    ledger.set(key, entry);
-    try {
-      await this.persistCommunityMutationLedger(ledger, operationGeneration);
-    } catch (error) {
-      if (previous) {
-        ledger.set(key, previous);
-      } else {
-        ledger.delete(key);
-      }
-      throw error;
-    }
-  }
-
-  private async deleteCommunityMutationLedgerEntry(
-    key: string,
-    operationGeneration: number
-  ): Promise<void> {
-    const ledger = await this.loadCommunityMutationLedger(operationGeneration);
-    this.assertCommunityMutationGeneration(operationGeneration);
-    const previous = ledger.get(key);
-    if (!previous) {
-      return;
-    }
-    ledger.delete(key);
-    try {
-      await this.persistCommunityMutationLedger(ledger, operationGeneration);
-    } catch (error) {
-      ledger.set(key, previous);
-      throw error;
-    }
-  }
-
-  private async loadCommunityMutationLedger(
-    operationGeneration: number
-  ): Promise<Map<string, BaileysCommunityMutationLedgerEntry>> {
-    this.assertCommunityMutationGeneration(operationGeneration);
-    if (this.communityMutationLedger) {
-      return this.communityMutationLedger;
-    }
-    const ledgerPath = join(this.authPath, BAILEYS_COMMUNITY_MUTATION_LEDGER_FILENAME);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(await readFile(ledgerPath, 'utf8')) as unknown;
-    } catch (error) {
-      if (isNodeError(error) && error.code === 'ENOENT') {
-        this.assertCommunityMutationGeneration(operationGeneration);
-        this.communityMutationLedger = new Map();
-        return this.communityMutationLedger;
-      }
-      throw new TransportProviderUnavailableError(
-        'baileys',
-        `Unable to read the durable Baileys community mutation ledger: ${errorMessage(error)}`
-      );
-    }
-    this.assertCommunityMutationGeneration(operationGeneration);
-    const entries = parseCommunityMutationLedgerFile(parsed);
-    this.communityMutationLedger = new Map(
-      entries.map((entry) => [
-        communityMutationLedgerKey(entry.childGroupJid, entry.parentCommunityJid),
-        entry
-      ])
-    );
-    return this.communityMutationLedger;
-  }
-
-  private async persistCommunityMutationLedger(
-    ledger: ReadonlyMap<string, BaileysCommunityMutationLedgerEntry>,
-    operationGeneration: number
-  ): Promise<void> {
-    this.assertCommunityMutationGeneration(operationGeneration);
-    const ledgerPath = join(this.authPath, BAILEYS_COMMUNITY_MUTATION_LEDGER_FILENAME);
-    const temporaryPath = `${ledgerPath}.${process.pid}.tmp`;
-    const payload: BaileysCommunityMutationLedgerFile = {
-      version: 1,
-      entries: [...ledger.values()]
-    };
-    await writeFile(temporaryPath, `${JSON.stringify(payload, null, 2)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600
-    });
-    this.assertCommunityMutationGeneration(operationGeneration);
-    await rename(temporaryPath, ledgerPath);
-    // rename is the durable commit point. Do not throw a lifecycle error after
-    // it succeeds: callers would otherwise roll the in-memory map back while
-    // the committed file retained the new entry.
-  }
-
   private unsupported(method: string): Promise<never> {
     return Promise.reject(new Error(`Baileys transport does not support ${method} yet.`));
   }
@@ -3606,10 +1978,10 @@ function parseBaileysCommunityCreateResponse(
   input: { requestId: string; fallbackTitle: string; description: string }
 ): CreatedCommunity {
   if (!isRecord(value) || value.tag !== 'iq' || !isRecord(value.attrs)) {
-    throw new Error('Baileys community create returned a non-IQ response.');
+    throw new Error('Community create returned a non-IQ response.');
   }
   if (value.attrs.id !== input.requestId) {
-    throw new Error('Baileys community create returned an uncorrelated IQ response.');
+    throw new Error('Community create returned an uncorrelated IQ response.');
   }
   if (value.attrs.type !== 'result') {
     const rawStatusCode = value.attrs.code ?? value.attrs.error;
@@ -3625,16 +1997,16 @@ function parseBaileysCommunityCreateResponse(
         cause: value
       });
     }
-    throw new Error(`Baileys community create returned IQ type ${String(value.attrs.type ?? 'missing')}.`);
+    throw new Error(`Community create returned IQ type ${String(value.attrs.type ?? 'missing')}.`);
   }
   if (value.attrs.from !== '@g.us') {
-    throw new Error(`Baileys community create returned IQ from ${String(value.attrs.from ?? 'missing')}.`);
+    throw new Error(`Community create returned IQ from ${String(value.attrs.from ?? 'missing')}.`);
   }
   const group = Array.isArray(value.content)
     ? value.content.find((node) => isRecord(node) && node.tag === 'group')
     : undefined;
   if (!isRecord(group) || !isRecord(group.attrs) || typeof group.attrs.id !== 'string') {
-    throw new Error('Baileys community create returned no created group id.');
+    throw new Error('Community create returned no created group id.');
   }
   const rawGroupJid = group.attrs.id.includes('@')
     ? group.attrs.id
@@ -3651,7 +2023,7 @@ function parseBaileysCommunityCreateResponse(
 }
 
 function createdCommunityCandidateGroupResult(
-  result: BaileysCommunityCandidateCreateResult,
+  result: CommunityCandidateCreateResult,
   fallbackTitle: string
 ): CreatedGroup {
   const outcome = result.creatorOutcome;
@@ -3680,7 +2052,7 @@ function createdCommunityCandidateGroupResult(
 }
 
 function createdCommunityCandidateGroupResultFromEnvelope(
-  envelope: BaileysCommunityCandidateCreatedEnvelope,
+  envelope: CommunityCandidateCreatedEnvelope,
   fallbackTitle: string,
   creatorEvidence: GroupParticipantIdentityEvidence
 ): CreatedGroup {
@@ -3788,14 +2160,14 @@ function communityMutationLedgerKey(childGroupJid: string, parentCommunityJid: s
 
 function communityLinkObservationMatches(
   state: BaileysCommunityLinkObservationState,
-  operation: BaileysCommunityMutationOperation
+  operation: CommunityMutationOperation
 ): boolean {
   return operation === 'link' ? state === 'linked' : state === 'unlinked';
 }
 
 function oppositeCommunityMutation(
-  operation: BaileysCommunityMutationOperation
-): BaileysCommunityMutationOperation {
+  operation: CommunityMutationOperation
+): CommunityMutationOperation {
   return operation === 'link' ? 'unlink' : 'link';
 }
 
@@ -3814,7 +2186,7 @@ function parseCommunityMutationLedgerFile(value: unknown): BaileysCommunityMutat
   if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.entries)) {
     throw new TransportProviderUnavailableError(
       'baileys',
-      'The durable Baileys community mutation ledger has an invalid format.'
+      'The durable Community mutation ledger has an invalid format.'
     );
   }
   const entries: BaileysCommunityMutationLedgerEntry[] = [];
@@ -3851,7 +2223,7 @@ function parseCommunityMutationLedgerFile(value: unknown): BaileysCommunityMutat
     ) {
       throw new TransportProviderUnavailableError(
         'baileys',
-        'The durable Baileys community mutation ledger contains an invalid entry.'
+        'The durable Community mutation ledger contains an invalid entry.'
       );
     }
     const readbackOnly = valueEntry.readbackOnly === true || (
@@ -3865,7 +2237,7 @@ function parseCommunityMutationLedgerFile(value: unknown): BaileysCommunityMutat
     if (keys.has(key)) {
       throw new TransportProviderUnavailableError(
         'baileys',
-        `The durable Baileys community mutation ledger contains duplicate entry ${key}.`
+        `The durable Community mutation ledger contains duplicate entry ${key}.`
       );
     }
     keys.add(key);
@@ -4383,7 +2755,7 @@ function requireBaileysJid(wid: string): string {
 function requireBaileysGroupJid(wid: string): string {
   const normalized = requireBaileysJid(wid);
   if (!/^[^@:\s]+@g\.us$/.test(normalized)) {
-    throw new Error(`Baileys community mutation requires an exact @g.us JID, received ${normalized || wid}.`);
+    throw new Error(`The community mutation requires an exact @g.us JID, received ${normalized || wid}.`);
   }
   return normalized;
 }
