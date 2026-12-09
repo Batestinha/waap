@@ -94,6 +94,13 @@ Chat operations go by what they do (`operateChat`: a look-up, a message, a read 
 change to the account's chat state). The router's own controls have lanes too, and the gate hides everything
 else it has, so nothing reaches a provider around it.
 
+**Group snapshots.** The four group reads (metadata, members, member snapshot, the bot's permissions) are answered
+from what the account read in the last 5 minutes (`groupSnapshotCache.ts`, in Redis, so a restart doesn't read
+every group again). Each account keeps its own answers, since they say what that bot is and may do. Only the member list
+is shared, and only with a bot that list shows as a member, so a crew reads a group once. The bot's own change to
+a group, and any member change it hears of, drops the group's answers and the shared list; a read under way at that
+moment isn't kept. A read pinned to a provider other than whatsmeow is always live.
+
 **WhatsApp's stop.** After WhatsApp rate-limits any call of the account, **all** of its traffic pauses:
 5 minutes, doubling up to an hour (Cautious 10 minutes to 2 hours, Extra cautious 20 minutes to 4 hours), and
 never less than 5 minutes, whatever an account's settings say. Before 12-09 it was 60 seconds for group

@@ -327,6 +327,17 @@ export class IdentityAddressService {
     return remaining.some(member => member.identityId === identityId);
   }
 
+  /**
+   * Every private address saved for the person behind `wid` (their phone number and @lid jids), from persisted
+   * identities only: no locks, no WhatsApp. Undefined when no single person has it (none, or a conflict), so the
+   * caller counts the address on its own. Used by the message pace (persistedPrivateChatAliases).
+   */
+  async savedPrivateAddresses(wid: string): Promise<string[] | undefined> {
+    const identities = await this.identities.findAllByWids(normalizedAliases([wid.trim()]));
+    if (identities.length !== 1) return undefined;
+    return normalizedAliases([identities[0]!.wid, ...identities[0]!.aliases.map(alias => alias.wid)]).filter(isPrivateWid);
+  }
+
   /** Private archive addresses proven by persisted identity evidence only. */
   async privateArchiveChatIds(identityId: string): Promise<string[]> {
     const identity = await this.identities.findById(identityId.trim());

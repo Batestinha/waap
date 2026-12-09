@@ -104,7 +104,7 @@ async function main(): Promise<void> {
     select: { phoneNumber: true }
   });
   // 12-09: a person's phone number and @lid count as one person for "one message until they reply".
-  const privateChatAliases = persistedPrivateChatAliases(prisma);
+  const privateChatAliases = persistedPrivateChatAliases(identityAddresses);
   const runtimeTransport = createRuntimeTransport(config, {
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     identityAddresses,
