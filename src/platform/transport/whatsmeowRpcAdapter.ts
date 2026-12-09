@@ -2932,7 +2932,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       };
       if (body instanceof Uint8Array) {
         init.headers = { 'content-type': 'application/octet-stream' };
-        init.body = body;
+        // fetch takes views over an ArrayBuffer only; a view over a SharedArrayBuffer is copied.
+        init.body = body.buffer instanceof ArrayBuffer ? (body as Uint8Array<ArrayBuffer>) : new Uint8Array(body);
       } else if (body !== undefined) {
         init.headers = { 'content-type': 'application/json' };
         init.body = JSON.stringify(body);
