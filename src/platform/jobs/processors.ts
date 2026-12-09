@@ -1,4 +1,5 @@
 import { prepareLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
+import { crewPluginDataHome } from '../governance/crews/crewPluginData';
 import { PluginScopeSettings } from '../governance/units/pluginScopeSettings';
 import { UnitResolver, runtimeProfileForScope } from '../governance/units/unitResolver';
 import { createRedisActionIntents } from '../pluginRuntime/runtime/actionIntents';
@@ -168,6 +169,8 @@ async function main(): Promise<void> {
   }
   await i18n.reloadInstalledLanguagePacks();
   await i18n.initializeMessageCatalogs(pluginRuntime.plugins.map(plugin => plugin.manifest));
+  // Bot Profiles v2: the crew's folder for crew-shared plugin data (undefined until the crew's data moved there).
+  const crewDataHome = await crewPluginDataHome(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, pluginDatabaseDir: config.PLUGIN_DATABASE_DIR });
   const pluginManager = new PluginManager(
     prisma,
     pluginRuntime.plugins.map((plugin) => plugin.manifest),
@@ -176,6 +179,7 @@ async function main(): Promise<void> {
       ...pluginManagerOptionsFromConfig(config),
       runtimeBindingId: config.RUNTIME_BINDING_ID,
       runtimePluginSources: pluginRuntime.pluginRecords,
+      crewDataHome,
       runSourceBackedDataMigrations: true,
       coordinatePluginRemoval: createDurablePluginRemovalCoordinator(prisma),
       requestRuntimeActivation: createPluginRuntimeActivationRequester({ db: prisma })
@@ -254,9 +258,11 @@ async function main(): Promise<void> {
     if ((plugin.manifest.databases ?? []).length === 0) {
       return undefined;
     }
+    // Crew-shared plugins keep their databases in the crew's folder once the crew's data moved there.
+    const home = plugin.crewSharedData && crewDataHome ? crewDataHome : { rootDir: config.PLUGIN_DATABASE_DIR, owner: config.WHATSAPP_ACCOUNT_ID };
     const registry = createPluginDatabaseRegistry({
-        rootDir: config.PLUGIN_DATABASE_DIR,
-        whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
+        rootDir: home.rootDir,
+        whatsAppAccountId: home.owner,
         pluginId: plugin.manifest.pluginId,
         declarations: plugin.manifest.databases ?? [],
         logger

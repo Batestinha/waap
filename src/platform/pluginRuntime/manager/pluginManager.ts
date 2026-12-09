@@ -80,7 +80,8 @@ import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
   pluginDatabaseFilePath,
-  pluginDatabaseFilePaths
+  pluginDatabaseFilePaths,
+  type PluginDataHome
 } from '../runtime/pluginDatabase';
 import {
   isTrustLevelLoadable,
@@ -148,6 +149,8 @@ export interface PluginManagerOptions {
   runtimeBindingId?: string | undefined;
   pluginDatabaseDir?: string | undefined;
   runtimePluginSources?: readonly PluginRuntimeSource[] | undefined;
+  /** Bot Profiles v2: the crew's folder for plugins that share their data across the crew (crewPluginData.ts). */
+  crewDataHome?: PluginDataHome | undefined;
   runSourceBackedDataMigrations?: boolean | undefined;
   requestRuntimeActivation?: PluginRuntimeActivationRequester | undefined;
   coordinatePluginRemoval?: PluginRemovalCoordinator | undefined;
@@ -344,6 +347,7 @@ export class PluginManager {
 
   private readonly manifests: readonly PluginManifest[];
   private readonly runtimePluginSources: Map<string, PluginRuntimeSource>;
+  private readonly crewDataHome: PluginDataHome | undefined;
   private readonly identityAddresses: IdentityAddressService;
   private readonly policy: PluginLoadPolicy;
   private readonly packageSource: PluginPackageSourceService;
@@ -362,6 +366,7 @@ export class PluginManager {
     private readonly options: PluginManagerOptions = {}
   ) {
     this.manifests = [...manifests];
+    this.crewDataHome = options.crewDataHome;
     this.runtimePluginSources = new Map(
       (options.runtimePluginSources ?? []).map((source) => [source.plugin.manifest.pluginId, source])
     );
@@ -437,10 +442,11 @@ export class PluginManager {
         continue;
       }
       const manifest = source.plugin.manifest;
+      const home = this.dataHomeFor(source.plugin);
       await this.withPluginDataMigrationLock(manifest.pluginId, async () => {
         await migratePluginDatabases({
-          rootDir: this.pluginDatabaseDir,
-          whatsAppAccountId: this.whatsAppAccountId,
+          rootDir: home.rootDir,
+          whatsAppAccountId: home.owner,
           pluginId: manifest.pluginId,
           declarations: manifest.databases ?? [],
           packageDir: source.packageDir,
@@ -955,10 +961,11 @@ export class PluginManager {
     const installation = await this.activeInstallation(pluginId);
     const declarations = this.databaseDeclarationsFor(pluginId, installation);
     const summaries: PluginDatabaseFileSummary[] = [];
+    const home = this.dataHomeFor(this.runtimePluginSources.get(pluginId)?.plugin);
     for (const declaration of declarations) {
-      const filePath = pluginDatabaseFilePath(this.pluginDatabaseDir, this.whatsAppAccountId, pluginId, declaration);
+      const filePath = pluginDatabaseFilePath(home.rootDir, home.owner, pluginId, declaration);
       const fileStats = await Promise.all(
-        pluginDatabaseFilePaths(this.pluginDatabaseDir, this.whatsAppAccountId, pluginId, declaration).map(fileSummary)
+        pluginDatabaseFilePaths(home.rootDir, home.owner, pluginId, declaration).map(fileSummary)
       );
       const [main, ...sidecars] = fileStats;
       const sidecarBytes = sidecars.reduce((sum, entry) => sum + entry.sizeBytes, 0);
@@ -1652,9 +1659,10 @@ export class PluginManager {
     if (declarations.length === 0) {
       return;
     }
+    const home = this.dataHomeFor(plugin);
     await migratePluginDatabases({
-      rootDir: this.pluginDatabaseDir,
-      whatsAppAccountId: this.whatsAppAccountId,
+      rootDir: home.rootDir,
+      whatsAppAccountId: home.owner,
       pluginId: prepared.packageManifest.pluginId,
       declarations,
       packageDir: prepared.packageDir,
@@ -1820,8 +1828,8 @@ export class PluginManager {
       }),
       ...((plugin.manifest.databases ?? []).length > 0 ? {
         databases: createPluginDatabaseRegistry({
-          rootDir: this.pluginDatabaseDir,
-          whatsAppAccountId,
+          rootDir: this.dataHomeFor(plugin, whatsAppAccountId).rootDir,
+          whatsAppAccountId: this.dataHomeFor(plugin, whatsAppAccountId).owner,
           pluginId: prepared.packageManifest.pluginId,
           declarations: plugin.manifest.databases ?? [],
           logger: defaultLogger.child({ pluginId: plugin.manifest.pluginId })
@@ -1941,6 +1949,13 @@ export class PluginManager {
     return [];
   }
 
+  /** Where the plugin's databases live for an account: the crew's folder for a crew-shared plugin of this bot. */
+  private dataHomeFor(plugin: Pick<BotPlugin, 'crewSharedData'> | undefined, whatsAppAccountId: string = this.whatsAppAccountId): PluginDataHome {
+    return this.crewDataHome && plugin?.crewSharedData === true && whatsAppAccountId === this.whatsAppAccountId
+      ? this.crewDataHome
+      : { rootDir: this.pluginDatabaseDir, owner: whatsAppAccountId };
+  }
+
   private async purgeDatabaseFiles(
     pluginId: string,
     declarations: readonly PluginDatabaseManifest[],
@@ -1948,9 +1963,11 @@ export class PluginManager {
   ): Promise<{ filesRemoved: number; bytesRemoved: number }> {
     let filesRemoved = 0;
     let bytesRemoved = 0;
-    for (const whatsAppAccountId of whatsAppAccountIds) {
+    // With crew-shared data, this bot's set lives in the crew's folder (and goes with the plugin's data like the rest).
+    const homes = whatsAppAccountIds.map((whatsAppAccountId) => this.dataHomeFor(this.runtimePluginSources.get(pluginId)?.plugin, whatsAppAccountId));
+    for (const home of homes) {
       for (const declaration of declarations) {
-        for (const filePath of pluginDatabaseFilePaths(this.pluginDatabaseDir, whatsAppAccountId, pluginId, declaration)) {
+        for (const filePath of pluginDatabaseFilePaths(home.rootDir, home.owner, pluginId, declaration)) {
           const details = await fileSummary(filePath);
           if (!details.exists) {
             continue;

@@ -99,6 +99,12 @@ export function pluginWorkflowGroupCapabilities(context: DurablePluginServiceCon
 export interface DurablePlugin<Configuration = unknown> {
   lifecycle?: import('./plugin-lifecycle').PluginLifecycleHooks | undefined;
   manifest: PluginManifest;
+  /**
+   * Core API 0.3.76 (Bot Profiles): this plugin's databases can be shared by the bots of a crew. Set it once the plugin
+   * is safe with several writers (no exclusive in-memory caches, idempotent jobs, short transactions); the host then
+   * keeps its databases in the crew's folder once the crew's data moved there. Default false (one set per bot).
+   */
+  crewSharedData?: boolean | undefined;
   registerCommands?(context: DurablePluginCommandContext<Configuration>): void | Promise<void>;
   registerCancellations?(context: DurablePluginCommandContext<Configuration>): PluginCancellationRegistration[] | void;
   registerHooks?(context: DurablePluginRuntimeContext<Configuration>): PluginRuntimeHooks | void;

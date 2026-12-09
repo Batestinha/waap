@@ -7,6 +7,15 @@ import type { PluginDatabaseManifest } from '../manifest';
 import type { PluginDatabaseValue, PluginDatabaseRow, PluginDatabaseRunResult, PluginDatabaseStatement, PluginDatabase, PluginDatabaseRegistry } from '../../../../packages/plugin-sdk/src/database';
 export type { PluginDatabaseValue, PluginDatabaseRow, PluginDatabaseRunResult, PluginDatabaseStatement, PluginDatabase, PluginDatabaseRegistry } from '../../../../packages/plugin-sdk/src/database';
 
+/**
+ * Where a plugin's databases live: `<rootDir>/<owner>/<plugin>/`. Normally the plugin directory root and the bot's
+ * account; for a crew-shared plugin (Bot Profiles v2, after its crew's data moved) `<root>/crews` and the crew id.
+ */
+export interface PluginDataHome {
+  rootDir: string;
+  owner: string;
+}
+
 export interface PluginDatabaseRegistryOptions {
   rootDir: string;
   whatsAppAccountId: string;

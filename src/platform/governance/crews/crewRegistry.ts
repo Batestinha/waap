@@ -43,6 +43,8 @@ export interface Crew {
   chatDistribution?: Record<string, CrewDistribution> | undefined;
   /** Bot Profiles v2: the setup a bot gets on joining (crewStartingDefault.ts). */
   startingDefault?: CrewStartingDefault | undefined;
+  /** Bot Profiles v2: when the crew's plugin data moved to its shared folder (crewPluginData.ts). */
+  sharedData?: { since: string; by: string } | undefined;
 }
 
 export interface CrewDocument {
@@ -151,6 +153,8 @@ export function parseCrewDocument(value: unknown): CrewDocument {
         ...(c.distribution && CREW_DISTRIBUTIONS.includes(c.distribution) ? { distribution: c.distribution } : {}),
         ...(Object.keys(chatDistribution).length ? { chatDistribution } : {}),
         ...(parseStartingDefault(c.startingDefault) ? { startingDefault: parseStartingDefault(c.startingDefault)! } : {}),
+        ...(c.sharedData && typeof c.sharedData.since === 'string'
+          ? { sharedData: { since: c.sharedData.since, by: String(c.sharedData.by ?? '') } } : {}),
         workers: (Array.isArray(c.workers) ? c.workers : []).flatMap((worker): CrewWorker[] =>
           worker && typeof worker.bindingId === 'string'
             ? [{ bindingId: worker.bindingId, duties: (worker.duties ?? []).filter((duty) => CREW_DUTIES.includes(duty)),
