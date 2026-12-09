@@ -257,7 +257,9 @@ export class OutboxService {
    * crew's other bots, each still passing the pace when it is sent. Rows queued behind a held one (never tried) go with
    * it, so the order holds; rows in flight (a 60 s lease) are left alone. Returns the bindings whose rows were released.
    */
-  async releaseAwaitingReply(chatId: string, now = this.now()): Promise<string[]> {
+  async releaseAwaitingReply(chatIds: string | readonly string[], now = this.now()): Promise<string[]> {
+    // 12-09: all of the person's addresses (phone number and @lid); a reply can arrive on either.
+    const chatId = { in: [...new Set(typeof chatIds === 'string' ? [chatIds] : chatIds)] };
     const later = new Date(now.getTime() + 2 * OUTBOX_RETRY_DELAY_MS);
     const heads = await this.db.outboxMessage.findMany({
       where: { chatId, status: OutboxStatus.RETRYING, nextAttemptAt: { gt: later }, lastError: { contains: '(awaiting-reply)' } },

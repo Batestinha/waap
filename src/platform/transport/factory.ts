@@ -38,6 +38,8 @@ export interface CreateRuntimeTransportOptions {
   privateMessagePolicy?: (() => PrivateMessageSafetyPolicy | Promise<PrivateMessageSafetyPolicy>) | undefined;
   /** Whether the person has ever written to this account privately. */
   isKnownPrivateContact?: ((chatId: string) => Promise<boolean>) | undefined;
+  /** A person's saved addresses (phone number and @lid), so "one message until they reply" counts per person. */
+  privateChatAliases?: ((chatId: string) => Promise<readonly string[]>) | undefined;
   /** The chat archive, for native history shares after a restart emptied the live sessions' caches. */
   readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;
   providerEventModes?: Partial<Record<string, TransportProviderBinding['eventMode']>> | undefined;
@@ -86,6 +88,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
         store: createRedisPrivateMessageSafetyStore(config.REDIS_URL),
         policy: options.privateMessagePolicy,
         isKnownContact: options.isKnownPrivateContact,
+        chatAliases: options.privateChatAliases,
         logger
       })
     : undefined;

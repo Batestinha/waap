@@ -433,21 +433,40 @@ export function crewReservedPrivateSend(): { [CREW_RESERVED_PRIVATE_SEND]: true 
 /** Who the person is to this account right now (contact, requester, newcomer or first contact), without changing anything. */
 export async function peekPrivateAudience(input: {
   store: PrivateMessageSafetyStore; accountId: string; chatId: string; isContact: boolean; now: number;
+  /** The person's other addresses (persistedPrivateChatAliases). */
+  aliases?: readonly string[] | undefined;
 }): Promise<PrivateMessageAudience> {
   if (input.isContact) return 'contact';
+  const keys = personKeys(input.chatId, input.aliases);
   return input.store.update(input.accountId, (state) => ({
     state,
-    result: (state.requesters[input.chatId] ?? 0) > input.now ? 'requester'
-      : (state.newcomers?.[input.chatId] ?? 0) > input.now ? 'newcomer' : 'first-contact'
+    result: latestOf(state.requesters, keys) > input.now ? 'requester'
+      : latestOf(state.newcomers, keys) > input.now ? 'newcomer' : 'first-contact'
   }));
 }
 
 /** Messages still unanswered by someone who never wrote to this account (crew hand-offs carry the count). */
-export async function peekUnanswered(input: { store: PrivateMessageSafetyStore; accountId: string; chatId: string; now: number }): Promise<number> {
-  return input.store.update(input.accountId, (state) => {
-    const entry = state.unanswered?.[input.chatId];
-    return { state, result: entry && entry.at > input.now - UNANSWERED_MEMORY_MS ? entry.n : 0 };
-  });
+export async function peekUnanswered(input: {
+  store: PrivateMessageSafetyStore; accountId: string; chatId: string; now: number; aliases?: readonly string[] | undefined;
+}): Promise<number> {
+  const keys = personKeys(input.chatId, input.aliases);
+  return input.store.update(input.accountId, (state) => ({
+    state,
+    result: keys.reduce((sum, key) => {
+      const entry = state.unanswered?.[key];
+      return sum + (entry && entry.at > input.now - UNANSWERED_MEMORY_MS ? entry.n : 0);
+    }, 0)
+  }));
+}
+
+/** The person's state keys: the address used, then their other saved addresses. */
+function personKeys(chatId: string, aliases: readonly string[] | undefined): string[] {
+  return [...new Set([chatId, ...(aliases ?? [])])];
+}
+
+/** The latest "until" any of the person's addresses has in a requester or newcomer map. */
+function latestOf(map: Record<string, number> | undefined, keys: readonly string[]): number {
+  return Math.max(0, ...keys.map((key) => map?.[key] ?? 0));
 }
 
 /**
@@ -459,12 +478,13 @@ export async function peekUnanswered(input: { store: PrivateMessageSafetyStore; 
 export async function reservePrivateSend(input: {
   store: PrivateMessageSafetyStore; accountId: string; chatId: string; isContact: boolean; now: number;
   policy: PrivateMessageSafetyPolicy; newcomer?: boolean | undefined; unansweredElsewhere?: number | undefined;
+  aliases?: readonly string[] | undefined;
 }): Promise<PrivateMessageAudience | undefined> {
   const policy = validatePrivateMessageSafetyPolicy({ ...input.policy });
   return input.store.update(input.accountId, (state) => {
     const seeded = input.newcomer && !input.isContact ? markPrivateNewcomer(state, input.chatId, input.now, policy) : state;
     const decided = decidePrivateMessage(seeded, { chatId: input.chatId, isContact: input.isContact, now: input.now, jitterMs: 0, policy,
-      unansweredElsewhere: input.unansweredElsewhere });
+      unansweredElsewhere: input.unansweredElsewhere, aliases: input.aliases });
     return decided.outcome.kind === 'send'
       ? { state: decided.state, result: decided.outcome.audience }
       : { state, result: undefined };
@@ -485,19 +505,23 @@ export function decidePrivateMessage(
     skipSpacing?: boolean | undefined;
     /** Unanswered messages from other bots of the crew (see reservePrivateSend). */
     unansweredElsewhere?: number | undefined;
+    /** The person's other saved addresses (phone number or @lid): their unanswered messages and marks count too. */
+    aliases?: readonly string[] | undefined;
   }
 ): { state: PrivateMessageSafetyState; outcome: PrivateMessageSafetyOutcome } {
   const { chatId, now, policy } = input;
   const state = pruned(previous, now, policy);
+  const keys = personKeys(chatId, input.aliases);
   const audience: PrivateMessageAudience = input.isContact ? 'contact'
-    : (state.requesters[chatId] ?? 0) > now ? 'requester'
-      : (state.newcomers?.[chatId] ?? 0) > now ? 'newcomer' : 'first-contact';
+    : latestOf(state.requesters, keys) > now ? 'requester'
+      : latestOf(state.newcomers, keys) > now ? 'newcomer' : 'first-contact';
   const hold = (untilMs: number, reason: PrivateMessageHoldReason) => ({ state, outcome: { kind: 'hold' as const, untilMs, reason, audience } });
   const wait = (untilMs: number, reason: PrivateMessageHoldReason) => ({ state, outcome: { kind: 'wait' as const, untilMs, reason, audience } });
   const loginCode = input.skipSpacing === true;
   const neverWrote = audience !== 'contact';
 
-  const unanswered = neverWrote ? (state.unanswered?.[chatId]?.n ?? 0) + Math.max(0, input.unansweredElsewhere ?? 0) : 0;
+  const unanswered = neverWrote
+    ? keys.reduce((sum, key) => sum + (state.unanswered?.[key]?.n ?? 0), 0) + Math.max(0, input.unansweredElsewhere ?? 0) : 0;
   const newPerson = neverWrote && unanswered === 0;
   const newPersonPolicy = bucketOf(policy.newPersonIntervalMs, policy.newPersonBurst);
   // After WhatsApp throttled a private send, nobody who never wrote gets one (login codes included) until the pause ends.
@@ -696,8 +720,10 @@ export interface PrivateMessageSafetyOptions {
   accountId: string;
   store: PrivateMessageSafetyStore;
   policy: () => PrivateMessageSafetyPolicy | Promise<PrivateMessageSafetyPolicy>;
-  /** Whether the person has ever written to this account privately. */
+  /** Whether the person has ever written to this account privately (on any of their addresses). */
   isKnownContact: (chatId: string) => Promise<boolean>;
+  /** The person's saved addresses (persistedPrivateChatAliases); without it, each address counts on its own. */
+  chatAliases?: ((chatId: string) => Promise<readonly string[]>) | undefined;
   logger?: { info(object: unknown, message: string): void; warn(object: unknown, message: string): void } | undefined;
   now?: (() => number) | undefined;
   sleep?: ((ms: number) => Promise<void>) | undefined;
@@ -729,13 +755,14 @@ export class PrivateMessageSafety {
     const skipSpacing = options.hostAuthenticationCode === true;
     const policy = validatePrivateMessageSafetyPolicy({ ...await this.options.policy() });
     const isContact = await this.isKnownContact(chatId);
+    const aliases = isContact ? [] : await (this.options.chatAliases?.(chatId) ?? Promise.resolve([])).catch(() => []);
     const jitterMs = Math.floor(this.random() * (policy.spacingJitterMs + 1));
     const deadline = this.now() + policy.maxInlineWaitMs;
     for (;;) {
       let outcome: PrivateMessageSafetyOutcome;
       try {
         outcome = await this.options.store.update(this.options.accountId, (state) => {
-          const decided = decidePrivateMessage(state, { chatId, isContact, now: this.now(), jitterMs, policy, skipSpacing });
+          const decided = decidePrivateMessage(state, { chatId, isContact, now: this.now(), jitterMs, policy, skipSpacing, aliases });
           return { state: decided.state, result: decided.outcome };
         });
       } catch (error) {
@@ -840,13 +867,59 @@ export function markPrivateMessageNewcomer(chatId: string | undefined): Promise<
   return activePrivateMessageSafety?.markNewcomer(chatId) ?? Promise.resolve();
 }
 
-/** Known contacts from the archive: someone who sent this binding a private message at least once. */
+/**
+ * Known contacts from the archive: someone who sent this binding a private message at least once. With `aliasesOf`, on
+ * any of the person's addresses: a reply often arrives on their @lid while the bot writes to their phone number.
+ */
 export function archivedPrivateContactLookup(
-  db: { waMessage: { findFirst(args: { where: { runtimeBindingId: string; chatId: string; fromMe: boolean }; select: { id: true } }): Promise<{ id: string } | null> } },
-  runtimeBindingId: string
+  db: { waMessage: { findFirst(args: { where: { runtimeBindingId: string; chatId: string | { in: string[] }; fromMe: boolean }; select: { id: true } }): Promise<{ id: string } | null> } },
+  runtimeBindingId: string,
+  aliasesOf?: ((chatId: string) => Promise<readonly string[]>) | undefined
 ): (chatId: string) => Promise<boolean> {
-  return async (chatId) => Boolean(await db.waMessage.findFirst({
-    where: { runtimeBindingId, chatId, fromMe: false },
-    select: { id: true }
-  }));
+  return async (chatId) => {
+    const aliases = aliasesOf ? await aliasesOf(chatId) : [];
+    const chatIds = [...new Set([chatId, ...aliases])];
+    return Boolean(await db.waMessage.findFirst({
+      where: { runtimeBindingId, chatId: chatIds.length > 1 ? { in: chatIds } : chatId, fromMe: false },
+      select: { id: true }
+    }));
+  };
+}
+
+const CHAT_ALIAS_CACHE_MS = 10 * MINUTE;
+const CHAT_ALIAS_CACHE_LIMIT = 5_000;
+
+/**
+ * Every private address WABP has saved for the person behind `chatId` (their phone number and @lid jids, from the
+ * identity's aliases), `chatId` first. Reads saved identities only, never asks WhatsApp; an unknown or unreadable one is
+ * just `[chatId]`. Cached for 10 minutes.
+ */
+export function persistedPrivateChatAliases(db: {
+  waIdentity: { findMany(args: {
+    where: { OR: Array<{ wid: string } | { aliases: { some: { wid: string } } }> };
+    select: { wid: true; aliases: { select: { wid: true } } };
+    take: number;
+  }): Promise<Array<{ wid: string; aliases: Array<{ wid: string }> }>> };
+}, now: () => number = Date.now): (chatId: string) => Promise<string[]> {
+  const cache = new Map<string, { aliases: string[]; until: number }>();
+  return async (chatId) => {
+    const id = chatId.trim();
+    if (!privateSendTargetChatId('sendText', [id])) return [id];
+    const cached = cache.get(id);
+    if (cached && cached.until > now()) return cached.aliases;
+    const identities = await db.waIdentity.findMany({
+      where: { OR: [{ wid: id }, { aliases: { some: { wid: id } } }] },
+      select: { wid: true, aliases: { select: { wid: true } } },
+      take: 2
+    }).catch(() => undefined);
+    // One saved person: their addresses. None, two (a conflict) or unreadable: this address alone.
+    const aliases = [...new Set([id, ...(identities?.length === 1
+      ? [identities[0]!.wid, ...identities[0]!.aliases.map((alias) => alias.wid)] : [])
+      .map((wid) => wid.trim()).filter((wid) => privateSendTargetChatId('sendText', [wid]) !== undefined)])];
+    if (identities) {
+      if (cache.size >= CHAT_ALIAS_CACHE_LIMIT) cache.clear();
+      cache.set(id, { aliases, until: now() + CHAT_ALIAS_CACHE_MS });
+    }
+    return aliases;
+  };
 }

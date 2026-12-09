@@ -767,14 +767,24 @@ describe('OutboxService releases messages awaiting a reply (12-09 pace)', () => 
 
     await expect(service.releaseAwaitingReply('person@lid')).resolves.toEqual(['binding-a']);
     const later = new Date(now.getTime() + 2 * OUTBOX_RETRY_DELAY_MS);
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { chatId: 'person@lid', status: OutboxStatus.RETRYING,
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { chatId: { in: ['person@lid'] }, status: OutboxStatus.RETRYING,
       nextAttemptAt: { gt: later }, lastError: { contains: '(awaiting-reply)' } } }));
     expect(updateMany).toHaveBeenCalledWith({
-      where: { runtimeBindingId: 'binding-a', chatId: 'person@lid', status: OutboxStatus.RETRYING, nextAttemptAt: { gt: later },
+      where: { runtimeBindingId: 'binding-a', chatId: { in: ['person@lid'] }, status: OutboxStatus.RETRYING, nextAttemptAt: { gt: later },
         OR: [{ lastError: { contains: '(awaiting-reply)' } }, { lastError: null, attempts: 0 }] },
       data: { nextAttemptAt: now }
     });
     expect(updateMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('releases what waits on any of the person\'s addresses: a reply from their @lid frees a message to their phone number', async () => {
+    const findMany = vi.fn(async () => [{ runtimeBindingId: 'binding-b' }]);
+    const updateMany = vi.fn(async () => ({ count: 1 }));
+    const service = new OutboxService({ outboxMessage: { findMany, updateMany } } as never, { record: vi.fn() } as never, 'binding-a');
+    await expect(service.releaseAwaitingReply(['person@lid', 'person@s.whatsapp.net', 'person@lid'])).resolves.toEqual(['binding-b']);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ chatId: { in: ['person@lid', 'person@s.whatsapp.net'] } }) }));
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ runtimeBindingId: 'binding-b',
+      chatId: { in: ['person@lid', 'person@s.whatsapp.net'] } }) }));
   });
 
   it('names the hold reason in the text it matches', () => {

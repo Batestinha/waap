@@ -93,7 +93,7 @@ import { reconcileTransferredArchivePolicies } from '../../platform/chatArchive/
 import { historyCourierId } from '../../platform/pluginRuntime/hostContracts';
 import { ScopeTransferNotices } from '../../platform/governance/scopes/scopeTransferNotices';
 import { createRuntimeTransport } from '../../platform/transport/factory';
-import { archivedPrivateContactLookup, createRedisPrivateMessageSafetyStore, markPrivateMessageNewcomer, markPrivateMessageRequester } from '../../platform/transport/privateMessageSafety';
+import { archivedPrivateContactLookup, createRedisPrivateMessageSafetyStore, markPrivateMessageNewcomer, markPrivateMessageRequester, persistedPrivateChatAliases } from '../../platform/transport/privateMessageSafety';
 import { commandConversationTransport } from '../../adminBot/router/commandConversationTransport';
 import {
   mentionsFromWids,
@@ -357,13 +357,16 @@ async function main(): Promise<void> {
   });
   // Set once the archive exists below: the archive itself is built on this transport.
   let readArchivedGroupHistory: ReadArchivedGroupHistory | undefined;
+  // 12-09: a person's phone number and @lid count as one person for "one message until they reply".
+  const privateChatAliases = persistedPrivateChatAliases(prisma);
   const runtimeTransport = createRuntimeTransport(config, {
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     isIngressOpen: () => inboundIngress.isOpen(),
     methodPolicy: await runtimeConfig.providerMethodPolicy(),
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy(),
     privateMessagePolicy: () => runtimeConfig.cachedPrivateMessageSafetyPolicy(),
-    isKnownPrivateContact: archivedPrivateContactLookup(prisma, config.RUNTIME_BINDING_ID),
+    isKnownPrivateContact: archivedPrivateContactLookup(prisma, config.RUNTIME_BINDING_ID, privateChatAliases),
+    privateChatAliases,
     // Native history shares read the archive when this process's caches do not reach back far enough.
     readArchivedGroupHistory: async (group, window) => readArchivedGroupHistory ? readArchivedGroupHistory(group, window) : [],
     identityAddresses
@@ -456,6 +459,7 @@ async function main(): Promise<void> {
   const crewWorkQueues = createPaceEnqueue(config);
   const crewPrivateDelivery = new CrewPrivateDelivery({
     db: prisma,
+    chatAliases: privateChatAliases,
     store: privateMessageSafetyStore,
     paceOutlook,
     paceEnqueue: crewWorkQueues.paceEnqueue,
@@ -3557,8 +3561,11 @@ async function main(): Promise<void> {
               actorIdentityId: actorAddress.identityId
             };
             if (!actorMessage.fromMe && actorMessage.context === 'private') {
-              // 12-09 pace: they wrote, so what waited for their reply (here or on a crew bot) goes now.
-              void outbox.releaseAwaitingReply(actorMessage.chatId)
+              // 12-09 pace: they wrote, so what waited for their reply (here or on a crew bot) goes now, on every
+              // address of theirs (a bot may have written to their phone number while they answer from their @lid).
+              void identityAddresses.privateArchiveChatIds(actorAddress.identityId)
+                .catch(() => [] as string[])
+                .then((aliases) => outbox.releaseAwaitingReply([actorMessage.chatId, ...aliases]))
                 .then((bindings) => Promise.all(bindings.map((bindingId) => wakeOutboxOf(bindingId, `reply:${actorMessage.id}`))))
                 .catch((error) => logger.warn({ error: describeRuntimeError(error) }, 'Messages awaiting a reply were not released'));
             }

@@ -56,6 +56,8 @@ export class CrewPrivateDelivery {
     paceOutlook?: import('../../transport/paceOutlook').PaceOutlookReader | undefined;
     /** Crew work onto a member's own job queue, idempotent on the work key (paceEnqueue.ts). */
     paceEnqueue?: import('../../jobs/paceEnqueue').PaceEnqueue | undefined;
+    /** A person's saved addresses (persistedPrivateChatAliases): replies and unanswered messages count per person. */
+    chatAliases?: ((chatId: string) => Promise<readonly string[]>) | undefined;
     now?: (() => number) | undefined;
   }) {}
 
@@ -79,20 +81,22 @@ export class CrewPrivateDelivery {
     if (!workers.length) return undefined;
     const now = this.now();
     const employer = this.options.employer;
-    const employerIsContact = await archivedPrivateContactLookup(this.options.db, employer.bindingId)(row.chatId);
-    const audience = await peekPrivateAudience({ store: this.options.store, accountId: employer.accountId, chatId: row.chatId, isContact: employerIsContact, now });
+    const aliases = await (this.options.chatAliases?.(row.chatId) ?? Promise.resolve([row.chatId])).catch(() => [row.chatId]);
+    const knownTo = (bindingId: string) => archivedPrivateContactLookup(this.options.db, bindingId, async () => aliases)(row.chatId);
+    const employerIsContact = await knownTo(employer.bindingId);
+    const audience = await peekPrivateAudience({ store: this.options.store, accountId: employer.accountId, chatId: row.chatId, isContact: employerIsContact, now, aliases });
     // Someone who talks to the employer stays with it (its replies and commands live there).
     if (audience === 'contact' || audience === 'requester') return undefined;
 
     const contacts = new Set<string>();
     for (const worker of workers) {
-      if (await archivedPrivateContactLookup(this.options.db, worker.bindingId)(row.chatId)) contacts.add(worker.bindingId);
+      if (await knownTo(worker.bindingId)) contacts.add(worker.bindingId);
     }
     // Messages the person already got from each member without replying (12-09 pace): the member that wrote first
     // stays theirs, and a hand-off can't reset "one message until they reply".
     const unanswered = new Map<string, number>();
     for (const member of [employer, ...workers]) {
-      unanswered.set(member.bindingId, await peekUnanswered({ store: this.options.store, accountId: member.accountId, chatId: row.chatId, now }).catch(() => 0));
+      unanswered.set(member.bindingId, await peekUnanswered({ store: this.options.store, accountId: member.accountId, chatId: row.chatId, now, aliases }).catch(() => 0));
     }
     const unansweredTotal = [...unanswered.values()].reduce((sum, count) => sum + count, 0);
     const order = [employer, ...workers]
@@ -103,7 +107,7 @@ export class CrewPrivateDelivery {
       const reserved = await reservePrivateSend({
         store: this.options.store, accountId: member.accountId, chatId: row.chatId, isContact: member === employer ? employerIsContact : contact,
         now, policy: await this.policyFor(member.accountId), newcomer: audience === 'newcomer',
-        unansweredElsewhere: unansweredTotal - (unanswered.get(member.bindingId) ?? 0)
+        unansweredElsewhere: unansweredTotal - (unanswered.get(member.bindingId) ?? 0), aliases
       }).catch(() => undefined);
       if (!reserved) continue;
       if (member === employer) return { kind: 'employer' };

@@ -9,7 +9,11 @@ import {
   PrivateMessageHeldError,
   PrivateMessageSafety,
   RedisPrivateMessageSafetyStore,
+  archivedPrivateContactLookup,
   decidePrivateMessage,
+  peekPrivateAudience,
+  peekUnanswered,
+  persistedPrivateChatAliases,
   emptyPrivateMessageSafetyState,
   markPrivateNewcomer,
   markPrivateRequester,
@@ -53,6 +57,20 @@ describe('private message safety decisions', () => {
     expect(step(state, 'a@lid', T0 + 5_000).outcome)
       .toEqual({ kind: 'hold', untilMs: Number.POSITIVE_INFINITY, reason: 'awaiting-reply', audience: 'first-contact' });
     expect(step(state, 'a@lid', T0 + 5_000, true).outcome).toEqual({ kind: 'send', audience: 'contact' });
+  });
+
+  it('counts a person\'s phone number and @lid as one person (12-09 fix)', () => {
+    const aliases = ['p@s.whatsapp.net', 'p@lid'];
+    const first = decidePrivateMessage(emptyPrivateMessageSafetyState(), { chatId: 'p@s.whatsapp.net', isContact: false, now: T0, jitterMs: 0, policy, aliases });
+    expect(first.outcome).toEqual({ kind: 'send', audience: 'first-contact' });
+    // The second message, to their other address, still waits for their reply.
+    expect(decidePrivateMessage(first.state, { chatId: 'p@lid', isContact: false, now: T0 + MINUTE, jitterMs: 0, policy, aliases }).outcome)
+      .toMatchObject({ kind: 'hold', reason: 'awaiting-reply' });
+    // Without the aliases the two addresses were two people.
+    expect(step(first.state, 'p@lid', T0 + 11 * MINUTE).outcome.kind).toBe('send');
+    const requester = markPrivateRequester(emptyPrivateMessageSafetyState(), 'q@lid', T0, policy);
+    expect(decidePrivateMessage(requester, { chatId: 'q@s.whatsapp.net', isContact: false, now: T0, jitterMs: 0, policy, aliases: ['q@s.whatsapp.net', 'q@lid'] }).outcome)
+      .toEqual({ kind: 'send', audience: 'requester' });
   });
 
   it('holds people who wrote privately only to the pace, and waits out the gap inline', () => {
@@ -239,6 +257,59 @@ describe('PrivateMessageSafety', () => {
     const held = await guard.admit('b@lid').catch((error: unknown) => error);
     expect(held).toBeInstanceOf(PrivateMessageHeldError);
     expect(held).toMatchObject({ reason: 'new-person-pace', audience: 'first-contact', code: 'private_message_held' });
+  });
+
+  it('sends to a phone number when the person replied from their @lid (12-09 fix)', async () => {
+    const messages = [{ chatId: 'p@lid', fromMe: false }];
+    const findFirst = vi.fn(async (args: { where: { chatId: string | { in: string[] }; fromMe: boolean } }) => {
+      const ids = typeof args.where.chatId === 'string' ? [args.where.chatId] : args.where.chatId.in;
+      return messages.some((m) => ids.includes(m.chatId) && m.fromMe === args.where.fromMe) ? { id: 'm' } : null;
+    });
+    const aliasesOf = async (chatId: string) => (chatId === 'p@s.whatsapp.net' || chatId === 'p@lid' ? ['p@s.whatsapp.net', 'p@lid'] : [chatId]);
+    const known = archivedPrivateContactLookup({ waMessage: { findFirst } }, 'binding-1', aliasesOf);
+    await expect(known('p@s.whatsapp.net')).resolves.toBe(true);
+    await expect(archivedPrivateContactLookup({ waMessage: { findFirst } }, 'binding-1')('p@s.whatsapp.net')).resolves.toBe(false);
+    const store = new MemoryPrivateMessageSafetyStore();
+    const guard = new PrivateMessageSafety({ accountId: 'account-1', store, policy: () => policy, isKnownContact: known, chatAliases: aliasesOf,
+      now: () => T0, sleep: async () => undefined, random: () => 0 });
+    await expect(guard.admit('p@s.whatsapp.net')).resolves.toBe('contact');
+    await expect(guard.admit('p@s.whatsapp.net')).resolves.toBe('contact');
+  });
+
+  it('keeps one count for a new person across their addresses, and the crew reads it the same way', async () => {
+    const store = new MemoryPrivateMessageSafetyStore();
+    const aliasesOf = async () => ['n@s.whatsapp.net', 'n@lid'];
+    const guard = new PrivateMessageSafety({ accountId: 'account-1', store, policy: () => policy, isKnownContact: async () => false, chatAliases: aliasesOf,
+      now: () => T0, sleep: async () => undefined, random: () => 0 });
+    await expect(guard.admit('n@s.whatsapp.net')).resolves.toBe('first-contact');
+    await expect(guard.admit('n@lid')).rejects.toMatchObject({ reason: 'awaiting-reply' });
+    await expect(peekUnanswered({ store, accountId: 'account-1', chatId: 'n@lid', now: T0, aliases: ['n@s.whatsapp.net', 'n@lid'] })).resolves.toBe(1);
+    await expect(peekUnanswered({ store, accountId: 'account-1', chatId: 'n@lid', now: T0 })).resolves.toBe(0);
+    await guard.markRequester('n@lid');
+    await expect(peekPrivateAudience({ store, accountId: 'account-1', chatId: 'n@s.whatsapp.net', isContact: false, now: T0, aliases: ['n@s.whatsapp.net', 'n@lid'] }))
+      .resolves.toBe('requester');
+  });
+
+  it('reads a person\'s saved addresses once, without asking WhatsApp, and only when one identity matches', async () => {
+    let now = T0;
+    const findMany = vi.fn(async (args: { where: { OR: Array<{ wid?: string }> } }) => {
+      const wid = args.where.OR[0]?.wid;
+      if (wid === 'p@s.whatsapp.net') return [{ wid: 'p@lid', aliases: [{ wid: 'p@s.whatsapp.net' }, { wid: 'p@c.us' }, { wid: 'g@g.us' }] }];
+      if (wid === 'x@lid') return [{ wid: 'x@lid', aliases: [] }, { wid: 'y@lid', aliases: [{ wid: 'x@lid' }] }];
+      if (wid === 'broken@lid') throw new Error('database down');
+      return [];
+    });
+    const aliasesOf = persistedPrivateChatAliases({ waIdentity: { findMany } }, () => now);
+    await expect(aliasesOf('p@s.whatsapp.net')).resolves.toEqual(['p@s.whatsapp.net', 'p@lid', 'p@c.us']);
+    await expect(aliasesOf('p@s.whatsapp.net')).resolves.toEqual(['p@s.whatsapp.net', 'p@lid', 'p@c.us']);
+    expect(findMany).toHaveBeenCalledTimes(1);
+    now += 11 * MINUTE;
+    await aliasesOf('p@s.whatsapp.net');
+    expect(findMany).toHaveBeenCalledTimes(2);
+    await expect(aliasesOf('x@lid')).resolves.toEqual(['x@lid']);
+    await expect(aliasesOf('unknown@lid')).resolves.toEqual(['unknown@lid']);
+    await expect(aliasesOf('broken@lid')).resolves.toEqual(['broken@lid']);
+    await expect(aliasesOf('group@g.us')).resolves.toEqual(['group@g.us']);
   });
 
   it('knows a recent command requester, who still counts as a new person', async () => {
