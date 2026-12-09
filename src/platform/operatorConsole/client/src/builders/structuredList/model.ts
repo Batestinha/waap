@@ -275,13 +275,31 @@ export function conditionIssues(source: string, variables: readonly TemplateCond
 }
 
 /** The editor's own check of every visible text and condition of one item, before it saves. */
-export function draftIssues(sites: readonly FieldSite[], capabilities: Capabilities, itemIndex: number): DraftIssue[] {
+/** Other plugins' variables a text may use (its capabilities' `integrationSets`), as the console offers them. */
+export interface VariableSetOffer { id: string; variables: ReadonlyArray<{ token: string; label: string }> }
+
+/**
+ * A text's definition with the variables of the other plugins' sets it may use. Undefined when a set it names is not
+ * offered here: the editor cannot tell those variables apart from mistakes, so the plugin's own check decides.
+ */
+export function withVariableSets<T extends ValueTemplateDefinition & { caps: TextEditorCapabilities }>(definition: T, sets: readonly VariableSetOffer[]): T | undefined {
+  const ids = definition.caps.integrationSets ?? [];
+  if (!ids.length) return definition;
+  const offered = ids.map((id) => sets.find((set) => set.id === id));
+  if (offered.some((set) => !set)) return undefined;
+  const own = new Set(definition.variables.map((variable) => variable.token));
+  const extra = offered.flatMap((set) => set!.variables.filter((variable) => !own.has(variable.token))) as unknown as TemplateConditionVariable[];
+  return { ...definition, variables: [...definition.variables, ...extra], conditionVariables: [...(definition.conditionVariables ?? definition.variables), ...extra] };
+}
+
+export function draftIssues(sites: readonly FieldSite[], capabilities: Capabilities, itemIndex: number, variableSets: readonly VariableSetOffer[] = []): DraftIssue[] {
   const out: DraftIssue[] = [];
   for (const site of sites) {
     if (!site.visible) continue;
     const value = structuredGet(site.owner, site.field.path);
     if (site.field.kind === 'template') {
-      const definition = textDefinition(capabilities, site);
+      const own = textDefinition(capabilities, site);
+      const definition = own ? withVariableSets(own, variableSets) : undefined;
       if (!definition || (definition.caps.dialect && definition.caps.dialect !== 'conditional-values-v2')) continue;
       const text = typeof value === 'string' ? value : '';
       for (const issue of validateValueTemplate(text, definition).slice(0, 1)) out.push({ message: issue.message, itemIndex, site, origin: 'editor' });

@@ -3,7 +3,7 @@ import { parseStructuredListLayout, type StructuredListLayout } from '../../../.
 import {
   applyRemoval, capabilityKey, draftIssues, fieldSites, findUses, followIdFrom, listPermissions, locateIssues, newRow, removalFor,
   rowRoleEligible, rowRoleFields, sampleContext, setRowRole, siteLabel, stepStates, structureSignature, summaryBadges,
-  type Capabilities, type Item
+  type Capabilities, type Item, type VariableSetOffer
 } from './model';
 
 const choice = { idPath: 'id', labelPath: 'label', noun: 'Choice', newItem: { id: '', label: '' }, provides: { option: 'id' }, idFrom: 'label', display: 'inline',
@@ -106,6 +106,19 @@ describe('issues land on their field (12-09)', () => {
       ['group.titleTemplate', expect.stringContaining('"Travel" is not a choice')]
     ]);
     expect(draftIssues(fieldSites(layout, profile(), 0, 'eventProfiles'), capabilities(), 0)).toEqual([]);
+  });
+
+  it('knows other plugins\' variables a text may use, and leaves texts whose set it is not offered to the plugin', () => {
+    // 12-09 replay on T&M: the group description uses Weather's forecast (integrationSets); the check must not hold the save.
+    const item = { ...profile(), group: { titleTemplate: '{style}{{#if available(weatherSummary)}} {weatherSummary}{{/if}}' } };
+    const caps = capabilities();
+    const key = capabilityKey(['eventProfiles', 0, 'group', 'titleTemplate', '$text']);
+    caps.set(key, { ...caps.get(key)!, integrationSets: ['official.weather.forecast'] });
+    const sites = fieldSites(layout, item, 0, 'eventProfiles');
+    const at = (sets: VariableSetOffer[]) => draftIssues(sites, caps, 0, sets).map((issue) => issue.site!.dataPath.slice(2).join('.'));
+    expect(at([])).toEqual([]);
+    expect(at([{ id: 'official.weather.forecast', variables: [{ token: 'weatherSummary', label: 'Forecast' }] }])).toEqual([]);
+    expect(at([{ id: 'official.weather.forecast', variables: [{ token: 'weatherDate', label: 'Day' }] }])).toEqual(['group.titleTemplate']);
   });
 });
 

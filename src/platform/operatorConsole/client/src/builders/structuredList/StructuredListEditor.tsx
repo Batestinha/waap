@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Alert, App, Button, Collapse, Empty, List, Popconfirm, Select, Space, Tag, Typography } from 'antd';
 import { Copy, Plus, Trash2 } from 'lucide-react';
 import {
@@ -11,7 +11,7 @@ import { api, ApiError, errorMessage } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
 import { useOperatorDraftActivity } from '../../app/editActivity';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { resolveSourceTextTree } from '../../components/ConfiguredTextContext';
+import { ConfiguredTextContext, resolveSourceTextTree } from '../../components/ConfiguredTextContext';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { GenericConsoleView } from '../GenericConsoleView';
 import { parseTextCapabilities } from '../GenericConfiguredMessagesBuilder';
@@ -149,7 +149,9 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const savedSignature = useMemo(() => savedItem && savedIndex === selected ? structureSignature(savedItem, fieldSites(layout, savedItem, savedIndex, configPath)) : undefined,
     [savedItem, savedIndex, selected, layout, configPath]);
   const trusted = ownDraftCaps?.signature === signature || (!ownDraftCaps && savedSignature === signature);
-  const editorIssues = useMemo(() => item ? draftIssues(sites, capabilities, selected) : [], [item, sites, capabilities, selected]);
+  // Texts may use other plugins' variables (integrationSets): the console's offers of them, as the text editor uses.
+  const variableSets = useContext(ConfiguredTextContext)?.textVariableSets;
+  const editorIssues = useMemo(() => item ? draftIssues(sites, capabilities, selected, variableSets ?? []) : [], [item, sites, capabilities, selected, variableSets]);
   const blocking = trusted ? editorIssues : [];
   const located = useMemo(() => locateIssues(serverIssues, layout, draft, configPath), [serverIssues, layout, draft, configPath]);
   const issueMap = useMemo(() => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Badge, Button, Checkbox, Input, Space, Switch, Tag, Typography } from 'antd';
 import { ArrowDown, ArrowUp, GitBranch, Plus, SkipForward, Trash2 } from 'lucide-react';
 import {
@@ -6,9 +6,10 @@ import {
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import { TemplateComparisonValue } from '../../components/TemplatePredicateInput';
 import { TemplateSampleContext } from '../../components/ValueTemplateBuilder';
+import { ConfiguredTextContext } from '../../components/ConfiguredTextContext';
 import {
   capabilityKey, defaultSampleValue, followIdFrom, newRow, predicateTokens, renderSample, rowRoleFields, sampleContext, stepStates, summaryBadges, textDefinition,
-  type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path, type SampleEvent
+  withVariableSets, type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path, type SampleEvent, type VariableSetOffer
 } from './model';
 import { FieldGroup, RowRoleSwitches, type FieldProps, type RemoveRowRequest } from './fields';
 import { PreviewBlocks, StageIcon, type PreviewSource } from './previews';
@@ -32,19 +33,22 @@ function useNarrow(): boolean {
 
 /** Previews read the item (or a step's row) through this, with the sample event. */
 export function previewSource(owner: Item, base: Path, capabilities: Capabilities, variables: readonly CapabilityVariable[], sample: SampleEvent,
-  ownVariable?: string): PreviewSource {
+  ownVariable?: string, variableSets: readonly VariableSetOffer[] = []): PreviewSource {
   const context = sampleContext(variables, sample);
   return {
     text(path) {
       const value = structuredGet(owner, path);
       if (typeof value !== 'string') return undefined;
-      const definition = textDefinition(capabilities, { dataPath: [...base, ...path.split('.')] });
+      const own = textDefinition(capabilities, { dataPath: [...base, ...path.split('.')] });
+      const definition = own ? withVariableSets(own, variableSets) : undefined;
+      // Another plugin's variables the console does not offer here: shown as written, not as a mistake.
+      if (own && !definition) return { text: value };
       const shown = renderSample(value, variables, context, definition ? { variables: [...definition.variables, ...variables.filter((variable) =>
         !definition.variables.some((own) => own.token === variable.token))], mentions: definition.mentions, activation: definition.activation } : undefined);
       return shown === undefined ? { text: value, invalid: true } : { text: shown };
     },
     rows(path) {
-      return asRows(structuredGet(owner, path)).map((row, index) => previewSource(row, [...base, ...path.split('.'), index], capabilities, variables, sample));
+      return asRows(structuredGet(owner, path)).map((row, index) => previewSource(row, [...base, ...path.split('.'), index], capabilities, variables, sample, undefined, variableSets));
     },
     flag(path) { return structuredGet(owner, path) === true; },
     answer(token) {
@@ -117,7 +121,8 @@ export function TimelineView(props: TimelineProps): ReactElement {
     const condition = list?.fields.find((field) => field.kind === 'condition');
     return condition ? asRows(structuredGet(props.item, stage.steps!.list)).flatMap((row) => predicateTokens(String(structuredGet(row, condition.path) ?? ''))) : [];
   })), [stages, props.item]);
-  const source = previewSource(props.item, base, props.capabilities, props.variables, props.sample);
+  const variableSets = useContext(ConfiguredTextContext)?.textVariableSets ?? [];
+  const source = previewSource(props.item, base, props.capabilities, props.variables, props.sample, undefined, variableSets);
   const selected = stages.find((stage) => stage.id === props.selection.stage) ?? stages[0]!;
   const editor = <TimelineEditor {...props} stage={selected} />;
   return <TemplateSampleContext.Provider value={props.sample}>
@@ -142,6 +147,7 @@ function stepItem(stage: StructuredStage): StructuredItem | undefined {
 
 function StageCard(props: TimelineProps & { stage: StructuredStage; source: PreviewSource; active: boolean }): ReactElement {
   const { stage } = props;
+  const variableSets = useContext(ConfiguredTextContext)?.textVariableSets ?? [];
   const off = stage.enabledPath ? structuredGet(props.item, stage.enabledPath) !== true : false;
   const stageIssues = props.issues.filter((issue) => issue.site?.group === stage.id && issue.site.step === undefined).length;
   const list = stepItem(stage);
@@ -186,7 +192,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
             {state.condition ? <div className="structured-branch"><GitBranch size={14} />
               <span>{state.invalid ? 'Only when … (the condition needs attention)' : `Only when ${props.describeCondition(state.condition, conditionVariables) ?? state.description ?? state.condition}`}</span></div> : null}
             {state.skipped ? <div className="structured-branch is-skipped"><SkipForward size={14} /><span>Skipped for this sample event</span></div> : null}
-            <PreviewBlocks blocks={stage.steps!.preview} source={previewSource(row, rowBase, props.capabilities, props.variables, props.sample, token)} />
+            <PreviewBlocks blocks={stage.steps!.preview} source={previewSource(row, rowBase, props.capabilities, props.variables, props.sample, token, variableSets)} />
           </div>
         </li>;
       })}
