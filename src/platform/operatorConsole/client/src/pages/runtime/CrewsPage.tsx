@@ -370,6 +370,16 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
       <Button icon={<RefreshCw size={16} />} onClick={() => void load()}>Refresh</Button>
     </Space>
     {error ? <Alert type="error" showIcon message={error} /> : null}
+    {overview ? <Alert type={overview.profilesV2 ? 'success' : 'info'} showIcon
+      message={overview.profilesV2 ? 'Bot Profiles is on for every bot.' : 'Bot Profiles is off: each bot still uses its settings as one community per entry.'}
+      description="With Bot Profiles on, communities and groups own their data, members and roles; each bot picks a profile per chat; private chats get the profiles of the person's groups and communities."
+      action={<Button size="small" danger={Boolean(overview.profilesV2)} loading={busy === 'profiles.v2.set'}
+        onClick={() => confirmWithReason('profiles.v2.set', { enabled: !overview.profilesV2 },
+          overview.profilesV2 ? 'Switch Bot Profiles off?' : 'Switch Bot Profiles on?',
+          overview.profilesV2
+            ? 'Every bot goes back to one community per settings entry within a minute. Communities, profiles and choices made meanwhile are kept for when it is switched on again.'
+            : 'Communities and groups are first brought up to date with today\'s links; every bot follows within a minute.')}>
+        {overview.profilesV2 ? 'Switch off' : 'Switch on'}</Button>} /> : null}
     <Tabs activeKey={['takeover', 'move', 'activity'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'crew'}
       onChange={key => { const next = new URLSearchParams(params); next.set('tab', key); setParams(next, { replace: true }); }} items={[
       { key: 'crew', label: 'Crew', children: <Space direction="vertical" size="large" className="full-width">
