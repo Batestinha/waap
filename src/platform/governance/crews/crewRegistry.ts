@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { applyStartingDefault, captureStartingDefault, parseStartingDefault, planStartingDefault, type CrewStartingDefault, type StartingDefaultPlan } from './crewStartingDefault';
+import { readProfilesMode } from '../units/unitResolver';
 import { deploymentBindingRoles } from '../../integrations/deploymentIntegrations';
 import { readCrewRoleServing } from './crewRoleServing';
 import { crewRoleDrainKey, parseCrewRoleDrain, readCrewRoleStates, type CrewRoleDrain, type CrewRoleMemberState } from './crewRoleState';
@@ -39,6 +41,8 @@ export interface Crew {
   /** Bot Profiles v2: how two crew bots acting in one chat share its work (default crew order), and per-chat overrides. */
   distribution?: CrewDistribution | undefined;
   chatDistribution?: Record<string, CrewDistribution> | undefined;
+  /** Bot Profiles v2: the setup a bot gets on joining (crewStartingDefault.ts). */
+  startingDefault?: CrewStartingDefault | undefined;
 }
 
 export interface CrewDocument {
@@ -47,7 +51,7 @@ export interface CrewDocument {
 }
 
 type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'identityAccessRecord' | 'botProfile' | 'outboxMessage' | 'auditLog'
-  | 'pluginRuntimeActivation' | '$transaction'>;
+  | 'pluginRuntimeActivation' | 'chatProfile' | 'privateChatProfile' | '$transaction'>;
 
 /** A crew role name as the deployment and the crew relay know it (login-codes). */
 const CREW_ROLE_NAME = /^[a-z][a-z0-9-]{0,40}$/;
@@ -146,6 +150,7 @@ export function parseCrewDocument(value: unknown): CrewDocument {
         createdBy: String(c.createdBy ?? ''),
         ...(c.distribution && CREW_DISTRIBUTIONS.includes(c.distribution) ? { distribution: c.distribution } : {}),
         ...(Object.keys(chatDistribution).length ? { chatDistribution } : {}),
+        ...(parseStartingDefault(c.startingDefault) ? { startingDefault: parseStartingDefault(c.startingDefault)! } : {}),
         workers: (Array.isArray(c.workers) ? c.workers : []).flatMap((worker): CrewWorker[] =>
           worker && typeof worker.bindingId === 'string'
             ? [{ bindingId: worker.bindingId, duties: (worker.duties ?? []).filter((duty) => CREW_DUTIES.includes(duty)),
@@ -278,13 +283,49 @@ export class CrewRegistry {
 
   async addWorker(input: { crewId: string; workerBindingId: string; duties?: readonly CrewDuty[] | undefined; actor: string }) {
     await this.requireBinding(input.workerBindingId);
-    return this.change('runtime.crew.worker_added', input.actor, (document) => {
+    const added = await this.change('runtime.crew.worker_added', input.actor, (document) => {
       const crew = this.requireCrew(document, input.crewId);
       this.requireFree(document, input.workerBindingId);
       crew.workers.push({ bindingId: input.workerBindingId, duties: normalizeDuties(input.duties ?? ['standby']),
         addedAt: this.now().toISOString(), addedBy: input.actor });
       return { crewId: crew.id, workerBindingId: input.workerBindingId };
     });
+    // Bot Profiles v2: a new crew bot starts from the crew's starting default (never changing what it already has).
+    if ((await readProfilesMode(this.db)).v2) {
+      const applied = await this.applyStartingDefault({ crewId: input.crewId, bindingId: input.workerBindingId, actor: input.actor }).catch(() => undefined);
+      return { ...added, ...(applied ? { startingDefault: applied } : {}) };
+    }
+    return added;
+  }
+
+  /** Bot Profiles v2: makes a crew bot's current setup the crew's starting default. */
+  async setStartingDefault(input: { crewId: string; fromBindingId: string; actor: string }) {
+    const document = await readCrews(this.db);
+    const crew = this.requireCrew(document, input.crewId);
+    if (crew.employerBindingId !== input.fromBindingId && !crew.workers.some((worker) => worker.bindingId === input.fromBindingId)) {
+      throw new CrewError('The starting default comes from a bot of this crew.');
+    }
+    const captured = await captureStartingDefault(this.db, input.fromBindingId, input.actor, this.now());
+    return this.change('runtime.crew.starting_default_set', input.actor, (current) => {
+      this.requireCrew(current, input.crewId).startingDefault = captured;
+      return { crewId: input.crewId, fromBindingId: input.fromBindingId, chats: captured.chats.length, people: captured.people.length };
+    });
+  }
+
+  /** What applying the crew's starting default would add for one of its bots (shown before applying). */
+  async previewStartingDefault(input: { crewId: string; bindingId: string }): Promise<StartingDefaultPlan> {
+    const crew = this.requireCrew(await readCrews(this.db), input.crewId);
+    if (!crew.startingDefault) return { bindingId: input.bindingId, chats: [], people: [] };
+    return planStartingDefault(this.db, crew.startingDefault, input.bindingId);
+  }
+
+  async applyStartingDefault(input: { crewId: string; bindingId: string; actor: string }) {
+    const plan = await this.previewStartingDefault(input);
+    if (!plan.chats.length && !plan.people.length) return { chats: 0, people: 0 };
+    const applied = await this.db.$transaction((tx) => applyStartingDefault(tx, plan));
+    await this.audit.record({ action: 'runtime.crew.starting_default_applied',
+      targetJson: { crewId: input.crewId, bindingId: input.bindingId, ...applied }, metadataJson: { actor: input.actor } }).catch(() => undefined);
+    return applied;
   }
 
   setDuties(input: { crewId: string; workerBindingId: string; duties: readonly CrewDuty[]; actor: string }) {
