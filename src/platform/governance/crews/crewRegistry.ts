@@ -19,6 +19,10 @@ export const CREWS_SETTING_KEY = 'runtime.crews.v1';
 export type CrewDuty = 'standby' | 'privateMessages';
 export const CREW_DUTIES: readonly CrewDuty[] = ['standby', 'privateMessages'];
 
+/** Bot Profiles v2: how crew bots acting in one chat share its work (crewWork.ts). */
+export type CrewDistribution = 'crewOrder' | 'synergetic';
+export const CREW_DISTRIBUTIONS: readonly CrewDistribution[] = ['crewOrder', 'synergetic'];
+
 export interface CrewWorker {
   bindingId: string;
   duties: CrewDuty[];
@@ -32,6 +36,9 @@ export interface Crew {
   workers: CrewWorker[];
   createdAt: string;
   createdBy: string;
+  /** Bot Profiles v2: how two crew bots acting in one chat share its work (default crew order), and per-chat overrides. */
+  distribution?: CrewDistribution | undefined;
+  chatDistribution?: Record<string, CrewDistribution> | undefined;
 }
 
 export interface CrewDocument {
@@ -129,11 +136,16 @@ export function parseCrewDocument(value: unknown): CrewDocument {
       if (!crew || typeof crew !== 'object') return [];
       const c = crew as Partial<Crew>;
       if (typeof c.id !== 'string' || typeof c.employerBindingId !== 'string') return [];
+      const chatDistribution = c.chatDistribution && typeof c.chatDistribution === 'object'
+        ? Object.fromEntries(Object.entries(c.chatDistribution).filter(([, mode]) => CREW_DISTRIBUTIONS.includes(mode)))
+        : {};
       return [{
         id: c.id,
         employerBindingId: c.employerBindingId,
         createdAt: String(c.createdAt ?? ''),
         createdBy: String(c.createdBy ?? ''),
+        ...(c.distribution && CREW_DISTRIBUTIONS.includes(c.distribution) ? { distribution: c.distribution } : {}),
+        ...(Object.keys(chatDistribution).length ? { chatDistribution } : {}),
         workers: (Array.isArray(c.workers) ? c.workers : []).flatMap((worker): CrewWorker[] =>
           worker && typeof worker.bindingId === 'string'
             ? [{ bindingId: worker.bindingId, duties: (worker.duties ?? []).filter((duty) => CREW_DUTIES.includes(duty)),
@@ -280,6 +292,28 @@ export class CrewRegistry {
       const worker = this.requireWorker(this.requireCrew(document, input.crewId), input.workerBindingId);
       worker.duties = normalizeDuties(input.duties);
       return { crewId: input.crewId, workerBindingId: input.workerBindingId, duties: worker.duties };
+    });
+  }
+
+  /**
+   * Bot Profiles v2: how the crew's bots share the work of a chat they both act in (crew order or synergetic), for the
+   * whole crew or, with chatId, for one chat (mode null clears that chat's override).
+   */
+  setDistribution(input: { crewId: string; mode: CrewDistribution | null; chatId?: string | undefined; actor: string }) {
+    if (input.mode !== null && !CREW_DISTRIBUTIONS.includes(input.mode)) throw new CrewError('Unknown distribution mode.');
+    if (input.mode === null && !input.chatId) throw new CrewError('Only a chat override can be cleared.');
+    return this.change('runtime.crew.distribution_changed', input.actor, (document) => {
+      const crew = this.requireCrew(document, input.crewId);
+      if (input.chatId) {
+        const chats = { ...crew.chatDistribution };
+        if (input.mode === null) delete chats[input.chatId];
+        else chats[input.chatId] = input.mode;
+        if (Object.keys(chats).length) crew.chatDistribution = chats;
+        else delete crew.chatDistribution;
+      } else {
+        crew.distribution = input.mode!;
+      }
+      return { crewId: crew.id, mode: input.mode, ...(input.chatId ? { chatId: input.chatId } : {}) };
     });
   }
 

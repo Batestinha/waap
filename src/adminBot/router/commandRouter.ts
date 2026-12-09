@@ -192,6 +192,13 @@ export class CommandRouter {
     return this.inventoryGeneration;
   }
 
+  /** The plugin that owns the command as written (undefined for core commands and unknown ones). */
+  pluginOfCommand(command: ParsedCommand): string | undefined {
+    return commandRouteCandidates(command)
+      .map((route) => this.handlers.get(commandKey(route.namespace, route.subcommand)))
+      .find((candidate): candidate is CommandRegistration => Boolean(candidate))?.metadata.pluginId;
+  }
+
   listCommands(): RegisteredCommand[] {
     this.commandInventory ??= [...this.handlers.values()]
       .map((registration) => ({

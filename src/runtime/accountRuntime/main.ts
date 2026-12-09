@@ -88,6 +88,7 @@ import { crewWorkersOf } from '../../platform/governance/crews/crewRegistry';
 import { cachedCrewRoleDrain, cachedCrewStanding, CrewRoleServingRecorder } from '../../platform/governance/crews/crewRoles';
 import { CrewRecycleTurn, CrewRoleReadinessPublisher } from '../../platform/governance/crews/crewRecycleTurn';
 import { commandsLeftToAnotherBot } from '../../platform/governance/commandsLeftToAnotherBot';
+import { CrewWorkArbiter, crewMessageWorkKey } from '../../platform/governance/crews/crewWork';
 import { operatorBotsOf } from '../../platform/governance/operatorBots';
 import { participantsWithSyncedFallback } from '../../platform/pluginRuntime/runtime/syncedRosterFallback';
 import { archiveView } from '../../platform/chatArchive/chatArchiveLineage';
@@ -466,6 +467,8 @@ async function main(): Promise<void> {
     groupPolicy: (accountId) => crewPolicyFor(accountId).group,
     messagePolicy: (accountId) => crewPolicyFor(accountId).message
   });
+  // Bot Profiles v2: which crew bot does the work of a chat several of them act in (crew order or synergetic).
+  const crewWork = new CrewWorkArbiter(prisma, config.RUNTIME_BINDING_ID, { paceOutlook });
   const crewWorkQueues = createPaceEnqueue(config);
   const crewPrivateDelivery = new CrewPrivateDelivery({
     db: prisma,
@@ -1399,6 +1402,7 @@ async function main(): Promise<void> {
   });
   pluginEventDispatcher = new PluginEventDispatcher({
     scopeSettings,
+    crewWork,
     privateContexts,
     askPrivateContext: async (input) => {
       const locale = await i18n.resolveLocale({ message: input.message, actor: input.actor });
@@ -3649,11 +3653,16 @@ async function main(): Promise<void> {
               pluginActionExecutor,
               pluginManifests: loadedPluginManifests,
               privateManagedTargetFlow,
-              leaveCommandToAnotherBot: async (groupMessage) => {
+              leaveCommandToAnotherBot: async (groupMessage, command) => {
                 try {
                   const left = await commandsLeftToAnotherBot(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: groupMessage.chatId });
                   if (left) logger.debug({ messageId: groupMessage.id, chatId: groupMessage.chatId }, 'Left a group command to the bot that manages the group');
-                  return left;
+                  if (left) return true;
+                  // Bot Profiles v2: crew bots acting in this chat answer a command once, by the crew's distribution.
+                  const decision = await crewWork.decide({ chatId: groupMessage.chatId, workKey: crewMessageWorkKey('command', groupMessage),
+                    pluginId: router.pluginOfCommand(command), paceClass: 'groupMessage' });
+                  if (decision === 'theirs') logger.debug({ messageId: groupMessage.id, chatId: groupMessage.chatId }, 'Left a group command to another crew bot');
+                  return decision === 'theirs';
                 } catch (error) {
                   logger.warn({ error, chatId: groupMessage.chatId }, 'Could not tell whether another bot manages the group; the command is handled here');
                   return false;

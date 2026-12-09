@@ -1,4 +1,5 @@
 import { dispatchedJobPluginId } from '../manager/retiredPluginAliases';
+import { crewMessageWorkKey, type CrewWorkArbiter } from '../../governance/crews/crewWork';
 import { decidePrivateContext, type PrivateContext, type PrivateContextResolver } from '../../governance/units/privateContextResolver';
 import { unitKeyedSettings, type UnitKeyedPluginSettings } from '../../governance/units/pluginScopeSettings';
 import { pluginDeploymentConfig } from './pluginDeploymentConfig';
@@ -142,6 +143,8 @@ export interface PluginEventDispatcherDeps {
   pluginManager: PluginManager;
   /** Settings by the unit a plugin names (Bot Profiles v2). Defaults to the PluginManager, where units are profiles. */
   scopeSettings?: UnitKeyedPluginSettings | undefined;
+  /** Bot Profiles v2: crew bots acting in one group handle each message's plugins once (crewWork.ts). */
+  crewWork?: Pick<CrewWorkArbiter, 'decideMany'> | undefined;
   /** Bot Profiles v2: a person's private contexts with this bot, for `private.profile.message`. */
   privateContexts?: Pick<PrivateContextResolver, 'contextsFor' | 'rememberedChoice'> | undefined;
   /** Bot Profiles v2: ask the person once which of several contexts they mean (the answer re-dispatches). */
@@ -668,6 +671,7 @@ export class PluginEventDispatcher {
       subscription: 'message',
       hookName: 'onMessage',
       scopes,
+      skipPluginIds: await this.pluginsLeftToCrew(input.message),
       actorIdentityId: actor.identityAddress!.identityId!,
       sourceMessage: input.message,
       buildEvent: (plugin, scope): PluginMessageEvent => ({
@@ -687,6 +691,23 @@ export class PluginEventDispatcher {
         ...(input.botIdentityId ? { botIdentityId: input.botIdentityId } : {})
       })
     });
+  }
+
+  /** Plugins whose work on this group message another crew bot does (it acts here too, and its profile enables them). */
+  private async pluginsLeftToCrew(message: NormalizedMessage): Promise<Set<string>> {
+    if (!this.deps.crewWork) return new Set();
+    const pluginIds = this.deps.plugins
+      .filter((plugin) => (plugin.manifest.eventSubscriptions ?? []).includes('message')
+        && typeof this.hooks.get(plugin.manifest.pluginId)?.onMessage === 'function')
+      .map((plugin) => plugin.manifest.pluginId);
+    try {
+      const decisions = await this.deps.crewWork.decideMany({ chatId: message.chatId, paceClass: 'groupMessage',
+        items: pluginIds.map((pluginId) => ({ pluginId, workKey: crewMessageWorkKey(`message:${pluginId}`, message) })) });
+      return new Set(pluginIds.filter((_, index) => decisions[index] === 'theirs'));
+    } catch (error) {
+      this.deps.logger.warn({ error: loggableError(error), chatId: message.chatId }, 'Could not share a group message with the crew; handling it here');
+      return new Set();
+    }
   }
 
   private async dispatchPrivateMessage(input: DispatchPluginMessageInput, actor: MessageActor): Promise<void> {
@@ -1103,6 +1124,8 @@ export class PluginEventDispatcher {
     targetJobName?: string | undefined;
     throwOnHookError?: boolean | undefined;
     sourceMessage?: NormalizedMessage | undefined;
+    /** Plugins another crew bot handles this for. */
+    skipPluginIds?: ReadonlySet<string> | undefined;
     buildEvent(plugin: BotPlugin, scope: DispatchScope): Event;
   }): Promise<void> {
     if (!this.acceptingDispatches) {
@@ -1114,6 +1137,9 @@ export class PluginEventDispatcher {
     const candidatePlugins = this.deps.plugins.filter((plugin) => {
       const pluginId = plugin.manifest.pluginId;
       if (input.targetPluginId && pluginId !== input.targetPluginId) {
+        return false;
+      }
+      if (input.skipPluginIds?.has(pluginId)) {
         return false;
       }
       if (!(plugin.manifest.eventSubscriptions ?? []).includes(input.subscription)) {

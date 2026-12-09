@@ -80,7 +80,7 @@ export async function routeReplyOrCommand(input: {
   }) => Promise<boolean>) | undefined;
   privateManagedTargetFlow?: Pick<PrivateManagedTargetFlow, 'start'> | undefined;
   /** Whether another of the operator's bots manages this group and answers its commands. */
-  leaveCommandToAnotherBot?: ((message: NormalizedMessage) => Promise<boolean>) | undefined;
+  leaveCommandToAnotherBot?: ((message: NormalizedMessage, command: ParsedCommand) => Promise<boolean>) | undefined;
   /** When the platform received the message, before plugins handled it. */
   receivedAt?: Date | undefined;
 }): Promise<void> {
@@ -163,7 +163,7 @@ export async function routeReplyOrCommand(input: {
     return;
   }
 
-  if (message.context === 'group' && await input.leaveCommandToAnotherBot?.(message)) {
+  if (message.context === 'group' && await input.leaveCommandToAnotherBot?.(message, parsed.command)) {
     return;
   }
 
