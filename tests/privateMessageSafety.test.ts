@@ -1,3 +1,4 @@
+import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
 import { describe, expect, it, vi } from 'vitest';
 import { transportCapabilitySet } from '../src/platform/transport/capabilities';
 import { TransportRateLimitError } from '../src/platform/transport/transportErrors';
@@ -289,14 +290,15 @@ describe('PrivateMessageSafety', () => {
 
   it('reads a person\'s saved addresses once, without asking WhatsApp, and only when one identity matches', async () => {
     let now = T0;
-    const findMany = vi.fn(async (args: { where: { OR: Array<{ wid?: string }> } }) => {
-      const wid = args.where.OR[0]?.wid;
+    const findMany = vi.fn(async (args: { where: { OR: Array<{ wid?: { in: string[] } }> } }) => {
+      const wid = args.where.OR[0]?.wid?.in[0];
       if (wid === 'p@s.whatsapp.net') return [{ wid: 'p@lid', aliases: [{ wid: 'p@s.whatsapp.net' }, { wid: 'p@c.us' }, { wid: 'g@g.us' }] }];
       if (wid === 'x@lid') return [{ wid: 'x@lid', aliases: [] }, { wid: 'y@lid', aliases: [{ wid: 'x@lid' }] }];
       if (wid === 'broken@lid') throw new Error('database down');
       return [];
     });
-    const aliasesOf = persistedPrivateChatAliases({ waIdentity: { findMany } }, () => now);
+    // Through the identity service, as the runtime does (identityArchitecture: alias lookups stay in it).
+    const aliasesOf = persistedPrivateChatAliases(new IdentityAddressService({ waIdentity: { findMany } } as never), () => now);
     await expect(aliasesOf('p@s.whatsapp.net')).resolves.toEqual(['p@s.whatsapp.net', 'p@lid', 'p@c.us']);
     await expect(aliasesOf('p@s.whatsapp.net')).resolves.toEqual(['p@s.whatsapp.net', 'p@lid', 'p@c.us']);
     expect(findMany).toHaveBeenCalledTimes(1);

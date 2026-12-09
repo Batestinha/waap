@@ -1,8 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { TRANSPORT_METHOD_NAME_SET, type RoutedTransportMethodName } from './capabilities';
 import type { GroupControlBudgetStore, GroupControlPaceClass } from './groupControlBudgetStore';
+import { CACHED_GROUP_READS, type CachedGroupRead, type GroupSnapshotCache } from './groupSnapshotCache';
 import {
   GroupControlGovernorClosedError,
+  TRANSPORT_GROUP_CONTROL_POLICIES,
   groupControlBucketPolicy,
   type GroupControlGovernorPolicy,
   type GroupControlGovernorRunOptions,
@@ -19,7 +21,7 @@ import {
   type PrivateMessageSafety
 } from './privateMessageSafety';
 import { TransportRateLimitError, findTransportRateLimitError } from './transportErrors';
-import type { TransportAdapter } from './transportTypes';
+import type { GroupParticipant, TransportAdapter, TransportEventHandlers } from './transportTypes';
 
 /**
  * The pace gate (user 12-09: "the pacing can have no exceptions"). It is the one layer between WABP and WhatsApp: every
@@ -292,9 +294,21 @@ export interface PaceGateOptions {
   /** The buckets of the flow lane, shared with the governor's (same store, same keys). */
   budgetStore: GroupControlBudgetStore;
   policy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
+  /** Group snapshots (groupSnapshotCache.ts): the four group reads answered from what was read in the last 5 minutes. */
+  snapshots?: GroupSnapshotCache | undefined;
+  /** The bot's own address, to tell whether another bot's member list shows it (local, no WhatsApp call). */
+  currentBotWid?: (() => Promise<string | undefined>) | undefined;
   logger?: { info(object: unknown, message: string): void; warn(object: unknown, message: string): void } | undefined;
   now?: (() => number) | undefined;
   sleep?: ((ms: number) => Promise<void>) | undefined;
+}
+
+const CACHED_READ_SET = new Set<string>(CACHED_GROUP_READS);
+
+/** Group reads are whatsmeow's (AGENTS.md): snapshots answer those, and a read pinned to another provider goes live. */
+function whatsmeowRead(options: unknown): boolean {
+  const required = isRecord(options) ? options.requiredProviderId : undefined;
+  return required === undefined || required === 'whatsmeow';
 }
 
 /** How long a message waits inline for WhatsApp's stop to end before it is held (durable senders retry it then). */
@@ -306,6 +320,8 @@ export class PaceGate {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly inFlight = new Set<Promise<unknown>>();
+  /** Per group, how often its snapshots were dropped in this process: a read that started before isn't stored. */
+  private readonly snapshotGenerations = new Map<string, number>();
   private closed = false;
 
   constructor(private readonly options: PaceGateOptions) {
@@ -335,13 +351,75 @@ export class PaceGate {
         ...(rule.paceClass ? { paceClass: rule.paceClass } : {}),
         ...(read.signal ? { signal: read.signal } : {})
       };
-      return this.options.governor.run(method as RoutedTransportMethodName, operation, runOptions);
+      const live = () => this.options.governor.run(method as RoutedTransportMethodName, operation, runOptions);
+      const chatId = typeof args[0] === 'string' ? args[0] : undefined;
+      if (chatId && this.options.snapshots && CACHED_READ_SET.has(method) && whatsmeowRead(args[1])) {
+        return this.cachedRead(method as CachedGroupRead, chatId, live);
+      }
+      const isRead = rule.paceClass ? rule.paceClass === 'lookup'
+        : (TRANSPORT_GROUP_CONTROL_POLICIES as Record<string, { lane: string; priority?: string }>)[method]?.priority === 'read';
+      if (!isRead && chatId?.endsWith('@g.us')) {
+        // The bot changes the group: nobody may read the old state from the cache afterwards.
+        try {
+          return await live();
+        } finally {
+          await this.dropSnapshots(chatId);
+        }
+      }
+      return live();
     }
     return this.track(async () => {
       if (rule.lane === 'local') return operation();
       if (rule.lane === 'message') return this.runMessage(method, args, rule, tier, operation);
       return this.runFlow(method, rule.paceClass, tier, operation);
     });
+  }
+
+  /** The event handlers, dropping a group's snapshots before anyone hears of a member change in it. */
+  observe(handlers: TransportEventHandlers): TransportEventHandlers {
+    return {
+      ...handlers,
+      onParticipantChange: async (event) => {
+        await this.dropSnapshots(event.chatId);
+        return handlers.onParticipantChange?.(event);
+      }
+    };
+  }
+
+  private async cachedRead(method: CachedGroupRead, chatId: string, live: () => Promise<unknown>): Promise<unknown> {
+    const cache = this.options.snapshots!;
+    const accountId = this.options.accountId;
+    const own = await cache.get(accountId, method, chatId).catch(() => undefined);
+    if (own) return own.value;
+    if (method === 'getGroupParticipants') {
+      // Another bot's member list, only if it shows this bot as a member (a crew in the same group).
+      const shared = await cache.getShared(chatId).catch(() => undefined);
+      if (shared && shared.accountId !== accountId && await this.isListed(shared.participants)) return shared.participants;
+    }
+    const generation = this.snapshotGenerations.get(chatId) ?? 0;
+    const value = await live();
+    if ((this.snapshotGenerations.get(chatId) ?? 0) !== generation) return value;
+    const at = this.now();
+    const participants = method === 'getGroupParticipants' ? value
+      : method === 'getGroupParticipantSnapshot' && isRecord(value) ? value.participants : undefined;
+    await Promise.all([
+      cache.set(accountId, method, chatId, value, at),
+      ...(Array.isArray(participants) ? [cache.setShared(chatId, { participants: participants as GroupParticipant[], at, accountId })] : [])
+    ]).catch((error: unknown) => this.options.logger?.warn({ error, chatId }, 'Could not keep a group snapshot'));
+    return value;
+  }
+
+  private async isListed(participants: readonly GroupParticipant[]): Promise<boolean> {
+    const own = await this.options.currentBotWid?.().catch(() => undefined);
+    return Boolean(own) && participants.some((participant) => participant.wid === own);
+  }
+
+  private async dropSnapshots(chatId: string): Promise<void> {
+    if (!this.options.snapshots) return;
+    this.snapshotGenerations.set(chatId, (this.snapshotGenerations.get(chatId) ?? 0) + 1);
+    if (this.snapshotGenerations.size > 10_000) this.snapshotGenerations.clear();
+    await this.options.snapshots.invalidate(this.options.accountId, chatId)
+      .catch((error: unknown) => this.options.logger?.warn({ error, chatId }, 'Could not drop a group snapshot'));
   }
 
   /** Stops admitting calls, then waits for the ones already admitted (the providers may be stopping meanwhile). */
@@ -476,6 +554,9 @@ export function createPacedTransport(
   return new Proxy(router, {
     get(target, property, receiver) {
       if (typeof property !== 'string') return Reflect.get(target, property, receiver);
+      if (property === 'start') {
+        return (handlers: TransportEventHandlers) => gate.run('start', [handlers], () => target.start(gate.observe(handlers)));
+      }
       if (property === 'stop') {
         return async () => {
           const results = await Promise.allSettled([gate.close(), options.close(), target.stop()]);

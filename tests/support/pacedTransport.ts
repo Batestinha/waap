@@ -1,5 +1,6 @@
 import { MemoryGroupControlBudgetStore, type GroupControlBudgetStore } from '../../src/platform/transport/groupControlBudgetStore';
 import type { GroupControlGovernorPolicy, GroupControlGovernorRuntime } from '../../src/platform/transport/groupControlGovernor';
+import type { GroupSnapshotCache } from '../../src/platform/transport/groupSnapshotCache';
 import { createPacedTransport, PaceGate } from '../../src/platform/transport/paceGate';
 import {
   DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
@@ -53,6 +54,9 @@ export function createTestPacedTransport(
     routerOptions?: TransportRouterOptions | undefined;
     now?: (() => number) | undefined;
     sleep?: ((ms: number) => Promise<void>) | undefined;
+    accountId?: string | undefined;
+    snapshots?: GroupSnapshotCache | undefined;
+    currentBotWid?: (() => Promise<string | undefined>) | undefined;
   } = {}
 ): TransportAdapter {
   const governor = options.governor ?? createTestGroupControlGovernorRuntime();
@@ -60,11 +64,13 @@ export function createTestPacedTransport(
   const policy = options.policy ?? testGroupControlPolicy();
   const router = createTransportRouter(Array.isArray(provider) ? provider[0] : provider as TransportProviderBinding, { identityAddresses: passThroughIdentityAddresses, ...options.routerOptions });
   const gate = new PaceGate({
-    accountId: 'test-account',
+    accountId: options.accountId ?? 'test-account',
     governor,
     privateMessageSafety,
     budgetStore: options.budgetStore ?? new MemoryGroupControlBudgetStore(),
     policy: () => policy,
+    snapshots: options.snapshots,
+    currentBotWid: options.currentBotWid,
     now: options.now,
     sleep: options.sleep
   });

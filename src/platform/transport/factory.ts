@@ -23,6 +23,7 @@ import {
 import { logger } from '../logging/logger';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 import { createPacedTransport, PaceGate } from './paceGate';
+import { createRedisGroupSnapshotCache } from './groupSnapshotCache';
 import type { ReadArchivedGroupHistory } from './groupHistoryBundle';
 
 export interface CreateRuntimeTransportOptions {
@@ -104,17 +105,21 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     identityAddresses: options.identityAddresses,
     closeNativeGroupMutationPacer: () => featureNativeGroupMutations.close()
   });
+  const snapshots = createRedisGroupSnapshotCache(config.REDIS_URL);
   const gate = new PaceGate({
     accountId: config.WHATSAPP_ACCOUNT_ID,
     governor: groupControlGovernor,
     privateMessageSafety,
     budgetStore,
     policy: options.groupControlPolicy,
+    snapshots,
+    currentBotWid: async () => whatsmeow.getCurrentBotWid(),
     logger
   });
   return createPacedTransport(router, gate, {
     close: async () => {
-      const results = await Promise.allSettled([groupControlGovernor.close(), ...(privateMessageSafety ? [privateMessageSafety.close()] : [])]);
+      const results = await Promise.allSettled([groupControlGovernor.close(), snapshots.close(),
+        ...(privateMessageSafety ? [privateMessageSafety.close()] : [])]);
       const failures = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
       if (failures.length) throw failures.length === 1 ? failures[0] : new AggregateError(failures, 'The pace gate failed to close.');
     }

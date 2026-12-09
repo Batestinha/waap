@@ -365,7 +365,7 @@ async function main(): Promise<void> {
   // Set once the archive exists below: the archive itself is built on this transport.
   let readArchivedGroupHistory: ReadArchivedGroupHistory | undefined;
   // 12-09: a person's phone number and @lid count as one person for "one message until they reply".
-  const privateChatAliases = persistedPrivateChatAliases(prisma);
+  const privateChatAliases = persistedPrivateChatAliases(identityAddresses);
   const runtimeTransport = createRuntimeTransport(config, {
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     isIngressOpen: () => inboundIngress.isOpen(),

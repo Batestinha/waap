@@ -901,33 +901,30 @@ const CHAT_ALIAS_CACHE_MS = 10 * MINUTE;
 const CHAT_ALIAS_CACHE_LIMIT = 5_000;
 
 /**
- * Every private address WABP has saved for the person behind `chatId` (their phone number and @lid jids, from the
- * identity's aliases), `chatId` first. Reads saved identities only, never asks WhatsApp; an unknown or unreadable one is
- * just `[chatId]`. Cached for 10 minutes.
+ * Every private address WABP has saved for the person behind `chatId` (their phone number and @lid jids), `chatId`
+ * first, from the identity service (IdentityAddressService.savedPrivateAddresses). Reads saved identities only, never
+ * asks WhatsApp; an unknown or unreadable one is just `[chatId]`. Cached for 10 minutes.
  */
-export function persistedPrivateChatAliases(db: {
-  waIdentity: { findMany(args: {
-    where: { OR: Array<{ wid: string } | { aliases: { some: { wid: string } } }> };
-    select: { wid: true; aliases: { select: { wid: true } } };
-    take: number;
-  }): Promise<Array<{ wid: string; aliases: Array<{ wid: string }> }>> };
-}, now: () => number = Date.now): (chatId: string) => Promise<string[]> {
+export function persistedPrivateChatAliases(
+  identities: { savedPrivateAddresses(wid: string): Promise<string[] | undefined> },
+  now: () => number = Date.now
+): (chatId: string) => Promise<string[]> {
   const cache = new Map<string, { aliases: string[]; until: number }>();
   return async (chatId) => {
     const id = chatId.trim();
     if (!privateSendTargetChatId('sendText', [id])) return [id];
     const cached = cache.get(id);
     if (cached && cached.until > now()) return cached.aliases;
-    const identities = await db.waIdentity.findMany({
-      where: { OR: [{ wid: id }, { aliases: { some: { wid: id } } }] },
-      select: { wid: true, aliases: { select: { wid: true } } },
-      take: 2
-    }).catch(() => undefined);
-    // One saved person: their addresses. None, two (a conflict) or unreadable: this address alone.
-    const aliases = [...new Set([id, ...(identities?.length === 1
-      ? [identities[0]!.wid, ...identities[0]!.aliases.map((alias) => alias.wid)] : [])
-      .map((wid) => wid.trim()).filter((wid) => privateSendTargetChatId('sendText', [wid]) !== undefined)])];
-    if (identities) {
+    let saved: string[] | undefined;
+    let readable = true;
+    try {
+      saved = await identities.savedPrivateAddresses(id);
+    } catch {
+      readable = false;
+    }
+    const aliases = [...new Set([id, ...(saved ?? []).map((wid) => wid.trim())
+      .filter((wid) => privateSendTargetChatId('sendText', [wid]) !== undefined)])];
+    if (readable) {
       if (cache.size >= CHAT_ALIAS_CACHE_LIMIT) cache.clear();
       cache.set(id, { aliases, until: now() + CHAT_ALIAS_CACHE_MS });
     }
