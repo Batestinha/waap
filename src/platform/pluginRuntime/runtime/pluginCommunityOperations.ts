@@ -353,7 +353,7 @@ export function createPluginCommunityOperations(
         async () => {
           if (created.intendedParentCommunityJid !== input.parentCommunityWid) {
             throw new Error(
-              `Baileys returned an invalid community subgroup candidate for ${created.chatId}: ` +
+              `The transport returned an invalid community subgroup candidate for ${created.chatId}: ` +
               `expected intended parent ${input.parentCommunityWid}.`
             );
           }
@@ -875,7 +875,7 @@ function requiredCreatorBindingFromEvidence(
 
 /**
  * Hydration may replace a persisted Web PN key (`@c.us`) or stale provider
- * alias with the current, evidence-bound Baileys PN. The creator outcome must
+ * alias with the current, evidence-bound phone-number JID. The creator outcome must
  * follow that authoritative binding; participant-map keys are never used to
  * infer identity.
  */
@@ -1288,7 +1288,7 @@ async function persistedInvitationOutcome(
         return participant;
       }
     } catch {
-      // A stale persisted invite key is attendee evidence for Baileys link
+      // A stale persisted invite key is attendee evidence for link
       // verification, but it must never become a post-link provisioning gate.
     }
   }

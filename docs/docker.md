@@ -36,7 +36,7 @@ The services:
 | `docker-compose.production.yml` | The maintainers' release-managed deployment: digest-pinned images, the Topomare networks and integrations (Piwigo gallery, Topomare identity, the chat archive website). Only `ops/release/image_manifest.py` loads it. |
 | `docker-compose.topomare-mfa.yml` | Added by the release launcher only for the account that sends Topomare's sign-in codes. |
 
-The image installs the whatsmeow daemon and Debian Chromium. Bot transport uses whatsmeow for the live event loop and most operations, and Baileys for the rest; bots never start Chromium. Chromium and `whatsapp-web.js` now serve only the operator console: its WhatsApp Web viewer, the compatibility checks and archive PDF export. Puppeteer browser download remains disabled by `.npmrc`. Host runtime scripts are Docker Compose wrappers; use the Compose services below.
+The image installs the whatsmeow daemon and Debian Chromium. Bot transport runs on whatsmeow only (Baileys was removed on 12-09, after R1 moved its operations to whatsmeow); bots never start Chromium. Chromium and `whatsapp-web.js` now serve only the operator console: its WhatsApp Web viewer, the compatibility checks and archive PDF export. Puppeteer browser download remains disabled by `.npmrc`. Host runtime scripts are Docker Compose wrappers; use the Compose services below.
 
 ## Local Development Quick Start
 
@@ -298,7 +298,7 @@ For shared or managed infrastructure outside the default Compose project, set `C
 
 The production operator console is reached only through the shared Caddy and Cloudflare tunnel route. The app-managed Tailscale service and settings are removed; existing retired state volumes are preserved. External calendar subscriptions remain unavailable because calendar API requests require a signed-in console session; a separate scoped machine capability must be designed before external subscribers are supported. Owner-only local export and configured outbound publication remain available.
 
-The mock runtime is the default for dry local platform testing. When `ENABLE_WHATSAPP_RUNTIME=true`, `WA_PRIMARY_TRANSPORT_PROVIDER=whatsmeow` is the default live transport owner. The selected primary-eligible socket provider owns inbound events, readiness, and stable operations. Provider preference is the primary provider, then the secondary socket providers. Bots do not run WhatsApp Web or Chromium; the only WhatsApp Web session is the operator console's viewer, which links its own device. Future socket libraries can be added as provider bindings/metadata without adding platform-level provider enums. To link a real WhatsApp session, open Accounts → **Connect account** (or an account's Transport Providers tab), choose a primary socket provider, then start QR linking or request a pairing code. QR linking does not require an operator-entered account phone or display name; pairing-code login asks only for the phone number WhatsApp needs to issue the code. The first primary-provider ready event creates or reuses the durable `WhatsAppAccount`.
+The mock runtime is the default for dry local platform testing. When `ENABLE_WHATSAPP_RUNTIME=true`, each bot has one WhatsApp connection, whatsmeow, which owns inbound events, readiness and every WhatsApp operation; there is no provider to choose or switch. `WA_PRIMARY_TRANSPORT_PROVIDER` is a legacy key that the runtime ignores. Bots do not run WhatsApp Web or Chromium; the only WhatsApp Web session is the operator console's viewer, which links its own device. To link a real WhatsApp session, open Accounts → **Connect account** (or an account's Transport Providers tab), then start QR linking or request a pairing code. QR linking does not require an operator-entered account phone or display name; pairing-code login asks only for the phone number WhatsApp needs to issue the code. The first ready event creates or reuses the durable `WhatsAppAccount`.
 
 ## Group-Control Traffic Governance
 
@@ -309,8 +309,6 @@ Provider adapters surface throttling as structured 429 errors. The failed operat
 Redis stores the per-account cooldown deadline, strike count, last-rate-limit timestamp and pace buckets so a container restart cannot immediately resume group-control traffic at full speed. The request queue is deliberately not distributed or persisted: it belongs to the one process that owns the live WhatsApp transport. Each Redis cooldown read or write is bounded to 2 seconds. A failure or timeout opens a 60-second degraded circuit before the next persistence probe, while in-memory pacing and known cooldown state remain active for that process. Do not run an account bot and standalone worker concurrently against the same linked-device session. The selected account's live policy is stored under the `transport.groupControlGovernor` `RuntimeSetting`; edit it without restarting the bot on Settings → **Delivery**, using the described presets, rate controls and collapsed Advanced controls.
 
 The governor reduces locally generated bursts but cannot guarantee zero 429 responses: WhatsApp's effective provider limits are undocumented, dynamic, and may account for activity outside this client.
-
-The upstream Baileys generic `groupCreate` result parser also does not expose participant-row status attributes. Platform pacing and top-level structured 429 handling still apply, but a participant-only 429 omitted by that upstream API cannot open cooldown. The strict community-subgroup candidate boundary does preserve participant rows.
 
 Each account's WhatsApp Web tab in the operator console is a separate plain Chromium session for in-console verification of the real WhatsApp Web UI. It uses its own persisted profile volume, starts lazily from the page or optional overlay, and does not become a bot transport provider.
 
@@ -330,7 +328,7 @@ bind-backed named volume from `ops/portability/volume-bindings.v1.json`.
 - `postgres-data`: PostgreSQL data when `COMPOSE_INFRA_MODE=local`.
 - `redis-data`: Redis job/plugin state and persisted account group-control cooldowns when `COMPOSE_INFRA_MODE=local`.
 - `whatsapp-auth`: WhatsApp Web feature-provider LocalAuth session files. Whatsmeow device state is stored in SQL.
-- `baileys-auth`: Baileys socket-provider auth state.
+- `baileys-auth`: where Baileys kept its auth state and community mutation ledger. Baileys was removed on 12-09; whatsmeow still reads the ledger from here until the daemon holds one.
 - `operator-console-whatsapp-web`: plain WhatsApp Web browser profile used by the operator-console page and optional overlay.
 - `media-storage`: downloaded/generated media storage.
 - `plugin-installations`: installed plugin packages.

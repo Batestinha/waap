@@ -2,8 +2,6 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuditLogger } from '../audit/auditLog';
 import { primaryDeviceNumber, type PrimaryDeviceClient } from '../primaryDevice/client';
 import { slotHolding, type Slot } from '../../../packages/primary-device-protocol/src';
-import { transportProviderLoggedOut } from '../transport/providerLogout';
-import type { TransportProviderStatus } from '../transport/transportTypes';
 import { LEASE_KEY as COMPATIBILITY_LEASE_KEY, leaseSchema as compatibilityLeaseSchema } from '../webCompatibility/runtime';
 import type { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
@@ -11,7 +9,7 @@ import { whatsAppSessionLoggedOutReason } from './whatsappLoggedOut';
 import {
   CONSOLE_WORKSPACE_STEP,
   DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS,
-  linkProviderThroughPrimaryDevice,
+  linkConnectionThroughPrimaryDevice,
   linkWorkspaceThroughPrimaryDevice,
   redactedErrorMessage,
   WORKSPACE_LINK_TIMEOUT_MS,
@@ -20,6 +18,7 @@ import {
   type PrimaryDeviceLinks,
   type WorkspaceLinker
 } from './primaryDeviceLinking';
+import { WHATSAPP_CONNECTION_PROVIDER_ID } from './whatsappConnection';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -83,24 +82,14 @@ export function parseRelinkState(value: unknown): RelinkState {
 }
 
 /**
- * Providers that WhatsApp logged out, so only linking them again reconnects them: whatsmeow by
- * the session's logout reason (401/403/406), the others by what the running bot reports.
- * Disconnects, restarts and other transient states never count.
+ * The WhatsApp connection when WhatsApp logged it out, so only linking it again reconnects it: by the session's logout
+ * reason (401/403/406). Disconnects, restarts and other transient states never count. The console relinks only the
+ * connection: there is no other bot provider to relink.
  */
 export function loggedOutProviders(input: {
-  primaryProviderId: string;
   session: { wid: string | null; state: string; lastError: string | null };
-  runtimeProviders: Array<Pick<TransportProviderStatus, 'providerId' | 'state' | 'message'>>;
 }): string[] {
-  const providers: string[] = [];
-  if (input.primaryProviderId === 'whatsmeow' && input.session.wid && whatsAppSessionLoggedOutReason(input.session)) {
-    providers.push('whatsmeow');
-  }
-  for (const provider of input.runtimeProviders) {
-    if (transportProviderLoggedOut(provider) && !providers.includes(provider.providerId)) providers.push(provider.providerId);
-  }
-  // The primary provider first: the others link as devices of the account it holds.
-  return providers.sort((a, b) => Number(b === input.primaryProviderId) - Number(a === input.primaryProviderId));
+  return input.session.wid && whatsAppSessionLoggedOutReason(input.session) ? [WHATSAPP_CONNECTION_PROVIDER_ID] : [];
 }
 
 export type RelinkDecision = { due: true } | { due: false; reason: 'backoff' | 'daily-limit'; nextAt: number };
@@ -124,7 +113,7 @@ function recentAttempts(record: ProviderRelinkRecord | undefined, now: number): 
 export interface RelinkSupervisorDeps {
   db: Pick<PrismaClient, 'runtimeBinding' | 'botSetting'>;
   links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'appendSessionLog'>;
-  runtimes: Pick<OperatorConsoleAccountRuntimeService, 'whatsappConnectionStatus' | 'startBot'>;
+  runtimes: Pick<OperatorConsoleAccountRuntimeService, 'startBot'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'linkCode'>;
   /** Links an account's console WhatsApp Web workspace; WhatsApp logs it out with the primary. */
   workspace?: WorkspaceLinker | undefined;
@@ -144,7 +133,6 @@ interface RelinkTarget {
   sessionId: string;
   whatsAppAccountId: string;
   phoneNumber: string;
-  primaryProviderId: string;
 }
 
 export interface RelinkTickResult {
@@ -156,11 +144,11 @@ export interface RelinkTickResult {
 }
 
 /**
- * Relinks providers that WhatsApp logged out (e.g. after an account restriction removed the
- * linked devices) through the accounts' primary device, without a person.
+ * Relinks an account's WhatsApp connection that WhatsApp logged out (e.g. after an account
+ * restriction removed the linked devices) through the accounts' primary device, without a person.
  *
  * Only bots that should be running are watched, only numbers the primary device holds are
- * relinked, one account at a time, with backoff and a daily limit per provider. A relink stops
+ * relinked, one account at a time, with backoff and a daily limit per connection. A relink stops
  * the bot (the linker owns the credentials until login completes) and always starts it again.
  * Pairing codes are typed on the device by the link service; this only decides when to ask.
  */
@@ -222,11 +210,7 @@ export class PrimaryDeviceRelinkSupervisor {
       if (this.stopped) break;
       if (this.deps.links.isSessionLinking(target.sessionId)) continue;
       const number = primaryDeviceNumber(target.phoneNumber);
-      const providers = loggedOutProviders({
-        primaryProviderId: target.primaryProviderId,
-        session: target.session,
-        runtimeProviders: await this.runtimeProviders(target)
-      });
+      const providers = loggedOutProviders({ session: target.session });
       changed = this.resetHealthyStreaks(state, target, providers, now) || changed;
       if (!providers.length) continue;
       if (typeof device === 'string') {
@@ -249,13 +233,7 @@ export class PrimaryDeviceRelinkSupervisor {
         result.waiting.push({ sessionId: target.sessionId, providers, reason: 'backoff or daily limit' });
         continue;
       }
-      // Secondaries link as devices of the primary: while the primary is out, relink only it.
-      const batch = due.includes(target.primaryProviderId) ? [target.primaryProviderId] : due;
-      if (providers.includes(target.primaryProviderId) && !batch.includes(target.primaryProviderId)) {
-        result.waiting.push({ sessionId: target.sessionId, providers, reason: 'the primary provider waits for its backoff' });
-        continue;
-      }
-      result.relinked = { sessionId: target.sessionId, results: await this.relink(state, target, batch) };
+      result.relinked = { sessionId: target.sessionId, results: await this.relink(state, target, due) };
       return result; // One account per check; the device does one thing at a time.
     }
     if (changed) await this.save(state);
@@ -274,15 +252,13 @@ export class PrimaryDeviceRelinkSupervisor {
       state.providers[key] = record;
     }
     await this.save(state);
-    const names = providers.join(', ');
-    this.deps.log(`[primary-device] WhatsApp logged out ${names} of session ${target.sessionId}; relinking through the primary device.`);
-    await this.deps.links.appendSessionLog(target.sessionId, `WhatsApp logged out ${names}. Relinking through the primary device (the bot restarts afterwards).`).catch(() => undefined);
+    this.deps.log(`[primary-device] WhatsApp logged out the WhatsApp connection of session ${target.sessionId}; relinking through the primary device.`);
+    await this.deps.links.appendSessionLog(target.sessionId, 'WhatsApp logged out the WhatsApp connection. Relinking through the primary device (the bot restarts afterwards).').catch(() => undefined);
 
     const results: Record<string, string> = {};
     try {
       for (const providerId of providers) {
-        results[providerId] = await this.relinkProvider(target, providerId).catch((error) => `failed: ${redactedErrorMessage(error)}`);
-        if (providerId === target.primaryProviderId && results[providerId] !== 'linked') break;
+        results[providerId] = await this.relinkConnection(target).catch((error) => `failed: ${redactedErrorMessage(error)}`);
       }
     } finally {
       for (const providerId of providers) {
@@ -304,7 +280,7 @@ export class PrimaryDeviceRelinkSupervisor {
     // Whatever logged the primary out (a restriction, a new registration) logged out every linked
     // device, the console's workspace too. It links after the bot runs again: it never holds the bot up.
     const number = primaryDeviceNumber(target.phoneNumber);
-    if (this.deps.workspace && number && !this.stopped && results[target.primaryProviderId] === 'linked') {
+    if (this.deps.workspace && number && !this.stopped && results[WHATSAPP_CONNECTION_PROVIDER_ID] === 'linked') {
       const workspace = await linkWorkspaceThroughPrimaryDevice(this.deps.workspace, this.deps.device, { sessionId: target.sessionId, number },
         // No wait for a compatibility check here: the supervisor relinks every account in turn, and another account's
         // relink must not queue behind this workspace. An operator links it later ("Link WhatsApp Web").
@@ -316,14 +292,12 @@ export class PrimaryDeviceRelinkSupervisor {
     return results;
   }
 
-  private relinkProvider(target: RelinkTarget, providerId: string): Promise<string> {
-    return linkProviderThroughPrimaryDevice(this.deps.links, {
+  private relinkConnection(target: RelinkTarget): Promise<string> {
+    return linkConnectionThroughPrimaryDevice(this.deps.links, {
       sessionId: target.sessionId,
-      providerId,
-      primaryProviderId: target.primaryProviderId,
       phoneNumber: target.phoneNumber,
       whatsAppAccountId: target.whatsAppAccountId,
-      freshPrimary: true
+      fresh: true
     }, this.clock, this.timings);
   }
 
@@ -381,33 +355,21 @@ export class PrimaryDeviceRelinkSupervisor {
         envFile: true,
         whatsAppSessionId: true,
         account: { select: { id: true, phoneNumber: true } },
-        whatsAppSession: { select: { wid: true, state: true, lastError: true, providerLinks: { select: { providerId: true, role: true } } } }
+        whatsAppSession: { select: { wid: true, state: true, lastError: true } }
       },
       orderBy: { id: 'asc' }
     });
     return bindings.flatMap((binding) => {
       if (!binding.envFile || !binding.account.phoneNumber || !binding.whatsAppSession.wid) return [];
-      const primary = binding.whatsAppSession.providerLinks.find((link) => link.role === 'primary')?.providerId ?? 'whatsmeow';
       return [{
         runtimeBindingId: binding.id,
         session: { wid: binding.whatsAppSession.wid, state: binding.whatsAppSession.state, lastError: binding.whatsAppSession.lastError },
         envFile: binding.envFile,
         sessionId: binding.whatsAppSessionId,
         whatsAppAccountId: binding.account.id,
-        phoneNumber: binding.account.phoneNumber,
-        primaryProviderId: primary
+        phoneNumber: binding.account.phoneNumber
       }];
     });
-  }
-
-  private async runtimeProviders(target: RelinkTarget): Promise<TransportProviderStatus[]> {
-    try {
-      const connection = await this.deps.runtimes.whatsappConnectionStatus(target.envFile);
-      if (connection.whatsAppSessionId !== target.sessionId) return [];
-      return connection.runtimeStatus?.transport?.components ?? [];
-    } catch {
-      return [];
-    }
   }
 
   /** The device's slots, or why the device cannot relink now. */

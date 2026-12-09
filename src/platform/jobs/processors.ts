@@ -88,7 +88,7 @@ async function main(): Promise<void> {
   const config = await loadConfigWithDbOverrides();
   await ensureRuntimeBinding(prisma, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID, config.WHATSAPP_ACCOUNT_ID);
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
-  const identityAddresses = new IdentityAddressService(prisma, config.WA_PRIMARY_TRANSPORT_PROVIDER, logger);
+  const identityAddresses = new IdentityAddressService(prisma, 'whatsmeow', logger);
   const accessRestrictions = new AccessRestrictionService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
     mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),

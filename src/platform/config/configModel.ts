@@ -5,15 +5,8 @@ import { ConfigRestartRequirement } from '@prisma/client';
 import { prisma } from '../db/prisma';
 import { loadRuntimeEnv } from './env';
 import { withCurrentSettingNames } from './formerSettingNames';
-import { appConfigSchema, type AppConfig, parseAppConfigEnv, parseAppConfigInput } from './runtimeConfig';
+import { type AppConfig, parseAppConfigEnv, parseAppConfigInput } from './runtimeConfig';
 import type { ChatArchivePolicy } from '../chatArchive';
-import {
-  TRANSPORT_METHOD_NAME_SET,
-  transportMethodPolicyConfigurable,
-  type TransportMethodName,
-  type TransportProviderId
-} from '../transport/capabilities';
-import type { TransportProviderMethodPolicy } from '../transport/methodPolicy';
 import {
   DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY,
   GROUP_CONTROL_BUDGET_KEYS,
@@ -79,7 +72,6 @@ export const RUNTIME_BINDING_BOOTSTRAP_KEYS = [
   'WA_PAIRING_PHONE_NUMBER',
   'WA_PAIRING_CODE_SHOW_NOTIFICATION',
   'WA_PAIRING_CODE_INTERVAL_MS',
-  'WA_PRIMARY_TRANSPORT_PROVIDER',
   'WA_WHATSMEOW_DAEMON_URL',
   'WA_WHATSMEOW_DAEMON_COMMAND',
   'WA_WHATSMEOW_STORE_DSN',
@@ -90,7 +82,6 @@ export const RUNTIME_BINDING_BOOTSTRAP_KEYS = [
   'WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES',
   'WA_REMOTE_AUTH_STORE_MODULE',
   'WA_REMOTE_AUTH_BACKUP_INTERVAL_MS',
-  'WA_BAILEYS_PASSKEY_SIGNER_MODULE',
   'PUPPETEER_EXECUTABLE_PATH',
   'PUPPETEER_ARGS',
   'MEDIA_STORAGE_DIR',
@@ -573,81 +564,6 @@ export class RuntimeConfigService {
       this.readReceiptPolicyLoad = undefined;
     }
     return parsed;
-  }
-
-  async primaryTransportProvider(
-    fallback: AppConfig['WA_PRIMARY_TRANSPORT_PROVIDER']
-  ): Promise<AppConfig['WA_PRIMARY_TRANSPORT_PROVIDER']> {
-    if (!this.runtimeBindingId) {
-      return fallback;
-    }
-    const row = await this.db.runtimeBindingConfig.findUnique({
-      where: { runtimeBindingId: this.runtimeBindingId },
-      select: { configJson: true }
-    });
-    const configured = isRecord(row?.configJson)
-      ? row.configJson.WA_PRIMARY_TRANSPORT_PROVIDER
-      : undefined;
-    if (configured === undefined) {
-      return fallback;
-    }
-    return appConfigSchema.shape.WA_PRIMARY_TRANSPORT_PROVIDER.parse(configured) as AppConfig['WA_PRIMARY_TRANSPORT_PROVIDER'];
-  }
-
-  async providerMethodPolicy(): Promise<TransportProviderMethodPolicy> {
-    if (!this.whatsAppAccountId) {
-      return {};
-    }
-    const rows = await this.db.whatsAppProviderMethodPolicy.findMany({
-      where: { whatsAppAccountId: this.whatsAppAccountId },
-      select: {
-        providerId: true,
-        methodName: true,
-        enabled: true,
-        preferenceOrder: true,
-        fallbackOrder: true
-      },
-      orderBy: [
-        { methodName: 'asc' },
-        { preferenceOrder: 'asc' },
-        { fallbackOrder: 'asc' },
-        { providerId: 'asc' }
-      ]
-    });
-    const disabled: Partial<Record<TransportProviderId, TransportMethodName[]>> = {};
-    const preferences = new Map<TransportMethodName, Array<{ providerId: TransportProviderId; order: number }>>();
-    for (const row of rows) {
-      if (!TRANSPORT_METHOD_NAME_SET.has(row.methodName as TransportMethodName)) {
-        continue;
-      }
-      const methodName = row.methodName as TransportMethodName;
-      if (!transportMethodPolicyConfigurable(methodName)) {
-        continue;
-      }
-      if (!row.enabled) {
-        disabled[row.providerId] = [...(disabled[row.providerId] ?? []), methodName];
-        continue;
-      }
-      const order = row.preferenceOrder ?? row.fallbackOrder;
-      if (order === null || order === undefined) {
-        continue;
-      }
-      preferences.set(methodName, [
-        ...(preferences.get(methodName) ?? []),
-        { providerId: row.providerId, order }
-      ]);
-    }
-    return {
-      disabled,
-      preferences: Object.fromEntries(
-        [...preferences.entries()].map(([methodName, entries]) => [
-          methodName,
-          entries
-            .sort((left, right) => left.order - right.order || left.providerId.localeCompare(right.providerId))
-            .map((entry) => entry.providerId)
-        ])
-      )
-    };
   }
 
   async upsertSetting(input: {

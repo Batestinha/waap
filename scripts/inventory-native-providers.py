@@ -168,12 +168,67 @@ def collect(root, repo):
 def fold(value):
     return re.sub(r'[^a-z0-9]','',value.lower())
 
-def run(root,output):
+# The upstream families WABP runs on: whatsmeow is its only transport, and whatsapp-web.js stays for Web-only
+# feature gaps and private probes. Baileys was removed on 12-09.
+RETAINED={'web','whatsmeow'}
+RETIRED={'baileys'}
+
+# WABP's own implementations of reviewed operations that the retained upstream surfaces lack. They run on whatsmeow,
+# through its daemon or its protocol bridge (/v1/protocol/iq), under WABP's own names, so the upstream name survey
+# cannot see them. Each port names the WABP control or transport method, the file that implements it, a symbol that
+# must appear in that file, and how the port was qualified. They are host integrations, recorded separately from
+# upstream name matches.
+NATIVE_ACCOUNT='src/platform/transport/whatsmeow/internal/daemon/native_account.go'
+PORTS={
+    'account.defaultTimer.read':('timer.read',NATIVE_ACCOUNT,'GetOwnDefaultTimer','fixture-read'),
+    'account.username.available':('username.check',NATIVE_ACCOUNT,'CheckUsernameAvailability','fixture-read'),
+    'account.username.self':('username.read',NATIVE_ACCOUNT,'GetUserInfo','fixture-read-unassigned'),
+    'account.username.set':('username.claim',NATIVE_ACCOUNT,'SetOwnUsername','eligibility-required'),
+    'account.username.remove':('username.release',NATIVE_ACCOUNT,'SetOwnUsername','eligibility-required'),
+    'account.username.resolve':('username.resolve',NATIVE_ACCOUNT,'ResolveNativeUsername','eligibility-required'),
+    # R1 (12-09) moved it from Baileys to the protocol bridge. Its IQ stanzas equal the Baileys encoder's
+    # (ops/parity/protocol-bridge-fixtures.mts, protocol_bridge_test.go).
+    'catalog.read':('getBusinessCatalog','src/platform/transport/protocol/businessCatalog.ts','readBusinessCatalog','wire-parity'),
+    # whatsmeow has no album call: the daemon sends the parent and its items. A recipient's Pixel showed one native
+    # album grid on 12-05 (docs/native-whatsapp-controls.md).
+    'message.send.album':('sendNativeAlbumPart','src/platform/transport/whatsmeow/internal/daemon/native_album.go','handleNativeAlbumPart','device-recipient'),
+}
+
+def check_ports(operations,upstream_covered):
+    """Fail when a port's evidence is gone, or when it is no longer needed."""
+    repo_root=Path(__file__).resolve().parent.parent
+    for operation,(control,source,symbol,_evidence) in PORTS.items():
+        if operation not in operations:
+            raise ValueError(f'Port {operation} is not a reviewed operation')
+        if operation in upstream_covered:
+            raise ValueError(f'Port {operation} is covered upstream by {sorted(RETAINED)}: remove the port')
+        path=repo_root/source
+        if not path.is_file():
+            raise ValueError(f'Port {operation}: {source} does not exist')
+        if not re.search(r'\b'+re.escape(symbol)+r'\b',path.read_text()):
+            raise ValueError(f'Port {operation}: {symbol} is not in {source}')
+
+def survey(root):
+    """The public names of each pinned upstream, from source trees at root/owner/repo."""
+    return {repo:collect(root,repo) for repo in SOURCES}
+
+def stored_survey(inventory_path):
+    """The public names a previous run recorded, for regenerating the report offline."""
+    stored=json.loads(inventory_path.read_text())['sources']
+    symbols={}
+    for repo,(family,rev,license_name) in SOURCES.items():
+        entry=stored.get(repo)
+        if not entry or (entry['family'],entry['revision'],entry['license'])!=(family,rev,license_name):
+            raise ValueError(f'{inventory_path} has no survey of {repo} at {rev}: run the survey again')
+        symbols[repo]={name:(value[0],value[1]) for name,value in entry['symbols'].items()}
+    return symbols
+
+def run(symbols_by_repo,output):
     aliases=json.loads(Path(__file__).with_name('native-provider-operations.json').read_text())
     known={fold(alias):operation for operation,values in aliases.items() for alias in values}
     seen={}; sources={}
     for repo,(family,rev,license_name) in SOURCES.items():
-        symbols=collect(root,repo);mapped={}
+        symbols=symbols_by_repo[repo];mapped={}
         for name,(path,line) in symbols.items():
             short=name.split(' ',2)[-1] if ' /' in name else name
             keys=[fold(short),fold(short.split('.')[-1])]
@@ -188,43 +243,43 @@ def run(root,output):
         ranked.append({'provider':f,'publicEntries':sum(len(v['symbols']) for v in sources.values() if v['family']==f),
                        'unmappedEntries':sum(1 for v in sources.values() if v['family']==f for symbol in v['symbols'].values() if len(symbol)==2),
                        'reviewedOperations':len(ops),'exclusiveReviewed':sorted(ops-others)})
+    universe=set.union(*sets.values())
     trios=[]
     for trio in itertools.combinations(sorted(sets),3):
         union=set.union(*(sets[f] for f in trio))
-        trios.append({'providers':list(trio),'covered':len(union),'missing':sorted(set.union(*sets.values())-union)})
-    trios.sort(key=lambda t:(-t['covered'],-len(set(t['providers'])&{'web','baileys','whatsmeow'}),t['providers']))
-    retained={'web','baileys','whatsmeow'}
-    baseline=next(t for t in trios if set(t['providers'])==retained)
-    # These are host integrations, independent of the surveyed upstream surfaces.
-    # Record implementation and qualification separately from upstream name matches.
-    ports={
-        'account.defaultTimer.read':['timer.read','GetOwnDefaultTimer','fixture-read'],
-        'account.username.available':['username.check','CheckUsernameAvailability','fixture-read'],
-        'account.username.self':['username.read','GetUserInfo','fixture-read-unassigned'],
-        'account.username.set':['username.claim','SetOwnUsername','eligibility-required'],
-        'account.username.remove':['username.release','SetOwnUsername','eligibility-required'],
-        'account.username.resolve':['username.resolve','ResolveNativeUsername','eligibility-required'],
-    }
-    source_path='src/platform/transport/whatsmeow/internal/daemon/native_account.go'
-    retained_report={'providers':sorted(retained),'upstreamCovered':baseline['covered'],
-        'reviewedUniverse':len(set.union(*sets.values())),
-        'ports':{op:{'control':p[0],'provider':'whatsmeow','source':source_path,'method':p[1],'evidence':p[2]} for op,p in ports.items()},
-        'remainingSourceGaps':sorted(set(baseline['missing'])-ports.keys()),
+        trios.append({'providers':list(trio),'covered':len(union),'missing':sorted(universe-union)})
+    trios.sort(key=lambda t:(-t['covered'],-len(set(t['providers'])&RETAINED),t['providers']))
+    upstream=set.union(*(sets[f] for f in RETAINED))
+    check_ports(set(aliases),upstream)
+    covered=upstream|PORTS.keys()
+    retained_report={'providers':sorted(RETAINED),'upstreamCovered':len(upstream),
+        'upstreamMissing':sorted(universe-upstream),
+        'reviewedUniverse':len(universe),
+        'ports':{op:{'control':p[0],'provider':'whatsmeow','source':p[1],'method':p[2],'evidence':p[3]} for op,p in PORTS.items()},
+        'coveredWithPorts':len(covered),
+        'remainingSourceGaps':sorted(universe-covered),
+        # What each retired family reviewed beyond the retained upstreams, and whether a port took it over.
+        'retired':{f:{'exclusive':sorted(sets[f]-upstream),'uncovered':sorted(sets[f]-covered)} for f in sorted(RETIRED)},
         'uniqueSourceNames':len(set.union(*(set(v['symbols']) for v in sources.values())))}
     output.write_text(json.dumps({'sources':sources,'ranking':ranked,'trios':trios,'retained':retained_report},ensure_ascii=False,separators=(',',':'),sort_keys=True)+'\n')
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--checkouts',type=Path,help='directory of Git checkouts at owner/repo')
+    source=parser.add_mutually_exclusive_group()
+    source.add_argument('--checkouts',type=Path,help='directory of Git checkouts at owner/repo')
+    source.add_argument('--from-inventory',type=Path,help='reuse the upstream names of a previous inventory (offline); '
+                        'recomputes the mappings, ranking, trios and retained coverage')
     parser.add_argument('--output',type=Path,required=True)
     args=parser.parse_args()
-    if args.checkouts:
+    if args.from_inventory:
+        run(stored_survey(args.from_inventory),args.output)
+    elif args.checkouts:
         for repo,(_,rev,_) in SOURCES.items():
             actual=subprocess.check_output(['git','-C',str(args.checkouts/repo),'rev-parse','HEAD'],text=True).strip()
             if actual!=rev: raise ValueError(f'Revision mismatch for {repo}')
-        run(args.checkouts,args.output)
+        run(survey(args.checkouts),args.output)
     else:
         with tempfile.TemporaryDirectory(prefix='wabp-provider-api-') as name:
             root=Path(name)
             with concurrent.futures.ThreadPoolExecutor(2) as pool:list(pool.map(lambda repo:download(root,repo),SOURCES))
-            run(root,args.output)
+            run(survey(root),args.output)

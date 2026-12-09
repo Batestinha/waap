@@ -598,47 +598,10 @@ select {
   min-width: 0;
 }
 
-.secondary-providers-table .provider-type-cell,
-.secondary-providers-table .provider-name-cell,
-.secondary-providers-table .provider-state-cell,
-.secondary-providers-table .provider-actions-cell {
-  white-space: nowrap;
-  word-break: normal;
-  overflow-wrap: normal;
-}
-
-.secondary-providers-table .provider-features-cell {
-  min-width: 360px;
-  word-break: normal;
-}
-
 .whatsapp-link-panel .log-block {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-}
-
-.transport-provider-list {
-  min-width: 0;
-}
-
-.transport-provider-row {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  width: 100%;
-  min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.03);
-  box-sizing: border-box;
-}
-
-.transport-provider-row > .ant-space {
-  flex: 1 1 260px;
 }
 
 .whatsapp-web-page {
@@ -969,36 +932,6 @@ select {
   .whatsapp-web-floating,
   .whatsapp-web-overlay-button,
   .whatsapp-web-status-dot.busy { animation: none; transition: none; }
-}
-
-.transport-provider-row .ant-typography {
-  overflow-wrap: anywhere;
-}
-
-.provider-method-toolbar {
-  width: 100%;
-}
-
-.provider-method-account-select {
-  min-width: 260px;
-}
-
-.provider-method-list .ant-list-item {
-  padding: 14px 0;
-}
-
-.provider-method-row {
-  width: 100%;
-  padding: 2px 0;
-}
-
-.provider-method-policy-row {
-  border-left: 3px solid var(--m-border-strong);
-  padding-left: 10px;
-}
-
-.provider-method-policy-row .ant-input-number {
-  width: 132px;
 }
 
 .page-grid.three-column {
@@ -3094,11 +3027,6 @@ dt {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .provider-method-account-select {
-    width: 100%;
-    min-width: 0;
-  }
-
   .pairing-code-request-row .ant-btn {
     width: 100%;
   }
@@ -3665,7 +3593,7 @@ button.m-row-main { cursor:pointer; }
 .inline-form-fields { border:0; padding:0; gap:1rem; }
 .inline-form-fields fieldset { border:1px solid var(--ant-color-border, #85948b); border-radius:6px; padding:.75rem; }
 .inline-form-fields legend { width:auto; padding:0 .25rem; }
-/* Account connections: Transport Providers and WhatsApp Web. */
+/* Account connections: the WhatsApp connection and WhatsApp Web. */
 .account-settings-workspace { min-height:calc(100dvh - 190px); border:1px solid var(--m-border); border-radius:var(--m-radius); overflow:hidden; }
 .account-settings-workspace.whatsapp-web-workspace { display:flex; flex-direction:column; flex:1; min-height:0; border:0; border-radius:0; }
 .operator-account-rail { display:flex; flex-direction:column; gap:12px; padding:12px 10px; }
@@ -3956,7 +3884,7 @@ button.m-row-main { cursor:pointer; }
   .whatsapp-info-value { max-width: 112px; }
 }
 
-/* Primary device: its page (Operations) and the account's panel (Transport Providers). */
+/* Primary device: its page (Operations) and the account's panel (Connection tab). */
 .primary-device-page .m-row-meta { flex-wrap:wrap; justify-content:flex-end; }
 .primary-device-user + .primary-device-user { margin-top:16px; }
 .primary-device-user-title { display:block; margin-bottom:6px; }

@@ -12,6 +12,7 @@ import {
 } from '../../../packages/primary-device-protocol/src';
 import { formattedPhoneNumber, normalizePhoneNumber } from '../whatsapp/accountService';
 import { redactedErrorMessage } from './primaryDeviceLinking';
+import { WHATSAPP_CONNECTION_PROVIDER_ID } from './whatsappConnection';
 import { APP_NAMES, OnboardingError, type OnboardingView, type PrimaryDeviceOnboardingService, type WorkspaceLinkView } from './primaryDeviceOnboarding';
 import type { SeparateIdentities } from './primaryDeviceIdentities';
 import type { ExitResult, PrimaryDeviceExits } from './primaryDeviceExits';
@@ -22,8 +23,11 @@ import {
 import { parseRelinkState, relinkDecision, relinkRecordKey, RELINK_DAILY_LIMIT, RELINK_STATE_KEY } from './primaryDeviceRelinkSupervisor';
 
 const DAY = 24 * 60 * 60_000;
-/** Providers the relink supervisor keeps linked, in the order the console shows them. */
-const RELINK_PROVIDERS = ['whatsmeow', 'baileys'] as const;
+/**
+ * What the relink supervisor keeps linked: the WhatsApp connection. Records of other providers (Baileys, from before)
+ * are not shown.
+ */
+const RELINK_PROVIDERS = [WHATSAPP_CONNECTION_PROVIDER_ID] as const;
 
 /** The console account a slot of the primary device holds. */
 

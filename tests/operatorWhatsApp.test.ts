@@ -3,7 +3,6 @@ import {notificationSourceFromAudit} from '../src/platform/operatorConsole/notif
 import { describe,expect,it,vi } from 'vitest';
 import { operatorChatIdSchema,operatorSendSchema,chatOperationSchema,operatorGroupJoinSchema } from '../src/platform/operatorConsole/whatsappOperations';
 import { OutboxService } from '../src/platform/outbox/outboxService';
-import { buildProviderMethodCatalog } from '../src/platform/transport/providerMethodCatalog';
 import { workspacePresentation } from '../src/platform/operatorConsole/workspacePresentation';
 import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
 
@@ -99,15 +98,5 @@ describe('operator WhatsApp boundaries',() => {
     expect(pages.filter(page=>page.defaultPage).map(page=>page.id)).toEqual(['chat-archive']);
     for(const page of original)expect(pages.find(candidate=>candidate.id === page.id)?.path).toBe(page.path);
     expect(pages.some(page=>page.navParentId)).toBe(false);
-  });
-  it('maps the chat and contact operations to native socket calls, with no WhatsApp Web provider',() => {
-    const catalog=buildProviderMethodCatalog(process.cwd());
-    expect(catalog.providers.map(provider=>provider.providerId)).toEqual(['whatsmeow','baileys']);
-    const whatsmeow=catalog.providers.find(provider=>provider.providerId === 'whatsmeow')!;
-    const platformMethods=(name:string)=>whatsmeow.methods.find(method=>method.upstreamMethod === name)?.platformMethods;
-    for(const name of ['SendAppState','BuildReaction','SendChatPresence'])expect(platformMethods(name)).toContain('operateChat');
-    expect(platformMethods('GetJoinedGroups')).toContain('operateContact');
-    expect(platformMethods('SendChatPresence')).not.toContain('pinMessage');
-    expect(platformMethods('BuildEventEdit')).toEqual(['sendNativeWebMessage']);
   });
 });

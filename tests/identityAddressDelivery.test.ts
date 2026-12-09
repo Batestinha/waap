@@ -99,7 +99,7 @@ describe('IdentityAddressService delivery authority', () => {
     });
   });
 
-  it('authoritatively projects a known PN for Baileys group participant IQs', async () => {
+  it('addresses group participant IQs like delivery, by the preferred address', async () => {
     const resolver = new IdentityAddressService(recipientDb({
       identities: [identity({ id: 'ivo-id', wid: '351999000104@c.us' })],
       aliases: [
@@ -108,22 +108,22 @@ describe('IdentityAddressService delivery authority', () => {
       ]
     }));
 
-    await expect(resolver.resolveDeliveryAddress('10000000000027@lid', 'baileys'))
+    await expect(resolver.resolveDeliveryAddress('10000000000027@lid', 'whatsmeow'))
       .resolves.toBe('10000000000027@lid');
-    await expect(resolver.resolveGroupParticipantAddress('10000000000027@lid', 'baileys'))
-      .resolves.toBe('351999000104@s.whatsapp.net');
+    await expect(resolver.resolveGroupParticipantAddress('351999000104@c.us', 'whatsmeow'))
+      .resolves.toBe('10000000000027@lid');
+    await expect(resolver.resolveGroupParticipantAddress('120363000000000001@g.us', 'whatsmeow'))
+      .resolves.toBe('120363000000000001@g.us');
   });
 
-  it('fails closed when Baileys group participation has no authoritative PN', async () => {
+  it('addresses a LID-only group participant by its LID', async () => {
     const resolver = new IdentityAddressService(recipientDb({
       identities: [identity({ id: 'lid-only-id', wid: '10000000000027@lid' })],
       aliases: [{ identityId: 'lid-only-id', wid: '10000000000027@lid' }]
     }));
 
-    await expect(resolver.resolveGroupParticipantAddress('10000000000027@lid', 'baileys'))
-      .rejects.toThrow(
-        'Authoritative number address is unavailable for Baileys group participant 10000000000027@lid.'
-      );
+    await expect(resolver.resolveGroupParticipantAddress('10000000000027@lid', 'whatsmeow'))
+      .resolves.toBe('10000000000027@lid');
   });
 
   it('owns one immutable PN/LID participant evidence snapshot and correlates both provider aliases', async () => {

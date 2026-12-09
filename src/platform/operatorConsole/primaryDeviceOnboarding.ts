@@ -9,12 +9,12 @@ import { DovecoteRequestError, WHATSAPP_CODE, type DovecoteClient } from '../dov
 import { formattedPhoneNumber, normalizePhoneNumber } from '../whatsapp/accountService';
 import {
   DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS,
-  linkProviderThroughPrimaryDevice,
+  linkConnectionThroughPrimaryDevice,
   CONSOLE_WORKSPACE_STEP,
   linkWorkspaceThroughPrimaryDevice,
   WAITING_FOR_COMPATIBILITY_CHECK,
   WORKSPACE_LINK_TIMEOUT_MS,
-  providerView,
+  connectionView,
   redactedErrorMessage,
   stopLinkerIfRunning,
   systemClock,
@@ -30,13 +30,13 @@ import {
   type IdentityContext, type PlacementRequest, type PlacementUser, type StoredPlacementPolicy
 } from './primaryDevicePlacement';
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
+import { WHATSAPP_CONNECTION_PROVIDER_ID } from './whatsappConnection';
 
 /**
- * The providers an onboarded account gets, in order: the primary first, the others link as its devices. Bots have no
- * WhatsApp Web provider; the console viewer links its own Web device.
+ * The bot connection an onboarded account gets: its one WhatsApp connection. Bots have no WhatsApp Web provider; the
+ * console viewer links its own Web device (the console-workspace step).
  */
-export const ONBOARDING_PROVIDERS = ['whatsmeow', 'baileys'] as const;
-const PRIMARY_PROVIDER = 'whatsmeow';
+export const ONBOARDING_PROVIDERS = [WHATSAPP_CONNECTION_PROVIDER_ID] as const;
 /** How long a registration may wait for the person who receives WhatsApp's code. */
 const CODE_WAIT_MS = 30 * 60_000;
 /** How long the number's SIM stays reachable for a registration: the code wait and some slack (the sidecar's most is 40 min). */
@@ -744,9 +744,7 @@ export class PrimaryDeviceOnboardingService {
     if (!sessionId) {
       const started = await this.deps.links.linkNewSession({
         phoneNumber: job.number,
-        displayName: job.displayName,
-        providerId: PRIMARY_PROVIDER,
-        primaryProviderId: PRIMARY_PROVIDER
+        displayName: job.displayName
       });
       const session = isRecord(started) && isRecord(started.session) ? started.session : {};
       sessionId = typeof session.whatsAppSessionId === 'string' ? session.whatsAppSessionId : undefined;
@@ -796,7 +794,7 @@ export class PrimaryDeviceOnboardingService {
     for (const provider of job.providers) {
       this.abortIfCanceled(job);
       if (provider.providerId === CONSOLE_WORKSPACE_STEP) continue;
-      const current = providerView(await this.deps.links.sessionState(sessionId), provider.providerId);
+      const current = connectionView(await this.deps.links.sessionState(sessionId));
       // After a move every saved link belongs to the registration WhatsApp just ended, whatever it says.
       const replace = this.replacesLinks(job);
       if (current?.linked === true && !replace) {
@@ -804,14 +802,12 @@ export class PrimaryDeviceOnboardingService {
         continue;
       }
       this.setProvider(job, provider.providerId, 'linking');
-      const result = await linkProviderThroughPrimaryDevice(this.deps.links, {
+      const result = await linkConnectionThroughPrimaryDevice(this.deps.links, {
         sessionId,
-        providerId: provider.providerId,
-        primaryProviderId: PRIMARY_PROVIDER,
         phoneNumber: job.number,
         whatsAppAccountId: accountId,
-        // An earlier link left credentials WhatsApp no longer accepts: start the primary clean.
-        freshPrimary: existing && current?.canUnlink === true,
+        // An earlier link left credentials WhatsApp no longer accepts: start the connection clean.
+        fresh: existing && current?.canUnlink === true,
         ...(replace ? { replace: true } : {})
       }, this.clock, this.timings).catch((error) => `failed: ${redactedErrorMessage(error)}`);
       if (result === 'linked') {
@@ -820,9 +816,7 @@ export class PrimaryDeviceOnboardingService {
       }
       this.setProvider(job, provider.providerId, 'failed', result);
       await stopLinkerIfRunning(this.deps.links, sessionId, this.clock, this.timings);
-      if (provider.providerId === PRIMARY_PROVIDER) {
-        throw new OnboardingError(502, `Linking the account failed (${result}). Its Transport Providers tab can link it again, or by hand.`);
-      }
+      throw new OnboardingError(502, `Linking the account failed (${result}). Its Connection tab can link it again, or by hand.`);
     }
   }
 

@@ -61,8 +61,7 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
       wrongCodes: 0
     } as Fake['device'],
     providers: {
-      whatsmeow: { linked: false, canUnlink: false },
-      baileys: { linked: false, canUnlink: false }
+      whatsmeow: { linked: false, canUnlink: false }
     } as Record<string, { linked: boolean; canUnlink: boolean }>,
     sim: { code: null as string | null, arrives: true }
   };
@@ -121,8 +120,9 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
     },
     links: {
       linkNewSession: async (input: unknown) => {
-        const request = input as { phoneNumber: string; displayName: string; providerId: string };
-        f.calls.push(`new session ${request.providerId}`);
+        const request = input as Record<string, unknown>;
+        // The account's one WhatsApp connection: no provider or primary-provider choice travels with the request.
+        f.calls.push(`new session${'providerId' in request || 'primaryProviderId' in request ? ' with a provider choice' : ''}`);
         expect(request.phoneNumber).toBe(DIGITS);
         session = 'session-new';
         return { session: { whatsAppSessionId: session } };
@@ -143,7 +143,6 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
         linking = undefined;
         return false;
       },
-      unlinkProvider: async () => ({}),
       stopLinkSession: async () => {
         f.calls.push('stop linker');
         linking = undefined;
@@ -318,28 +317,28 @@ async function until(f: Fake, id: string, done: (view: OnboardingView) => boolea
 const finished = (view: OnboardingView) => ['done', 'failed', 'canceled'].includes(view.state);
 
 describe('PrimaryDeviceOnboardingService', () => {
-  it('links every provider of a number the primary device already holds', async () => {
+  it('links the WhatsApp connection of a number the primary device already holds', async () => {
     const f = fake();
     const started = await f.service.start({ phoneNumber: '+351 910 000 002', displayName: 'New bot' });
     expect(started).toMatchObject({ state: 'checking', phoneNumber: '+351910000002', displayName: 'New bot' });
     const view = await until(f, started.id, finished);
     expect(view.state).toBe('done');
-    expect(view.providers).toEqual([
-      { providerId: 'whatsmeow', state: 'linked' },
-      { providerId: 'baileys', state: 'linked' }
-    ]);
+    expect(view.providers).toEqual([{ providerId: 'whatsmeow', state: 'linked' }]);
     expect(view).toMatchObject({ whatsAppSessionId: 'session-new', whatsAppAccountId: 'account-1' });
-    expect(f.calls).toEqual(['new session whatsmeow', 'code whatsmeow on session-new', 'code baileys on session-new']);
+    expect(f.calls).toEqual(['new session', 'code whatsmeow on session-new']);
     expect(f.audits).toEqual(['operator_console.whatsapp.account.onboarded']);
     expect(f.logs.join('\n')).not.toContain(DIGITS);
   });
 
-  it('reuses the account session and skips providers that are already linked', async () => {
+  it('reuses the account session and skips a WhatsApp connection that is already linked', async () => {
     const f = fake({ existingSession: true });
     f.providers.whatsmeow = { linked: true, canUnlink: true };
+    // A Baileys entry from before is never linked again.
+    f.providers.baileys = { linked: false, canUnlink: true };
     const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'Old bot' })).id, finished);
     expect(view.state).toBe('done');
-    expect(f.calls).toEqual(['code baileys on session-old', 'start .env.old-bot']);
+    expect(view.providers).toEqual([{ providerId: 'whatsmeow', state: 'linked' }]);
+    expect(f.calls).toEqual(['start .env.old-bot']);
   });
 
   it('replaces stale primary credentials of an account it connected before', async () => {
@@ -361,7 +360,7 @@ describe('PrimaryDeviceOnboardingService', () => {
     expect(f.service.holds(DIGITS)).toBe(true);
     const view = await until(f, started.id, finished);
     expect(view.state).toBe('done');
-    expect(f.calls).toEqual(['code baileys on session-old', 'start .env.old-bot']);
+    expect(f.calls).toEqual(['start .env.old-bot']);
     expect(f.calls.some((call) => call.startsWith('register') || call === 'verify inventory')).toBe(false);
     expect(f.service.running()).toBeNull();
     expect(f.service.latestFor(DIGITS)?.id).toBe(started.id);
@@ -492,7 +491,6 @@ describe('PrimaryDeviceOnboardingService', () => {
     expect(view.state).toBe('done');
     expect(view.providers).toEqual([
       { providerId: 'whatsmeow', state: 'linked' },
-      { providerId: 'baileys', state: 'linked' },
       { providerId: 'console-workspace', state: 'linked' }
     ]);
     expect(f.calls.slice(-3)).toEqual(['start .env.old-bot', 'workspace session-old', 'device enters 8-char code']);
@@ -559,12 +557,11 @@ describe('PrimaryDeviceOnboardingService', () => {
     key, number, state, profileName, androidUser: Number(/^u(\d+)/.exec(key)![1]), app: key.includes('b') ? 'business' : 'whatsapp', index: Number(key.slice(-1))
   });
 
-  it('moves an account to WhatsApp Business and links every provider and the workspace anew', async () => {
+  it('moves an account to WhatsApp Business and links the WhatsApp connection and the workspace anew', async () => {
     const f = fake({ existingSession: true, workspace: 'linked' });
     f.device.slots = [slot('u0a1', '351910000009', 'registered'), slot('u0a2', DIGITS, 'registered', 'MAG bot'), slot('u0b1', null, 'free'), slot('u0b2', null, 'free')];
     // The console still shows the old links: WhatsApp ended them with the old registration.
     f.providers.whatsmeow = { linked: true, canUnlink: true };
-    f.providers.baileys = { linked: true, canUnlink: true };
     expect(await f.service.accountApp('session-old')).toEqual({ held: true, app: 'whatsapp', moveTo: ['business'], move: null });
     const started = await f.service.move({ whatsAppSessionId: 'session-old', app: 'business' });
     expect(started).toMatchObject({ moveTo: 'business', state: 'checking' });
@@ -572,9 +569,9 @@ describe('PrimaryDeviceOnboardingService', () => {
     await expect(f.service.start({ phoneNumber: '+351 910 000 007', displayName: 'Other' })).rejects.toMatchObject({ statusCode: 409 });
     const view = await until(f, started.id, finished);
     expect(view).toMatchObject({ state: 'done', moveTo: 'business', displayName: 'MAG bot' });
-    expect(view.providers.map((p) => p.state)).toEqual(['linked', 'linked', 'linked']);
+    expect(view.providers.map((p) => p.state)).toEqual(['linked', 'linked']);
     // The console's verified app type is forgotten once the number is registered in Business, before any link.
-    expect(f.calls).toEqual(['verify inventory', 'register MAG bot in business', 'forget app type of the number', 'code whatsmeow on session-old reset', 'code baileys on session-old',
+    expect(f.calls).toEqual(['verify inventory', 'register MAG bot in business', 'forget app type of the number', 'code whatsmeow on session-old reset',
       'start .env.old-bot', 'workspace session-old (close open) (fresh profile)', 'device enters 8-char code']);
     expect(f.audits).toEqual(['operator_console.whatsapp.account.moved_app']);
     expect(f.service.holds(DIGITS)).toBe(false);
@@ -585,7 +582,6 @@ describe('PrimaryDeviceOnboardingService', () => {
     const f = fake({ existingSession: true, workspace: 'linked', moveFails: true });
     f.device.slots = [slot('u0a2', DIGITS, 'registered', 'Test bot'), slot('u0b1', null, 'free')];
     f.providers.whatsmeow = { linked: true, canUnlink: true };
-    f.providers.baileys = { linked: true, canUnlink: true };
     const moved = await until(f, (await f.service.move({ whatsAppSessionId: 'session-old', app: 'business' })).id, finished);
     expect(moved.state).toBe('failed');
     // The device finished the registration after all (an operator walked a screen it did not know): the number is in
@@ -593,8 +589,8 @@ describe('PrimaryDeviceOnboardingService', () => {
     f.device.slots = [slot('u0a2', null, 'free'), slot('u0b1', DIGITS, 'registered', 'Test bot')];
     f.calls.length = 0;
     const connected = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'Test bot' })).id, finished);
-    expect(connected.providers.map((p) => p.state)).toEqual(['linked', 'linked', 'linked']);
-    expect(f.calls).toEqual(['code whatsmeow on session-old reset', 'code baileys on session-old', 'start .env.old-bot',
+    expect(connected.providers.map((p) => p.state)).toEqual(['linked', 'linked']);
+    expect(f.calls).toEqual(['code whatsmeow on session-old reset', 'start .env.old-bot',
       'workspace session-old (close open) (fresh profile)', 'device enters 8-char code']);
     // Once linked anew, a later connect trusts the links again.
     f.calls.length = 0;
@@ -602,16 +598,15 @@ describe('PrimaryDeviceOnboardingService', () => {
     expect(f.calls).toEqual(['start .env.old-bot', 'workspace session-old', 'device enters 8-char code']);
   });
 
-  it('relinks every bot provider of a session that lost its account, on that session, and keeps the workspace', async () => {
+  it('relinks the WhatsApp connection of a session that lost its account, on that session, and keeps the workspace', async () => {
     // A runtime started without usable primary credentials fell back to a QR code and unbound the session; its provider
     // links still say linked and still name it.
     const f = fake({ existingSession: true, workspace: 'linked', lostAccount: true });
     f.providers.whatsmeow = { linked: true, canUnlink: true };
-    f.providers.baileys = { linked: true, canUnlink: true };
     const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'Test bot' })).id, finished);
     expect(view).toMatchObject({ state: 'done', whatsAppSessionId: 'session-old', whatsAppAccountId: 'account-1' });
-    expect(view.providers.map((p) => p.state)).toEqual(['linked', 'linked', 'linked']);
-    expect(f.calls).toEqual(['code whatsmeow on session-old reset', 'code baileys on session-old', 'start .env.old-bot',
+    expect(view.providers.map((p) => p.state)).toEqual(['linked', 'linked']);
+    expect(f.calls).toEqual(['code whatsmeow on session-old reset', 'start .env.old-bot',
       'workspace session-old', 'device enters 8-char code']);
     expect(f.calls.some((call) => call.startsWith('new session'))).toBe(false);
   });
@@ -658,14 +653,15 @@ describe('PrimaryDeviceOnboardingService', () => {
     expect(f.calls.some((call) => call.startsWith('register'))).toBe(false);
   });
 
-  it('stops when the primary device refuses the primary link', async () => {
+  it('stops when the primary device refuses the WhatsApp connection link', async () => {
     const f = fake();
     f.device.entry = 'refused';
     const view = await until(f, (await f.service.start({ phoneNumber: DIGITS, displayName: 'New bot' })).id, finished);
     expect(view.state).toBe('failed');
     expect(view.error).toContain('primary device refused (blocked)');
-    expect(view.providers.map((p) => p.state)).toEqual(['failed', 'waiting']);
-    expect(f.calls).toEqual(['new session whatsmeow', 'code whatsmeow on session-new', 'stop linker']);
+    expect(view.error).toContain("Its Connection tab can link it again");
+    expect(view.providers.map((p) => p.state)).toEqual(['failed']);
+    expect(f.calls).toEqual(['new session', 'code whatsmeow on session-new', 'stop linker']);
   });
 
   it('registers a new number where the placement policy puts it (12-07)', async () => {

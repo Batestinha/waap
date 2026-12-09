@@ -544,7 +544,6 @@ describe('operator console', () => {
           settings: {
             enableWhatsappRuntime: true,
             startOnOperatorConsoleBoot: true,
-            waPrimaryTransportProvider: 'whatsmeow',
             waLinkMethod: 'qr',
             waPairingPhoneNumber: '',
             waPairingCodeShowNotification: false,
@@ -564,7 +563,6 @@ describe('operator console', () => {
           logs: ''
         }],
         sessions: [],
-        transportProviders: [],
         launcher: {
           host: '127.0.0.1',
           port: 3100,
@@ -672,7 +670,6 @@ describe('operator console', () => {
         accounts: [],
         runtimes: [runtime],
         sessions: [],
-        transportProviders: [],
         launcher: { lifecycleActionsAvailable: false }
       } as never,
       pluginStore: { plugins: [], registries: [], skippedRuntimePlugins: [] },
@@ -710,7 +707,6 @@ describe('operator console', () => {
         accounts: [],
         runtimes: [runtime],
         sessions: [],
-        transportProviders: [],
         launcher: {}
       } as never,
       pluginStore: { plugins: [], registries: [], skippedRuntimePlugins: [] },
@@ -776,7 +772,6 @@ describe('operator console', () => {
         accounts: [],
         runtimes: [runtime],
         sessions: [],
-        transportProviders: [],
         launcher: {}
       } as never,
       pluginStore: { plugins: [], registries: [], skippedRuntimePlugins: [] },
@@ -821,10 +816,10 @@ describe('operator console', () => {
           phoneNumberVerifiedAt: null,
           lastReadyAt: '2026-07-22T22:45:23.574Z',
           providerLinks: [{
-            providerId: 'baileys',
-            providerLabel: 'Baileys',
+            providerId: 'whatsmeow',
+            providerLabel: 'WhatsApp connection',
             status: 'UNLINKED',
-            role: 'feature',
+            role: 'primary',
             linkedWid: null,
             authStateRef: null,
             lastReadyAt: '2026-07-22T16:53:12.952Z',
@@ -873,7 +868,6 @@ describe('operator console', () => {
           settings: {
             enableWhatsappRuntime: true,
             startOnOperatorConsoleBoot: false,
-            waPrimaryTransportProvider: 'whatsmeow',
             waLinkMethod: 'qr',
             waPairingPhoneNumber: '',
             waPairingCodeShowNotification: false,
@@ -893,7 +887,6 @@ describe('operator console', () => {
           logs: ''
         }],
         sessions: [],
-        transportProviders: [],
         launcher: {
           host: '127.0.0.1',
           port: 3100,
@@ -1633,7 +1626,7 @@ describe('operator console', () => {
     });
 
     const headers = await authenticatedHeaders(server);
-    const [whatsmeowResponse, webResponse, qrResponse] = await Promise.all([
+    const [whatsmeowResponse, webResponse, qrResponse, ...baileysResponses] = await Promise.all([
       server.inject({
         method: 'POST',
         url: '/api/v1/runtimes/.env.bot-a/transport/whatsmeow/pairing-code',
@@ -1650,13 +1643,24 @@ describe('operator console', () => {
         method: 'POST',
         url: '/api/v1/runtimes/.env.bot-a/transport/web/qr',
         headers
-      })
+      }),
+      // Baileys is no bot transport any more: the console neither pairs, starts nor unlinks it.
+      server.inject({
+        method: 'POST',
+        url: '/api/v1/runtimes/.env.bot-a/transport/baileys/pairing-code',
+        headers,
+        payload: { phoneNumber: '+351 999 000 333' }
+      }),
+      server.inject({ method: 'POST', url: '/api/v1/runtimes/.env.bot-a/transport/baileys/qr', headers }),
+      server.inject({ method: 'DELETE', url: '/api/v1/runtimes/.env.bot-a/transport/baileys', headers, payload: { confirm: true } })
     ]);
     await server.close();
 
     expect(whatsmeowResponse.statusCode).toBe(200);
     expect(webResponse.statusCode).toBe(200);
     expect(qrResponse.statusCode).toBe(200);
+    expect(baileysResponses.map((response) => response.statusCode)).toEqual([400, 400, 400]);
+    expect(operations.executeOperatorConsoleAction).toHaveBeenCalledTimes(3);
     expect(operations.executeOperatorConsoleAction).toHaveBeenCalledWith('whatsapp.transport.pairing.request', {
       providerId: 'whatsmeow',
       phoneNumber: '+351 999 000 111',
@@ -2113,8 +2117,14 @@ describe('operator console', () => {
     expect(app).toContain('WhatsApp is not ready for this account.');
     expect(app).toContain('The primary device is linked.');
     expect(app).toContain('Link the primary device again');
-    expect(app).toContain('AdditionalProvidersPanel');
-    expect(app).toContain('Extra connections');
+    // One WhatsApp connection per account: no extra connections, no provider choice, no Baileys.
+    expect(app).not.toContain('AdditionalProvidersPanel');
+    expect(app).not.toContain('Extra connections');
+    expect(app).not.toMatch(/baileys/i);
+    expect(app).not.toContain('primaryProviderId');
+    expect(app).not.toContain('Connection method');
+    expect(app).not.toMatch(/secondary provider|feature provider|main connection/i);
+    expect(app).not.toContain('transportProviders');
     expect(app).not.toContain('SecondaryProvidersPanel');
     expect(app).not.toContain('Secondary Providers');
     expect(app).not.toContain('providerTypeLabel');
@@ -2133,7 +2143,8 @@ describe('operator console', () => {
     expect(app).not.toContain('SelectedRuntimeLinkPanel');
     expect(app).not.toContain('Primary transport degraded');
     expect(app).not.toContain('Transport mode');
-    expect(app).toContain('PrimaryWhatsAppLinkPanel');
+    expect(app).not.toContain('PrimaryWhatsAppLinkPanel');
+    expect(app).toContain('export function WhatsAppConnectionPanel');
     expect(app).not.toContain('WebFeatureProviderPanel');
     expect(app).not.toContain('${providerLabel} Feature Provider');
     expect(app).toContain('PairingCodeRequestForm');
@@ -2145,7 +2156,8 @@ describe('operator console', () => {
     expect(app).toContain('Pairing code received.');
     expect(app).not.toContain('pairing code requested.');
     expect(app).toContain('The pairing code could not be requested');
-    expect(app).toContain('/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/providers/${providerId}');
+    expect(app).toContain('/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/providers/${CONNECTION_PROVIDER_ID}');
+    expect(app).toContain("const CONNECTION_PROVIDER_ID = 'whatsmeow';");
     expect(app).not.toContain('Runtime QR Code');
     expect(app).not.toContain('providerSupportsPairingCode');
     expect(app).not.toContain('PairingCodeRequestPanel');
@@ -2154,22 +2166,23 @@ describe('operator console', () => {
     expect(app).toContain('Restart bot');
     expect(app).toContain('/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/${action}');
     expect(app).toContain('onRuntimeRecovery');
-    expect(app).toContain('Provider setup is in progress.');
-    expect(app).toContain('!primaryProviderConfirmedLinked');
+    expect(app).toContain('Linking is in progress.');
+    expect(app).toContain('!connectionConfirmedLinked');
     expect(app).not.toContain('!accountWhatsappReady(props.account)');
     expect(app).not.toContain('WhatsApp Link');
     expect(app).not.toContain('Bot name');
     expect(app).toContain('ActiveLinkingPanel');
     expect(app).not.toContain('ProviderLinkCredentialPanel');
-    expect(app).toContain('providerLinkRows');
-    expect(app).toContain('primaryProviderIdForAccount');
+    expect(app).not.toContain('providerLinkRows');
+    expect(app).not.toContain('primaryProviderIdForAccount');
+    expect(app).toContain('connectionForSession');
     expect(app).toContain('accountWhatsappReady');
-    expect(app).toContain('hasPriorPrimaryLink');
+    expect(app).toContain('hasPriorLink');
     expect(app).not.toContain('runtimeConnection.data?.runtimeStatus?.transport');
     expect(app).not.toContain('live runtime provider is connected');
     expect(app).not.toContain("status: savedAuthIdle ? 'on_demand'");
     expect(app).not.toContain("provider.role === 'feature' && runtimeProvider.state === 'idle' && hasSavedAuth");
-    expect(app).toContain("return 'on demand';");
+    expect(app).not.toContain("return 'on demand';");
     expect(app).not.toContain("`secondary (${provider.kind})`");
     expect(app).not.toContain("'ready (on demand)'");
     expect(app).not.toContain('linkProviders={providers}');
@@ -2183,13 +2196,12 @@ describe('operator console', () => {
     expect(app).toContain('Linking stopped before it finished.');
     expect(app).toContain('Linked and connected to WhatsApp.');
     expect(app).not.toContain('Provider rows below show');
-    expect(app).toContain('saved auth only');
-    expect(app).toContain("provider.message ?? (linked ? 'Linked' : 'Not linked')");
+    expect(app).not.toContain('saved auth only');
     expect(app).toContain('props.account.runningRuntimes > 0 ? 5000 : null');
-    expect(app).toContain('/providers/${providerId}');
+    expect(app).not.toContain('/providers/${providerId}');
     expect(app).not.toContain('No WhatsApp WID is bound, so deletion happens immediately.');
     expect(app).not.toContain('Provider Routing');
-    expect(app).toContain('Main connection');
+    expect(app).toContain('title="WhatsApp connection"');
     expect(app).not.toContain('Primary device link');
     expect(app).toContain('<DeviceLinkButton');
     expect(app).toContain('Link by hand (QR code or pairing code)');
@@ -3614,24 +3626,27 @@ describe('operator console', () => {
 
   it('routes generic account labels through readable display-name helpers', () => {
     const valueHelper = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/value.tsx'), 'utf8');
-    const providersPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/platform/ProvidersPage.tsx'), 'utf8');
     const scopesPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/groups/ScopesPage.tsx'), 'utf8');
     const builderHost = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'), 'utf8');
 
     expect(valueHelper).toContain('export function readableDisplayNameForRecord');
     expect(valueHelper).toContain('normalizeLabelPlaceholderCandidates');
     expect(valueHelper).toContain('record.principalDisplayName');
-    expect(providersPage).toContain('displayNameForRecord(account');
     expect(scopesPage).toContain('scopeRoleIdentityLabel(assignment)');
     expect(builderHost).toContain('readableDisplayNameForRecord(account)');
   });
 
-  it('renders fixed provider ownership metadata instead of policy controls', () => {
-    const providersPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/platform/ProvidersPage.tsx'), 'utf8');
+  it('has no provider method catalog or policy page, client types or API', () => {
+    const app = operatorClientSource();
+    const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
-    expect(providersPage).toContain('props.policy.ownership');
-    expect(providersPage).toContain('function FixedMethodOwner');
-    expect(providersPage).toContain('Owned by ${props.ownerProviderId}');
+    expect(() => readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/platform/ProvidersPage.tsx'), 'utf8')).toThrow();
+    expect(() => readFileSync(path.resolve('src/platform/operatorConsole/providerMethodService.ts'), 'utf8')).toThrow();
+    expect(app).not.toContain('ProviderMethod');
+    expect(app).not.toContain('/api/v1/providers/method-catalog');
+    expect(modules).not.toContain('/api/v1/providers/method-catalog');
+    expect(modules).not.toContain('/api/v1/providers/work-items');
+    expect(modules).not.toContain('provider-method-policy');
   });
 
   it('does not keep legacy browser-launch wrapper paths', () => {

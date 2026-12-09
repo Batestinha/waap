@@ -59,7 +59,7 @@ window.fetch = async (url, opts) => {
         return new Response(JSON.stringify({ unread: 0, active: 0, actionable: 0, notifications: [] }), { status: 200 });
     if (path === '/api/v1/container-runtime')
         return new Response(JSON.stringify({ accounts: [], lifecycleActionsAvailable: false }), { status: 200 });
-    // The account lives on the install's primary device (the Transport Providers tab shows its panel).
+    // The account lives on the install's primary device (the Connection tab shows its panel).
     if (path === '/api/v1/primary-device/accounts/fixture')
         return Response.json({ available: true, slot: { key: 'u0b1', androidUser: 0, app: 'business', index: 1, state: 'registered', checkedAt: '2026-01-01T00:00:00Z', profileName: 'Example account', phoneNumber: '+000 000 000', account: { whatsAppAccountId: 'fixture', whatsAppSessionId: 'fixture', displayName: 'Example account' }, takesAccount: false }, app: 'business', moveTo: ['whatsapp'], job: null, relinks: [{ providerId: 'baileys', attempts: 1, limit: 6, streak: 1, lastResult: 'linked', lastAttemptAt: '2026-01-01T00:00:00Z' }], linkedDevices: null });
     if (path === '/api/v1/whatsapp-sessions/fixture/link')

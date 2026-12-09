@@ -14,7 +14,7 @@ export interface ArrivalRequests {
 }
 
 /**
- * WhatsApp connections report every arrival alike, whoever let the person in: whatsmeow says `join`, Baileys `add`.
+ * WhatsApp connections report every arrival alike, whoever let the person in: whatsmeow says `join` (Baileys said `add`).
  * WhatsApp does say who made the change. Nobody, or the newcomer, when someone joined on their own (an invite link,
  * the community); an admin or a bot when they added the person or approved the person's request to join.
  * Seen over 60 days of live arrivals: joins by link never named an actor, and adds named the admin or the bot.

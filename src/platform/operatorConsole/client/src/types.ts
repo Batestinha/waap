@@ -136,7 +136,6 @@ export interface LauncherState {
   accounts: WhatsAppAccountSummary[];
   runtimes: AccountRuntimeState[];
   sessions: WhatsAppSessionSummary[];
-  transportProviders: TransportProviderMetadata[];
   launcher: {
     host: string;
     port: number;
@@ -184,95 +183,6 @@ export interface ContainerRuntimeState {
     configured: number;
     running: number;
   };
-}
-
-export interface TransportProviderMetadata {
-  id: string;
-  label: string;
-  kind: 'socket' | 'web' | 'feature';
-  primaryEligible: boolean;
-  linkable: boolean;
-  defaultOrder: number;
-  capabilities?: string[] | undefined;
-}
-
-export interface ProviderMethodCatalogState {
-  generatedAt: string;
-  providers: ProviderMethodProviderCatalogState[];
-  totals: {
-    upstreamMethods: number;
-    wired: number;
-    partial: number;
-    missing: number;
-    notApplicable: number;
-    blocked: number;
-  };
-  workItems: ProviderMethodWorkItemSummary[];
-}
-
-export interface ProviderMethodProviderCatalogState {
-  providerId: string;
-  providerLabel: string;
-  upstreamMethodCount: number;
-  wiredCount: number;
-  partialCount: number;
-  missingCount: number;
-  notApplicableCount: number;
-  blockedCount: number;
-  methods: ProviderMethodCatalogEntryState[];
-}
-
-export interface ProviderMethodCatalogEntryState {
-  providerId: string;
-  providerLabel: string;
-  upstreamMethod: string;
-  signature: string;
-  sourceRef: string;
-  category: string;
-  risk: string;
-  platformMethods: string[];
-  coverageStatus: 'WIRED' | 'PARTIAL' | 'MISSING' | 'NOT_APPLICABLE' | 'BLOCKED';
-  coverageReason: string;
-  workItem?: ProviderMethodWorkItemSummary | undefined;
-}
-
-export interface ProviderMethodWorkItemSummary {
-  id: string;
-  whatsAppAccountId: string | null;
-  providerId: string;
-  upstreamMethod: string;
-  platformMethodName: string | null;
-  coverageStatus: 'WIRED' | 'PARTIAL' | 'MISSING' | 'NOT_APPLICABLE' | 'BLOCKED';
-  status: 'APPROVED' | 'IN_PROGRESS' | 'IMPLEMENTED' | 'BLOCKED' | 'DISMISSED';
-  title: string;
-  description: string | null;
-  sourceRef: string | null;
-  signature: string | null;
-  category: string | null;
-  risk: string | null;
-  selectedAt: string;
-  completedAt: string | null;
-  updatedAt: string;
-}
-
-export interface ProviderMethodPolicyState {
-  whatsAppAccountId: string;
-  policies: ProviderMethodPolicyEntry[];
-  ownership: ProviderMethodOwnershipEntry[];
-}
-
-export interface ProviderMethodOwnershipEntry {
-  methodName: string;
-  ownerProviderId: string;
-}
-
-export interface ProviderMethodPolicyEntry {
-  providerId: string;
-  methodName: string;
-  enabled: boolean;
-  preferenceOrder: number | null;
-  fallbackOrder: number | null;
-  config: unknown;
 }
 
 export interface RuntimeContextBot {
@@ -409,7 +319,6 @@ export interface AccountRuntimeState {
 export interface AccountRuntimeSettings {
   enableWhatsappRuntime: boolean;
   startOnOperatorConsoleBoot: boolean;
-  waPrimaryTransportProvider: string;
   waLinkMethod: 'pairing_code' | 'qr';
   waPairingPhoneNumber: string;
   waPairingCodeShowNotification: boolean;
@@ -461,27 +370,21 @@ export interface WhatsAppSessionLinkState {
   };
 }
 
+/** The account's one WhatsApp connection in a link state (whatsappLinkService.ts connectionView). */
 export interface WhatsAppSessionProviderLinkState {
-  providerId: LinkableTransportProviderId;
-  role: 'primary' | 'feature';
-  status: 'linked' | 'saved_credentials' | 'on_demand' | 'unlinked' | 'linking' | 'unlinking' | 'mismatched' | 'error' | 'logged_out';
+  providerId: string;
+  status: 'linked' | 'unlinked' | 'linking' | 'unlinking' | 'logged_out';
   linked: boolean;
   active: boolean;
   canLink: boolean;
   canRequestPairingCode: boolean;
   canUnlink: boolean;
-  capabilities?: string[] | undefined;
-  features?: string[] | undefined;
-  effectiveFeatures?: string[] | undefined;
-  coveredByHigherPriorityFeatures?: string[] | undefined;
   userWid?: string | undefined;
-  authPath?: string | undefined;
   message?: string | undefined;
 }
 
 export type TransportRuntimeMode = 'hybrid';
 export type TransportProviderRuntimeId = string;
-export type LinkableTransportProviderId = string;
 export type TransportProviderRole = 'primary' | 'fallback' | 'feature';
 export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected';
 

@@ -157,8 +157,8 @@ import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './act
 import { ScopeTransferConsole } from './scopeTransferConsole';
 import { CrewRegistry, CREW_DUTIES, type CrewDuty } from '../governance/crews/crewRegistry';
 import type { TransportAdapter } from '../transport/transportTypes';
-import { OperatorConsoleProviderMethodService } from './providerMethodService';
 import { topomareOperatorConsoleOwner } from './auth';
+import { WHATSAPP_CONNECTION_PROVIDER_ID } from './whatsappConnection';
 import { federatedAccountWhere } from '../identity/federatedSubjectLink';
 import { LOCAL_OPERATOR_CONSOLE_OWNER, type OperatorConsoleOwner } from './authProvider';
 import { withAssistantAcknowledgement, type MachineCommand } from './machineCommand';
@@ -768,7 +768,6 @@ export class OperatorConsoleOperationsService {
   private readonly chatArchiveAccess: ChatArchiveAccessService;
   private readonly chatArchiveExporter: ChatArchiveExportService;
   private readonly runtimeConfig: RuntimeConfigService;
-  private readonly providerMethods: OperatorConsoleProviderMethodService;
   private readonly identityAddresses: Pick<IdentityAddressService, 'ensureIdentity' | 'resolveStableIdentity'>;
   private readonly operatorConsoleOwner: OperatorConsoleOwner;
   private readonly operatorConsoleActorWid: string;
@@ -891,7 +890,6 @@ export class OperatorConsoleOperationsService {
     this.chatArchiveAccess = new ChatArchiveAccessService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
     this.chatArchiveExporter = new ChatArchiveExportService(this.chatArchive, this.chatArchiveAccess);
     this.runtimeConfig = new RuntimeConfigService(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
-    this.providerMethods = new OperatorConsoleProviderMethodService(db, repoRoot);
     this.identityAddresses = deps.identityAddresses ?? new IdentityAddressService(db);
     this.operatorConsoleOwner = resolveOperatorConsoleOwner(deps);
     this.operatorConsoleActorWid = this.operatorConsoleOwner.actorWid;
@@ -974,13 +972,10 @@ export class OperatorConsoleOperationsService {
     const body = operatorTargetSchema.parse(input);
     const context = await this.runtimeContextFromBody(body);
     const snapshot=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId) as {nativeProviders?:Array<{providerId:string;ready:boolean;methods:string[]}>; canSend:boolean};
-    const disabled = snapshot.nativeProviders?.length ? await this.db.whatsAppProviderMethodPolicy.findMany({
-      where:{whatsAppAccountId:context.whatsAppAccountId, enabled:false},select:{providerId:true,methodName:true}
-    }) : [];
-    const idle=(snapshot.nativeProviders??[]).filter(p=>!p.ready).map(p=>p.providerId);
+    // The bot's one WhatsApp connection is whatsmeow: links stored for other providers (Baileys) are ignored.
+    const idle=(snapshot.nativeProviders??[]).filter(p=>!p.ready && p.providerId===WHATSAPP_CONNECTION_PROVIDER_ID).map(p=>p.providerId);
     const linked=idle.length?await this.db.whatsAppProviderLink.findMany({where:{whatsAppAccountId:context.whatsAppAccountId,providerId:{in:idle},status:'LINKED'},select:{providerId:true}}):[];
-    const nativeMethods = [...new Set((snapshot.nativeProviders ?? []).filter(p=>p.ready || linked.some(l=>l.providerId===p.providerId)).flatMap(p=>p.methods.filter(method=>
-      !disabled.some(policy=>policy.providerId===p.providerId && policy.methodName===method))))];
+    const nativeMethods = [...new Set((snapshot.nativeProviders ?? []).filter(p=>p.ready || linked.some(l=>l.providerId===p.providerId)).flatMap(p=>p.methods))];
     const value = {...snapshot,nativeMethods};
     const cache=this.menuCapabilities??=new Map();cache.set(`${context.runtimeBindingId}:${body.chatId}`,{at:Date.now(),value});
     if(cache.size>128)cache.delete(cache.keys().next().value!);
@@ -1257,35 +1252,6 @@ export class OperatorConsoleOperationsService {
     const body = operatorTargetSchema.parse(input);
     const context = await this.runtimeContextFromBody(body);
     return this.db.outboxMessage.findMany({where:{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,operatorPrincipalId:{not:null}},orderBy:{createdAt:'desc'},take:20,select:{id:true,status:true,createdAt:true,sentAt:true,lastError:true,providerMessageId:true}});
-  }
-
-  async providerMethodCatalog(): Promise<unknown> {
-    return this.providerMethods.catalog();
-  }
-
-  async createProviderMethodWorkItem(body: unknown): Promise<unknown> {
-    const result = await this.providerMethods.createWorkItem(body);
-    await this.auditOperatorConsoleSystemAction('operator_console.providers.method_work_item.approved', {
-      providerId: result.workItem.providerId,
-      upstreamMethod: result.workItem.upstreamMethod,
-      workItemId: result.workItem.id,
-      whatsAppAccountId: result.workItem.whatsAppAccountId
-    });
-    return result;
-  }
-
-  async providerMethodPolicy(whatsAppAccountId: string): Promise<unknown> {
-    return this.providerMethods.policy(whatsAppAccountId);
-  }
-
-  async saveProviderMethodPolicy(whatsAppAccountId: string, body: unknown): Promise<unknown> {
-    const result = await this.providerMethods.savePolicy(whatsAppAccountId, body);
-    await this.auditOperatorConsoleSystemAction('operator_console.providers.method_policy.saved', {
-      whatsAppAccountId,
-      providerId: isRecord(body) ? body.providerId : undefined,
-      methodName: isRecord(body) ? body.methodName : undefined
-    });
-    return result;
   }
 
   async databaseStatus(): Promise<OperatorConsoleDatabaseStatus> {

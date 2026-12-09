@@ -1,16 +1,11 @@
 import type { AppConfig } from '../config/runtimeConfig';
 import {
-  BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES,
   WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES,
-  WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES,
   transportCapabilitySet
 } from './capabilities';
 import { createTransportRouter, type TransportProviderBinding } from './router';
 import type { TransportAdapter } from './transportTypes';
-import { BaileysAdapter } from './baileysAdapter';
 import { WhatsmeowRpcAdapter } from './whatsmeowRpcAdapter';
-import { transportProviderDefaultOrder, transportProviderKind, transportProviderLabel } from './providerRegistry';
-import type { TransportProviderMethodPolicy } from './methodPolicy';
 import type { IdentityAddressService } from '../identity/identityAddressService';
 import {
   createGroupControlGovernorRuntime,
@@ -42,8 +37,6 @@ export interface CreateRuntimeTransportOptions {
   privateChatAliases?: ((chatId: string) => Promise<readonly string[]>) | undefined;
   /** The chat archive, for native history shares after a restart emptied the live sessions' caches. */
   readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;
-  providerEventModes?: Partial<Record<string, TransportProviderBinding['eventMode']>> | undefined;
-  methodPolicy?: TransportProviderMethodPolicy | undefined;
   identityAddresses: Pick<
     IdentityAddressService,
     | 'resolveDeliveryAddress'
@@ -56,7 +49,6 @@ export interface CreateRuntimeTransportOptions {
 }
 
 export function createRuntimeTransport(config: AppConfig, options: CreateRuntimeTransportOptions): TransportAdapter {
-  const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
   const nativeGroupMutationPolicy = async () => {
     const policy = await options.groupControlPolicy();
     return {
@@ -93,16 +85,6 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
       })
     : undefined;
   setActivePrivateMessageSafety(privateMessageSafety);
-  const baileys: BaileysAdapter = new BaileysAdapter(config, {
-    identityAddresses: options.identityAddresses,
-    // Linked history: the live group text the native whatsmeow session holds for the same account.
-    readLinkedGroupHistory: async (chatId, limit) => {
-      const messages = await whatsmeow.getChatMessages(chatId, { limit });
-      return { account: await whatsmeow.getCurrentBotWid(), messages };
-    },
-    readArchivedGroupHistory: options.readArchivedGroupHistory,
-    nativeGroupMutationPacer: featureNativeGroupMutations
-  });
   const whatsmeow = new WhatsmeowRpcAdapter(config, {
     expectedAccountPhoneNumber: options.expectedAccountPhoneNumber,
     createNewDevice: options.createNewWhatsmeowDevice,
@@ -112,16 +94,8 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     nativeGroupMutationPacer: featureNativeGroupMutations,
     readArchivedGroupHistory: options.readArchivedGroupHistory
   });
-  const transport: TransportAdapter = createTransportRouter([
-    createWhatsmeowTransportProvider(whatsmeow, options.providerEventModes?.whatsmeow, 'hybrid'),
-    createBaileysFeatureTransportProvider(
-      baileys,
-      options.providerEventModes?.baileys
-    )
-  ], {
-    mode: 'hybrid',
-    primaryProviderId,
-    methodPolicy: options.methodPolicy,
+  // whatsmeow is the only transport (Baileys was removed on 12-09): nothing to choose, prefer or fall back to.
+  const transport: TransportAdapter = createTransportRouter(createWhatsmeowTransportProvider(whatsmeow), {
     identityAddresses: options.identityAddresses,
     groupControlGovernor,
     privateMessageSafety,
@@ -130,42 +104,10 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
   return transport;
 }
 
-export function createBaileysFeatureTransportProvider(
-  adapter: TransportAdapter,
-  eventMode?: TransportProviderBinding['eventMode'] | undefined
-): TransportProviderBinding {
-  return {
-    id: 'baileys',
-    adapter,
-    capabilities: transportCapabilitySet(BAILEYS_FEATURE_TRANSPORT_METHOD_NAMES),
-    label: transportProviderLabel('baileys'),
-    kind: transportProviderKind('baileys'),
-    primaryEligible: true,
-    linkable: true,
-    defaultOrder: transportProviderDefaultOrder('baileys'),
-    eagerStart: true,
-    eventMode
-  };
-}
-
-export function createWhatsmeowTransportProvider(
-  adapter: TransportAdapter,
-  eventMode?: TransportProviderBinding['eventMode'] | undefined,
-  capabilityMode: 'daemon' | 'hybrid' = 'daemon'
-): TransportProviderBinding {
+export function createWhatsmeowTransportProvider(adapter: TransportAdapter): TransportProviderBinding {
   return {
     id: 'whatsmeow',
     adapter,
-    capabilities: transportCapabilitySet(
-      capabilityMode === 'hybrid'
-        ? WHATSMEOW_HYBRID_TRANSPORT_METHOD_NAMES
-        : WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES
-    ),
-    label: transportProviderLabel('whatsmeow'),
-    kind: transportProviderKind('whatsmeow'),
-    primaryEligible: true,
-    linkable: true,
-    defaultOrder: transportProviderDefaultOrder('whatsmeow'),
-    eventMode
+    capabilities: transportCapabilitySet(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES)
   };
 }

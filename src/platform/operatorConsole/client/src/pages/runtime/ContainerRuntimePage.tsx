@@ -52,7 +52,7 @@ export function ContainerRuntimePage(props: RoutedPageProps): ReactElement {
   );
 }
 
-/** One account's bot controls, embedded with its transport providers. */
+/** One account's bot controls, embedded with its WhatsApp connection. */
 export function AccountRuntimePanel(props: {
   apiPath: string;
   whatsAppAccountId: string | null;

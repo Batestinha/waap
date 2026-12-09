@@ -99,22 +99,23 @@ describe('operator console control catalog coverage', () => {
     }
   });
 
-  it('advertises whatsmeow as the default primary socket provider', () => {
-    const control = builtinControls.find((entry) =>
-      entry.storage.kind === 'runtime-binding-config' && entry.storage.key === 'WA_PRIMARY_TRANSPORT_PROVIDER'
-    );
-
-    expect(control).toMatchObject({
-      defaultValue: 'whatsmeow',
-      schema: {
-        type: 'enum',
-        enum: expect.arrayContaining([
-          expect.objectContaining({ value: 'whatsmeow' }),
-          expect.objectContaining({ value: 'baileys' })
-        ])
+  it('offers no primary-provider choice and no Baileys setting: each bot has one WhatsApp connection', () => {
+    const visible = builtinControls.filter((control) => control.visibility !== 'internal');
+    for (const control of visible) {
+      expect(`${control.label} ${control.description}`, control.id).not.toMatch(/baileys|primary socket provider|secondary socket|feature.provider/i);
+      if (control.storage.kind === 'runtime-binding-config') {
+        expect(control.storage.key, control.id).not.toMatch(/^WA_(PRIMARY_TRANSPORT_PROVIDER|BAILEYS_)/);
       }
-    });
-    expect(control?.schema.type === 'enum' ? (control.schema.enum ?? []).map((entry) => entry.value) : []).not.toContain('web');
+    }
+    // Old stored values stay classified, read-only: the console writes whatsmeow to the primary-provider key itself.
+    for (const key of ['WA_PRIMARY_TRANSPORT_PROVIDER', 'WA_BAILEYS_AUTH_PATH', 'WA_BAILEYS_PASSKEY_SIGNER_MODULE']) {
+      expect(builtinControls.find((control) => control.id === `internal.${key}`), key).toMatchObject({
+        visibility: 'internal',
+        configurable: false,
+        storage: { kind: 'runtime-binding-config', key }
+      });
+      expect(RUNTIME_BINDING_CONFIG_CONTROL_KEYS as readonly string[], key).not.toContain(key);
+    }
   });
 
   it('requires safety metadata for dangerous, mutable, sensitive, numeric, and enum controls', () => {

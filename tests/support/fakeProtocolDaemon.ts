@@ -173,7 +173,7 @@ export function groupMetadataResultNode(requestId: string, metadata: Partial<Pro
 
 /**
  * Answers the daemon's stanzas with a Baileys-style test socket (`query` and `groupMetadata`), the
- * same simulated WhatsApp the Baileys adapter tests use, so one scenario can run on both providers.
+ * simulated WhatsApp the community scenarios ran on while Baileys served them (until 12-09).
  */
 export function answerWithBaileysStyleSocket(socket: {
   query: (node: never) => Promise<unknown>;

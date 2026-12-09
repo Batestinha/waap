@@ -79,10 +79,10 @@ describe('runtime env loading', () => {
     })).not.toThrow();
   });
 
-  it('defaults the primary WhatsApp socket provider to whatsmeow', () => {
+  it('has no primary WhatsApp provider setting: WABP runs on whatsmeow only', () => {
     const config = loadConfig(baseEnv());
 
-    expect(config.WA_PRIMARY_TRANSPORT_PROVIDER).toBe('whatsmeow');
+    expect(config).not.toHaveProperty('WA_PRIMARY_TRANSPORT_PROVIDER');
     expect(config.WA_WEB_FEATURE_IDLE_TIMEOUT_MS).toBe(300000);
     expect(config.WA_WEB_FEATURE_START_TIMEOUT_MS).toBe(120000);
   });
@@ -154,20 +154,13 @@ describe('runtime env loading', () => {
     })).toThrow('forbids the legacy Piwigo publication secret');
   });
 
-  it('accepts a custom primary WhatsApp socket provider id', () => {
-    const config = loadConfig({
-      ...baseEnv(),
-      WA_PRIMARY_TRANSPORT_PROVIDER: 'wppconnect'
-    });
-
-    expect(config.WA_PRIMARY_TRANSPORT_PROVIDER).toBe('wppconnect');
-  });
-
-  it('rejects WhatsApp Web as the primary socket provider', () => {
-    expect(() => loadConfig({
-      ...baseEnv(),
-      WA_PRIMARY_TRANSPORT_PROVIDER: 'web'
-    })).toThrow();
+  it('tolerates the legacy primary-provider key in env files and ignores it, whatever it names', () => {
+    // 12-09: nothing reads it; Compose, old env files and the console still set it.
+    for (const value of ['whatsmeow', 'baileys', ' baileys ', 'web', 'wppconnect', '']) {
+      resetConfigForTests();
+      expect(loadConfig({ ...baseEnv(), WA_PRIMARY_TRANSPORT_PROVIDER: value }), value).not.toHaveProperty('WA_PRIMARY_TRANSPORT_PROVIDER');
+      expect(parseAppConfigInput({ ...baseEnv(), WA_PRIMARY_TRANSPORT_PROVIDER: value }), value).not.toHaveProperty('WA_PRIMARY_TRANSPORT_PROVIDER');
+    }
   });
 
   it('loads the WhatsApp Web feature idle timeout from env', () => {
@@ -743,49 +736,20 @@ describe('runtime env loading', () => {
     }));
   });
 
-  it('reads the live primary transport provider from runtime binding config', async () => {
-    const service = new RuntimeConfigService({
+  it('ignores a primary-provider key stored in runtime binding config', async () => {
+    const db = {
       runtimeBindingConfig: {
-        findUnique: vi.fn(async () => ({
-          configJson: {
-            WA_PRIMARY_TRANSPORT_PROVIDER: 'baileys'
-          }
-        }))
+        findUnique: vi.fn(async () => ({ configJson: { WA_PRIMARY_TRANSPORT_PROVIDER: 'baileys' } }))
+      },
+      runtimeSetting: {
+        findUnique: vi.fn(),
+        findFirst: vi.fn()
       }
-    } as never, 'bot-a', 'binding-a');
+    };
 
-    await expect(service.primaryTransportProvider('whatsmeow')).resolves.toBe('baileys');
-  });
+    const config = await loadConfigWithDbOverrides(baseEnv(), db as never);
 
-  it('filters stale provider policy for fixed-owner transport methods', async () => {
-    const service = new RuntimeConfigService({
-      whatsAppProviderMethodPolicy: {
-        findMany: vi.fn(async () => [{
-          providerId: 'web',
-          methodName: 'linkCommunityGroup',
-          enabled: true,
-          preferenceOrder: 0,
-          fallbackOrder: null
-        }, {
-          providerId: 'web',
-          methodName: 'unlinkCommunityGroup',
-          enabled: false,
-          preferenceOrder: null,
-          fallbackOrder: null
-        }, {
-          providerId: 'web',
-          methodName: 'pinMessage',
-          enabled: true,
-          preferenceOrder: 1,
-          fallbackOrder: null
-        }])
-      }
-    } as never, 'bot-a');
-
-    await expect(service.providerMethodPolicy()).resolves.toEqual({
-      disabled: {},
-      preferences: {}
-    });
+    expect(config).not.toHaveProperty('WA_PRIMARY_TRANSPORT_PROVIDER');
   });
 });
 

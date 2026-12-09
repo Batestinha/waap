@@ -81,7 +81,7 @@ export interface SendGroupHistoryBundleResult {
   messageSources?: GroupHistoryMessageSources | undefined;
   /** Set when the share read the chat archive. */
   archiveCoverage?: GroupHistoryArchiveCoverage | undefined;
-  providerId?: 'whatsmeow' | 'baileys' | 'web' | undefined;
+  providerId?: 'whatsmeow' | undefined;
   bundleMessageId?: string | undefined;
   noticeMessageId?: string | undefined;
   skippedReason?: SendGroupHistoryBundleSkipReason | undefined;

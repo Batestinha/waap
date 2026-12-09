@@ -14,7 +14,7 @@ import { NotificationBell } from './NotificationBell';
 import { AccountsRail } from './AccountsRail';
 import { AccountAvatar } from '../components/AccountAvatar';
 import { navIcon } from '../components/NavigationIcon';
-import { LinkPrimaryProviderForm } from '../pages/sessions/WhatsAppAccountsPage';
+import { LinkWhatsAppAccountForm } from '../pages/sessions/WhatsAppAccountsPage';
 
 const { Header, Sider, Content } = Layout;
 
@@ -91,7 +91,7 @@ export function OperatorLayout(props: {
       {mobileNav === 'accounts' ? accountRail(false) : sections}
     </Drawer>
     <Drawer title={accounts.settingsPage?.accountNavigation?.connectLabel ?? 'Connect account'} placement="left" open={connectOpen} onClose={() => setConnectOpen(false)} width={isMobile ? 'min(480px, 100vw)' : 480} destroyOnClose>
-      <LinkPrimaryProviderForm transportProviders={accounts.state.data?.transportProviders ?? []} onStarted={sessionId => { setConnectOpen(false); accounts.selectLinkSession(sessionId); }} />
+      <LinkWhatsAppAccountForm onStarted={sessionId => { setConnectOpen(false); accounts.selectLinkSession(sessionId); }} />
     </Drawer>
     <Layout>
       <Header className="operator-header">

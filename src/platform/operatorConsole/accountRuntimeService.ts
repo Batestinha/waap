@@ -39,7 +39,6 @@ import type {
 import { crewRoleOf, readCrews, type CrewDocument } from '../governance/crews/crewRegistry';
 import {
   accountRuntimeNetworkAlias,
-  whatsappSessionBaileysAuthPath,
   whatsappSessionLocalAuthPath,
   DEFAULT_BOT_ENV_FILE,
   EDITABLE_ENV_KEYS,
@@ -72,12 +71,7 @@ import {
   formattedPhoneNumber,
   normalizePhoneNumber
 } from '../whatsapp/accountService';
-import {
-  BUILTIN_TRANSPORT_PROVIDERS,
-  DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID,
-  isPrimaryEligibleTransportProviderId,
-  normalizeTransportProviderId
-} from '../transport/providerRegistry';
+import { isWhatsAppConnectionProvider, WHATSAPP_CONNECTION_LABEL } from './whatsappConnection';
 import {
   fetchRuntimeBridgeStatus,
   RuntimeBridgeClientError
@@ -239,10 +233,6 @@ export class OperatorConsoleAccountRuntimeService {
       accounts,
       runtimes,
       sessions,
-      transportProviders: BUILTIN_TRANSPORT_PROVIDERS.map((provider) => ({
-        ...provider,
-        capabilities: [...provider.capabilities]
-      })),
       launcher: {
         host: this.config.host,
         port: this.config.port,
@@ -814,7 +804,6 @@ export class OperatorConsoleAccountRuntimeService {
       const settings = {
         enableWhatsappRuntime: true,
         startOnOperatorConsoleBoot: parseDbBoolean(dbConfig?.[START_ON_OPERATOR_CONSOLE_BOOT_KEY], fallbackSettings.startOnOperatorConsoleBoot),
-        waPrimaryTransportProvider: normalizePrimaryTransportProvider(dbConfig?.WA_PRIMARY_TRANSPORT_PROVIDER),
         waLinkMethod: dbConfig?.WA_LINK_METHOD === 'pairing_code' ? 'pairing_code' as const : 'qr' as const,
         waPairingPhoneNumber: stringValue(dbConfig?.WA_PAIRING_PHONE_NUMBER, fallbackSettings.waPairingPhoneNumber),
         waPairingCodeShowNotification: parseDbBoolean(dbConfig?.WA_PAIRING_CODE_SHOW_NOTIFICATION, fallbackSettings.waPairingCodeShowNotification),
@@ -840,7 +829,6 @@ export class OperatorConsoleAccountRuntimeService {
           APP_BASE_URL: appBaseUrl,
           WA_AUTH_STRATEGY: stringValue(dbConfig?.WA_AUTH_STRATEGY, binding.whatsAppSession.authStrategy || 'local'),
           WA_LOCAL_AUTH_PATH: stringValue(dbConfig?.WA_LOCAL_AUTH_PATH, binding.whatsAppSession.localAuthPath || whatsappSessionLocalAuthPath(binding.whatsAppSessionId)),
-          WA_BAILEYS_AUTH_PATH: stringValue(dbConfig?.WA_BAILEYS_AUTH_PATH, whatsappSessionBaileysAuthPath(binding.whatsAppSessionId)),
           ...topomareMfaDeployment,
           ...settingsToEnvUpdates(settings),
           [START_ON_OPERATOR_CONSOLE_BOOT_KEY]: String(settings.startOnOperatorConsoleBoot)
@@ -1431,7 +1419,6 @@ export class OperatorConsoleAccountRuntimeService {
     const settings = {
       enableWhatsappRuntime: true,
       startOnOperatorConsoleBoot: false,
-      waPrimaryTransportProvider: state.settings.waPrimaryTransportProvider,
       waLinkMethod: state.settings.waLinkMethod,
       waPairingPhoneNumber: state.settings.waPairingPhoneNumber,
       waPairingCodeShowNotification: state.settings.waPairingCodeShowNotification,
@@ -1627,7 +1614,6 @@ export class OperatorConsoleAccountRuntimeService {
       APP_BASE_URL: input.appBaseUrl ?? `http://${accountRuntimeNetworkAlias(runtimeBindingId)}:${input.appPort}`,
       WA_AUTH_STRATEGY: 'local',
       WA_LOCAL_AUTH_PATH: input.waLocalAuthPath ?? whatsappSessionLocalAuthPath(input.whatsAppSessionId),
-      WA_BAILEYS_AUTH_PATH: whatsappSessionBaileysAuthPath(input.whatsAppSessionId),
       ...topomareMfaRuntimeDeploymentEnv(),
       ...settingsToEnvUpdates(input.settings)
     };
@@ -2349,9 +2335,11 @@ export class OperatorConsoleAccountRuntimeService {
         appType: row.verifiedAppPhone && row.verifiedAppPhone === (row.phoneNumber || row.wid?.split('@')[0] || '').replace(/\D/g,'') ? row.verifiedAppType ?? 'unknown' : 'unknown',
         phoneNumberVerifiedAt: dateString(row.phoneNumberVerifiedAt),
         lastReadyAt: dateString(row.lastReadyAt),
-        providerLinks: row.providerLinks.map((link) => ({
+        // The account's WhatsApp connection only: stored links of other providers (Baileys, from before) and the
+        // WhatsApp Web viewer's own device are not shown, counted or offered.
+        providerLinks: row.providerLinks.filter((link) => isWhatsAppConnectionProvider(link.providerId)).map((link) => ({
           providerId: link.providerId,
-          providerLabel: BUILTIN_TRANSPORT_PROVIDERS.find((provider) => provider.id === link.providerId)?.label ?? link.providerId,
+          providerLabel: WHATSAPP_CONNECTION_LABEL,
           status: link.status,
           role: link.role,
           linkedWid: link.linkedWid,
@@ -2560,7 +2548,6 @@ export class OperatorConsoleAccountRuntimeService {
         dbConfig[START_ON_OPERATOR_CONSOLE_BOOT_KEY],
         fallback.startOnOperatorConsoleBoot
       ),
-      waPrimaryTransportProvider: normalizePrimaryTransportProvider(dbConfig.WA_PRIMARY_TRANSPORT_PROVIDER),
       waLinkMethod: dbConfig.WA_LINK_METHOD === 'pairing_code' ? 'pairing_code' : 'qr',
       waPairingPhoneNumber: stringValue(dbConfig.WA_PAIRING_PHONE_NUMBER, fallback.waPairingPhoneNumber),
       waPairingCodeShowNotification: parseDbBoolean(
@@ -2586,7 +2573,6 @@ export class OperatorConsoleAccountRuntimeService {
         dbConfig[START_ON_OPERATOR_CONSOLE_BOOT_KEY],
         fallback.startOnOperatorConsoleBoot
       ),
-      waPrimaryTransportProvider: normalizePrimaryTransportProvider(dbConfig.WA_PRIMARY_TRANSPORT_PROVIDER),
       waLinkMethod: dbConfig.WA_LINK_METHOD === 'qr' ? 'qr' : fallback.waLinkMethod,
       waPairingPhoneNumber: stringValue(dbConfig.WA_PAIRING_PHONE_NUMBER, fallback.waPairingPhoneNumber),
       waPairingCodeShowNotification: parseDbBoolean(
@@ -2615,7 +2601,7 @@ export class OperatorConsoleAccountRuntimeService {
         localAuthPath: null,
         recommendedLocalAuthPath: null,
         relinkRequired: false,
-        message: 'WhatsApp Web feature-provider RemoteAuth is keyed by WhatsApp session id. Whatsmeow device state is stored separately in SQL.'
+        message: 'whatsapp-web.js RemoteAuth is keyed by WhatsApp session id. Whatsmeow device state is stored separately in SQL.'
       };
     }
 
@@ -3035,14 +3021,6 @@ function positiveIntegerValue(value: unknown, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function normalizePrimaryTransportProvider(value: unknown): string {
-  const providerId = normalizeTransportProviderId(value);
-  if (!isPrimaryEligibleTransportProviderId(providerId)) {
-    throw new Error(`Unsupported primary WhatsApp transport provider: ${providerId}.`);
-  }
-  return providerId;
-}
-
 function assertNoReleaseOverrideChannels(
   processEnvironment: NodeJS.ProcessEnv,
   envMap: Record<string, string>
@@ -3159,7 +3137,6 @@ function defaultRuntimeSettings(): Omit<AccountRuntimeSettings, 'envExists'> {
   return {
     enableWhatsappRuntime: true,
     startOnOperatorConsoleBoot: false,
-    waPrimaryTransportProvider: DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID,
     waLinkMethod: 'qr',
     waPairingPhoneNumber: '',
     waPairingCodeShowNotification: true,

@@ -137,7 +137,7 @@ export interface CommunityMutationLedgerStore {
 
 /** What a provider supplies to run community operations on its WhatsApp session. */
 export interface CommunityOperationsHost {
-  readonly providerId: 'baileys' | 'whatsmeow';
+  readonly providerId: 'whatsmeow';
   /** Increases whenever the provider's session lifecycle restarts. */
   lifecycleGeneration(): number;
   isRunning(): boolean;

@@ -7,6 +7,11 @@
  * binary node encoder/decoder, participant hash and device-list rules. The Go tests feed the same
  * inputs to the port and compare the results byte for byte or record for record.
  *
+ * Baileys is gone: WABP removed @whiskeysockets/baileys and the baileysGroupHistory*.ts sender on 12-09,
+ * after R1 moved their operations to whatsmeow. This generator was last run before that removal and no
+ * longer runs as it is: it needs the package and the sender files from 317a853cf or earlier. No tsconfig
+ * include or test runner picks it up; the fixtures it wrote stay committed and the Go tests keep reading them.
+ *
  * Run once while @whiskeysockets/baileys is installed, from the repository root:
  *   npx tsx ops/parity/group-history-fixtures.mts
  * The output is committed; the Go tests need no Node or Baileys.

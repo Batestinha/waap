@@ -13,7 +13,6 @@ import {
   type TopomareDeploymentConfig,
   type TopomareDeploymentOptionalKey
 } from '../integrations/topomareDeployment/config';
-import { DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID, isPrimaryEligibleTransportProviderId } from '../transport/providerRegistry';
 
 const booleanValue = (defaultValue: boolean) => z
   .preprocess((value) => {
@@ -43,15 +42,6 @@ const optionalCommaSeparatedList = z
     return String(value).split(',').map((entry) => entry.trim()).filter(Boolean);
   }, z.array(z.string()).optional());
 
-const providerIdString = (defaultValue: string) => z
-  .preprocess((value) => {
-    if (value === undefined || value === null || value === '') {
-      return defaultValue;
-    }
-    return value;
-  }, z.string().trim().min(1).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/, 'Invalid provider id'))
-  .refine(isPrimaryEligibleTransportProviderId, 'Provider is not primary-eligible');
-
 const optionalPort = z.preprocess((value) => (
   value === undefined || value === '' ? undefined : value
 ), z.coerce.number().int().min(1).max(65_535).optional());
@@ -69,11 +59,14 @@ export const appConfigSchema = z.object({
   WA_PAIRING_PHONE_NUMBER: z.string().optional().default(''),
   WA_PAIRING_CODE_SHOW_NOTIFICATION: booleanValue(true),
   WA_PAIRING_CODE_INTERVAL_MS: z.coerce.number().int().positive().default(180000),
-  WA_PRIMARY_TRANSPORT_PROVIDER: providerIdString(DEFAULT_PRIMARY_TRANSPORT_PROVIDER_ID),
   WA_WHATSMEOW_DAEMON_URL: z.string().url().default('http://127.0.0.1:32145'),
   WA_WHATSMEOW_DAEMON_COMMAND: z.string().min(1).default('/usr/local/bin/wabp-whatsmeow-daemon'),
   WA_WHATSMEOW_STORE_DSN: z.string().optional().default(''),
   WA_WHATSMEOW_RESET_AUTH_ON_START: booleanValue(false),
+  /**
+   * Where Baileys kept its community mutation ledger; whatsmeow reads it until the daemon holds one. Blank uses the
+   * session's /app/data/baileys_auth/sessions/<session>.
+   */
   WA_BAILEYS_AUTH_PATH: z.string().optional().default(''),
   WA_WEB_FEATURE_IDLE_TIMEOUT_MS: z.coerce.number().int().min(0).max(3600000).default(300000),
   WA_WEB_FEATURE_START_TIMEOUT_MS: z.coerce.number().int().min(10000).max(600000).default(120000),
@@ -81,7 +74,6 @@ export const appConfigSchema = z.object({
   WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES: z.coerce.number().int().positive().max(262144).default(20000),
   WA_REMOTE_AUTH_STORE_MODULE: z.string().optional().default(''),
   WA_REMOTE_AUTH_BACKUP_INTERVAL_MS: z.coerce.number().int().positive().default(300000),
-  WA_BAILEYS_PASSKEY_SIGNER_MODULE: z.string().optional().default(''),
   PUPPETEER_EXECUTABLE_PATH: z.string().optional(),
   PUPPETEER_ARGS: optionalCommaSeparatedList,
   APP_HOST: z.string().min(1).default('0.0.0.0'),
@@ -124,7 +116,6 @@ export type AppConfig = Omit<
   | 'WHATSAPP_SESSION_ID'
   | 'RUNTIME_BINDING_ID'
   | 'WA_BAILEYS_AUTH_PATH'
-  | 'WA_BAILEYS_PASSKEY_SIGNER_MODULE'
   | 'WORKSPACE_CONNECTOR_BASE_URL'
   | 'WORKSPACE_CONNECTOR_OIDC_ISSUER'
   | 'WORKSPACE_CONNECTOR_OIDC_AUDIENCE'
@@ -137,7 +128,6 @@ export type AppConfig = Omit<
   WHATSAPP_SESSION_ID: string;
   RUNTIME_BINDING_ID: string;
   WA_BAILEYS_AUTH_PATH?: string | undefined;
-  WA_BAILEYS_PASSKEY_SIGNER_MODULE?: string | undefined;
   WORKSPACE_CONNECTOR_BASE_URL?: string | undefined;
   WORKSPACE_CONNECTOR_OIDC_ISSUER?: string | undefined;
   WORKSPACE_CONNECTOR_OIDC_AUDIENCE?: string | undefined;
@@ -149,6 +139,11 @@ export type AppConfig = Omit<
   workspaceConnectorOidcClientSecret?: string | undefined;
 } & TopomareDeploymentConfig;
 
+/**
+ * Keys the bootstrap env provides. WA_PRIMARY_TRANSPORT_PROVIDER is not one: WABP runs on one WhatsApp transport
+ * (whatsmeow), so the key is a tolerated legacy key (12-09). Env files, Compose and stored runtime binding config may
+ * still set it (the console writes whatsmeow there); loading ignores it, whatever it names.
+ */
 export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'NODE_ENV',
   'DATABASE_URL',
@@ -162,7 +157,6 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'WA_PAIRING_PHONE_NUMBER',
   'WA_PAIRING_CODE_SHOW_NOTIFICATION',
   'WA_PAIRING_CODE_INTERVAL_MS',
-  'WA_PRIMARY_TRANSPORT_PROVIDER',
   'WA_WHATSMEOW_DAEMON_URL',
   'WA_WHATSMEOW_DAEMON_COMMAND',
   'WA_WHATSMEOW_STORE_DSN',
@@ -174,7 +168,6 @@ export const APP_CONFIG_ENV_BOOTSTRAP_KEYS = [
   'WA_TRANSPORT_RAW_ERROR_LOG_MAX_BYTES',
   'WA_REMOTE_AUTH_STORE_MODULE',
   'WA_REMOTE_AUTH_BACKUP_INTERVAL_MS',
-  'WA_BAILEYS_PASSKEY_SIGNER_MODULE',
   'APP_HOST',
   'APP_PORT',
   'ACCOUNT_RUNTIME_HOST_PORT',
@@ -369,6 +362,7 @@ function whatsappSessionLocalAuthPath(whatsAppSessionId: string): string {
   return `/app/data/wwebjs_auth/sessions/${safeFileComponent(whatsAppSessionId)}`;
 }
 
+/** Where Baileys kept the session's community mutation ledger (see WA_BAILEYS_AUTH_PATH). */
 function whatsappSessionBaileysAuthPath(whatsAppSessionId: string): string {
   return `/app/data/baileys_auth/sessions/${safeFileComponent(whatsAppSessionId)}`;
 }

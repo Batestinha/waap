@@ -9,14 +9,14 @@ on:
       - ops/dependencies/**
       - packages/plugin-sdk/package*.json
       - Dockerfile
-      - src/platform/transport/baileys*
+      - src/platform/transport/whatsmeowRpcAdapter.ts
       - src/platform/whatsappControls/native*
       - src/platform/chatArchive/chatArchiveService.ts
       - tests/chatArchiveService.test.ts
       - src/platform/operatorConsole/cloudFlowRoutes.ts
       - src/platform/operatorConsole/nativeOperationReceipt.ts
       - tests/native*
-      - tests/wa/baileys*
+      - tests/wa/whatsmeow*
       - .github/workflows/dependency-qualification.yml
   workflow_dispatch:
 
@@ -55,7 +55,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Install upstream dependencies, apply patches, and verify pairing behavior
+      - name: Install upstream dependencies, apply patches, and verify them
         run: npm ci
       - run: npm run prisma:generate
       - name: Build WABP backend, plugin SDK, and operator console
@@ -71,5 +71,5 @@ jobs:
       - name: Verify empty inline form replies
         working-directory: src/platform/transport/whatsmeow
         run: go test -count=1 -run '^(TestEmptyInlineFormAnswersRemainAnObject|TestConsoleFormRoundTrip)$' -v ./internal/daemon
-      - name: Check WABP Baileys adapters
-        run: ./node_modules/.bin/vitest run tests/wa/baileysAdapter.test.ts tests/wa/baileysCommunityCandidateCreate.test.ts tests/wa/baileysCommunityLinks.test.ts tests/wa/baileysCommunitySuggestions.test.ts tests/wa/baileysTrustedContactToken.test.ts --maxWorkers=2
+      - name: Check the whatsmeow transport covers every former Baileys operation
+        run: ./node_modules/.bin/vitest run tests/wa/whatsmeowCoverage.test.ts tests/wa/whatsmeowCommunityParity.test.ts tests/wa/communityCandidateCreate.test.ts tests/wa/communityLinks.test.ts tests/wa/communitySuggestions.test.ts --maxWorkers=2

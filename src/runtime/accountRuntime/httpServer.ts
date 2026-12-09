@@ -10,14 +10,7 @@ import fastify, {
 import { z } from 'zod';
 import type { AppConfig } from '../../platform/config/runtimeConfig';
 import type { TransportProviderRuntimeId, TransportStatusSnapshot } from '../../platform/transport/transportTypes';
-import {
-  BUILTIN_TRANSPORT_PROVIDERS,
-  orderedRuntimeTransportProviders,
-  transportProviderLabel,
-  transportProviderMetadataOrDefault,
-  type TransportProviderMetadata
-} from '../../platform/transport/providerRegistry';
-import { transportFeatureMethodNames } from '../../platform/transport/capabilities';
+import { WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES, transportFeatureMethodNames } from '../../platform/transport/capabilities';
 import type { PluginRuntimeActivationSnapshot } from '../../platform/pluginRuntime/runtime/pluginRuntimeActivationSession';
 import {
   CREW_RELAY_HEADER,
@@ -234,7 +227,7 @@ function registerCrewRoleRoutes(
 export function defaultRuntimeStatus(config: AppConfig): RuntimeStatus {
   return {
     runtime: runtimeKind(config),
-    transport: defaultTransportStatus(config),
+    transport: defaultTransportStatus(),
     whatsAppSessionId: config.WHATSAPP_SESSION_ID,
     runtimeBindingId: config.RUNTIME_BINDING_ID,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
@@ -255,76 +248,24 @@ export function runtimeKind(_config: AppConfig): RuntimeKind {
   return 'hybrid';
 }
 
-export function defaultTransportStatus(config: AppConfig): TransportStatusSnapshot {
-  const primaryProviderId = config.WA_PRIMARY_TRANSPORT_PROVIDER;
-  const providers = defaultProviderOrder(primaryProviderId);
-  const catalogs = defaultProviderStatusCatalogs(providers, primaryProviderId);
+/** Before the transport first reports: its one WhatsApp connection (whatsmeow), starting. */
+export function defaultTransportStatus(): TransportStatusSnapshot {
+  const capabilities = [...WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAMES];
+  const features = transportFeatureMethodNames(capabilities);
   return {
     mode: 'hybrid',
     fallbackActive: false,
-    components: providers.map((provider) => {
-      const primary = provider.id === primaryProviderId;
-      const catalog = catalogs.get(provider.id) ?? defaultProviderStatusCatalog(provider);
-      return {
-        providerId: provider.id,
-        role: primary ? 'primary' as const : 'feature' as const,
-        ready: false,
-        connected: false,
-        state: primary ? 'starting' as const : 'idle' as const,
-        ...catalog,
-        ...(primary ? {} : { message: `${transportProviderLabel(provider.id)} secondary provider is idle and starts on demand.` })
-      };
-    })
+    components: [{
+      providerId: 'whatsmeow',
+      role: 'primary',
+      ready: false,
+      connected: false,
+      state: 'starting',
+      capabilities,
+      features,
+      effectiveFeatures: features
+    }]
   };
-}
-
-function defaultProviderOrder(primaryProviderId: string): TransportProviderMetadata[] {
-  return orderedRuntimeTransportProviders(primaryProviderId, [
-    transportProviderMetadataOrDefault(primaryProviderId),
-    ...BUILTIN_TRANSPORT_PROVIDERS
-  ]).filter((provider, index, all) => all.findIndex((entry) => entry.id === provider.id) === index);
-}
-
-function defaultProviderStatusCatalog(
-  provider: TransportProviderMetadata
-): {
-  capabilities: string[];
-  features: string[];
-  effectiveFeatures: string[];
-  coveredByHigherPriorityFeatures?: string[] | undefined;
-} {
-  const capabilities = [...provider.capabilities];
-  const features = transportFeatureMethodNames(provider.capabilities);
-  return { capabilities, features, effectiveFeatures: features };
-}
-
-function defaultProviderStatusCatalogs(
-  providers: readonly TransportProviderMetadata[],
-  primaryProviderId: string
-): Map<string, ReturnType<typeof defaultProviderStatusCatalog>> {
-  const catalogs = new Map<string, ReturnType<typeof defaultProviderStatusCatalog>>();
-  const coveredFeatures = new Set<string>();
-  for (const provider of providers) {
-    const capabilities = [...provider.capabilities];
-    const features = transportFeatureMethodNames(provider.capabilities);
-    if (provider.id === primaryProviderId) {
-      catalogs.set(provider.id, { capabilities, features, effectiveFeatures: features });
-    } else {
-      const effectiveFeatures = features.filter((methodName) => !coveredFeatures.has(methodName));
-      const effectiveSet = new Set(effectiveFeatures);
-      const coveredByHigherPriorityFeatures = features.filter((methodName) => !effectiveSet.has(methodName));
-      catalogs.set(provider.id, {
-        capabilities,
-        features,
-        effectiveFeatures,
-        ...(coveredByHigherPriorityFeatures.length ? { coveredByHigherPriorityFeatures } : {})
-      });
-    }
-    for (const feature of features) {
-      coveredFeatures.add(feature);
-    }
-  }
-  return catalogs;
 }
 
 function assertInternalAdminRequest(request: FastifyRequest, config: AppConfig): void {

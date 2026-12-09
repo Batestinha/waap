@@ -11,13 +11,17 @@ import { operatorConsoleOverview } from './overviewService';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { chatArchiveHtmlContentSecurityPolicy } from '../chatArchive/chatArchiveHtmlEnhancement';
 import { TRAFFIC_CONTROL_LAYOUT } from './trafficPolicy';
+import { isWhatsAppConnectionProvider } from './whatsappConnection';
 
 const envFileParamsSchema = z.object({
   envFile: z.string().min(1)
 });
 
 const transportProviderParamsSchema = envFileParamsSchema.extend({
-  providerId: z.string().trim().min(1)
+  // A bot's one WhatsApp connection (whatsmeow), or the runtime's own `web` provider; Baileys is gone.
+  providerId: z.string().trim().min(1).refine((providerId) => isWhatsAppConnectionProvider(providerId) || providerId === 'web', {
+    message: 'WABP links one WhatsApp connection per account, through whatsmeow.'
+  })
 });
 
 const sessionIdParamsSchema = z.object({
@@ -44,12 +48,6 @@ const transportPairingCodeBodySchema = z.object({
 
 const transportUnpairBodySchema = z.object({
   confirm: z.boolean().optional()
-});
-
-const providerMethodWorkItemBodySchema = z.object({
-  providerId: z.string().trim().min(1),
-  upstreamMethod: z.string().trim().min(1),
-  whatsAppAccountId: z.string().trim().min(1).optional()
 });
 
 const runtimeContextBindingIdsSchema = z.object({
@@ -483,17 +481,17 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
   return {
     manifest: {
       id: 'whatsapp-accounts-providers',
-      title: 'WhatsApp Accounts & Providers',
-      description: 'Link primary WhatsApp providers, inspect account links, and manage secondary provider policy.',
+      title: 'WhatsApp Accounts',
+      description: 'Link each account\'s WhatsApp connection, see its status, and unlink or relink it.',
       navOrder: 30,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       actions,
       pages: [
         {
           id: 'whatsapp-accounts-providers',
-          title: 'WhatsApp Accounts & Providers',
-          navLabel: 'WhatsApp Accounts & Providers',
-          description: 'Link primary WhatsApp providers, inspect account links, and manage secondary provider policy.',
+          title: 'WhatsApp Accounts',
+          navLabel: 'WhatsApp Accounts',
+          description: 'Link each account\'s WhatsApp connection, see its status, and unlink or relink it.',
           path: '/platform/whatsapp-accounts-providers',
           apiPath: '/api/v1/accounts',
           renderer: 'whatsAppAccountsProviders',
@@ -526,18 +524,6 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
       ]
     },
     registerRoutes(server, deps) {
-      server.get('/api/v1/providers/method-catalog', async () => deps.operations.providerMethodCatalog());
-      server.post('/api/v1/providers/work-items', async (request) =>
-        deps.operations.createProviderMethodWorkItem(providerMethodWorkItemBodySchema.parse(request.body ?? {}))
-      );
-      server.get('/api/v1/whatsapp-accounts/:whatsAppAccountId/provider-method-policy', async (request) => {
-        const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
-        return deps.operations.providerMethodPolicy(whatsAppAccountId);
-      });
-      server.patch('/api/v1/whatsapp-accounts/:whatsAppAccountId/provider-method-policy', async (request) => {
-        const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
-        return deps.operations.saveProviderMethodPolicy(whatsAppAccountId, request.body ?? {});
-      });
       server.get('/api/v1/accounts', async () => deps.accountRuntimes.launcherState());
       server.get('/api/v1/whatsapp-accounts/:whatsAppAccountId/profile-picture', async (request, reply) => {
         const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);

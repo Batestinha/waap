@@ -14,7 +14,6 @@ export const webCompatibilitySuites: Record<string, string[]> = {
   'viewer contracts': ['node_modules/vitest/vitest.mjs', 'run', '--maxWorkers=1', '--no-file-parallelism',
     'tests/whatsappWeb', 'tests/operatorConsoleWhatsAppWebSessionService.test.ts',
     'src/platform/operatorConsole/client/src/pages/whatsappWeb/WhatsAppWebOverlay.test.tsx'],
-  'Baileys patches': ['--test', 'ops/dependencies/baileys-regression.test.mjs'],
   'whatsapp-web.js patches': ['--test', 'ops/dependencies/whatsapp-web-regression.test.mjs'],
   'whatsmeow native contracts': ['--test', 'ops/dependencies/whatsmeow-regression.test.mjs'],
   'compact layout': ['--import', 'tsx', 'scripts/test-whatsapp-web-compact.ts'],

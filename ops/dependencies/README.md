@@ -5,7 +5,13 @@ Currently installed, with their `patch-package` patches under `patches/`:
 - `whatsapp-web.js` 1.34.8 (since 2026-11-26): lazy forwarding, digits-only
   address-book deletion and missing-LID handling. 1.34.8 absorbed the
   identifier and contact-action backports below.
-- `@whiskeysockets/baileys` 7.0.0-rc14: one patch (see below).
+
+WABP runs on whatsmeow only; `@whiskeysockets/baileys` and its patch were removed on 12-09, after R1
+moved its operations to whatsmeow.
+
+`npm ci` applies the `patch-package` patches and runs the offline regression checks. A patch failure or
+behavioral regression fails installation. Do not use `--ignore-scripts` for release qualification without
+running `npm run postinstall` afterwards.
 
 The whatsmeow module is reconstructed separately; see
 [ops/vendor/whatsmeow](../vendor/whatsmeow/README.md). The sections below record
@@ -46,38 +52,11 @@ actual patched method against the required identifier shape.
 Missing LID mappings fail before mutation. Profile inspection separately reports
 unavailable optional fields instead of losing the usable contact information.
 
-WABP installs `@whiskeysockets/baileys` from npm with its registry integrity in
-`package-lock.json`. `npm ci` applies the checked-in `patch-package` patch and
-runs offline regression checks. The Dockerfile copies both inputs before the
-dependency install. A patch failure or behavioral regression fails installation.
-Do not use `--ignore-scripts` for release qualification without subsequently
-running `npm run postinstall`.
-
-The initial upstream baseline is `7.0.0-rc14` (upstream Git commit
-`7e7b0757e3f9f3c7789fb1cfd2f241d5002a199a`). The patch replaces the former
-`vendor/baileys/whiskeysockets-baileys-7.0.0-rc13.tgz`, Git blob
-`e5f77238bdb9b6f3ab4944ea3502a97bbcf01e18`, introduced by WABP commit
-`880516518a5d34f0a183b65c98c0c8db75b87c34`.
-
-The retained differences are:
-
-- Wait for WhatsApp's pairing-code IQ acknowledgement and require its pairing
-  reference; preserve notification and timeout options used by the adapter.
-- Preserve the passkey notification/Shortcake flow, external signer boundary,
-  pairing events, and the corresponding TypeScript declarations.
-- Preserve robust WhatsApp version parsing, bounded fetching and a cache that
-  does not downgrade a last-known-good version.
-
-The upstream rc14 protocol version and other upstream fixes remain intact.
-Generated declarations and source maps accompany the behavior they describe.
-The tests use the installed package with controlled network collaborators;
-they never pair a live account or send WhatsApp messages.
-
 ## Transport releases
 
 The maintainers' deployment runs a weekly transport release job (in the private `wabp-maintainers` repository) that selects new upstream versions, qualifies them against the patch series below and releases them through their signed lane. Other installs update by rebuilding from a newer WABP release.
 
-Baileys and whatsapp-web.js select newer nondeprecated stable npm releases. A release candidate tagged `latest` stays ineligible. A running release candidate moves forward to the same major's stable release or a newer version. Whatsmeow selects tagged stable Go modules when available. While the project has no stable tag, the job pins a descendant on upstream main at least seven days old and authenticates the exact Go module through the checksum database.
+whatsapp-web.js selects newer nondeprecated stable npm releases. A release candidate tagged `latest` stays ineligible. A running release candidate moves forward to the same major's stable release or a newer version. Whatsmeow selects tagged stable Go modules when available. While the project has no stable tag, the job pins a descendant on upstream main at least seven days old and authenticates the exact Go module through the checksum database.
 
 Every candidate starts from immutable upstream bytes plus an ordered WABP patch series. npm installs exact versions and checks integrity. The Go module retains a generated local tree for the daemon's Go `replace` directive. The build reconstructs that tree independently from the upstream ZIP and local patches. An exact upstream fix automatically disappears from the resulting patch. For a conflicting implementation, the job runs the issue's regression on a separate copy of the pristine upstream release. It also tests the assembled candidate with the remaining patches applied. A conflict without a corresponding test holds that provider independently.
 
