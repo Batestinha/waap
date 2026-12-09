@@ -50,9 +50,9 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'platform-messages' ? { title: 'Bot replies', description: 'The words the bot uses in its own replies and notices.' } : {}),
       ...(['access-permissions','groups','container-runtime','whatsapp-web'].includes(page.id) ? { navHidden: true } : {}),
       ...(page.id === 'scopes' ? { title: 'Bot Profiles', path: '/settings/bot-profiles', routeAliases: [...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' }], description: 'The settings a bot uses in its chats: plugins, language, timezone, archive policy and AI.' } : {}),
-      ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Account connections', navLabel: 'Account connections', description: 'Transport providers, bot controls and WhatsApp Web for this account.',
+      ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Account connections', navLabel: 'Account connections', description: 'WhatsApp connection, bot controls and WhatsApp Web for this account.',
         navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', settingsLabel: 'Account connections', icon: 'qr-code', tabs: [
-          { id: 'connection', label: 'Transport Providers', icon: 'sync-alt' },
+          { id: 'connection', label: 'Connection', icon: 'sync-alt' },
           { id: 'web', label: 'Native UI', icon: 'whatsapp-qr' }
         ] },
         routeAliases: [...(page.routeAliases ?? []), ...ACCOUNT_TAB_ALIASES] } : {}),

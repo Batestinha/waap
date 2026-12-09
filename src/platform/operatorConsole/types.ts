@@ -108,7 +108,6 @@ export type ComposeInfraMode = 'local' | 'external';
 export interface AccountRuntimeSettings {
   enableWhatsappRuntime: boolean;
   startOnOperatorConsoleBoot: boolean;
-  waPrimaryTransportProvider: string;
   waLinkMethod: 'pairing_code' | 'qr';
   waPairingPhoneNumber: string;
   waPairingCodeShowNotification: boolean;
@@ -293,7 +292,6 @@ export interface LauncherState {
   accounts: WhatsAppAccountSummary[];
   runtimes: AccountRuntimeState[];
   sessions: WhatsAppSessionSummary[];
-  transportProviders: TransportProviderMetadata[];
   launcher: {
     host: string;
     port: number;
@@ -338,16 +336,6 @@ export interface ContainerRuntimeState {
     configured: number;
     running: number;
   };
-}
-
-export interface TransportProviderMetadata {
-  id: string;
-  label: string;
-  kind: 'socket' | 'web' | 'feature';
-  primaryEligible: boolean;
-  linkable: boolean;
-  defaultOrder: number;
-  capabilities: string[];
 }
 
 export interface RuntimeContextBot {

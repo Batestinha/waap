@@ -175,17 +175,20 @@ describe('primary device management', () => {
   it('describes one account: its place, where it could move, and its automatic relinks', async () => {
     const attempt = new Date(NOW - 10 * 60_000).toISOString();
     const f = fake({ relinkState: { version: 1, pendingRestarts: [], providers: {
+      'session-mag|whatsmeow': { attempts: [attempt], streak: 2, lastResult: 'failed: blocked' },
+      // Baileys records from before: the WhatsApp connection is the only thing relinked now, so they are not shown.
       'session-mag|baileys': { attempts: [attempt], streak: 2, lastResult: 'failed: blocked' },
-      'session-mag|whatsmeow': { attempts: [new Date(NOW - 2 * 86_400_000).toISOString()], streak: 0 },
+      'session-tb1|whatsmeow': { attempts: [new Date(NOW - 2 * 86_400_000).toISOString()], streak: 0 },
       'session-tb1|baileys': { attempts: [attempt], streak: 0 }
     } } });
     const mag = await f.service.account('session-mag');
     expect(mag).toMatchObject({ available: true, app: 'business', moveTo: ['whatsapp'], slot: { key: 'u0b1', androidUser: 0, account: { displayName: 'MAG' } } });
-    // whatsmeow's only attempt is older than a day and its streak ended: nothing to show.
     expect(mag.relinks).toEqual([{
-      providerId: 'baileys', attempts: 1, limit: 6, streak: 2, lastResult: 'failed: blocked', lastAttemptAt: attempt,
+      providerId: 'whatsmeow', attempts: 1, limit: 6, streak: 2, lastResult: 'failed: blocked', lastAttemptAt: attempt,
       waiting: 'backoff', nextAt: new Date(Date.parse(attempt) + 30 * 60_000).toISOString()
     }]);
+    // The WhatsApp connection's only attempt is older than a day and its streak ended: nothing to show.
+    expect((await f.service.account('session-tb1')).relinks).toEqual([]);
     // The bot's session (through its runtime binding) finds the account too.
     expect(await f.service.account('session-tb1')).toMatchObject({ app: 'whatsapp', moveTo: ['business'], slot: { key: 'u0a1' } });
     expect(await f.service.account('session-none')).toMatchObject({ slot: null, app: null, moveTo: [] });

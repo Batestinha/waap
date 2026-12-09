@@ -11,13 +11,17 @@ import { operatorConsoleOverview } from './overviewService';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { chatArchiveHtmlContentSecurityPolicy } from '../chatArchive/chatArchiveHtmlEnhancement';
 import { TRAFFIC_CONTROL_LAYOUT } from './trafficPolicy';
+import { isWhatsAppConnectionProvider } from './whatsappConnection';
 
 const envFileParamsSchema = z.object({
   envFile: z.string().min(1)
 });
 
 const transportProviderParamsSchema = envFileParamsSchema.extend({
-  providerId: z.string().trim().min(1)
+  // A bot's one WhatsApp connection (whatsmeow), or the runtime's own `web` provider; Baileys is gone.
+  providerId: z.string().trim().min(1).refine((providerId) => isWhatsAppConnectionProvider(providerId) || providerId === 'web', {
+    message: 'WABP links one WhatsApp connection per account, through whatsmeow.'
+  })
 });
 
 const sessionIdParamsSchema = z.object({
@@ -477,17 +481,17 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
   return {
     manifest: {
       id: 'whatsapp-accounts-providers',
-      title: 'WhatsApp Accounts & Providers',
-      description: 'Link primary WhatsApp providers, inspect account links, and manage secondary provider policy.',
+      title: 'WhatsApp Accounts',
+      description: 'Link each account\'s WhatsApp connection, see its status, and unlink or relink it.',
       navOrder: 30,
       permissions: ['operator_console.read', 'bot.runtime.manage'],
       actions,
       pages: [
         {
           id: 'whatsapp-accounts-providers',
-          title: 'WhatsApp Accounts & Providers',
-          navLabel: 'WhatsApp Accounts & Providers',
-          description: 'Link primary WhatsApp providers, inspect account links, and manage secondary provider policy.',
+          title: 'WhatsApp Accounts',
+          navLabel: 'WhatsApp Accounts',
+          description: 'Link each account\'s WhatsApp connection, see its status, and unlink or relink it.',
           path: '/platform/whatsapp-accounts-providers',
           apiPath: '/api/v1/accounts',
           renderer: 'whatsAppAccountsProviders',

@@ -13,35 +13,20 @@ const MINUTE = 60_000;
 const NUMBER = '+351 910 000 001';
 const DIGITS = '351910000001';
 const LOGGED_OUT_ERROR = 'Connect failure: 401: logged out from another device';
-const BAILEYS_401 = 'Baileys connection cannot recover without operator action (401): Stream Errored (conflict)';
 
 describe('loggedOutProviders', () => {
   const session = { wid: '351910000001@s.whatsapp.net', state: 'DISCONNECTED', lastError: null };
 
-  it('reads whatsmeow from the session and the others from the running bot', () => {
-    expect(loggedOutProviders({
-      primaryProviderId: 'whatsmeow',
-      session: { ...session, lastError: LOGGED_OUT_ERROR },
-      runtimeProviders: [
-        { providerId: 'baileys', state: 'unavailable', message: BAILEYS_401 }
-      ]
-    })).toEqual(['whatsmeow', 'baileys']);
+  it('reads the WhatsApp connection from the session, and nothing else', () => {
+    expect(loggedOutProviders({ session: { ...session, lastError: LOGGED_OUT_ERROR } })).toEqual(['whatsmeow']);
   });
 
   it('ignores transient states and errors that relinking would not fix', () => {
-    expect(loggedOutProviders({
-      primaryProviderId: 'whatsmeow',
-      session: { ...session, lastError: 'Connect failure: 503: service unavailable' },
-      runtimeProviders: [
-        { providerId: 'baileys', state: 'disconnected' },
-        // Bots have no Web provider; the console viewer's Web device is never relinked through a bot.
-        { providerId: 'web', state: 'unavailable', message: 'WhatsApp Web was logged out by WhatsApp (LOGOUT). Link it again.' },
-        { providerId: 'baileys', state: 'unavailable', message: 'Baileys connection cannot recover without operator action (440): replaced' },
-        { providerId: 'baileys', state: 'starting', message: BAILEYS_401 }
-      ]
-    })).toEqual([]);
+    expect(loggedOutProviders({ session: { ...session, lastError: 'Connect failure: 503: service unavailable' } })).toEqual([]);
     // A READY session is linked, whatever its old error says.
-    expect(loggedOutProviders({ primaryProviderId: 'whatsmeow', session: { ...session, state: 'READY', lastError: LOGGED_OUT_ERROR }, runtimeProviders: [] })).toEqual([]);
+    expect(loggedOutProviders({ session: { ...session, state: 'READY', lastError: LOGGED_OUT_ERROR } })).toEqual([]);
+    // Never linked: nothing to relink.
+    expect(loggedOutProviders({ session: { ...session, wid: null, lastError: LOGGED_OUT_ERROR } })).toEqual([]);
   });
 });
 
@@ -73,7 +58,6 @@ interface Harness {
   settings: Map<string, unknown>;
   clock: { now: number };
   session: { wid: string | null; state: string; lastError: string | null };
-  runtimeProviders: Array<{ providerId: string; state: string; message?: string; ready: boolean; connected: boolean; role: string }>;
   providers: Record<string, { linked: boolean; canUnlink: boolean }>;
   device: { reachable: boolean; slots: Array<{ number: string | null; state: string }>; entry: 'entered' | 'refused' };
   logs: string[];
@@ -86,8 +70,8 @@ function harness(options: { desiredRunning?: boolean; workspace?: boolean; numbe
     settings: new Map<string, unknown>(),
     clock: { now: Date.parse('2026-12-06T01:00:00Z') },
     session: { wid: '351910000001@s.whatsapp.net', state: 'READY', lastError: null as string | null },
-    runtimeProviders: [] as Harness['runtimeProviders'],
-    providers: { whatsmeow: { linked: true, canUnlink: true }, baileys: { linked: true, canUnlink: true } } as Record<string, { linked: boolean; canUnlink: boolean }>,
+    // A Baileys entry from before: the supervisor never relinks it, whatever it says.
+    providers: { whatsmeow: { linked: true, canUnlink: true }, baileys: { linked: false, canUnlink: true } } as Record<string, { linked: boolean; canUnlink: boolean }>,
     device: { reachable: true, slots: [{ number: DIGITS, state: 'registered' }], entry: 'entered' as 'entered' | 'refused' },
     logs: [] as string[],
     audits: [] as string[]
@@ -102,7 +86,7 @@ function harness(options: { desiredRunning?: boolean; workspace?: boolean; numbe
           envFile: '.env.bot-1',
           whatsAppSessionId: 'session-1',
           account: { id: 'account-1', phoneNumber: NUMBER },
-          whatsAppSession: { ...h.session, providerLinks: [{ providerId: 'whatsmeow', role: 'primary' }, { providerId: 'baileys', role: 'feature' }] }
+          whatsAppSession: { ...h.session }
         }])
       },
       botSetting: {
@@ -126,12 +110,6 @@ function harness(options: { desiredRunning?: boolean; workspace?: boolean; numbe
       sessionState: async () => ({
         session: { providers: Object.entries(h.providers).map(([providerId, view]) => ({ providerId, ...view })) }
       }),
-      unlinkProvider: async (_sessionId: string, input: unknown) => {
-        const { providerId } = input as { providerId: string };
-        h.calls.push(`unlink ${providerId}`);
-        h.providers[providerId] = { linked: false, canUnlink: false };
-        return {};
-      },
       requestPairingCode: async (_sessionId: string, input: unknown) => {
         const request = input as { providerId: string; phoneNumber: string; resetAuth?: boolean; stopRunningRuntime?: boolean };
         h.calls.push(`code ${request.providerId}${request.resetAuth ? ' reset' : ''}${request.stopRunningRuntime ? ' stop' : ''}`);
@@ -149,10 +127,6 @@ function harness(options: { desiredRunning?: boolean; workspace?: boolean; numbe
       appendSessionLog: async () => undefined
     },
     runtimes: {
-      whatsappConnectionStatus: async () => ({
-        whatsAppSessionId: 'session-1',
-        runtimeStatus: { transport: { mode: 'hybrid', fallbackActive: false, components: h.runtimeProviders } }
-      }) as never,
       startBot: async (envFile: string) => {
         h.calls.push(`start ${envFile}`);
       }
@@ -185,39 +159,29 @@ function harness(options: { desiredRunning?: boolean; workspace?: boolean; numbe
 }
 
 describe('PrimaryDeviceRelinkSupervisor', () => {
-  it('leaves linked accounts alone', async () => {
+  it('leaves linked accounts alone, and never relinks a Baileys entry from before', async () => {
     const h = harness();
-    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'ready', ready: true, connected: true }];
     expect(await h.supervisor.tick()).toEqual({ waiting: [], restarted: [] });
     expect(h.calls).toEqual([]);
   });
 
-  it('relinks a logged-out Baileys provider: clears its credentials, asks for a code, starts the bot again', async () => {
-    const h = harness();
-    h.providers.baileys = { linked: false, canUnlink: true };
-    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
-    const result = await h.supervisor.tick();
-    expect(result.relinked).toEqual({ sessionId: 'session-1', results: { baileys: 'linked' } });
-    expect(h.calls).toEqual(['unlink baileys', 'code baileys stop', 'start .env.bot-1']);
-    const stored = parseRelinkState(h.settings.get(RELINK_STATE_KEY));
-    expect(stored.pendingRestarts).toEqual([]);
-    expect(stored.providers['session-1|baileys']).toMatchObject({ streak: 1, lastResult: 'linked' });
-    expect(h.logs.join('\n')).not.toContain(DIGITS);
-    expect(h.audits).toEqual(['operator_console.whatsapp.provider.auto_relinked']);
-  });
-
-  it('relinks the primary alone first, with fresh credentials', async () => {
+  it('relinks the logged-out WhatsApp connection with fresh credentials and starts the bot again', async () => {
     const h = harness();
     h.session.state = 'DISCONNECTED';
     h.session.lastError = LOGGED_OUT_ERROR;
     h.providers.whatsmeow = { linked: false, canUnlink: true };
-    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: false }];
     const result = await h.supervisor.tick();
-    expect(result.relinked?.results).toEqual({ whatsmeow: 'linked' });
+    expect(result.relinked).toEqual({ sessionId: 'session-1', results: { whatsmeow: 'linked' } });
     expect(h.calls).toEqual(['code whatsmeow reset stop', 'start .env.bot-1']);
+    const stored = parseRelinkState(h.settings.get(RELINK_STATE_KEY));
+    expect(stored.pendingRestarts).toEqual([]);
+    expect(stored.providers['session-1|whatsmeow']).toMatchObject({ streak: 1, lastResult: 'linked' });
+    expect(Object.keys(stored.providers)).toEqual(['session-1|whatsmeow']);
+    expect(h.logs.join('\n')).not.toContain(DIGITS);
+    expect(h.audits).toEqual(['operator_console.whatsapp.provider.auto_relinked']);
   });
 
-  it('links the console workspace after relinking the primary, once the bot runs again', async () => {
+  it('links the console workspace after relinking the WhatsApp connection, once the bot runs again', async () => {
     const h = harness({ workspace: true });
     h.session.state = 'DISCONNECTED';
     h.session.lastError = LOGGED_OUT_ERROR;
@@ -227,30 +191,27 @@ describe('PrimaryDeviceRelinkSupervisor', () => {
     expect(h.calls).toEqual(['code whatsmeow reset stop', 'start .env.bot-1', 'workspace session-1', 'device enters 8-char code']);
   });
 
-  it('leaves the workspace alone when only a secondary provider was logged out, or the primary relink failed', async () => {
-    const h = harness({ workspace: true });
-    h.providers.baileys = { linked: false, canUnlink: false };
-    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
-    expect((await h.supervisor.tick()).relinked?.results).toEqual({ baileys: 'linked' });
+  it('leaves the workspace alone when relinking the WhatsApp connection failed', async () => {
     const failed = harness({ workspace: true });
     failed.device.entry = 'refused';
     failed.session.state = 'DISCONNECTED';
     failed.session.lastError = LOGGED_OUT_ERROR;
     failed.providers.whatsmeow = { linked: false, canUnlink: true };
     expect((await failed.supervisor.tick()).relinked?.results).toEqual({ whatsmeow: 'primary device refused (blocked)' });
-    expect([...h.calls, ...failed.calls].filter((call) => call.startsWith('workspace'))).toEqual([]);
+    expect(failed.calls.filter((call) => call.startsWith('workspace'))).toEqual([]);
   });
 
   it('backs off when the primary device refuses, and still starts the bot again', async () => {
     const h = harness();
     h.device.entry = 'refused';
-    h.providers.baileys = { linked: false, canUnlink: false };
-    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
-    expect((await h.supervisor.tick()).relinked?.results).toEqual({ baileys: 'primary device refused (blocked)' });
-    expect(h.calls).toEqual(['code baileys stop', 'stop linker', 'start .env.bot-1']);
+    h.session.state = 'DISCONNECTED';
+    h.session.lastError = LOGGED_OUT_ERROR;
+    h.providers.whatsmeow = { linked: false, canUnlink: true };
+    expect((await h.supervisor.tick()).relinked?.results).toEqual({ whatsmeow: 'primary device refused (blocked)' });
+    expect(h.calls).toEqual(['code whatsmeow reset stop', 'stop linker', 'start .env.bot-1']);
     h.calls.length = 0;
     h.clock.now += MINUTE;
-    expect(await h.supervisor.tick()).toMatchObject({ waiting: [{ sessionId: 'session-1', providers: ['baileys'], reason: 'backoff or daily limit' }] });
+    expect(await h.supervisor.tick()).toMatchObject({ waiting: [{ sessionId: 'session-1', providers: ['whatsmeow'], reason: 'backoff or daily limit' }] });
     expect(h.calls).toEqual([]);
     h.clock.now += 5 * MINUTE;
     expect((await h.supervisor.tick()).relinked).toBeDefined();
@@ -258,7 +219,9 @@ describe('PrimaryDeviceRelinkSupervisor', () => {
 
   it('does nothing for numbers the primary device does not hold, or holds logged out', async () => {
     const h = harness();
-    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
+    h.session.state = 'DISCONNECTED';
+    h.session.lastError = LOGGED_OUT_ERROR;
+    h.providers.whatsmeow = { linked: false, canUnlink: true };
     h.device.slots = [{ number: '351910000009', state: 'registered' }];
     expect(await h.supervisor.tick()).toEqual({ waiting: [], restarted: [] });
     h.device.slots = [{ number: DIGITS, state: 'logged-out' }];
@@ -270,33 +233,37 @@ describe('PrimaryDeviceRelinkSupervisor', () => {
 
   it('watches only bots that should be running', async () => {
     const h = harness({ desiredRunning: false });
-    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
+    h.session.state = 'DISCONNECTED';
+    h.session.lastError = LOGGED_OUT_ERROR;
+    h.providers.whatsmeow = { linked: false, canUnlink: true };
     expect(await h.supervisor.tick()).toEqual({ waiting: [], restarted: [] });
   });
 
   it('waits while the compatibility monitor holds its lease', async () => {
     const h = harness();
-    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
-    h.providers.baileys = { linked: false, canUnlink: true };
+    h.session.state = 'DISCONNECTED';
+    h.session.lastError = LOGGED_OUT_ERROR;
+    h.providers.whatsmeow = { linked: false, canUnlink: true };
     h.settings.set('whatsappWeb.compatibility.lease.v1', { owner: 'monitor', until: h.clock.now + MINUTE });
     expect(await h.supervisor.tick()).toEqual({ waiting: [], restarted: [] });
     expect(h.calls).toEqual([]);
     h.clock.now += 2 * MINUTE;
-    expect((await h.supervisor.tick()).relinked?.results).toEqual({ baileys: 'linked' });
-    expect(h.calls).toEqual(['unlink baileys', 'code baileys stop', 'start .env.bot-1']);
+    expect((await h.supervisor.tick()).relinked?.results).toEqual({ whatsmeow: 'linked' });
+    expect(h.calls).toEqual(['code whatsmeow reset stop', 'start .env.bot-1']);
   });
 
   it('waits while onboarding or a move works on the number, then relinks it where it is registered now', async () => {
     let busy = true;
     const h = harness({ numberBusy: (number) => busy && number === DIGITS });
-    h.runtimeProviders = [{ providerId: 'baileys', role: 'feature', state: 'unavailable', message: BAILEYS_401, ready: false, connected: true }];
-    h.providers.baileys = { linked: false, canUnlink: true };
+    h.session.state = 'DISCONNECTED';
+    h.session.lastError = LOGGED_OUT_ERROR;
+    h.providers.whatsmeow = { linked: false, canUnlink: true };
     // After a move the number is listed twice: logged out where it was, registered where it went.
     h.device.slots = [{ number: DIGITS, state: 'logged-out' }, { number: DIGITS, state: 'registered' }];
-    expect((await h.supervisor.tick()).waiting).toEqual([{ sessionId: 'session-1', providers: ['baileys'], reason: 'the primary device is connecting or moving the account' }]);
+    expect((await h.supervisor.tick()).waiting).toEqual([{ sessionId: 'session-1', providers: ['whatsmeow'], reason: 'the primary device is connecting or moving the account' }]);
     expect(h.calls).toEqual([]);
     busy = false;
-    expect((await h.supervisor.tick()).relinked?.results).toEqual({ baileys: 'linked' });
+    expect((await h.supervisor.tick()).relinked?.results).toEqual({ whatsmeow: 'linked' });
   });
 
   it('starts a bot that an interrupted relink left stopped', async () => {

@@ -2,7 +2,7 @@ import { closeSync, constants, existsSync, fchmodSync, fstatSync, ftruncateSync,
 import path from 'node:path';
 import dotenv from 'dotenv';
 import type { AccountRuntimeMetadata, AccountRuntimeSettings, ComposeInfraMode, CreateAccountRuntimeInput } from './types';
-import { isPrimaryEligibleTransportProviderId, normalizeTransportProviderId } from '../transport/providerRegistry';
+import { WHATSAPP_CONNECTION_PROVIDER_ID } from './whatsappConnection';
 
 export const DEFAULT_BOT_ENV_FILE = '.env';
 export const DEFAULT_WHATSAPP_ACCOUNT_ID = 'operator-console';
@@ -68,9 +68,7 @@ export const EDITABLE_ENV_KEYS = [
   'WA_WHATSMEOW_DAEMON_URL',
   'WA_WHATSMEOW_DAEMON_COMMAND',
   'WA_WHATSMEOW_STORE_DSN',
-  'WA_BAILEYS_AUTH_PATH',
   'WA_WEB_FEATURE_IDLE_TIMEOUT_MS',
-  'WA_BAILEYS_PASSKEY_SIGNER_MODULE',
   ...TOPOMARE_MFA_RUNTIME_DEPLOYMENT_KEYS,
   ...SHARED_RUNTIME_DEPLOYMENT_KEYS
 ] as const;
@@ -250,7 +248,6 @@ export function loadAccountRuntimeSettings(envMap: Record<string, string>, envPa
   return {
     enableWhatsappRuntime: true,
     startOnOperatorConsoleBoot: parseBoolean(envMap.START_ON_OPERATOR_CONSOLE_BOOT, false),
-    waPrimaryTransportProvider: normalizePrimaryTransportProvider(envMap.WA_PRIMARY_TRANSPORT_PROVIDER),
     waLinkMethod: envMap.WA_LINK_METHOD === 'pairing_code' ? 'pairing_code' : 'qr',
     waPairingPhoneNumber: envMap.WA_PAIRING_PHONE_NUMBER || '',
     waPairingCodeShowNotification: parseBoolean(envMap.WA_PAIRING_CODE_SHOW_NOTIFICATION, true),
@@ -319,7 +316,6 @@ export function normalizeSettings(input: unknown): Omit<AccountRuntimeSettings, 
   const settings = {
     enableWhatsappRuntime: true,
     startOnOperatorConsoleBoot: value.startOnOperatorConsoleBoot === true,
-    waPrimaryTransportProvider: normalizePrimaryTransportProvider(value.waPrimaryTransportProvider),
     waLinkMethod: value.waLinkMethod === 'pairing_code' ? 'pairing_code' as const : 'qr' as const,
     waPairingPhoneNumber: String(value.waPairingPhoneNumber || '').trim(),
     waPairingCodeShowNotification: value.waPairingCodeShowNotification !== false,
@@ -331,7 +327,9 @@ export function normalizeSettings(input: unknown): Omit<AccountRuntimeSettings, 
 
 export function settingsToEnvUpdates(settings: Omit<AccountRuntimeSettings, 'envExists'>): Record<string, string> {
   return {
-    WA_PRIMARY_TRANSPORT_PROVIDER: settings.waPrimaryTransportProvider,
+    // No choice: every bot runs on its one WhatsApp connection. Written while the runtime still reads the key, so a
+    // stored value from before (baileys) never survives a settings write.
+    WA_PRIMARY_TRANSPORT_PROVIDER: WHATSAPP_CONNECTION_PROVIDER_ID,
     WA_LINK_METHOD: settings.waLinkMethod,
     WA_PAIRING_PHONE_NUMBER: settings.waPairingPhoneNumber,
     WA_PAIRING_CODE_SHOW_NOTIFICATION: String(settings.waPairingCodeShowNotification),
@@ -404,18 +402,6 @@ function normalizePhoneNumber(raw: string): string {
   return raw.replace(/\D/g, '');
 }
 
-function normalizePrimaryTransportProvider(value: unknown): string {
-  const providerId = normalizeTransportProviderId(value);
-  if (!isPrimaryEligibleTransportProviderId(providerId)) {
-    throw new Error(`Unsupported primary WhatsApp transport provider: ${providerId}.`);
-  }
-  return providerId;
-}
-
 export function whatsappSessionLocalAuthPath(whatsAppSessionId: string): string {
   return `/app/data/wwebjs_auth/sessions/${safeFileComponent(whatsAppSessionId)}`;
-}
-
-export function whatsappSessionBaileysAuthPath(whatsAppSessionId: string): string {
-  return `/app/data/baileys_auth/sessions/${safeFileComponent(whatsAppSessionId)}`;
 }

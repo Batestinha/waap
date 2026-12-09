@@ -544,7 +544,6 @@ describe('operator console', () => {
           settings: {
             enableWhatsappRuntime: true,
             startOnOperatorConsoleBoot: true,
-            waPrimaryTransportProvider: 'whatsmeow',
             waLinkMethod: 'qr',
             waPairingPhoneNumber: '',
             waPairingCodeShowNotification: false,
@@ -564,7 +563,6 @@ describe('operator console', () => {
           logs: ''
         }],
         sessions: [],
-        transportProviders: [],
         launcher: {
           host: '127.0.0.1',
           port: 3100,
@@ -672,7 +670,6 @@ describe('operator console', () => {
         accounts: [],
         runtimes: [runtime],
         sessions: [],
-        transportProviders: [],
         launcher: { lifecycleActionsAvailable: false }
       } as never,
       pluginStore: { plugins: [], registries: [], skippedRuntimePlugins: [] },
@@ -710,7 +707,6 @@ describe('operator console', () => {
         accounts: [],
         runtimes: [runtime],
         sessions: [],
-        transportProviders: [],
         launcher: {}
       } as never,
       pluginStore: { plugins: [], registries: [], skippedRuntimePlugins: [] },
@@ -776,7 +772,6 @@ describe('operator console', () => {
         accounts: [],
         runtimes: [runtime],
         sessions: [],
-        transportProviders: [],
         launcher: {}
       } as never,
       pluginStore: { plugins: [], registries: [], skippedRuntimePlugins: [] },
@@ -821,10 +816,10 @@ describe('operator console', () => {
           phoneNumberVerifiedAt: null,
           lastReadyAt: '2026-07-22T22:45:23.574Z',
           providerLinks: [{
-            providerId: 'baileys',
-            providerLabel: 'Baileys',
+            providerId: 'whatsmeow',
+            providerLabel: 'WhatsApp connection',
             status: 'UNLINKED',
-            role: 'feature',
+            role: 'primary',
             linkedWid: null,
             authStateRef: null,
             lastReadyAt: '2026-07-22T16:53:12.952Z',
@@ -873,7 +868,6 @@ describe('operator console', () => {
           settings: {
             enableWhatsappRuntime: true,
             startOnOperatorConsoleBoot: false,
-            waPrimaryTransportProvider: 'whatsmeow',
             waLinkMethod: 'qr',
             waPairingPhoneNumber: '',
             waPairingCodeShowNotification: false,
@@ -893,7 +887,6 @@ describe('operator console', () => {
           logs: ''
         }],
         sessions: [],
-        transportProviders: [],
         launcher: {
           host: '127.0.0.1',
           port: 3100,
@@ -1633,7 +1626,7 @@ describe('operator console', () => {
     });
 
     const headers = await authenticatedHeaders(server);
-    const [whatsmeowResponse, webResponse, qrResponse] = await Promise.all([
+    const [whatsmeowResponse, webResponse, qrResponse, ...baileysResponses] = await Promise.all([
       server.inject({
         method: 'POST',
         url: '/api/v1/runtimes/.env.bot-a/transport/whatsmeow/pairing-code',
@@ -1650,13 +1643,24 @@ describe('operator console', () => {
         method: 'POST',
         url: '/api/v1/runtimes/.env.bot-a/transport/web/qr',
         headers
-      })
+      }),
+      // Baileys is no bot transport any more: the console neither pairs, starts nor unlinks it.
+      server.inject({
+        method: 'POST',
+        url: '/api/v1/runtimes/.env.bot-a/transport/baileys/pairing-code',
+        headers,
+        payload: { phoneNumber: '+351 999 000 333' }
+      }),
+      server.inject({ method: 'POST', url: '/api/v1/runtimes/.env.bot-a/transport/baileys/qr', headers }),
+      server.inject({ method: 'DELETE', url: '/api/v1/runtimes/.env.bot-a/transport/baileys', headers, payload: { confirm: true } })
     ]);
     await server.close();
 
     expect(whatsmeowResponse.statusCode).toBe(200);
     expect(webResponse.statusCode).toBe(200);
     expect(qrResponse.statusCode).toBe(200);
+    expect(baileysResponses.map((response) => response.statusCode)).toEqual([400, 400, 400]);
+    expect(operations.executeOperatorConsoleAction).toHaveBeenCalledTimes(3);
     expect(operations.executeOperatorConsoleAction).toHaveBeenCalledWith('whatsapp.transport.pairing.request', {
       providerId: 'whatsmeow',
       phoneNumber: '+351 999 000 111',

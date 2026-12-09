@@ -585,8 +585,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'whatsapp.transport.pairing.request',
-    title: 'Request transport pairing code',
-    description: 'Request a pairing code for a specific WhatsApp transport provider.',
+    title: 'Request a pairing code',
+    description: 'Request a pairing code for the account\'s WhatsApp connection through the live bot runtime.',
     domain: 'accounts',
     commands: [],
     mutation: 'cache',
@@ -595,8 +595,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'whatsapp.transport.qr.start',
-    title: 'Start transport QR setup',
-    description: 'Start QR setup for a specific WhatsApp transport provider through the live bot runtime.',
+    title: 'Start QR setup',
+    description: 'Start QR setup for the account\'s WhatsApp connection through the live bot runtime.',
     domain: 'accounts',
     commands: [],
     mutation: 'cache',
@@ -605,8 +605,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'whatsapp.transport.unpair',
-    title: 'Unlink transport provider',
-    description: 'Unlink one WhatsApp transport provider without forcing every provider off the account.',
+    title: 'Unlink the WhatsApp connection',
+    description: 'Unlink the account\'s WhatsApp connection through the live bot runtime.',
     domain: 'accounts',
     commands: [],
     mutation: 'durable',

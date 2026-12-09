@@ -5,6 +5,9 @@
  */
 export const WHATSAPP_CONNECTION_PROVIDER_ID = 'whatsmeow';
 
+/** What the console calls it: there is no other connection to tell it apart from. */
+export const WHATSAPP_CONNECTION_LABEL = 'WhatsApp connection';
+
 /** Whether a stored provider id is the account's WhatsApp connection (anything else is left-over data). */
 export function isWhatsAppConnectionProvider(providerId: string | null | undefined): boolean {
   return providerId === WHATSAPP_CONNECTION_PROVIDER_ID;

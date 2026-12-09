@@ -1,13 +1,14 @@
 import type { PrimaryDeviceClient } from '../primaryDevice/client';
 import type { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
+import { WHATSAPP_CONNECTION_PROVIDER_ID } from './whatsappConnection';
 
 export type PrimaryDeviceLinks = Pick<
   OperatorConsoleWhatsAppLinkService,
-  'sessionState' | 'requestPairingCode' | 'unlinkProvider' | 'stopLinkSession' | 'isSessionLinking' | 'primaryDeviceEntry'
+  'sessionState' | 'requestPairingCode' | 'stopLinkSession' | 'isSessionLinking' | 'primaryDeviceEntry'
 >;
 
 export interface PrimaryDeviceLinkTimings {
-  /** From the pairing-code request until the provider is linked: the device types the code in about a minute. */
+  /** From the pairing-code request until the connection is linked: the device types the code in about a minute. */
   linkWaitMs: number;
   unlinkWaitMs: number;
   pollMs: number;
@@ -26,58 +27,37 @@ export const systemClock: PrimaryDeviceClock = {
 };
 
 /**
- * Links one provider of an account by asking it for a pairing code; the link service hands the
+ * Links an account's WhatsApp connection by asking it for a pairing code; the link service hands the
  * code to the primary device, which types it in. Resolves `linked`, or why not (never throws for
  * an outcome; a request the link service rejects does throw). Running bots of the session are
  * stopped: the linker owns the credentials until login completes. Starting them again is the
  * caller's job.
  */
-export async function linkProviderThroughPrimaryDevice(
+export async function linkConnectionThroughPrimaryDevice(
   links: PrimaryDeviceLinks,
   input: {
     sessionId: string;
-    providerId: string;
-    primaryProviderId: string;
     phoneNumber: string;
     whatsAppAccountId: string;
-    /** Replace the primary provider's saved credentials (relinking a device WhatsApp removed). */
-    freshPrimary: boolean;
+    /** Replace the connection's saved credentials (relinking a device WhatsApp removed). */
+    fresh: boolean;
     /**
      * Every saved credential belongs to a registration that ended (the number moved to the other
-     * WhatsApp app): link anew even where the console still shows the provider linked.
+     * WhatsApp app): link anew even where the console still shows the connection linked.
      */
     replace?: boolean | undefined;
   },
   clock: PrimaryDeviceClock = systemClock,
   timings: PrimaryDeviceLinkTimings = DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS
 ): Promise<string> {
-  const primary = input.providerId === input.primaryProviderId;
-  if (!primary) {
-    const view = providerView(await links.sessionState(input.sessionId), input.providerId);
-    if (view?.linked === true && !input.replace) return 'linked';
-    if (view?.canUnlink === true) {
-      // Saved credentials of a removed device: whatsapp-web.js and Baileys must start clean to pair again.
-      await links.unlinkProvider(input.sessionId, {
-        providerId: input.providerId,
-        primaryProviderId: input.primaryProviderId,
-        confirm: true,
-        stopRunningRuntime: true
-      });
-      if (!(await waitUntil(() => !links.isSessionLinking(input.sessionId), timings.unlinkWaitMs, clock, timings.pollMs))) {
-        await links.stopLinkSession(input.sessionId).catch(() => undefined);
-        return 'unlink timed out';
-      }
-    }
-  }
   const requestedAt = clock.now();
   await links.requestPairingCode(input.sessionId, {
-    providerId: input.providerId,
-    primaryProviderId: input.primaryProviderId,
+    providerId: WHATSAPP_CONNECTION_PROVIDER_ID,
     phoneNumber: input.phoneNumber,
     whatsAppAccountId: input.whatsAppAccountId,
     stopRunningRuntime: true,
     waitForResult: true,
-    ...(primary && (input.freshPrimary || input.replace) ? { resetAuth: true } : {})
+    ...(input.fresh || input.replace ? { resetAuth: true } : {})
   });
   const deadline = clock.now() + timings.linkWaitMs;
   while (clock.now() < deadline) {
@@ -87,7 +67,7 @@ export async function linkProviderThroughPrimaryDevice(
       return `primary device ${entry.outcome}${entry.reason ? ` (${entry.reason})` : ''}`;
     }
     if (!links.isSessionLinking(input.sessionId)) {
-      const view = providerView(await links.sessionState(input.sessionId), input.providerId);
+      const view = connectionView(await links.sessionState(input.sessionId));
       return view?.linked === true ? 'linked' : 'linker ended without a link';
     }
     await clock.sleep(timings.pollMs);
@@ -114,7 +94,7 @@ export type WorkspaceLinker = (
 
 /**
  * The console's WhatsApp Web workspace of an account, the operators' native WhatsApp UI, as a
- * step of onboarding and relinking. Not a bot provider: it links through its own path.
+ * step of onboarding and relinking. Not the bot's connection: it links through its own path.
  */
 export const CONSOLE_WORKSPACE_STEP = 'console-workspace';
 
@@ -191,9 +171,10 @@ export async function waitUntil(condition: () => boolean, timeoutMs: number, clo
   return true;
 }
 
-export function providerView(state: unknown, providerId: string): { linked?: unknown; canUnlink?: unknown } | undefined {
+/** The WhatsApp connection's entry in a link service session state. */
+export function connectionView(state: unknown): { linked?: unknown; canUnlink?: unknown } | undefined {
   if (!isRecord(state) || !isRecord(state.session) || !Array.isArray(state.session.providers)) return undefined;
-  const view = state.session.providers.find((p) => isRecord(p) && p.providerId === providerId);
+  const view = state.session.providers.find((p) => isRecord(p) && p.providerId === WHATSAPP_CONNECTION_PROVIDER_ID);
   return isRecord(view) ? view : undefined;
 }
 
