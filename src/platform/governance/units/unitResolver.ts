@@ -103,7 +103,7 @@ export class UnitResolver {
    * Bot Profiles v2: every group this bot acts in, with the profile it uses there and the chat's unit (null when the
    * chat belongs to no unit yet).
    */
-  async actingChats(): Promise<Array<{ chatId: string; botProfileId: string; unitId: string | null; unitName: string | null }>> {
+  async actingChats(): Promise<Array<{ chatId: string; botProfileId: string; unitId: string | null; unitName: string | null; isUnitRoot: boolean }>> {
     const groups = await this.db.groupRegistry.findMany({
       where: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED, standsAside: false },
       select: { chatId: true, chatProfiles: { select: { botProfileId: true, directlyAttached: true }, orderBy: { id: 'asc' } } },
@@ -116,10 +116,13 @@ export class UnitResolver {
     if (!chats.length) return [];
     const units = await this.db.unitChat.findMany({
       where: { chatId: { in: chats.map((chat) => chat.chatId) } },
-      select: { chatId: true, unitId: true, unit: { select: { name: true } } }
+      select: { chatId: true, unitId: true, unit: { select: { name: true, rootChatId: true } } }
     });
     const byChat = new Map(units.map((row) => [row.chatId, row]));
-    return chats.map((chat) => ({ ...chat, unitId: byChat.get(chat.chatId)?.unitId ?? null, unitName: byChat.get(chat.chatId)?.unit.name ?? null }));
+    return chats.map((chat) => {
+      const unit = byChat.get(chat.chatId);
+      return { ...chat, unitId: unit?.unitId ?? null, unitName: unit?.unit.name ?? null, isUnitRoot: unit?.unit.rootChatId === chat.chatId };
+    });
   }
 
   /** The chats of a unit this bot acts in (enrolled, not standing aside, with a profile). */

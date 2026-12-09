@@ -42,8 +42,7 @@ const scopeInclude = Prisma.validator<Prisma.BotProfileInclude>()({
   _count: {
     select: {
       chats: true,
-      pluginInstances: true,
-      roleAssignments: true
+      pluginInstances: true
     }
   }
 });
@@ -127,6 +126,42 @@ const scopeDumpInclude = Prisma.validator<Prisma.BotProfileInclude>()({
       { periodKey: 'asc' }
     ]
   },
+  flowSessions: {
+    orderBy: [
+      { updatedAt: 'desc' }
+    ]
+  },
+  auditLogs: {
+    include: {
+      actor: {
+        select: {
+          wid: true,
+          displayName: true
+        }
+      },
+      group: {
+        select: {
+          chatId: true,
+          displayName: true
+        }
+      }
+    },
+    orderBy: [
+      { createdAt: 'desc' }
+    ],
+    take: 10
+  },
+  _count: {
+    select: {
+      chats: true,
+      pluginInstances: true
+    }
+  }
+});
+
+type ScopeRecord = Prisma.BotProfileGetPayload<{ include: typeof scopeInclude }>;
+/** Roles, exceptions and access records belong to the unit with the profile's id (Bot Profiles units). */
+const unitDumpInclude = Prisma.validator<Prisma.UnitInclude>()({
   roleAssignments: {
     include: {
       identity: {
@@ -169,31 +204,6 @@ const scopeDumpInclude = Prisma.validator<Prisma.BotProfileInclude>()({
       { createdAt: 'asc' }
     ]
   },
-  flowSessions: {
-    orderBy: [
-      { updatedAt: 'desc' }
-    ]
-  },
-  auditLogs: {
-    include: {
-      actor: {
-        select: {
-          wid: true,
-          displayName: true
-        }
-      },
-      group: {
-        select: {
-          chatId: true,
-          displayName: true
-        }
-      }
-    },
-    orderBy: [
-      { createdAt: 'desc' }
-    ],
-    take: 10
-  },
   accessRecords: {
     include: {
       identity: {
@@ -213,17 +223,10 @@ const scopeDumpInclude = Prisma.validator<Prisma.BotProfileInclude>()({
       { lastSeenAt: 'desc' }
     ]
   },
-  _count: {
-    select: {
-      chats: true,
-      pluginInstances: true,
-      roleAssignments: true
-    }
-  }
 });
 
-type ScopeRecord = Prisma.BotProfileGetPayload<{ include: typeof scopeInclude }>;
 type ScopeDumpRecord = Prisma.BotProfileGetPayload<{ include: typeof scopeDumpInclude }>;
+type UnitDumpRecord = Prisma.UnitGetPayload<{ include: typeof unitDumpInclude }>;
 type PluginDataRecordRow = Prisma.PluginDataRecordGetPayload<Record<string, never>>;
 type LanguagePackInstallationRow = Prisma.LanguagePackInstallationGetPayload<Record<string, never>>;
 type LocalePreferenceRow = Prisma.LocalePreferenceGetPayload<Record<string, never>>;
@@ -511,7 +514,9 @@ export class ScopeManager {
 
   async listScopes(): Promise<ScopeSummary[]> {
     const scopes = await this.loadScopes();
-    return Promise.all(sortScopes(scopes.map(toSummary)).map(async (scope) => ({ ...scope, ...await this.timezoneMetadata(scope.id) })));
+    const roles = await this.roleAssignmentCounts(scopes.map((scope) => scope.id));
+    return Promise.all(sortScopes(scopes.map((scope) => toSummary(scope, roles.get(scope.id) ?? 0)))
+      .map(async (scope) => ({ ...scope, ...await this.timezoneMetadata(scope.id) })));
   }
 
   private clock() { return new ScopeClockService(this.db, this.whatsAppAccountId); }
@@ -557,7 +562,7 @@ export class ScopeManager {
       return null;
     }
     return {
-      ...toSummary(scope),
+      ...toSummary(scope, (await this.roleAssignmentCounts([scope.id])).get(scope.id) ?? 0),
       effectiveAiLocality: await resolveAssistantScopeLocality(this.db, scope.id),
       ...await this.timezoneMetadata(scope.id),
       children: [...scope.children].sort(compareScopeLike).map((child) => ({
@@ -713,7 +718,8 @@ export class ScopeManager {
     }
 
     const scopeIds = scopes.map((scope) => scope.id);
-    const [pluginDataRecords, languagePacks, localePreferences, actionRateLimits] = await Promise.all([
+    const [units, pluginDataRecords, languagePacks, localePreferences, actionRateLimits] = await Promise.all([
+      this.optionalUnits(scopeIds),
       this.optionalPluginDataRecords(scopeIds),
       this.optionalLanguagePacks(scopeIds),
       this.optionalLocalePreferences(scopeIds),
@@ -725,10 +731,12 @@ export class ScopeManager {
     const localePreferencesByScope = groupBy(localePreferences, (row) => row.subjectId);
     const actionRateLimitsByScope = groupBy(actionRateLimits, (row) => row.scopeId ?? '');
 
-    return Promise.all(sortScopes(scopes.map(toSummary)).map(async (summary) => {
+    const unitsById = new Map(units.map((unit) => [unit.id, unit]));
+    return Promise.all(sortScopes(scopes.map((scope) => toSummary(scope, unitsById.get(scope.id)?.roleAssignments.length ?? 0))).map(async (summary) => {
       const scope = scopes.find((candidate) => candidate.id === summary.id)!;
       return { ...toDump(
         scope,
+        unitsById.get(scope.id),
         pluginDataByScope.get(scope.id) ?? [],
         languagePacksByScope.get(scope.id) ?? [],
         localePreferencesByScope.get(scope.id) ?? [],
@@ -1005,6 +1013,19 @@ export class ScopeManager {
       : [];
   }
 
+  /** Roles held in each profile's unit (same id), revoked ones included, as the profile list has always counted. */
+  private async roleAssignmentCounts(scopeIds: string[]): Promise<Map<string, number>> {
+    const db = this.optionalModels();
+    if (!scopeIds.length || !db.roleAssignment?.groupBy) return new Map();
+    const rows = await db.roleAssignment.groupBy({ by: ['scopeId'], where: { scopeId: { in: scopeIds } }, _count: { _all: true } });
+    return new Map(rows.map((row) => [row.scopeId, row._count._all]));
+  }
+
+  private async optionalUnits(scopeIds: string[]): Promise<UnitDumpRecord[]> {
+    const db = this.optionalModels();
+    return db.unit?.findMany ? db.unit.findMany({ where: { id: { in: scopeIds } }, include: unitDumpInclude }) : [];
+  }
+
   private async optionalLanguagePacks(scopeIds: string[]): Promise<LanguagePackInstallationRow[]> {
     const db = this.optionalModels();
     return db.languagePackInstallation?.findMany
@@ -1047,12 +1068,16 @@ export class ScopeManager {
   }
 
   private optionalModels(): PrismaClient & {
+    roleAssignment?: PrismaClient['roleAssignment'] | undefined;
+    unit?: PrismaClient['unit'] | undefined;
     pluginDataRecord?: PrismaClient['pluginDataRecord'] | undefined;
     languagePackInstallation?: PrismaClient['languagePackInstallation'] | undefined;
     localePreference?: PrismaClient['localePreference'] | undefined;
     actionRateLimit?: PrismaClient['actionRateLimit'] | undefined;
   } {
     return this.db as PrismaClient & {
+    roleAssignment?: PrismaClient['roleAssignment'] | undefined;
+    unit?: PrismaClient['unit'] | undefined;
       pluginDataRecord?: PrismaClient['pluginDataRecord'] | undefined;
       languagePackInstallation?: PrismaClient['languagePackInstallation'] | undefined;
       localePreference?: PrismaClient['localePreference'] | undefined;
@@ -1082,7 +1107,7 @@ function buildNode(
   };
 }
 
-function toSummary(scope: ScopeRecord): ScopeSummary {
+function toSummary(scope: ScopeRecord | ScopeDumpRecord, roleAssignmentCount: number): ScopeSummary {
   return {
     id: scope.id,
     kind: scope.kind,
@@ -1094,20 +1119,21 @@ function toSummary(scope: ScopeRecord): ScopeSummary {
     parentName: scope.parent?.name,
     groupCount: scope._count.chats,
     pluginCount: scope._count.pluginInstances,
-    roleAssignmentCount: scope._count.roleAssignments,
+    roleAssignmentCount,
     createdAt: scope.createdAt
   };
 }
 
 function toDump(
   scope: ScopeDumpRecord,
+  unit: UnitDumpRecord | undefined,
   pluginDataRecords: PluginDataRecordRow[],
   languagePacks: LanguagePackInstallationRow[],
   localePreferences: LocalePreferenceRow[],
   actionRateLimits: ActionRateLimitRow[]
 ): ScopeDump {
   return {
-    ...toSummary(scope),
+    ...toSummary(scope, unit?.roleAssignments.length ?? 0),
     ...(scope.createdBy ? { createdBy: identitySummary(scope.createdBy) } : {}),
     children: asArray(scope.children).sort(compareScopeLike).map((child) => ({
       id: child.id,
@@ -1149,7 +1175,7 @@ function toDump(
       createdAt: record.createdAt,
       updatedAt: record.updatedAt
     })),
-    roleAssignments: asArray(scope.roleAssignments).map((assignment) => ({
+    roleAssignments: asArray(unit?.roleAssignments).map((assignment) => ({
       identity: identitySummary(assignment.identity),
       roleName: assignment.role.name,
       ...(assignment.grantedBy ? { grantedBy: identitySummary(assignment.grantedBy) } : {}),
@@ -1157,7 +1183,7 @@ function toDump(
       createdAt: assignment.createdAt,
       revokedAt: assignment.revokedAt
     })),
-    permissionOverrides: asArray(scope.permissionOverrides).map((override) => ({
+    permissionOverrides: asArray(unit?.permissionOverrides).map((override) => ({
       identity: identitySummary(override.identity),
       permissionAction: override.permission.action,
       effect: override.effect,
@@ -1179,7 +1205,7 @@ function toDump(
       createdAt: preference.createdAt,
       updatedAt: preference.updatedAt
     })),
-    accessRecords: asArray(scope.accessRecords).map((record) => ({
+    accessRecords: asArray(unit?.accessRecords).map((record) => ({
       identity: identitySummary(record.identity),
       plane: record.plane,
       sourceKind: record.sourceKind,

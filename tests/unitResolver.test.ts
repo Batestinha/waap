@@ -23,6 +23,10 @@ function fakeDb(input: { v2?: boolean; groups: Group[]; units?: Array<{ id: stri
           enrollmentStatus: group.enrollmentStatus, standsAside: group.standsAside ?? false,
           chatProfiles: [...group.chatProfiles].sort((a, b) => a.id.localeCompare(b.id)) } : null;
       }),
+      findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string } }) => input.groups
+        .filter((group) => group.runtimeBindingId === where.runtimeBindingId && group.enrollmentStatus === EnrollmentStatus.ENROLLED && !group.standsAside)
+        .sort((a, b) => a.chatId.localeCompare(b.chatId))
+        .map((group) => ({ chatId: group.chatId, chatProfiles: [...group.chatProfiles].sort((a, b) => a.id.localeCompare(b.id)) }))),
       findFirst: vi.fn(async ({ where }: { where: { id: string; runtimeBindingId: string } }) => {
         const group = input.groups.find((candidate) => `${candidate.runtimeBindingId}:${candidate.chatId}` === where.id && candidate.runtimeBindingId === where.runtimeBindingId);
         return group ? { chatId: group.chatId } : null;
@@ -30,7 +34,9 @@ function fakeDb(input: { v2?: boolean; groups: Group[]; units?: Array<{ id: stri
     },
     unitChat: {
       findUnique: vi.fn(async ({ where }: { where: { chatId: string } }) => unitChats.find((row) => row.chatId === where.chatId) ?? null),
-      findMany: vi.fn(async ({ where }: { where: { unitId: string } }) => unitChats.filter((row) => row.unitId === where.unitId))
+      findMany: vi.fn(async ({ where }: { where: { unitId?: string; chatId?: { in: string[] } } }) => unitChats
+        .filter((row) => (where.unitId === undefined || row.unitId === where.unitId) && (!where.chatId || where.chatId.in.includes(row.chatId)))
+        .map((row) => ({ ...row, unit: { name: `Unit ${row.unitId}`, rootChatId: input.units?.find((unit) => unit.id === row.unitId)?.rootChatId ?? null } })))
     },
     unit: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
@@ -120,7 +126,33 @@ describe('plugin scope settings', () => {
     isEnabled: vi.fn(async (_pluginId: string, profile: string) => profile !== 'off-profile'),
     resolveConfig: vi.fn(async (_pluginId: string, profile: string) => ({ config: { profile } })),
     configure: vi.fn(async () => {}),
-    clockFor: vi.fn(async () => ({}) as never)
+    clockFor: vi.fn(async () => ({}) as never),
+    listEnabledScopes: vi.fn(async () => [
+      { scopeId: 'walking', kind: 'GROUP_BUNDLE' as never, name: 'Walking club' },
+      { scopeId: 'group5', kind: 'SINGLE_GROUP' as never, name: 'Group 5' }
+    ])
+  });
+
+  it('lists the units where this bot uses a profile that enables the plugin', async () => {
+    const db = fakeDb({
+      v2: true,
+      groups: [
+        { runtimeBindingId: 'giz', chatId: 'root@g.us', enrollmentStatus: enrolled, chatProfiles: [link('a', 'walking')] },
+        { runtimeBindingId: 'giz', chatId: 'g5@g.us', enrollmentStatus: enrolled, chatProfiles: [link('b', 'group5')] },
+        { runtimeBindingId: 'giz', chatId: 'solo@g.us', enrollmentStatus: enrolled, chatProfiles: [link('c', 'walking')] },
+        { runtimeBindingId: 'giz', chatId: 'off@g.us', enrollmentStatus: enrolled, chatProfiles: [link('d', 'other')] }
+      ],
+      units: [
+        { id: 'unit-walking', rootChatId: 'root@g.us', chats: ['root@g.us', 'g5@g.us'] },
+        { id: 'unit-solo', rootChatId: null, chats: ['solo@g.us'] },
+        { id: 'unit-off', rootChatId: null, chats: ['off@g.us'] }
+      ]
+    });
+    const scoped = new PluginScopeSettings(new UnitResolver(db as never, 'giz'), settings());
+    expect(await scoped.listEnabledScopes('p')).toEqual([
+      { scopeId: 'unit-walking', kind: 'GROUP_BUNDLE', name: 'Unit unit-walking' },
+      { scopeId: 'unit-solo', kind: 'GROUP_BUNDLE', name: 'Unit unit-solo' }
+    ]);
   });
 
   it('answers for the Bot Profile this bot uses in the event\'s chat', async () => {
@@ -169,7 +201,8 @@ describe('PluginScopeSettings keeps the event context for the profile', () => {
       }),
       resolveConfig: vi.fn(async () => ({ config: {} })),
       configure: vi.fn(async () => undefined),
-      clockFor: vi.fn(async () => ({ timezone: 'UTC' }) as never)
+      clockFor: vi.fn(async () => ({ timezone: 'UTC' }) as never),
+      listEnabledScopes: vi.fn(async () => [])
     };
     const units = { profileForUnit: vi.fn(async () => 'profile-1') } as unknown as UnitResolver;
     const scoped = new PluginScopeSettings(units, settings);

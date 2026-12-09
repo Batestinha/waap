@@ -1,6 +1,7 @@
 import { configuredTextLocale, withConfiguredTextLocale } from '../../i18n/configuredTextContext';
 import { currentScopeClockContext, withScopeClockContext } from '../scopes/scopeClockContext';
 import type { ScopeClock, ScopeClockContext } from '../scopes/scopeClock';
+import type { EnabledPluginScope } from '../../pluginRuntime/manager/pluginManager';
 import type { UnitResolver } from './unitResolver';
 
 /** The PluginManager calls plugin-facing code makes, keyed by Bot Profile. */
@@ -10,7 +11,7 @@ export interface ProfileKeyedPluginSettings {
   configure(pluginId: string, botProfileId: string, config: unknown): Promise<void>;
   clockFor(botProfileId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   /** The profiles this bot uses that enable the plugin. */
-  listEnabledScopes(pluginId: string): Promise<Array<{ scopeId: string; name: string }>>;
+  listEnabledScopes(pluginId: string): Promise<EnabledPluginScope[]>;
 }
 
 /**
@@ -25,7 +26,7 @@ export interface UnitKeyedPluginSettings {
   resolveConfig(pluginId: string, scopeId: string, actorIdentityId?: string | undefined): Promise<{ config: Record<string, unknown> }>;
   setConfig(pluginId: string, scopeId: string, patch: Record<string, unknown>): Promise<void>;
   clockFor(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
-  listEnabledScopes(pluginId: string): Promise<Array<{ scopeId: string; name: string }>>;
+  listEnabledScopes(pluginId: string): Promise<EnabledPluginScope[]>;
 }
 
 /** Callers built before Bot Profiles v2 (tests, tools) pass the PluginManager: there a unit is its own profile. */
@@ -90,20 +91,21 @@ export class PluginScopeSettings<S extends ProfileKeyedPluginSettings = ProfileK
 
   /**
    * Where the plugin is on, as plugins count: the units where this bot uses a profile that enables it. Until v2 these
-   * are the enabled profiles themselves. Each unit is listed once, with the details of the first such profile.
+   * are the enabled profiles themselves. Each unit is listed once.
    */
-  async listEnabledScopes(pluginId: string): Promise<Awaited<ReturnType<S['listEnabledScopes']>>> {
-    type Listed = Awaited<ReturnType<S['listEnabledScopes']>>;
-    const profiles = await this.settings.listEnabledScopes(pluginId) as Listed;
+  async listEnabledScopes(pluginId: string): Promise<EnabledPluginScope[]> {
+    const profiles = await this.settings.listEnabledScopes(pluginId);
     if (!(await this.units.profilesMode()).v2) return profiles;
     const byProfile = new Map(profiles.map((profile) => [profile.scopeId, profile]));
-    const units = new Map<string, Listed[number]>();
-    for (const chat of await this.units.actingChats()) {
+    const units = new Map<string, EnabledPluginScope>();
+    // A unit is listed with the details of the profile in its root chat when that one enables the plugin.
+    const chats = (await this.units.actingChats()).sort((a, b) => Number(b.isUnitRoot) - Number(a.isUnitRoot));
+    for (const chat of chats) {
       const profile = byProfile.get(chat.botProfileId);
       if (!profile || !chat.unitId || units.has(chat.unitId)) continue;
       units.set(chat.unitId, { ...profile, scopeId: chat.unitId, name: chat.unitName ?? profile.name });
     }
-    return [...units.values()] as Listed;
+    return [...units.values()];
   }
 
   /** The event context is looked up by the unit the plugin named, before the profile replaces it. */
