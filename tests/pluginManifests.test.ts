@@ -113,7 +113,6 @@ describe('plugin manifests', () => {
     for (const plugin of BUNDLED_PLUGINS) {
       plugin.registerCommands?.({
         router,
-        permissions: {} as never,
         config: {} as never,
         flowEngine: {
           register: () => undefined,
@@ -160,7 +159,6 @@ describe('plugin manifests', () => {
     for (const plugin of OFFICIAL_PLUGINS) {
       plugin.registerCommands?.({
         router,
-        permissions: {} as never,
         config: {} as never,
         flowEngine: {
           register: () => undefined,

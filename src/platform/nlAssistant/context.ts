@@ -483,7 +483,8 @@ export async function commandInventoryForAssistant(input: {
         ...(command.metadata.currentManagedGroupMembershipMode
           ? { currentManagedGroupMembershipMode: command.metadata.currentManagedGroupMembershipMode }
           : {}),
-        ...(allowCurrentManagedGroupMember ? { allowCurrentManagedGroupMember } : {})
+        ...(allowCurrentManagedGroupMember ? { allowCurrentManagedGroupMember } : {}),
+        ...(command.metadata.permissionDefault === 'allow' ? { permissionAllowedByDefault: true } : {})
       });
       if (!permission.allowed) {
         continue;

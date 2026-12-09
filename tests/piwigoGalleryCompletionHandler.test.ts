@@ -163,7 +163,6 @@ describe('Piwigo gallery upload-flow completion handler', () => {
 
     piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
       router: { register: vi.fn() } as never,
-      permissions: {} as never,
       config: galleryAppConfig() as never,
       flowEngine: flowEngine as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
@@ -358,7 +357,6 @@ describe('Piwigo gallery upload-flow completion handler', () => {
 
     piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
       router: { register: vi.fn() } as never,
-      permissions: {} as never,
       config: galleryAppConfig() as never,
       flowEngine: flowEngine as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,

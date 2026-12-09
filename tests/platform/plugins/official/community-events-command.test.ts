@@ -339,7 +339,6 @@ describe('official.community-events command flow startup', () => {
 
     eventsPlugin.registerCommands?.(bindHostPluginJobs({
       router,
-      permissions: {} as never,
       config: {} as never,
       flowEngine: flowEngine as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
@@ -446,7 +445,6 @@ describe('official.community-events command flow startup', () => {
 
     eventsPlugin.registerCommands?.(bindHostPluginJobs({
       router,
-      permissions: {} as never,
       config: {} as never,
       flowEngine: flowEngine as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
@@ -667,7 +665,6 @@ describe('official.community-events command flow startup', () => {
 
     eventsPlugin.registerCommands?.(bindHostPluginJobs({
       router,
-      permissions: {} as never,
       config: {} as never,
       flowEngine: flowEngine as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
@@ -768,7 +765,6 @@ describe('official.community-events command flow startup', () => {
         const getGroupInviteCode = vi.fn().mockResolvedValue('invite-code');
         eventsPlugin.registerCommands?.(bindHostPluginJobs({
           router,
-          permissions: {} as never,
           config: {
             WHATSAPP_ACCOUNT_ID: 'profile-1',
             PLUGIN_DATABASE_DIR: rootDir
@@ -5317,7 +5313,6 @@ async function createCreationHarness(
   const queueAdd = vi.fn().mockResolvedValue(undefined);
   const pluginContext = bindHostPluginJobs({
     router,
-    permissions: {} as never,
     config: {
       WHATSAPP_ACCOUNT_ID: 'profile-1',
       PLUGIN_DATABASE_DIR: rootDir,
@@ -5553,7 +5548,6 @@ async function createCancellationHarness(rootDir: string, overrides: {
 
   eventsPlugin.registerCommands?.(bindHostPluginJobs({
     router,
-    permissions: {} as never,
     config: {
       WHATSAPP_ACCOUNT_ID: 'profile-1',
       PLUGIN_DATABASE_DIR: rootDir

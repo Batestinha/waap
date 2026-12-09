@@ -49,6 +49,7 @@ export interface AssistantToolContext {
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
+    permissionAllowedByDefault?: boolean | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
   assistantPlatformContext?: (() => Promise<{ summaries: string[] }>) | undefined;
 }
@@ -60,7 +61,7 @@ export async function permissionForTool(
   context: AssistantToolPrincipal,
   tool: AssistantTool
 ): Promise<PluginPermissionExplanation> {
-  const { pluginId, permission } = tool.descriptor;
+  const { pluginId, permission, permissionDefault } = tool.descriptor;
   try {
     if (pluginId && context.catalog && !await context.catalog.enabledFor(pluginId, context.scopeId)) {
       return { allowed: false, reasons: ['The plugin is disabled for this scope.'] };
@@ -76,7 +77,8 @@ export async function permissionForTool(
     if (!permission) return { allowed: true, reasons: [] };
     if (context.explainPermission) return await context.explainPermission({
       actorIdentityId: requireStableIdentityAddress(context.actor).identityId, action: permission,
-      pluginId, scopeId: context.scopeId, groupId: context.groupId, groupWid: context.groupWid
+      pluginId, scopeId: context.scopeId, groupId: context.groupId, groupWid: context.groupWid,
+      ...(permissionDefault === 'allow' ? { permissionAllowedByDefault: true } : {})
     });
   } catch {
     return { allowed: false, reasons: ['Tool authorization could not be verified.'] };

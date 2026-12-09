@@ -890,6 +890,32 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     status: 'implemented',
     confirmation: { required: true }
   }),
+  action({
+    id: 'permission.suspensions.allow',
+    title: 'Let plugins revoke permissions',
+    description: "Allow or stop plugins that declare it revoking people's permissions on this bot. Revocations already in force stay until they end or are restored.",
+    domain: 'permissions',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
+  action({
+    id: 'permission.suspension.lift',
+    title: 'Restore revoked permissions',
+    description: 'End, at once, a revocation a plugin put on a person\'s permissions.',
+    domain: 'permissions',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    permission: 'permission.grant',
+    runtime: 'operator-console',
+    status: 'implemented',
+    confirmation: { required: true }
+  }),
   ...([
     ['permission.assignments', '/pm assignments', 'Read role assignments.'],
     ['permission.overrides', '/pm overrides', 'Read permission overrides.'],

@@ -68,6 +68,12 @@ import { OwnerManager } from '../governance/owners/ownerManager';
 import { SubownerManager } from '../governance/subowners/subownerManager';
 import { registerSubownerCommands } from '../../adminBot/commands/subownerCommands';
 import { PermissionManager } from '../governance/permissions/permissionManager';
+import {
+  liftPermissionSuspension,
+  listPermissionSuspensionsForConsole,
+  permissionSuspensionsAllowed,
+  setPermissionSuspensionsAllowed
+} from '../governance/permissions/permissionSuspensionService';
 import { scopePermissionInventory } from '../governance/permissions/scopePermissionInventory';
 import { registerPermissionCommands } from '../../adminBot/commands/permissionCommands';
 import { AccountManager, type AccessPlaneFilter, type KnownTypeFilter } from '../governance/accounts/accountManager';
@@ -2446,6 +2452,20 @@ export class OperatorConsoleOperationsService {
           ...(input.scopeId ? { scopeId: input.scopeId } : {})
         }));
       }
+      case 'permission.suspensions.allow': {
+        const context = await this.runtimeContextFromBody(body);
+        const input = z.object({ enabled: z.boolean() }).parse(body);
+        await setPermissionSuspensionsAllowed(this.db, context.whatsAppAccountId, input.enabled);
+        return { ok: true, enabled: input.enabled };
+      }
+      case 'permission.suspension.lift': {
+        const context = await this.runtimeContextFromBody(body);
+        const input = z.object({ id: z.string().trim().min(1).max(64) }).parse(body);
+        if (!await liftPermissionSuspension(this.db, { runtimeBindingId: context.runtimeBindingId, id: input.id })) {
+          throw httpError(404, 'That revocation has already ended.');
+        }
+        return { ok: true, id: input.id };
+      }
       case 'permission.effective': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.permissionEffective.parse(body);
@@ -3121,11 +3141,13 @@ export class OperatorConsoleOperationsService {
     }
     const permissions = this.permissionManagerForRuntime(context);
     const parsedFilter = parsed.filter ? { kind: 'query' as const, value: parsed.filter } : undefined;
-    const [roles, assignments, overrides, permissionCatalog] = await Promise.all([
+    const [roles, assignments, overrides, permissionCatalog, suspensions, suspensionsAllowed] = await Promise.all([
       permissions.listRoles(parsed.locale),
       permissions.listAssignments(parsedFilter),
       permissions.listOverrides(parsedFilter),
-      permissions.listPermissionCatalog()
+      permissions.listPermissionCatalog(),
+      listPermissionSuspensionsForConsole(this.db, { runtimeBindingId: context.runtimeBindingId }),
+      permissionSuspensionsAllowed(this.db, context.whatsAppAccountId)
     ]);
     const pluginRoles = roles.filter(role => role.ownerPluginId === parsed.rolePluginId);
     const scopeAccess = parsed.scopeId ? await scopePermissionInventory(this.db, {
@@ -3134,7 +3156,7 @@ export class OperatorConsoleOperationsService {
       whatsAppAccountId: context.whatsAppAccountId,
       runtimeBindingId: context.runtimeBindingId
     }) : undefined;
-    return { roles, assignments, overrides, permissionCatalog, ...(scopeAccess ? { scopeAccess } : {}) };
+    return { roles, assignments, overrides, permissionCatalog, suspensions, suspensionsAllowed, ...(scopeAccess ? { scopeAccess } : {}) };
   }
 
   /** Browser acceptance projection: role labels and permission catalog only. */
@@ -3815,7 +3837,6 @@ export class OperatorConsoleOperationsService {
       await plugin.registerCommands?.(this.pluginCommandContextForInventory({
         plugin,
         router,
-        permissionManager,
         selectedConfig,
         flowEngine,
         i18n,
@@ -3844,6 +3865,7 @@ export class OperatorConsoleOperationsService {
         mutation: command.metadata.mutation,
         dangerous: command.metadata.dangerous ?? false,
         permission: command.metadata.permission,
+        ...(command.metadata.permissionDefault ? { permissionDefault: command.metadata.permissionDefault } : {}),
         requiredAccessPlane: command.metadata.requiredAccessPlane,
         requiredBotCapabilities: command.metadata.requiredBotCapabilities ?? [],
         auditAction: command.metadata.auditAction,
@@ -3877,7 +3899,6 @@ export class OperatorConsoleOperationsService {
   private pluginCommandContextForInventory(input: {
     plugin: BotPlugin;
     router: CommandRouter;
-    permissionManager: PermissionManager;
     selectedConfig: AppConfig;
     flowEngine: FlowEngine;
     i18n: I18nService;
@@ -3886,7 +3907,6 @@ export class OperatorConsoleOperationsService {
     const pluginId = input.plugin.manifest.pluginId;
     return {
       router: input.router,
-      permissions: input.permissionManager,
       config: pluginDeploymentConfig(input.selectedConfig, pluginId, input.plugin.manifest),
       flowEngine: input.flowEngine,
       queue: {} as never,

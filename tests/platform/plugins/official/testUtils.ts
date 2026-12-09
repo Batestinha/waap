@@ -156,7 +156,6 @@ export function commandHarness(
   let config = { ...initialConfig };
   plugin.registerCommands?.({
     router,
-    permissions: {} as never,
     config: {} as never,
     flowEngine: {} as never,
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,

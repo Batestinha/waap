@@ -41,6 +41,10 @@ export interface PluginHookContext extends ServicePluginContext {
   /** Core API 0.3.36: the plugin's own active access restrictions in an enabled scope. */
   accessRestrictionsForScope?: import('./access-restrictions').PluginAccessRestrictionsForScope | undefined;
   permissionHoldersForScope?: import('./permission-holders').PluginPermissionHoldersForScope | undefined;
+  /** Core API 0.3.77: the plugin's own active permission suspensions in an enabled scope. */
+  permissionSuspensionsForScope?: import('./permission-suspensions').PluginPermissionSuspensionsForScope | undefined;
+  /** Core API 0.3.77: what the plugin could suspend in an enabled scope, and whether the operator allows it. */
+  suspendablePermissionsForScope?: import('./permission-suspensions').PluginSuspendablePermissionsForScope | undefined;
   /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
   newcomerGuideFor?: import('./newcomer-guide').PluginNewcomerGuideFor | undefined;
   getUserProfileNames?: ((wids: string[]) => Promise<WhatsAppUserProfileNames[]>) | undefined;

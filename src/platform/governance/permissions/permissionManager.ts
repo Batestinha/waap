@@ -57,6 +57,8 @@ export type EffectivePermissionSummary =
       effectiveDenies: string[];
       notGranted: string[];
       conflicts: string[];
+      /** Core API 0.3.77: permissions a plugin suspended for this person here; they are denied. */
+      suspended: Array<{ action: string; pluginId: string; endsAt?: Date | undefined }>;
       actorIsOwner: boolean;
       actorIsSubowner: boolean;
     };
@@ -606,7 +608,7 @@ export class PermissionManager {
     }
 
     const now = new Date();
-    const [assignments, overrides, ownerBinding] = await Promise.all([
+    const [assignments, overrides, ownerBinding, suspensions] = await Promise.all([
       this.db.roleAssignment.findMany({
         where: {
           identityId: identity.id,
@@ -634,8 +636,15 @@ export class PermissionManager {
         },
         include: { permission: true }
       }),
-      this.isBoundOwner(identity.id)
+      this.isBoundOwner(identity.id),
+      this.policy.permissionSuspensionsFor(identity.id, scope.id)
     ]);
+    // Suspensions never bind the owner or a subowner.
+    const exempt = ownerBinding || activeSubownerStatus(identity) === 'ACTIVE';
+    const suspended = (exempt ? [] : suspensions).flatMap((suspension) => suspension.permissions.map((action) => ({
+      action, pluginId: suspension.pluginId, ...(suspension.endsAt ? { endsAt: suspension.endsAt } : {})
+    }))).sort((left, right) => left.action.localeCompare(right.action));
+    const suspendedActions = new Set(suspended.map((entry) => entry.action));
 
     const roleAllows = new Map<string, Set<string>>();
     for (const assignment of assignments) {
@@ -663,7 +672,8 @@ export class PermissionManager {
       ...DEFAULT_PERMISSION_ACTIONS,
       ...roleAllows.keys(),
       ...overrideAllows,
-      ...overrideDenies
+      ...overrideDenies,
+      ...suspendedActions
     ]).sort();
     const actorIsOwner = ownerBinding;
     const actorIsSubowner = activeSubownerStatus(identity) === 'ACTIVE';
@@ -680,6 +690,13 @@ export class PermissionManager {
         effectiveDenies.push(action);
         if (allowedByGrant) {
           conflicts.push(`${action}: explicit deny overrides grant`);
+        }
+        continue;
+      }
+      if (suspendedActions.has(action)) {
+        effectiveDenies.push(action);
+        if (allowedByGrant) {
+          conflicts.push(`${action}: suspended by ${suspended.filter((entry) => entry.action === action).map((entry) => entry.pluginId).join(', ')}`);
         }
         continue;
       }
@@ -704,6 +721,7 @@ export class PermissionManager {
       effectiveDenies,
       notGranted,
       conflicts,
+      suspended,
       actorIsOwner,
       actorIsSubowner
     };

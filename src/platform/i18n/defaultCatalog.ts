@@ -134,6 +134,8 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'guard.unknownPermissionAction': 'Unknown permission action: {action}.',
   'guard.policyRoleHierarchyDenied': 'Role hierarchy prevents targeting a user with equal or higher protected role.',
   'guard.policyPermissionOverrideDenied': 'A permission override denies {action}.',
+  'guard.policyPermissionSuspended': 'Your permission {action} is revoked. An administrator can restore it.',
+  'guard.policyPermissionSuspendedUntil': 'Your permission {action} is revoked until {until}.',
   'guard.policyNoGrant': 'No role or override grants {action}.',
 
   'help.noneAvailable': 'Help\nNo commands are available for your current access plane.',

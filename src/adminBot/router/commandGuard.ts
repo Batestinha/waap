@@ -300,7 +300,8 @@ export class CommandGuard {
         ...(metadata.currentManagedGroupMembershipMode
           ? { currentManagedGroupMembershipMode: metadata.currentManagedGroupMembershipMode }
           : {}),
-        ...(allowCurrentManagedGroupMember ? { allowCurrentManagedGroupMember } : {})
+        ...(allowCurrentManagedGroupMember ? { allowCurrentManagedGroupMember } : {}),
+        ...(metadata.permissionDefault === 'allow' ? { permissionAllowedByDefault: true } : {})
       });
       if (!decision.allowed) {
         return {

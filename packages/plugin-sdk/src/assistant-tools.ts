@@ -15,6 +15,12 @@ export interface AssistantToolDescriptor {
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
   permission?: string | undefined;
+  /**
+   * Core API 0.3.77: as CommandMetadata.permissionDefault. 'allow' offers the tool to everyone, except those an
+   * operator denied `permission` to or a plugin revoked it from. Give a tool the permission of the command it
+   * mirrors, so denying the command also withholds the tool.
+   */
+  permissionDefault?: 'allow' | undefined;
   pluginId?: string | undefined;
   mutation: AssistantToolMutation;
   dangerous: boolean;

@@ -43,6 +43,8 @@ export interface PluginPermissionRequest {
   requiresCurrentManagedGroupMembership?: boolean | undefined;
   currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
   allowCurrentManagedGroupMember?: boolean | undefined;
+  /** Core API 0.3.77: allowed unless denied (an exception) or revoked (a plugin suspension), as permissionDefault 'allow'. */
+  permissionAllowedByDefault?: boolean | undefined;
   targetIdentityId?: string | undefined;
 }
 export interface DurablePluginCapabilities {

@@ -135,6 +135,7 @@ describe('permission inspection commands', () => {
           'effectiveAllow=plugin.configure, plugin.enable',
           'effectiveDeny=permission.inspect',
           'notGranted=group.scope.manage',
+          'suspended=none',
           'conflicts=permission.inspect: explicit deny overrides grant'
         ].join('\n')
       }
@@ -402,6 +403,7 @@ function effectiveSummary(): EffectivePermissionSummary {
     effectiveDenies: ['permission.inspect'],
     notGranted: ['group.scope.manage'],
     conflicts: ['permission.inspect: explicit deny overrides grant'],
+    suspended: [],
     actorIsOwner: false,
     actorIsSubowner: false
   };

@@ -134,6 +134,42 @@ describe('CommandGuard permission authorization', () => {
     }
   });
 
+  it('Core API 0.3.77: tells the policy a command’s permission is held by default, and only then', async () => {
+    const db = privateManagedDb({
+      accessRecords: [managedAccessRecord({ id: 'member', groupId: 'group-child', scopeId: 'scope-1' })],
+      groups: [managedGroup({ id: 'group-child', chatId: 'child@g.us', displayName: 'Child', scopeId: 'scope-1' })],
+      enabledScopes: ['scope-1']
+    });
+    db.groupRegistry.findMany.mockResolvedValue([
+      managedGroup({ id: 'group-child', chatId: 'child@g.us', displayName: 'Child', scopeId: 'scope-1' })
+    ]);
+    const policy = vi.spyOn(PolicyEngine.prototype, 'explainIdentity').mockImplementation(async (input) => ({
+      allowed: input.permissionAllowedByDefault === true,
+      reasons: input.permissionAllowedByDefault ? [] : ['No role or override grants plugin.weather.use.']
+    }));
+    try {
+      const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
+      const metadata = {
+        plane: 'group_operation' as const,
+        pluginId: 'official.weather',
+        permission: 'plugin.weather.use',
+        requiresManagedGroup: true,
+        requiresCurrentManagedGroupMembership: true,
+        currentManagedGroupMembershipMode: 'effective_scope' as const,
+        mutation: 'none' as const
+      };
+
+      await expect(guard.authorize(groupContext(), resolveCommandMetadata({ ...metadata, permissionDefault: 'allow' })))
+        .resolves.toMatchObject({ allowed: true });
+      expect(policy).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'plugin.weather.use', permissionAllowedByDefault: true }));
+
+      await expect(guard.authorize(groupContext(), resolveCommandMetadata(metadata))).resolves.toMatchObject({ allowed: false });
+      expect(policy.mock.lastCall?.[0]).not.toHaveProperty('permissionAllowedByDefault');
+    } finally {
+      policy.mockRestore();
+    }
+  });
+
   it('allows permission-gated bot-admin commands through an active bot-admin access record', async () => {
     const db = permissionDb({
       identity: identity({ id: 'identity-admin', wid: 'admin@lid' }),

@@ -278,6 +278,7 @@ function formatEffectivePermissions(
         `effectiveAllow=${formatList(summary.effectiveAllows)}`,
         `effectiveDeny=${formatList(summary.effectiveDenies)}`,
         `notGranted=${formatList(summary.notGranted)}`,
+        `suspended=${formatList(summary.suspended.map((entry) => entry.action))}`,
         `conflicts=${formatList(summary.conflicts)}`
       ].join('\n');
   }

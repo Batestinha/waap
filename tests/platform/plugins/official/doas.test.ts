@@ -542,7 +542,6 @@ describe('official.doas', () => {
   it('previews assistant participant targets with protected exclusions and rejects bot execution', async () => {
     const tools = registerDoasAssistantTools({
       router: {} as never,
-      permissions: {} as never,
       config: { WHATSAPP_ACCOUNT_ID: 'test-bot' } as never,
       flowEngine: {} as never,
       queue: {} as never,

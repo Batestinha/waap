@@ -15,6 +15,8 @@ export interface PluginPermissionHoldersDeps {
   runtimeBindingId: string;
   ownerIdentityId: () => Promise<string | null | undefined>;
   listEnabledScopes: (pluginId: string) => Promise<Array<{ scopeId: string }>>;
+  /** Core API 0.3.77: people a plugin suspended from this permission in the scope's lineage; they hold nothing. */
+  suspendedIdentityIds?: ((input: { scopeId: string; permission: string }) => Promise<ReadonlySet<string>>) | undefined;
   now?: (() => Date) | undefined;
 }
 
@@ -22,8 +24,9 @@ export interface PluginPermissionHoldersDeps {
  * Plugin-facing reader for `context.permissionHoldersForScope`. It lists who passes the host's command
  * check for one of the plugin's own permissions in one scope, by the same rules as evaluatePolicySnapshot
  * and IdentityAccessService.getAccessPlanesForIdentity: the bound owner, active subowners, ALLOW exceptions and roles in exactly that
- * scope. A DENY exception in the scope denies even the owner there, so it removes the identity. Only for
- * the plugin's declared permissions and scopes where it is enabled.
+ * scope. A DENY exception in the scope denies even the owner there, so it removes the identity, and so does a
+ * plugin-recorded suspension of anyone but the owner and subowners (Core API 0.3.77). Only for the plugin's declared
+ * permissions and scopes where it is enabled.
  */
 export function createPluginPermissionHolders(deps: PluginPermissionHoldersDeps) {
   return (pluginId: string, declaredPermissions: readonly string[]): PluginPermissionHoldersForScope =>
@@ -77,6 +80,14 @@ export function createPluginPermissionHolders(deps: PluginPermissionHoldersDeps)
       for (const role of roles) add(role.identityId, 'role');
       for (const exception of exceptions) {
         if (exception.effect === PermissionEffect.DENY) holders.delete(exception.identityId);
+      }
+      if (deps.suspendedIdentityIds && holders.size > 0) {
+        // Suspensions never bind the owner or a subowner (the host refuses to record them, and one made earlier
+        // stops counting once its person is appointed).
+        const exempt = new Set([ownerIdentityId, ...subowners.map((subowner) => subowner.identityId)]);
+        for (const identityId of await deps.suspendedIdentityIds({ scopeId, permission })) {
+          if (!exempt.has(identityId)) holders.delete(identityId);
+        }
       }
 
       return [...holders.entries()]

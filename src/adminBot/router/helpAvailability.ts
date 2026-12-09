@@ -19,6 +19,7 @@ export interface HelpPermissionInput {
   requiresCurrentManagedGroupMembership?: boolean | undefined;
   currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
   allowCurrentManagedGroupMember?: boolean | undefined;
+  permissionAllowedByDefault?: boolean | undefined;
 }
 
 export interface HelpAvailabilityContext {
@@ -183,7 +184,8 @@ class HelpAvailabilityEvaluator {
       requiresMembership,
       membershipMode: metadata.currentManagedGroupMembershipMode,
       allowMember: metadata.allowCurrentManagedGroupMember,
-      allowMemberConfigPath: metadata.allowCurrentManagedGroupMemberConfigPath
+      allowMemberConfigPath: metadata.allowCurrentManagedGroupMemberConfigPath,
+      allowedByDefault: metadata.permissionDefault === 'allow'
     }))) {
       return false;
     }
@@ -281,6 +283,7 @@ class HelpAvailabilityEvaluator {
     membershipMode?: CurrentManagedGroupMembershipMode | undefined;
     allowMember?: boolean | undefined;
     allowMemberConfigPath?: string | undefined;
+    allowedByDefault?: boolean | undefined;
   }): Promise<boolean> {
     if (!this.context.explainPermission || !this.context.scopeId) {
       return false;
@@ -304,7 +307,8 @@ class HelpAvailabilityEvaluator {
         ...(input.membershipMode
           ? { currentManagedGroupMembershipMode: input.membershipMode }
           : {}),
-        ...(allowCurrentManagedGroupMember ? { allowCurrentManagedGroupMember: true } : {})
+        ...(allowCurrentManagedGroupMember ? { allowCurrentManagedGroupMember: true } : {}),
+        ...(input.allowedByDefault ? { permissionAllowedByDefault: true } : {})
       });
       return decision.allowed;
     } catch {

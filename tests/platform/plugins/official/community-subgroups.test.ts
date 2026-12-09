@@ -681,7 +681,6 @@ function createHarness(input: {
   const eventsEnabledFor = vi.fn(async () => input.eventsPluginEnabled ?? true);
   const commandContext: HostPluginCommandContext = {
     router,
-    permissions: {} as never,
     config: {} as never,
     flowEngine: flowEngine as never,
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,

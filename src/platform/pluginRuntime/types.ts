@@ -11,7 +11,6 @@ import type { CurrentManagedGroupMembershipMode } from '../governance/authz/acce
 import type { MessageActor } from '../identity/messageActor';
 import type { StableIdentityAddressResolution } from '../identity/identityAddressService';
 import type { PluginScopedI18n } from '../../../packages/plugin-sdk/src/durable-plugin';
-import type { PermissionManager } from '../governance/permissions/permissionManager';
 import type { FlowEngine, FlowSessionSnapshot } from '../../adminBot/flows/flowEngine';
 import type { BotJobQueue } from '../jobs/queue';
 import type { CommandRouter } from '../../adminBot/router/commandRouter';
@@ -69,7 +68,6 @@ export interface PluginCommandContext {
   logger?: Logger | undefined;
   clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   router: CommandRouter;
-  permissions: PermissionManager;
   config: AppConfig;
   flowEngine: FlowEngine;
   queue: BotJobQueue;
@@ -119,6 +117,8 @@ export interface PluginCommandContext {
   listEnabledScopes?: PluginRuntimeContext['listEnabledScopes'] | undefined;
   accessRestrictionsForScope?: PluginRuntimeContext['accessRestrictionsForScope'] | undefined;
   permissionHoldersForScope?: PluginRuntimeContext['permissionHoldersForScope'] | undefined;
+  permissionSuspensionsForScope?: PluginRuntimeContext['permissionSuspensionsForScope'] | undefined;
+  suspendablePermissionsForScope?: PluginRuntimeContext['suspendablePermissionsForScope'] | undefined;
   memberScopeFor?: PluginRuntimeContext['memberScopeFor'] | undefined;
   privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: PluginRuntimeContext['newcomerGuideFor'] | undefined;
@@ -256,6 +256,8 @@ export interface PluginServiceRegistrationContext {
   coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
   accessRestrictionsForScope?: PluginRuntimeContext['accessRestrictionsForScope'] | undefined;
   permissionHoldersForScope?: PluginRuntimeContext['permissionHoldersForScope'] | undefined;
+  permissionSuspensionsForScope?: PluginRuntimeContext['permissionSuspensionsForScope'] | undefined;
+  suspendablePermissionsForScope?: PluginRuntimeContext['suspendablePermissionsForScope'] | undefined;
   memberScopeFor?: PluginRuntimeContext['memberScopeFor'] | undefined;
   privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: PluginRuntimeContext['newcomerGuideFor'] | undefined;

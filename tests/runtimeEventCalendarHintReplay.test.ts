@@ -353,7 +353,6 @@ function runtimeContext(
 ): PluginCommandContext {
   const context: PluginCommandContext = {
     router: {} as never,
-    permissions: {} as never,
     config: {
       WHATSAPP_ACCOUNT_ID: 'account-1',
       RUNTIME_BINDING_ID: 'runtime-1',

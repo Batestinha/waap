@@ -5,6 +5,7 @@ import { IdentityAddressService } from '../../identity/identityAddressService';
 import { IdentityAccessService, type CurrentManagedGroupMembershipMode } from './accessPlanes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
+import { activePermissionSuspensions, type ActivePermissionSuspension } from '../permissions/permissionSuspensionService';
 
 
 export { evaluatePolicySnapshot, type PolicySnapshot, type PolicyDecision, type PolicyReasonMessage } from './policySnapshot';
@@ -36,6 +37,8 @@ export class PolicyEngine {
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
+    /** Core API 0.3.77: the command declares `permissionDefault: 'allow'`; only denials (exceptions, suspensions) stop it. */
+    permissionAllowedByDefault?: boolean | undefined;
     currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
     targetWid?: string | undefined;
   }): Promise<PolicyDecision> {
@@ -65,6 +68,8 @@ export class PolicyEngine {
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
+    /** Core API 0.3.77: the command declares `permissionDefault: 'allow'`; only denials (exceptions, suspensions) stop it. */
+    permissionAllowedByDefault?: boolean | undefined;
     currentManagedGroupMembershipMode?: CurrentManagedGroupMembershipMode | undefined;
     targetWid?: string | undefined;
   }): Promise<PolicyDecision> {
@@ -115,7 +120,7 @@ export class PolicyEngine {
       };
     }
     const targetBase = input.targetWid ? await this.identityAddresses.findByWid(input.targetWid) : null;
-    const [pluginInstance, overrides, assignments, target, ownerBinding, currentManagedGroupMembershipOk] = await Promise.all([
+    const [pluginInstance, overrides, assignments, target, ownerBinding, currentManagedGroupMembershipOk, suspensions] = await Promise.all([
       input.pluginId
         ? this.findEnabledPluginInstance(input.pluginId, input.scopeId)
         : Promise.resolve(null),
@@ -181,7 +186,8 @@ export class PolicyEngine {
               ? { mode: input.currentManagedGroupMembershipMode }
               : {})
           })
-        : Promise.resolve(undefined)
+        : Promise.resolve(undefined),
+      this.permissionSuspensionsFor(actorIdentityId, input.scopeId, permission.action)
     ]);
 
     return evaluatePolicySnapshot({
@@ -197,14 +203,29 @@ export class PolicyEngine {
       actorIsOwner: ownerBinding,
       actorIsSubowner: activeSubownerStatus(actor) === 'ACTIVE',
       actorPermissionEffects: overrides.map((override) => override.effect),
+      actorPermissionSuspensions: suspensions.map((suspension) => ({ pluginId: suspension.pluginId, endsAt: suspension.endsAt })),
       rolePermissionEffects: assignments.flatMap((assignment) =>
         assignment.role.permissions.map((permissionRow) => permissionRow.effect)
       ),
       allowCurrentManagedGroupMember: input.allowCurrentManagedGroupMember,
+      permissionAllowedByDefault: input.permissionAllowedByDefault,
       resourceVisibilityGrantsAccess: input.resourceVisibilityGrantsAccess,
       targetWid: input.targetWid,
       targetRoles: target?.roleAssignments.map((assignment) => assignment.role.name),
       targetIsSubowner: activeSubownerStatus(target) === 'ACTIVE'
+    });
+  }
+
+  /**
+   * Core API 0.3.77: plugin-recorded suspensions in force for an identity, recorded in the scope's lineage
+   * (a suspension in a community scope covers its groups). With `permission`, only those naming it.
+   */
+  async permissionSuspensionsFor(identityId: string, scopeId: string, permission?: string | undefined): Promise<ActivePermissionSuspension[]> {
+    return activePermissionSuspensions(this.db, {
+      runtimeBindingId: this.runtimeBindingId,
+      identityIds: [identityId],
+      scopeIds: await this.effectiveScopeIds(scopeId),
+      ...(permission ? { permission } : {})
     });
   }
 

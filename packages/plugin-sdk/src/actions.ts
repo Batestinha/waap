@@ -429,6 +429,27 @@ export type PluginAction =
       reason: string;
     }
   | {
+      /**
+       * Core API 0.3.77: suspend an identity's use of permissions inside the executing plugin's scope tree,
+       * until `endsAt` or until restored (see `./permission-suspensions`). Replaying the same `ref` updates it.
+       */
+      type: 'permission.suspend';
+      identityId: string;
+      ref: string;
+      /** 1 to MAX_SUSPENDED_PERMISSIONS permissions, each declared by an installed plugin. */
+      permissions: string[];
+      endsAt?: Date | undefined;
+      reason: string;
+      abortBatchOnFailure?: boolean | undefined;
+    }
+  | {
+      /** Core API 0.3.77: end one suspension recorded by the executing plugin. */
+      type: 'permission.restore';
+      identityId: string;
+      ref: string;
+      reason: string;
+    }
+  | {
       type: 'audit.record';
       action: string;
       targetJson?: unknown | undefined;
@@ -477,7 +498,9 @@ export const DANGEROUS_PLUGIN_ACTION_TYPES = [
   'member.setStanding',
   'member.clearStanding',
   'access.restrict',
-  'access.release'
+  'access.release',
+  'permission.suspend',
+  'permission.restore'
 ] as const satisfies readonly PluginAction['type'][];
 
 const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
@@ -532,6 +555,8 @@ const KNOWN_PLUGIN_ACTION_TYPES = new Set<string>([
   'member.clearStanding',
   'access.restrict',
   'access.release',
+  'permission.suspend',
+  'permission.restore',
   'plugin.enqueueJob',
   'audit.record'
 ]);

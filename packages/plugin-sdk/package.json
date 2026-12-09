@@ -1,6 +1,6 @@
 {
   "name": "@wabs/plugin-sdk",
-  "version": "0.3.87",
+  "version": "0.3.88",
   "description": "Portable contracts and helpers for WABP plugins.",
   "license": "MIT",
   "type": "commonjs",
@@ -127,6 +127,10 @@
     "./permission-holders": {
       "types": "./dist/permission-holders.d.ts",
       "default": "./dist/permission-holders.js"
+    },
+    "./permission-suspensions": {
+      "types": "./dist/permission-suspensions.d.ts",
+      "default": "./dist/permission-suspensions.js"
     },
     "./group-lifecycle": {
       "types": "./dist/group-lifecycle.d.ts",
@@ -472,6 +476,9 @@
       ],
       "permission-holders": [
         "dist/permission-holders.d.ts"
+      ],
+      "permission-suspensions": [
+        "dist/permission-suspensions.d.ts"
       ],
       "group-lifecycle": [
         "dist/group-lifecycle.d.ts"

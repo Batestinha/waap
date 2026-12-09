@@ -135,6 +135,11 @@ import { registerHelpCommand, resolveHelpPrincipals } from '../../adminBot/route
 import { buildHelpCatalog } from '../../adminBot/router/helpCatalog';
 import { createNewcomerGuideFor } from '../../platform/pluginRuntime/runtime/pluginNewcomerGuide';
 import { createPluginPermissionHolders } from '../../platform/governance/authz/pluginPermissionHolders';
+import {
+  PermissionSuspensionService,
+  pluginPermissionSuspensionsReader,
+  pluginSuspendablePermissionsReader
+} from '../../platform/governance/permissions/permissionSuspensionService';
 import { collectCommandOperationProblems } from '../../adminBot/router/commandOperations';
 import { collectHelpCoverageProblems, formatHelpCoverageProblems } from '../../adminBot/router/helpCoverage';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../../platform/governance/owners/ownerManager';
@@ -568,6 +573,11 @@ async function main(): Promise<void> {
   );
   const ownerManager = new OwnerManager(config, prisma, new PrismaAuditLogger(prisma), i18n, identityAddresses);
   const subownerManager = new SubownerManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  // Core API 0.3.77: plugins pause people's permissions; the loaded manifests say who owns each permission.
+  const permissionSuspensions = new PermissionSuspensionService({
+    manifests: () => loadedPluginManifests,
+    ownerIdentityId: () => ownerManager.getOwnerIdentityId()
+  }, prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const permissionManager = new PermissionManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const accountManager = new AccountManager(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   let pluginEventDispatcher: PluginEventDispatcher | undefined;
@@ -684,6 +694,7 @@ async function main(): Promise<void> {
     audit: new PrismaAuditLogger(prisma),
     knownGroupSettings: knownGroupSettingsStore(prisma, config.RUNTIME_BINDING_ID),
     accessRestrictions,
+    permissionSuspensions,
     outbox,
     groups: groupManager,
     identityAddresses,
@@ -917,7 +928,8 @@ async function main(): Promise<void> {
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
     runtimeBindingId: config.RUNTIME_BINDING_ID,
     ownerIdentityId: () => ownerManager.getOwnerIdentityId(),
-    listEnabledScopes: (pluginId) => pluginManager.listEnabledScopes(pluginId)
+    listEnabledScopes: (pluginId) => pluginManager.listEnabledScopes(pluginId),
+    suspendedIdentityIds: ({ scopeId, permission }) => permissionSuspensions.suspendedIdentityIds(scopeId, permission)
   });
   const newcomerGuideFor = createNewcomerGuideFor({
     enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
@@ -1485,6 +1497,7 @@ async function main(): Promise<void> {
     recordedScopeMember: (scopeId, identityId) =>
       recordedScopeMember(prisma, config.RUNTIME_BINDING_ID, scopeId, identityId),
     accessRestrictions,
+    permissionSuspensions,
     newcomerGuideFor,
     privateTextReceipt: pluginId => pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
     permissionHoldersFor,
@@ -2885,7 +2898,6 @@ async function main(): Promise<void> {
     return {
       logger: logger.child({ pluginId }),
       router,
-      permissions: permissionManager,
       config: pluginDeploymentConfig(config, pluginId, plugin.manifest),
       flowEngine: scopedFlowEngine(flowEngine, pluginId),
       queue,
@@ -2961,6 +2973,14 @@ async function main(): Promise<void> {
       newcomerGuideFor: newcomerGuideFor(pluginId),
       privateTextReceipt: pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
       permissionHoldersForScope: permissionHoldersFor(pluginId, plugin.manifest.requiredPermissions ?? []),
+      permissionSuspensionsForScope: pluginPermissionSuspensionsReader({
+        pluginId, suspensions: permissionSuspensions,
+        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
+      }),
+      suspendablePermissionsForScope: pluginSuspendablePermissionsReader({
+        suspensions: permissionSuspensions,
+        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
+      }),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,
@@ -3079,6 +3099,14 @@ async function main(): Promise<void> {
       newcomerGuideFor: newcomerGuideFor(pluginId),
       privateTextReceipt: pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
       permissionHoldersForScope: permissionHoldersFor(pluginId, plugin.manifest.requiredPermissions ?? []),
+      permissionSuspensionsForScope: pluginPermissionSuspensionsReader({
+        pluginId, suspensions: permissionSuspensions,
+        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
+      }),
+      suspendablePermissionsForScope: pluginSuspendablePermissionsReader({
+        suspensions: permissionSuspensions,
+        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
+      }),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
       registerManagedGroup: pluginCommunityOperations.registerManagedGroup,

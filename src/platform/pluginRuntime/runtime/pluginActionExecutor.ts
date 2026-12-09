@@ -75,6 +75,8 @@ export interface PluginActionExecutorDeps {
   /** Core API 0.3.24: records moderation standings requested by `member.*` actions. */
   /** Core API 0.3.36: records access restrictions requested by `access.*` actions. */
   accessRestrictions?: Pick<import('../../governance/access/accessRestrictionService').AccessRestrictionService, 'restrict' | 'release'> | undefined;
+  /** Core API 0.3.77: where `permission.suspend` / `permission.restore` are recorded. */
+  permissionSuspensions?: Pick<import('../../governance/permissions/permissionSuspensionService').PermissionSuspensionService, 'suspend' | 'restore'> | undefined;
   outbox?: OutboxService | undefined;
   groups: Pick<GroupManager, 'attach' | 'registerLinkedCommunityChild' | 'setGroupSubject'>;
   identityAddresses: Pick<
@@ -485,6 +487,13 @@ export class PluginActionExecutor {
     return this.deps.accessRestrictions;
   }
 
+  private requirePermissionSuspensions(): NonNullable<PluginActionExecutorDeps['permissionSuspensions']> {
+    if (!this.deps.permissionSuspensions) {
+      throw new Error('Permission suspensions are unavailable in this runtime.');
+    }
+    return this.deps.permissionSuspensions;
+  }
+
   private async sourceGroupCovered(input: Pick<ExecutePluginActionInput, 'scopeId' | 'groupId' | 'groupWid'>): Promise<boolean> {
     return (!input.groupId && !input.groupWid) || this.deps.coversGroup(input.scopeId, input.groupId, input.groupWid);
   }
@@ -552,6 +561,11 @@ export class PluginActionExecutor {
 
     if (input.action.type === 'access.restrict' || input.action.type === 'access.release') {
       // Restrictions change no WhatsApp state; the host confines them to the plugin's own scope tree.
+      return { ok: true };
+    }
+
+    if (input.action.type === 'permission.suspend' || input.action.type === 'permission.restore') {
+      // Suspensions change no WhatsApp state; the suspension service checks the operator's consent and the target.
       return { ok: true };
     }
 
@@ -1182,6 +1196,25 @@ export class PluginActionExecutor {
           pluginId: input.pluginId,
           scopeId: input.scopeId,
           capability: action.capability,
+          identityId: action.identityId,
+          ref: action.ref
+        });
+        return {};
+      case 'permission.suspend':
+        await this.requirePermissionSuspensions().suspend({
+          pluginId: input.pluginId,
+          scopeId: input.scopeId,
+          identityId: action.identityId,
+          ref: action.ref,
+          permissions: action.permissions,
+          reason: action.reason,
+          ...(action.endsAt ? { endsAt: new Date(action.endsAt) } : {})
+        });
+        return {};
+      case 'permission.restore':
+        await this.requirePermissionSuspensions().restore({
+          pluginId: input.pluginId,
+          scopeId: input.scopeId,
           identityId: action.identityId,
           ref: action.ref
         });

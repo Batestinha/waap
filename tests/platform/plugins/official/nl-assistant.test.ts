@@ -2938,7 +2938,6 @@ function assistantHarness(input: {
   registerAssistantCommands({
     assistantPersonality: input.personality,
     router,
-    permissions: {} as never,
     config: { RUNTIME_BINDING_ID: 'test-runtime' } as never,
     flowEngine: (input.flowEngine ?? {}) as never,
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,

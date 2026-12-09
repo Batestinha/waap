@@ -79,6 +79,7 @@ import {
 } from './pluginParticipantIdentity';
 import { projectPluginPollVote } from './pluginPollVoteIdentity';
 import { pluginAccessRestrictionsReader } from '../../governance/access/accessRestrictionService';
+import { pluginPermissionSuspensionsReader, pluginSuspendablePermissionsReader } from '../../governance/permissions/permissionSuspensionService';
 import type {
   PluginTopologyCoverageEnvelope,
   PluginTopologyCoveragePolicyChange,
@@ -237,6 +238,8 @@ export interface PluginEventDispatcherDeps {
   isCommunityChildGroup?: NonNullable<PluginRuntimeContext['isCommunityChildGroup']> | undefined;
   coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
   accessRestrictions?: Pick<import('../../governance/access/accessRestrictionService').AccessRestrictionService, 'ownForScope'> | undefined;
+  /** Core API 0.3.77: the readers behind permissionSuspensionsForScope and suspendablePermissionsForScope. */
+  permissionSuspensions?: Pick<import('../../governance/permissions/permissionSuspensionService').PermissionSuspensionService, 'ownForScope' | 'allowed' | 'suspendable'> | undefined;
   /** Builds the newcomer guide for one plugin; the plugin id limits it to the plugin's enabled scopes. */
   privateTextReceipt?: (pluginId: string) => NonNullable<PluginRuntimeContext['privateTextReceipt']>;
   newcomerGuideFor?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor) | undefined;
@@ -1465,6 +1468,17 @@ export class PluginEventDispatcher {
           enabledFor: scopeId => this.deps.pluginManager.isEnabled(pluginId, scopeId)
         }) }
         : {}),
+      ...(this.deps.permissionSuspensions ? {
+        permissionSuspensionsForScope: pluginPermissionSuspensionsReader({
+          pluginId,
+          suspensions: this.deps.permissionSuspensions,
+          enabledFor: scopeId => this.deps.pluginManager.isEnabled(pluginId, scopeId)
+        }),
+        suspendablePermissionsForScope: pluginSuspendablePermissionsReader({
+          suspensions: this.deps.permissionSuspensions,
+          enabledFor: scopeId => this.deps.pluginManager.isEnabled(pluginId, scopeId)
+        })
+      } : {}),
       ...(this.deps.privateTextReceipt ? { privateTextReceipt: this.deps.privateTextReceipt(pluginId) } : {}),
       ...(this.deps.newcomerGuideFor ? { newcomerGuideFor: this.deps.newcomerGuideFor(pluginId) } : {}),
       ...(this.deps.permissionHoldersFor

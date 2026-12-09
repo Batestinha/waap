@@ -754,7 +754,6 @@ function assistantToolHarness(services: { call: <Output = unknown>(input: Plugin
   );
   const tools = weatherPlugin.registerAssistantTools?.({
     router: new CommandRouter(),
-    permissions: {} as never,
     config: {} as never,
     flowEngine: {} as never,
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,

@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, AutoComplete, Avatar, Button, Form, Input, Select, Skeleton, Space, Switch, Typography } from 'antd';
-import { KeyRound, RefreshCw, Search, ShieldCheck, UserRound, Users } from 'lucide-react';
+import { KeyRound, RefreshCw, Search, ShieldAlert, ShieldCheck, UserRound, Users } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -128,12 +128,12 @@ function AccessWorkspace(props: { data: Record<string, unknown>; workflow: Retur
       detail={selected ? <PersonDetail key={personKey(selected)} row={selected} roles={roles} roleMetadata={roleMetadata} scopes={props.scopes} data={props.data}
         subowner={isSubowner(selected)} runAction={props.runAction} onBack={phone ? () => select(null) : undefined} />
         : props.workflow.loading ? <Skeleton active paragraph={{ rows: 6 }} className="access-overview-loading" />
-        : <AccessOverview data={props.data} subowners={props.workflow.subowners} subownerChanges={props.workflow.subownerAudit} roles={roles} roleMetadata={roleMetadata} scopes={props.scopes} />}
+        : <AccessOverview data={props.data} subowners={props.workflow.subowners} subownerChanges={props.workflow.subownerAudit} roles={roles} roleMetadata={roleMetadata} scopes={props.scopes} runAction={props.runAction} />}
     />
   </div>;
 }
 
-function AccessOverview(props: { data: Record<string, unknown>; subowners: unknown[]; subownerChanges: unknown[]; roles: string[]; roleMetadata: Map<string, JsonRecord>; scopes: ScopeOption[] }): ReactElement {
+function AccessOverview(props: { data: Record<string, unknown>; subowners: unknown[]; subownerChanges: unknown[]; roles: string[]; roleMetadata: Map<string, JsonRecord>; scopes: ScopeOption[]; runAction: RunAction }): ReactElement {
   const assignments = asArray(props.data.assignments).map(asRecord);
   const overrides = asArray(props.data.overrides).map(asRecord);
   return <>
@@ -155,8 +155,51 @@ function AccessOverview(props: { data: Record<string, unknown>; subowners: unkno
             meta={record.createdAt ? formatWhen(stringValue(record.createdAt)) : null} />;
         })}</div>
       </Section> : null}
+      <RevokedByPlugins data={props.data} runAction={props.runAction} showPerson />
     </DetailBody>
   </>;
+}
+
+/**
+ * Permissions plugins revoked (Core API 0.3.77): the operator's switch that lets plugins do it, and every
+ * revocation in force, each with Restore. Revocations never change roles or exceptions.
+ */
+export function RevokedByPlugins(props: { data: Record<string, unknown>; runAction: RunAction; showPerson?: boolean; wid?: string | undefined }): ReactElement | null {
+  const allowed = props.data.suspensionsAllowed === true;
+  const rows = asArray(props.data.suspensions).map(asRecord)
+    .filter(row => !props.wid || stringValue(row.wid) === props.wid);
+  if (props.wid && !rows.length) return null;
+  const setAllowed = (next: boolean) => void props.runAction({
+    actionId: 'permission.suspensions.allow', body: { enabled: next }, confirm: true,
+    confirmTitle: next ? 'Let plugins revoke permissions?' : 'Stop plugins revoking permissions?',
+    confirmContent: next
+      ? 'Plugins that declare it may then revoke people’s permissions in the Bot Profiles where they are enabled, for a while or until restored. Never the owner or subowners.'
+      : 'Revocations already in force stay until they end or you restore them.',
+    successMessage: next ? 'Plugins may revoke permissions.' : 'Plugins may no longer revoke permissions.'
+  });
+  const restore = (row: JsonRecord) => void props.runAction({
+    actionId: 'permission.suspension.lift', body: { id: stringValue(row.id) }, confirm: true,
+    confirmTitle: 'Restore these permissions?', confirmContent: `${revokedPersonLabel(row)} gets back what their roles and exceptions allow.`,
+    successMessage: 'Permissions restored.'
+  });
+  return <Section title="Revoked by plugins" description={props.wid ? 'Permissions a plugin revoked for this person. Their roles and exceptions are unchanged.'
+    : 'Plugins that declare it can revoke a person’s permissions for a while or until restored. Their roles and exceptions stay unchanged.'}>
+    {props.wid ? null : <SettingRow label="Let plugins revoke permissions" help="Off by default. Never the owner or subowners.">
+      <Switch checked={allowed} onChange={setAllowed} aria-label="Let plugins revoke permissions" />
+    </SettingRow>}
+    {rows.length ? <div className="m-list">{rows.map((row, index) => {
+      const permissions = asArray(row.permissions).map(asRecord).map(permission => stringValue(permission.title) || stringValue(permission.action)).join(', ');
+      const until = row.endsAt ? `until ${formatWhen(stringValue(row.endsAt))}` : 'until restored';
+      return <EntityRow key={rowKey(row, index)} leading={<RowIcon tone="critical"><ShieldAlert size={16} /></RowIcon>}
+        title={props.showPerson ? `${revokedPersonLabel(row)}: ${permissions}` : permissions}
+        subtitle={[stringValue(row.scopeName), `by ${stringValue(row.pluginName, stringValue(row.pluginId))}`, until, stringValue(row.reason)].filter(Boolean).join(' · ')}
+        meta={<Button size="small" onClick={() => restore(row)}>Restore</Button>} />;
+    })}</div> : props.wid ? null : <EmptyState compact icon={<ShieldCheck size={20} />} title="Nothing revoked" />}
+  </Section>;
+}
+
+function revokedPersonLabel(row: JsonRecord): string {
+  return stringValue(row.displayName) || phoneLabel(stringValue(row.wid).split('@')[0]) || 'This person';
 }
 
 function PersonDetail(props: {
@@ -236,6 +279,7 @@ function PersonDetail(props: {
           <Space wrap><Button onClick={() => void override('permission.allow')}>Always allow</Button><Button danger onClick={() => void override('permission.deny')}>Never allow</Button><Button type="text" onClick={() => void override('permission.clearOverride')}>Remove exception</Button></Space>
         </Form>
       </Section>
+      <RevokedByPlugins data={props.data} runAction={props.runAction} wid={wid} />
       <Section title="Check access" description="See what this person may do, and why.">
         <Form form={checkForm} layout="vertical">
           <div className="access-form-grid">

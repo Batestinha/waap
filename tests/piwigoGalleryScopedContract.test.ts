@@ -286,7 +286,6 @@ describe('Piwigo gallery scoped contract', () => {
     );
     piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
       router,
-      permissions: {} as never,
       config: {} as never,
       flowEngine: { register: vi.fn(), registerPromptHandler: vi.fn() } as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
@@ -368,7 +367,6 @@ describe('Piwigo gallery scoped contract', () => {
     );
     piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
       router,
-      permissions: {} as never,
       config: galleryAppConfig() as never,
       flowEngine: {
         register: vi.fn(),
@@ -482,7 +480,6 @@ describe('Piwigo gallery scoped contract', () => {
     );
     piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
       router,
-      permissions: {} as never,
       config: galleryAppConfig() as never,
       flowEngine: {
         register: vi.fn(),
@@ -606,7 +603,6 @@ describe('Piwigo gallery scoped contract', () => {
     );
     piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
       router,
-      permissions: {} as never,
       config: galleryAppConfig() as never,
       flowEngine: {
         register: vi.fn(),
@@ -2312,7 +2308,6 @@ function piwigoCommandRuntimeContext(
   stubGallerySubjectContract();
   return bindHostPluginJobs({
     router,
-    permissions: {} as never,
     config: galleryAppConfig() as never,
     flowEngine: { register: vi.fn(), registerPromptHandler: vi.fn() } as never,
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,

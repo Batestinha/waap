@@ -14013,7 +14013,6 @@ function adoptionContext(input: {
   i18n.registerDefaultCatalog(i18n.getDefaultLocale(), eventsManifest.messageNamespace, eventsManifest.defaultMessages);
   return bindHostPluginJobs({
     router: {} as never,
-    permissions: {} as never,
     config: {
       WHATSAPP_ACCOUNT_ID: 'profile-1',
       PLUGIN_DATABASE_DIR: input.rootDir,

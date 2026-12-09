@@ -443,6 +443,7 @@ model RuntimeBinding {
   groups                     GroupRegistry[]
   accessRecords              IdentityAccessRecord[]
   accessRestrictions         AccessRestriction[]
+  permissionSuspensions      PermissionSuspension[]
   pluginQuotaUsages          PluginQuotaUsage[]
   groupDiscoverySuppressions GroupDiscoverySuppression[]
   waMessages                 WaMessage[]
@@ -622,6 +623,7 @@ model WaIdentity {
   auditLogs                   AuditLog[]                  @relation("AuditActor")
   accessRecords               IdentityAccessRecord[]
   accessRestrictions          AccessRestriction[]
+  permissionSuspensions       PermissionSuspension[]
   actionRateLimits            ActionRateLimit[]
   flowPromptsLocked           FlowPrompt[]                @relation("FlowPromptLockedBy")
   flowPromptVotes             FlowPromptVote[]
@@ -913,6 +915,7 @@ model BotProfile {
   auditLogs               AuditLog[]
   accessRecords           IdentityAccessRecord[]
   accessRestrictions      AccessRestriction[]
+  permissionSuspensions   PermissionSuspension[]
 
   @@index([whatsAppAccountId])
   @@index([whatsAppAccountId, parentScopeId])
@@ -1118,6 +1121,33 @@ model AccessRestriction {
   @@unique([runtimeBindingId, pluginId, capability, ref])
   @@index([runtimeBindingId, identityId, capability, active], map: "AccessRestriction_identity_capability_active_idx")
   @@index([runtimeBindingId, pluginId, capability, scopeId, active], map: "AccessRestriction_plugin_capability_scope_active_idx")
+}
+
+/// A plugin's pause on one person's use of permissions inside its scope tree (Core API 0.3.77).
+/// Kept apart from PermissionOverride so that a pause never replaces an operator's exception
+/// and restoring it gives back exactly what the person had. endedBy: plugin | operator.
+model PermissionSuspension {
+  id               String         @id @default(cuid())
+  runtimeBindingId String
+  pluginId         String
+  ref              String
+  scopeId          String
+  identityId       String
+  permissions      String[]
+  reason           String
+  startedAt        DateTime       @default(now())
+  endsAt           DateTime?
+  endedAt          DateTime?
+  endedBy          String?
+  active           Boolean        @default(true)
+  updatedAt        DateTime       @updatedAt
+  binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  scope            BotProfile     @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  identity         WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@unique([runtimeBindingId, pluginId, ref])
+  @@index([runtimeBindingId, identityId, active], map: "PermissionSuspension_identity_active_idx")
+  @@index([runtimeBindingId, pluginId, scopeId, active], map: "PermissionSuspension_plugin_scope_active_idx")
 }
 
 /// Root changes made outside the account runtime (operator console, worker)

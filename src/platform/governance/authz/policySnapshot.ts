@@ -15,7 +15,11 @@ export interface PolicySnapshot {
   actorIsSubowner?: boolean | undefined;
   actorPermissionEffects: Array<'ALLOW' | 'DENY'>;
   rolePermissionEffects: Array<'ALLOW' | 'DENY'>;
+  /** Core API 0.3.77: plugin-recorded suspensions of this permission for the actor; any one denies it (never the owner or a subowner). */
+  actorPermissionSuspensions?: ReadonlyArray<{ pluginId: string; endsAt?: Date | string | undefined }> | undefined;
   allowCurrentManagedGroupMember?: boolean | undefined;
+  /** Core API 0.3.77: the entry point allows its permission by default (`permissionDefault: 'allow'`). */
+  permissionAllowedByDefault?: boolean | undefined;
   resourceVisibilityGrantsAccess?: boolean | undefined;
   targetWid?: string | undefined;
   targetRoles?: string[] | undefined;
@@ -84,12 +88,23 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
     });
   }
 
+  // A suspension never binds the owner or a subowner: the host refuses to record one for them, and one recorded
+  // before the person was appointed stops counting.
+  const suspensions = snapshot.actorIsOwner || snapshot.actorIsSubowner ? [] : snapshot.actorPermissionSuspensions ?? [];
+  if (suspensions.length > 0) {
+    const until = suspensionEnd(suspensions);
+    addReason(until ? `A plugin revoked ${snapshot.action} for this person until ${until}.` : `A plugin revoked ${snapshot.action} for this person.`, until
+      ? { key: 'core.guard.policyPermissionSuspendedUntil', params: { action: snapshot.action, until } }
+      : { key: 'core.guard.policyPermissionSuspended', params: { action: snapshot.action } });
+  }
+
   const hasAllow =
     snapshot.actorIsOwner ||
     snapshot.actorIsSubowner ||
     snapshot.actorPermissionEffects.includes('ALLOW') ||
     snapshot.rolePermissionEffects.includes('ALLOW') ||
     snapshot.resourceVisibilityGrantsAccess === true ||
+    snapshot.permissionAllowedByDefault === true ||
     (snapshot.allowCurrentManagedGroupMember === true && snapshot.currentManagedGroupMembershipOk === true);
 
   if (!hasAllow) {
@@ -117,3 +132,15 @@ export function evaluatePolicySnapshot(snapshot: PolicySnapshot): PolicyDecision
   };
 }
 
+
+/** When the last suspension ends, as "YYYY-MM-DD HH:mm UTC"; undefined while any of them lasts until restored. */
+function suspensionEnd(suspensions: ReadonlyArray<{ endsAt?: Date | string | undefined }>): string | undefined {
+  let latest = 0;
+  for (const suspension of suspensions) {
+    if (!suspension.endsAt) return undefined;
+    const time = new Date(suspension.endsAt).getTime();
+    if (Number.isNaN(time)) return undefined;
+    latest = Math.max(latest, time);
+  }
+  return new Date(latest).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+}

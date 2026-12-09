@@ -30,6 +30,11 @@ import { archivedPrivateContactLookup, persistedPrivateChatAliases } from '../tr
 import type { TransportAdapter } from '../transport/transportTypes';
 import { OWNER_ONBOARDING_DECISION_PURPOSE, OwnerManager } from '../governance/owners/ownerManager';
 import { PermissionManager } from '../governance/permissions/permissionManager';
+import {
+  PermissionSuspensionService,
+  pluginPermissionSuspensionsReader,
+  pluginSuspendablePermissionsReader
+} from '../governance/permissions/permissionSuspensionService';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
 import { createDurablePluginRemovalCoordinator } from '../pluginRuntime/manager/pluginRemovalState';
 import { pluginLoadPolicyFromConfig, pluginManagerOptionsFromConfig } from '../pluginRuntime/manager/pluginConfig';
@@ -150,6 +155,11 @@ async function main(): Promise<void> {
     bundledPlugins: BUNDLED_PLUGIN_SOURCES,
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
+  // Core API 0.3.77: plugins pause people's permissions; the loaded manifests say who owns each permission.
+  const permissionSuspensions = new PermissionSuspensionService({
+    manifests: () => pluginRuntime.plugins.map((plugin) => plugin.manifest),
+    ownerIdentityId: () => ownerManager.getOwnerIdentityId()
+  }, prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   for (const plugin of pluginRuntime.plugins) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), plugin.manifest.messageNamespace, plugin.manifest.defaultMessages);
   }
@@ -316,6 +326,8 @@ async function main(): Promise<void> {
       memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(pluginId, id)),
       currentMemberIdentityIdsForScope: freshScopeMembers,
       accessRestrictionsForScope: pluginAccessRestrictionsReader({ pluginId, restrictions: accessRestrictions, enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId) }),
+      permissionSuspensionsForScope: pluginPermissionSuspensionsReader({ pluginId, suspensions: permissionSuspensions, enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId) }),
+      suspendablePermissionsForScope: pluginSuspendablePermissionsReader({ suspensions: permissionSuspensions, enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId) }),
       privateTextReceipt: pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
       identityAccess: new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
       queue,
@@ -381,6 +393,7 @@ async function main(): Promise<void> {
     privateTextReceipt: pluginId => pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
     hostPollsFor,
     accessRestrictions,
+    permissionSuspensions,
     identityAccessFactory: (pluginId) => new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
     plugins: pluginRuntime.plugins,
     config: { ...config, WORKSPACE_CONNECTOR_DELIVERY_POLL_ENABLED: false },
@@ -399,6 +412,7 @@ async function main(): Promise<void> {
       audit: new PrismaAuditLogger(prisma),
       knownGroupSettings: knownGroupSettingsStore(prisma, config.RUNTIME_BINDING_ID),
       accessRestrictions,
+      permissionSuspensions,
       outbox,
       groups: groupManager,
       identityAddresses

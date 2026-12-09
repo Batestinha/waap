@@ -148,6 +148,15 @@ export interface CommandMetadata {
    */
   privateScopeAuthorization?: 'handler' | undefined;
   permission?: string | undefined;
+  /**
+   * Core API 0.3.77: who holds `permission` when nobody was granted it.
+   * - Absent: only those granted it (roles, exceptions, the owner and subowners, and current members where
+   *   allowCurrentManagedGroupMember says so).
+   * - 'allow': everyone the command's other rules let in. Declaring the permission then changes nothing until an
+   *   operator denies it to someone (an exception) or a plugin revokes it (`permission.suspend`). Use it to make a
+   *   command anyone may use deniable per person. Older hosts ignore it, so plugins using it need Core API ^0.3.77.
+   */
+  permissionDefault?: 'allow' | undefined;
   requiredAccessPlane?: AccessPlane | undefined;
   requiredPrincipal?: CommandPrincipal | readonly CommandPrincipal[] | undefined;
   requiresManagedGroup?: boolean | undefined;

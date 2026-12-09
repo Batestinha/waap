@@ -336,6 +336,28 @@ describe('hierarchical help catalog', () => {
 });
 
 describe('help availability', () => {
+  it('Core API 0.3.77: lists a command whose permission is held by default, unless the policy denies that person', async () => {
+    const commands = doasCommands().slice(0, 1);
+    commands[0]!.metadata.permissionDefault = 'allow';
+    commands[0]!.metadata.requiredBotCapabilities = [];
+    const denied = new Set<string>();
+    const explainPermission = vi.fn(async (input: { actorIdentityId?: string; permissionAllowedByDefault?: boolean }) => ({
+      allowed: input.permissionAllowedByDefault === true && !denied.has(input.actorIdentityId ?? ''),
+      reasons: []
+    }));
+    const context = availability({
+      catalog: { listManifests: () => [doasManifest()], enabledFor: async () => true, configFor: async () => ({}) },
+      accessPlanes: ['group_member'],
+      explainPermission,
+      botCapabilities: capabilities()
+    });
+
+    await expect(filterAvailableHelpCommands(commands, context)).resolves.toHaveLength(1);
+    expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({ permissionAllowedByDefault: true }));
+    denied.add('identity-member');
+    await expect(filterAvailableHelpCommands(commands, context)).resolves.toEqual([]);
+  });
+
   it('uses effective enablement, member config, permission, membership, and bot capabilities', async () => {
     const commands = doasCommands();
     commands[0]!.metadata.allowCurrentManagedGroupMemberConfigPath = 'member.enabled';

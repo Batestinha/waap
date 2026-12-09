@@ -105,7 +105,6 @@ function commandHarness() {
       .replace(/\{([^}]+)\}/g, (_, name: string) => String(params[name] ?? ''));
   registerPiwigoGalleryCommands(bindHostPluginJobs({
     router,
-    permissions: {} as never,
     config: {
       PIWIGO_GALLERY_DEFAULT_BASE_URL: 'https://gallery.example',
       TOPOMARE_OIDC_ISSUER: 'https://id.example/realms/topomare',
