@@ -1,7 +1,7 @@
 # WhatsApp Private Probes Compatibility Matrix
 
-The live monitor checks no private WhatsApp Web operation. Bots stopped running WhatsApp Web on 12-06: every transport operation runs on whatsmeow or Baileys, and group-history eligibility (`group.historyBundle.check`) moved to Baileys' own rollout and group-mode check. The table still records the probes, which the console viewer can run and which `npm run probes:check` re-tests. Direct calls into WhatsApp Web internals belong under `src/platform/transport/privateProbes/`.
-Community group link and unlink are not private probes: they are stable Baileys-owned operations and must not route through whatsmeow or WhatsApp Web.
+The live monitor checks no private WhatsApp Web operation. Bots stopped running WhatsApp Web on 12-06, and WABP runs on whatsmeow only since Baileys was removed on 12-09: every transport operation runs on whatsmeow, including group-history eligibility (`group.historyBundle.check`). The table still records the probes, which the console viewer can run and which `npm run probes:check` re-tests. Direct calls into WhatsApp Web internals belong under `src/platform/transport/privateProbes/`.
+Community group link and unlink are not private probes: they are stable whatsmeow operations and must not route through WhatsApp Web.
 
 WABP has used whatsapp-web.js 1.34.8 since 2026-11-26. The "Last confirmed" columns below record the last manual confirmation, which predates that update; the status checks re-test each probe against the running build.
 
@@ -18,7 +18,7 @@ PROBES_ALLOW_MUTATION=1 PROBES_MUTATING_GROUP_ID=120000000000000000@g.us npm run
 ```
 
 `PROBES_MUTATING_RESET_INVITE=1` additionally exercises invite-link reset and will invalidate the target group's current invite link.
-`PROBES_MUTATING_HISTORY_PARTICIPANT_WIDS=user@c.us,...` exercises the native add-with-history action. WA-JS adds members or sends a recipient-specific invitation, and Baileys shares recent history with confirmed new members when the group qualifies.
+`PROBES_MUTATING_HISTORY_PARTICIPANT_WIDS=user@c.us,...` exercises the native add-with-history action. WA-JS adds members or sends a recipient-specific invitation, and whatsmeow shares recent history with confirmed new members when the group qualifies.
 
 | Probe id | Risk | Internal modules / globals | Last confirmed whatsapp-web.js | Last confirmed WhatsApp Web build | Test requirements | Verification / fallback | Known failure modes |
 | --- | --- | --- | --- | --- | --- | --- | --- |

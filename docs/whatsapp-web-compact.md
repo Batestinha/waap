@@ -188,7 +188,7 @@ land on another control.
 
 The console checks the published Web build hourly. It reruns live journeys
 daily and on viewer or Web build changes, and the offline suites daily and on
-image or Web build changes. Offline checks cover installed Baileys and whatsapp-web.js patches, the compiled
+image or Web build changes. Offline checks cover installed whatsapp-web.js patches, the compiled
 whatsmeow daemon and vendored package tests, the platform adapters and private
 probe fixtures, and Chromium viewer interactions. Live probe checks report
 capability availability.
