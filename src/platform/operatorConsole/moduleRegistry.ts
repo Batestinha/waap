@@ -26,7 +26,7 @@ export interface OperatorConsoleModuleRouteDeps {
   primaryDeviceOnboarding?: PrimaryDeviceOnboardingService | null | undefined;
   /** The device's own page and the steps an operator asks of it; null when this install has no primary device. */
   primaryDevice?: PrimaryDeviceManagementService | null | undefined;
-  /** The modem and eSIM card that hold the bots' numbers; null when this install has no telephony sidecar. */
+  /** The bots' numbers in Dovecote, the telephony platform; null when this install has no Dovecote. */
   telephony?: TelephonyManagementService | null | undefined;
 }
 

@@ -40,16 +40,18 @@ const FAILURE_RULES: Record<string, { category: NotificationCategory; domain: Op
   'security.authentication.failed': { category: 'security-problems', domain: 'security', title: 'Authentication failed' }
 };
 
-/** The telephony sidecar's warnings (ops/telephony), audited by TelephonyManagementService as `telephony.event.<kind>`. */
+/** Dovecote's warnings about the console's numbers, audited by TelephonyManagementService as `telephony.event.<kind>`. */
 const TELEPHONY_TITLES: Record<string, string> = {
-  'unsolicited-code': 'WhatsApp code nobody here asked for',
+  'unsolicited-code': 'A code nobody here asked for',
   'retention-failed': 'A number may lapse: its carrier activity failed',
   'retention-unproven': 'Carrier activity ran but nothing proves it counted',
   'balance-low': 'A number\'s balance is low',
   'top-up-due': 'A number needs a top-up',
   'expiry-near': 'A number\'s validity ends soon',
   'modem-missing': 'The telephony modem is missing',
-  'card-missing': 'The eSIM card does not answer'
+  'card-missing': 'The eSIM card does not answer',
+  'profile-missing': 'A number\'s profile left the eSIM card',
+  'retention-reminder': 'A number in a phone needs activity'
 };
 
 export function classifyNotificationAudit(event: AuditEventRecord): {

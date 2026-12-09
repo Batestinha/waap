@@ -1,9 +1,9 @@
 import type { Tone } from '../../components/modern';
 import type {
-  Call, CarrierRule, CarrierRuleBody, Hello, Message, Profile, QualifyingEvent, RetentionTarget, TelephonyEvent
+  Call, CarrierRule, Hello, LastActivity, Lifecycle, Message, Profile, TelephonyEvent
 } from '../../../../../../../packages/telephony-protocol/src';
 
-export type { Call, CarrierRule, CarrierRuleBody, Hello, Message, Profile, QualifyingEvent, RetentionTarget, TelephonyEvent };
+export type { Call, CarrierRule, Hello, LastActivity, Lifecycle, Message, Profile, TelephonyEvent };
 
 /** Client copy of the console's telephony view (telephonyManagement.ts). */
 export const TELEPHONY_API = '/api/v1/telephony';
@@ -29,28 +29,38 @@ export function isTelephonyStatusView(value: unknown): value is TelephonyStatusV
   return typeof value === 'object' && value !== null && typeof (value as { available?: unknown }).available === 'boolean';
 }
 
-export const EVENT_NAMES: Record<QualifyingEvent, string> = {
-  call: 'A call', sms: 'An SMS', ussd: 'A USSD request', data: 'Mobile data', topup: 'A top-up'
-};
-
-export const PROOF_NAMES: Record<CarrierRuleBody['proof'], string> = {
-  'balance-drop': 'The balance went down',
-  'charge-sms': 'The carrier sent a charge SMS',
-  'event-completed': 'The event completed',
-  none: 'Nothing (warn that it is unproven)'
+export const EVENT_NAMES: Record<LastActivity, string> = {
+  call: 'A call',
+  sms: 'An SMS',
+  ussd: 'A USSD request',
+  data: 'Mobile data',
+  topup: 'A top-up',
+  'incoming-sms': 'An SMS it received',
+  reported: 'Use in its phone (reported)'
 };
 
 export const HOLDER_NAMES: Record<NonNullable<Hello['holder']>, string> = {
-  registration: 'Receiving a WhatsApp code',
+  registration: 'Receiving a code',
   check: 'Checking a number',
+  send: 'Sending an SMS',
   retention: 'Keeping a number alive',
   download: 'Changing the card',
   home: 'Returning to the home number'
 };
 
-/** The profile as rows and notifications name it. */
+/** Where a number stands in Dovecote; null for an active number on the card, which needs no word. */
+export function lifecycleState(profile: Pick<Profile, 'lifecycle' | 'onCard'>): { tone: Tone; text: string } | null {
+  switch (profile.lifecycle) {
+    case 'leaving': return { tone: 'info', text: 'Moving to a phone' };
+    case 'out': return { tone: 'info', text: 'In a phone' };
+    case 'discarded': return { tone: 'neutral', text: 'Discarded' };
+    default: return profile.onCard ? null : { tone: 'warning', text: 'Not on the card' };
+  }
+}
+
+/** The number as rows and notifications name it. */
 export function profileTitle(profile: TelephonyProfileView): string {
-  return profile.account?.displayName ?? profile.nickname ?? profile.phoneNumber ?? `Profile …${profile.iccidTail}`;
+  return profile.account?.displayName ?? profile.label ?? profile.nickname ?? profile.phoneNumber ?? `Number …${profile.iccidTail}`;
 }
 
 export function retentionState(profile: TelephonyProfileView): { tone: Tone; text: string } {
@@ -78,25 +88,4 @@ export function modemTone(hello: Hello | undefined): Tone {
 
 export function money(amount: number | null | undefined): string | null {
   return amount === null || amount === undefined ? null : amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-/** A new carrier rule: every value is the operator's to set; nothing here is a carrier's term. */
-export function blankRule(): CarrierRuleBody {
-  return {
-    name: '',
-    status: 'unconfirmed',
-    source: '',
-    inactivityDays: 60,
-    marginDays: 15,
-    visitEveryDays: 7,
-    qualifyingEvents: ['call'],
-    call: { minConnectedSeconds: 30, answerTimeoutSeconds: 45, target: { kind: 'configured-default' } },
-    sms: null,
-    ussd: { balanceCode: null, balanceRegex: null, validityRegex: null, ownNumberCode: null },
-    data: null,
-    chargeSms: { senders: [], regex: null },
-    proof: 'event-completed',
-    lowBalance: null,
-    topUp: null
-  };
 }

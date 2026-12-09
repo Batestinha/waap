@@ -160,7 +160,7 @@ function fallbackPagePath(id: string): string {
   return `/pages/${encodeURIComponent(id)}`;
 }
 
-/** `primaryDevice` / `telephony`: this install has a primary device / a telephony sidecar, so its page is listed. */
+/** `primaryDevice` / `telephony`: this install has a primary device / Dovecote (the telephony platform), so its page is listed. */
 export function createDefaultOperatorConsoleModules(options: { primaryDevice?: boolean; telephony?: boolean } = {}): OperatorConsoleModule[] {
   return [
     overviewModule(),

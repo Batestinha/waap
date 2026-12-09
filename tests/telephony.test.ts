@@ -1,20 +1,23 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { carrierRuleBodySchema, type CarrierRuleBody } from '../packages/telephony-protocol/src';
+import { parseConsumers, type Consumer } from './fixtures/telephony/service/src/consumers';
 import { createTelephonyServer, listen } from './fixtures/telephony/service/src/server';
 import { DEFAULT_CONFIG, TelephonyService } from './fixtures/telephony/service/src/service';
 import { StateStore } from './fixtures/telephony/service/src/store';
 import { deliverPdu, FakeCard, FakeModem } from './fixtures/telephony/service/test/fakes';
-import { TelephonyClient, TelephonyRequestError, TelephonyUnavailableError } from '../src/platform/telephony/client';
+import { TelephonyClient, TelephonyRequestError, TelephonyUnavailableError, WHATSAPP_CODE } from '../src/platform/telephony/client';
 import { TelephonyManagementService } from '../src/platform/operatorConsole/telephonyManagement';
 import { classifyNotificationAudit } from '../src/platform/operatorConsole/notificationPolicy';
 import { notificationSourceFromAudit } from '../src/platform/operatorConsole/notificationCenterService';
 
 const A = '8935101000000000011';
 const B = '8935101000000000022';
+const NUMBER_A = '351930000001';
 const NUMBER_B = '351930000002';
+const FIXTURE = path.join(__dirname, 'fixtures/telephony');
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -30,30 +33,49 @@ function rule(patch: Partial<CarrierRuleBody> = {}): CarrierRuleBody {
   });
 }
 
+/** As Dovecote's install names them: its admin, and the console as the owner of the bots' numbers, watching for WhatsApp's codes. */
+const CONSUMERS = parseConsumers({
+  consumers: {
+    me: { role: 'admin' },
+    wabp: { role: 'consumer', watch: [WHATSAPP_CODE], maxLeases: 4 }
+  }
+});
+
 /**
- * The real telephony service (Batestinha/telephony, copied into tests/fixtures/telephony) on a Unix socket, with the
- * scripted modem and card of its own tests.
+ * Dovecote, the telephony platform (Batestinha/dovecote, copied into tests/fixtures/telephony), with the scripted
+ * modem and card of its own tests and a socket per consumer. Its admin numbers both profiles and gives B to `wabp`;
+ * the console speaks only on wabp's socket. `active` is the profile the card starts with enabled.
  */
-async function sidecar(): Promise<{ socket: string; modem: FakeModem; dir: string }> {
-  const dir = mkdtempSync(path.join(tmpdir(), 'wabp-telephony-console-'));
+async function dovecote(active: 'A' | 'B' = 'A'): Promise<{ socket: string; modem: FakeModem; service: TelephonyService; wabp: Consumer; a: string; b: string }> {
+  const dir = mkdtempSync(path.join(tmpdir(), 'wabp-dovecote-console-'));
   const card = new FakeCard();
-  card.add(A, true, 'UZO');
-  card.add(B, false, 'Lyca');
+  card.add(A, active === 'A', 'UZO');
+  card.add(B, active === 'B', 'Lyca');
   const modem = new FakeModem(card);
   const service = new TelephonyService(new StateStore(path.join(dir, 'state.json'), path.join(dir, 'journal.log')), card, async () => modem, {
     ...DEFAULT_CONFIG, revision: 'test', retentionTarget: '351919999999', tickMs: 1e9, statusEveryMs: 1e9, homeDelayMs: 1e9,
-    simTimeoutMs: 200, attachTimeoutMs: 500, reconnectMs: 1e9, pollMs: 10, secondMs: 5
+    simTimeoutMs: 200, attachTimeoutMs: 500, reconnectMs: 1e9, pollMs: 10, secondMs: 5, consumers: CONSUMERS
   });
-  const server = createTelephonyServer(service);
-  const socket = path.join(dir, 'telephony.sock');
-  await listen(server, socket);
+  const sockets: Record<string, string> = {};
+  for (const consumer of CONSUMERS) {
+    mkdirSync(path.join(dir, consumer.name));
+    sockets[consumer.name] = path.join(dir, consumer.name, 'telephony.sock');
+    const server = createTelephonyServer(service, consumer);
+    await listen(server, sockets[consumer.name]!);
+    cleanups.push(() => server.close());
+  }
   await service.start({ seed: rule() });
   cleanups.push(() => {
     service.stop();
-    server.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  return { socket, modem, dir };
+  // Dovecote's admin (`dovecote set` on the host) numbers the profiles and gives B to the console.
+  const profiles = service.profiles(CONSUMERS.find((c) => c.name === 'me')!);
+  const a = profiles.find((p) => p.iccidTail === A.slice(-4))!.id;
+  const b = profiles.find((p) => p.iccidTail === B.slice(-4))!.id;
+  service.patchProfile(a, { number: NUMBER_A, updatedBy: 'test' });
+  service.patchProfile(b, { number: NUMBER_B, carrier: 'seed', owner: 'wabp', updatedBy: 'test' });
+  return { socket: sockets.wabp!, modem, service, wabp: CONSUMERS.find((c) => c.name === 'wabp')!, a, b };
 }
 
 async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean): Promise<T> {
@@ -91,78 +113,85 @@ describe('TelephonyClient', () => {
     expect(TelephonyClient.fromEnv({ WABP_TELEPHONY_SOCKET: '/run/wabp-telephony/telephony.sock' })).toBeInstanceOf(TelephonyClient);
   });
 
-  it('says the sidecar does not answer when its socket is missing', async () => {
+  it('says Dovecote does not answer when its socket is missing', async () => {
     await expect(new TelephonyClient('/nonexistent/telephony.sock').hello()).rejects.toBeInstanceOf(TelephonyUnavailableError);
   });
 
-  it('takes a registration lease on the real sidecar and collects WhatsApp\'s code once', async () => {
-    const { socket, modem } = await sidecar();
+  it('asks for the same WhatsApp code that Dovecote watches the console\'s numbers for', () => {
+    const file = JSON.parse(readFileSync(path.join(FIXTURE, 'deploy/topomare/consumers.json'), 'utf8'));
+    expect(parseConsumers(file).find((c) => c.name === 'wabp')!.watch).toEqual([WHATSAPP_CODE]);
+  });
+
+  it('sees only its own numbers, and takes a registration lease that collects WhatsApp\'s code once', async () => {
+    const { socket, modem } = await dovecote();
     const client = new TelephonyClient(socket);
     const hello = await client.hello();
-    expect(hello.modem.present).toBe(true);
-    const profile = (await client.profiles()).find((p) => p.iccidTail === B.slice(-4))!;
-    await client.patchProfile(profile.id, { number: NUMBER_B, updatedBy: 'test' });
-    await expect(client.requestLease('351910101010', 'registration')).rejects.toMatchObject({ status: 404, code: 'not-on-card' });
-    const lease = await client.requestLease(NUMBER_B, 'registration', 35 * 60_000);
+    expect(hello).toMatchObject({ protocols: [2], consumer: { name: 'wabp', role: 'consumer' }, card: { profiles: 1, freeBytes: null } });
+    expect((await client.profiles()).map((p) => p.number)).toEqual([NUMBER_B]);
+    // A number Dovecote did not give the console is as unknown as one not on the card: onboarding asks a person.
+    await expect(client.requestLease({ number: NUMBER_A, purpose: 'WhatsApp registration', expect: WHATSAPP_CODE }))
+      .rejects.toMatchObject({ status: 404, code: 'not-on-card' });
+    const lease = await client.requestLease({ number: NUMBER_B, purpose: 'WhatsApp registration', expect: WHATSAPP_CODE, ttlMs: 35 * 60_000 });
+    expect(lease.expectsCode).toBe(true);
     await until(() => client.lease(lease.id), (l) => l.state === 'ready');
-    modem.deliver(deliverPdu({ sender: 'WhatsApp', alphanumeric: true, text: 'Your WhatsApp code: 123-456' }));
+    // A carrier's SMS with digits is not WhatsApp's code.
+    modem.deliver(deliverPdu({ sender: 'Lyca', alphanumeric: true, text: 'Carregamento de 10,00 EUR. Ref 482913' }));
+    modem.deliver(deliverPdu({ sender: 'WhatsApp', alphanumeric: true, text: 'O seu código do WhatsApp: 123-456', ucs2: true }));
     await until(() => client.lease(lease.id), (l) => l.codeWaiting);
     expect((await client.leaseCode(lease.id)).code).toBe('123456');
     expect((await client.leaseCode(lease.id))).toMatchObject({ code: null, collected: true });
     expect((await client.releaseLease(lease.id)).state).toBe('released');
+    const sms = await client.messages();
+    expect(sms.find((m) => m.sender === 'WhatsApp')).toMatchObject({ kind: 'code' });
+    expect(JSON.stringify(sms)).not.toContain('123-456');
   });
 });
 
 describe('TelephonyManagementService', () => {
-  it('shows profiles with the console\'s account for their number', async () => {
-    const { socket } = await sidecar();
+  it('shows the console\'s numbers with its account for each, and changes only an owner\'s fields', async () => {
+    const { socket, b } = await dovecote();
     const { service, audits } = management(new TelephonyClient(socket));
     const before = await service.status();
-    const b = before.profiles!.find((p) => p.iccidTail === B.slice(-4))!;
-    const patched = await service.patchProfile(b.id, { phoneNumber: '+351 930 000 002', carrier: 'seed' });
-    expect(patched).toMatchObject({ number: NUMBER_B, phoneNumber: `+${NUMBER_B}`, account: { whatsAppAccountId: 'account-b', displayName: 'Bot B' } });
-    expect(audits).toEqual([{ action: 'operator_console.telephony.profile_updated', targetJson: { profileId: b.id }, metadataJson: { fields: ['phoneNumber', 'carrier'] } }]);
-    const status = await service.status();
-    expect(status).toMatchObject({ available: true, reachable: true });
-    expect(status.carriers?.map((c) => c.id)).toEqual(['seed']);
-    await expect(service.patchProfile(b.id, { phoneNumber: 'abc' })).rejects.toMatchObject({ statusCode: 400 });
+    expect(before).toMatchObject({ available: true, reachable: true });
+    expect(before.profiles!.map((p) => p.id)).toEqual([b]);
+    expect(before.profiles![0]).toMatchObject({ number: NUMBER_B, phoneNumber: `+${NUMBER_B}`, owner: 'wabp', account: { whatsAppAccountId: 'account-b', displayName: 'Bot B' } });
+    expect(before.carriers?.map((c) => c.id)).toEqual(['seed']);
+    const patched = await service.patchProfile(b, { label: 'Bot B\'s number', note: 'Bought 2026-12', collectEveryHours: 12 });
+    expect(patched).toMatchObject({ label: 'Bot B\'s number', note: 'Bought 2026-12', collectEveryHours: 12, account: { displayName: 'Bot B' } });
+    expect(audits).toEqual([{ action: 'operator_console.telephony.profile_updated', targetJson: { profileId: b }, metadataJson: { fields: ['label', 'note', 'collectEveryHours'] } }]);
+    expect(await service.patchProfile(b, { label: null })).toMatchObject({ label: null, note: 'Bought 2026-12' });
+    // The number, its carrier rule and the rest are Dovecote's admin's.
+    await expect(service.patchProfile(b, { phoneNumber: '+351 930 000 009' })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.patchProfile(b, { carrier: 'seed' })).rejects.toMatchObject({ statusCode: 400 });
   });
 
-  it('saves carrier rules with their change audited, and names an invalid field', async () => {
-    const { socket } = await sidecar();
+  it('reports a number in a phone as used there, and only then', async () => {
+    const { socket, service: dovecoteService, wabp, b } = await dovecote();
     const { service, audits } = management(new TelephonyClient(socket));
-    await expect(service.putCarrier('seed', { rule: { ...rule(), marginDays: 90 } })).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('marginDays') });
-    const saved = await service.putCarrier('seed', { rule: rule({ inactivityDays: 90, status: 'confirmed' }) });
-    expect(saved).toMatchObject({ origin: 'edited', version: 2 });
-    expect(audits[0]).toMatchObject({
-      action: 'operator_console.telephony.carrier_rule_saved',
-      metadataJson: { version: 2, before: expect.objectContaining({ inactivityDays: 60 }), after: expect.objectContaining({ inactivityDays: 90 }) }
-    });
+    await expect(service.reportActivity(b)).rejects.toMatchObject({ statusCode: 409 });
+    await dovecoteService.changeLifecycle(wabp, b, { action: 'take-out', updatedBy: 'test' });
+    await dovecoteService.changeLifecycle(wabp, b, { action: 'taken-out', iccidTail: B.slice(-4), updatedBy: 'test' });
+    const reported = await service.reportActivity(b);
+    expect(reported).toMatchObject({ lifecycle: 'out', onCard: false, lastQualifyingEvent: 'reported' });
+    expect(audits.map((a) => a.action)).toEqual(['operator_console.telephony.activity_reported']);
   });
 
-  it('never audits or returns an activation code', async () => {
-    const { socket } = await sidecar();
-    const { service, audits } = management(new TelephonyClient(socket));
-    const download = await service.download({ activationCode: 'LPA:1$smdp.example.com$SECRET-ID', phoneNumber: '+351 960 000 003', carrier: 'seed' });
-    await until(() => service.downloadState(download.id), (d) => d.state === 'done');
-    expect(JSON.stringify(audits)).not.toContain('SECRET');
-    expect(JSON.stringify(download)).not.toContain('SECRET');
-    await expect(service.download({ activationCode: 'not a code' })).rejects.toMatchObject({ statusCode: 400 });
-  });
-
-  it('turns warnings into audit rows once, also after the sidecar\'s state was replaced', async () => {
-    const first = await sidecar();
+  it('turns warnings about its numbers into audit rows once, also after Dovecote\'s state was replaced', async () => {
+    const first = await dovecote('B');
     const client = new TelephonyClient(first.socket);
     const { service, audits, settings } = management(client);
     first.modem.deliver(deliverPdu({ sender: 'WhatsApp', alphanumeric: true, text: 'Your WhatsApp code: 999-111' }));
     await until(() => client.events(0), (events) => events.some((e) => e.kind === 'unsolicited-code'));
     expect(await service.collectEvents()).toBe(1);
-    expect(audits[0]).toMatchObject({ action: 'telephony.event.unsolicited-code', metadataJson: { severity: 'critical' } });
+    expect(audits[0]).toMatchObject({
+      action: 'telephony.event.unsolicited-code', targetJson: { profileId: first.b, label: 'Bot B' },
+      metadataJson: { severity: 'critical', message: expect.stringContaining('A code for WhatsApp reached') }
+    });
     expect(JSON.stringify(audits)).not.toContain('999');
     expect(await service.collectEvents()).toBe(0);
 
-    // A new sidecar state: its events count from 1 again.
-    const second = await sidecar();
+    // A new Dovecote state: its events count from 1 again.
+    const second = await dovecote('B');
     const { service: again, audits: newAudits } = management(new TelephonyClient(second.socket), settings);
     second.modem.deliver(deliverPdu({ sender: 'WhatsApp', alphanumeric: true, text: 'Your WhatsApp code: 222-333' }));
     await until(() => new TelephonyClient(second.socket).events(0), (events) => events.some((e) => e.kind === 'unsolicited-code'));
@@ -170,29 +199,46 @@ describe('TelephonyManagementService', () => {
     expect(newAudits.map((a) => a.action)).toEqual(['telephony.event.unsolicited-code']);
   });
 
-  it('says so when the sidecar does not answer', async () => {
-    const { service } = management(new TelephonyClient('/nonexistent/telephony.sock'));
-    expect(await service.status()).toMatchObject({ available: true, reachable: false, problem: expect.stringContaining('does not answer') });
-    await expect(service.runRetention('p0123456789ab', {})).rejects.toMatchObject({ statusCode: 503 });
+  it('never hears of a code that reached a number Dovecote did not give it', async () => {
+    const { socket, modem } = await dovecote('A');
+    const client = new TelephonyClient(socket);
+    const { service } = management(client);
+    modem.deliver(deliverPdu({ sender: 'WhatsApp', alphanumeric: true, text: 'Your WhatsApp code: 999-111' }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await client.messages()).toEqual([]);
+    expect(await service.collectEvents()).toBe(0);
   });
 
-  it('maps sidecar refusals to console errors', () => {
-    expect(new TelephonyRequestError(409, 'carrier-in-use', 'A profile still uses this carrier rule.').status).toBe(409);
+  it('says so when Dovecote does not answer', async () => {
+    const { service } = management(new TelephonyClient('/nonexistent/telephony.sock'));
+    expect(await service.status()).toMatchObject({ available: true, reachable: false, problem: expect.stringContaining('Dovecote does not answer') });
+    await expect(service.patchProfile('p0123456789ab', { label: 'x' })).rejects.toMatchObject({ statusCode: 503 });
+  });
+
+  it('maps Dovecote\'s refusals to console errors', () => {
+    expect(new TelephonyRequestError(409, 'lifecycle', 'The number is active.').status).toBe(409);
   });
 });
 
 describe('telephony notifications', () => {
-  it('raise telephony warnings in their own category, with the sidecar\'s text and page', () => {
+  it('raise Dovecote\'s warnings in their own category, with its text and page', () => {
     const event = {
       id: 'audit-1', action: 'telephony.event.unsolicited-code', createdAt: new Date('2026-12-07T02:00:00Z'),
       targetJson: { profileId: 'p0123456789ab', label: 'Bot B' },
-      metadataJson: { severity: 'critical', message: 'A WhatsApp verification code reached Bot B while no registration was running here.' }
+      metadataJson: { severity: 'critical', message: 'A code for WhatsApp reached Bot B while no lease waited for it: someone may be using this number elsewhere.' }
     } as never;
     expect(classifyNotificationAudit(event)).toMatchObject({ category: 'telephony-problems', severity: 'critical', problem: false, targetLabel: 'Bot B' });
     expect(notificationSourceFromAudit(event)).toMatchObject({
-      category: 'telephony-problems', severity: 'critical', title: 'WhatsApp code nobody here asked for',
-      detail: 'A WhatsApp verification code reached Bot B while no registration was running here.',
+      category: 'telephony-problems', severity: 'critical', title: 'A code nobody here asked for',
+      detail: 'A code for WhatsApp reached Bot B while no lease waited for it: someone may be using this number elsewhere.',
       actions: [{ kind: 'navigate', path: '/operations/telephony' }]
     });
+  });
+
+  it('name every warning Dovecote raises', () => {
+    for (const kind of ['retention-failed', 'retention-unproven', 'balance-low', 'top-up-due', 'expiry-near', 'modem-missing', 'card-missing', 'profile-missing', 'retention-reminder']) {
+      const title = classifyNotificationAudit({ id: kind, action: `telephony.event.${kind}`, createdAt: new Date(), targetJson: {}, metadataJson: { severity: 'warning' } } as never)?.title;
+      expect(title, kind).not.toBe('Telephony needs attention');
+    }
   });
 });

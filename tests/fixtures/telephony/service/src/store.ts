@@ -9,23 +9,29 @@ import {
   carrierRuleSchema,
   consumerNameSchema,
   eventSchema,
+  labelSchema,
+  lastActivitySchema,
+  lifecycleSchema,
   messageSchema,
+  noteSchema,
   networkSchema,
   numberSchema,
   profileIdSchema,
-  qualifyingEventSchema,
   redactNumbers,
   ruleOverridesSchema,
-  type CarrierRule,
   type CarrierRuleBody,
+  type CarrierRule,
   type TelephonyEvent
 } from '../../protocol/src';
 
 /**
  * The sidecar's memory between restarts, one JSON file in the state volume, written whole and
  * renamed into place. It holds what the card cannot tell: which number each profile carries, the
- * carrier rules, retention history, recent SMS (codes masked) and calls, and events. The ICCIDs are
- * here and nowhere else the API reaches.
+ * carrier rules, retention history, recent SMS (codes masked, unless the number's owner keeps full bodies) and
+ * calls, and events. The ICCIDs are here and nowhere else the API reaches.
+ *
+ * A record is a number more than a profile: it outlives its profile when the number is taken out to a phone,
+ * discarded, or its profile goes missing (`onCard` false), and a new profile for the same number can take its place.
  */
 
 const storedProfileSchema = z.object({
@@ -45,7 +51,7 @@ const storedProfileSchema = z.object({
   balance: balanceSchema.nullable(),
   validUntil: z.string().nullable(),
   lastQualifyingAt: z.string().datetime().nullable(),
-  lastQualifyingEvent: qualifyingEventSchema.nullable(),
+  lastQualifyingEvent: lastActivitySchema.nullable(),
   lastTopUpAt: z.string().datetime().nullable(),
   retentionFailures: z.number().int().min(0),
   lastRetentionTryAt: z.string().datetime().nullable(),
@@ -53,12 +59,25 @@ const storedProfileSchema = z.object({
   /** When each warning was last raised, so a daily check does not repeat it every visit. */
   warnedAt: z.record(z.string(), z.string().datetime()),
   /** The consumer that owns the number (protocol 2), or null: only admins see and use it. */
-  owner: consumerNameSchema.nullable().default(null)
+  owner: consumerNameSchema.nullable().default(null),
+  label: labelSchema.nullable().default(null),
+  note: noteSchema.nullable().default(null),
+  lifecycle: lifecycleSchema.default('active'),
+  /** When the lifecycle last changed. */
+  lifecycleAt: z.string().datetime().nullable().default(null),
+  onCard: z.boolean().default(true),
+  collectEveryHours: z.number().int().min(1).max(168).nullable().default(null),
+  lastCollectedAt: z.string().datetime().nullable().default(null)
 });
 export type StoredProfile = z.infer<typeof storedProfileSchema>;
 
-/** As protocol 1's message, plus `code`: an SMS that carried another code than WhatsApp's (masked too). */
-const storedMessageSchema = messageSchema.extend({ kind: z.enum(['whatsapp-code', 'code', 'carrier', 'other']) }).strict();
+/**
+ * A message as the protocol shows it, plus `fullBody`: the text unmasked, kept only when the number's owner keeps full
+ * bodies (consumers.ts), and shown only to it.
+ */
+const storedMessageSchema = messageSchema.extend({
+  fullBody: z.string().max(2000).nullable().default(null)
+}).strict();
 export type StoredMessage = z.infer<typeof storedMessageSchema>;
 
 const stateSchema = z.object({
@@ -106,7 +125,14 @@ export function newProfile(iccid: string, now: Date): StoredProfile {
     lastRetentionTryAt: null,
     retentionDetail: null,
     warnedAt: {},
-    owner: null
+    owner: null,
+    label: null,
+    note: null,
+    lifecycle: 'active',
+    lifecycleAt: null,
+    onCard: true,
+    collectEveryHours: null,
+    lastCollectedAt: null
   };
 }
 
@@ -176,6 +202,7 @@ export class StateStore {
     return this.state.profiles.find((p) => sameIccid(p.iccid, iccid));
   }
 
+  /** The record that carries a number, whatever its lifecycle (a number is never carried twice). */
   profileByNumber(number: string): StoredProfile | undefined {
     return this.state.profiles.find((p) => p.number === number);
   }

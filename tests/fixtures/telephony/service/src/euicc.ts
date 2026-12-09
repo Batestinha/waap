@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { sameIccid } from './store';
 
 /**
  * The eSIM card (an eUICC such as the 9eSIM): its profiles, and switching between them. Driven by
@@ -6,6 +7,9 @@ import { execFile } from 'node:child_process';
  * backend by default (tested on the EC25 family), the AT backend (`AT+CCHO`/`AT+CGLA`) as the
  * alternative. lpac prints JSON lines; the last one, `{"type":"lpa", "payload":{code, message, data}}`,
  * is the result.
+ *
+ * A modem with an ordinary SIM instead (a caller's, DOVECOTE_APDU=none) gets `PhysicalSim`: the same interface,
+ * one profile.
  */
 
 export interface CardProfile {
@@ -39,6 +43,46 @@ export class EuiccError extends Error {
   constructor(message: string, readonly code: number | null = null) {
     super(message);
     this.name = 'EuiccError';
+  }
+}
+
+/**
+ * An ordinary SIM in the modem's slot, for a modem with no eSIM card: one profile, always enabled, which nothing
+ * switches, downloads or deletes. The service keeps its nickname. Its ICCID is the modem's to read, so the service
+ * passes the reader in.
+ */
+export class PhysicalSim implements Euicc {
+  constructor(private readonly readIccid: () => Promise<string | null>) {}
+
+  async info(): Promise<CardInfo> {
+    return { eid: null, freeBytes: null };
+  }
+
+  async list(): Promise<CardProfile[]> {
+    const iccid = await this.readIccid();
+    if (!iccid) throw new EuiccError('No SIM answers in the modem.');
+    return [{ iccid, enabled: true, nickname: null, serviceProvider: null, name: null, profileClass: null }];
+  }
+
+  async enable(iccid: string): Promise<void> {
+    const current = await this.readIccid();
+    if (!current || !sameIccid(current, iccid)) throw new EuiccError('An ordinary SIM cannot be switched: change it in the modem.');
+  }
+
+  async nickname(): Promise<void> {
+    // Kept by the service: an ordinary SIM has nowhere to store one.
+  }
+
+  async remove(): Promise<void> {
+    throw new EuiccError('An ordinary SIM cannot be deleted: take it out of the modem.');
+  }
+
+  async download(): Promise<void> {
+    throw new EuiccError('This modem holds an ordinary SIM, not an eSIM card: nothing can be downloaded to it.');
+  }
+
+  async processNotifications(): Promise<void> {
+    // An ordinary SIM has no notifications to send.
   }
 }
 
