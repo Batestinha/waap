@@ -1109,11 +1109,11 @@ describe('createTransportRouter', () => {
     await transport.stop();
   });
 
-  it('routes creator-only community subgroup candidate creation exclusively to Baileys without re-projecting IAS evidence', async () => {
-    const stablePrimary = new RecordingTransport('whatsmeow@mock');
-    const baileysOwner = new RecordingTransport('baileys@mock');
+  it('routes creator-only community subgroup candidate creation exclusively to whatsmeow without re-projecting IAS evidence', async () => {
+    const whatsmeowOwner = new RecordingTransport('whatsmeow@mock');
+    const baileys = new RecordingTransport('baileys@mock');
     const resolveGroupParticipantAddress = vi.fn(async (wid: string, providerId: TransportProviderRuntimeId) =>
-      providerId === 'baileys' && wid === 'member@lid' ? 'member@s.whatsapp.net' : wid
+      providerId === 'whatsmeow' && wid === 'member@lid' ? 'member@s.whatsapp.net' : wid
     );
     const resolveDeliveryAddress = vi.fn(async (wid: string) => wid);
     const creatorEvidence = participantEvidence({
@@ -1124,13 +1124,13 @@ describe('createTransportRouter', () => {
     const transport = createPlatformTransportRouter([
       {
         id: 'whatsmeow',
-        adapter: stablePrimary,
+        adapter: whatsmeowOwner,
         capabilities: transportCapabilitySet(['start', 'stop', 'createCommunitySubgroupCandidate']),
         eventMode: 'full'
       },
       {
         id: 'baileys',
-        adapter: baileysOwner,
+        adapter: baileys,
         capabilities: transportCapabilitySet(['start', 'stop', 'createCommunitySubgroupCandidate']),
         eventMode: 'silent'
       }
@@ -1157,10 +1157,10 @@ describe('createTransportRouter', () => {
 
     expect(resolveGroupParticipantAddress).not.toHaveBeenCalled();
     expect(resolveDeliveryAddress).not.toHaveBeenCalled();
-    expect(stablePrimary.calls).toEqual([]);
-    expect(baileysOwner.lastCommunityCandidateCreatorEvidence).toBe(creatorEvidence);
-    expect(baileysOwner.calls).toEqual([
-      'start',
+    expect(baileys.calls).toEqual([]);
+    expect(whatsmeowOwner.lastCommunityCandidateCreatorEvidence).toBe(creatorEvidence);
+    // whatsmeow is the primary (full events), so the router never starts it lazily: the only call is the creation.
+    expect(whatsmeowOwner.calls).toEqual([
       'createCommunitySubgroupCandidate:Event Crew:community@g.us:351999000111@s.whatsapp.net'
     ]);
   });
@@ -1307,9 +1307,9 @@ describe('createTransportRouter', () => {
     const resolveGroupParticipantAddress = vi.fn(async (
       wid: string,
       providerId: TransportProviderRuntimeId
-    ) => providerId === 'baileys' ? `${wid.split('@')[0]}@s.whatsapp.net` : wid);
+    ) => providerId === 'whatsmeow' ? `${wid.split('@')[0]}@s.whatsapp.net` : wid);
     const transport = createPlatformTransportRouter([{
-      id: 'baileys',
+      id: 'whatsmeow',
       adapter: provider,
       capabilities: transportCapabilitySet([
         'probeCommunitySubgroupLink',
@@ -1379,30 +1379,33 @@ describe('createTransportRouter', () => {
     expect(resolveGroupParticipantAddress).not.toHaveBeenCalled();
   });
 
-  it('delegates a community link exactly once to its Baileys owner without router readback', async () => {
+  it('delegates a community link exactly once to its whatsmeow owner without router readback', async () => {
     vi.useFakeTimers();
-    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
-    const primary = new RecordingTransport('primary@mock', {
+    // One whatsmeow adapter owns the link and serves the stable reads, so any router readback shows in its calls.
+    const whatsmeowOwner: StableCommunityReadTransport = new StableCommunityReadTransport('whatsmeow@mock', {
       noopLinkCommunityGroupAttempts: 1,
       onCommunityLinkApplied: (childGroupJid, parentCommunityJid) =>
-        stableReader.observeLink(childGroupJid, parentCommunityJid)
+        whatsmeowOwner.observeLink(childGroupJid, parentCommunityJid)
     });
+    const baileys = new RecordingTransport('baileys@mock');
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
-        adapter: stableReader,
+        adapter: whatsmeowOwner,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
           'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'getCommunityLinkedGroups',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup'
         ]),
         eventMode: 'full'
       },
       {
         id: 'baileys',
-        adapter: primary,
+        adapter: baileys,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
@@ -1435,41 +1438,45 @@ describe('createTransportRouter', () => {
       vi.useRealTimers();
     }
 
-    expect(primary.calls).toEqual([
+    expect(whatsmeowOwner.calls).toEqual([
       'start',
       'linkCommunityGroup:child@g.us:community@g.us',
       'stop'
     ]);
+    expect(baileys.calls).toEqual([]);
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('delegates a community unlink exactly once to its Baileys owner without router readback', async () => {
+  it('delegates a community unlink exactly once to its whatsmeow owner without router readback', async () => {
     vi.useFakeTimers();
-    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
-    stableReader.observeLink('child@g.us', 'community@g.us');
-    const primary = new RecordingTransport('primary@mock', {
+    // One whatsmeow adapter owns the unlink and serves the stable reads, so any router readback shows in its calls.
+    const whatsmeowOwner: StableCommunityReadTransport = new StableCommunityReadTransport('whatsmeow@mock', {
       noopUnlinkCommunityGroupAttempts: 1,
       onCommunityUnlinkApplied: (childGroupJid, parentCommunityJid) =>
-        stableReader.observeUnlink(childGroupJid, parentCommunityJid)
+        whatsmeowOwner.observeUnlink(childGroupJid, parentCommunityJid)
     });
+    whatsmeowOwner.observeLink('child@g.us', 'community@g.us');
+    const baileys = new RecordingTransport('baileys@mock');
     const webFeatures = new RecordingTransport('web@mock');
-    await primary.linkCommunityGroup('child@g.us', 'community@g.us');
-    primary.calls.length = 0;
+    await whatsmeowOwner.linkCommunityGroup('child@g.us', 'community@g.us');
+    whatsmeowOwner.calls.length = 0;
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
-        adapter: stableReader,
+        adapter: whatsmeowOwner,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
           'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'getCommunityLinkedGroups',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup'
         ]),
         eventMode: 'full'
       },
       {
         id: 'baileys',
-        adapter: primary,
+        adapter: baileys,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
@@ -1502,28 +1509,31 @@ describe('createTransportRouter', () => {
       vi.useRealTimers();
     }
 
-    expect(primary.calls).toEqual([
+    expect(whatsmeowOwner.calls).toEqual([
       'start',
       'unlinkCommunityGroup:child@g.us:community@g.us',
       'stop'
     ]);
+    expect(baileys.calls).toEqual([]);
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('does not consult whatsmeow while invoking a Baileys-owned community mutation', async () => {
-    const stableReader = new RecordingTransport('whatsmeow@mock');
-    await stableReader.linkCommunityGroup('child@g.us', 'community@g.us');
-    stableReader.calls.length = 0;
-    const baileysOwner = new RecordingTransport('baileys@mock', {
+  it('does not consult Baileys while invoking a whatsmeow-owned community mutation', async () => {
+    const baileys = new RecordingTransport('baileys@mock');
+    await baileys.linkCommunityGroup('child@g.us', 'community@g.us');
+    baileys.calls.length = 0;
+    const whatsmeowOwner = new RecordingTransport('whatsmeow@mock', {
       noopLinkCommunityGroup: true
     });
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
-        adapter: stableReader,
+        adapter: whatsmeowOwner,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup',
           'getGroupMetadataSnapshot',
           'getCommunityLinkedGroups'
         ]),
@@ -1531,7 +1541,7 @@ describe('createTransportRouter', () => {
       },
       {
         id: 'baileys',
-        adapter: baileysOwner,
+        adapter: baileys,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
@@ -1550,34 +1560,40 @@ describe('createTransportRouter', () => {
     ).resolves.toBeUndefined();
     await transport.stop();
 
-    expect(baileysOwner.calls.filter((call) => call.startsWith('linkCommunityGroup:'))).toEqual([
-      'linkCommunityGroup:child@g.us:community@g.us'
+    expect(whatsmeowOwner.calls).toEqual([
+      'start',
+      'linkCommunityGroup:child@g.us:community@g.us',
+      'stop'
     ]);
-    expect(stableReader.calls).toEqual(['start', 'stop']);
+    // Baileys is a lazy feature provider: any consultation would have started it.
+    expect(baileys.calls).toEqual([]);
   });
 
-  it('returns the Baileys owner result without reconstructing link verification in the router', async () => {
+  it('returns the whatsmeow owner result without reconstructing link verification in the router', async () => {
     vi.useFakeTimers();
-    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
-    const primary = new RecordingTransport('primary@mock', {
+    // One whatsmeow adapter owns the link and serves the stable reads, so any router verification read shows in its calls.
+    const whatsmeowOwner = new StableCommunityReadTransport('whatsmeow@mock', {
       noopLinkCommunityGroup: true
     });
+    const baileys = new RecordingTransport('baileys@mock');
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
-        adapter: stableReader,
+        adapter: whatsmeowOwner,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
           'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'getCommunityLinkedGroups',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup'
         ]),
         eventMode: 'full'
       },
       {
         id: 'baileys',
-        adapter: primary,
+        adapter: baileys,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
@@ -1610,36 +1626,39 @@ describe('createTransportRouter', () => {
       vi.useRealTimers();
     }
 
-    expect(primary.calls).toEqual([
+    expect(whatsmeowOwner.calls).toEqual([
       'start',
       'linkCommunityGroup:child@g.us:community@g.us',
       'stop'
     ]);
+    expect(baileys.calls).toEqual([]);
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('does not hot-reissue a Baileys community link after an explicit rate limit', async () => {
+  it('does not hot-reissue a whatsmeow community link after an explicit rate limit', async () => {
     vi.useFakeTimers();
-    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     const rateLimit = Object.assign(new Error('rate-overlimit'), { data: 429 });
-    const baileysOwner = new RecordingTransport('baileys@mock', {
+    // One whatsmeow adapter owns the link and serves the stable reads, so any router readback shows in its calls.
+    const whatsmeowOwner = new StableCommunityReadTransport('whatsmeow@mock', {
       linkCommunityGroupError: rateLimit
     });
+    const baileys = new RecordingTransport('baileys@mock');
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
-        adapter: stableReader,
+        adapter: whatsmeowOwner,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
           'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'getCommunityLinkedGroups',
+          'linkCommunityGroup'
         ]),
         eventMode: 'full'
       },
       {
         id: 'baileys',
-        adapter: baileysOwner,
+        adapter: baileys,
         capabilities: transportCapabilitySet(['start', 'stop', 'linkCommunityGroup']),
         eventMode: 'silent'
       }
@@ -1651,7 +1670,7 @@ describe('createTransportRouter', () => {
         transport.linkCommunityGroup('child@g.us', 'community@g.us')
       ).rejects.toMatchObject({
         code: 'rate_overlimit',
-        providerId: 'baileys',
+        providerId: 'whatsmeow',
         method: 'linkCommunityGroup',
         source: 'provider',
         outcome: 'unknown',
@@ -1664,11 +1683,12 @@ describe('createTransportRouter', () => {
       vi.useRealTimers();
     }
 
-    expect(baileysOwner.calls).toEqual([
+    expect(whatsmeowOwner.calls).toEqual([
       'start',
       'linkCommunityGroup:child@g.us:community@g.us',
       'stop'
     ]);
+    expect(baileys.calls).toEqual([]);
   });
 
   it('serializes community mutations across providers while ordinary sends remain available', async () => {
@@ -1676,33 +1696,37 @@ describe('createTransportRouter', () => {
     const linkGate = new Promise<void>((resolve) => {
       releaseLink = resolve;
     });
-    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
-    const baileysOwner = new RecordingTransport('baileys@mock', {
+    // whatsmeow owns the community mutations and serves the stable reads; the ordinary send goes
+    // through Baileys, so the mutation and the send still run on different providers.
+    const whatsmeowOwner: StableCommunityReadTransport = new StableCommunityReadTransport('whatsmeow@mock', {
       linkCommunityGroupGate: linkGate,
       onCommunityLinkApplied: (childGroupJid, parentCommunityJid) =>
-        stableReader.observeLink(childGroupJid, parentCommunityJid),
+        whatsmeowOwner.observeLink(childGroupJid, parentCommunityJid),
       onCommunityUnlinkApplied: (childGroupJid, parentCommunityJid) =>
-        stableReader.observeUnlink(childGroupJid, parentCommunityJid)
+        whatsmeowOwner.observeUnlink(childGroupJid, parentCommunityJid)
     });
+    const baileys = new RecordingTransport('baileys@mock');
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
-        adapter: stableReader,
+        adapter: whatsmeowOwner,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
-          'sendText',
           'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'getCommunityLinkedGroups',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup'
         ]),
         eventMode: 'full'
       },
       {
         id: 'baileys',
-        adapter: baileysOwner,
+        adapter: baileys,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
+          'sendText',
           'linkCommunityGroup',
           'unlinkCommunityGroup'
         ]),
@@ -1712,13 +1736,13 @@ describe('createTransportRouter', () => {
 
     await transport.start({});
     const linking = transport.linkCommunityGroup('child@g.us', 'community@g.us');
-    await vi.waitFor(() => expect(baileysOwner.calls).toContain(
+    await vi.waitFor(() => expect(whatsmeowOwner.calls).toContain(
       'linkCommunityGroup:child@g.us:community@g.us'
     ));
     const unlinking = transport.unlinkCommunityGroup('child@g.us', 'community@g.us');
 
     await expect(transport.sendText('other@g.us', 'unrelated')).resolves.toBeDefined();
-    expect(baileysOwner.calls.filter((call) =>
+    expect(whatsmeowOwner.calls.filter((call) =>
       call.startsWith('linkCommunityGroup:') || call.startsWith('unlinkCommunityGroup:')
     )).toEqual([
       'linkCommunityGroup:child@g.us:community@g.us'
@@ -1729,13 +1753,16 @@ describe('createTransportRouter', () => {
     await expect(unlinking).resolves.toBeUndefined();
     await transport.stop();
 
-    expect(baileysOwner.calls.filter((call) =>
+    expect(whatsmeowOwner.calls.filter((call) =>
       call.startsWith('linkCommunityGroup:') || call.startsWith('unlinkCommunityGroup:')
     )).toEqual([
       'linkCommunityGroup:child@g.us:community@g.us',
       'unlinkCommunityGroup:child@g.us:community@g.us'
     ]);
-    expect(stableReader.calls).toContain('sendText:other@g.us:unrelated');
+    expect(baileys.calls).toContain('sendText:other@g.us:unrelated');
+    expect(baileys.calls.filter((call) =>
+      call.startsWith('linkCommunityGroup:') || call.startsWith('unlinkCommunityGroup:')
+    )).toEqual([]);
   });
 
   it('keeps the account quiet after an add falls back to a privacy invite', async () => {
@@ -1835,34 +1862,35 @@ describe('createTransportRouter', () => {
 
   it('opens an account cooldown after a typed provider rate limit without replaying queued mutations', async () => {
     vi.useFakeTimers();
-    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
     const rateLimit = new TransportRateLimitError({
-      providerId: 'baileys',
+      providerId: 'whatsmeow',
       method: 'linkCommunityGroup',
       source: 'provider',
       outcome: 'unknown'
     });
-    const baileysOwner = new RecordingTransport('baileys@mock', {
+    const whatsmeowOwner: StableCommunityReadTransport = new StableCommunityReadTransport('whatsmeow@mock', {
       linkCommunityGroupError: rateLimit,
       linkCommunityGroupErrorAttempts: 1,
       onCommunityLinkApplied: (childGroupJid, parentCommunityJid) =>
-        stableReader.observeLink(childGroupJid, parentCommunityJid)
+        whatsmeowOwner.observeLink(childGroupJid, parentCommunityJid)
     });
+    const baileys = new RecordingTransport('baileys@mock');
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
-        adapter: stableReader,
+        adapter: whatsmeowOwner,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
           'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'getCommunityLinkedGroups',
+          'linkCommunityGroup'
         ]),
         eventMode: 'full'
       },
       {
         id: 'baileys',
-        adapter: baileysOwner,
+        adapter: baileys,
         capabilities: transportCapabilitySet(['start', 'stop', 'linkCommunityGroup']),
         eventMode: 'silent'
       }
@@ -1885,7 +1913,8 @@ describe('createTransportRouter', () => {
       vi.useRealTimers();
     }
 
-    expect(baileysOwner.calls.filter((call) => call.startsWith('linkCommunityGroup:'))).toHaveLength(1);
+    expect(whatsmeowOwner.calls.filter((call) => call.startsWith('linkCommunityGroup:'))).toHaveLength(1);
+    expect(baileys.calls).toEqual([]);
   });
 
   it('normalizes a raw structured feature-provider 429 and defers a different governed mutation', async () => {
@@ -1932,30 +1961,32 @@ describe('createTransportRouter', () => {
     await transport.stop();
   });
 
-  it('does not reinterpret an error returned by the Baileys community-link owner', async () => {
-    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
-    const primary = new RecordingTransport('primary@mock', {
+  it('does not reinterpret an error returned by the whatsmeow community-link owner', async () => {
+    // One whatsmeow adapter owns the link and serves the stable reads, so any router readback shows in its calls.
+    const whatsmeowOwner: StableCommunityReadTransport = new StableCommunityReadTransport('whatsmeow@mock', {
       linkCommunityGroupError: new Error('request aborted after mutation'),
       applyLinkBeforeError: true,
       onCommunityLinkApplied: (childGroupJid, parentCommunityJid) =>
-        stableReader.observeLink(childGroupJid, parentCommunityJid)
+        whatsmeowOwner.observeLink(childGroupJid, parentCommunityJid)
     });
+    const baileys = new RecordingTransport('baileys@mock');
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
-        adapter: stableReader,
+        adapter: whatsmeowOwner,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
           'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'getCommunityLinkedGroups',
+          'linkCommunityGroup'
         ]),
         eventMode: 'full'
       },
       {
         id: 'baileys',
-        adapter: primary,
+        adapter: baileys,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
@@ -1982,37 +2013,41 @@ describe('createTransportRouter', () => {
     );
     await transport.stop();
 
-    expect(primary.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
+    expect(whatsmeowOwner.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
+    expect(baileys.calls).toEqual([]);
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('does not reinterpret an error returned by the Baileys community-unlink owner', async () => {
-    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
-    stableReader.observeLink('child@g.us', 'community@g.us');
-    const primary = new RecordingTransport('primary@mock', {
+  it('does not reinterpret an error returned by the whatsmeow community-unlink owner', async () => {
+    // One whatsmeow adapter owns the unlink and serves the stable reads, so any router readback shows in its calls.
+    const whatsmeowOwner: StableCommunityReadTransport = new StableCommunityReadTransport('whatsmeow@mock', {
       unlinkCommunityGroupError: new Error('request aborted after mutation'),
       applyUnlinkBeforeError: true,
       onCommunityUnlinkApplied: (childGroupJid, parentCommunityJid) =>
-        stableReader.observeUnlink(childGroupJid, parentCommunityJid)
+        whatsmeowOwner.observeUnlink(childGroupJid, parentCommunityJid)
     });
+    whatsmeowOwner.observeLink('child@g.us', 'community@g.us');
+    const baileys = new RecordingTransport('baileys@mock');
     const webFeatures = new RecordingTransport('web@mock');
-    await primary.linkCommunityGroup('child@g.us', 'community@g.us');
-    primary.calls.length = 0;
+    await whatsmeowOwner.linkCommunityGroup('child@g.us', 'community@g.us');
+    whatsmeowOwner.calls.length = 0;
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
-        adapter: stableReader,
+        adapter: whatsmeowOwner,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
           'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'getCommunityLinkedGroups',
+          'linkCommunityGroup',
+          'unlinkCommunityGroup'
         ]),
         eventMode: 'full'
       },
       {
         id: 'baileys',
-        adapter: primary,
+        adapter: baileys,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
@@ -2041,32 +2076,34 @@ describe('createTransportRouter', () => {
     );
     await transport.stop();
 
-    expect(primary.calls).toEqual(['start', 'unlinkCommunityGroup:child@g.us:community@g.us', 'stop']);
+    expect(whatsmeowOwner.calls).toEqual(['start', 'unlinkCommunityGroup:child@g.us:community@g.us', 'stop']);
+    expect(baileys.calls).toEqual([]);
     expect(webFeatures.calls).toEqual([]);
   });
 
-  it('ignores provider policy that attempts to disable or redirect Baileys-owned community links', async () => {
-    const stableReader = new StableCommunityReadTransport('whatsmeow@mock');
-    const primary = new RecordingTransport('primary@mock', {
+  it('ignores provider policy that attempts to disable or redirect whatsmeow-owned community links', async () => {
+    const whatsmeowOwner: StableCommunityReadTransport = new StableCommunityReadTransport('whatsmeow@mock', {
       onCommunityLinkApplied: (childGroupJid, parentCommunityJid) =>
-        stableReader.observeLink(childGroupJid, parentCommunityJid)
+        whatsmeowOwner.observeLink(childGroupJid, parentCommunityJid)
     });
+    const baileys = new RecordingTransport('baileys@mock');
     const webFeatures = new RecordingTransport('web@mock');
     const transport = createTransportRouter([
       {
         id: 'whatsmeow',
-        adapter: stableReader,
+        adapter: whatsmeowOwner,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
           'getGroupMetadataSnapshot',
-          'getCommunityLinkedGroups'
+          'getCommunityLinkedGroups',
+          'linkCommunityGroup'
         ]),
         eventMode: 'full'
       },
       {
         id: 'baileys',
-        adapter: primary,
+        adapter: baileys,
         capabilities: transportCapabilitySet([
           'start',
           'stop',
@@ -2089,10 +2126,10 @@ describe('createTransportRouter', () => {
       mode: 'hybrid',
       methodPolicy: {
         disabled: {
-          baileys: ['linkCommunityGroup']
+          whatsmeow: ['linkCommunityGroup']
         },
         preferences: {
-          linkCommunityGroup: ['web', 'whatsmeow']
+          linkCommunityGroup: ['web', 'baileys']
         }
       }
     });
@@ -2101,7 +2138,8 @@ describe('createTransportRouter', () => {
     await expect(transport.linkCommunityGroup('child@g.us', 'community@g.us')).resolves.toBeUndefined();
     await transport.stop();
 
-    expect(primary.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
+    expect(whatsmeowOwner.calls).toEqual(['start', 'linkCommunityGroup:child@g.us:community@g.us', 'stop']);
+    expect(baileys.calls).toEqual([]);
     expect(webFeatures.calls).toEqual([]);
   });
 
