@@ -20,6 +20,11 @@ export interface FakeProtocolDaemonOptions {
   userJid?: string | undefined;
   lid?: string | undefined;
   ready?: boolean | undefined;
+  /**
+   * The device is paired (the daemon reports its account even while it is not ready, as the real daemon
+   * does while a paired session connects). Defaults to `ready`.
+   */
+  paired?: boolean | undefined;
   privacyTokens?: Map<string, Uint8Array> | undefined;
   ledgerPayload?: string | undefined;
   /**
@@ -38,7 +43,7 @@ export interface FakeProtocolDaemon {
   ledgerWrites: string[];
   privacyTokenReads: string[];
   calls: string[];
-  state: { ready: boolean; ledgerPayload: string | undefined };
+  state: { ready: boolean; paired: boolean; ledgerPayload: string | undefined };
 }
 
 export function fakeProtocolDaemon(options: FakeProtocolDaemonOptions): FakeProtocolDaemon {
@@ -49,7 +54,7 @@ export function fakeProtocolDaemon(options: FakeProtocolDaemonOptions): FakeProt
     ledgerWrites: [],
     privacyTokenReads: [],
     calls: [],
-    state: { ready: options.ready ?? true, ledgerPayload: options.ledgerPayload }
+    state: { ready: options.ready ?? true, paired: options.paired ?? options.ready ?? true, ledgerPayload: options.ledgerPayload }
   };
   const userJid = options.userJid ?? '351900000009:4@s.whatsapp.net';
   daemon.fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -68,7 +73,7 @@ export function fakeProtocolDaemon(options: FakeProtocolDaemonOptions): FakeProt
         return json({
           ok: true,
           ready: daemon.state.ready,
-          ...(daemon.state.ready ? { userJid, ...(options.lid ? { lid: options.lid } : {}) } : {})
+          ...(daemon.state.ready || daemon.state.paired ? { userJid, ...(options.lid ? { lid: options.lid } : {}) } : {})
         });
       case 'POST /v1/protocol/iq': {
         const wire = body as { node: BridgeWireNode; timeoutMs: number };

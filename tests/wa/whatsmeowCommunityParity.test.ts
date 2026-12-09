@@ -92,12 +92,15 @@ function whatsmeowOnSimulatedWhatsApp(options: ParityOptions = {}) {
     userJid: String(options.socketUser?.id ?? BOT_USER_JID),
     lid: typeof lid === 'string' ? lid : undefined,
     ready: options.ready ?? true,
+    // A not-yet-ready session here is a paired one that is still connecting (Baileys: registered creds).
+    paired: true,
     privacyTokens: options.privacyTokens,
     ledgerPayload: options.ledger === undefined ? undefined : JSON.stringify(options.ledger),
     answer: (node) => answerWithBaileysStyleSocket(session.socket)(node),
     routes: {
       'POST /v1/unpair': () => {
         daemon.state.ready = false;
+        daemon.state.paired = false;
         return { ok: true, ready: false };
       },
       'POST /v1/stop': () => ({ ok: true, ready: daemon.state.ready })
@@ -510,11 +513,7 @@ describe('whatsmeow community parity with the Baileys adapter', () => {
     expect(socket.communityUnlinkGroup).toHaveBeenCalledTimes(1);
   });
 
-  // BEHAVIOUR DIFFERENCE, so it.fails: both mutations are fenced as on Baileys, but
-  // WhatsmeowRpcAdapter.unpair() sends POST /v1/unpair while the link IQ is still in flight (Baileys
-  // drained pending community mutations before its logout), and the daemon keeps that link's
-  // 'pending' ledger entry after the unpair (Baileys' reset removed the auth path, ledger included).
-  it.fails('generation-fences queued community mutations before operator unpair resets auth', async () => {
+  it('generation-fences queued community mutations before operator unpair resets auth', async () => {
     const { adapter, daemon, socket } = whatsmeowOnSimulatedWhatsApp();
     let releaseMutation!: () => void;
     const mutationGate = new Promise<void>((resolve) => {
@@ -544,9 +543,7 @@ describe('whatsmeow community parity with the Baileys adapter', () => {
     expect(daemonLedgerEntries(daemon)).toEqual([]);
   });
 
-  // BEHAVIOUR DIFFERENCE, so it.fails: the fence holds, but the daemon keeps the in-flight link's
-  // 'pending' ledger entry after the unpair (Baileys' relink reset removed it with the auth path).
-  it.fails('generation-fences an in-flight community mutation before a relink resets auth', async () => {
+  it('generation-fences an in-flight community mutation before a relink resets auth', async () => {
     const { adapter, daemon, socket } = whatsmeowOnSimulatedWhatsApp();
     let releaseMutation!: () => void;
     const mutationGate = new Promise<void>((resolve) => {
@@ -1802,10 +1799,7 @@ describe('whatsmeow community parity with the Baileys adapter', () => {
     expect(readDaemonLedger(daemon).entries).toEqual([]);
   });
 
-  // BEHAVIOUR DIFFERENCE, so it.fails: the daemon keeps the account's ledger across unpair and a
-  // re-pair of the same account, so the old verify-only fence still applies and the new link ends
-  // operator_required without a link IQ (Baileys dropped the ledger with the auth and linked afresh).
-  it.fails('drops the durable mutation ledger and its cache when the account is unpaired', async () => {
+  it('drops the durable mutation ledger and its cache when the account is unpaired', async () => {
     const harness = whatsmeowOnSimulatedWhatsApp();
     const { adapter, daemon } = harness;
     const firstSocket = harness.socket;
@@ -1911,10 +1905,7 @@ describe('whatsmeow community parity with the Baileys adapter', () => {
     expect(socket.query).toHaveBeenCalledTimes(2);
   });
 
-  // BEHAVIOUR DIFFERENCE, so it.fails: requireProtocolSocket does not wait for readiness; while the
-  // daemon is not ready the link rejects at once with TransportProviderUnavailableError ("Whatsmeow
-  // daemon is connected but not paired yet."). Baileys waited for its registered socket to open.
-  it.fails('waits for a connecting session to become ready before linking once', async () => {
+  it('waits for a connecting session to become ready before linking once', async () => {
     const harness = whatsmeowOnSimulatedWhatsApp({ ready: false });
     const { adapter, daemon, socket } = harness;
 
@@ -1930,11 +1921,7 @@ describe('whatsmeow community parity with the Baileys adapter', () => {
     expect(socket.communityLinkGroup).toHaveBeenCalledWith('child@g.us', 'community@g.us');
   });
 
-  // BEHAVIOUR DIFFERENCE, so it.fails: the links reject at once while the daemon is not ready (no
-  // wait, as above). Also, a 'disconnected' event advances the session generation, so a mutation
-  // queued behind a running one fails with "lifecycle changed" even after the session is ready again;
-  // a transient Baileys close kept its lifecycle generation and ran queued mutations on the new socket.
-  it.fails('keeps pending community operations alive across a reconnectable disconnect', async () => {
+  it('keeps pending community operations alive across a reconnectable disconnect', async () => {
     const harness = whatsmeowOnSimulatedWhatsApp({ ready: false });
     const { adapter, daemon } = harness;
 
@@ -1959,5 +1946,32 @@ describe('whatsmeow community parity with the Baileys adapter', () => {
     expect(replacementSocket.communityLinkGroup).toHaveBeenCalledTimes(2);
     expect(replacementSocket.communityLinkGroup).toHaveBeenNthCalledWith(1, 'child-1@g.us', 'community@g.us');
     expect(replacementSocket.communityLinkGroup).toHaveBeenNthCalledWith(2, 'child-2@g.us', 'community@g.us');
+  });
+  it('starts a new pairing with an empty ledger, as a fresh Baileys auth folder did', async () => {
+    const { adapter, daemon, socket } = whatsmeowOnSimulatedWhatsApp();
+    socket.communityLinkGroup = vi.fn(async () => undefined);
+    await expect(adapter.linkCommunityGroup('child@g.us', 'community@g.us'))
+      .rejects.toMatchObject({ recoveryDisposition: 'verify_only' });
+    expect(daemonLedgerEntries(daemon)).toHaveLength(1);
+
+    await deliverDaemonEvent(adapter, { type: 'pair_success', botWid: BOT_USER_JID });
+
+    expect(daemonLedgerEntries(daemon)).toEqual([]);
+  });
+
+  it('fences queued community operations when the session ends rather than drops', async () => {
+    const harness = whatsmeowOnSimulatedWhatsApp({ ready: false });
+    const { adapter, daemon } = harness;
+
+    const linking = adapter.linkCommunityGroup('child@g.us', 'community@g.us');
+    void linking.catch(() => undefined);
+    await settle();
+
+    await deliverDaemonEvent(adapter, { type: 'disconnected', reason: 'logged out from another device' });
+    daemon.state.ready = true;
+    await deliverDaemonEvent(adapter, { type: 'ready', botWid: BOT_USER_JID });
+
+    await expect(linking).rejects.toThrow('The whatsmeow session changed while it was being opened.');
+    expect(harness.socket.communityLinkGroup).not.toHaveBeenCalled();
   });
 });

@@ -199,6 +199,11 @@ const MESSAGE_HANDLER_DEADLINE_MS = 180_000;
 const MAX_ARCHIVE_SHADOW_MUTATION_BATCH = 1000;
 const MEDIA_FILE_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS = 2_000;
+/** As long as Baileys waited for its registered socket to open before a community operation. */
+const WHATSMEOW_READY_WAIT_TIMEOUT_MS = 20_000;
+const WHATSMEOW_READY_POLL_INTERVAL_MS = 250;
+/** whatsmeow reconnects by itself after this drop: the session's lifecycle goes on. */
+const WHATSMEOW_TRANSIENT_DISCONNECT_REASON = 'websocket disconnected';
 /** HTTP allowance on top of a bridged request's own WhatsApp timeout. */
 const WHATSMEOW_PROTOCOL_IQ_HTTP_MARGIN_MS = 5_000;
 /** A history share step reads the group and may ask the phone for older messages. */
@@ -481,6 +486,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   /** Increases whenever the session starts, stops, disconnects or unpairs; fences community mutations. */
   private sessionGeneration = 0;
   private protocolSocketState: { generation: number; socket: ProtocolSocket } | undefined;
+  private readonly readyWaiters = new Set<() => void>();
   private readonly identityAddresses: WhatsmeowRpcAdapterOptions['identityAddresses'];
   private readonly community: CommunityOperations;
   private readonly groupHistoryMutations: NativeGroupMutationPacer;
@@ -611,6 +617,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async unpair(): Promise<void> {
+    // As Baileys did, the generation is fenced first: queued community mutations fail their check and a
+    // running one stops before its next ledger or IQ step.
+    this.advanceSessionGeneration();
     const health = await this.request<HealthResponse>(
       'GET',
       '/v1/health',
@@ -623,11 +632,25 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       this.readinessKnown = true;
       return;
     }
-    this.advanceSessionGeneration();
+    if (this.eventHandlerContext.getStore() !== true) {
+      // Baileys drained its community mutations before the logout.
+      await Promise.allSettled([this.community.pendingMutations()]);
+    }
+    // The ledger belongs to the pairing (Baileys removed it with its auth): empty it while the daemon
+    // still knows the account, then unlink.
+    let ledgerResetError: unknown;
+    try {
+      await this.community.resetLedger();
+    } catch (error) {
+      ledgerResetError = error;
+    }
     await this.request<HealthResponse>('POST', '/v1/unpair');
     this.ready = false;
     this.readinessKnown = true;
     this.community.forgetLedgerCache();
+    if (ledgerResetError !== undefined) {
+      throw new Error(`The account was unlinked, but its community mutation ledger was not emptied: ${errorMessage(ledgerResetError)}`);
+    }
   }
 
   async getTransportStatus(): Promise<TransportStatusSnapshot> {
@@ -2784,6 +2807,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       await this.emitPairingCode(event.code);
       return;
     }
+    if (event.type === 'pair_success') {
+      // A new pairing starts with an empty community mutation ledger, as a fresh Baileys auth folder did.
+      await this.community.resetLedger().catch((error: unknown) => {
+        logger.warn({ error: errorMessage(error) }, 'Could not empty the community mutation ledger after a new pairing');
+      });
+      return;
+    }
     if (event.type === 'ready') {
       const botWid = platformBotWidFromUserJid(event.botWid);
       if (!botWid) {
@@ -2791,6 +2821,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       }
       this.readinessKnown = true;
       this.ready = true;
+      this.wakeReadyWaiters();
       await this.emitReady(botWid, event.displayName);
       return;
     }
@@ -2815,7 +2846,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     if (event.type === 'disconnected') {
       this.readinessKnown = true;
       this.ready = false;
-      this.advanceSessionGeneration();
+      if (event.reason === WHATSMEOW_TRANSIENT_DISCONNECT_REASON) {
+        // whatsmeow reconnects by itself. Like a Baileys socket replaced after a transient close, the old
+        // protocol session is no longer current, but the lifecycle generation stays: queued community
+        // mutations wait for the reconnected session instead of failing.
+        this.protocolSocketState = undefined;
+      } else {
+        this.advanceSessionGeneration();
+      }
       await this.handlers.onDisconnected?.(event.reason || event.message || 'disconnected');
     }
   }
@@ -2961,6 +2999,26 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private advanceSessionGeneration(): void {
     this.sessionGeneration += 1;
     this.protocolSocketState = undefined;
+    this.wakeReadyWaiters();
+  }
+
+  private wakeReadyWaiters(): void {
+    for (const wake of [...this.readyWaiters]) {
+      wake();
+    }
+  }
+
+  /** Resolves on the daemon's next ready event, a lifecycle change, or after `ms`. */
+  private nextReadySignal(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        this.readyWaiters.delete(wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, ms);
+      this.readyWaiters.add(wake);
+    });
   }
 
   /** The protocol session for the current generation: the daemon's bridge, as the logged-in account. */
@@ -2969,12 +3027,32 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     if (this.protocolSocketState?.generation === generation && this.ready) {
       return this.protocolSocketState.socket;
     }
-    const health = await this.request<HealthResponse>('GET', '/v1/health', undefined, WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS);
-    if (!health.ready || !health.userJid) {
-      throw new TransportProviderUnavailableError('whatsmeow', 'Whatsmeow daemon is connected but not paired yet.');
+    let health = await this.request<HealthResponse>('GET', '/v1/health', undefined, WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS);
+    // A paired session that is still connecting is awaited, as Baileys awaited its registered socket.
+    const deadline = Date.now() + WHATSMEOW_READY_WAIT_TIMEOUT_MS;
+    while (
+      !health.ready &&
+      health.userJid &&
+      this.running &&
+      generation === this.sessionGeneration &&
+      Date.now() < deadline
+    ) {
+      await this.nextReadySignal(Math.min(WHATSMEOW_READY_POLL_INTERVAL_MS, Math.max(0, deadline - Date.now())));
+      if (generation !== this.sessionGeneration) {
+        break;
+      }
+      health = await this.request<HealthResponse>('GET', '/v1/health', undefined, WHATSMEOW_HEALTH_REQUEST_TIMEOUT_MS);
     }
     if (generation !== this.sessionGeneration) {
       throw new TransportProviderUnavailableError('whatsmeow', 'The whatsmeow session changed while it was being opened.');
+    }
+    if (!health.ready || !health.userJid) {
+      throw new TransportProviderUnavailableError(
+        'whatsmeow',
+        health.userJid
+          ? 'Timed out waiting for the paired whatsmeow session to become ready.'
+          : 'Whatsmeow daemon is connected but not paired yet.'
+      );
     }
     this.readinessKnown = true;
     this.ready = true;

@@ -171,6 +171,19 @@ export class CommunityOperations {
     this.communityMutationLedger = undefined;
   }
 
+  /**
+   * The account's pairing ends or begins afresh: store an empty ledger and forget the cache. The
+   * ledger belongs to the pairing (Baileys kept it inside its auth folder, which an unpair or a new
+   * pairing removed). Call it only once queued and running mutations have settled.
+   */
+  async resetLedger(): Promise<void> {
+    try {
+      await this.host.ledgerStore.save({ version: 1, entries: [] }, () => undefined);
+    } finally {
+      this.communityMutationLedger = undefined;
+    }
+  }
+
   async operateCommunitySuggestions(communityJid: string, hintGroupJid: string, operation: CommunitySuggestionOperation): Promise<unknown> {
     return this.serializeCommunityMutation(async () => {
       const socket = await this.host.requireReadySocket();
