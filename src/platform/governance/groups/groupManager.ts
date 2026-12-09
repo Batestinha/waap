@@ -861,8 +861,12 @@ export class GroupManager {
   async attach(scopeId: string, chatId: string, displayName?: string | undefined): Promise<void> {
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     await this.clearDiscoverySuppression(chatId);
+    // Bot Profiles v2: profiles are a shared library any bot may use (except another bot's own defaults).
+    const shared = (await readProfilesMode(this.db)).v2;
     const scope = await this.db.botProfile.findFirst({
-      where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
+      where: shared
+        ? { id: scopeId, OR: [{ whatsAppAccountId: this.whatsAppAccountId }, { kind: { not: BotProfileKind.GLOBAL } }] }
+        : { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
       select: { id: true }
     });
     if (!scope) {

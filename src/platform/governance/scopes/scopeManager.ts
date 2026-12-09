@@ -1,4 +1,5 @@
 import { ScopeClockService, ScopeClockResolutionError, scopeTimezoneSchema, type ScopeTimezoneResolution } from './scopeClock';
+import { readProfilesMode } from '../units/unitResolver';
 import { resolveAssistantScopeLocality, type AssistantScopeLocality } from '../../nlAssistant/aiRouting';
 import { LocalePreferenceSubjectKind, Prisma, BotProfileKind, type EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
 import type { ChatArchivePolicy } from '../../chatArchive';
@@ -870,8 +871,12 @@ export class ScopeManager {
   }
 
   private async loadScopes(): Promise<ScopeRecord[]> {
+    // Bot Profiles v2: the shared library (every profile but other bots' own defaults).
+    const shared = (await readProfilesMode(this.db)).v2;
     return this.db.botProfile.findMany({
-      where: { whatsAppAccountId: this.whatsAppAccountId },
+      where: shared
+        ? { OR: [{ whatsAppAccountId: this.whatsAppAccountId }, { kind: { not: BotProfileKind.GLOBAL } }] }
+        : { whatsAppAccountId: this.whatsAppAccountId },
       include: scopeInclude,
       orderBy: [
         { kind: 'asc' },
