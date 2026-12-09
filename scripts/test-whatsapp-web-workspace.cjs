@@ -60,7 +60,7 @@ if (out)
                     if (shortcut === '.operator-account-settings') await checkAccountRail('.ant-drawer-open .operator-account-rail');
                     await page.tap('.operator-mobile-nav ' + shortcut);
                     await page.waitForSelector('.ant-drawer-mask', { hidden: true });
-                    await page.locator('.m-panel-tabs [aria-label="Transport Providers"]').click();
+                    await page.locator('.m-panel-tabs [aria-label="Connection"]').click();
                     await page.waitForFunction(() => !document.querySelector('.whatsapp-web-workspace'));
                     const layout = await page.evaluate(() => ({
                         header: document.querySelector('.operator-header').getBoundingClientRect().height,
