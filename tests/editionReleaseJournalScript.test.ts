@@ -1,11 +1,14 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// Not in the image (no git or python3 there); the release operator runs the generator.
-describe('edition release journal generator', () => {
+// Not in the image (no git or python3 there); the release operator runs the generator. The host's test containers
+// use the image, so there the suite is skipped rather than failing on a missing tool.
+const toolsPresent = ['git', 'python3'].every((tool) => !spawnSync(tool, ['--version'], { stdio: 'ignore' }).error);
+
+describe.skipIf(!toolsPresent)('edition release journal generator', () => {
   it('keeps commit descriptions without trailers and says the whole history is listed', () => {
     const repo = mkdtempSync(join(tmpdir(), 'edition-git-'));
     const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' });

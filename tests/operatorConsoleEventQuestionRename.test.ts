@@ -174,11 +174,10 @@ describe('operator-console event question key rename', () => {
 
   it('surfaces backend schema rejection in the profile builder without duplicating token rules', async () => {
     // Since 12-01 the host has no Community Events profile builder: the plugin edits its profiles in the
-    // generic structured-list editor, whose rename field posts to the plugin's own rename operation.
-    const source = await readFile(
-      path.resolve('src/platform/operatorConsole/client/src/builders/StructuredListEditor.tsx'),
-      'utf8'
-    );
+    // generic structured-list editor, whose rename field posts to the plugin's own rename operation. Since 12-09
+    // (structured-list v2) the editor's fields live in builders/structuredList/.
+    const builders = path.resolve('src/platform/operatorConsole/client/src/builders');
+    const source = await readFile(path.join(builders, 'structuredList/fields.tsx'), 'utf8');
     const start = source.indexOf('function RenameValue(');
     const end = source.indexOf('\n}\n', start);
     expect(start).toBeGreaterThanOrEqual(0);
@@ -188,7 +187,9 @@ describe('operator-console event question key rename', () => {
     expect(renameFlow).toContain("await api(url, { method: 'POST'");
     expect(renameFlow).toContain('catch (reason) { message.error(errorMessage(reason)); }');
     expect(renameFlow).not.toContain('EVENT_SYSTEM_TEMPLATE_TOKENS');
-    expect(source).not.toContain('EVENT_SYSTEM_TEMPLATE_TOKENS');
+    for (const file of ['StructuredListEditor.tsx', 'structuredList/fields.tsx']) {
+      expect(await readFile(path.join(builders, file), 'utf8')).not.toContain('EVENT_SYSTEM_TEMPLATE_TOKENS');
+    }
   });
 
   it('rejects stored-answer collisions without changing config or any event', async () => {

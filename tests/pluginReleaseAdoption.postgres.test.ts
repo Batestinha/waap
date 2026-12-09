@@ -19,7 +19,7 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
   let admin: PrismaClient;
   let db: PrismaClient;
   let scopedUrl: string;
-  let poll: PreparedPluginPackage;
+  let adopted: PreparedPluginPackage;
 
   beforeAll(async () => {
     const url = new URL(databaseUrl!);
@@ -41,8 +41,10 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
         PGOPTIONS: `-c search_path=${schema}` } });
     db = new PrismaClient({ datasourceUrl: scopedUrl });
     const prepared = JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/installed-packages.json'), 'utf8')) as PreparedPluginPackage[];
-    poll = prepared.find(item => item.packageManifest.pluginId === 'official.poll-assistant')!;
-    if (!poll) throw new Error('Prepare the locked signed plugin test artifacts first');
+    // Any locked plugin with no dependencies will do: the test is about adoption, not the plugin. (The locked Poll
+    // Assistant needs Do As, which was retired on 11-22 and can no longer be installed.)
+    adopted = prepared.find(item => item.packageManifest.pluginId === 'official.geocoder')!;
+    if (!adopted) throw new Error('Prepare the locked signed plugin test artifacts first');
   }, 120_000);
 
   afterAll(async () => {
@@ -59,25 +61,25 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
     await db.whatsAppAccount.create({ data: { id: 'fixture-account', displayName: 'Adoption fixture' } });
     await db.waIdentity.create({ data: { id: 'fixture-identity', wid: 'fixture-identity@lid' } });
     await db.botProfile.create({ data: { id: 'fixture-scope', whatsAppAccountId: 'fixture-account', kind: 'GROUP_BUNDLE', memberCollection: true, name: 'Preserved fixture', timezone: 'Europe/Lisbon' } });
-    await db.pluginInstance.create({ data: { id: 'preserved-instance', pluginId: poll.packageManifest.pluginId, botProfileId: 'fixture-scope', enabled: true,
+    await db.pluginInstance.create({ data: { id: 'preserved-instance', pluginId: adopted.packageManifest.pluginId, botProfileId: 'fixture-scope', enabled: true,
       configJson: { enabled: true, unknownLegacyField: { keep: ['exactly', 7] }, messages: { resultTemplate: 'Custom {question}' } } } });
-    await db.pluginIdentityConfig.create({ data: { id: 'preserved-override', whatsAppAccountId: 'fixture-account', pluginId: poll.packageManifest.pluginId,
+    await db.pluginIdentityConfig.create({ data: { id: 'preserved-override', whatsAppAccountId: 'fixture-account', pluginId: adopted.packageManifest.pluginId,
       botProfileId: 'fixture-scope', identityId: 'fixture-identity', configJson: { preserveOverride: true } } });
-    await db.pluginInstallation.create({ data: { id: 'preserved-installation', pluginId: poll.packageManifest.pluginId,
-      version: '0.4.0', sourceKind: 'DIRECTORY', sourceUri: 'file:///fixture/previous-image/catalog/poll-assistant',
-      installedPath: '/fixture/previous-image/catalog/poll-assistant', trustLevel: 'OFFICIAL', dataVersion: '5',
-      manifestJson: { pluginId: poll.packageManifest.pluginId, version: '0.4.0' },
-      packageManifestJson: { pluginId: poll.packageManifest.pluginId, version: '0.4.0' }, compatibilityJson: {}, dependencyJson: [],
+    await db.pluginInstallation.create({ data: { id: 'preserved-installation', pluginId: adopted.packageManifest.pluginId,
+      version: '0.4.0', sourceKind: 'DIRECTORY', sourceUri: 'file:///fixture/previous-image/catalog/geocoder',
+      installedPath: '/fixture/previous-image/catalog/geocoder', trustLevel: 'OFFICIAL', dataVersion: '5',
+      manifestJson: { pluginId: adopted.packageManifest.pluginId, version: '0.4.0' },
+      packageManifestJson: { pluginId: adopted.packageManifest.pluginId, version: '0.4.0' }, compatibilityJson: {}, dependencyJson: [],
       installedAt: new Date('2026-06-01T00:00:00Z') } });
-    await db.pluginDataMigration.create({ data: { whatsAppAccountId: 'fixture-account', pluginId: poll.packageManifest.pluginId, toDataVersion: '5', status: 'APPLIED' } });
+    await db.pluginDataMigration.create({ data: { whatsAppAccountId: 'fixture-account', pluginId: adopted.packageManifest.pluginId, toDataVersion: '5', status: 'APPLIED' } });
     await db.languagePackInstallation.create({ data: { id: 'preserved-pack', whatsAppAccountId: 'fixture-account', packId: 'fixture.pt-pt', version: '0.1',
-      locale: 'pt-PT', displayName: 'Fixture Portuguese', enabled: false, manifestJson: {}, catalogsJson: { 'official.poll-assistant': { custom: 'Preservar' } } } });
+      locale: 'pt-PT', displayName: 'Fixture Portuguese', enabled: false, manifestJson: {}, catalogsJson: { 'official.geocoder': { custom: 'Preservar' } } } });
     await db.localePreference.create({ data: { whatsAppAccountId: 'fixture-account', subjectKind: 'SCOPE', subjectId: 'fixture-scope', locale: 'pt-PT' } });
     await db.botSetting.create({ data: { key: 'fixture.trust-policy', valueJson: { preserve: true } } });
     await db.runtimeSetting.create({ data: { key: 'fixture.runtime-policy', whatsAppAccountId: 'fixture-account', valueJson: { preserve: true } } });
   });
 
-  const prepare = async () => preparePluginAdoption({ snapshot: await capturePluginAdoptionSnapshot(db), packages: [poll], policy,
+  const prepare = async () => preparePluginAdoption({ snapshot: await capturePluginAdoptionSnapshot(db), packages: [adopted], policy,
     previousSourceCommit: '1'.repeat(40), sourceCommit: '2'.repeat(40), coordinatedReleaseSha256: '3'.repeat(64), recoveryReceiptSha256: '4'.repeat(64) });
 
   it('preserves every captured setting and resumes an adopted release through a fresh database client', async () => {
@@ -88,12 +90,12 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
     try {
       const loaded = await new PluginRuntimeLoader({ db: restarted, policy }).loadPlugins();
       expect(loaded.skipped).toEqual([]);
-      expect(loaded.plugins.map(plugin => plugin.manifest.pluginId)).toEqual([poll.packageManifest.pluginId]);
+      expect(loaded.plugins.map(plugin => plugin.manifest.pluginId)).toEqual([adopted.packageManifest.pluginId]);
       expect(await adoptPluginRelease(restarted, plan, admittedFixture)).toMatchObject({ changed: false });
       expect(await restarted.botSetting.count({ where: { key: { startsWith: 'plugin-release-adoption.v1.' } } })).toBe(1);
     } finally { await restarted.$disconnect(); }
     expect(await db.pluginInstallation.findUnique({ where: { id: 'preserved-installation' } })).toMatchObject({
-      version: poll.packageManifest.version, sourceKind: 'ARCHIVE', dataVersion: '5', installedAt: new Date('2026-06-01T00:00:00Z') });
+      version: adopted.packageManifest.version, sourceKind: 'ARCHIVE', dataVersion: '5', installedAt: new Date('2026-06-01T00:00:00Z') });
   }, 30_000);
 
   it('holds a stale capture without losing a configuration edit', async () => {
@@ -108,8 +110,8 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
     const plan = await prepare();
     await adoptPluginRelease(db, plan, admittedFixture);
     await db.pluginInstance.update({ where: { id: 'preserved-instance' }, data: { configJson: { newlyAccepted: ['keep', 0] } } });
-    await db.pluginDataRecord.create({ data: { id: 'accepted-receipt', pluginId: poll.packageManifest.pluginId, scopeId: 'fixture-scope', key: 'delivery-receipt', valueJson: { sent: true } } });
-    await db.pluginDataMigration.create({ data: { whatsAppAccountId: 'fixture-account', pluginId: poll.packageManifest.pluginId, toDataVersion: '6', status: 'APPLIED' } });
+    await db.pluginDataRecord.create({ data: { id: 'accepted-receipt', pluginId: adopted.packageManifest.pluginId, scopeId: 'fixture-scope', key: 'delivery-receipt', valueJson: { sent: true } } });
+    await db.pluginDataMigration.create({ data: { whatsAppAccountId: 'fixture-account', pluginId: adopted.packageManifest.pluginId, toDataVersion: '6', status: 'APPLIED' } });
     await db.pluginInstallation.update({ where: { id: 'preserved-installation' }, data: { dataVersion: '6' } });
     const accepted = (await capturePluginAdoptionSnapshot(db)).protectedStateSha256;
     expect(await rollbackPluginRelease(db, plan, admittedFixture)).toMatchObject({ changed: true });
