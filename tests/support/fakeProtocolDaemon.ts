@@ -56,7 +56,8 @@ export function fakeProtocolDaemon(options: FakeProtocolDaemonOptions): FakeProt
     calls: [],
     state: { ready: options.ready ?? true, paired: options.paired ?? options.ready ?? true, ledgerPayload: options.ledgerPayload }
   };
-  const userJid = options.userJid ?? '351900000009:4@s.whatsapp.net';
+  // The live daemon reports its account without the device, the platform way (platformUserWid).
+  const userJid = options.userJid ?? '351900000009@c.us';
   daemon.fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
     const method = (init?.method ?? 'GET').toUpperCase();

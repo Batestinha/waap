@@ -84,12 +84,20 @@ interface ParityOptions extends FakeWhatsAppSocketOptions {
   beforeRequest?: ((route: string) => Promise<void> | void) | undefined;
 }
 
+/**
+ * The account as the live daemon reports it in /v1/health (platformUserWid): no device, number@c.us.
+ * The scenarios name it the way a Baileys socket did; the adapter must accept the daemon's form.
+ */
+function daemonReportedUserJid(socketUserJid: string): string {
+  return socketUserJid.replace(/^(\d+)(?::\d+)?@s\.whatsapp\.net$/, '$1@c.us');
+}
+
 /** A WhatsmeowRpcAdapter on the fake daemon, whose protocol bridge the simulated WhatsApp answers. */
 function whatsmeowOnSimulatedWhatsApp(options: ParityOptions = {}) {
   let session = createFakeWhatsAppSocket(options);
   const lid = options.socketUser?.lid;
   const daemon: FakeProtocolDaemon = fakeProtocolDaemon({
-    userJid: String(options.socketUser?.id ?? BOT_USER_JID),
+    userJid: daemonReportedUserJid(String(options.socketUser?.id ?? BOT_USER_JID)),
     lid: typeof lid === 'string' ? lid : undefined,
     ready: options.ready ?? true,
     // A not-yet-ready session here is a paired one that is still connecting (Baileys: registered creds).

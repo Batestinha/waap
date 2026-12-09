@@ -23,6 +23,7 @@ import {
   fileCommunityMutationLedgerStore
 } from './protocol/communityLedgerStores';
 import { createBridgeProtocolSocket, type BridgeIqResponse } from './protocol/bridgeProtocolSocket';
+import { jidNormalizedUser } from './protocol/protocolNode';
 import type { ProtocolSocket } from './protocol/protocolSocket';
 import { readBusinessCatalog } from './protocol/businessCatalog';
 import {
@@ -3083,8 +3084,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
     this.readinessKnown = true;
     this.ready = true;
+    // The daemon reports its own account the platform's way (number@c.us); the protocol code reads the
+    // connected identity as WhatsApp writes it (number@s.whatsapp.net, number@lid), as Baileys gave it.
+    const userLid = health.lid ? jidNormalizedUser(health.lid) : '';
     const socket = createBridgeProtocolSocket({
-      user: { id: health.userJid, ...(health.lid ? { lid: health.lid } : {}) },
+      user: { id: jidNormalizedUser(health.userJid), ...(userLid ? { lid: userLid } : {}) },
       sendIq: (node, timeoutMs) => this.request<BridgeIqResponse>(
         'POST',
         '/v1/protocol/iq',

@@ -1925,6 +1925,19 @@ describe('WhatsmeowRpcAdapter', () => {
       expect(whatsapp.linkedParents.has(child)).toBe(false);
     });
 
+    it('links with the connected account the daemon reports the platform way (number@c.us, device LID)', async () => {
+      // The live daemon's /v1/health: platformUserWid (no device, c.us) and Store.LID with its device.
+      const whatsapp = communityWhatsApp();
+      const daemon = fakeProtocolDaemon({ answer: whatsapp.answer, userJid: '351900000009@c.us', lid: '100000000000009:4@lid' });
+      const adapter = adapterWith(daemon);
+
+      await expect(adapter.probeCommunitySubgroupLink(child, community)).resolves.toMatchObject({ blockers: [] });
+      await adapter.linkCommunityGroup(child, community);
+      expect(whatsapp.linkedParents.get(child)).toBe(community);
+      await adapter.unlinkCommunityGroup(child, community);
+      expect(whatsapp.linkedParents.has(child)).toBe(false);
+    });
+
     it('refuses community operations until the daemon is paired, without sending a stanza', async () => {
       const daemon = fakeProtocolDaemon({ answer: communityWhatsApp().answer, ready: false });
       const adapter = adapterWith(daemon);
