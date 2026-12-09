@@ -898,21 +898,28 @@ describe('operator console container runtime catalog', () => {
   });
 
   it('rejects group-control cooldown edits that violate aggregate policy invariants', async () => {
+    // 12-09: both pauses are at least 5 minutes and at most an hour (initial) or a day (maximum), so a breach takes a
+    // saved value first.
+    const groupPacing = (db: ReturnType<typeof fakeDb>) => db.state.runtimeSettingsByKey.get('transport.groupControlGovernor')?.valueJson;
     const highBaseDb = fakeDb();
     const { service: highBaseService } = fixture({ db: highBaseDb });
+    await highBaseService.patchControl('runtime.transport.groupControlGovernor.maxCooldownMs', { ...SELECTED_RUNTIME, value: 600_000 });
+    const savedHighBase = structuredClone(groupPacing(highBaseDb));
     await expect(highBaseService.patchControl(
       'runtime.transport.groupControlGovernor.baseCooldownMs',
-      { ...SELECTED_RUNTIME, value: 5_000_000 }
+      { ...SELECTED_RUNTIME, value: 900_000 }
     )).rejects.toThrow('maximum cooldown must be at least the base cooldown');
-    expect(highBaseDb.state.runtimeSetting).toBeNull();
+    expect(groupPacing(highBaseDb)).toEqual(savedHighBase);
 
     const lowMaximumDb = fakeDb();
     const { service: lowMaximumService } = fixture({ db: lowMaximumDb });
+    await lowMaximumService.patchControl('runtime.transport.groupControlGovernor.baseCooldownMs', { ...SELECTED_RUNTIME, value: 1_200_000 });
+    const savedLowMaximum = structuredClone(groupPacing(lowMaximumDb));
     await expect(lowMaximumService.patchControl(
       'runtime.transport.groupControlGovernor.maxCooldownMs',
-      { ...SELECTED_RUNTIME, value: 30_000 }
+      { ...SELECTED_RUNTIME, value: 600_000 }
     )).rejects.toThrow('maximum cooldown must be at least the base cooldown');
-    expect(lowMaximumDb.state.runtimeSetting).toBeNull();
+    expect(groupPacing(lowMaximumDb)).toEqual(savedLowMaximum);
   });
 
   it('applies complete account traffic presets atomically and rejects unknown selections', async () => {
@@ -924,8 +931,9 @@ describe('operator console container runtime catalog', () => {
       const result = await service.applyTrafficPreset({ ...SELECTED_RUNTIME, presetId: preset.id });
       expect(groupPacing()).toEqual(preset.values);
       expect(privateLimits()).toEqual(preset.privateValues);
-      // Every traffic control a preset sets (group pacing, private and group messages): 38 since the 12-09 rates.
-      expect(result.controls).toHaveLength(38);
+      // Every traffic control a preset sets (group pacing, private and group messages): 38 since the 12-09 rates,
+      // 44 with downloads, read receipts and typing.
+      expect(result.controls).toHaveLength(44);
     }
     // One transaction per preset, locking both settings.
     expect(db.$executeRaw).toHaveBeenCalledTimes(6);

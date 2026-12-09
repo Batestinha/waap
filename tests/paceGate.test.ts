@@ -149,21 +149,21 @@ describe('pace gate: lanes', () => {
   it('paces media downloads by their bucket and refuses past the longest wait', async () => {
     const { transport, adapter, sleeps } = harness({ mediaIntervalMs: 2_000, mediaBurst: 2, maxEligibilityWaitMs: 3_000 });
     const download = vi.spyOn(adapter, 'downloadMedia');
-    await transport.downloadMedia('chat@g.us', 'm1');
-    await transport.downloadMedia('chat@g.us', 'm2');
+    await transport.downloadMedia('m1');
+    await transport.downloadMedia('m2');
     expect(sleeps).toEqual([]);
-    await transport.downloadMedia('chat@g.us', 'm3');
+    await transport.downloadMedia('m3');
     expect(sleeps).toEqual([2_000]);
     const harsh = harness({ mediaIntervalMs: 60_000, mediaBurst: 1, maxEligibilityWaitMs: 3_000 });
-    await harsh.transport.downloadMedia('chat@g.us', 'm1');
-    await expect(harsh.transport.downloadMedia('chat@g.us', 'm2')).rejects.toMatchObject({ source: 'local_cooldown', outcome: 'not_attempted' });
+    await harsh.transport.downloadMedia('m1');
+    await expect(harsh.transport.downloadMedia('m2')).rejects.toMatchObject({ source: 'local_cooldown', outcome: 'not_attempted' });
     expect(download).toHaveBeenCalledTimes(3);
   });
 
   it('paces read receipts and "typing…" as their own classes', async () => {
     const { transport, sleeps } = harness({ receiptIntervalMs: 1_000, receiptBurst: 1, presenceIntervalMs: 2_000, presenceBurst: 1 });
-    await transport.markMessageRead!('a@lid', 'm1');
-    await transport.markMessageRead!('a@lid', 'm2');
+    await transport.markMessageRead!('m1', new Date(T0));
+    await transport.markMessageRead!('m2', new Date(T0));
     await transport.operateChat!('a@lid', { kind: 'typing' });
     await transport.operateChat!('a@lid', { kind: 'typing' });
     expect(sleeps).toEqual([1_000, 2_000]);
@@ -199,13 +199,13 @@ describe('pace gate: WhatsApp\'s stop', () => {
     const { transport, adapter, advance } = harness({ baseCooldownMs: 1_000, maxCooldownMs: 60 * MINUTE, cooldownJitterMs: 0, maxEligibilityWaitMs: 0 },
       { known: true });
     vi.spyOn(adapter, 'downloadMedia').mockRejectedValueOnce(rateLimited('downloadMedia'));
-    await expect(transport.downloadMedia('chat@g.us', 'm1')).rejects.toBeInstanceOf(TransportRateLimitError);
+    await expect(transport.downloadMedia('m1')).rejects.toBeInstanceOf(TransportRateLimitError);
     // Saved settings of a second are raised to the 5-minute floor.
     await expect(transport.sendText('a@lid', 'hello')).rejects.toMatchObject({ reason: 'whatsapp-stop' });
     await expect(transport.getGroupMetadataSnapshot('g@g.us')).rejects.toMatchObject({ source: 'local_cooldown' });
-    await expect(transport.markMessageRead!('a@lid', 'm1')).rejects.toMatchObject({ source: 'local_cooldown' });
+    await expect(transport.markMessageRead!('m1', new Date(T0))).rejects.toMatchObject({ source: 'local_cooldown' });
     // Login codes stop too: WhatsApp said stop.
-    await expect(transport.sendText('a@lid', 'code', { ...hostAuthenticationCodeSend() })).rejects.toMatchObject({ reason: 'whatsapp-stop' });
+    await expect(transport.sendText('a@lid', 'code', { ...hostAuthenticationCodeSend() } as never)).rejects.toMatchObject({ reason: 'whatsapp-stop' });
     // Connecting is not held (it receives); it keeps its own pace.
     await expect(transport.start({})).resolves.toBeUndefined();
     advance(5 * MINUTE);
@@ -216,9 +216,9 @@ describe('pace gate: WhatsApp\'s stop', () => {
     await expect(transport.sendText('a@lid', 'again')).rejects.toBeInstanceOf(TransportRateLimitError);
     advance(5 * MINUTE + 1);
     await expect(transport.getKnownChats!()).resolves.toBeDefined();
-    await expect(transport.markMessageRead!('a@lid', 'm2')).rejects.toMatchObject({ source: 'local_cooldown' });
+    await expect(transport.markMessageRead!('m2', new Date(T0))).rejects.toMatchObject({ source: 'local_cooldown' });
     advance(5 * MINUTE);
-    await expect(transport.markMessageRead!('a@lid', 'm2')).resolves.toBeUndefined();
+    await expect(transport.markMessageRead!('m2', new Date(T0))).resolves.toBeUndefined();
   });
 });
 
@@ -239,11 +239,11 @@ describe('pace gate: priority instead of exceptions', () => {
 
   it('never makes critical work wait for the pace, and makes everything else make up for it', async () => {
     const { transport, sleeps } = harness({ mediaIntervalMs: 10_000, mediaBurst: 1, maxEligibilityWaitMs: 60_000 });
-    await transport.downloadMedia('chat@g.us', 'm1');
-    await runWithPaceTier('critical', () => transport.downloadMedia('chat@g.us', 'm2'));
+    await transport.downloadMedia('m1');
+    await runWithPaceTier('critical', () => transport.downloadMedia('m2'));
     expect(sleeps).toEqual([]);
     // The bucket went below zero: the next background download waits for two tokens' worth.
-    await transport.downloadMedia('chat@g.us', 'm3');
+    await transport.downloadMedia('m3');
     expect(sleeps).toEqual([20_000]);
   });
 

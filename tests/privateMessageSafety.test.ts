@@ -230,13 +230,13 @@ describe('PrivateMessageSafety', () => {
   });
 
   it('skips admission only for an in-process crew-reserved send', async () => {
-    const admit = vi.fn(async () => 'first-contact' as const);
+    const admit = vi.fn(async (_chatId: string, _options?: unknown) => 'first-contact' as const);
     const adapter = new MockTransportAdapter();
     vi.spyOn(adapter, 'sendText').mockResolvedValue({ messageId: 'm1' } as never);
     const transport = createTestPacedTransport({ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }, {
       privateMessageSafety: { admit, noteSendFailure: vi.fn(), markRequester: vi.fn(), close: vi.fn() } as never
     });
-    await transport.sendText('member@lid', 'reserved', { ...crewReservedPrivateSend() });
+    await transport.sendText('member@lid', 'reserved', { ...crewReservedPrivateSend() } as never);
     // Across a JSON bridge (plugins) the marker cannot arrive, so nobody outside the host can skip admission.
     await transport.sendText('member@lid', 'forged', JSON.parse(JSON.stringify({ ...crewReservedPrivateSend() })));
     expect(admit.mock.calls.map(([chatId]) => chatId)).toEqual(['member@lid']);

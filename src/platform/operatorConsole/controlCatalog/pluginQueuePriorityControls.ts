@@ -26,7 +26,7 @@ export function pluginQueuePriorityDescriptors(manifest: {
     configurable: true,
     storage: { kind: 'runtime-setting', key: PLUGIN_QUEUE_PRIORITY_SETTING_KEY, path: pluginQueuePriorityPath(manifest.pluginId) },
     schema: { type: 'boolean' },
-    ui: { widget: 'switch' },
+    ui: { widget: 'toggle' },
     defaultValue: false,
     restartRequirement: 'NO_RESTART',
     dangerous: true,
