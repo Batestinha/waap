@@ -42,12 +42,13 @@ export async function joinCommunityUnit(db: Db, input: {
     }
     return { kind: 'unchanged', unitId: root.unitId };
   }
+  const fromUnitId = current?.unitId ?? null;
   await db.unitChat.upsert({
     where: { chatId: input.childChatId },
     create: { id: createHash('md5').update(`unit-chat:${input.childChatId}`).digest('hex'), unitId: root.unitId, chatId: input.childChatId, origin, derivedByPluginId: input.pluginId },
     update: { unitId: root.unitId, origin, derivedByPluginId: input.pluginId }
   });
-  return { kind: 'joined', unitId: root.unitId, fromUnitId: current?.unitId ?? null };
+  return { kind: 'joined', unitId: root.unitId, fromUnitId };
 }
 
 /**
