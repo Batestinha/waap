@@ -49,11 +49,13 @@ export async function enqueueJob<T extends JobType>(
   queue: BotJobQueue,
   type: T,
   payload: BotJob<T>['payload'],
-  options: JobsOptions = {}
+  options: JobsOptions = {},
+  envelope: { workKey?: string | undefined } = {}
 ): Promise<void> {
   const queueOptions = normalizeJobOptions(options);
   const traffic = statisticsOrigin();
-  await queue.add(type, { type, payload, ...(traffic ? { statisticsTraffic: traffic } : {}) } as BotJob<T>, {
+  await queue.add(type, { type, payload, ...(traffic ? { statisticsTraffic: traffic } : {}),
+    ...(envelope.workKey ? { workKey: envelope.workKey } : {}) } as BotJob<T>, {
     attempts: 3,
     backoff: { type: 'exponential', delay: 5_000 },
     removeOnComplete: 100,

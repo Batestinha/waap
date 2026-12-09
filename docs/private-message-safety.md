@@ -93,6 +93,12 @@ what already waits and after a running pause. The new-person pace is per bot (us
 "one message until they reply" counts across the crew: messages from any member that the person hasn't
 answered count, so a hand-off resets nothing, and the member that wrote first stays theirs.
 
+The account runtime builds the outlook once and hands it to the crew (`CrewPrivateDelivery`'s `paceOutlook`).
+Crew work goes onto the chosen member's own job queue with `createPaceEnqueue`
+(`src/platform/jobs/paceEnqueue.ts`): the crew commits its work claim first, then enqueues; the job id is
+`crew-` plus a SHA-256 prefix of the work key (BullMQ refuses `:` in ids), the raw key travels in the job,
+and enqueuing a key again is a no-op, so a sweep may re-enqueue committed claims that lost their job.
+
 ## What over-pace work does: it waits
 
 User, 2026-12-09: "currently actions are just lost if the quota is exceeded". Nothing over the pace is lost:
@@ -136,7 +142,8 @@ anything missing is the default limit, which is the bound the code had before:
 Nothing is sent. The router throws `PrivateMessageHeldError` (`code: 'private_message_held'`) with
 `retryAt` and a `reason`:
 - `throttle-pause`: WhatsApp throttled a private send; new people wait
-- `awaiting-reply`: one message until they reply; tried again every 6 hours (or let `deliverBy` end it)
+- `awaiting-reply`: one message until they reply; due at once when they write (to this bot or another in its
+  crew), otherwise tried again every 6 hours (or let `deliverBy` end it)
 - `new-people-stopped`: `newPersonBurst` is 0
 - `new-person-pace`, `person-pace`, `private-pace`, `spacing`: the pace
 - `group-pace`, `group-chat-pace` (group messages; `audience: 'group'`, audited as `outbox.group_message_held`)

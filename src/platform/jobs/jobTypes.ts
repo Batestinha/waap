@@ -52,6 +52,8 @@ export interface BotJobPayloads {
 export type BotJob<T extends JobType = JobType> = T extends JobType
   ? {
       statisticsTraffic?: import('../statistics/context').StatisticsTraffic;
+      /** Crew work (paceEnqueue.ts): the crew's own key for it; the job id is its hash. */
+      workKey?: string | undefined;
       type: T;
       payload: BotJobPayloads[T];
     }

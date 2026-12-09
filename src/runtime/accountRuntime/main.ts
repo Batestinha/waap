@@ -120,6 +120,12 @@ import {
   type PrivateManagedTarget
 } from '../../adminBot/router/privateManagedTargetResolver';
 import { createJobQueue, createAssistantContinuationQueue, enqueuePluginJob } from '../../platform/jobs/queue';
+import { createPaceEnqueue } from '../../platform/jobs/paceEnqueue';
+import { createPaceOutlook } from '../../platform/transport/paceOutlook';
+import { createRedisGroupControlBudgetStore } from '../../platform/transport/groupControlBudgetStore';
+import { createRedisGroupControlCooldownStore } from '../../platform/transport/redisGroupControlCooldownStore';
+import type { GroupControlGovernorPolicy } from '../../platform/transport/groupControlGovernor';
+import type { PrivateMessageSafetyPolicy } from '../../platform/transport/privateMessageSafety';
 import { asStatisticsFixture, statisticsTrafficFor } from '../../platform/statistics/runtime';
 import { statisticsContext } from '../../platform/statistics/context';
 import { createBotJobWorker } from '../../platform/jobs/botJobProcessor';
@@ -423,9 +429,33 @@ async function main(): Promise<void> {
   const crewWorkerQueues = new Map<string, OutboxDeliveryQueue>();
   // One handle on the private-message limits' shared state, for the crew's routing and plugins' delivery estimates.
   const privateMessageSafetyStore = createRedisPrivateMessageSafetyStore(config.REDIS_URL);
+  // 12-09 pace: when each crew member could do work at its own pace, read-only, and crew work onto a member's queue.
+  const crewGroupPace = createRedisGroupControlBudgetStore(config.REDIS_URL, logger);
+  const crewGroupCooldown = createRedisGroupControlCooldownStore(config.REDIS_URL);
+  const crewPolicies = new Map<string, { at: number; group: Promise<GroupControlGovernorPolicy>; message: Promise<PrivateMessageSafetyPolicy> }>();
+  const crewPolicyFor = (accountId: string) => {
+    const cached = crewPolicies.get(accountId);
+    if (cached && Date.now() - cached.at < 60_000) return cached;
+    const settings = new RuntimeConfigService(prisma, accountId);
+    const fresh = { at: Date.now(), group: settings.groupControlGovernorPolicy(), message: settings.privateMessageSafetyPolicy() };
+    fresh.group.catch(() => crewPolicies.delete(accountId));
+    fresh.message.catch(() => crewPolicies.delete(accountId));
+    crewPolicies.set(accountId, fresh);
+    return fresh;
+  };
+  const paceOutlook = createPaceOutlook({
+    groupPace: crewGroupPace,
+    messagePace: privateMessageSafetyStore,
+    groupCooldown: crewGroupCooldown.store,
+    groupPolicy: (accountId) => crewPolicyFor(accountId).group,
+    messagePolicy: (accountId) => crewPolicyFor(accountId).message
+  });
+  const crewWorkQueues = createPaceEnqueue(config);
   const crewPrivateDelivery = new CrewPrivateDelivery({
     db: prisma,
     store: privateMessageSafetyStore,
+    paceOutlook,
+    paceEnqueue: crewWorkQueues.paceEnqueue,
     employer: { bindingId: config.RUNTIME_BINDING_ID, accountId: config.WHATSAPP_ACCOUNT_ID },
     wakeWorker: async (workerBindingId, outboxId) => {
       let queue = crewWorkerQueues.get(workerBindingId);
@@ -454,6 +484,15 @@ async function main(): Promise<void> {
     }
   );
   const crewReclaimWake = createOutboxWakeCallback(outboxQueue);
+  const wakeOutboxOf = async (bindingId: string, idempotencyKey: string) => {
+    if (bindingId === config.RUNTIME_BINDING_ID) { await enqueueOutboxWake(outboxQueue, { reason: 'reply-received', idempotencyKey }); return; }
+    let queue = crewWorkerQueues.get(bindingId);
+    if (!queue) {
+      queue = createOutboxDeliveryQueue({ REDIS_URL: config.REDIS_URL, RUNTIME_BINDING_ID: bindingId });
+      crewWorkerQueues.set(bindingId, queue);
+    }
+    await enqueueOutboxWake(queue, { reason: 'reply-received', idempotencyKey });
+  };
   const crewReclaimTimer = setInterval(() => {
     void crewPrivateDelivery.reclaimStale()
       .then((ids) => Promise.all(ids.map((outboxId) => crewReclaimWake({ outboxId, reason: 'crew-reclaimed' }))))
@@ -3513,6 +3552,12 @@ async function main(): Promise<void> {
               message: actorMessage,
               actorIdentityId: actorAddress.identityId
             };
+            if (!actorMessage.fromMe && actorMessage.context === 'private') {
+              // 12-09 pace: they wrote, so what waited for their reply (here or on a crew bot) goes now.
+              void outbox.releaseAwaitingReply(actorMessage.chatId)
+                .then((bindings) => Promise.all(bindings.map((bindingId) => wakeOutboxOf(bindingId, `reply:${actorMessage.id}`))))
+                .catch((error) => logger.warn({ error: describeRuntimeError(error) }, 'Messages awaiting a reply were not released'));
+            }
             const ownerIdentityId = await ownerManager.getOwnerIdentityId();
             const ownerSelfMessage =
               actorMessage.fromMe &&
@@ -3849,6 +3894,9 @@ async function main(): Promise<void> {
         await queue.close();
         await assistantContinuationQueue.close();
         await outboxQueue.close();
+        await crewWorkQueues.close();
+        await crewGroupPace.close();
+        await crewGroupCooldown.close();
         await pluginEphemeralStores.close();
         await botSendOrigins.close();
         await arrivalRequests.close();

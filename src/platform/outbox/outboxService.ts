@@ -251,6 +251,37 @@ export class OutboxService {
     return row?.nextAttemptAt ?? undefined;
   }
 
+  /**
+   * 12-09 pace: someone who never wrote gets one message until they reply (messagesUntilReply); what else is for them
+   * waits as 'awaiting-reply', rechecked every 6 h. When they write, those messages are due at once, here and on the
+   * crew's other bots, each still passing the pace when it is sent. Rows queued behind a held one (never tried) go with
+   * it, so the order holds; rows in flight (a 60 s lease) are left alone. Returns the bindings whose rows were released.
+   */
+  async releaseAwaitingReply(chatId: string, now = this.now()): Promise<string[]> {
+    const later = new Date(now.getTime() + 2 * OUTBOX_RETRY_DELAY_MS);
+    const heads = await this.db.outboxMessage.findMany({
+      where: { chatId, status: OutboxStatus.RETRYING, nextAttemptAt: { gt: later }, lastError: { contains: '(awaiting-reply)' } },
+      select: { runtimeBindingId: true },
+      distinct: ['runtimeBindingId'],
+      take: 20
+    });
+    const released: string[] = [];
+    for (const { runtimeBindingId } of heads) {
+      const result = await this.db.outboxMessage.updateMany({
+        where: {
+          runtimeBindingId,
+          chatId,
+          status: OutboxStatus.RETRYING,
+          nextAttemptAt: { gt: later },
+          OR: [{ lastError: { contains: '(awaiting-reply)' } }, { lastError: null, attempts: 0 }]
+        },
+        data: { nextAttemptAt: now }
+      });
+      if (result.count > 0) released.push(runtimeBindingId);
+    }
+    return released;
+  }
+
   async recoverDeliveryFairness(): Promise<number> {
     const rows = await this.db.outboxMessage.findMany({
       where: {

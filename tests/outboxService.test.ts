@@ -757,3 +757,35 @@ function transportMock(): TransportAdapter {
     sendScheduledEvent: vi.fn(async () => ({ messageId: 'event-1' }))
   } as unknown as TransportAdapter;
 }
+
+describe('OutboxService releases messages awaiting a reply (12-09 pace)', () => {
+  it('makes the held messages of that chat due now, per binding, sparing rows in flight', async () => {
+    const now = new Date('2026-12-09T20:00:00.000Z');
+    const findMany = vi.fn(async () => [{ runtimeBindingId: 'binding-a' }, { runtimeBindingId: 'binding-b' }]);
+    const updateMany = vi.fn(async (input: { where: { runtimeBindingId: string } }) => ({ count: input.where.runtimeBindingId === 'binding-a' ? 2 : 0 }));
+    const service = new OutboxService({ outboxMessage: { findMany, updateMany } } as never, { record: vi.fn() } as never, 'binding-a', { now: () => now });
+
+    await expect(service.releaseAwaitingReply('person@lid')).resolves.toEqual(['binding-a']);
+    const later = new Date(now.getTime() + 2 * OUTBOX_RETRY_DELAY_MS);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { chatId: 'person@lid', status: OutboxStatus.RETRYING,
+      nextAttemptAt: { gt: later }, lastError: { contains: '(awaiting-reply)' } } }));
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { runtimeBindingId: 'binding-a', chatId: 'person@lid', status: OutboxStatus.RETRYING, nextAttemptAt: { gt: later },
+        OR: [{ lastError: { contains: '(awaiting-reply)' } }, { lastError: null, attempts: 0 }] },
+      data: { nextAttemptAt: now }
+    });
+    expect(updateMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('names the hold reason in the text it matches', () => {
+    const held = new PrivateMessageHeldError({ retryAt: new Date(), reason: 'awaiting-reply', audience: 'first-contact' });
+    expect(held.message).toContain('(awaiting-reply)');
+  });
+
+  it('touches nothing when no message waits for that reply', async () => {
+    const updateMany = vi.fn();
+    const service = new OutboxService({ outboxMessage: { findMany: vi.fn(async () => []), updateMany } } as never, { record: vi.fn() } as never, 'binding-a');
+    await expect(service.releaseAwaitingReply('person@lid')).resolves.toEqual([]);
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+});

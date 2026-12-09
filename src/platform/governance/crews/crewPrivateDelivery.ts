@@ -52,6 +52,10 @@ export class CrewPrivateDelivery {
     store: PrivateMessageSafetyStore;
     employer: Member;
     wakeWorker: (workerBindingId: string, outboxId: string) => Promise<void>;
+    /** When each member could do work at its pace (paceOutlook.ts); the crew's routing reads it (release B). */
+    paceOutlook?: import('../../transport/paceOutlook').PaceOutlookReader | undefined;
+    /** Crew work onto a member's own job queue, idempotent on the work key (paceEnqueue.ts). */
+    paceEnqueue?: import('../../jobs/paceEnqueue').PaceEnqueue | undefined;
     now?: (() => number) | undefined;
   }) {}
 
