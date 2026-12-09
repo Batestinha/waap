@@ -114,7 +114,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
       type: 'object',
       properties: {
         crewId: { type: 'string', min: 1, required: true },
-        mode: { type: 'string', enum: ['crewOrder', 'synergetic'] },
+        mode: { type: 'string', enum: [{ value: 'crewOrder', label: 'Crew order' }, { value: 'synergetic', label: 'Synergetic' }] },
         chatId: { type: 'string' }
       }
     }
