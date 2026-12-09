@@ -100,7 +100,7 @@ describe('previews with the sample event', () => {
   });
 
   it('marks a text that cannot be shown instead of hiding it', () => {
-    const narrow: Capabilities = new Map([[capabilityKey(['list', 0, 'title', '$text']), { path: [], variables: [{ ...variables[0]!, options: [variables[0]!.options[0]!] }, variables[1]!], dialect: 'conditional-values-v2' }]]);
+    const narrow: Capabilities = new Map([[capabilityKey(['list', 0, 'title', '$text']), { path: [], variables: [{ ...variables[0]!, options: [{ value: 'Hike', label: 'Caminhada' }] }, variables[1]!], dialect: 'conditional-values-v2' }]]);
     const html = renderToStaticMarkup(<PreviewBlocks source={previewSource(profile(), ['list', 0], narrow, variables, {})} blocks={[{ kind: 'group', name: 'title' }]} />);
     expect(html).toContain('structured-preview-invalid');
   });

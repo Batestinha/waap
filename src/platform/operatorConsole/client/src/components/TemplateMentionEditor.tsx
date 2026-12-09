@@ -17,6 +17,7 @@ import { LexicalTypeaheadMenuPlugin, MenuOption, useBasicTypeaheadTriggerMatch }
 import { api, errorMessage } from '../api/client';
 import { parseValueTemplate, serializeTemplateMention, templateDirectiveEnd,
   type TemplateMentionReference, type TemplateMentionCapabilities } from '../../../../templates/conditionalTemplate';
+import { templateChipSegments } from './templateChips';
 
 export interface TemplateMentionScope { runtimeBindingId?: string | undefined; scopeId?: string | undefined; pluginId?: string | undefined }
 export const TemplateMentionScopeContext = createContext<TemplateMentionScope>({});
@@ -50,8 +51,57 @@ export class TemplateMentionNode extends TextNode {
   canInsertTextAfter(): boolean { return false; }
 }
 
+/** 12-09: a `{variable}` shown as its label; the source keeps the token. */
+export class TemplateVariableNode extends TextNode {
+  __token: string;
+  static getType(): string { return 'template-variable'; }
+  static clone(node: TemplateVariableNode): TemplateVariableNode { return new TemplateVariableNode(node.__token, node.__text, node.__key); }
+  constructor(token: string, label?: string, key?: NodeKey) {
+    super(label || token, key);
+    this.__token = token; this.__mode = 1;
+  }
+  static importJSON(value: SerializedTextNode & { token: string }): TemplateVariableNode { return new TemplateVariableNode(value.token, value.text); }
+  exportJSON(): SerializedTextNode & { token: string } { return { ...super.exportJSON(), type: 'template-variable', version: 1, token: this.__token }; }
+  createDOM(config: EditorConfig): HTMLElement {
+    const element = super.createDOM(config); element.classList.add('template-variable-chip');
+    element.setAttribute('title', `{${this.__token}}`);
+    return element;
+  }
+  isTextEntity(): boolean { return true; }
+  canInsertTextBefore(): boolean { return false; }
+  canInsertTextAfter(): boolean { return false; }
+}
+
+/** 12-09: a whole top-level `{{#if …}}…{{/if}}` block shown as one chip; clicking it opens the condition. */
+export class TemplateConditionNode extends TextNode {
+  __source: string;
+  static getType(): string { return 'template-condition'; }
+  static clone(node: TemplateConditionNode): TemplateConditionNode { return new TemplateConditionNode(node.__source, node.__text, node.__key); }
+  constructor(source: string, summary?: string, key?: NodeKey) {
+    super(summary || source, key);
+    this.__source = source; this.__mode = 1;
+  }
+  static importJSON(value: SerializedTextNode & { source: string }): TemplateConditionNode { return new TemplateConditionNode(value.source, value.text); }
+  exportJSON(): SerializedTextNode & { source: string } { return { ...super.exportJSON(), type: 'template-condition', version: 1, source: this.__source }; }
+  createDOM(config: EditorConfig): HTMLElement {
+    const element = super.createDOM(config); element.classList.add('template-condition-chip');
+    element.setAttribute('data-template-condition', ''); element.setAttribute('title', 'Conditional text: click to edit');
+    return element;
+  }
+  isTextEntity(): boolean { return true; }
+  canInsertTextBefore(): boolean { return false; }
+  canInsertTextAfter(): boolean { return false; }
+}
+
+/** How chips read: a variable's label, and a condition block's summary. `key` changes when either would read differently. */
+export interface TemplateChipOptions { key: string; label(token: string): string | undefined; describe(block: string): string }
+
+const isChip = (node: LexicalNode) => node instanceof TemplateMentionNode || node instanceof TemplateVariableNode || node instanceof TemplateConditionNode;
+
 export function templateEditorSource(node: LexicalNode = $getRoot()): string {
   if (node instanceof TemplateMentionNode) return serializeTemplateMention(node.__reference);
+  if (node instanceof TemplateVariableNode) return `{${node.__token}}`;
+  if (node instanceof TemplateConditionNode) return node.__source;
   if ($isLineBreakNode(node)) return '\n';
   if ($isElementNode(node)) return node.getChildren().map(templateEditorSource).join(node.getType() === 'root' ? '\n' : '');
   return node.getTextContent();
@@ -62,16 +112,25 @@ export function templateEditorSelectedSource(): string {
   const start = selection.isBackward() ? selection.focus : selection.anchor;
   const end = selection.isBackward() ? selection.anchor : selection.focus;
   return selection.getNodes().filter(node => node instanceof TextNode || $isLineBreakNode(node)).map(node => {
-    if (node instanceof TemplateMentionNode || $isLineBreakNode(node)) return templateEditorSource(node);
+    if (isChip(node) || $isLineBreakNode(node)) return templateEditorSource(node);
     const value = node.getTextContent();
     return value.slice(node.getKey() === start.key ? start.offset : 0, node.getKey() === end.key ? end.offset : value.length);
   }).join('');
 }
-export function templateEditorNodes(source: string): LexicalNode[] {
+export function templateEditorNodes(source: string, chips?: TemplateChipOptions): LexicalNode[] {
   const nodes: LexicalNode[] = [];
   const text = (value: string) => value.split('\n').forEach((line, index) => {
     if (index) nodes.push($createLineBreakNode()); if (line) nodes.push($createTextNode(line));
   });
+  if (chips) {
+    for (const segment of templateChipSegments(source)) {
+      if (segment.kind === 'variable') nodes.push(new TemplateVariableNode(segment.token, chips.label(segment.token)));
+      else if (segment.kind === 'condition') nodes.push(new TemplateConditionNode(segment.source, chips.describe(segment.source)));
+      else if (segment.kind === 'mention') nodes.push(...templateEditorNodes(segment.source));
+      else text(segment.source);
+    }
+    return nodes;
+  }
   let cursor = 0;
   const matcher = /\{\{\s*mention\s/gu;
   for (let match = matcher.exec(source); match; match = matcher.exec(source)) {
@@ -90,11 +149,16 @@ export interface TemplateMentionEditorProps {
   label: string; value: string; onChange(value: string): void; onCommit?: ((value: string) => void) | undefined;
   mentions?: TemplateMentionCapabilities | undefined; multiline?: boolean | undefined; disabled?: boolean | undefined;
   placeholder?: string | undefined; handleRef?: RefObject<TemplateEditorHandle | null> | undefined;
+  /** 12-09: show variables and top-level conditions as chips; without it the text shows as written. */
+  chips?: TemplateChipOptions | undefined;
+  /** A condition chip was clicked: its position among the top-level conditions. */
+  onConditionClick?: ((index: number) => void) | undefined;
 }
 export function TemplateMentionEditor(props: TemplateMentionEditorProps): ReactElement {
-  const initial = useRef(props.value);
-  const config = useMemo(() => ({ namespace: 'wabp-template', nodes: [TemplateMentionNode], editable: !props.disabled,
-    onError: (error: Error) => { throw error; }, editorState: () => $getRoot().append($createParagraphNode().append(...templateEditorNodes(initial.current)))
+  const initial = useRef({ value: props.value, chips: props.chips });
+  const config = useMemo(() => ({ namespace: 'wabp-template', nodes: [TemplateMentionNode, TemplateVariableNode, TemplateConditionNode], editable: !props.disabled,
+    onError: (error: Error) => { throw error; },
+    editorState: () => $getRoot().append($createParagraphNode().append(...templateEditorNodes(initial.current.value, initial.current.chips)))
   }), []);
   return <LexicalComposer initialConfig={config}><TemplateEditorContent {...props} /></LexicalComposer>;
 }
@@ -114,7 +178,7 @@ function TemplateEditorContent(props: TemplateMentionEditorProps): ReactElement 
       if (selection.current) $setSelection(selection.current.clone());
       let current = $getSelection();
       if (!$isRangeSelection(current)) { $getRoot().selectEnd(); current = $getSelection(); }
-      if ($isRangeSelection(current)) current.insertNodes(templateEditorNodes(source));
+      if ($isRangeSelection(current)) current.insertNodes(templateEditorNodes(source, latest.current.chips));
     }); editor.focus();
   };
   useEffect(() => {
@@ -131,8 +195,32 @@ function TemplateEditorContent(props: TemplateMentionEditorProps): ReactElement 
     // Equal autosave acknowledgements never replace nodes or move the cursor.
     if (props.value === lastEmitted.current) return;
     lastEmitted.current = props.value;
-    editor.update(() => $getRoot().clear().append($createParagraphNode().append(...templateEditorNodes(props.value))), { tag: 'external-template-value' });
+    editor.update(() => $getRoot().clear().append($createParagraphNode().append(...templateEditorNodes(props.value, latest.current.chips))), { tag: 'external-template-value' });
   }, [editor, props.value]);
+  // Chips read differently (labels arrived, chips turned on or off): draw the same text again.
+  const chipsKey = props.chips ? props.chips.key : '';
+  const drawnChips = useRef(chipsKey);
+  useEffect(() => {
+    if (drawnChips.current === chipsKey) return;
+    drawnChips.current = chipsKey;
+    editor.update(() => $getRoot().clear().append($createParagraphNode().append(...templateEditorNodes(lastEmitted.current, latest.current.chips))), { tag: 'external-template-value' });
+  }, [editor, chipsKey]);
+  useEffect(() => {
+    const click = (event: MouseEvent) => {
+      const root = event.currentTarget as HTMLElement;
+      const chip = (event.target as HTMLElement | null)?.closest?.('[data-template-condition]');
+      if (!chip) return;
+      const index = [...root.querySelectorAll('[data-template-condition]')].indexOf(chip);
+      if (index >= 0) latest.current.onConditionClick?.(index);
+    };
+    let attached: HTMLElement | null = null;
+    const remove = editor.registerRootListener((root, previous) => {
+      previous?.removeEventListener('click', click);
+      root?.addEventListener('click', click);
+      attached = root;
+    });
+    return () => { remove(); attached?.removeEventListener('click', click); };
+  }, [editor]);
   useEffect(() => {
     if (!props.handleRef) return;
     props.handleRef.current = { insert, selectedText: () => editor.getEditorState().read(templateEditorSelectedSource) };
@@ -145,9 +233,9 @@ function TemplateEditorContent(props: TemplateMentionEditorProps): ReactElement 
     if (!event || !('clipboardData' in event) || !event.clipboardData) return false;
     const internal = event.clipboardData.getData('application/x-wabp-template');
     const source = internal || event.clipboardData.getData('text/plain');
-    if (!internal && !source.includes('{{mention ')) return false;
+    if (!internal && !source.includes('{{mention ') && !(latest.current.chips && source.includes('{'))) return false;
     const current = $getSelection(); if (!$isRangeSelection(current)) return false;
-    event.preventDefault(); current.insertNodes(templateEditorNodes(source)); return true;
+    event.preventDefault(); current.insertNodes(templateEditorNodes(source, latest.current.chips)); return true;
   }, COMMAND_PRIORITY_HIGH), [editor]);
   useEffect(() => {
     const copy = (event: ClipboardEvent | KeyboardEvent | null, cut: boolean) => {

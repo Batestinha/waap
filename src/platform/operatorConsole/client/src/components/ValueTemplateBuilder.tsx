@@ -1,10 +1,11 @@
-import { createContext, useContext, useMemo, useRef, useState, type ReactElement } from 'react';
+import { createContext, Fragment, useContext, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Alert, Button, Checkbox, Space, Typography } from 'antd';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { ConfiguredTextContext } from './ConfiguredTextContext';
 import { WHATSAPP_TEXT_SURFACES, whatsAppTextLength, type WhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
-import { TemplateMentionEditor, type TemplateEditorHandle } from './TemplateMentionEditor';
+import { TemplateMentionEditor, type TemplateChipOptions, type TemplateEditorHandle } from './TemplateMentionEditor';
+import { describeConditionChip } from './templateChips';
 import { TemplatePredicateInput, TemplateComparisonValue, defaultTemplatePredicate } from './TemplatePredicateInput';
 import {
   describeTemplatePredicate, listValueTemplateConditions, valueTemplateConditionBlock, updateValueTemplateCondition,
@@ -30,6 +31,8 @@ export interface ValueTemplateBuilderProps {
 }
 /** 12-09: the sample event an editor shares with its text fields (structured-list timelines); a field's own choice wins. */
 export const TemplateSampleContext = createContext<Readonly<Record<string, { value: TemplateScalar; available: boolean }>> | undefined>(undefined);
+const RAW_TEXT_KEY = 'wabp.templateRawText';
+const storedRawText = () => { try { return typeof window !== 'undefined' && window.localStorage.getItem(RAW_TEXT_KEY) === '1'; } catch { return false; } };
 interface Draft { predicate: TemplatePredicate; truthySource: string; falsySource: string; hasElse: boolean; path?: ValueTemplateConditionPath }
 export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactElement {
   const editor = useRef<TemplateEditorHandle | null>(null);
@@ -38,6 +41,8 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   const [focused, setFocused] = useState(false);
   const [samples, setSamples] = useState<Record<string, TemplateScalar>>({});
   const [missing, setMissing] = useState<Record<string, boolean>>({});
+  // 12-09: variables and conditions read as chips; the text as written is one click away, remembered in this browser.
+  const [rawText, setRawText] = useState(storedRawText);
   useOperatorDraftActivity({ focused, dirty: Boolean(draft) });
   const textContext = useContext(ConfiguredTextContext);
   const shared = useContext(TemplateSampleContext);
@@ -51,6 +56,11 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   const definition: ValueTemplateDefinition = { variables, conditionVariables: fields,
     mentions: props.mentions, activation: props.templateActivation, allowDefault: props.allowDefault };
   const surface = props.surface ? WHATSAPP_TEXT_SURFACES[props.surface] : undefined;
+  const chipsKey = JSON.stringify([...variables, ...fields].map(field => [field.token, field.label, field.options?.map(option => [option.value, option.label])]));
+  const chips = useMemo<TemplateChipOptions>(() => ({ key: chipsKey,
+    label: token => [...variables, ...fields].find(field => field.token === token)?.label,
+    describe: block => describeConditionChip(block, fields) }), [chipsKey]);
+  const toggleRaw = () => { const next = !rawText; setRawText(next); try { window.localStorage.setItem(RAW_TEXT_KEY, next ? '1' : '0'); } catch { /* private mode */ } };
   const issues = validateValueTemplate(props.value, definition);
   if (props.maxLength !== undefined && props.value.length > props.maxLength) issues.push({ message: `Template must be ${props.maxLength} characters or fewer.` });
   const conditions = useMemo(() => { try { return listValueTemplateConditions(props.value); } catch { return []; } }, [props.value]);
@@ -115,18 +125,27 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   }}>
     <Typography.Text strong>{props.label}</Typography.Text>
     <TemplateMentionEditor label={props.label} value={props.value} onChange={props.onChange} onCommit={commit} handleRef={editor}
-      mentions={props.mentions} multiline={props.multiline} disabled={Boolean(props.disabled)} placeholder={props.placeholder} />
+      mentions={props.mentions} multiline={props.multiline} disabled={Boolean(props.disabled)} placeholder={props.placeholder}
+      chips={rawText ? undefined : chips} onConditionClick={index => {
+        const condition = conditions.filter(entry => entry.depth === 0)[index];
+        if (condition && !props.disabled && !draft) setDraft(condition);
+      }} />
     <div className="guided-token-palette">
-      {props.variables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
-        onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert(`{${field.token}}`)}><span>{`{${field.token}}`}</span><small>{field.label}</small></Button>)}
+      {paletteGroups(props.variables).map(([group, groupVariables]) => {
+        const buttons = groupVariables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
+          onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert(`{${field.token}}`)}><span>{field.label}</span><small>{`{${field.token}}`}</small></Button>);
+        return group ? <div key={group} className="guided-token-source"><Typography.Text type="secondary">{group}</Typography.Text>
+          <div className="guided-token-palette">{buttons}</div></div> : <Fragment key="">{buttons}</Fragment>;
+      })}
       {props.allowDefault ? <Button size="small" disabled={Boolean(props.disabled)} onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert('{{default}}')}>Default message</Button> : null}
       {offered.filter(item => item.variables.length).map(({ set, variables: setVariables }) => <div key={set.id} className="guided-token-source" data-text-variable-set={set.id}>
         <Typography.Text type="secondary">From {set.providerName}: {set.label}{set.available ? '' : ` (${set.providerName} is off here, so these stay empty until it is on)`}</Typography.Text>
         <div className="guided-token-palette">{setVariables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
-          onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert(`{${field.token}}`)}><span>{`{${field.token}}`}</span><small>{field.label}</small></Button>)}</div>
+          onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert(`{${field.token}}`)}><span>{field.label}</span><small>{`{${field.token}}`}</small></Button>)}</div>
       </div>)}
       {fields[0] ? <Button size="small" icon={<Plus size={14} />} disabled={props.disabled || Boolean(draft)} onMouseDown={event => event.preventDefault()}
         onClick={() => setDraft({ predicate: defaultTemplatePredicate(fields[0]!), truthySource: editor.current?.selectedText() ?? '', falsySource: '', hasElse: false })}>Add condition</Button> : null}
+      <Button size="small" type="link" onMouseDown={event => event.preventDefault()} onClick={toggleRaw}>{rawText ? 'Show as chips' : 'Edit as text'}</Button>
     </div>
     {issues[0] ? <Alert type="error" showIcon message="Template needs attention" description={issues[0].message} /> : null}
     {draft ? <div className="guided-builder-card"><Space direction="vertical" className="full-width">
@@ -164,6 +183,15 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
         description={`WhatsApp keeps ${surface.maxCodepoints} characters; the bot shortens longer text to fit and ends it with “…”.`} /> : null}
     </div>
   </div>;
+}
+/** Palette groups in first-seen order; variables without a group come first, ungrouped. */
+function paletteGroups(variables: readonly TemplateConditionVariable[]): Array<[string, TemplateConditionVariable[]]> {
+  const groups = new Map<string, TemplateConditionVariable[]>();
+  for (const variable of variables) {
+    const group = (variable as TemplateConditionVariable & { group?: string }).group ?? '';
+    groups.set(group, [...(groups.get(group) ?? []), variable]);
+  }
+  return [...groups.entries()].sort(([a], [b]) => a ? b ? 0 : 1 : -1);
 }
 function predicateFields(predicate: TemplatePredicate): string[] {
   return predicate.kind === 'all' || predicate.kind === 'any' ? predicate.rules.flatMap(predicateFields) : [predicate.token];
