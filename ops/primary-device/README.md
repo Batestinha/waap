@@ -1,7 +1,7 @@
 # Primary-device sidecar
 
 WABP's WhatsApp accounts have their primary device on the host: WhatsApp for Android in
-Waydroid (Android 13). The bots' providers (whatsmeow, Baileys, whatsapp-web.js) are linked
+Waydroid (Android 13). The bots' whatsmeow provider and the console's WhatsApp Web viewer are linked
 devices of those accounts. This sidecar drives WhatsApp on the primary device over adb. That lets
 the console register a new account from just its number, and link or relink providers without a
 person at a device.
