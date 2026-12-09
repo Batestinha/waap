@@ -17,6 +17,8 @@ export interface PluginPermissionHoldersDeps {
   listEnabledScopes: (pluginId: string) => Promise<Array<{ scopeId: string }>>;
   /** Core API 0.3.77: people a plugin suspended from this permission in the scope's lineage; they hold nothing. */
   suspendedIdentityIds?: ((input: { scopeId: string; permission: string }) => Promise<ReadonlySet<string>>) | undefined;
+  /** Bot Profiles v2: a unit belongs to no bot, so its grants are read without the account filter. */
+  profilesV2?: (() => Promise<boolean>) | undefined;
   now?: (() => Date) | undefined;
 }
 
@@ -42,7 +44,7 @@ export function createPluginPermissionHolders(deps: PluginPermissionHoldersDeps)
       // The host denies an unknown permission to everyone, the owner included.
       if (!row) return [];
       const now = deps.now?.() ?? new Date();
-      const inScope = { scopeId, unit: { whatsAppAccountId: deps.whatsAppAccountId } };
+      const inScope = await deps.profilesV2?.() ? { scopeId } : { scopeId, unit: { whatsAppAccountId: deps.whatsAppAccountId } };
       const [ownerIdentityId, subowners, exceptions, roles] = await Promise.all([
         deps.ownerIdentityId(),
         deps.db.subowner.findMany({

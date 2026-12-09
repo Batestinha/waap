@@ -9,6 +9,8 @@ export interface ProfileKeyedPluginSettings {
   resolveConfig(pluginId: string, botProfileId: string, actorIdentityId?: string | undefined): Promise<{ config: Record<string, unknown> }>;
   configure(pluginId: string, botProfileId: string, config: unknown): Promise<void>;
   clockFor(botProfileId: string, context?: ScopeClockContext): Promise<ScopeClock>;
+  /** The profiles this bot uses that enable the plugin. */
+  listEnabledScopes(pluginId: string): Promise<Array<{ scopeId: string; name: string }>>;
 }
 
 /**
@@ -23,6 +25,7 @@ export interface UnitKeyedPluginSettings {
   resolveConfig(pluginId: string, scopeId: string, actorIdentityId?: string | undefined): Promise<{ config: Record<string, unknown> }>;
   setConfig(pluginId: string, scopeId: string, patch: Record<string, unknown>): Promise<void>;
   clockFor(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
+  listEnabledScopes(pluginId: string): Promise<Array<{ scopeId: string; name: string }>>;
 }
 
 /** Callers built before Bot Profiles v2 (tests, tools) pass the PluginManager: there a unit is its own profile. */
@@ -35,7 +38,8 @@ export function unitKeyedSettings(settings: ProfileKeyedPluginSettings | UnitKey
       const current = (await settings.resolveConfig(pluginId, scopeId)).config;
       await settings.configure(pluginId, scopeId, { ...current, ...patch });
     },
-    clockFor: (scopeId, context) => settings.clockFor(scopeId, context)
+    clockFor: (scopeId, context) => settings.clockFor(scopeId, context),
+    listEnabledScopes: (pluginId) => settings.listEnabledScopes(pluginId)
   };
 }
 
@@ -54,6 +58,10 @@ function asProfile<T>(scopeId: string, profile: string, operation: () => T): T {
 
 export class PluginScopeSettings<S extends ProfileKeyedPluginSettings = ProfileKeyedPluginSettings> implements UnitKeyedPluginSettings {
   constructor(private readonly units: UnitResolver, private readonly settings: S) {}
+
+  profilesMode() {
+    return this.units.profilesMode();
+  }
 
   async profileFor(scopeId: string, chatId?: string | undefined): Promise<string | null> {
     return this.units.profileForUnit(scopeId, chatId ?? currentScopeClockContext(scopeId).groupWid);
@@ -78,6 +86,24 @@ export class PluginScopeSettings<S extends ProfileKeyedPluginSettings = ProfileK
       const current = (await this.settings.resolveConfig(pluginId, profile)).config;
       await this.settings.configure(pluginId, profile, { ...current, ...patch });
     });
+  }
+
+  /**
+   * Where the plugin is on, as plugins count: the units where this bot uses a profile that enables it. Until v2 these
+   * are the enabled profiles themselves. Each unit is listed once, with the details of the first such profile.
+   */
+  async listEnabledScopes(pluginId: string): Promise<Awaited<ReturnType<S['listEnabledScopes']>>> {
+    type Listed = Awaited<ReturnType<S['listEnabledScopes']>>;
+    const profiles = await this.settings.listEnabledScopes(pluginId) as Listed;
+    if (!(await this.units.profilesMode()).v2) return profiles;
+    const byProfile = new Map(profiles.map((profile) => [profile.scopeId, profile]));
+    const units = new Map<string, Listed[number]>();
+    for (const chat of await this.units.actingChats()) {
+      const profile = byProfile.get(chat.botProfileId);
+      if (!profile || !chat.unitId || units.has(chat.unitId)) continue;
+      units.set(chat.unitId, { ...profile, scopeId: chat.unitId, name: chat.unitName ?? profile.name });
+    }
+    return [...units.values()] as Listed;
   }
 
   /** The event context is looked up by the unit the plugin named, before the profile replaces it. */

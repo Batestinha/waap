@@ -1465,7 +1465,7 @@ export class PluginEventDispatcher {
       ...(this.deps.communityParentGroupWidForGroup ? { communityParentGroupWidForGroup: this.deps.communityParentGroupWidForGroup } : {}),
       ...(this.deps.isCommunityChildGroup ? { isCommunityChildGroup: this.deps.isCommunityChildGroup } : {}),
       memberScopeFor: (scopeId: string) => this.deps.scopeResolver.memberScopeFor(scopeId, id => this.settings.isEnabled(pluginId, id)),
-      listEnabledScopes: () => this.deps.pluginManager.listEnabledScopes(pluginId),
+      listEnabledScopes: () => this.settings.listEnabledScopes(pluginId),
       ...(this.deps.coveredGroupsForScope ? { coveredGroupsForScope: this.deps.coveredGroupsForScope } : {}),
       ...(this.deps.currentMemberIdentityIdsForScope
         ? { currentMemberIdentityIdsForScope: this.deps.currentMemberIdentityIdsForScope }

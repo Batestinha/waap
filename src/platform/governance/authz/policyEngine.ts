@@ -1,4 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
+import { UnitResolver } from '../units/unitResolver';
+import { currentScopeClockContext } from '../scopes/scopeClockContext';
 import { prisma } from '../../db/prisma';
 
 import { IdentityAddressService } from '../../identity/identityAddressService';
@@ -16,6 +18,8 @@ export class PolicyEngine {
   private readonly access: IdentityAccessService;
   private readonly scopeResolver: PluginScopeResolver;
 
+  private readonly units: UnitResolver;
+
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
@@ -23,7 +27,16 @@ export class PolicyEngine {
   ) {
     this.identityAddresses = new IdentityAddressService(db);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
-    this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId);
+    this.units = new UnitResolver(db, this.runtimeBindingId);
+    this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId, this.units);
+  }
+
+  /**
+   * Roles and overrides held in a unit. Until Bot Profiles v2 a unit is one bot's profile, so they are read through
+   * that bot's account; with v2 a unit belongs to no bot and its grants hold for every bot that acts there.
+   */
+  private async unitGrantFilter(): Promise<{ unit?: { whatsAppAccountId: string } }> {
+    return (await this.units.profilesMode()).v2 ? {} : { unit: { whatsAppAccountId: this.whatsAppAccountId } };
   }
 
   async explain(input: {
@@ -120,6 +133,7 @@ export class PolicyEngine {
       };
     }
     const targetBase = input.targetWid ? await this.identityAddresses.findByWid(input.targetWid) : null;
+    const unitGrants = await this.unitGrantFilter();
     const [pluginInstance, overrides, assignments, target, ownerBinding, currentManagedGroupMembershipOk, suspensions] = await Promise.all([
       input.pluginId
         ? this.findEnabledPluginInstance(input.pluginId, input.scopeId)
@@ -129,7 +143,7 @@ export class PolicyEngine {
             where: {
               identityId: actorIdentityId,
               scopeId: input.scopeId,
-              unit: { whatsAppAccountId: this.whatsAppAccountId },
+              ...unitGrants,
               permissionId: permission.id,
               OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
             }
@@ -140,7 +154,7 @@ export class PolicyEngine {
             where: {
               identityId: actorIdentityId,
               scopeId: input.scopeId,
-              unit: { whatsAppAccountId: this.whatsAppAccountId },
+              ...unitGrants,
               revokedAt: null,
               AND: [{ OR: [{ role: { humanOnly: false } }, { identity: { whatsAppAccount: null } }] }],
               OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
@@ -165,7 +179,7 @@ export class PolicyEngine {
               roleAssignments: {
                 where: {
                   scopeId: input.scopeId,
-                  unit: { whatsAppAccountId: this.whatsAppAccountId },
+                  ...unitGrants,
                   revokedAt: null,
                   AND: [{ OR: [{ role: { humanOnly: false } }, { identity: { whatsAppAccount: null } }] }],
                   OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
@@ -230,6 +244,11 @@ export class PolicyEngine {
   }
 
   private async findEnabledPluginInstance(pluginId: string, scopeId: string) {
+    if ((await this.units.profilesMode()).v2) {
+      // The unit's settings are the profile this bot uses in the chat the check is about.
+      const profile = await this.units.profileForUnit(scopeId, currentScopeClockContext(scopeId).groupWid);
+      return profile ? this.db.pluginInstance.findFirst({ where: { pluginId, enabled: true, botProfileId: profile } }) : null;
+    }
     const scopeIds = await this.effectiveScopeIds(scopeId);
     return this.db.pluginInstance.findFirst({
       where: {

@@ -18,6 +18,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {
+  EnrollmentStatus,
   PermissionEffect,
   PluginInstallationStatus,
   PluginMigrationStatus,
@@ -577,11 +578,19 @@ export class PluginManager {
   }
 
   async listEnabledScopes(pluginId: string): Promise<EnabledPluginScope[]> {
+    const runtimeBindingId = this.runtimeBindingId;
+    // Bot Profiles v2: the shared profiles this bot uses (in a group it acts in, or privately with someone).
+    const usedByThisBot = (await this.profilesMode()).v2
+      ? { OR: [
+          { chats: { some: { group: { runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED, standsAside: false } } } },
+          { privateChats: { some: { runtimeBindingId } } }
+        ] }
+      : { whatsAppAccountId: this.whatsAppAccountId };
     const instances = await this.db.pluginInstance.findMany({
       where: {
         pluginId,
         enabled: true,
-        botProfile: { whatsAppAccountId: this.whatsAppAccountId }
+        botProfile: usedByThisBot
       },
       include: {
         botProfile: {

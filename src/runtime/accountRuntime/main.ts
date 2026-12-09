@@ -933,12 +933,13 @@ async function main(): Promise<void> {
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
     runtimeBindingId: config.RUNTIME_BINDING_ID,
     ownerIdentityId: () => ownerManager.getOwnerIdentityId(),
-    listEnabledScopes: (pluginId) => pluginManager.listEnabledScopes(pluginId),
-    suspendedIdentityIds: ({ scopeId, permission }) => permissionSuspensions.suspendedIdentityIds(scopeId, permission)
+    listEnabledScopes: (pluginId) => scopeSettings.listEnabledScopes(pluginId),
+    suspendedIdentityIds: ({ scopeId, permission }) => permissionSuspensions.suspendedIdentityIds(scopeId, permission),
+    profilesV2: async () => (await scopeSettings.profilesMode()).v2
   });
   const newcomerGuideFor = createNewcomerGuideFor({
     enabledFor: (pluginId, scopeId) => scopeSettings.isEnabled(pluginId, scopeId),
-    listEnabledScopes: (pluginId) => pluginManager.listEnabledScopes(pluginId),
+    listEnabledScopes: (pluginId) => scopeSettings.listEnabledScopes(pluginId),
     commands: () => router.listCommands(),
     translatorForIdentity: (identityId, scopeId) => i18n.translatorForIdentity(identityId, scopeId),
     catalog: assistantCatalog,
@@ -2602,7 +2603,7 @@ async function main(): Promise<void> {
   };
 
   const resolvePlatformAssistantTarget = async (): Promise<PrivateAssistantTarget | undefined> => {
-    const scopes = await pluginManager.listEnabledScopes(assistantManifest.pluginId);
+    const scopes = await scopeSettings.listEnabledScopes(assistantManifest.pluginId);
     const scope = scopes.find((candidate) => candidate.kind === 'GLOBAL')
       ?? (scopes.length === 1 ? scopes[0] : undefined);
     return scope
@@ -2879,7 +2880,7 @@ async function main(): Promise<void> {
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
-      listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId),
+      listEnabledScopes: () => scopeSettings.listEnabledScopes(pluginId),
       memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => scopeSettings.isEnabled(pluginId, id)),
       currentMemberIdentityIdsForScope: (scopeId) =>
         freshScopeMembers(scopeId),
