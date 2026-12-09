@@ -373,7 +373,26 @@
       "official.admin-assistant.door.wrongDoorPrivate": "Hi {name}! You asked to join “{group}” in {scope}. Newcomers come in through “{welcome}” first: {link}\nYour request stays open, and once you have joined it and had the welcome you’ll be let in.",
       "official.admin-assistant.door.wrongDoorAnnouncement": "Some people asked to join our groups with a link that is only for members:\n{people}\n\nNewcomers come in only through “{welcome}”: {link}\nIf you know them, please send them this link or add them to “{welcome}”. Their requests stay open until then.",
       "official.admin-assistant.door.addedAnnouncement": "Some of you added people who are waiting to be let in:\n{people}\n\nNewcomers come in only through “{welcome}”: {link}\nPlease send the people you added this link. Once they have joined it and had the welcome, they’ll be let in.",
-      "official.admin-assistant.policy.kept.other": "Not done: the plugin that made this group looks after that here. Change it in that plugin’s settings."
+      "official.admin-assistant.policy.kept.other": "Not done: the plugin that made this group looks after that here. Change it in that plugin’s settings.",
+      "official.admin-assistant.help.cmd.revoke": "Revoke a member's use of a plugin (or one permission) here, for some days or until restored.",
+      "official.admin-assistant.help.cmd.restore": "Give back what /admin revoke took away.",
+      "official.admin-assistant.help.cmd.revoked": "List the permissions revoked here.",
+      "official.admin-assistant.revocation.usage": "Use /admin revoke @member plugin [days, e.g. 7d] reason, for example /admin revoke @Ana weather 7d flooding the group. Without days it lasts until /admin restore.",
+      "official.admin-assistant.revocation.usageRestore": "Use /admin restore @member [plugin]. Without a plugin, everything revoked from them here comes back.",
+      "official.admin-assistant.revocation.unavailable": "This bot cannot revoke permissions yet: it needs a newer WABP.",
+      "official.admin-assistant.revocation.notAllowed": "Revoking permissions is off on this bot. Its operator can turn it on in the console, under Access & Permissions.",
+      "official.admin-assistant.revocation.unknown": "I do not know “{what}” here. Name a plugin, such as {plugins}, or a permission.",
+      "official.admin-assistant.revocation.revoked": "{member} can no longer use {what} here until {until}.{dry}",
+      "official.admin-assistant.revocation.revokedUntilRestored": "{member} can no longer use {what} here, until a moderator restores it.{dry}",
+      "official.admin-assistant.revocation.restored": "{member} can use {what} here again.{dry}",
+      "official.admin-assistant.revocation.none": "Nothing is revoked from {member} here.",
+      "official.admin-assistant.revocation.listNone": "Nothing is revoked here.",
+      "official.admin-assistant.revocation.listHeader": "Revoked here:",
+      "official.admin-assistant.revocation.listItem": "• {member}: {what}, until {until}. {reason}",
+      "official.admin-assistant.revocation.listItemUntilRestored": "• {member}: {what}, until restored. {reason}",
+      "official.admin-assistant.revocation.notice": "{member}, the moderators of {scope} revoked your use of {what} until {until}. Reason: {reason}",
+      "official.admin-assistant.revocation.noticeUntilRestored": "{member}, the moderators of {scope} revoked your use of {what} until they restore it. Reason: {reason}",
+      "official.admin-assistant.revocation.noticeRestored": "{member}, you can use {what} in {scope} again."
     }
   },
   "official.archive-courier": {
