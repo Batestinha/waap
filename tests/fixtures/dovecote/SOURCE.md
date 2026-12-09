@@ -5,7 +5,7 @@ Dovecote, the phone-number platform that holds the bots' numbers, lives in its o
 `tests/dovecote.test.ts` keeps driving the console's client (`src/platform/dovecote/client.ts`) against the real
 service, with the service's own scripted modem and card (`service/test/fakes.ts`).
 
-- Source: `Batestinha/dovecote` at `494464d5e3d79e3263875ce03f4d8e28777dc386` (protocol 2 only)
+- Source: `Batestinha/dovecote` at `d8ba0dffbdab67caedae92f5c77663a7e2efbe88` (protocol 2 only)
 - Copied: `protocol/src/index.ts`, `service/src/` (without `main.ts`, `cli.ts`, `client.ts` and `seeds.ts`: the process
   entry points and what only they use),
   `service/test/fakes.ts`, and `deploy/topomare/consumers.json`, whose WhatsApp watch a test compares with the
