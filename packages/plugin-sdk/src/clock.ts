@@ -69,7 +69,7 @@ export interface ResourceTimezone {
 export interface ScopeClockContext {
   scopeId?: string | undefined;
   groupWid?: string | undefined;
-  /** Core API 0.3.76: the Bot Profile the operation runs under (set by the host, e.g. for a private context). */
+  /** Core API 0.3.78: the Bot Profile the operation runs under (set by the host, e.g. for a private context). */
   botProfileId?: string | undefined;
   resource?: ResourceTimezone | undefined;
 }

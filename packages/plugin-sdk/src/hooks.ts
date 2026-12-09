@@ -15,7 +15,7 @@ export interface PluginDeliveryAuthorizationInput {
 }
 
 /**
- * Core API 0.3.76 (Bot Profiles): one of the profiles a bot uses with a person in their private chat. It comes from a
+ * Core API 0.3.78 (Bot Profiles): one of the profiles a bot uses with a person in their private chat. It comes from a
  * group the person is in (GROUP), a community they belong to (COMMUNITY), or was given to the person alone (PRIVATE).
  */
 export interface PluginPrivateContext {
@@ -46,7 +46,7 @@ export interface PluginMessageEvent extends PluginBaseEvent {
   mentionsBot: boolean;
   isQuoteReplyToBot?: boolean | undefined;
   botIdentityId?: string | undefined;
-  /** Core API 0.3.76, `private.profile.message` only: the context the person's message is handled in. */
+  /** Core API 0.3.78, `private.profile.message` only: the context the person's message is handled in. */
   privateContext?: PluginPrivateContext | undefined;
 }
 

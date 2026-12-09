@@ -372,7 +372,7 @@ export interface BotPlugin {
     databases?: PluginDatabaseRegistry | undefined;
   }): { timezone: string; resourceId: string } | undefined | Promise<{ timezone: string; resourceId: string } | undefined>;
   /**
-   * Core API 0.3.76 (Bot Profiles): this plugin's databases can be shared by the bots of a crew. Set it once the plugin
+   * Core API 0.3.78 (Bot Profiles): this plugin's databases can be shared by the bots of a crew. Set it once the plugin
    * is safe with several writers (no exclusive in-memory caches, idempotent jobs, short transactions); the host then
    * keeps its databases in the crew's folder once the crew's data moved there. Default false (one set per bot).
    */
