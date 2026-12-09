@@ -1,4 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises';
+import { applyStartingDefaultToNewChats } from '../crews/crewRegistry';
 import { joinCommunityUnit, leaveCommunityUnit } from '../units/unitMembership';
 import { readProfilesMode } from '../units/unitResolver';
 import { EnrollmentStatus, ManagementMode, Prisma, BotProfileKind, type PrismaClient } from '@prisma/client';
@@ -625,6 +626,11 @@ export class GroupManager {
     const groups = (await transport.getKnownGroups()).filter((group) => isGroupChatId(group.chatId));
     const suppressedChatIds = await this.suppressedDiscoveryChatIds(groups.map((group) => group.chatId));
     const discoverableGroups = groups.filter((group) => !suppressedChatIds.has(group.chatId));
+    // Bot Profiles v2 only: which groups this bot finds for the first time (for its crew's starting default).
+    const known = (await readProfilesMode(this.db)).v2 ? new Set((await this.db.groupRegistry.findMany({
+      where: { runtimeBindingId: this.runtimeBindingId, chatId: { in: discoverableGroups.map((group) => group.chatId) } },
+      select: { chatId: true }
+    })).map((group) => group.chatId)) : null;
     for (const group of discoverableGroups) {
       const record = await this.db.groupRegistry.upsert({
         where: this.groupChatWhere(group.chatId),
@@ -641,6 +647,7 @@ export class GroupManager {
       });
       await this.syncGroupCommunityMetadataByGroupId(record.id, group.chatId, transport);
     }
+    if (known) await this.startNewChatsFromCrewDefault(discoverableGroups.map((group) => group.chatId).filter((chatId) => !known.has(chatId)));
     const linkedChildren = await this.discoverKnownCommunityChildren(transport);
     const repairedAnnouncementGroups = await this.repairOrphanCommunityAnnouncements(transport);
     return uniqueKnownGroups([...discoverableGroups, ...linkedChildren, ...repairedAnnouncementGroups]);
@@ -1891,6 +1898,21 @@ export class GroupManager {
         });
       }
     }
+  }
+
+  /** Bot Profiles v2: groups this crew bot finds for the first time start as its crew's starting default says. */
+  private async startNewChatsFromCrewDefault(chatIds: string[]): Promise<void> {
+    if (!chatIds.length) return;
+    const applied = await applyStartingDefaultToNewChats(this.db, this.runtimeBindingId, chatIds).catch((error: unknown) => {
+      logger.warn({ error, chats: chatIds.length }, 'Crew starting default for new groups failed');
+      return null;
+    });
+    if (!applied) return;
+    await this.audit.record({
+      action: 'runtime.crew.starting_default_applied',
+      targetJson: { crewId: applied.crewId, bindingId: this.runtimeBindingId, chats: applied.chats },
+      metadataJson: { trigger: 'discovery' }
+    });
   }
 
   /**

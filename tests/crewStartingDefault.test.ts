@@ -6,19 +6,26 @@ import {
   planStartingDefault
 } from '../src/platform/governance/crews/crewStartingDefault';
 
-interface Group { id: string; bindingId: string; chatId: string; standsAside: boolean; profiles: Array<{ botProfileId: string; directlyAttached: boolean }> }
+interface Group { id: string; bindingId: string; chatId: string; standsAside: boolean; status?: 'ENROLLED' | 'DISCOVERED' | 'IGNORED'; profiles: Array<{ botProfileId: string; directlyAttached: boolean }> }
 interface PrivateRow { bindingId: string; identityId: string; botProfileId: string | null; origin?: string }
 
 function fakeDb(groups: Group[], privateRows: PrivateRow[], liveProfiles: string[]) {
   return {
     groupRegistry: {
-      findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string; chatId?: { in: string[] } } }) => groups
+      findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string; chatId?: { in: string[] }; enrollmentStatus?: string | { in: string[] } } }) => groups
         .filter((group) => group.bindingId === where.runtimeBindingId && (!where.chatId || where.chatId.in.includes(group.chatId)))
-        .map((group) => ({ id: group.id, chatId: group.chatId, standsAside: group.standsAside,
+        .filter((group) => !where.enrollmentStatus || (typeof where.enrollmentStatus === 'string'
+          ? where.enrollmentStatus === (group.status ?? 'ENROLLED') : where.enrollmentStatus.in.includes(group.status ?? 'ENROLLED')))
+        .map((group) => ({ id: group.id, chatId: group.chatId, standsAside: group.standsAside, enrollmentStatus: group.status ?? 'ENROLLED',
           chatProfiles: group.profiles.filter((link) => link.directlyAttached).map(({ botProfileId }) => ({ botProfileId })),
           _count: { chatProfiles: group.profiles.length } }))),
       update: vi.fn(async ({ where, data }: { where: { id: string }; data: { standsAside: boolean } }) => {
         groups.find((group) => group.id === where.id)!.standsAside = data.standsAside;
+      }),
+      updateMany: vi.fn(async ({ where, data }: { where: { id: string; enrollmentStatus: string }; data: { enrollmentStatus: 'ENROLLED' } }) => {
+        const group = groups.find((candidate) => candidate.id === where.id && (candidate.status ?? 'ENROLLED') === where.enrollmentStatus);
+        if (group) group.status = data.enrollmentStatus;
+        return { count: group ? 1 : 0 };
       })
     },
     chatProfile: { createMany: vi.fn(async ({ data }: { data: Array<{ botProfileId: string; groupId: string }> }) => {
@@ -84,5 +91,19 @@ describe('crew starting default', () => {
     expect(await planStartingDefault(db as never, { capturedFrom: 'mag', capturedAt: '', capturedBy: 'op',
       chats: [{ chatId: 'a@g.us', botProfileId: 'walk' }], people: [{ identityId: 'ana', botProfileIds: ['help'] }] }, 'giz'))
       .toEqual({ bindingId: 'giz', chats: [], people: [] });
+  });
+
+  it('enrolls a group the bot only discovered when the default gives it a profile, and never touches an ignored one', async () => {
+    const groups: Group[] = [
+      { id: 'd1', bindingId: 'giz', chatId: 'a@g.us', standsAside: false, status: 'DISCOVERED', profiles: [] },
+      { id: 'd2', bindingId: 'giz', chatId: 'b@g.us', standsAside: false, status: 'DISCOVERED', profiles: [] },
+      { id: 'd3', bindingId: 'giz', chatId: 'c@g.us', standsAside: false, status: 'IGNORED', profiles: [] }
+    ];
+    const db = fakeDb(groups, [], ['walk']);
+    const plan = await planStartingDefault(db as never, { capturedFrom: 'mag', capturedAt: '', capturedBy: 'op',
+      chats: [{ chatId: 'a@g.us', botProfileId: 'walk' }, { chatId: 'b@g.us', botProfileId: null }, { chatId: 'c@g.us', botProfileId: 'walk' }], people: [] }, 'giz');
+    expect(plan.chats).toEqual([{ groupId: 'd1', chatId: 'a@g.us', botProfileId: 'walk', enroll: true }]);
+    await applyStartingDefault(db as never, plan);
+    expect(groups.map((group) => group.status)).toEqual(['ENROLLED', 'DISCOVERED', 'IGNORED']);
   });
 });

@@ -17,7 +17,8 @@ export interface CrewStartingDefault {
 
 export interface StartingDefaultPlan {
   bindingId: string;
-  chats: Array<{ groupId: string; chatId: string; botProfileId: string | null }>;
+  /** `enroll`: the bot only discovered the group; the default's profile enrolls it (an ignored or left group is never touched). */
+  chats: Array<{ groupId: string; chatId: string; botProfileId: string | null; enroll?: boolean | undefined }>;
   people: Array<{ identityId: string; botProfileIds: string[] | null }>;
 }
 
@@ -67,12 +68,15 @@ export async function planStartingDefault(db: Db, startingDefault: CrewStartingD
     .filter((chat) => chat.botProfileId === null || live.has(chat.botProfileId))
     .map((chat) => [chat.chatId, chat.botProfileId]));
   const groups = wanted.size ? await db.groupRegistry.findMany({
-    where: { runtimeBindingId: bindingId, enrollmentStatus: EnrollmentStatus.ENROLLED, chatId: { in: [...wanted.keys()] } },
-    select: { id: true, chatId: true, standsAside: true, _count: { select: { chatProfiles: true } } }
+    where: { runtimeBindingId: bindingId, enrollmentStatus: { in: [EnrollmentStatus.ENROLLED, EnrollmentStatus.DISCOVERED] }, chatId: { in: [...wanted.keys()] } },
+    select: { id: true, chatId: true, standsAside: true, enrollmentStatus: true, _count: { select: { chatProfiles: true } } }
   }) : [];
   const chats = groups
     .filter((group) => !group.standsAside && group._count.chatProfiles === 0)
-    .map((group) => ({ groupId: group.id, chatId: group.chatId, botProfileId: wanted.get(group.chatId) ?? null }))
+    // Standing aside in a group the bot only discovered changes nothing: it doesn't act there anyway.
+    .filter((group) => group.enrollmentStatus === EnrollmentStatus.ENROLLED || wanted.get(group.chatId))
+    .map((group) => ({ groupId: group.id, chatId: group.chatId, botProfileId: wanted.get(group.chatId) ?? null,
+      ...(group.enrollmentStatus === EnrollmentStatus.DISCOVERED ? { enroll: true } : {}) }))
     .sort((left, right) => left.chatId.localeCompare(right.chatId));
   const identityIds = startingDefault.people.map((person) => person.identityId);
   const existing = identityIds.length ? new Set((await db.privateChatProfile.findMany({
@@ -91,6 +95,9 @@ export async function applyStartingDefault(tx: Prisma.TransactionClient | Db, pl
       await tx.groupRegistry.update({ where: { id: chat.groupId }, data: { standsAside: true } });
     } else {
       await tx.chatProfile.createMany({ data: [{ botProfileId: chat.botProfileId, groupId: chat.groupId, directlyAttached: true }], skipDuplicates: true });
+      if (chat.enroll) {
+        await tx.groupRegistry.updateMany({ where: { id: chat.groupId, enrollmentStatus: EnrollmentStatus.DISCOVERED }, data: { enrollmentStatus: EnrollmentStatus.ENROLLED } });
+      }
     }
   }
   for (const person of plan.people) {

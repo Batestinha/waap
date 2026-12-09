@@ -579,3 +579,23 @@ function driftKeysOf(value: unknown): string[] {
   if (Array.isArray(keys)) return keys.map((entry) => (typeof entry === 'string' ? entry : String((entry as { key?: unknown })?.key ?? ''))).filter(Boolean);
   return [];
 }
+
+/**
+ * Bot Profiles v2: a crew bot that first finds a group its crew's starting default names starts there as the default
+ * says (with the profile, enrolling the group, or standing aside). Only chats the bot has no choice for yet change.
+ */
+export async function applyStartingDefaultToNewChats(
+  db: Pick<PrismaClient, 'botSetting' | 'botProfile' | 'groupRegistry' | 'chatProfile' | 'privateChatProfile'>,
+  bindingId: string,
+  chatIds: string[]
+): Promise<{ crewId: string; chats: number } | null> {
+  if (!chatIds.length || !(await readProfilesMode(db)).v2) return null;
+  const membership = crewRoleOf(await readCrews(db), bindingId);
+  const startingDefault = membership?.crew.startingDefault;
+  if (!membership || !startingDefault || startingDefault.capturedFrom === bindingId) return null;
+  const wanted = new Set(chatIds);
+  const plan = await planStartingDefault(db, { ...startingDefault, chats: startingDefault.chats.filter((chat) => wanted.has(chat.chatId)), people: [] }, bindingId);
+  if (!plan.chats.length) return null;
+  const applied = await applyStartingDefault(db, plan);
+  return { crewId: membership.crew.id, chats: applied.chats };
+}
