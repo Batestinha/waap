@@ -62,8 +62,8 @@ describe('group snapshots: a group read is asked of WhatsApp at most once in 5 m
     const clock = { now: T0 };
     const cache = new MemoryGroupSnapshotCache(() => clock.now);
     const a = bot('a', cache, clock);
-    await a.transport.getGroupParticipantSnapshot(GROUP);
-    const again = await a.transport.getGroupParticipantSnapshot(GROUP);
+    await a.transport.getGroupParticipantSnapshot!(GROUP);
+    const again = await a.transport.getGroupParticipantSnapshot!(GROUP);
     expect(again.observedAt).toBeInstanceOf(Date);
     expect(again.observedAt.getTime()).toBe(T0);
     expect(a.reads.snapshot).toBe(1);

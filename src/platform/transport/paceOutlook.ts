@@ -34,7 +34,7 @@ export interface PaceOutlookDeps {
   queued?: ((accountId: string, paceClass: PaceClass) => Promise<number>) | undefined;
 }
 
-const GROUP_CLASSES: ReadonlySet<PaceClass> = new Set<GroupControlPaceClass>(['lookup', 'groupChange', 'groupCreate', 'contactSave']);
+const GROUP_CLASSES: ReadonlySet<PaceClass> = new Set<PaceClass>(['lookup', 'groupChange', 'groupCreate', 'contactSave']);
 
 export function createPaceOutlook(deps: PaceOutlookDeps): PaceOutlookReader {
   return async (accountId, paceClass, count, now) => {
