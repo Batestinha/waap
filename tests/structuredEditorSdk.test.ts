@@ -213,6 +213,7 @@ describe('structured-list.v2 layouts (Core API 0.3.75)', () => {
     };
     const parsed = roles('spanKind == "day_trip"');
     if (!parsed.ok) throw new Error(parsed.reason);
+    if (parsed.layout.view.kind !== 'timeline') throw new Error('a timeline view');
     expect(parsed.layout.view.stages[0]!.fields[1]!.rowRole).toEqual({ label: 'Gives the start time', condition: 'spanKind == "day_trip"' });
     expect(roles('spanKind ==')).toEqual({ ok: false, reason: expect.stringContaining('rowRole.condition') });
     expect(roles('').ok).toBe(false);
