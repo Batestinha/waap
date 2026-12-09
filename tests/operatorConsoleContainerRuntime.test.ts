@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { clearConsolePluginSourceCache } from '../src/platform/operatorConsole/consolePluginSource';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -48,6 +49,8 @@ describe('operator console container runtime catalog', () => {
     vi.stubEnv('BOT_ENV_FILE', undefined);
   });
   afterEach(() => {
+    // Verified plugin loads are cached per process (81b62f82f); each test verifies its own.
+    clearConsolePluginSourceCache();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
@@ -516,11 +519,12 @@ describe('operator console container runtime catalog', () => {
           preFlowNotice: {
             textVersion: 1,
             enabled: false,
-            // Stored as localized configured text; the test provider copies the source wording.
+            // Stored as localized configured text. Since 12-09 (#348) other languages keep their wording until the
+            // background translator replaces it, instead of copying the edited source text.
             template: {
               $text: {
                 en: 'I will guide you through event setup now.',
-                'pt-PT': 'I will guide you through event setup now.'
+                'pt-PT': expect.any(String)
               },
               defaultLocale: 'en'
             }
@@ -2877,6 +2881,8 @@ function fixture(input: {
   }
   return {
     service: new ControlCatalogService(config, db as never, appConfig, {
+      // A plugin's configuration-changed action runs once settings are quiet (#333); tests need no quiet period.
+      configurationActionQuietMs: 0,
       // Offline, deterministic saved-text translation: every locale receives the source wording.
       translationProvider: {
         name: 'test-copy',
