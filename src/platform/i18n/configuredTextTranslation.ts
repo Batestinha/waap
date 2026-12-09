@@ -108,6 +108,46 @@ function deferField(field: TextField, targets: string[], old?: TextField): boole
   return true;
 }
 
+/**
+ * 12-09: a translation must not block a fix of its source. Each issue path ending with ['$text', locale]
+ * (localizedTextIssuePath in the SDK) names a translation the plugin refused while its source passed; that language
+ * takes the source wording until it is translated again. Returns the ids of the fields changed, for the queue.
+ */
+export function keepSourceWordingForIssues(config: Record<string, unknown>, namespace: string,
+  issuePaths: ReadonlyArray<ReadonlyArray<string | number>>): string[] {
+  const wanted = issuePaths.flatMap(path => path.length >= 3 && path[path.length - 2] === '$text' && typeof path[path.length - 1] === 'string'
+    ? [{ key: JSON.stringify(path.slice(0, -2)), locale: path[path.length - 1] as string }] : []);
+  if (!wanted.length) return [];
+  const ids = new Set<string>();
+  for (const field of textFields(config, namespace)) {
+    const key = JSON.stringify(field.path.slice(0, -2));
+    for (const target of wanted) {
+      if (target.key !== key || target.locale === field.sourceLocale || field.values[target.locale] === field.source) continue;
+      field.write(target.locale, field.source); ids.add(field.id);
+    }
+  }
+  return [...ids];
+}
+
+/**
+ * The same for a plugin that does not say which language failed: every text whose authored wording differs from
+ * `previous` takes its source wording in all its other languages, until they are translated again.
+ */
+export function keepSourceWordingForChangedText(config: Record<string, unknown>, previous: Record<string, unknown>, namespace: string): string[] {
+  const before = new Map(textFields(previous, namespace).map(field => [field.id, field]));
+  const ids: string[] = [];
+  for (const field of textFields(config, namespace)) {
+    const old = before.get(field.id);
+    if (old && old.source === field.source && old.sourceLocale === field.sourceLocale) continue;
+    let wrote = false;
+    for (const [locale, text] of Object.entries(field.values)) {
+      if (locale !== field.sourceLocale && text !== field.source) { field.write(locale, field.source); wrote = true; }
+    }
+    if (wrote) ids.push(field.id);
+  }
+  return ids;
+}
+
 /** Translate the listed fields' current wording into a private copy. Ids no longer present are skipped. */
 export async function translatePendingConfiguredText(input: {
   config: Record<string, unknown>; namespace: string; scopeLocale: string; fieldIds: readonly string[];

@@ -18,6 +18,7 @@ import {
 import { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import { OperatorConsoleOperationsService } from './operationsService';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
+import { flattenValidationIssues, validationIssuesSummary } from './validationIssues';
 import { ControlCatalogService } from './controlCatalog';
 import type { ControlDescriptor } from './controlCatalog';
 import { OperatorConsoleWhatsAppLinkService } from './whatsappLinkService';
@@ -273,7 +274,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
 
   server.setErrorHandler((error: FastifyError, _request, reply) => {
     const statusCode = error.statusCode && error.statusCode >= 400 ? error.statusCode : 400;
-    reply.code(statusCode).send({ error: error.message, ...('code' in error && error.code ? { code: error.code } : {}) });
+    // 12-09: a refused settings value says what and where, never as raw JSON (see validationIssues.ts).
+    const issues = statusCode === 400 ? flattenValidationIssues(error) : undefined;
+    reply.code(statusCode).send({ error: issues ? validationIssuesSummary(issues) : error.message,
+      ...(issues ? { issues } : {}), ...('code' in error && error.code ? { code: error.code } : {}) });
   });
 
   server.get('/health', async () => ({ ok: true, service: 'operator-console' }));

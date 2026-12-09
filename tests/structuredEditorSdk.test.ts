@@ -152,7 +152,7 @@ describe('structured-list.v2 layouts (Core API 0.3.75)', () => {
     expect(stages((copy) => { (copy[1] as Record<string, unknown>).icon = 'rocket'; }).ok).toBe(false);
     expect(stages((copy) => { (copy[1]!.preview as unknown[]).push({ kind: 'html', text: 'x' }); }).ok).toBe(false);
     expect(stages((copy) => { (copy[0]!.fields[1] as Record<string, unknown>).kind = 'text'; })).toEqual({ ok: false, reason: expect.stringContaining('rowRole needs a select') });
-    expect(stages((copy) => { (copy[0]!.fields[0]!.item!.provides as Record<string, unknown>).option = 'x'; })).toEqual({ ok: false, reason: expect.stringContaining('exactly one') });
+    expect(stages((copy) => { ((copy[0]!.fields[0] as { item: { provides: Record<string, unknown> } }).item.provides).option = 'x'; })).toEqual({ ok: false, reason: expect.stringContaining('exactly one') });
   });
 
   it('keeps v1 meaning exactly: v2 words in a v1 layout are refused, and a v1 layout is a form', () => {
