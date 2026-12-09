@@ -931,7 +931,7 @@ describe('ChatArchiveService', () => {
           scopes: [{ scopeId: 'scope-1' }]
         }))
       },
-      scope: {
+      botProfile: {
         findFirst: vi.fn(async () => null)
       }
     } as never);
@@ -1393,7 +1393,7 @@ describe('ChatArchiveService', () => {
           scopes: [{ scopeId: 'scope-child' }]
         }))
       },
-      scope: {
+      botProfile: {
         findFirst: vi.fn(async ({ where }: { where: { id: string } }) => {
           if (where.id === 'scope-child') {
             return { id: 'scope-child', parentScopeId: 'scope-global' };
@@ -2493,7 +2493,7 @@ describe('ChatArchiveService', () => {
       }
     ]);
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
-      scopeGroup: {
+      chatProfile: {
         findMany: vi.fn(async () => [{ group: { chatId: 'group@g.us' } }])
       },
       waMessageSearchDocument: { findMany },

@@ -132,12 +132,12 @@ const assistantMessageConditionVariables = [
 ];
 
 export const nlAssistantControls: ControlDescriptor[] = [
-  control('General', 'enabled', 'Enabled', 'Enable the assistant in these Shared Settings.', 10, { type: 'boolean' }, { widget: 'toggle' }),
+  control('General', 'enabled', 'Enabled', 'Enable the assistant in this Bot Profile.', 10, { type: 'boolean' }, { widget: 'toggle' }),
   control('General', 'respondToMentions', 'Group mention replies', 'Respond in group chat when the bot is mentioned. A plain mention starts a new assistant thread; a mention plus a reply to a bot assistant message continues from the quoted point.', 20, { type: 'boolean' }, { widget: 'toggle' }),
   defineControl({
     id: 'plugin.official.nl-assistant.personality',
     label: 'Shared personality',
-    description: 'Manage one personality for the groups covered by these Shared Settings and their members’ private chats.',
+    description: 'Manage one personality for the groups covered by this Bot Profile and their members’ private chats.',
     plane: 'plugin-scope-config', domain: 'official-plugin-settings', section: 'Personality', order: 46,
     visibility: 'bot_admin', configurable: false,
     storage: { kind: 'domain', entity: 'AssistantScopePersonality' },
@@ -156,10 +156,10 @@ export const nlAssistantControls: ControlDescriptor[] = [
       { type: 'enum', enum: definition.options.map(([value, label]) => ({ value, label })) }, { widget: 'select' })),
   control('Model', 'maxWorkflowTurns', 'Task turn limit', 'Maximum model turns before an unfinished task is saved and paused.', 115, { type: 'number', unit: 'items', min: 1, max: 128 }, { widget: 'number' }),
   control('General', 'allowCommandExecution', 'Allow command tool', 'Allow the assistant to execute known slash commands through the normal parser, guard, access-plane checks, rate limits, response dispatch, and audit path. Unavailable or blocked command families are rejected.', 40, { type: 'boolean' }, { widget: 'toggle' }),
-  control('General', 'access.allowScopeMemberMentions', 'Every member may use the assistant', 'Let current members of the groups covered by these Shared Settings use the assistant.', 45, { type: 'boolean' }, { widget: 'toggle' }),
+  control('General', 'access.allowScopeMemberMentions', 'Every member may use the assistant', 'Let current members of the groups covered by this Bot Profile use the assistant.', 45, { type: 'boolean' }, { widget: 'toggle' }),
   control('Replies', 'acknowledgement.enabled', 'Send acknowledgement', 'Send a short quoted message when an assistant request is accepted.', 50, { type: 'boolean' }, { widget: 'toggle' }),
   control('Replies', 'acknowledgement.delaySeconds', 'Acknowledgement delay', 'Seconds to wait before telling the requester the assistant is still thinking.', 55, { type: 'number', min: 0, max: 120 }, { widget: 'number' }),
-  control('Model', 'model.provider', 'Reply mode', 'Choose how the assistant answers in these Shared Settings.', 60, { type: 'enum', enum: optionValues(ASSISTANT_MODEL_PROVIDERS) }, {
+  control('Model', 'model.provider', 'Reply mode', 'Choose how the assistant answers in this Bot Profile.', 60, { type: 'enum', enum: optionValues(ASSISTANT_MODEL_PROVIDERS) }, {
     widget: 'builder',
     builderId: 'official.nl-assistant.reply-mode.v1',
   }),
@@ -198,7 +198,7 @@ export const nlAssistantControls: ControlDescriptor[] = [
     id: 'plugin.official.nl-assistant.web.provider',
     key: ASSISTANT_WEB_SEARCH_PROVIDER_SETTING,
     label: 'Web search service',
-    description: 'Which search service the bot uses wherever Shared Settings allow web search. Each keyed service uses its own key. SearXNG uses the search address and no key.',
+    description: 'Which search service the bot uses wherever a Bot Profile allows web search. Each keyed service uses its own key. SearXNG uses the search address and no key.',
     order: 148,
     schema: { type: 'enum', enum: ASSISTANT_WEB_SEARCH_PROVIDERS.map((value) => ({ value, label: webSearchServiceLabels[value] })) },
     ui: { widget: 'select', helpText: 'Applies to the whole bot. Leave blank to use the installation default.' }
@@ -246,7 +246,7 @@ export const nlAssistantControls: ControlDescriptor[] = [
   control('Quota', 'quota.mode', 'Quota mode', 'Choose whether external-provider quota breaches block requests or only write audit records.', 170, { type: 'enum', enum: optionValues(['enforce', 'audit']) }, { widget: 'segmented' }),
   control('Quota', 'quota.accountDailyLimit', 'Account daily limit', 'Daily external-provider assistant requests per account.', 180, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
   control('Quota', 'quota.accountMonthlyLimit', 'Account monthly limit', 'Monthly external-provider assistant requests per account.', 190, { type: 'number', unit: 'items', min: 0, max: 10000000 }, { widget: 'number' }),
-  control('Quota', 'quota.scopeDailyLimit', 'Shared Settings daily limit', 'Limit daily assistant requests sent to an external provider in these Shared Settings. Leave blank for no limit at this level.', 200, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
+  control('Quota', 'quota.scopeDailyLimit', 'Bot Profile daily limit', 'Limit daily assistant requests sent to an external provider in this Bot Profile. Leave blank for no limit at this level.', 200, { type: 'number', unit: 'items', min: 0, max: 1000000 }, { widget: 'number' }),
   control('General', 'audit.storeQuestionText', 'Store question text', 'Store assistant question text for audit. This has privacy impact.', 210, { type: 'boolean' }, { widget: 'toggle' }),
   control('Replies', 'failure.text', 'Failure text', 'Message sent when the assistant provider or runtime call fails. Leave blank for the localized default.', 220, { type: 'string', max: 1000 }, {
     widget: 'text',

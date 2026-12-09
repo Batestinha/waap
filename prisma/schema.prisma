@@ -92,11 +92,14 @@ enum OwnerOtpSessionStatus {
   FAILED
 }
 
-enum ScopeKind {
+/// Labels only (a Bot Profile is settings); kept for listEnabledScopes/listEnabledProfiles.
+enum BotProfileKind {
   GLOBAL
   GROUP_BUNDLE
   STANDALONE_GROUP
   SINGLE_GROUP
+
+  @@map("ScopeKind")
 }
 
 enum WhatsAppGroupDeparture {
@@ -303,7 +306,7 @@ model WhatsAppAccount {
   providerMethodWorkItems   ProviderMethodWorkItem[]
   runtimeBinding            RuntimeBinding?
   runtimeSettings           RuntimeSetting[]
-  scopes                    Scope[]
+  botProfiles               BotProfile[]
   ownerOtpSessions          OwnerOtpSession[]
   ownerOnboardingBlocks     OwnerOnboardingBlock[]
   subowners                 Subowner[]
@@ -581,14 +584,16 @@ model AssistantModelUsage {
   @@index([periodKey])
 }
 
-/// A scope that keeps AI on local models; child scopes inherit it.
-model AssistantScopeAiPolicy {
-  scopeId   String   @id
+/// A Bot Profile that keeps AI on local models; child profiles inherit it.
+model AssistantProfileAiPolicy {
+  botProfileId String     @id @map("scopeId")
   /// any | local-only
-  locality  String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @default(now()) @updatedAt
-  scope     Scope    @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  locality     String
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @default(now()) @updatedAt
+  botProfile   BotProfile @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+
+  @@map("AssistantScopeAiPolicy")
 }
 
 model WaIdentity {
@@ -608,7 +613,7 @@ model WaIdentity {
   ownerOtpSessions            OwnerOtpSession[]
   ownerOnboardingBlocks       OwnerOnboardingBlock[]      @relation("OwnerOnboardingBlocked")
   ownerOnboardingBlocksIssued OwnerOnboardingBlock[]      @relation("OwnerOnboardingBlockedBy")
-  scopesCreated               Scope[]                     @relation("ScopeCreatedBy")
+  botProfilesCreated          BotProfile[]                @relation("ScopeCreatedBy")
   roleAssignments             RoleAssignment[]            @relation("RoleAssignedTo")
   roleAssignmentsGranted      RoleAssignment[]            @relation("RoleGrantedBy")
   permissionOverrides         PermissionOverride[]
@@ -876,14 +881,16 @@ model OtpToken {
   @@index([consumedAt])
 }
 
-model Scope {
+/// A Bot Profile (formerly "scope", shown as "Shared Settings"): the settings a bot uses in a chat.
+/// Stored in the "Scope" table; units (communities/groups) still share these ids until release B splits them.
+model BotProfile {
   assistantPersonalities  AssistantScopePersonality[]
-  assistantAiPolicy       AssistantScopeAiPolicy?
+  assistantAiPolicy       AssistantProfileAiPolicy?
   timezone                String?
   id                      String                      @id @default(cuid())
   whatsAppAccountId       String
   parentScopeId           String?
-  kind                    ScopeKind
+  kind                    BotProfileKind
   name                    String
   /// People in any group of this collection count as its members (one welcome per person, member preferences,
   /// community inheritance). Replaced the retired community kind (dropped 12-01 by 20261201120000).
@@ -891,10 +898,10 @@ model Scope {
   createdByIdentityId     String?
   createdAt               DateTime                    @default(now())
   account                 WhatsAppAccount             @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
-  parent                  Scope?                      @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
-  children                Scope[]                     @relation("ScopeTree")
+  parent                  BotProfile?                 @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
+  children                BotProfile[]                @relation("ScopeTree")
   createdBy               WaIdentity?                 @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
-  groups                  ScopeGroup[]
+  chats                   ChatProfile[]
   pluginInstances         PluginInstance[]
   pluginIdentityConfigs   PluginIdentityConfig[]
   pluginQuotaUsages       PluginQuotaUsage[]
@@ -912,6 +919,7 @@ model Scope {
   @@index([whatsAppAccountId, kind])
   @@index([parentScopeId])
   @@index([kind])
+  @@map("Scope")
 }
 
 model GroupRegistry {
@@ -929,8 +937,8 @@ model GroupRegistry {
   createdAt              DateTime                    @default(now())
   updatedAt              DateTime                    @updatedAt
   binding                RuntimeBinding              @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  scopes                 ScopeGroup[]                @relation("ScopeGroupTarget")
-  inheritedScopeLinks    ScopeGroup[]                @relation("ScopeGroupInheritanceSource")
+  chatProfiles           ChatProfile[]               @relation("ScopeGroupTarget")
+  inheritedChatProfiles  ChatProfile[]               @relation("ScopeGroupInheritanceSource")
   topologyCoverageGrants TopologyCoverageGrant[]
   communityMetadata      GroupCommunityMetadata?
   capabilitySnapshots    GroupCapabilitySnapshot[]
@@ -996,7 +1004,7 @@ model IdentityAccessRecord {
   lastSeenAt       DateTime              @default(now())
   binding          RuntimeBinding        @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
   identity         WaIdentity            @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  scope            Scope?                @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  scope            BotProfile?           @relation(fields: [scopeId], references: [id], onDelete: SetNull)
   group            GroupRegistry?        @relation(fields: [groupId], references: [id], onDelete: SetNull)
 
   @@index([runtimeBindingId])
@@ -1010,10 +1018,11 @@ model IdentityAccessRecord {
   @@index([sourceKind, active])
 }
 
-model ScopeGroup {
+/// The Bot Profile one bot uses in one chat (formerly a scope link, table "ScopeGroup").
+model ChatProfile {
   assistantPersonalityRooms     AssistantPersonalityRoom[]
   id                            String                     @id @default(cuid())
-  scopeId                       String
+  botProfileId                  String                     @map("scopeId")
   groupId                       String
   directlyAttached              Boolean                    @default(true)
   /// The observed WhatsApp parent the link was derived from. Kept under its
@@ -1023,14 +1032,15 @@ model ScopeGroup {
   /// for links written by the legacy host inheritance writer.
   derivedByPluginId             String?
   derivedAt                     DateTime?
-  scope                         Scope                      @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  botProfile                    BotProfile                 @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
   group                         GroupRegistry              @relation("ScopeGroupTarget", fields: [groupId], references: [id], onDelete: Cascade)
   inheritedFromCommunityGroup   GroupRegistry?             @relation("ScopeGroupInheritanceSource", fields: [inheritedFromCommunityGroupId], references: [id], onDelete: Cascade)
 
-  @@unique([scopeId, groupId])
+  @@unique([botProfileId, groupId])
   @@index([groupId])
   @@index([inheritedFromCommunityGroupId])
   @@index([derivedByPluginId])
+  @@map("ScopeGroup")
 }
 
 /// Operator authorization for one plugin to request derived scope links for
@@ -1102,7 +1112,7 @@ model AccessRestriction {
   active           Boolean        @default(true)
   updatedAt        DateTime       @updatedAt
   binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  scope            Scope          @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  scope            BotProfile     @relation(fields: [scopeId], references: [id], onDelete: Cascade)
   identity         WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
 
   @@unique([runtimeBindingId, pluginId, capability, ref])
@@ -1179,17 +1189,17 @@ model PluginDefinition {
 }
 
 model PluginInstance {
-  id         String   @id @default(cuid())
-  pluginId   String
-  scopeId    String
-  enabled    Boolean  @default(false)
-  configJson Json     @default("{}")
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-  scope      Scope    @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  id           String     @id @default(cuid())
+  pluginId     String
+  botProfileId String     @map("scopeId")
+  enabled      Boolean    @default(false)
+  configJson   Json       @default("{}")
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  botProfile   BotProfile @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
 
-  @@unique([pluginId, scopeId])
-  @@index([scopeId, enabled])
+  @@unique([pluginId, botProfileId])
+  @@index([botProfileId, enabled])
 }
 
 model PluginIdentityConfig {
@@ -1197,19 +1207,19 @@ model PluginIdentityConfig {
   whatsAppAccountId String
   pluginId          String
   identityId        String
-  scopeId           String?
+  botProfileId      String?         @map("scopeId")
   configJson        Json            @default("{}")
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
   account           WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
   identity          WaIdentity      @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  scope             Scope?          @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  botProfile        BotProfile?     @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
 
-  @@unique([whatsAppAccountId, pluginId, identityId, scopeId])
+  @@unique([whatsAppAccountId, pluginId, identityId, botProfileId])
   @@index([whatsAppAccountId, identityId])
-  @@index([whatsAppAccountId, scopeId])
+  @@index([whatsAppAccountId, botProfileId])
   @@index([identityId])
-  @@index([scopeId])
+  @@index([botProfileId])
 }
 
 model PluginQuotaUsage {
@@ -1227,7 +1237,7 @@ model PluginQuotaUsage {
   updatedAt        DateTime       @updatedAt
   binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
   identity         WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  scope            Scope?         @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  scope            BotProfile?    @relation(fields: [scopeId], references: [id], onDelete: Cascade)
 
   @@unique([runtimeBindingId, pluginId, identityId, scopeKey, provider, periodKind, periodKey])
   @@index([runtimeBindingId, identityId, periodKind, periodKey])
@@ -1252,7 +1262,7 @@ model AssistantScopePersonality {
   generation       Int                        @default(1)
   summary          Json                       @default("[]")
   bot              WaIdentity                 @relation(fields: [botIdentityId], references: [id], onDelete: Cascade)
-  scope            Scope                      @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  scope            BotProfile                 @relation(fields: [scopeId], references: [id], onDelete: Cascade)
   evidence         AssistantScopeEvidence[]
   humourCandidates AssistantHumourCandidate[]
 
@@ -1326,7 +1336,7 @@ model AssistantPersonalityRoom {
   summary       Json                        @default("[]")
   portableMoves String[]                    @default([])
   bot           WaIdentity                  @relation(fields: [botIdentityId], references: [id], onDelete: Cascade)
-  link          ScopeGroup                  @relation(fields: [scopeGroupId], references: [id], onDelete: Cascade)
+  link          ChatProfile                 @relation(fields: [scopeGroupId], references: [id], onDelete: Cascade)
   evidence      AssistantPracticeEvidence[]
 
   @@unique([botIdentityId, scopeId, groupWid])
@@ -1361,7 +1371,7 @@ model AssistantThread {
   lastActivityAt    DateTime                 @default(now())
   expiresAt         DateTime
   binding           RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  scope             Scope                    @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  scope             BotProfile               @relation(fields: [scopeId], references: [id], onDelete: Cascade)
   messages          AssistantThreadMessage[]
 
   @@index([runtimeBindingId, scopeId, lastActivityAt])
@@ -1389,7 +1399,7 @@ model AssistantThreadMessage {
   createdAt               DateTime                 @default(now())
   expiresAt               DateTime
   binding                 RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  scope                   Scope                    @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  scope                   BotProfile               @relation(fields: [scopeId], references: [id], onDelete: Cascade)
   thread                  AssistantThread          @relation(fields: [threadId], references: [id], onDelete: Cascade)
   parent                  AssistantThreadMessage?  @relation("AssistantThreadMessageBranch", fields: [parentId], references: [id], onDelete: SetNull)
   children                AssistantThreadMessage[] @relation("AssistantThreadMessageBranch")
@@ -1668,7 +1678,7 @@ model RoleAssignment {
   revokedAt           DateTime?
   identity            WaIdentity  @relation("RoleAssignedTo", fields: [identityId], references: [id], onDelete: Cascade)
   role                Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  scope               Scope       @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  scope               BotProfile  @relation(fields: [scopeId], references: [id], onDelete: Cascade)
   grantedBy           WaIdentity? @relation("RoleGrantedBy", fields: [grantedByIdentityId], references: [id], onDelete: SetNull)
 
   @@index([identityId, scopeId])
@@ -1686,7 +1696,7 @@ model PermissionOverride {
   createdAt    DateTime         @default(now())
   identity     WaIdentity       @relation(fields: [identityId], references: [id], onDelete: Cascade)
   permission   Permission       @relation(fields: [permissionId], references: [id], onDelete: Cascade)
-  scope        Scope            @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  scope        BotProfile       @relation(fields: [scopeId], references: [id], onDelete: Cascade)
 
   @@unique([identityId, permissionId, scopeId])
   @@index([scopeId, effect])
@@ -1777,7 +1787,7 @@ model FlowSession {
   updatedAt              DateTime          @updatedAt
   binding                RuntimeBinding    @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
   identity               WaIdentity        @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  scope                  Scope?            @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  scope                  BotProfile?       @relation(fields: [scopeId], references: [id], onDelete: SetNull)
   menuOptions            MenuOption[]
   prompts                FlowPrompt[]
 
@@ -2252,7 +2262,7 @@ model AuditLog {
   metadataJson    Json?
   createdAt       DateTime       @default(now())
   actor           WaIdentity?    @relation("AuditActor", fields: [actorIdentityId], references: [id], onDelete: SetNull)
-  scope           Scope?         @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  scope           BotProfile?    @relation(fields: [scopeId], references: [id], onDelete: SetNull)
   group           GroupRegistry? @relation(fields: [groupId], references: [id], onDelete: SetNull)
 
   @@index([actorIdentityId, createdAt])

@@ -93,15 +93,15 @@ database('assistant budgets with PostgreSQL', () => {
   it('keeps a scope local when it or any ancestor says so, and the scope manager sets and clears the rule', async () => {
     const id = `ai-locality-${randomUUID()}`; accounts.push(id);
     await db.whatsAppAccount.create({ data: { id, sessions: { create: { id, localAuthPath: `/unused/${id}` } } } });
-    const parent = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'Community' } });
-    const child = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'SINGLE_GROUP', name: 'Group', parentScopeId: parent.id } });
+    const parent = await db.botProfile.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'Community' } });
+    const child = await db.botProfile.create({ data: { whatsAppAccountId: id, kind: 'SINGLE_GROUP', name: 'Group', parentScopeId: parent.id } });
     const manager = new ScopeManager(db, id);
     await expect(resolveAssistantScopeLocality(db, child.id)).resolves.toBe('any');
     await expect(manager.setAiLocality(parent.id, 'local-only')).resolves.toEqual({ aiLocality: 'local-only', effectiveAiLocality: 'local-only' });
     await expect(resolveAssistantScopeLocality(db, child.id)).resolves.toBe('local-only');
     expect((await manager.getScope(child.id))).toMatchObject({ aiLocality: 'any', effectiveAiLocality: 'local-only' });
     await expect(manager.setAiLocality(parent.id, 'any')).resolves.toEqual({ aiLocality: 'any', effectiveAiLocality: 'any' });
-    expect(await db.assistantScopeAiPolicy.findUnique({ where: { scopeId: parent.id } })).toBeNull();
+    expect(await db.assistantProfileAiPolicy.findUnique({ where: { botProfileId: parent.id } })).toBeNull();
     await expect(new ScopeManager(db, 'another-account').setAiLocality(parent.id, 'local-only')).resolves.toBeNull();
     await expect(resolveAssistantScopeLocality(db, undefined)).resolves.toBe('any');
   });

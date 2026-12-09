@@ -149,7 +149,7 @@ export function createMemberArchiveSite(options: MemberArchiveSiteOptions): Fast
     const target = options.botTarget(session.runtimeBindingId);
     if (!target) return reply.code(503).send({ error: { code: 'service_unavailable', message: 'The archive is temporarily unavailable.' } });
     const binding = await options.db.runtimeBinding.findUnique({ where: { id: session.runtimeBindingId }, select: { whatsAppAccountId: true } });
-    const scopes = binding ? await options.db.scope.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'GLOBAL' } },
+    const scopes = binding ? await options.db.botProfile.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'GLOBAL' } },
       select: { id: true }, take: 1024 }) : [];
     const { schemaVersion: _schemaVersion, actor: _actor, ...requested } = body;
     const envelope = {

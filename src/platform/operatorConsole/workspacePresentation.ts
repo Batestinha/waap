@@ -20,7 +20,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'ai-routing': { workspace: 'settings', label: 'AI Routing', order: 31.5 },
   'platform-language': { workspace: 'settings', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'settings', label: 'Bot replies', order: 32 },
-  scopes: { workspace: 'settings', label: 'Shared Settings', order: 35 },
+  scopes: { workspace: 'settings', label: 'Bot Profiles', order: 35 },
   crews: { workspace: 'settings', label: 'Bot crews', order: 36 },
   'operator-statistics': { workspace: 'operations', label: 'Statistics', order: 43 },
   'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40 },
@@ -49,7 +49,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'group-control-traffic' ? { title: 'Delivery', description: 'How quickly the bot works on WhatsApp, and which messages it marks as read.' } : {}),
       ...(page.id === 'platform-messages' ? { title: 'Bot replies', description: 'The words the bot uses in its own replies and notices.' } : {}),
       ...(['access-permissions','groups','container-runtime','whatsapp-web'].includes(page.id) ? { navHidden: true } : {}),
-      ...(page.id === 'scopes' ? { title: 'Shared Settings', path: '/settings/shared-settings', routeAliases: [...(page.routeAliases ?? []), { path: page.path }], description: 'Share plugin settings, language and archive policy across a named group of conversations.' } : {}),
+      ...(page.id === 'scopes' ? { title: 'Bot Profiles', path: '/settings/bot-profiles', routeAliases: [...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' }], description: 'The settings a bot uses in its chats: plugins, language, timezone, archive policy and AI.' } : {}),
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Account connections', navLabel: 'Account connections', description: 'Transport providers, bot controls and WhatsApp Web for this account.',
         navHidden: true, runtimeContext: 'hidden', accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', settingsLabel: 'Account connections', icon: 'qr-code', tabs: [
           { id: 'connection', label: 'Transport Providers', icon: 'sync-alt' },
@@ -57,7 +57,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
         ] },
         routeAliases: [...(page.routeAliases ?? []), ...ACCOUNT_TAB_ALIASES] } : {}),
       ...(page.id === 'platform-language' ? { title: 'Language', description: 'The language the bot speaks by default and in each conversation.', rendererOptions: { ...page.rendererOptions, mode: 'settings' } } : {}),
-      ...(page.id === 'chat-archive' ? {renderer:'conversations',title:'WhatsApp',description:'Conversations, WhatsApp settings and Shared Settings.',rendererOptions:{...page.rendererOptions,sharedSettingsPath:'/settings/shared-settings',conversationFilters:[{id:'all',label:'All'},{id:'personal',label:'Private'},{id:'community',label:'Communities'},{id:'standalone',label:'Standalone groups'},{id:'ignored',label:'Ignored'},{id:'left',label:'Left'},{id:'removed',label:'Kicked out'},{id:'unknown',label:'Unknown'}],conversationPanels:[{id:'chat',label:'Chat',targets:['personal','group','community']},{id:'whatsapp',label:'WhatsApp settings',targets:['personal','group','community']},{id:'scope',label:'Shared Settings',targets:['group','community']}]}} : {}),
+      ...(page.id === 'chat-archive' ? {renderer:'conversations',title:'WhatsApp',description:'Conversations, WhatsApp settings and Bot Profiles.',rendererOptions:{...page.rendererOptions,sharedSettingsPath:'/settings/bot-profiles',conversationFilters:[{id:'all',label:'All'},{id:'personal',label:'Private'},{id:'community',label:'Communities'},{id:'standalone',label:'Standalone groups'},{id:'ignored',label:'Ignored'},{id:'left',label:'Left'},{id:'removed',label:'Kicked out'},{id:'unknown',label:'Unknown'}],conversationPanels:[{id:'chat',label:'Chat',targets:['personal','group','community']},{id:'whatsapp',label:'WhatsApp settings',targets:['personal','group','community']},{id:'scope',label:'Bot Profile',targets:['group','community']}]}} : {}),
       ...(page.id === 'plugin-catalog' ? { title: 'Plugins' } : {})
     } satisfies OperatorConsolePageDescriptor;
   });

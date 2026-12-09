@@ -275,7 +275,7 @@ function accessDbHarness(input: {
           }));
       })
     },
-    scopeGroup: {
+    chatProfile: {
       findMany: vi.fn(async (args: { where: { scopeId: { in: string[] } } }) => (input.scopeLinks ?? [])
         .filter((link) => args.where.scopeId.in.includes(link.scopeId))
         .map((link) => ({ scopeId: link.scopeId, groupId: link.groupId, group: { chatId: link.chatId } })))

@@ -122,7 +122,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
       await db.runtimeBinding.create({
         data: { id: binding, whatsAppAccountId: binding, whatsAppSessionId: binding }
       });
-      await db.scope.create({
+      await db.botProfile.create({
         data: { id: scopeId, kind: 'GROUP_BUNDLE', whatsAppAccountId: binding, name: scopeId }
       });
       for (const [id, address] of [
@@ -136,7 +136,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
             chatId: address,
             displayName: 'Fixture ' + id,
             enrollmentStatus: 'ENROLLED',
-            scopes: { create: { scopeId } }
+            chatProfiles: { create: { botProfileId: scopeId } }
           }
         });
       await db.waIdentity.create({

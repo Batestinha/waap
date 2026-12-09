@@ -139,8 +139,8 @@ export function createPluginDb(): TestPluginDb {
       delete: vi.fn(async ({ where }: { where: { id: string } }) => deleteById(state.pluginQuotaUsages, where.id, 'plugin quota usage'))
     },
     pluginInstance: {
-      findUnique: vi.fn(async ({ where }: { where: { pluginId_scopeId: { pluginId: string; scopeId: string } } }) => {
-        const key = where.pluginId_scopeId;
+      findUnique: vi.fn(async ({ where }: { where: { pluginId_botProfileId: { pluginId: string; scopeId: string } } }) => {
+        const key = where.pluginId_botProfileId;
         return state.pluginInstances.find((row) => row.pluginId === key.pluginId && row.scopeId === key.scopeId) ?? null;
       }),
       findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
@@ -164,8 +164,8 @@ export function createPluginDb(): TestPluginDb {
         }
         return { count: rows.length };
       }),
-      upsert: vi.fn(async ({ where, create, update }: { where: { pluginId_scopeId: { pluginId: string; scopeId: string } }; create: any; update: any }) => {
-        const key = where.pluginId_scopeId;
+      upsert: vi.fn(async ({ where, create, update }: { where: { pluginId_botProfileId: { pluginId: string; scopeId: string } }; create: any; update: any }) => {
+        const key = where.pluginId_botProfileId;
         const row = state.pluginInstances.find((candidate) => candidate.pluginId === key.pluginId && candidate.scopeId === key.scopeId);
         if (row) {
           Object.assign(row, update);
@@ -355,7 +355,7 @@ export function createPluginDb(): TestPluginDb {
         state.roleAssignments.filter((row) => row.roleId === where.roleId && row.revokedAt === null).length)
     },
     identityAccessRecord: { updateMany: vi.fn(async () => ({ count: 0 })) },
-    scope: {
+    botProfile: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id, parentScopeId: null }))
     }
   } as unknown as PrismaClient;

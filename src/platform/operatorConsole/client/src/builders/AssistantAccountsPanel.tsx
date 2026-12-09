@@ -485,7 +485,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number }): ReactElem
     <Card title="AI accounts" extra={<Button icon={<Plus size={15} />} onClick={() => openEditor('new')}>Add account</Button>}>
       <Space direction="vertical" className="full-width">
         <Typography.Text type="secondary">
-          Order accounts by preference. Each feature uses the accounts allowed by its task and Shared Settings.
+          Order accounts by preference. Each feature uses the accounts allowed by its task and Bot Profile.
         </Typography.Text>
         {budget ? (
           <Space direction="vertical" size={4} className="full-width">

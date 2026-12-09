@@ -155,7 +155,7 @@ describe('CommandRouter', () => {
 
   it('runs a trusted private plugin handler after preserving target parsing', async () => {
     const guard = new CommandGuard({
-      scope: {
+      botProfile: {
         findFirst: vi.fn(async () => ({ id: 'scope-global' }))
       }
     } as never, 'test-bot', 'test-runtime');

@@ -37,7 +37,7 @@ describe('routed translation', () => {
   });
   it('fails closed across account boundaries and walks inherited locality', async () => {
     const findUnique = vi.fn().mockResolvedValueOnce({ parentScopeId: 'parent' }).mockResolvedValueOnce({ assistantAiPolicy: { locality: 'local-only' } }).mockResolvedValue(null);
-    const db = { scope: { findUnique } } as unknown as PrismaClient;
+    const db = { botProfile: { findUnique } } as unknown as PrismaClient;
     expect(await resolveAssistantScopeLocality(db, 'child', 'account')).toBe('local-only');
     expect(findUnique.mock.calls.every(([arg]) => arg.where.whatsAppAccountId === 'account')).toBe(true);
     await expect(resolveAssistantScopeLocality(db, 'foreign', 'account')).rejects.toThrow('unavailable');

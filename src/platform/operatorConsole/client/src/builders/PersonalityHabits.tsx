@@ -46,7 +46,7 @@ function HabitCard({ habit, style, state, endpoint, version }: {
   const setting = field && definition?.options.find(([value]) => value === style?.[field])?.[1];
   const expression = groupExpression(habit.key);
   const observation = expression ? `Members use “${expression.wording}” ${expressionUse[expression.use]}.` : habit.detail ?? detail?.observation ?? (habit.kind === 'term'
-    ? 'Members have supplied an expression and its meaning for these Shared Settings.'
+    ? 'Members have supplied an expression and its meaning for this Bot Profile.'
     : habit.kind === 'reply' ? 'Group feedback on assistant replies contributed to this habit.' : 'This pattern recurs in group conversations.');
   return <details className="personality-habit" onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary>

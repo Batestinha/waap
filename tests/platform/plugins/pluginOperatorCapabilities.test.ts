@@ -5,7 +5,7 @@ import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../../src/platform/transport/tra
 function fixture() {
   const manifest = { pluginId: 'fixture.operator' } as never;
   const db = {
-    scope: { findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) => where.id === 'owned' && where.whatsAppAccountId === 'account' ? { id: 'owned' } : null) },
+    botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) => where.id === 'owned' && where.whatsAppAccountId === 'account' ? { id: 'owned' } : null) },
     auditLog: { findMany: vi.fn(async () => []) }
   };
   const actions = { executeMany: vi.fn(async () => {}) };

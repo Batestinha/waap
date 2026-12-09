@@ -34,9 +34,9 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     await db.whatsAppAccount.create({ data: { id: account, identityId: bot } });
     const session = await db.whatsAppSession.create({ data: { id: binding, whatsAppAccountId: account, localAuthPath: '' } });
     await db.runtimeBinding.create({ data: { id: binding, whatsAppAccountId: account, whatsAppSessionId: session.id } });
-    await db.scope.create({ data: { id: parent, kind: 'GROUP_BUNDLE', name: 'Parent', whatsAppAccountId: account } });
-    await db.scope.create({ data: { id: scope, kind: 'GROUP_BUNDLE', name: 'Example scope', whatsAppAccountId: account, parentScopeId: parent } });
-    await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', scopeId: parent, enabled: true,
+    await db.botProfile.create({ data: { id: parent, kind: 'GROUP_BUNDLE', name: 'Parent', whatsAppAccountId: account } });
+    await db.botProfile.create({ data: { id: scope, kind: 'GROUP_BUNDLE', name: 'Example scope', whatsAppAccountId: account, parentScopeId: parent } });
+    await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', botProfileId: parent, enabled: true,
       configJson: { enabled: true, model: { provider: 'openai' } } } });
     const scoped = (direction = {}) => aiRoutingPreview(db, { runtimeBindingId: binding, scopeId: scope, ...direction }, now);
     await expect(aiRoutingPreview(db, { runtimeBindingId: 'another-bot', scopeId: scope })).rejects.toMatchObject({ statusCode: 404 });
@@ -59,11 +59,11 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     expect(first.routes.map(row => row.status)).toEqual(['Cloud', 'Cloud', 'Deterministic only']);
     expect(JSON.stringify(first)).not.toContain('test-secret-marker');
     expect((await scoped({ sourceLocale: 'pt-PT', targetLocale: 'en' })).routes[1]?.status).toBe('Stored wording');
-    await db.assistantScopeAiPolicy.create({ data: { scopeId: parent, locality: 'local-only' } });
+    await db.assistantProfileAiPolicy.create({ data: { botProfileId: parent, locality: 'local-only' } });
     const restricted = await scoped();
     expect(restricted.scope?.locality).toBe('local-only');
     expect(restricted.routes.every(row => row.accounts.every(a => a.locality !== 'cloud'))).toBe(true);
-    await db.assistantScopeAiPolicy.delete({ where: { scopeId: parent } });
+    await db.assistantProfileAiPolicy.delete({ where: { botProfileId: parent } });
     const profile = await db.assistantScopePersonality.create({ data: { scopeId: scope, botIdentityId: bot, mode: 'REVIEW' } });
     await db.runtimeSetting.create({ data: { ...conversationSetting(account, scope, bot),
       valueJson: newConversationLearning(scope, profile.id, now, false) } });
@@ -84,7 +84,7 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     const exhausted = (await scoped()).routes[2];
     expect(exhausted?.status).toBe('Budget reached');
     expect(exhausted?.details).toContainEqual({ label: 'Classification mode', value: 'Automatic' });
-    expect(exhausted?.details).toContainEqual({ label: 'Shared Settings cloud allowance', value: '0 left today · 20 left this month' });
+    expect(exhausted?.details).toContainEqual({ label: 'Bot Profile cloud allowance', value: '0 left today · 20 left this month' });
     await db.assistantModelAccount.update({ where: { id: cloud }, data: { monthlyCallLimit: 0 } });
     expect((await scoped()).routes[1]?.accounts.map(a => a.id)).toEqual([local]);
     await db.botSetting.create({ data: { key: ASSISTANT_INSTALLATION_BUDGET_SETTING, valueJson: { monthlyCallLimit: 0, monthlyTokenLimit: null } } });

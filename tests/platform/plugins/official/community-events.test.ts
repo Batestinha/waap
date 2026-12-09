@@ -3436,7 +3436,7 @@ describe('official.community-events', () => {
           closeAt: '2026-07-11T00:30:00.000Z'
         }));
         const databaseError = Object.assign(new Error(
-          "Invalid `prisma.scopeGroup.findMany()` invocation: Can't reach database server at `postgres:5432`."
+          "Invalid `prisma.chatProfile.findMany()` invocation: Can't reach database server at `postgres:5432`."
         ), { code: 'P1001' });
         const context = eventRecoveryRuntimeContext({
           rootDir,
@@ -9217,7 +9217,7 @@ describe('official.community-events', () => {
           eventStatus: 'failed',
           groupLifecycleStatus: 'none',
           calendarStatus: 'hidden',
-          error: "Invalid `prisma.scopeGroup.findMany()` invocation: Can't reach database server at `postgres:5432`.",
+          error: "Invalid `prisma.chatProfile.findMany()` invocation: Can't reach database server at `postgres:5432`.",
           updatedAt: failedAt
         }));
         insertEvent(db, eventFixture({

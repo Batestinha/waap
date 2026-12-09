@@ -40,7 +40,7 @@ export class ScopeTransferConsole {
 
   /** Everything the page shows for one scope: owner, candidate bots, the plan for a chosen target, and past transfers with their step state. */
   async overview(input: { scopeId: string; toBindingId?: string | undefined }) {
-    const scope = await this.db.scope.findUniqueOrThrow({ where: { id: input.scopeId }, select: { id: true, name: true, whatsAppAccountId: true } });
+    const scope = await this.db.botProfile.findUniqueOrThrow({ where: { id: input.scopeId }, select: { id: true, name: true, whatsAppAccountId: true } });
     const bindings = await this.db.runtimeBinding.findMany({
       where: { id: { startsWith: 'bot-' } },
       select: { id: true, displayName: true, whatsAppAccountId: true, desiredRunning: true, autoRecoverEnabled: true,

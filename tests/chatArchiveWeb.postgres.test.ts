@@ -36,10 +36,10 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await db.runtimeBinding.create({ data: { id, whatsAppAccountId: id, whatsAppSessionId: id } });
     const actor = { issuer, subject: id, topomareUserId: randomUUID() };
     await db.federatedSubjectLink.create({ data: { ...actor, identityId: identity.id, verifiedAt: past } });
-    const scope = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'My community', pluginInstances: { create: { pluginId: 'official.workspace-connector', enabled: true } } } });
-    const memberGroup = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: `${id}-member@g.us`, displayName: 'Current membership', enrollmentStatus: 'ENROLLED', scopes: { create: { scopeId: scope.id } } } });
+    const scope = await db.botProfile.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'My community', pluginInstances: { create: { pluginId: 'official.workspace-connector', enabled: true } } } });
+    const memberGroup = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: `${id}-member@g.us`, displayName: 'Current membership', enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: scope.id } } } });
     const membership = await db.identityAccessRecord.create({ data: { runtimeBindingId: id, identityId: identity.id, plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: memberGroup.id, active: true } });
-    const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: `${id}-archive@g.us`, displayName: 'History', enrollmentStatus: 'ENROLLED', scopes: { create: { scopeId: scope.id } } } });
+    const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: `${id}-archive@g.us`, displayName: 'History', enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: scope.id } } } });
     const chat = await db.waChat.create({ data: { runtimeBindingId: id, chatId: group.chatId, context: 'GROUP', displayName: 'History', groupId: group.id } });
     const buffers = new Map<string, Buffer>();
     const archive = new ChatArchiveService(db, id, { runtimeBindingId: id, mediaStore: { read: async key => buffers.get(key) ?? null, write: async () => 'unused', delete: async () => {} } });
@@ -142,7 +142,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
   it('preserves detached/deleted history and filters later ownership before search, counts and export', async () => {
     const f = await fixture();
     await f.message({ text: 'old retained needle' });
-    await db.scopeGroup.deleteMany({ where: { groupId: f.group.id } });
+    await db.chatProfile.deleteMany({ where: { groupId: f.group.id } });
     const link = await db.waChatArchiveScopeLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, scopeId: f.scope.id, chatId: f.chat.chatId } });
     expect(link.validUntil).not.toBeNull();
     await f.message({ text: 'new forbidden needle', timestamp: new Date(link.validUntil!.getTime() + 60_000) });
@@ -278,7 +278,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await f.message({ text: 'permitted history' });
     const otherMessage = await other.message({ text: 'FOREIGN RUNTIME SECRET' });
     const otherMedia = await db.waMessageMedia.create({ data: { runtimeBindingId: other.id, waMessageId: otherMessage.waMessageId, storageKey: 'foreign', sizeBytes: 7 } });
-    const otherScope = await db.scope.create({ data: { whatsAppAccountId: f.id, kind: 'GROUP_BUNDLE', name: 'Other scope', pluginInstances: { create: { pluginId: 'official.workspace-connector', enabled: true } } } });
+    const otherScope = await db.botProfile.create({ data: { whatsAppAccountId: f.id, kind: 'GROUP_BUNDLE', name: 'Other scope', pluginInstances: { create: { pluginId: 'official.workspace-connector', enabled: true } } } });
     for (const extra of [
       { op: 'chats', selection: { scopeId: otherScope.id } },
       { op: 'messages', chatId: other.chat.id },

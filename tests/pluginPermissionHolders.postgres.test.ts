@@ -29,11 +29,11 @@ database('plugin permission holders with PostgreSQL', () => {
     const owner = await person('owner');
     await db.whatsAppAccount.create({ data: { id, sessions: { create: { id, localAuthPath: `/unused/${id}`, wid: owner.wid } } } });
     await db.runtimeBinding.create({ data: { id, whatsAppAccountId: id, whatsAppSessionId: id } });
-    const scope = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'Moderated',
+    const scope = await db.botProfile.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'Moderated',
       pluginInstances: { create: { pluginId, enabled: true } } } });
-    const other = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'STANDALONE_GROUP', name: 'Elsewhere',
+    const other = await db.botProfile.create({ data: { whatsAppAccountId: id, kind: 'STANDALONE_GROUP', name: 'Elsewhere',
       pluginInstances: { create: { pluginId, enabled: true } } } });
-    const disabled = await db.scope.create({ data: { whatsAppAccountId: id, kind: 'STANDALONE_GROUP', name: 'Plugin off',
+    const disabled = await db.botProfile.create({ data: { whatsAppAccountId: id, kind: 'STANDALONE_GROUP', name: 'Plugin off',
       pluginInstances: { create: { pluginId, enabled: false } } } });
     const permission = await db.permission.findUniqueOrThrow({ where: { action } });
     const role = await db.role.create({ data: { name: `${pluginId}:group-admin-${id}`, description: 'Group Admin', builtIn: false,
@@ -82,8 +82,8 @@ database('plugin permission holders with PostgreSQL', () => {
     const holdersFor = createPluginPermissionHolders({
       db, whatsAppAccountId: id, runtimeBindingId: id,
       ownerIdentityId: async () => owner.id,
-      listEnabledScopes: async () => (await db.pluginInstance.findMany({ where: { pluginId, enabled: true, scope: { whatsAppAccountId: id } } }))
-        .map((instance) => ({ scopeId: instance.scopeId }))
+      listEnabledScopes: async () => (await db.pluginInstance.findMany({ where: { pluginId, enabled: true, botProfile: { whatsAppAccountId: id } } }))
+        .map((instance) => ({ scopeId: instance.botProfileId }))
     })(pluginId, [action]);
     return { id, scope, other, disabled, people, holdersFor };
   }

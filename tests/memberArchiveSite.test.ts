@@ -45,7 +45,7 @@ function memoryDb() {
     archiveMemberSession: delegate('archiveMemberSession'),
     federatedSubjectLink: delegate('federatedSubjectLink'),
     runtimeBinding: { findUnique: async () => ({ whatsAppAccountId: 'account-1' }) },
-    scope: { findMany: async () => [{ id: 'scope-a' }, { id: 'scope-b' }] },
+    botProfile: { findMany: async () => [{ id: 'scope-a' }, { id: 'scope-b' }] },
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(undefined)
   };
 }

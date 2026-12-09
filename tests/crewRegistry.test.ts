@@ -32,7 +32,7 @@ function fakeDb(input: {
       findMany: vi.fn(async () => bindings),
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => bindings.find((binding) => binding.id === where.id) ?? null)
     },
-    scope: { findMany: vi.fn(async ({ where }: { where: { whatsAppAccountId: string } }) => input.scopesByAccount?.[where.whatsAppAccountId] ?? []) },
+    botProfile: { findMany: vi.fn(async ({ where }: { where: { whatsAppAccountId: string } }) => input.scopesByAccount?.[where.whatsAppAccountId] ?? []) },
     groupRegistry: {
       findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string; enrollmentStatus?: string } }) =>
         (input.groups ?? []).filter((group) => group.runtimeBindingId === where.runtimeBindingId

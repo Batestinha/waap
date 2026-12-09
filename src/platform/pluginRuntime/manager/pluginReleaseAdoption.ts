@@ -55,8 +55,8 @@ export async function capturePluginAdoptionSnapshot(db: Prisma.TransactionClient
     db.pluginInstallation.findMany({ orderBy: { id: 'asc' } }),
     db.pluginInstance.findMany({ orderBy: { id: 'asc' } }),
     db.pluginIdentityConfig.findMany({ orderBy: { id: 'asc' } }),
-    db.scope.findMany({ orderBy: { id: 'asc' } }),
-    db.scopeGroup.findMany({ orderBy: { id: 'asc' } }),
+    db.botProfile.findMany({ orderBy: { id: 'asc' } }),
+    db.chatProfile.findMany({ orderBy: { id: 'asc' } }),
     db.pluginDataRecord.findMany({ orderBy: { id: 'asc' } }),
     db.pluginDataMigration.findMany({ orderBy: { id: 'asc' } }),
     db.languagePackInstallation.findMany({ orderBy: { id: 'asc' } }),
@@ -66,7 +66,9 @@ export async function capturePluginAdoptionSnapshot(db: Prisma.TransactionClient
   ]);
   return { installations,
     enabledPluginIds: [...new Set(instances.filter(row => row.enabled).map(row => row.pluginId))].sort(),
-    protectedStateSha256: adoptionDigest({ instances, identityConfigs, scopes, scopeGroups, records, migrations, packs, locales, settings, runtimeSettings }),
+    // Stored keys: journals written before the Bot Profiles rename hashed `scopeId`, so rollback must still match.
+    protectedStateSha256: adoptionDigest({ instances: instances.map(storedKeys), identityConfigs: identityConfigs.map(storedKeys), scopes,
+      scopeGroups: scopeGroups.map(storedKeys), records, migrations, packs, locales, settings, runtimeSettings }),
     inventorySha256: installationInventoryDigest(installations)
   };
 }
@@ -246,5 +248,10 @@ export function adoptionDigest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(canonical(cleanJson(value)))).digest('hex');
 }
 function cleanJson(value: unknown): unknown { return JSON.parse(JSON.stringify(value)); }
+/** A row as stored: the Prisma field `botProfileId` is the column `scopeId`. */
+function storedKeys<T extends { botProfileId?: string | null }>(row: T): Omit<T, 'botProfileId'> & { scopeId?: string | null } {
+  const { botProfileId, ...rest } = row;
+  return { ...rest, scopeId: botProfileId };
+}
 function toJson(value: unknown): Prisma.InputJsonValue { return cleanJson(value) as Prisma.InputJsonValue; }
 function compare(left: string, right: string): number { return left < right ? -1 : left > right ? 1 : 0; }

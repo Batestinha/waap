@@ -221,7 +221,7 @@ describe('permission inspection commands', () => {
       waIdentityAlias: {
         findUnique: vi.fn(async () => null)
       },
-      scope: {
+      botProfile: {
         findUnique: vi.fn(async () => ({ id: 'scope-1', name: 'Ops' })),
         findFirst: vi.fn(async () => ({ id: 'scope-global', name: 'Global' }))
       },
@@ -292,7 +292,7 @@ describe('permission inspection commands', () => {
       waIdentityAlias: {
         findUnique: vi.fn(async () => null)
       },
-      scope: {
+      botProfile: {
         findUnique: vi.fn(async () => ({ id: 'scope-1', name: 'Ops' })),
         findFirst: vi.fn(async () => ({ id: 'scope-global', name: 'Global' }))
       },

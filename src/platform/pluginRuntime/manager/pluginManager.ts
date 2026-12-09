@@ -26,7 +26,7 @@ import {
   type PluginTrustLevel,
   Prisma,
   type PrismaClient,
-  type Scope
+  type BotProfile
 } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { PLUGIN_MANIFESTS } from '../registry';
@@ -207,7 +207,7 @@ export interface PluginLifecycleSummary {
 
 export interface EnabledPluginScope {
   scopeId: string;
-  kind: Scope['kind'];
+  kind: BotProfile['kind'];
   name: string;
 }
 
@@ -455,7 +455,7 @@ export class PluginManager {
     const instances = await this.db.pluginInstance.findMany({
       where: {
         pluginId,
-        scopeId: { in: scopeIds },
+        botProfileId: { in: scopeIds },
         enabled: true
       }
     });
@@ -468,7 +468,7 @@ export class PluginManager {
     }
     const scopeIds = await this.scopeLineage(scopeId);
     const instances = await this.db.pluginInstance.findMany({
-      where: { scopeId: { in: scopeIds }, enabled: true },
+      where: { botProfileId: { in: scopeIds }, enabled: true },
       orderBy: { pluginId: 'asc' }
     });
     return unique(instances.map((instance) => instance.pluginId));
@@ -503,18 +503,18 @@ export class PluginManager {
     const instances = await this.db.pluginInstance.findMany({
       where: {
         pluginId: { in: pluginIds },
-        scopeId: { in: effectiveScopeIds }
+        botProfileId: { in: effectiveScopeIds }
       },
       select: {
         pluginId: true,
-        scopeId: true,
+        botProfileId: true,
         enabled: true,
         configJson: true
       }
     });
     const instancesByPluginScope = new Map<string, typeof instances[number]>();
     for (const instance of instances) {
-      instancesByPluginScope.set(pluginScopeConfigKey(instance.pluginId, instance.scopeId), instance);
+      instancesByPluginScope.set(pluginScopeConfigKey(instance.pluginId, instance.botProfileId), instance);
     }
 
     for (const scopeId of scopeIds) {
@@ -575,10 +575,10 @@ export class PluginManager {
       where: {
         pluginId,
         enabled: true,
-        scope: { whatsAppAccountId: this.whatsAppAccountId }
+        botProfile: { whatsAppAccountId: this.whatsAppAccountId }
       },
       include: {
-        scope: {
+        botProfile: {
           select: {
             id: true,
             kind: true,
@@ -586,12 +586,12 @@ export class PluginManager {
           }
         }
       },
-      orderBy: { scopeId: 'asc' }
+      orderBy: { botProfileId: 'asc' }
     });
     return instances.map((instance) => ({
-      scopeId: instance.scope.id,
-      kind: instance.scope.kind,
-      name: instance.scope.name
+      scopeId: instance.botProfile.id,
+      kind: instance.botProfile.kind,
+      name: instance.botProfile.name
     }));
   }
 
@@ -714,7 +714,7 @@ export class PluginManager {
     }
     const enabled = await this.db.pluginInstance.findMany({ where: { pluginId, enabled: true } });
     if (enabled.length > 0 && !input.force) {
-      return { kind: 'enabled', pluginId, enabledScopes: enabled.map((instance) => instance.scopeId) };
+      return { kind: 'enabled', pluginId, enabledScopes: enabled.map((instance) => instance.botProfileId) };
     }
     const dependents = await this.requiredDependents(pluginId);
     if (dependents.length > 0 && !input.force) {
@@ -1000,17 +1000,17 @@ export class PluginManager {
       await this.assertPluginCanEnable(pluginId, scopeId);
     }
     const current = await this.db.pluginInstance.findUnique({
-      where: { pluginId_scopeId: { pluginId, scopeId } }
+      where: { pluginId_botProfileId: { pluginId, botProfileId: scopeId } }
     });
     const defaults = await seedConfiguredPackMessages(this.db, this.whatsAppAccountId, scopeId, manifest, {});
     const enabledConfig = configWithEnablement(manifest.configSchema.parse(defaults), current?.configJson, enabled);
     const configJson = compactConfiguredMessages(asConfigRecord(enabledConfig), defaults.messages, asConfigRecord(current?.configJson).messages) as Prisma.InputJsonObject;
     await this.seedTextInScopeLocale(manifest, scopeId, configJson, current?.configJson);
     await this.db.pluginInstance.upsert({
-      where: { pluginId_scopeId: { pluginId, scopeId } },
+      where: { pluginId_botProfileId: { pluginId, botProfileId: scopeId } },
       create: {
         pluginId,
-        scopeId,
+        botProfileId: scopeId,
         enabled,
         configJson
       },
@@ -1029,7 +1029,7 @@ export class PluginManager {
       throw new Error(`Unknown plugin: ${pluginId}`);
     }
     const current = await this.db.pluginInstance.findUnique({
-      where: { pluginId_scopeId: { pluginId, scopeId } }
+      where: { pluginId_botProfileId: { pluginId, botProfileId: scopeId } }
     });
     if (manifest.configuration?.localizedText) config = preserveLocalizedTextTree(config, current?.configJson);
     if (manifest.scopeClock?.timezoneConfigPaths.length && (!config || typeof config !== 'object' || Array.isArray(config))) throw new Error('Plugin configuration must be an object');
@@ -1041,10 +1041,10 @@ export class PluginManager {
       ? (await seedConfiguredPackMessages(this.db, this.whatsAppAccountId, scopeId, manifest, {})).messages : undefined;
     const parsed = compactConfiguredMessages(asConfigRecord(resolved), defaults, asConfigRecord(current?.configJson).messages) as Prisma.InputJsonObject;
     await this.db.pluginInstance.upsert({
-      where: { pluginId_scopeId: { pluginId, scopeId } },
+      where: { pluginId_botProfileId: { pluginId, botProfileId: scopeId } },
       create: {
         pluginId,
-        scopeId,
+        botProfileId: scopeId,
         enabled: false,
         configJson: parsed
       },
@@ -1079,7 +1079,7 @@ export class PluginManager {
 
     const target = await this.requireIdentity(targetIdentityId);
     const current = await this.db.pluginIdentityConfig.findFirst({
-      where: { whatsAppAccountId: this.whatsAppAccountId, pluginId, identityId: target.id, scopeId }
+      where: { whatsAppAccountId: this.whatsAppAccountId, pluginId, identityId: target.id, botProfileId: scopeId }
     });
     const currentConfig = asConfigRecord(current?.configJson);
     const nextConfig = { ...currentConfig, ...config };
@@ -1090,18 +1090,18 @@ export class PluginManager {
 
     await this.db.pluginIdentityConfig.upsert({
       where: {
-        whatsAppAccountId_pluginId_identityId_scopeId: {
+        whatsAppAccountId_pluginId_identityId_botProfileId: {
           whatsAppAccountId: this.whatsAppAccountId,
           pluginId,
           identityId: target.id,
-          scopeId
+          botProfileId: scopeId
         }
       },
       create: {
         whatsAppAccountId: this.whatsAppAccountId,
         pluginId,
         identityId: target.id,
-        scopeId,
+        botProfileId: scopeId,
         configJson: nextConfig as Prisma.InputJsonObject
       },
       update: {
@@ -1151,7 +1151,7 @@ export class PluginManager {
 
     const target = await this.requireIdentity(targetIdentityId);
     const current = await this.db.pluginIdentityConfig.findFirst({
-      where: { whatsAppAccountId: this.whatsAppAccountId, pluginId, identityId: target.id, scopeId }
+      where: { whatsAppAccountId: this.whatsAppAccountId, pluginId, identityId: target.id, botProfileId: scopeId }
     });
     const currentConfig = asConfigRecord(current?.configJson);
     if (!Object.hasOwn(currentConfig, key)) {
@@ -1175,7 +1175,7 @@ export class PluginManager {
 
     if (Object.keys(nextConfig).length === 0) {
       await this.db.pluginIdentityConfig.deleteMany({
-        where: { whatsAppAccountId: this.whatsAppAccountId, pluginId, identityId: target.id, scopeId }
+        where: { whatsAppAccountId: this.whatsAppAccountId, pluginId, identityId: target.id, botProfileId: scopeId }
       });
     } else if (current) {
       await this.db.pluginIdentityConfig.update({
@@ -1221,7 +1221,7 @@ export class PluginManager {
     }
 
     const current = await this.db.pluginInstance.findUnique({
-      where: { pluginId_scopeId: { pluginId, scopeId } }
+      where: { pluginId_botProfileId: { pluginId, botProfileId: scopeId } }
     });
     const currentConfig = asConfigRecord(current?.configJson);
     if (!Object.hasOwn(currentConfig, key)) {
@@ -1236,10 +1236,10 @@ export class PluginManager {
     }
 
     await this.db.pluginInstance.upsert({
-      where: { pluginId_scopeId: { pluginId, scopeId } },
+      where: { pluginId_botProfileId: { pluginId, botProfileId: scopeId } },
       create: {
         pluginId,
-        scopeId,
+        botProfileId: scopeId,
         enabled: false,
         configJson: nextConfig as Prisma.InputJsonObject
       },
@@ -1275,7 +1275,7 @@ export class PluginManager {
     }
 
     const current = await this.db.pluginInstance.findUnique({
-      where: { pluginId_scopeId: { pluginId, scopeId } }
+      where: { pluginId_botProfileId: { pluginId, botProfileId: scopeId } }
     });
     const currentConfig = asConfigRecord(current?.configJson);
     const removedKeys = Object.keys(currentConfig).length;
@@ -1289,10 +1289,10 @@ export class PluginManager {
     }
 
     await this.db.pluginInstance.upsert({
-      where: { pluginId_scopeId: { pluginId, scopeId } },
+      where: { pluginId_botProfileId: { pluginId, botProfileId: scopeId } },
       create: {
         pluginId,
-        scopeId,
+        botProfileId: scopeId,
         enabled: false,
         configJson: {}
       },
@@ -1323,7 +1323,7 @@ export class PluginManager {
     }
     const [instance, enabled, databaseSummaries] = await Promise.all([
       this.db.pluginInstance.findUnique({
-        where: { pluginId_scopeId: { pluginId, scopeId } }
+        where: { pluginId_botProfileId: { pluginId, botProfileId: scopeId } }
       }),
       this.isEnabled(pluginId, scopeId),
       this.pluginDatabaseSummaries(pluginId)
@@ -1358,13 +1358,13 @@ export class PluginManager {
     await this.assertScopeBelongsToInstance(scopeId);
     const scopeIds = await this.scopeLineage(scopeId);
     const instances = await this.db.pluginInstance.findMany({
-      select: { scopeId: true, configJson: true, enabled: true },
+      select: { botProfileId: true, configJson: true, enabled: true },
       where: {
         pluginId,
-        scopeId: { in: scopeIds }
+        botProfileId: { in: scopeIds }
       }
     });
-    const byScope = new Map(instances.map((instance) => [instance.scopeId, asConfigRecord(instance.configJson)]));
+    const byScope = new Map(instances.map((instance) => [instance.botProfileId, asConfigRecord(instance.configJson)]));
     const sources: ConfigEntry[] = [];
     const merged: Record<string, unknown> = {};
 
@@ -1393,18 +1393,18 @@ export class PluginManager {
           pluginId,
           identityId: identity.id,
           OR: [
-            { scopeId: null },
-            { scopeId }
+            { botProfileId: null },
+            { botProfileId: scopeId }
           ]
         }
       });
-      const userWide = identityConfigs.find((config) => config.scopeId === null);
+      const userWide = identityConfigs.find((config) => config.botProfileId === null);
       if (userWide) {
         const config = asConfigRecord(userWide.configJson);
         mergeConfigRecords(merged, config);
         sources.push({ identityId: identity.id, scopeId: null, config });
       }
-      const scoped = identityConfigs.find((config) => config.scopeId === scopeId);
+      const scoped = identityConfigs.find((config) => config.botProfileId === scopeId);
       if (scoped) {
         const config = asConfigRecord(scoped.configJson);
         mergeConfigRecords(merged, config);
@@ -2344,10 +2344,10 @@ export class PluginManager {
     return Boolean(scope);
   }
 
-  private async findScopeById(scopeId: string): Promise<Pick<Scope, 'id' | 'parentScopeId'> | null> {
-    const scopeModel = this.db.scope as PrismaClient['scope'] & {
-      findFirst?: PrismaClient['scope']['findFirst'];
-      findUnique?: PrismaClient['scope']['findUnique'];
+  private async findScopeById(scopeId: string): Promise<Pick<BotProfile, 'id' | 'parentScopeId'> | null> {
+    const scopeModel = this.db.botProfile as PrismaClient['botProfile'] & {
+      findFirst?: PrismaClient['botProfile']['findFirst'];
+      findUnique?: PrismaClient['botProfile']['findUnique'];
     };
     if (scopeModel.findFirst) {
       const scope = await scopeModel.findFirst({
@@ -2368,7 +2368,7 @@ export class PluginManager {
     if (!scope) {
       return null;
     }
-    const scoped = scope as Pick<Scope, 'id' | 'parentScopeId'> & { whatsAppAccountId?: string | null | undefined };
+    const scoped = scope as Pick<BotProfile, 'id' | 'parentScopeId'> & { whatsAppAccountId?: string | null | undefined };
     return !scoped.whatsAppAccountId || scoped.whatsAppAccountId === this.whatsAppAccountId
       ? scoped
       : null;
@@ -2402,7 +2402,7 @@ export class PluginManager {
         throw new Error(`Plugin ${pluginId} dependency ${dependency.pluginId} is not compatible or trusted.`);
       }
       if (!(await this.isEnabled(dependency.pluginId, scopeId))) {
-        throw new Error(`Plugin ${pluginId} dependency ${dependency.pluginId} must be enabled in the Shared Settings that cover this conversation.`);
+        throw new Error(`Plugin ${pluginId} dependency ${dependency.pluginId} must be enabled in the Bot Profile that covers this conversation.`);
       }
     }
   }
@@ -2660,7 +2660,7 @@ export class PluginManager {
 
     while (currentScopeId) {
       if (visited.has(currentScopeId)) {
-        throw new Error(`Shared Settings hierarchy contains a cycle at ${currentScopeId}`);
+        throw new Error(`Bot Profile hierarchy contains a cycle at ${currentScopeId}`);
       }
       visited.add(currentScopeId);
       const scope = await this.findScopeById(currentScopeId);
@@ -2675,13 +2675,13 @@ export class PluginManager {
   }
 
   private async resolveCommunityInheritanceScopes(scopeId: string): Promise<string[]> {
-    const scopeGroups = this.db.scopeGroup as PrismaClient['scopeGroup'] | undefined;
+    const scopeGroups = this.db.chatProfile as PrismaClient['chatProfile'] | undefined;
     if (!scopeGroups) {
       return [];
     }
 
     const links = await scopeGroups.findMany({
-      where: { scopeId, scope: { whatsAppAccountId: this.whatsAppAccountId }, group: { runtimeBindingId: this.runtimeBindingId } },
+      where: { botProfileId: scopeId, botProfile: { whatsAppAccountId: this.whatsAppAccountId }, group: { runtimeBindingId: this.runtimeBindingId } },
       take: 2,
       orderBy: { id: 'asc' },
       select: { groupId: true }
@@ -2693,14 +2693,14 @@ export class PluginManager {
       where: {
         groupId: links[0]!.groupId,
         inheritedFromCommunityGroupId: { not: null },
-        scope: {
+        botProfile: {
           whatsAppAccountId: this.whatsAppAccountId
         }
       },
-      select: { scopeId: true },
+      select: { botProfileId: true },
       orderBy: { id: 'asc' }
     });
-    return unique(inheritedLinks.map((link) => link.scopeId));
+    return unique(inheritedLinks.map((link) => link.botProfileId));
   }
 
   private async validateEffectiveConfig(
@@ -2714,10 +2714,10 @@ export class PluginManager {
       const instances = await this.db.pluginInstance.findMany({
         where: {
           pluginId,
-          scopeId: { in: scopeIds }
+          botProfileId: { in: scopeIds }
         }
       });
-      const byScope = new Map(instances.map((instance) => [instance.scopeId, asConfigRecord(instance.configJson)]));
+      const byScope = new Map(instances.map((instance) => [instance.botProfileId, asConfigRecord(instance.configJson)]));
       byScope.set(scopeId, directConfig);
       const merged: Record<string, unknown> = {};
       for (const inheritedScopeId of scopeIds) {
@@ -2742,10 +2742,10 @@ export class PluginManager {
       const instances = await this.db.pluginInstance.findMany({
         where: {
           pluginId,
-          scopeId: { in: scopeIds }
+          botProfileId: { in: scopeIds }
         }
       });
-      const byScope = new Map(instances.map((instance) => [instance.scopeId, asConfigRecord(instance.configJson)]));
+      const byScope = new Map(instances.map((instance) => [instance.botProfileId, asConfigRecord(instance.configJson)]));
       const merged: Record<string, unknown> = {};
       for (const inheritedScopeId of scopeIds) {
         mergeConfigRecords(merged, byScope.get(inheritedScopeId) ?? {});
@@ -2757,12 +2757,12 @@ export class PluginManager {
           pluginId,
           identityId,
           OR: [
-            { scopeId: null },
-            { scopeId }
+            { botProfileId: null },
+            { botProfileId: scopeId }
           ]
         }
       });
-      const userWide = identityConfigs.find((config) => config.scopeId === null);
+      const userWide = identityConfigs.find((config) => config.botProfileId === null);
       if (userWide) {
         mergeConfigRecords(merged, asConfigRecord(userWide.configJson));
       }

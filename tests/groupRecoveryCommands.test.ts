@@ -1,4 +1,4 @@
-import { EnrollmentStatus, ManagementMode, ScopeKind } from '@prisma/client';
+import { EnrollmentStatus, ManagementMode, BotProfileKind } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuditLogger } from '../src/platform/audit/auditLog';
 import { registerGroupCommands } from '../src/adminBot/commands/groupCommands';
@@ -361,7 +361,7 @@ function groupSummary(input: Partial<GroupInspectionSummary>): GroupInspectionSu
     displayName: input.displayName ?? 'Ops Group',
     enrollmentStatus: input.enrollmentStatus ?? EnrollmentStatus.ENROLLED,
     managementMode: input.managementMode ?? ManagementMode.OBSERVE,
-    scopes: input.scopes ?? [{ id: 'scope-1', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE, directlyAttached: true }],
+    scopes: input.scopes ?? [{ id: 'scope-1', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE, directlyAttached: true }],
     createdAt: input.createdAt ?? new Date('2026-06-10T00:00:00.000Z'),
     updatedAt: input.updatedAt ?? new Date('2026-06-10T01:00:00.000Z'),
     ...(input.latestCapability ? { latestCapability: input.latestCapability } : {})
@@ -476,7 +476,7 @@ interface RecoveryGroupRecord {
     scope: {
       id: string;
       name: string;
-      kind: ScopeKind;
+      kind: BotProfileKind;
       parentScopeId: string | null;
       parent: null;
     };
@@ -499,7 +499,7 @@ function groupRecord(input: { enrollmentStatus: EnrollmentStatus }): RecoveryGro
         scope: {
           id: 'scope-1',
           name: 'Ops',
-          kind: ScopeKind.GROUP_BUNDLE,
+          kind: BotProfileKind.GROUP_BUNDLE,
           parentScopeId: null,
           parent: null
         }

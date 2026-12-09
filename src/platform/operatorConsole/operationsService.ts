@@ -47,7 +47,7 @@ import {
   OutboxStatus,
   PermissionEffect,
   Prisma,
-  ScopeKind,
+  BotProfileKind,
   type PrismaClient
 } from '@prisma/client';
 import { createKeyedResultCache } from './keyedResultCache';
@@ -379,7 +379,7 @@ type ChatArchiveMediaParams = z.infer<typeof chatArchiveMediaParamsSchema>;
 
 const actionSchemas = {
   groupStatus: z.object({ chatId: groupChatIdSchema }),
-  groupNewScope: z.object({ kind: z.nativeEnum(ScopeKind), name: z.string().trim().min(1), memberCollection: z.boolean().optional() }),
+  groupNewScope: z.object({ kind: z.nativeEnum(BotProfileKind), name: z.string().trim().min(1), memberCollection: z.boolean().optional() }),
   groupScopeLink: z.object({ scopeId: z.string().min(1), chatId: groupChatIdSchema }),
   groupChat: z.object({ chatId: groupChatIdSchema }),
   crewCreate: z.object({ employerBindingId: z.string().trim().min(1) }),
@@ -1833,7 +1833,7 @@ export class OperatorConsoleOperationsService {
     const query = z.object({ runtimeBindingId: optionalRuntimeBindingIdSchema, scopeId: z.string().min(1).optional() }).parse(input);
     if (query.runtimeBindingId) await this.resolveRuntimeContext(query);
     const installations = await this.db.pluginInstallation.findMany({ where: { status: 'INSTALLED' }, orderBy: { installedAt: 'desc' } });
-    const instances = query.scopeId ? await this.db.pluginInstance.findMany({ where: { scopeId: query.scopeId, enabled: true } }) : undefined;
+    const instances = query.scopeId ? await this.db.pluginInstance.findMany({ where: { botProfileId: query.scopeId, enabled: true } }) : undefined;
     const seen = new Set<string>();
     return { actions: installations.flatMap((installation) => {
       if (seen.has(installation.pluginId) || (instances && !instances.some((instance) => instance.pluginId === installation.pluginId))) return [];
@@ -1925,11 +1925,11 @@ export class OperatorConsoleOperationsService {
   async machineConfigureAssistantAcknowledgement(input: Extract<MachineCommand, { kind: 'assistant-acknowledgement' }>) {
     const context = await this.resolveRuntimeContext(input);
     const instance = await this.db.pluginInstance.findUnique({
-      where: { pluginId_scopeId: { pluginId: 'official.nl-assistant', scopeId: input.scopeId } },
-      select: { configJson: true, scope: { select: { whatsAppAccountId: true } } }
+      where: { pluginId_botProfileId: { pluginId: 'official.nl-assistant', botProfileId: input.scopeId } },
+      select: { configJson: true, botProfile: { select: { whatsAppAccountId: true } } }
     });
-    if (!instance || instance.scope.whatsAppAccountId !== context.whatsAppAccountId) {
-      throw httpError(404, 'AI Assistant is not configured in these Shared Settings.');
+    if (!instance || instance.botProfile.whatsAppAccountId !== context.whatsAppAccountId) {
+      throw httpError(404, 'AI Assistant is not configured in this Bot Profile.');
     }
     const updated = withAssistantAcknowledgement(instance.configJson, input.text, input.delaySeconds);
     const actorIdentityId = await this.ensureOperatorConsoleMachineActorIdentityId();
@@ -2334,14 +2334,14 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.scopeTimezone.parse(body);
         const context = await this.runtimeContextFromBody(input);
         const result = await this.scopeManagerForRuntime(context).setTimezone(input.scopeId, input.timezone);
-        if (!result) throw httpError(404, `Shared Settings entry not found: ${input.scopeId}`);
+        if (!result) throw httpError(404, `Bot Profile not found: ${input.scopeId}`);
         return result;
       }
       case 'scope.aiLocality': {
         const input = actionSchemas.scopeAiLocality.parse(body);
         const context = await this.runtimeContextFromBody(input);
         const result = await this.scopeManagerForRuntime(context).setAiLocality(input.scopeId, input.locality);
-        if (!result) throw httpError(404, `Shared Settings entry not found: ${input.scopeId}`);
+        if (!result) throw httpError(404, `Bot Profile not found: ${input.scopeId}`);
         return result;
       }
       case 'scope.rename': {
@@ -2350,7 +2350,7 @@ export class OperatorConsoleOperationsService {
         try {
           const result = await this.scopeManagerForRuntime(context).renameScope(input.scopeId, input.name);
           if (!result) {
-            throw httpError(404, `Shared Settings entry not found: ${input.scopeId}`);
+            throw httpError(404, `Bot Profile not found: ${input.scopeId}`);
           }
           return result;
         } catch (error) {
@@ -2365,7 +2365,7 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.scopeMemberCollection.parse(body);
         try {
           const result = await this.scopeManagerForRuntime(context).setMemberCollection(input.scopeId, input.memberCollection);
-          if (!result) throw httpError(404, `Shared Settings entry not found: ${input.scopeId}`);
+          if (!result) throw httpError(404, `Bot Profile not found: ${input.scopeId}`);
           return result;
         } catch (error) {
           if (error instanceof ScopeRenameGlobalScopeError) throw httpError(400, 'Bot-wide settings do not have a contact list.');
@@ -2786,12 +2786,12 @@ export class OperatorConsoleOperationsService {
   }
 
   private async assertScopeForRuntime(context: SelectedRuntimeContext, scopeId: string): Promise<void> {
-    const scope = await this.db.scope.findFirst({
+    const scope = await this.db.botProfile.findFirst({
       where: { id: scopeId, whatsAppAccountId: context.whatsAppAccountId },
       select: { id: true }
     });
     if (!scope) {
-      throw httpError(404, `Shared Settings entry not found: ${scopeId}`);
+      throw httpError(404, `Bot Profile not found: ${scopeId}`);
     }
   }
 
@@ -4054,10 +4054,10 @@ export class OperatorConsoleOperationsService {
       },
       include: {
         communityMetadata: true,
-        scopes: {
+        chatProfiles: {
           orderBy: { id: 'asc' },
           include: {
-            scope: {
+            botProfile: {
               select: {
                 id: true,
                 name: true,
@@ -4135,10 +4135,10 @@ export class OperatorConsoleOperationsService {
         if (contextKind === 'private' && !knownType) {
           return [];
         }
-        const scopes = group?.scopes.map((row) => ({
-          id: row.scope.id,
-          name: row.scope.name,
-          kind: row.scope.kind
+        const scopes = group?.chatProfiles.map((row) => ({
+          id: row.botProfile.id,
+          name: row.botProfile.name,
+          kind: row.botProfile.kind
         })) ?? [];
         const scoped = scopes.length > 0;
         const category: ArchiveHistoryCandidateCategory = contextKind === 'private'
@@ -4727,7 +4727,7 @@ function permissionActionResultOrThrow<T extends { ok: boolean }>(result: T): T 
     case 'unknown-permission':
       throw httpError(404, `Unknown permission action: ${failure.action ?? 'unknown'}.`);
     case 'scope-not-found':
-      throw httpError(404, `Shared Settings entry not found: ${failure.scopeId ?? 'global'}.`);
+      throw httpError(404, `Bot Profile not found: ${failure.scopeId ?? 'global'}.`);
     case 'principal-not-found':
       throw httpError(404, `Unknown identity: ${failure.targetWid ?? 'unknown'}.`);
     case 'identity-not-found':

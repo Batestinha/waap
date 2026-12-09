@@ -16,7 +16,7 @@ function fixture() {
   ];
   const db = {
     identityAccessRecord: { findMany: vi.fn(async () => [{ group }, { group }]) },
-    scope: { findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
+    botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
       [ownScope, foreignScope].find(scope => scope.id === where.id && scope.whatsAppAccountId === where.whatsAppAccountId) ?? null) },
     pluginInstance: { findMany: vi.fn(async ({ where }: { where: { pluginId: string; enabled: boolean; scopeId: { in: string[] } } }) =>
       rows.filter(row => row.pluginId === where.pluginId && row.enabled === where.enabled && where.scopeId.in.includes(row.scopeId))) }

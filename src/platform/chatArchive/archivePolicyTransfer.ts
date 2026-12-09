@@ -115,7 +115,7 @@ export async function reconcileTransferredArchivePolicies(
     for (const move of moves) {
       if (seen.has(move.scopeId)) continue;
       seen.add(move.scopeId);
-      const scope = await tx.scope.findUnique({ where: { id: move.scopeId }, select: { whatsAppAccountId: true } });
+      const scope = await tx.botProfile.findUnique({ where: { id: move.scopeId }, select: { whatsAppAccountId: true } });
       if (scope?.whatsAppAccountId !== input.accountId) continue;
       const receipt = await moveScopeArchivePolicy(tx, { scopeId: move.scopeId, fromAccountId: move.fromAccountId,
         toAccountId: input.accountId, overwrite: false });

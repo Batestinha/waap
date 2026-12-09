@@ -378,7 +378,7 @@ async function migratePluginInstances(
     const existing = await db.pluginInstance.findFirst({
       where: {
         pluginId: rename.newPluginId,
-        scopeId: row.scopeId
+        botProfileId: row.botProfileId
       }
     });
     if (existing && existing.id !== row.id) {
@@ -414,7 +414,7 @@ async function migratePluginIdentityConfigs(
         whatsAppAccountId: row.whatsAppAccountId,
         pluginId: rename.newPluginId,
         identityId: row.identityId,
-        scopeId: row.scopeId
+        botProfileId: row.botProfileId
       }
     });
     if (existing && existing.id !== row.id) {

@@ -136,7 +136,7 @@ export async function personalityEvidencePage(tx: Prisma.TransactionClient, bind
     throw Object.assign(new Error('This habit has changed. Refresh the personality panel.'), { statusCode: 409 });
   }
   if (input.groupId && !state.groups.some(group => group.id === input.groupId)) {
-    throw Object.assign(new Error('Choose a source group covered by these Shared Settings.'), { statusCode: 400 });
+    throw Object.assign(new Error('Choose a source group covered by this Bot Profile.'), { statusCode: 400 });
   }
   const where = { profileId, practice: practice.toLowerCase(), weight: { not: 0 }, ...(input.groupId && { sourceChatId: input.groupId }) };
   const limit = view === 'all' ? 20 : 3;

@@ -767,17 +767,17 @@ export function ScopesTab(props: {
             }
           });
           form.resetFields();
-        }, 'Shared Settings attached.')}
+        }, 'Bot Profile attached.')}
       >
-        <Form.Item name="scopeId" label="Add to Shared Settings" rules={[{ required: true, message: 'Choose a Shared Settings entry.' }]}>
+        <Form.Item name="scopeId" label="Add to a Bot Profile" rules={[{ required: true, message: 'Choose a Bot Profile.' }]}>
           <Select
             showSearch
             options={available}
             optionFilterProp="label"
-            placeholder={available.length ? 'Choose Shared Settings' : 'No other Shared Settings entries'}
+            placeholder={available.length ? 'Choose a Bot Profile' : 'No other Bot Profiles'}
           />
         </Form.Item>
-        <Button type="primary" htmlType="submit" disabled={!available.length} loading={saving}>Add to Shared Settings</Button>
+        <Button type="primary" htmlType="submit" disabled={!available.length} loading={saving}>Add to a Bot Profile</Button>
       </Form>
       {attached.length ? (
         <div className="scope-chip-list">
@@ -792,17 +792,17 @@ export function ScopesTab(props: {
               ) : null}
               {scope.directlyAttached ? (
                 <Popconfirm
-                  title="Remove this Shared Settings link?"
+                  title="Remove this Bot Profile link?"
                   description={scope.inheritedFromCommunityChatId
                     ? 'The direct attachment will be removed, but the group will remain covered through community inheritance.'
                     : attached.length === 1
                       ? 'This removes the last link and stops regular plugin dispatch for the group.'
-                      : 'This Shared Settings entry will stop covering the group.'}
+                      : 'This Bot Profile will stop covering the group.'}
                   okText="Detach"
                   okButtonProps={{ danger: true }}
                   onConfirm={() => run(
                     () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/scopes/${encodeURIComponent(scope.id)}?${runtimeBindingQuery(props.runtimeBindingId)}`, { method: 'DELETE' }),
-                    scope.inheritedFromCommunityChatId ? 'Direct attachment removed; inherited coverage remains.' : 'Shared Settings link removed.'
+                    scope.inheritedFromCommunityChatId ? 'Direct attachment removed; inherited coverage remains.' : 'Bot Profile link removed.'
                   )}
                 >
                   <Button size="small" danger disabled={saving} icon={<Trash2 size={14} />}>Detach</Button>
@@ -811,7 +811,7 @@ export function ScopesTab(props: {
             </Space>
           ))}
         </div>
-      ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No Shared Settings linked" />}
+      ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No Bot Profile linked" />}
     </Space>
   );
 }
@@ -905,7 +905,7 @@ export function CreateGroupDrawer(props: {
       >
         <Form.Item name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Form.Item>
         <Form.Item name="participantWids" label="Initial members"><StringListInput tokenSeparators={[',', ' ']} placeholder="Known contact, number, or WID" /></Form.Item>
-        <Form.Item name="scopeId" label="Shared Settings (optional)"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Form.Item>
+        <Form.Item name="scopeId" label="Bot Profile (optional)"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Form.Item>
         <Form.Item name="autoSendInviteV4" label="Send private invite when direct add is blocked" valuePropName="checked" initialValue><Switch /></Form.Item>
         <Button type="primary" htmlType="submit" loading={saving}>Create group</Button>
       </Form>
@@ -1013,7 +1013,7 @@ export function CreateCommunityChildGroupDrawer(props: {
             loading={loadingMembers}
           />
         </Form.Item>
-        <Form.Item name="scopeId" label="Shared Settings (optional)"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Form.Item>
+        <Form.Item name="scopeId" label="Bot Profile (optional)"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Form.Item>
         <Button type="primary" htmlType="submit" loading={saving} disabled={!creatorOptions.length || Boolean(memberLoadError)}>Create child group</Button>
       </Form>
     </Drawer>

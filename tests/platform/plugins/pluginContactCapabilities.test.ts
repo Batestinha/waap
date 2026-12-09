@@ -20,7 +20,7 @@ function fixture() {
     if (state.fail) throw new Error('app-state conflict');
     if (state.confirm) state.name = action.contactName;
   });
-  const input = { db: { scope, auditLog } as never, accountId: 'account',
+  const input = { db: { botProfile: scope, auditLog } as never, accountId: 'account',
     manifest: { pluginId: 'official.address-book-sync', dangerousActions: ['contact.saveToAddressBook'] } as PluginManifest,
     scopes: { resolveGroupScopes: async () => state.covered ? [{ scopeId: 'child', groupId: 'group', groupWid: 'group@g.us', managementMode: state.managementMode }] : [],
       resolveEffectiveScopeIds: async () => ['scope', 'child'] },
@@ -28,7 +28,7 @@ function fixture() {
     contactLookupAddresses: (identity: Parameters<typeof identities.contactLookupAddresses>[0]) => identities.contactLookupAddresses(identity), transport, actions: { execute } as never };
   const contacts = createPluginContactCapabilities(input);
   const request = { scopeId: 'scope', groupWid: 'group@g.us', wid, contactName: 'Fixture Person (Escalada)', expectedName: null, reason: 'fixture' };
-  return { state, contacts, input, request, execute, scope, auditLog, lid };
+  return { state, contacts, input, request, execute, scope, botProfile: scope, auditLog, lid };
 }
 
 describe('plugin contact capability', () => {
@@ -85,7 +85,7 @@ describe('plugin contact capability', () => {
 
   it('reads only this plugin’s successful contact receipts in the authorized account scope', async () => {
     const f = fixture(); await f.contacts.readSaveReceipts('scope');
-    expect(f.scope.findFirst).toHaveBeenCalledWith({ where: { id: 'scope', whatsAppAccountId: 'account' }, select: { id: true } });
+    expect(f.botProfile.findFirst).toHaveBeenCalledWith({ where: { id: 'scope', whatsAppAccountId: 'account' }, select: { id: true } });
     expect(f.auditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
       scopeId: 'scope', action: 'plugin.action.executed', AND: [
         { targetJson: { path: ['pluginId'], equals: 'official.address-book-sync' } },

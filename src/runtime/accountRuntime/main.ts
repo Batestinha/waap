@@ -368,7 +368,7 @@ async function main(): Promise<void> {
     // WABP's own archive site covers every scope of this account; each reader still requires the archive owner
     // plugin to be enabled in the scope. The list is shared by reference and refreshed as scopes come and go.
     const refreshNativeArchiveScopes = async () => {
-      const scopes = await prisma.scope.findMany({ where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: { not: 'GLOBAL' } },
+      const scopes = await prisma.botProfile.findMany({ where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: { not: 'GLOBAL' } },
         select: { id: true }, orderBy: { id: 'asc' } });
       chatArchiveWebConfig.allowedScopeIds.splice(0, chatArchiveWebConfig.allowedScopeIds.length, ...scopes.map((scope) => scope.id));
     };
@@ -1057,7 +1057,7 @@ async function main(): Promise<void> {
   };
   chatArchiveWeb?.service.setArchivedStickerHost(archivedStickerSend);
   if (chatArchiveWebConfig) {
-    const scopes = await prisma.scope.findMany({ where: { id: { in: chatArchiveWebConfig.allowedScopeIds },
+    const scopes = await prisma.botProfile.findMany({ where: { id: { in: chatArchiveWebConfig.allowedScopeIds },
       whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: { not: 'GLOBAL' } }, select: { id: true } });
     if (scopes.length !== chatArchiveWebConfig.allowedScopeIds.length) throw new Error('Chat Archive contains an unavailable account scope.');
     const backfill = await backfillChatArchiveScopeHistory({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, runtimeBindingId: config.RUNTIME_BINDING_ID });
@@ -1074,7 +1074,7 @@ async function main(): Promise<void> {
       }
       return { allowed: false };
     },
-    resolveScopeName: async scopeId => (await prisma.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID }, select: { name: true } }))?.name
+    resolveScopeName: async scopeId => (await prisma.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID }, select: { name: true } }))?.name
   }) : undefined;
   const assistantPlatformContext = async () => {
     const [
@@ -1094,9 +1094,9 @@ async function main(): Promise<void> {
       prisma.outboxMessage.groupBy({ by: ['status'], _count: { _all: true } }),
       runtimeConfig.chatArchivePolicy(config),
       prisma.waMessageSearchDocument.count({ where: { runtimeBindingId: config.RUNTIME_BINDING_ID, redactedAt: null } }),
-      prisma.scope.count({ where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID } }),
+      prisma.botProfile.count({ where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID } }),
       prisma.groupRegistry.count({ where: { runtimeBindingId: config.RUNTIME_BINDING_ID } }),
-      prisma.pluginInstance.count({ where: { enabled: true, scope: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID } } })
+      prisma.pluginInstance.count({ where: { enabled: true, botProfile: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID } } })
     ]);
     const outboxSummary = outboxCounts
       .map((row) => `${row.status.toLowerCase()}=${row._count._all}`)
@@ -2079,9 +2079,9 @@ async function main(): Promise<void> {
     try {
       const group = await prisma.groupRegistry.findUnique({
         where: { runtimeBindingId_chatId: { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: event.chatId } },
-        select: { enrollmentStatus: true, scopes: { take: 1, select: { id: true } } }
+        select: { enrollmentStatus: true, chatProfiles: { take: 1, select: { id: true } } }
       });
-      if (group?.enrollmentStatus !== 'ENROLLED' || !group.scopes.length) return;
+      if (group?.enrollmentStatus !== 'ENROLLED' || !group.chatProfiles.length) return;
       for (const wid of event.affectedWids) {
         const address = await identityAddresses.resolve(wid).catch(() => undefined);
         if (!address?.deliveryChatId || (currentBotIdentityId && address.identityId === currentBotIdentityId)) continue;

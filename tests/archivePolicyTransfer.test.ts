@@ -27,7 +27,7 @@ function fakeDb(settings: Record<string, unknown>, extra: {
         .filter((row) => row.toAccountId === where.toAccountId && row.status === where.status)
         .sort((a, b) => b.appliedAt.getTime() - a.appliedAt.getTime())
     },
-    scope: { findUnique: async ({ where }: { where: { id: string } }) => (extra.scopes?.[where.id] ? { whatsAppAccountId: extra.scopes[where.id] } : null) },
+    botProfile: { findUnique: async ({ where }: { where: { id: string } }) => (extra.scopes?.[where.id] ? { whatsAppAccountId: extra.scopes[where.id] } : null) },
     auditLog: { create: async (input: unknown) => { audits.push(input); } }
   };
   const db = { ...tx, $transaction: async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx) };

@@ -393,7 +393,7 @@ function currentMembershipDb(records: Array<{
     groupRegistry: {
       findUnique: vi.fn(async () => group)
     },
-    scopeGroup: {
+    chatProfile: {
       findMany: vi.fn(async () => [])
     }
   });

@@ -17,7 +17,7 @@ async function serialized<T>(account: object, run: () => Promise<T>): Promise<T>
 }
 
 export function createPluginContactCapabilities(input: {
-  db: Pick<PrismaClient, 'scope' | 'auditLog'>;
+  db: Pick<PrismaClient, 'botProfile' | 'auditLog'>;
   accountId: string;
   manifest: PluginManifest;
   scopes: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveScopeIds'>;
@@ -32,7 +32,7 @@ export function createPluginContactCapabilities(input: {
     if (!input.manifest.dangerousActions.includes('contact.saveToAddressBook')) {
       throw new Error('Plugin has not declared contact.saveToAddressBook.');
     }
-    const scope = await input.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: input.accountId }, select: { id: true } });
+    const scope = await input.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: input.accountId }, select: { id: true } });
     if (!scope || !await input.enabledFor(scopeId)) throw new Error('Contact scope is unavailable or disabled.');
   };
   const inspect = async (scopeId: string, wids: string[]): Promise<PluginContactSnapshot[]> => {

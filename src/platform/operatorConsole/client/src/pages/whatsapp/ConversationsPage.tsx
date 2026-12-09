@@ -57,7 +57,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const contact = contacts.data?.rows.find(row => row.wid === chatId || row.chatId === chatId || asArray(row.aliases).includes(chatId));
   const linkedScopes = selectedGroup?.group.scopes ?? [];
   const reload = () => { groups.reload(); communityDirectory.reload(); scopeList.reload(); };
-  const sharedSettingsPath = stringValue(options.sharedSettingsPath, '/settings/shared-settings');
+  const sharedSettingsPath = stringValue(options.sharedSettingsPath, '/settings/bot-profiles');
   const openSharedSettings = (scopeId: string) => navigate(withQueryParams(sharedSettingsPath, { runtimeBindingId, scopeId }));
   const previousRuntime = useRef(runtimeBindingId);
   useEffect(() => {
@@ -279,12 +279,12 @@ export function ConversationsPage(props: RoutedPageProps) {
                 groupDirectory={linked => renderGroupDirectory(linked, true)} chatSettings={chatSettings} />}
           </section> : null}
           {panel === 'scope' ? <section className="conversation-settings" key={`${runtimeBindingId}:${chatId}:shared-settings`}>
-            <Typography.Title level={4}>Shared Settings</Typography.Title>
+            <Typography.Title level={4}>Bot Profile</Typography.Title>
             {groups.error ? <Alert type="error" message={groups.error} action={<Button onClick={groups.reload}>Retry</Button>} /> : null}
             {groups.loading && !selectedGroup ? <Spin /> : linkedScopes.length ? <List dataSource={linkedScopes}
               renderItem={entry => <List.Item><Button type="link" onClick={() => openSharedSettings(entry.id)}>{entry.name}</Button></List.Item>} />
-              : !groups.error ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="This conversation has no Shared Settings." /> : null}
-            {selectedGroup ? <Collapse items={[{ key: 'coverage', label: 'Manage which Shared Settings cover this conversation',
+              : !groups.error ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="This conversation has no Bot Profile." /> : null}
+            {selectedGroup ? <Collapse items={[{ key: 'coverage', label: 'Manage which Bot Profile covers this conversation',
               children: <>
                 {scopeList.error ? <Alert type="error" message={scopeList.error} action={<Button onClick={scopeList.reload}>Retry</Button>} /> : null}
                 <ScopesTab group={selectedGroup.group} scopes={scopeOptions} runtimeBindingId={runtimeBindingId} onChanged={reload} />

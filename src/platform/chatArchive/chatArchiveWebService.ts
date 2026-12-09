@@ -319,7 +319,7 @@ export class ChatArchiveWebService {
         && this.allowedScopeIds.includes(scopeId));
       const visible = (await Promise.all(missing.map(async id => await enabled(id) ? id : undefined))).filter(id => id !== undefined);
       if (visible.length) {
-        scopes = [...scopes, ...await this.options.db.scope.findMany({ where: { id: { in: visible },
+        scopes = [...scopes, ...await this.options.db.botProfile.findMany({ where: { id: { in: visible },
           whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
           pluginInstances: { some: { pluginId: this.options.scopePluginId, enabled: true } } },
         select: { id: true, name: true } })].sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
@@ -346,10 +346,10 @@ export class ChatArchiveWebService {
       return { scopes: [], privateAddresses: [], identityIds: [] };
     }
     const identityIds = [...new Set(links.map(link => link.identityId))];
-    const scopes = await this.options.db.scope.findMany({ where: {
+    const scopes = await this.options.db.botProfile.findMany({ where: {
       id: { in: authorization ? this.allowedScopeIds.filter(id => authorization.scopeIds.includes(id)) : [...this.allowedScopeIds] }, whatsAppAccountId: this.options.whatsAppAccountId, kind: { not: 'GLOBAL' },
       pluginInstances: { some: { pluginId: this.options.scopePluginId, enabled: true } },
-      groups: {
+      chats: {
         some: {
           group: {
             is: {

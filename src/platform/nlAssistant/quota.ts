@@ -148,7 +148,7 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
   }
 
   private async resolveQuotaWhatsAppAccountId(scopeId: string): Promise<string> {
-    const scope = await this.db.scope.findUnique({
+    const scope = await this.db.botProfile.findUnique({
       where: { id: scopeId },
       select: { whatsAppAccountId: true }
     });

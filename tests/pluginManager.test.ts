@@ -1126,7 +1126,7 @@ describe('PluginManager', () => {
     });
     const manager = new PluginManager(db, TEST_PLUGIN_MANIFESTS);
 
-    await expect(manager.resolveConfig('example.plugin', 'a')).rejects.toThrow('Shared Settings hierarchy contains a cycle at a');
+    await expect(manager.resolveConfig('example.plugin', 'a')).rejects.toThrow('Bot Profile hierarchy contains a cycle at a');
   });
 });
 
@@ -1199,7 +1199,7 @@ function createDb(input: {
   }));
   return {
     __groups: groups,
-    scope: {
+    botProfile: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
         if (!(where.id in input.scopes)) {
           return null;
@@ -1211,8 +1211,8 @@ function createDb(input: {
       })
     },
     pluginInstance: {
-      findUnique: vi.fn(async ({ where }: { where: { pluginId_scopeId: { pluginId: string; scopeId: string } } }) => {
-        const key = where.pluginId_scopeId;
+      findUnique: vi.fn(async ({ where }: { where: { pluginId_botProfileId: { pluginId: string; scopeId: string } } }) => {
+        const key = where.pluginId_botProfileId;
         return input.pluginInstances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId) ?? null;
       }),
       findFirst: vi.fn(async ({ where }: {
@@ -1273,12 +1273,12 @@ function createDb(input: {
       upsert: vi.fn(async ({ where, create, update }: {
         where: {
           pluginId_identityId_scopeId?: { pluginId: string; identityId: string; scopeId: string };
-          whatsAppAccountId_pluginId_identityId_scopeId?: { pluginId: string; identityId: string; scopeId: string };
+          whatsAppAccountId_pluginId_identityId_botProfileId?: { pluginId: string; identityId: string; scopeId: string };
         };
         create: { pluginId: string; identityId: string; scopeId: string; configJson: Record<string, unknown> };
         update: { configJson: Record<string, unknown> };
       }) => {
-        const key = where.whatsAppAccountId_pluginId_identityId_scopeId ?? where.pluginId_identityId_scopeId!;
+        const key = where.whatsAppAccountId_pluginId_identityId_botProfileId ?? where.pluginId_identityId_scopeId!;
         const existing = pluginIdentityConfigs.find((config) =>
           config.pluginId === key.pluginId &&
           config.identityId === key.identityId &&
@@ -1359,7 +1359,7 @@ function createDb(input: {
       findFirst: vi.fn(async () => null),
       upsert: vi.fn(async () => ({}))
     },
-    scopeGroup: {
+    chatProfile: {
       findMany: vi.fn(async ({ where }: { where: { scopeId?: string; groupId?: string } }) => {
         if (where.scopeId) {
           return groups

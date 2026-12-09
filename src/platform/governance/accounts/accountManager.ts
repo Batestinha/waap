@@ -569,9 +569,9 @@ export class AccountManager {
         include: {
           group: {
             include: {
-              scopes: {
+              chatProfiles: {
                 include: {
-                  scope: { select: { id: true, name: true } }
+                  botProfile: { select: { id: true, name: true } }
                 }
               }
             }
@@ -605,14 +605,14 @@ export class AccountManager {
       if (!record.group) {
         continue;
       }
-      for (const link of record.group.scopes) {
-        rows.set(link.scope.id, {
-          scopeId: link.scope.id,
-          scopeName: link.scope.name,
+      for (const link of record.group.chatProfiles) {
+        rows.set(link.botProfile.id, {
+          scopeId: link.botProfile.id,
+          scopeName: link.botProfile.name,
           groupId: record.group.id,
           groupWid: record.group.chatId,
           groupDisplayName: record.group.displayName,
-          roleName: roleByScope.get(link.scope.id)
+          roleName: roleByScope.get(link.botProfile.id)
         });
       }
     }

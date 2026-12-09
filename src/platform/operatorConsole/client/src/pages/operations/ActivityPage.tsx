@@ -52,10 +52,10 @@ const PHRASES: Array<[RegExp, string]> = [
   [/^operator_console\.assistant_account\.sign_in_started$/, 'started an assistant sign-in'],
   [/^operator_console\.runtime\.always_on_enabled$/, 'kept a bot always on'],
   [/^operator_console\.runtime\.always_on_disabled$/, 'stopped keeping a bot always on'],
-  [/^scope\.created$/, 'created a Shared Settings entry'],
-  [/^scope\.duplicated$/, 'duplicated a Shared Settings entry'],
-  [/^scope\.renamed$/, 'renamed a Shared Settings entry'],
-  [/^scope\.deleted$/, 'deleted a Shared Settings entry'],
+  [/^scope\.created$/, 'created a Bot Profile'],
+  [/^scope\.duplicated$/, 'duplicated a Bot Profile'],
+  [/^scope\.renamed$/, 'renamed a Bot Profile'],
+  [/^scope\.deleted$/, 'deleted a Bot Profile'],
   [/^plugin\.installed$/, 'installed a plugin'],
   [/^plugin\.updated$/, 'updated a plugin'],
   [/^plugin\.uninstalled$/, 'removed a plugin'],
@@ -240,7 +240,7 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
     {error ? <Alert type="error" showIcon message="Activity could not be loaded" description={error} /> : null}
     {rows === null ? <Skeleton active paragraph={{ rows: 8 }} />
       : groups.length ? <Timeline groups={groups} />
-      : <EmptyState icon={<History size={22} />} title={view === 'problems' ? 'No problems recorded recently' : 'No activity yet'} description={view === 'console' ? 'Changes made in this console appear here: Shared Settings, plugins, messages and WhatsApp Web sessions.' : 'Recent bot and plugin activity appears here.'} />}
+      : <EmptyState icon={<History size={22} />} title={view === 'problems' ? 'No problems recorded recently' : 'No activity yet'} description={view === 'console' ? 'Changes made in this console appear here: Bot Profiles, plugins, messages and WhatsApp Web sessions.' : 'Recent bot and plugin activity appears here.'} />}
     {rows?.length ? <Typography.Text type="secondary" className="activity-footnote">
       {view === 'console' ? `Showing the latest ${Math.min(rows.length, ALL_LIMIT)} console changes.` : `Showing the latest ${rows.length} events${view === 'problems' ? ' that went wrong' : ''}.`}
     </Typography.Text> : null}

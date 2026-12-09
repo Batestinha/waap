@@ -208,7 +208,7 @@ export interface FederatedSubjectLinkImportReport {
 
 type ImportReadClient = Pick<
   Prisma.TransactionClient,
-  'waIdentity' | 'scope' | 'federatedSubjectLink' | 'auditLog'
+  'waIdentity' | 'botProfile' | 'federatedSubjectLink' | 'auditLog'
 >;
 
 export function buildFederatedSubjectLinkImportPlan(
@@ -485,7 +485,7 @@ async function findIdentityIds(db: ImportReadClient, identityIds: string[]): Pro
 }
 
 async function findScopeIds(db: ImportReadClient, scopeIds: string[]): Promise<string[]> {
-  const rows = await Promise.all(chunks(scopeIds).map((ids) => db.scope.findMany({
+  const rows = await Promise.all(chunks(scopeIds).map((ids) => db.botProfile.findMany({
     where: { id: { in: ids } },
     select: { id: true },
     orderBy: { id: 'asc' }

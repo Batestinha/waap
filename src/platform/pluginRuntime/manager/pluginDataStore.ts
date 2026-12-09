@@ -51,7 +51,7 @@ export class PrismaPluginDataStore implements PluginDataStore {
     if (!this.accountBinding) {
       return undefined;
     }
-    const scopes = await this.db.scope.findMany({
+    const scopes = await this.db.botProfile.findMany({
       where: { whatsAppAccountId: this.accountBinding.whatsAppAccountId },
       select: { id: true },
       orderBy: { id: 'asc' }

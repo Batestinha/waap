@@ -39,7 +39,7 @@ export interface CrewDocument {
   crews: Crew[];
 }
 
-type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'identityAccessRecord' | 'scope' | 'outboxMessage' | 'auditLog'
+type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'identityAccessRecord' | 'botProfile' | 'outboxMessage' | 'auditLog'
   | 'pluginRuntimeActivation' | '$transaction'>;
 
 /** A crew role name as the deployment and the crew relay know it (login-codes). */
@@ -248,7 +248,7 @@ export class CrewRegistry {
   private async ownedScopeSummaries(bindingId: string): Promise<Array<{ id: string; name: string; kind: string }>> {
     const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId }, select: { whatsAppAccountId: true } });
     if (!binding) return [];
-    const scopes = await this.db.scope.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'GLOBAL' } },
+    const scopes = await this.db.botProfile.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'GLOBAL' } },
       select: { id: true, name: true, kind: true }, orderBy: { name: 'asc' } });
     return scopes.map((scope) => ({ id: scope.id, name: scope.name, kind: String(scope.kind) }));
   }
@@ -371,7 +371,7 @@ export class CrewRegistry {
       this.db.runtimeBinding.findUnique({ where: { id: workerBindingId },
         select: { desiredRunning: true, lastReadyAt: true, account: { select: { identityId: true } } } }),
       this.db.groupRegistry.findMany({
-        where: { runtimeBindingId: employerBindingId, enrollmentStatus: 'ENROLLED', scopes: { some: {} } },
+        where: { runtimeBindingId: employerBindingId, enrollmentStatus: 'ENROLLED', chatProfiles: { some: {} } },
         select: { id: true, chatId: true, displayName: true, participantsSyncedAt: true }
       }),
       this.db.groupRegistry.findMany({
@@ -466,7 +466,7 @@ export class CrewRegistry {
   private async ownedScopes(bindingId: string) {
     const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId }, select: { whatsAppAccountId: true } });
     if (!binding) return [];
-    return this.db.scope.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'GLOBAL' } }, select: { id: true, name: true } });
+    return this.db.botProfile.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'GLOBAL' } }, select: { id: true, name: true } });
   }
 
   private requireFree(document: CrewDocument, bindingId: string) {

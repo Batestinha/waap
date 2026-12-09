@@ -29,7 +29,7 @@ export function installedPluginPanelDescriptors(manifest: PluginPackageManifest)
     .map((panel) => declaredPanelDescriptor(manifest, panel));
   if (manifest.roles.length) panels.push(defineControl({
     id: `plugin.${manifest.pluginId}.peopleAndRoles`, label: 'People and roles',
-    description: 'View WhatsApp membership and delegate roles in these Shared Settings.',
+    description: 'View WhatsApp membership and delegate roles in this Bot Profile.',
     plane: 'plugin-scope-config', domain: 'plugin-management', section: 'People and roles',
     order: 70, visibility: 'bot_admin', configurable: false,
     storage: { kind: 'internal', reason: 'Reads WhatsApp membership and updates audited role assignments.' },

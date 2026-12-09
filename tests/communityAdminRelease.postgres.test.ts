@@ -21,7 +21,7 @@ describe.skipIf(!database || !archives)('Community administration release agains
     try {
       if (await db.whatsAppAccount.count() || await db.pluginInstallation.count()) throw new Error('Use an empty disposable database.');
       await db.whatsAppAccount.create({ data: { id: accountId } });
-      await db.scope.create({ data: { id: scopeId, name: 'test', kind: 'SINGLE_GROUP', whatsAppAccountId: accountId } });
+      await db.botProfile.create({ data: { id: scopeId, name: 'test', kind: 'SINGLE_GROUP', whatsAppAccountId: accountId } });
       await db.whatsAppSession.create({ data: { id: binding, localAuthPath: dir, whatsAppAccountId: accountId } });
       await db.runtimeBinding.create({ data: { id: binding, whatsAppSessionId: binding, whatsAppAccountId: accountId } });
       await db.waIdentity.create({ data: { id: identityId, wid: 'fixture@c.us' } });
@@ -36,7 +36,7 @@ describe.skipIf(!database || !archives)('Community administration release agains
       const settings = [{ dryRun: false, suspension: { defaultDays: 9, rejoinGuard: true } }, { requireConfirmForHighRisk: false }, { maxParticipants: 15 }];
       for (const [i,pluginId] of predecessors.entries()) {
         await db.pluginInstallation.create({ data: { ...oldInstall, pluginId, version: ['0.2.2','0.4.0','0.1.2'][i]! } });
-        await db.pluginInstance.create({ data: { pluginId, scopeId, enabled: i === 2, configJson: settings[i]! } });
+        await db.pluginInstance.create({ data: { pluginId, botProfileId: scopeId, enabled: i === 2, configJson: settings[i]! } });
       }
       const events = packages[1]!.packageManifest;
       await db.pluginInstallation.create({ data: { ...oldInstall, pluginId: 'official.community-events', version: '0.23.0',
@@ -81,7 +81,7 @@ describe.skipIf(!database || !archives)('Community administration release agains
       expect(await db.languagePackInstallation.findUniqueOrThrow({where:{id:sourcePack.id}})).toMatchObject({
         version:'0.1.1', manifestJson:{version:'0.1.1'}, catalogsJson:retainedTranslation, enabled:false
       });
-      expect(await db.pluginInstance.findUniqueOrThrow({ where:{ pluginId_scopeId:{pluginId:adminId,scopeId} } })).toMatchObject({
+      expect(await db.pluginInstance.findUniqueOrThrow({ where:{ pluginId_botProfileId:{pluginId:adminId,botProfileId: scopeId} } })).toMatchObject({
         enabled:true,configJson:{enabled:true,dryRun:false,requireConfirmForHighRisk:false,maxParticipants:15,suspension:{defaultDays:9}} });
       expect(await db.permissionOverride.findUniqueOrThrow({where:{id:denied.id},include:{permission:true}})).toMatchObject({effect:'DENY',permission:{action:'plugin.community-admin.moderate'}});
       expect(await db.rolePermission.findUniqueOrThrow({where:{id:granted.id},include:{permission:true}})).toMatchObject({permission:{action:'plugin.community-admin.moderate'}});

@@ -82,9 +82,9 @@ export class ChatArchiveAccessService {
         group: {
           include: {
             communityMetadata: true,
-            scopes: {
+            chatProfiles: {
               select: {
-                scopeId: true
+                botProfileId: true
               }
             }
           }
@@ -155,9 +155,9 @@ export class ChatArchiveAccessService {
     const scopeIds = [...new Set(confinements.flatMap((confinement) => confinement.scopeIds))];
     const allowedGroupIds = [...new Set(confinements.flatMap((confinement) => confinement.allowedGroupIds))];
     const [links, allowed] = await Promise.all([
-      this.db.scopeGroup.findMany({
-        where: { scopeId: { in: scopeIds }, group: { runtimeBindingId: this.runtimeBindingId } },
-        select: { scopeId: true, group: { select: { chatId: true } } }
+      this.db.chatProfile.findMany({
+        where: { botProfileId: { in: scopeIds }, group: { runtimeBindingId: this.runtimeBindingId } },
+        select: { botProfileId: true, group: { select: { chatId: true } } }
       }),
       allowedGroupIds.length
         ? this.db.groupRegistry.findMany({
@@ -167,7 +167,7 @@ export class ChatArchiveAccessService {
         : Promise.resolve([])
     ]);
     const linked = new Map<string, string[]>();
-    for (const link of links) linked.set(link.scopeId, [...(linked.get(link.scopeId) ?? []), link.group.chatId]);
+    for (const link of links) linked.set(link.botProfileId, [...(linked.get(link.botProfileId) ?? []), link.group.chatId]);
     applyConfinements(readable, confinements, linked, new Map(allowed.map((group) => [group.id, group.chatId])));
   }
 
@@ -192,9 +192,9 @@ export class ChatArchiveAccessService {
       },
       select: {
         chatId: true,
-        scopes: {
+        chatProfiles: {
           select: {
-            scope: {
+            botProfile: {
               select: {
                 id: true,
                 name: true
@@ -208,15 +208,15 @@ export class ChatArchiveAccessService {
 
     const scopes = new Map<string, ChatArchiveReadableScope>();
     for (const group of groups) {
-      for (const link of group.scopes) {
-        const existing = scopes.get(link.scope.id);
+      for (const link of group.chatProfiles) {
+        const existing = scopes.get(link.botProfile.id);
         if (existing) {
           existing.chatIds.push(group.chatId);
           continue;
         }
-        scopes.set(link.scope.id, {
-          scopeId: link.scope.id,
-          scopeName: link.scope.name,
+        scopes.set(link.botProfile.id, {
+          scopeId: link.botProfile.id,
+          scopeName: link.botProfile.name,
           chatIds: [group.chatId]
         });
       }

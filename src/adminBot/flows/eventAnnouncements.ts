@@ -100,7 +100,7 @@ export class EventAnnouncements {
         chatId: input.groupWid,
         runtimeBindingId: this.deps.runtimeBindingId,
         enrollmentStatus: 'ENROLLED',
-        scopes: { some: { scopeId: input.scopeId } }
+        chatProfiles: { some: { botProfileId: input.scopeId } }
       },
       select: { id: true, chatId: true }
     });

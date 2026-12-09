@@ -35,9 +35,9 @@ async function communityGroupWidForScope(input: {
     where: {
       runtimeBindingId: input.runtimeBindingId,
       topologyCoverageGrants: { some: { enabled: true } },
-      scopes: {
+      chatProfiles: {
         some: {
-          scopeId: input.scopeId,
+          botProfileId: input.scopeId,
           directlyAttached: true
         }
       }
@@ -51,8 +51,8 @@ async function communityGroupWidForScope(input: {
   const scopedCommunityGroup = await input.db.groupRegistry.findFirst({
     where: {
       runtimeBindingId: input.runtimeBindingId,
-      scopes: {
-        some: { scopeId: input.scopeId }
+      chatProfiles: {
+        some: { botProfileId: input.scopeId }
       },
       communityMetadata: {
         is: {

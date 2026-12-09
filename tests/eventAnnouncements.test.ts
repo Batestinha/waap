@@ -65,10 +65,10 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
     await db.whatsAppAccount.create({ data: { id: binding, displayName: binding } });
     await db.whatsAppSession.create({ data: { id: binding, whatsAppAccountId: binding, localAuthPath: binding } });
     await db.runtimeBinding.create({ data: { id: binding, whatsAppAccountId: binding, whatsAppSessionId: binding } });
-    await db.scope.create({ data: { id: scopeId, kind: 'GROUP_BUNDLE', whatsAppAccountId: binding, name: scopeId } });
+    await db.botProfile.create({ data: { id: scopeId, kind: 'GROUP_BUNDLE', whatsAppAccountId: binding, name: scopeId } });
     for (const [id, address] of [[binding, chat], [binding + '-other', other]] as const)
       await db.groupRegistry.create({ data: { id, runtimeBindingId: binding, chatId: address, displayName: id,
-        enrollmentStatus: 'ENROLLED', scopes: { create: { scopeId } } } });
+        enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: scopeId } } } });
   });
   beforeEach(() => {
     controls = DEFAULT_NATIVE_CONTROL_POLICY;

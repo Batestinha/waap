@@ -2,8 +2,8 @@ import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 import type { PluginConsoleChoice } from '../../../packages/plugin-sdk/src/console-operations';
 
 export class PluginConsoleGroupDirectory {
- constructor(private readonly db: Pick<PrismaClient, 'scope' | 'groupRegistry' | 'scopeGroup' | 'waMessageSearchDocument'>, private readonly context: { runtimeBindingId: string; whatsAppAccountId: string }) {}
- private async assertScope(scopeId: string): Promise<void> { const scope = await this.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: this.context.whatsAppAccountId }, select: { id: true } }); if (!scope) throw Object.assign(new Error('Shared Settings entry not found.'), { statusCode: 404 }); }
+ constructor(private readonly db: Pick<PrismaClient, 'botProfile' | 'groupRegistry' | 'chatProfile' | 'waMessageSearchDocument'>, private readonly context: { runtimeBindingId: string; whatsAppAccountId: string }) {}
+ private async assertScope(scopeId: string): Promise<void> { const scope = await this.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: this.context.whatsAppAccountId }, select: { id: true } }); if (!scope) throw Object.assign(new Error('Bot Profile not found.'), { statusCode: 404 }); }
 async communityForScope(scopeId: string): Promise<PluginConsoleChoice | null> {
     const context = this.context;
     await this.assertScope(scopeId);
@@ -11,9 +11,9 @@ async communityForScope(scopeId: string): Promise<PluginConsoleChoice | null> {
       where: {
         runtimeBindingId: context.runtimeBindingId,
         topologyCoverageGrants: { some: { enabled: true } },
-        scopes: {
+        chatProfiles: {
           some: {
-            scopeId,
+            botProfileId: scopeId,
             directlyAttached: true
           }
         }
@@ -25,9 +25,9 @@ async communityForScope(scopeId: string): Promise<PluginConsoleChoice | null> {
       return groupOption(policyGroup.chatId, policyGroup.displayName);
     }
 
-    const scopeGroups = await this.db.scopeGroup.findMany({
+    const scopeGroups = await this.db.chatProfile.findMany({
       where: {
-        scopeId,
+        botProfileId: scopeId,
         group: { runtimeBindingId: context.runtimeBindingId }
       },
       include: {
@@ -189,9 +189,9 @@ async children(communityGroup: PluginConsoleChoice | null): Promise<PluginConsol
         runtimeBindingId: context.runtimeBindingId,
         enrollmentStatus: EnrollmentStatus.ENROLLED,
         topologyCoverageGrants: { some: { enabled: true } },
-        scopes: {
+        chatProfiles: {
           some: {
-            scopeId: { in: scopeIds },
+            botProfileId: { in: scopeIds },
             directlyAttached: true
           }
         }
@@ -204,7 +204,7 @@ async children(communityGroup: PluginConsoleChoice | null): Promise<PluginConsol
         runtimeBindingId: context.runtimeBindingId,
         enrollmentStatus: EnrollmentStatus.ENROLLED,
         OR: [
-          { scopes: { some: { scopeId: { in: scopeIds } } } },
+          { chatProfiles: { some: { botProfileId: { in: scopeIds } } } },
           ...(communityChatIds.length > 0
             ? [{ communityMetadata: { is: { linkedParentChatId: { in: communityChatIds } } } }]
             : [])
@@ -212,10 +212,10 @@ async children(communityGroup: PluginConsoleChoice | null): Promise<PluginConsol
       },
       include: {
         communityMetadata: true,
-        scopes: {
+        chatProfiles: {
           orderBy: { id: 'asc' },
           include: {
-            scope: {
+            botProfile: {
               select: {
                 id: true,
                 name: true,

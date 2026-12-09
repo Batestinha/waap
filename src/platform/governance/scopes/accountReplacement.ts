@@ -203,7 +203,7 @@ export async function moveScopeJobs(input: {
   now?: Date | undefined;
 }): Promise<{ moved: number; skipped: number; dropped: Array<{ id: string | undefined; type: string }>; renumbered: Array<{ from: string; to: string | undefined }> }> {
   const plan = await planScopeJobs(input.source, input.scopeIds);
-  if (plan.active) throw new Error(`${plan.active} jobs for these Shared Settings are running on the source; stop the source runtime first.`);
+  if (plan.active) throw new Error(`${plan.active} jobs for this Bot Profile are running on the source; stop the source runtime first.`);
   const now = (input.now ?? new Date()).getTime();
   const scopes = new Set(input.scopeIds);
   let moved = 0;
@@ -251,18 +251,18 @@ export async function scopeCopyActivity(db: PrismaClient, scopeId: string, since
 /** Removes a copy of a scope once its groups belong to the real scope (archive triggers close its links). */
 export async function removeScopeCopy(db: PrismaClient, input: { copyScopeId: string; intoScopeId: string; actor: string; reason: string }): Promise<void> {
   const [copy, into] = await Promise.all([
-    db.scope.findUniqueOrThrow({ where: { id: input.copyScopeId }, select: { id: true, whatsAppAccountId: true } }),
-    db.scope.findUniqueOrThrow({ where: { id: input.intoScopeId }, select: { id: true, whatsAppAccountId: true } })
+    db.botProfile.findUniqueOrThrow({ where: { id: input.copyScopeId }, select: { id: true, whatsAppAccountId: true } }),
+    db.botProfile.findUniqueOrThrow({ where: { id: input.intoScopeId }, select: { id: true, whatsAppAccountId: true } })
   ]);
-  if (copy.whatsAppAccountId !== into.whatsAppAccountId) throw new Error('Move the original Shared Settings entry to the copy\'s account first.');
-  const copyGroups = await db.scopeGroup.findMany({ where: { scopeId: copy.id }, select: { groupId: true } });
-  const covered = await db.scopeGroup.count({ where: { scopeId: into.id, groupId: { in: copyGroups.map((row) => row.groupId) } } });
-  if (covered < copyGroups.length) throw new Error(`${copyGroups.length - covered} groups in the copy are missing from the original Shared Settings; attach them first.`);
+  if (copy.whatsAppAccountId !== into.whatsAppAccountId) throw new Error('Move the original Bot Profile to the copy\'s account first.');
+  const copyGroups = await db.chatProfile.findMany({ where: { botProfileId: copy.id }, select: { groupId: true } });
+  const covered = await db.chatProfile.count({ where: { botProfileId: into.id, groupId: { in: copyGroups.map((row) => row.groupId) } } });
+  if (covered < copyGroups.length) throw new Error(`${copyGroups.length - covered} groups in the copy are missing from the original Bot Profile; attach them first.`);
   await db.$transaction(async (tx) => {
     await tx.localePreference.deleteMany({ where: { subjectKind: 'SCOPE', subjectId: copy.id } });
     await tx.languagePackInstallation.deleteMany({ where: { scopeKind: 'SCOPE', scopeId: copy.id } });
-    await tx.scopeGroup.deleteMany({ where: { scopeId: copy.id } });
-    await tx.scope.delete({ where: { id: copy.id } });
+    await tx.chatProfile.deleteMany({ where: { botProfileId: copy.id } });
+    await tx.botProfile.delete({ where: { id: copy.id } });
     await tx.auditLog.create({ data: { action: 'scope.copy_removed', targetJson: { copyScopeId: copy.id, intoScopeId: into.id } as Prisma.InputJsonValue,
       metadataJson: { actor: input.actor, reason: input.reason } } });
   });

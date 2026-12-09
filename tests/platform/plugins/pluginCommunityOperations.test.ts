@@ -108,7 +108,7 @@ describe('PluginCommunityOperations', () => {
     const getGroupCapabilities = vi.fn(async () => capabilities());
     const ops = createPluginCommunityOperations({
       db: {
-        scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
+        botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findMany }
       } as never,
       whatsAppAccountId: 'profile-1',
@@ -156,7 +156,7 @@ describe('PluginCommunityOperations', () => {
     const getGroupCapabilities = vi.fn();
     const ops = createPluginCommunityOperations({
       db: {
-        scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
+        botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: {
           findMany: vi.fn(async () => [
             { chatId: 'community-a@g.us' },
@@ -185,7 +185,7 @@ describe('PluginCommunityOperations', () => {
     const findMany = vi.fn(async () => [{ chatId: 'community@g.us' }]);
     const ops = createPluginCommunityOperations({
       db: {
-        scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
+        botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findMany }
       } as never,
       whatsAppAccountId: 'profile-1',
@@ -218,7 +218,7 @@ describe('PluginCommunityOperations', () => {
     const findMany = vi.fn(async () => [{ chatId: 'joined-child@g.us' }]);
     const ops = createPluginCommunityOperations({
       db: {
-        scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
+        botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findFirst, findMany }
       } as never,
       whatsAppAccountId: 'profile-1',
@@ -269,7 +269,7 @@ describe('PluginCommunityOperations', () => {
     const getGroupCapabilities = vi.fn();
     const ops = createPluginCommunityOperations({
       db: {
-        scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
+        botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findFirst: vi.fn(async () => null) }
       } as never,
       whatsAppAccountId: 'profile-1',
@@ -297,7 +297,7 @@ describe('PluginCommunityOperations', () => {
       .mockResolvedValueOnce([{ chatId: 'stale-child@g.us' }]);
     const ops = createPluginCommunityOperations({
       db: {
-        scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
+        botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findMany }
       } as never,
       whatsAppAccountId: 'profile-1',

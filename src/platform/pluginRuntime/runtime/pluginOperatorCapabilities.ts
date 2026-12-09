@@ -8,7 +8,7 @@ import type { PluginActionExecutor } from './pluginActionExecutor';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../transport/transportFileLoader';
 
 export function createPluginOperatorCapabilities(input: {
-  db: Pick<PrismaClient, 'scope' | 'auditLog'>;
+  db: Pick<PrismaClient, 'botProfile' | 'auditLog'>;
   accountId: string;
   manifest: PluginManifest;
   scopeResolver: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveScopeIds'>;
@@ -23,7 +23,7 @@ export function createPluginOperatorCapabilities(input: {
   crewWorkers?: (() => Promise<import('../../../../packages/plugin-sdk/src/operator-actions').PluginCrewWorker[]>) | undefined;
 }): PluginOperatorCapabilities {
   const assertScope = async (scopeId: string) => {
-    const scope = await input.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: input.accountId }, select: { id: true } });
+    const scope = await input.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: input.accountId }, select: { id: true } });
     if (!scope) throw Object.assign(new Error('Unknown operator plugin scope.'), { statusCode: 404 });
   };
   const resolveCoveredGroup = async (scopeId: string, groupWid: string): Promise<PluginCoveredGroup | undefined> => {

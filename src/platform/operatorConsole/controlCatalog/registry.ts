@@ -430,9 +430,9 @@ export class ControlCatalogService {
         await this.assertScopeBelongsToInstance(scopeId, runtime.whatsAppAccountId);
         const row = await this.db.pluginInstance.findUnique({
           where: {
-            pluginId_scopeId: {
+            pluginId_botProfileId: {
               pluginId: descriptor.storage.pluginId,
-              scopeId
+              botProfileId: scopeId
             }
           },
           select: { configJson: true, enabled: true }
@@ -652,7 +652,7 @@ export class ControlCatalogService {
     }
     const manifest = await this.pluginManifest(target.pluginId);
     if (!manifest) throw httpError(503, `Plugin ${target.pluginId} is not installed.`);
-    const read = () => this.db.pluginInstance.findUnique({ where: { pluginId_scopeId: { pluginId: target.pluginId, scopeId: target.scopeId } },
+    const read = () => this.db.pluginInstance.findUnique({ where: { pluginId_botProfileId: { pluginId: target.pluginId, botProfileId: target.scopeId } },
       select: { id: true, configJson: true, enabled: true, updatedAt: true } });
     const snapshot = await read();
     const copy = cloneJsonRecord(snapshot?.configJson);
@@ -707,7 +707,7 @@ export class ControlCatalogService {
     if (!scopeId) {
       return this.valueResponse(descriptor, staticDefaultValue, 'default', {
         defaultValue: staticDefaultValue,
-        validationWarnings: ['Choose Shared Settings to view or change plugin configuration.']
+        validationWarnings: ['Choose a Bot Profile to view or change plugin configuration.']
       });
     }
     await this.assertScopeBelongsToInstance(scopeId, runtime.whatsAppAccountId);
@@ -718,9 +718,9 @@ export class ControlCatalogService {
     const defaultValue = await this.seededDefaultInScopeLocale(descriptor.storage.pluginId, scopeId, contextualDefault, context, session);
     const row = await this.db.pluginInstance.findUnique({
       where: {
-        pluginId_scopeId: {
+        pluginId_botProfileId: {
           pluginId: descriptor.storage.pluginId,
-          scopeId
+          botProfileId: scopeId
         }
       },
       select: { configJson: true, enabled: true, updatedAt: true }
@@ -1077,9 +1077,9 @@ export class ControlCatalogService {
     const saved = await this.textTranslations.withLock(target, async () => {
       const existing = await this.db.pluginInstance.findUnique({
         where: {
-          pluginId_scopeId: {
+          pluginId_botProfileId: {
             pluginId: storage.pluginId,
-            scopeId
+            botProfileId: scopeId
           }
         },
         select: { id: true, configJson: true, enabled: true, updatedAt: true }
@@ -1163,7 +1163,7 @@ export class ControlCatalogService {
       } else await this.db.pluginInstance.create({
         data: {
           pluginId: storage.pluginId,
-          scopeId,
+          botProfileId: scopeId,
           enabled: false,
           configJson: forStorage as Prisma.InputJsonObject
         }
@@ -1253,9 +1253,9 @@ export class ControlCatalogService {
   }
 
   private async assertScopeBelongsToInstance(scopeId: string, whatsAppAccountId: string): Promise<void> {
-    const scopeModel = this.db.scope as PrismaClient['scope'] & {
-      findFirst?: PrismaClient['scope']['findFirst'];
-      findUnique?: PrismaClient['scope']['findUnique'];
+    const scopeModel = this.db.botProfile as PrismaClient['botProfile'] & {
+      findFirst?: PrismaClient['botProfile']['findFirst'];
+      findUnique?: PrismaClient['botProfile']['findUnique'];
     };
     if (scopeModel.findFirst) {
       const scope = await scopeModel.findFirst({
@@ -1275,7 +1275,7 @@ export class ControlCatalogService {
         return;
       }
     }
-    throw httpError(404, `Shared Settings entry not found: ${scopeId}`);
+    throw httpError(404, `Bot Profile not found: ${scopeId}`);
   }
 
   /** A default shown or stored for a scope starts in the scope's language when the plugin ships it. */

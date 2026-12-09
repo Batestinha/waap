@@ -131,7 +131,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
       }
     }
     const scopes = await tx.pluginInstance.findMany({ where: { pluginId: { in: [connectorId, piwigoId] } },
-      include: { scope: { select: { whatsAppAccountId: true, kind: true } } } });
+      include: { botProfile: { select: { whatsAppAccountId: true, kind: true } } } });
     const identities = await tx.pluginIdentityConfig.findMany({ where: { pluginId: connectorId } });
     const accountIds = accounts.map(item => item.accountId);
     const deployed = await tx.whatsAppAccount.findMany({ select: { id: true } });
@@ -155,7 +155,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
       if (pendingCallbacks) throw new Error('Drain outstanding standalone Piwigo callbacks before cutover.');
       const declaration = packages.find(p => p.packageManifest.pluginId === piwigoId)!.packageManifest.databases.find(d => d.name === 'gallery')!;
       for (const account of accounts) {
-        const rows = scopes.filter(s => s.pluginId === piwigoId && s.scope.whatsAppAccountId === account.accountId);
+        const rows = scopes.filter(s => s.pluginId === piwigoId && s.botProfile.whatsAppAccountId === account.accountId);
         const databasePath = pluginDatabaseFilePath(account.pluginDatabaseDir, account.accountId, piwigoId, declaration);
         const present = await stat(databasePath).then(() => true).catch(error => {
           if (error.code === 'ENOENT') return false;
@@ -167,10 +167,10 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
         endpoints.set(account.accountId, target);
         // Read effective settings inside the same transaction as the ownership change.
         const resolver = new PluginManager(tx as PrismaClient, [loaded.plugin.manifest], undefined, { whatsAppAccountId: account.accountId });
-        for (const row of rows) standaloneSettings.set(row.id, (await resolver.resolveConfig(piwigoId, row.scopeId)).config);
+        for (const row of rows) standaloneSettings.set(row.id, (await resolver.resolveConfig(piwigoId, row.botProfileId)).config);
         const overrides = galleryIdentities.filter(i => i.whatsAppAccountId === account.accountId);
         for (const identityId of new Set(overrides.map(i => i.identityId))) {
-          const candidates = await tx.scope.findMany({ where: { whatsAppAccountId: account.accountId }, select: { id: true } });
+          const candidates = await tx.botProfile.findMany({ where: { whatsAppAccountId: account.accountId }, select: { id: true } });
           for (const scope of candidates) {
             if (!await resolver.isEnabled(piwigoId, scope.id)) continue;
             const { config } = await resolver.resolveConfig(piwigoId, scope.id, identityId);
@@ -180,25 +180,25 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
       }
     }
     for (const row of scopes.filter(row => row.pluginId === connectorId)) {
-      const account = accounts.find(item => item.accountId === row.scope.whatsAppAccountId)!;
+      const account = accounts.find(item => item.accountId === row.botProfile.whatsAppAccountId)!;
       const split = splitWorkspaceConfig(object(row.configJson));
       await tx.pluginInstance.update({ where: { id: row.id }, data: { configJson: asJson(split.manager) } });
-      const exposed = row.enabled && row.scope.kind !== 'GLOBAL' && account.archiveScopeIds.includes(row.scopeId);
+      const exposed = row.enabled && row.botProfile.kind !== 'GLOBAL' && account.archiveScopeIds.includes(row.botProfileId);
       const appRows = [[calendarId, split.calendar], [piwigoId, split.piwigo], [archiveId, exposed ? { externalAccess: true } : undefined]] as const;
       for (const [pluginId, settings] of appRows) {
-        if (!settings || (pluginId === piwigoId && legacyPiwigo && scopes.some(s => s.pluginId === piwigoId && s.scopeId === row.scopeId))) continue;
-        const where = { pluginId_scopeId: { pluginId, scopeId: row.scopeId } };
+        if (!settings || (pluginId === piwigoId && legacyPiwigo && scopes.some(s => s.pluginId === piwigoId && s.botProfileId === row.botProfileId))) continue;
+        const where = { pluginId_botProfileId: { pluginId, botProfileId: row.botProfileId } };
         const prior = await tx.pluginInstance.findUnique({ where });
         if (prior && !oldSettings.some(s => s.id === prior.id)) oldSettings.push({ id: prior.id, enabled: prior.enabled, config: prior.configJson });
         const values = { enabled: row.enabled, configJson: asJson({ ...object(prior?.configJson ?? {}), ...settings }) };
-        const saved = await tx.pluginInstance.upsert({ where, create: { pluginId, scopeId: row.scopeId, ...values }, update: values });
+        const saved = await tx.pluginInstance.upsert({ where, create: { pluginId, botProfileId: row.botProfileId, ...values }, update: values });
         if (!prior) createdInstances.push(saved.id);
       }
     }
     for (const row of scopes.filter(row => row.pluginId === piwigoId && legacyPiwigo)) {
-      const mapped = mapStandaloneGallery(standaloneSettings.get(row.id)!, endpoints.get(row.scope.whatsAppAccountId)!);
-      if (!scopes.some(s => s.pluginId === connectorId && s.scopeId === row.scopeId) && row.enabled) {
-        const manager = await tx.pluginInstance.create({ data: { pluginId: managerId, scopeId: row.scopeId,
+      const mapped = mapStandaloneGallery(standaloneSettings.get(row.id)!, endpoints.get(row.botProfile.whatsAppAccountId)!);
+      if (!scopes.some(s => s.pluginId === connectorId && s.botProfileId === row.botProfileId) && row.enabled) {
+        const manager = await tx.pluginInstance.create({ data: { pluginId: managerId, botProfileId: row.botProfileId,
           enabled: true, configJson: { enabled: true, websiteAccountAccess: false } } });
         standaloneManagerInstances.push(manager.id);
       }
@@ -207,7 +207,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
     const addedGalleryOverrides: string[] = [];
     for (const item of galleryOverrides) {
       const where = { pluginId: piwigoId, scopeId: item.scopeId, whatsAppAccountId: item.accountId, identityId: item.identityId };
-      const prior = galleryIdentities.find(i => i.scopeId === item.scopeId && i.identityId === item.identityId && i.whatsAppAccountId === item.accountId);
+      const prior = galleryIdentities.find(i => i.botProfileId === item.scopeId && i.identityId === item.identityId && i.whatsAppAccountId === item.accountId);
       if (prior) await tx.pluginIdentityConfig.update({ where: { id: prior.id }, data: { configJson: asJson(item.mapped) } });
       else addedGalleryOverrides.push((await tx.pluginIdentityConfig.create({ data: { ...where, configJson: asJson(item.mapped) } })).id);
     }
@@ -216,7 +216,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
       await tx.pluginIdentityConfig.update({ where: { id: row.id }, data: { configJson: asJson(split.manager) } });
       for (const [pluginId, settings] of [[calendarId, split.calendar], [piwigoId, split.piwigo]] as const) {
         if (!settings) continue;
-        const where = { pluginId, whatsAppAccountId: row.whatsAppAccountId, scopeId: row.scopeId, identityId: row.identityId };
+        const where = { pluginId, whatsAppAccountId: row.whatsAppAccountId, scopeId: row.botProfileId, identityId: row.identityId };
         if (!await tx.pluginIdentityConfig.findFirst({ where })) await tx.pluginIdentityConfig.create({ data: { ...where, configJson: asJson(settings) } });
       }
     }

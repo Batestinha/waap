@@ -360,8 +360,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'group.newScope',
-    title: 'Create Shared Settings',
-    description: 'Create a named Shared Settings entry.',
+    title: 'Create Bot Profile',
+    description: 'Create a named Bot Profile.',
     domain: 'groups',
     commands: [],
     mutation: 'durable',
@@ -372,8 +372,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'group.attach',
-    title: 'Add group to Shared Settings',
-    description: 'Link a group to Shared Settings and sync its WhatsApp details.',
+    title: 'Add group to a Bot Profile',
+    description: 'Link a group to a Bot Profile and sync its WhatsApp details.',
     domain: 'groups',
     commands: [],
     mutation: 'durable',
@@ -384,8 +384,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'group.detach',
-    title: 'Remove group from Shared Settings',
-    description: 'Remove a direct Shared Settings link from a group.',
+    title: 'Remove group from its Bot Profile',
+    description: 'Remove a direct Bot Profile link from a group.',
     domain: 'groups',
     commands: [],
     mutation: 'durable',
@@ -637,8 +637,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
 
   action({
     id: 'scope.list',
-    title: 'List Shared Settings',
-    description: 'List Shared Settings entries.',
+    title: 'List Bot Profiles',
+    description: 'List Bot Profiles.',
     domain: 'scopes',
     commands: [],
     mutation: 'none',
@@ -647,8 +647,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'scope.dump',
-    title: 'View Shared Settings details',
-    description: 'Read the details of Shared Settings entries.',
+    title: 'View Bot Profile details',
+    description: 'Read the details of Bot Profiles.',
     domain: 'scopes',
     commands: [],
     mutation: 'none',
@@ -657,8 +657,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'scope.tree',
-    title: 'Shared Settings hierarchy',
-    description: 'Show how Shared Settings entries are nested.',
+    title: 'Bot Profile hierarchy',
+    description: 'Show how Bot Profiles are nested.',
     domain: 'scopes',
     commands: [],
     mutation: 'none',
@@ -667,8 +667,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'scope.duplicate',
-    title: 'Duplicate Shared Settings',
-    description: 'Copy selected configuration into a new Shared Settings entry.',
+    title: 'Duplicate Bot Profile',
+    description: 'Copy selected configuration into a new Bot Profile.',
     domain: 'scopes',
     commands: [],
     mutation: 'durable',
@@ -703,7 +703,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'scope.timezone',
-    title: 'Set Shared Settings timezone',
+    title: 'Set Bot Profile timezone',
     description: 'Set an IANA timezone, or clear it to inherit from the nearest configured ancestor and then UTC.',
     domain: 'scopes',
     commands: [],
@@ -724,7 +724,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'scope.aiLocality',
     title: 'Keep AI local',
-    description: 'Keep every AI task for this Shared Settings entry and its children on local models, or return each task to its own rule. A task that needs the cloud then fails instead of sending group content out.',
+    description: 'Keep every AI task for this Bot Profile and its children on local models, or return each task to its own rule. A task that needs the cloud then fails instead of sending group content out.',
     domain: 'scopes',
     commands: [],
     mutation: 'durable',
@@ -750,8 +750,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'scope.rename',
-    title: 'Rename Shared Settings',
-    description: 'Change the name of a Shared Settings entry.',
+    title: 'Rename Bot Profile',
+    description: 'Change the name of a Bot Profile.',
     domain: 'scopes',
     commands: [],
     mutation: 'durable',
@@ -791,8 +791,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'scope.delete',
-    title: 'Delete Shared Settings',
-    description: 'Delete a Shared Settings entry and its related data.',
+    title: 'Delete Bot Profile',
+    description: 'Delete a Bot Profile and its related data.',
     domain: 'scopes',
     commands: [],
     mutation: 'durable',
@@ -854,7 +854,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'permission.reconcileAllows',
     title: 'Reconcile allowed identities',
-    description: 'Replace the explicit allow overrides for one permission in these Shared Settings.',
+    description: 'Replace the explicit allow overrides for one permission in this Bot Profile.',
     domain: 'permissions',
     commands: [],
     mutation: 'durable',
@@ -1000,7 +1000,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'official.sticker-thief.reimportArchive',
     title: 'Re-import stickers from archive',
-    description: 'Collect any missed stickers from the archives covered by these Shared Settings.',
+    description: 'Collect any missed stickers from the archives covered by this Bot Profile.',
     domain: 'official-plugin-settings',
     commands: [],
     mutation: 'durable',
@@ -1069,11 +1069,11 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     ['plugin.installSource', '/plugin install-source', 'Install a plugin from an explicit source.', 'plugin.install'],
     ['plugin.update', '/plugin update', 'Update a plugin package.', 'plugin.update'],
     ['plugin.remove', '/plugin remove', 'Remove a plugin package; purge plugin data only when explicitly requested.', 'plugin.remove'],
-    ['plugin.enable', '/plugin enable', 'Enable a plugin in Shared Settings.', 'plugin.enable'],
-    ['plugin.disable', '/plugin disable', 'Disable a plugin in Shared Settings.', 'plugin.enable'],
-    ['plugin.config', '/plugin config', 'Configure a plugin in Shared Settings.', 'plugin.configure'],
+    ['plugin.enable', '/plugin enable', 'Enable a plugin in a Bot Profile.', 'plugin.enable'],
+    ['plugin.disable', '/plugin disable', 'Disable a plugin in a Bot Profile.', 'plugin.enable'],
+    ['plugin.config', '/plugin config', 'Configure a plugin in a Bot Profile.', 'plugin.configure'],
     ['plugin.configUnset', '/plugin config-unset', 'Unset a plugin config key.', 'plugin.configure'],
-    ['plugin.configReset', '/plugin config-reset', 'Reset a plugin’s Shared Settings configuration.', 'plugin.configure'],
+    ['plugin.configReset', '/plugin config-reset', 'Reset a plugin’s Bot Profile configuration.', 'plugin.configure'],
     ['plugin.verify', '/plugin verify', 'Verify a plugin package.', 'plugin.trust'],
     ['plugin.trust', '/plugin trust', 'Set plugin trust level.', 'plugin.trust']
   ] as const).map(([id, command, description, permission]) => action({

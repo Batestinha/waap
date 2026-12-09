@@ -1,12 +1,12 @@
 import { ScopeClockService, ScopeClockResolutionError, scopeTimezoneSchema, type ScopeTimezoneResolution } from './scopeClock';
 import { resolveAssistantScopeLocality, type AssistantScopeLocality } from '../../nlAssistant/aiRouting';
-import { LocalePreferenceSubjectKind, Prisma, ScopeKind, type EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
+import { LocalePreferenceSubjectKind, Prisma, BotProfileKind, type EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
 import type { ChatArchivePolicy } from '../../chatArchive';
 import { CHAT_ARCHIVE_POLICY_SETTING_KEY } from '../../config/configModel';
 import { prisma } from '../../db/prisma';
 import { resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
-const scopeInclude = Prisma.validator<Prisma.ScopeInclude>()({
+const scopeInclude = Prisma.validator<Prisma.BotProfileInclude>()({
   assistantAiPolicy: {
     select: {
       locality: true
@@ -25,7 +25,7 @@ const scopeInclude = Prisma.validator<Prisma.ScopeInclude>()({
       name: true
     }
   },
-  groups: {
+  chats: {
     include: {
       group: {
         select: {
@@ -40,14 +40,14 @@ const scopeInclude = Prisma.validator<Prisma.ScopeInclude>()({
   },
   _count: {
     select: {
-      groups: true,
+      chats: true,
       pluginInstances: true,
       roleAssignments: true
     }
   }
 });
 
-const scopeDumpInclude = Prisma.validator<Prisma.ScopeInclude>()({
+const scopeDumpInclude = Prisma.validator<Prisma.BotProfileInclude>()({
   assistantAiPolicy: {
     select: {
       locality: true
@@ -72,7 +72,7 @@ const scopeDumpInclude = Prisma.validator<Prisma.ScopeInclude>()({
       displayName: true
     }
   },
-  groups: {
+  chats: {
     include: {
       group: {
         include: {
@@ -93,7 +93,7 @@ const scopeDumpInclude = Prisma.validator<Prisma.ScopeInclude>()({
   pluginInstances: {
     orderBy: [
       { pluginId: 'asc' },
-      { scopeId: 'asc' }
+      { botProfileId: 'asc' }
     ]
   },
   pluginIdentityConfigs: {
@@ -214,15 +214,15 @@ const scopeDumpInclude = Prisma.validator<Prisma.ScopeInclude>()({
   },
   _count: {
     select: {
-      groups: true,
+      chats: true,
       pluginInstances: true,
       roleAssignments: true
     }
   }
 });
 
-type ScopeRecord = Prisma.ScopeGetPayload<{ include: typeof scopeInclude }>;
-type ScopeDumpRecord = Prisma.ScopeGetPayload<{ include: typeof scopeDumpInclude }>;
+type ScopeRecord = Prisma.BotProfileGetPayload<{ include: typeof scopeInclude }>;
+type ScopeDumpRecord = Prisma.BotProfileGetPayload<{ include: typeof scopeDumpInclude }>;
 type PluginDataRecordRow = Prisma.PluginDataRecordGetPayload<Record<string, never>>;
 type LanguagePackInstallationRow = Prisma.LanguagePackInstallationGetPayload<Record<string, never>>;
 type LocalePreferenceRow = Prisma.LocalePreferenceGetPayload<Record<string, never>>;
@@ -240,7 +240,7 @@ export interface ScopeGroupSummary {
 
 export interface ScopeChildSummary {
   id: string;
-  kind: ScopeKind;
+  kind: BotProfileKind;
   name: string;
 }
 
@@ -254,7 +254,7 @@ export interface ScopeSummary {
   effectiveTimezone?: string | undefined;
   timezoneSource?: ScopeTimezoneResolution['timezoneSource'] | undefined;
   id: string;
-  kind: ScopeKind;
+  kind: BotProfileKind;
   name: string;
   parentScopeId?: string | undefined;
   parentName?: string | undefined;
@@ -490,7 +490,7 @@ export interface ScopeDeleteResult {
 
 export interface ScopeRenameResult {
   id: string;
-  kind: ScopeKind;
+  kind: BotProfileKind;
   previousName: string;
   name: string;
 }
@@ -527,7 +527,7 @@ export class ScopeManager {
 
   async setTimezone(scopeId: string, value: string | null): Promise<ScopeTimezoneResolution | null> {
     const timezone = value === null ? null : scopeTimezoneSchema.parse(value);
-    const updated = await this.db.scope.updateMany({
+    const updated = await this.db.botProfile.updateMany({
       where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
       data: { timezone }
     });
@@ -537,18 +537,18 @@ export class ScopeManager {
 
   /** Keeps AI for this scope and its children on local models, or returns it to the task's own rule. */
   async setAiLocality(scopeId: string, locality: AssistantScopeLocality): Promise<{ aiLocality: AssistantScopeLocality; effectiveAiLocality: AssistantScopeLocality } | null> {
-    const scope = await this.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { id: true } });
+    const scope = await this.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { id: true } });
     if (!scope) return null;
     if (locality === 'local-only') {
-      await this.db.assistantScopeAiPolicy.upsert({ where: { scopeId }, create: { scopeId, locality }, update: { locality } });
+      await this.db.assistantProfileAiPolicy.upsert({ where: { botProfileId: scopeId }, create: { botProfileId: scopeId, locality }, update: { locality } });
     } else {
-      await this.db.assistantScopeAiPolicy.deleteMany({ where: { scopeId } });
+      await this.db.assistantProfileAiPolicy.deleteMany({ where: { botProfileId: scopeId } });
     }
     return { aiLocality: locality, effectiveAiLocality: await resolveAssistantScopeLocality(this.db, scopeId) };
   }
 
   async getScope(scopeId: string): Promise<ScopeDetail | null> {
-    const scope = await this.db.scope.findUnique({
+    const scope = await this.db.botProfile.findUnique({
       where: { id: scopeId },
       include: scopeInclude
     });
@@ -564,7 +564,7 @@ export class ScopeManager {
         kind: child.kind,
         name: child.name
       })),
-      groups: scope.groups
+      groups: scope.chats
         .map((link) => ({
           id: link.group.id,
           chatId: link.group.chatId,
@@ -593,12 +593,12 @@ export class ScopeManager {
       localePreferences
     ] = await Promise.all([
       this.db.pluginInstance.findMany({
-        where: { scopeId },
+        where: { botProfileId: scopeId },
         select: { pluginId: true, enabled: true },
         orderBy: [{ pluginId: 'asc' }]
       }),
       this.db.pluginIdentityConfig.findMany({
-        where: { whatsAppAccountId: this.whatsAppAccountId, scopeId },
+        where: { whatsAppAccountId: this.whatsAppAccountId, botProfileId: scopeId },
         select: { pluginId: true },
         orderBy: [{ pluginId: 'asc' }]
       }),
@@ -692,7 +692,7 @@ export class ScopeManager {
   }
 
   async dumpScopes(scopeId?: string | undefined): Promise<ScopeDump[] | null> {
-    const scopes = await this.db.scope.findMany({
+    const scopes = await this.db.botProfile.findMany({
       where: {
         whatsAppAccountId: this.whatsAppAccountId,
         ...(scopeId ? { id: scopeId } : {})
@@ -779,30 +779,30 @@ export class ScopeManager {
    * preferences, inheritance). The GLOBAL scope never is one.
    */
   async setMemberCollection(scopeId: string, memberCollection: boolean): Promise<{ id: string; name: string; memberCollection: boolean } | null> {
-    const scope = await this.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { id: true, kind: true } });
+    const scope = await this.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { id: true, kind: true } });
     if (!scope) return null;
-    if (scope.kind === ScopeKind.GLOBAL) throw new ScopeRenameGlobalScopeError(scopeId);
-    return this.db.scope.update({ where: { id: scope.id }, data: { memberCollection }, select: { id: true, name: true, memberCollection: true } });
+    if (scope.kind === BotProfileKind.GLOBAL) throw new ScopeRenameGlobalScopeError(scopeId);
+    return this.db.botProfile.update({ where: { id: scope.id }, data: { memberCollection }, select: { id: true, name: true, memberCollection: true } });
   }
 
   async renameScope(scopeId: string, name: string): Promise<ScopeRenameResult | null> {
     const nextName = name.trim();
     if (!nextName) {
-      throw new Error('Enter a name for the Shared Settings entry.');
+      throw new Error('Enter a name for the Bot Profile.');
     }
 
-    const scope = await this.db.scope.findFirst({
+    const scope = await this.db.botProfile.findFirst({
       where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
       select: { id: true, kind: true, name: true }
     });
     if (!scope) {
       return null;
     }
-    if (scope.kind === ScopeKind.GLOBAL) {
+    if (scope.kind === BotProfileKind.GLOBAL) {
       throw new ScopeRenameGlobalScopeError(scopeId);
     }
 
-    const updated = await this.db.scope.update({
+    const updated = await this.db.botProfile.update({
       where: { id: scope.id },
       data: { name: nextName },
       select: { id: true, kind: true, name: true }
@@ -816,7 +816,7 @@ export class ScopeManager {
   }
 
   async deleteScope(scopeId: string, options: ScopeDeleteOptions = {}): Promise<ScopeDeleteResult | null> {
-    const scope = await this.db.scope.findFirst({
+    const scope = await this.db.botProfile.findFirst({
       where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
       select: { id: true }
     });
@@ -836,9 +836,9 @@ export class ScopeManager {
     }
 
     await this.db.$transaction(async (tx) => {
-      await tx.scopeGroup.deleteMany({ where: { scopeId: { in: scopeIds } } });
-      await tx.pluginInstance.deleteMany({ where: { scopeId: { in: scopeIds } } });
-      await tx.pluginIdentityConfig.deleteMany({ where: { whatsAppAccountId: this.whatsAppAccountId, scopeId: { in: scopeIds } } });
+      await tx.chatProfile.deleteMany({ where: { botProfileId: { in: scopeIds } } });
+      await tx.pluginInstance.deleteMany({ where: { botProfileId: { in: scopeIds } } });
+      await tx.pluginIdentityConfig.deleteMany({ where: { whatsAppAccountId: this.whatsAppAccountId, botProfileId: { in: scopeIds } } });
       await tx.pluginDataRecord.deleteMany({ where: { scopeId: { in: scopeIds } } });
       await tx.roleAssignment.deleteMany({ where: { scopeId: { in: scopeIds } } });
       await tx.permissionOverride.deleteMany({ where: { scopeId: { in: scopeIds } } });
@@ -850,7 +850,7 @@ export class ScopeManager {
         where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
       });
       await this.pruneChatArchiveScopeReferences(tx, scopeIds);
-      await tx.scope.deleteMany({ where: { id: { in: scopeIds }, whatsAppAccountId: this.whatsAppAccountId } });
+      await tx.botProfile.deleteMany({ where: { id: { in: scopeIds }, whatsAppAccountId: this.whatsAppAccountId } });
     });
 
     return {
@@ -862,7 +862,7 @@ export class ScopeManager {
   }
 
   private async loadScopes(): Promise<ScopeRecord[]> {
-    return this.db.scope.findMany({
+    return this.db.botProfile.findMany({
       where: { whatsAppAccountId: this.whatsAppAccountId },
       include: scopeInclude,
       orderBy: [
@@ -874,7 +874,7 @@ export class ScopeManager {
   }
 
   private async descendantScopeIds(rootScopeId: string): Promise<string[]> {
-    const all = await this.db.scope.findMany({
+    const all = await this.db.botProfile.findMany({
       where: { whatsAppAccountId: this.whatsAppAccountId },
       select: { id: true, parentScopeId: true }
     });
@@ -916,10 +916,10 @@ export class ScopeManager {
       actionRateLimits,
       chatArchivePolicies
     ] = await Promise.all([
-      this.db.scope.count({ where: { parentScopeId: { in: scopeIds } } }),
-      this.db.scopeGroup.count({ where: { scopeId: { in: scopeIds } } }),
-      this.db.pluginInstance.count({ where: { scopeId: { in: scopeIds } } }),
-      this.db.pluginIdentityConfig.count({ where: { whatsAppAccountId: this.whatsAppAccountId, scopeId: { in: scopeIds } } }),
+      this.db.botProfile.count({ where: { parentScopeId: { in: scopeIds } } }),
+      this.db.chatProfile.count({ where: { botProfileId: { in: scopeIds } } }),
+      this.db.pluginInstance.count({ where: { botProfileId: { in: scopeIds } } }),
+      this.db.pluginIdentityConfig.count({ where: { whatsAppAccountId: this.whatsAppAccountId, botProfileId: { in: scopeIds } } }),
       this.db.pluginDataRecord.count({ where: { scopeId: { in: scopeIds } } }),
       this.db.roleAssignment.count({ where: { scopeId: { in: scopeIds } } }),
       this.db.permissionOverride.count({ where: { scopeId: { in: scopeIds } } }),
@@ -1090,7 +1090,7 @@ function toSummary(scope: ScopeRecord): ScopeSummary {
     aiLocality: scope.assistantAiPolicy?.locality === 'local-only' ? 'local-only' : 'any',
     parentScopeId: scope.parentScopeId ?? undefined,
     parentName: scope.parent?.name,
-    groupCount: scope._count.groups,
+    groupCount: scope._count.chats,
     pluginCount: scope._count.pluginInstances,
     roleAssignmentCount: scope._count.roleAssignments,
     createdAt: scope.createdAt
@@ -1112,7 +1112,7 @@ function toDump(
       kind: child.kind,
       name: child.name
     })),
-    groups: asArray(scope.groups)
+    groups: asArray(scope.chats)
       .map(toDumpGroup)
       .sort(compareGroups),
     pluginInstances: asArray(scope.pluginInstances).map((instance) => ({
@@ -1210,7 +1210,7 @@ function toDump(
       updatedAt: rateLimit.updatedAt
     })),
     // The visible inheritance state of a root is its coverage grant.
-    communityPolicies: asArray(scope.groups)
+    communityPolicies: asArray(scope.chats)
       .filter((link) => link.directlyAttached && link.group.topologyCoverageGrants?.[0])
       .map((link) => ({
       communityGroup: {
@@ -1236,7 +1236,7 @@ function toDump(
   };
 }
 
-function toDumpGroup(link: ScopeDumpRecord['groups'][number]): ScopeDumpGroupSummary {
+function toDumpGroup(link: ScopeDumpRecord['chats'][number]): ScopeDumpGroupSummary {
   const group = link.group;
   const latestCapability = group.capabilitySnapshots?.[0];
   return {

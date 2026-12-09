@@ -40,7 +40,7 @@ describe.skipIf(!url)('SDK dispatch and Settings preview against the same accoun
         usage: { input_tokens: 10, output_tokens: 2 } });
     }));
     await db.whatsAppAccount.create({ data: { id: accountId } });
-    await db.scope.create({ data: { id: scopeId, name: 'SDK scope', kind: 'GROUP_BUNDLE', whatsAppAccountId: accountId } });
+    await db.botProfile.create({ data: { id: scopeId, name: 'SDK scope', kind: 'GROUP_BUNDLE', whatsAppAccountId: accountId } });
     const installed = await db.pluginInstallation.create({ data: { pluginId, version: '1.0.0', sourceKind: 'ARCHIVE', trustLevel: 'OFFICIAL',
       manifestJson: { aiTasks: manifest.aiTasks! }, packageManifestJson: {}, compatibilityJson: {}, dependencyJson: {} } });
     installation = installed.id;
@@ -66,7 +66,7 @@ describe.skipIf(!url)('SDK dispatch and Settings preview against the same accoun
     await accounts.update(account.id, { tierModels: { fast: 'busy-fast' } });
     expect(await run('summarize', { prompt: 'fallback' })).toMatchObject({ kind: 'text' });
     expect(await run('summarize', { prompt: 'ready sibling' })).toMatchObject({ kind: 'text' });
-    await db.assistantScopeAiPolicy.create({ data: { scopeId, locality: 'local-only' } });
+    await db.assistantProfileAiPolicy.create({ data: { botProfileId: scopeId, locality: 'local-only' } });
     expect(await run('summarize', { prompt: 'private' })).toMatchObject({ reason: 'no-route' });
     expect(calls).toEqual(['general', 'deep', 'busy-fast', 'general', 'general']);
   });

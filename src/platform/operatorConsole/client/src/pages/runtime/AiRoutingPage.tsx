@@ -56,7 +56,7 @@ function RoutePreview(props: RoutedPageProps) {
         style={{ minWidth: 180 }} loading={props.runtimeContext.loading} filterOption={filter}
         options={bots.map(bot => ({ label: bot.label, value: bot.runtimeBindingId }))}
         onChange={value => choose({ previewBot: value || '', scopeId: '' })} />
-      {binding && <Select showSearch allowClear aria-label="Shared Settings for this preview" placeholder="Choose Shared Settings" value={scopeId || undefined}
+      {binding && <Select showSearch allowClear aria-label="Bot Profile for this preview" placeholder="Choose a Bot Profile" value={scopeId || undefined}
         loading={scopes.loading} style={{ minWidth: 210 }} filterOption={filter}
         options={(scopes.data ?? []).map(scope => ({ label: scope.name || scope.id, value: scope.id }))}
         onChange={value => choose({ scopeId: value || '' })} />}
@@ -71,7 +71,7 @@ function RoutePreview(props: RoutedPageProps) {
       <Typography.Title level={4}>{data.scope?.name || 'Installation-wide availability'}</Typography.Title>
       <Typography.Text type="secondary">Routes for the next eligible request. Request size, sender quotas and provider health can affect the final choice.</Typography.Text>
       {data.scope && <Space wrap><Typography.Text>{data.scope.locality === 'local-only' ? 'Local AI only' : 'Local and cloud AI permitted'}</Typography.Text>
-        <Link to={data.scope.settingsHref}>AI policy in Shared Settings</Link></Space>}
+        <Link to={data.scope.settingsHref}>AI policy in the Bot Profile</Link></Space>}
       {data.routes.map(row => <RouteResult key={row.pluginId + '/' + (row.declaration?.id ?? row.task)} row={row} availability={!data.scope} />)}
     </Space>}</AsyncBoundary>
   </Space>;

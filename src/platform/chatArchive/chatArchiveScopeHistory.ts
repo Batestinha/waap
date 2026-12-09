@@ -60,11 +60,11 @@ export async function backfillChatArchiveScopeHistory(input: { db: PrismaClient;
   const { db, whatsAppAccountId, runtimeBindingId } = input;
   const [chats, groups, audits, existing] = await Promise.all([
     db.waChat.findMany({ where: { runtimeBindingId, context: 'GROUP' }, select: { chatId: true, groupId: true } }),
-    db.groupRegistry.findMany({ where: { runtimeBindingId }, select: { id: true, chatId: true, displayName: true, enrollmentStatus: true, updatedAt: true, scopes: { select: { scopeId: true } } } }),
+    db.groupRegistry.findMany({ where: { runtimeBindingId }, select: { id: true, chatId: true, displayName: true, enrollmentStatus: true, updatedAt: true, chatProfiles: { select: { botProfileId: true } } } }),
     db.auditLog.findMany({ where: { action: { in: ['group.deletedFromManagement', 'group.unenrolled'] }, OR: [{ group: { is: { runtimeBindingId } } }, { targetJson: { path: ['runtimeBindingId'], equals: runtimeBindingId } }] }, select: { id: true, groupId: true, action: true, createdAt: true, targetJson: true } }),
     db.waChatArchiveScopeLink.findMany({ where: { runtimeBindingId, whatsAppAccountId }, select: { chatId: true, scopeId: true, evidenceKey: true } })
   ]);
-  const recovered = buildArchiveScopeBackfill({ whatsAppAccountId, runtimeBindingId, chats, groups: groups.map(group => ({ ...group, scopeIds: group.scopes.map(scope => scope.scopeId) })), audits });
+  const recovered = buildArchiveScopeBackfill({ whatsAppAccountId, runtimeBindingId, chats, groups: groups.map(group => ({ ...group, scopeIds: group.chatProfiles.map(scope => scope.botProfileId) })), audits });
   const existingAssociations = new Set(existing.map(link => `${link.chatId}\0${link.scopeId}`));
   const candidates = recovered.links.filter(link => link.provenance.startsWith('audit:') && !existingAssociations.has(`${link.chatId}\0${link.scopeId}`));
   const result = await db.waChatArchiveScopeLink.createMany({ data: candidates, skipDuplicates: true });

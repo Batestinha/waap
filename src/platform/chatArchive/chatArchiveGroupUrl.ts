@@ -2,7 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 
 /** A navigation link only: the archive still checks the viewer's current access. */
 export function createChatArchiveGroupUrlResolver(input: {
-  db: Pick<PrismaClient, 'waChat' | 'scope'>;
+  db: Pick<PrismaClient, 'waChat' | 'botProfile'>;
   runtimeBindingId: string;
   whatsAppAccountId: string;
   publicUrl: string;
@@ -25,13 +25,13 @@ export function createChatArchiveGroupUrlResolver(input: {
       select: { id: true, groupId: true }
     });
     if (!chat?.groupId) return undefined;
-    const scopes = await input.db.scope.findMany({
+    const scopes = await input.db.botProfile.findMany({
       where: {
         id: { in: scopeId ? [scopeId] : [...input.allowedScopeIds] },
         whatsAppAccountId: input.whatsAppAccountId,
         kind: { not: 'GLOBAL' },
         pluginInstances: { some: { pluginId: input.scopePluginId(), enabled: true } },
-        groups: { some: { groupId: chat.groupId } }
+        chats: { some: { groupId: chat.groupId } }
       },
       orderBy: { id: 'asc' },
       select: { id: true }

@@ -100,9 +100,9 @@ export class RoutedTranslationProvider implements TranslationProvider {
         if (this.context.localOnly) return 'local-only';
         if (this.context.accountWidePrivate && !this.context.scopeId) {
           if (!this.context.accountId) throw new Error('Missing translation account scope');
-          const restricted = await this.db.assistantScopeAiPolicy.findFirst({ where: {
-            locality: 'local-only', scope: { whatsAppAccountId: this.context.accountId }
-          }, select: { scopeId: true } });
+          const restricted = await this.db.assistantProfileAiPolicy.findFirst({ where: {
+            locality: 'local-only', botProfile: { whatsAppAccountId: this.context.accountId }
+          }, select: { botProfileId: true } });
           if (restricted) return 'local-only';
         }
         return resolveAssistantScopeLocality(this.db, this.context.scopeId, this.context.accountId);

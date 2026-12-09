@@ -5,7 +5,7 @@ import { ChatArchiveSkipReason, ChatArchiveScopePolicy, ChatArchivePolicy, ChatA
 export { type ChatArchiveSkipReason, type ChatArchiveScopePolicy, type ChatArchivePolicy, type ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 import { createHash, randomUUID } from 'node:crypto';
 import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
-import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, ScopeKind, type PrismaClient, type Scope } from '@prisma/client';
+import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, BotProfileKind, type PrismaClient, type BotProfile } from '@prisma/client';
 import { lineageBindings, type ArchiveView } from './chatArchiveLineage';
 import { prisma } from '../db/prisma';
 import {
@@ -2504,9 +2504,9 @@ export class ChatArchiveService {
             isCommunity: true
           }
         },
-        scopes: {
+        chatProfiles: {
           select: {
-            scopeId: true
+            botProfileId: true
           }
         }
       },
@@ -2542,9 +2542,9 @@ export class ChatArchiveService {
             isCommunity: true
           }
         },
-        scopes: {
+        chatProfiles: {
           select: {
-            scopeId: true
+            botProfileId: true
           }
         }
       }
@@ -3337,9 +3337,9 @@ export class ChatArchiveService {
             isCommunity: true
           }
         },
-        scopes: {
+        chatProfiles: {
           select: {
-            scopeId: true
+            botProfileId: true
           }
         }
       }
@@ -3360,7 +3360,7 @@ export class ChatArchiveService {
     if (await this.isCommunityRootGroup(group.chatId, group.communityMetadata)) {
       return { eligible: false, reason: 'community-root-group' };
     }
-    const groupScopeIds = uniqueStrings(group.scopes.map((scope) => scope.scopeId));
+    const groupScopeIds = uniqueStrings(group.chatProfiles.map((scope) => scope.botProfileId));
     if (options.requireScope && groupScopeIds.length === 0) {
       return { eligible: false, reason: 'unmanaged-group' };
     }
@@ -3401,11 +3401,11 @@ export class ChatArchiveService {
   }
 
   private async privateChatMatchedScopeIds(boundScopeIds: string[]): Promise<string[]> {
-    const globalScopes = await this.db.scope.findMany({
+    const globalScopes = await this.db.botProfile.findMany({
       where: {
         id: { in: boundScopeIds },
         whatsAppAccountId: this.whatsAppAccountId,
-        kind: ScopeKind.GLOBAL
+        kind: BotProfileKind.GLOBAL
       },
       select: { id: true }
     });
@@ -3430,7 +3430,7 @@ export class ChatArchiveService {
         throw new Error(`Scope tree cycle detected at ${currentScopeId}`);
       }
       visited.add(currentScopeId);
-      const scope: Pick<Scope, 'id' | 'parentScopeId'> | null = await this.db.scope.findFirst({
+      const scope: Pick<BotProfile, 'id' | 'parentScopeId'> | null = await this.db.botProfile.findFirst({
         where: { id: currentScopeId, whatsAppAccountId: this.whatsAppAccountId },
         select: { id: true, parentScopeId: true }
       });
@@ -3474,12 +3474,12 @@ export class ChatArchiveService {
       return chatIds.length > 0 ? { kind: 'some', chatIds } : { kind: 'none' };
     }
 
-    const scopeGroups = await this.db.scopeGroup.findMany({
+    const scopeGroups = await this.db.chatProfile.findMany({
       where: {
-        scopeId: {
+        botProfileId: {
           in: scopeIds
         },
-        scope: {
+        botProfile: {
           whatsAppAccountId: this.whatsAppAccountId
         },
         group: {
@@ -3851,7 +3851,7 @@ export class ChatArchiveService {
   }
 
   private async groupContextFromRecord(group: GroupContextRecord): Promise<ChatArchiveGroupContext> {
-    const groupScopeIds = uniqueStrings(group.scopes.map((scope) => scope.scopeId));
+    const groupScopeIds = uniqueStrings(group.chatProfiles.map((link) => link.botProfileId));
     const scopeIds = groupScopeIds.length > 0 ? await this.resolveEffectiveScopeIds(groupScopeIds) : [];
     const displayName = archiveChatDisplayName(group.displayName, group.chatId);
     return {
@@ -3873,7 +3873,7 @@ interface GroupContextRecord {
     linkedParentChatId: string | null;
     isCommunity?: boolean | null | undefined;
   } | null | undefined;
-  scopes: Array<{ scopeId: string }>;
+  chatProfiles: Array<{ botProfileId: string }>;
 }
 
 interface GroupCommunityMetadataShape {

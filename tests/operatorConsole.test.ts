@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { ScopeKind } from '@prisma/client';
+import { BotProfileKind } from '@prisma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
 import { resolveLocalizedTextTree } from '../packages/plugin-sdk/src/configuration';
@@ -284,13 +284,13 @@ describe('operator console', () => {
     ]);
     const settingsPages = manifest.modules.flatMap(module => module.pages);
     expect(settingsPages.find(page => page.id === 'scopes')).toMatchObject({
-      navLabel: 'Shared Settings', path: '/settings/shared-settings', routeAliases: [{ path: '/bot/scopes' }]
+      navLabel: 'Bot Profiles', path: '/settings/bot-profiles', routeAliases: [{ path: '/bot/scopes' }, { path: '/settings/shared-settings' }]
     });
     expect(settingsPages.find(page => page.id === 'groups')).toMatchObject({ renderer: 'groups', navHidden: true });
     expect(settingsPages.find(page => page.id === 'chat-archive')).toMatchObject({
       routeAliases: expect.arrayContaining([{ path: '/bot/people/groups' }]),
       rendererOptions: { conversationPanels: expect.arrayContaining([
-        { id: 'scope', label: 'Shared Settings', targets: ['group', 'community'] }
+        { id: 'scope', label: 'Bot Profile', targets: ['group', 'community'] }
       ]) }
     });
     expect(settingsPages.find(page => page.id === 'archive-settings')).toMatchObject({ rendererOptions: { archiveView: 'policy' } });
@@ -1283,7 +1283,7 @@ describe('operator console', () => {
           appBaseUrl: null
         }))
       },
-      scope: {
+      botProfile: {
         findFirst: vi.fn(async () => ({ id: 'scope-1', whatsAppAccountId: 'account-1', parentScopeId: null, timezone: 'Europe/Lisbon' }))
       },
       pluginInstance: {
@@ -2610,7 +2610,7 @@ describe('operator console', () => {
     };
     installEventsConsoleFixture(manager);
     const db = {
-      scope: { findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })) },
+      botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })) },
       runtimeBinding: {
         findUnique: vi.fn(async () => ({
           id: 'runtime-1',
@@ -2935,7 +2935,7 @@ describe('operator console', () => {
         whatsAppAccountId: 'account-1',
         envFile: null
       }),
-      scope: {
+      botProfile: {
         findFirst: vi.fn(async () => ({ id: 'scope-1' }))
       },
       groupRegistry: {
@@ -3084,7 +3084,7 @@ describe('operator console', () => {
         whatsAppAccountId: 'account-1',
         envFile: null
       }),
-      scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) }
+      botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) }
     } as never, appConfig({
       WHATSAPP_ACCOUNT_ID: 'operator-console',
       PLUGIN_DATABASE_DIR: repoRoot
@@ -3135,7 +3135,7 @@ describe('operator console', () => {
     };
     installEventsConsoleFixture(manager);
     const db = {
-      scope: { findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })) },
+      botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })) },
       runtimeBinding: {
         findUnique: vi.fn(async () => ({
           id: 'runtime-1',
@@ -4343,7 +4343,7 @@ describe('operator console', () => {
         id: 'scope-copy',
         whatsAppAccountId: 'docker-local',
         parentScopeId: 'scope-parent',
-        kind: ScopeKind.SINGLE_GROUP,
+        kind: BotProfileKind.SINGLE_GROUP,
         name: 'Ops copy'
       },
       sourceScopeId: 'scope-source',
@@ -4449,7 +4449,7 @@ describe('operator console', () => {
 
     const rename = vi.spyOn(ScopeManager.prototype, 'renameScope').mockResolvedValue({
       id: 'scope-1',
-      kind: ScopeKind.GROUP_BUNDLE,
+      kind: BotProfileKind.GROUP_BUNDLE,
       previousName: 'Old scope',
       name: 'New scope'
     });
@@ -6573,7 +6573,7 @@ async function legacyOperatorCalendarOwnershipHarness(eventIds: string[]): Promi
     resolveConfig: vi.fn(async () => ({ config: eventsConfig }))
   });
   const db = {
-    scope: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
+    botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
     runtimeBinding: {
       findUnique: vi.fn(async () => ({
         id: 'runtime-1',
@@ -6817,7 +6817,7 @@ function historyConsoleHarness(groups: Array<{ chatId: string; displayName: stri
   });
   const operations = new OperatorConsoleOperationsService({
     ...runtimeBindingDb({ runtimeBindingId: 'runtime-1', whatsAppSessionId: 'session-1', whatsAppAccountId: 'account-1', envFile: null }),
-    scope: {
+    botProfile: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
         ['scope-1', 'scope-child'].includes(where.id) && where.whatsAppAccountId === 'account-1'
           ? { id: where.id, parentScopeId: where.id === 'scope-child' ? 'scope-1' : null } : null),

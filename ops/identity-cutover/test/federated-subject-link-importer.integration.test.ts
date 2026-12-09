@@ -82,7 +82,7 @@ describeDatabase('federated subject-link importer PostgreSQL integration', () =>
         ]
       }
     });
-    await db.scope.deleteMany({ where: { id: scopeOne } });
+    await db.botProfile.deleteMany({ where: { id: scopeOne } });
     await db.whatsAppAccount.deleteMany({ where: { id: accountId } });
     await db.waIdentity.deleteMany({ where: { id: { in: [identityOne, identityTwo] } } });
 
@@ -101,7 +101,7 @@ describeDatabase('federated subject-link importer PostgreSQL integration', () =>
         displayName: 'Identity two'
       }
     });
-    await db.scope.create({
+    await db.botProfile.create({
       data: {
         id: scopeOne,
         whatsAppAccountId: accountId,
@@ -114,7 +114,7 @@ describeDatabase('federated subject-link importer PostgreSQL integration', () =>
   afterAll(async () => {
     await db.federatedSubjectLink.deleteMany({ where: { issuer } });
     await db.auditLog.deleteMany({ where: { id: { startsWith: 'fsl_' } } });
-    await db.scope.deleteMany({ where: { id: scopeOne } });
+    await db.botProfile.deleteMany({ where: { id: scopeOne } });
     await db.whatsAppAccount.deleteMany({ where: { id: accountId } });
     await db.waIdentity.deleteMany({ where: { id: { in: [identityOne, identityTwo] } } });
     await db.$disconnect();

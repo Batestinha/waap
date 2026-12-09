@@ -1,4 +1,4 @@
-import { PermissionEffect, ScopeKind } from '@prisma/client';
+import { PermissionEffect, BotProfileKind } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatArchivePolicy } from '../src/platform/chatArchive/chatArchiveService';
 import {
@@ -17,11 +17,11 @@ const NOW = new Date('2026-07-27T12:00:00.000Z');
 
 describe('ScopeDuplicationService', () => {
   it('copies configured timezone with language and leaves it inherited when language copying is disabled', async () => {
-    const source = { id: SOURCE_ID, whatsAppAccountId: ACCOUNT_ID, parentScopeId: null, kind: ScopeKind.SINGLE_GROUP, name: 'Source', timezone: 'Europe/Lisbon' };
+    const source = { id: SOURCE_ID, whatsAppAccountId: ACCOUNT_ID, parentScopeId: null, kind: BotProfileKind.SINGLE_GROUP, name: 'Source', timezone: 'Europe/Lisbon' };
     for (const copyLanguage of [true, false]) {
       const harness = createHarness({ source });
       await harness.service.duplicate({ ...defaultInput(), copyLanguage }, defaultContext());
-      expect(harness.tx.scope.create.mock.calls[0]?.[0].data).toMatchObject({ timezone: copyLanguage ? 'Europe/Lisbon' : null });
+      expect(harness.tx.botProfile.create.mock.calls[0]?.[0].data).toMatchObject({ timezone: copyLanguage ? 'Europe/Lisbon' : null });
     }
   });
 
@@ -61,7 +61,7 @@ describe('ScopeDuplicationService', () => {
         id: DESTINATION_ID,
         whatsAppAccountId: ACCOUNT_ID,
         parentScopeId: 'scope-parent',
-        kind: ScopeKind.SINGLE_GROUP,
+        kind: BotProfileKind.SINGLE_GROUP,
         name: 'Source copy'
       },
       sourceScopeId: SOURCE_ID,
@@ -79,7 +79,7 @@ describe('ScopeDuplicationService', () => {
     });
     expect(harness.committedScopes).toHaveLength(1);
     expect(harness.tx.pluginIdentityConfig.findMany).not.toHaveBeenCalled();
-    expect(harness.tx.scopeGroup.findMany).not.toHaveBeenCalled();
+    expect(harness.tx.chatProfile.findMany).not.toHaveBeenCalled();
     expect(harness.tx.roleAssignment.findMany).not.toHaveBeenCalled();
     expect(harness.tx.permissionOverride.findMany).not.toHaveBeenCalled();
     expect(harness.forbiddenCalls()).toEqual([]);
@@ -107,8 +107,8 @@ describe('ScopeDuplicationService', () => {
 
     expect(result.options.copyGroups).toBe(false);
     expect(result.counts.scopeGroups).toBe(0);
-    expect(harness.tx.scopeGroup.findMany).not.toHaveBeenCalled();
-    expect(harness.tx.scopeGroup.createMany).not.toHaveBeenCalled();
+    expect(harness.tx.chatProfile.findMany).not.toHaveBeenCalled();
+    expect(harness.tx.chatProfile.createMany).not.toHaveBeenCalled();
   });
 
   it('rejects missing, cross-account, and GLOBAL source scopes', async () => {
@@ -122,13 +122,13 @@ describe('ScopeDuplicationService', () => {
         id: SOURCE_ID,
         whatsAppAccountId: 'account-2',
         parentScopeId: null,
-        kind: ScopeKind.SINGLE_GROUP,
+        kind: BotProfileKind.SINGLE_GROUP,
         name: 'Other account'
       }
     });
     await expect(crossAccount.service.duplicate(defaultInput(), defaultContext()))
       .rejects.toBeInstanceOf(ScopeDuplicationSourceNotFoundError);
-    expect(crossAccount.db.scope.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+    expect(crossAccount.db.botProfile.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: SOURCE_ID, whatsAppAccountId: ACCOUNT_ID }
     }));
 
@@ -137,7 +137,7 @@ describe('ScopeDuplicationService', () => {
         id: SOURCE_ID,
         whatsAppAccountId: ACCOUNT_ID,
         parentScopeId: null,
-        kind: ScopeKind.GLOBAL,
+        kind: BotProfileKind.GLOBAL,
         name: 'Global'
       }
     });
@@ -156,7 +156,7 @@ describe('ScopeDuplicationService', () => {
       copyGroups: true
     }, defaultContext());
 
-    expect(harness.tx.scopeGroup.findMany).toHaveBeenCalledWith({
+    expect(harness.tx.chatProfile.findMany).toHaveBeenCalledWith({
       where: {
         scopeId: SOURCE_ID,
         directlyAttached: true,
@@ -169,7 +169,7 @@ describe('ScopeDuplicationService', () => {
       },
       select: { groupId: true }
     });
-    expect(harness.tx.scopeGroup.createMany).toHaveBeenCalledWith({
+    expect(harness.tx.chatProfile.createMany).toHaveBeenCalledWith({
       data: [{
         scopeId: DESTINATION_ID,
         groupId: 'group-direct',
@@ -305,7 +305,7 @@ describe('ScopeDuplicationService', () => {
     await expect(harness.service.duplicate(defaultInput(), defaultContext()))
       .rejects.toThrow('audit failed');
 
-    expect(harness.tx.scope.create).toHaveBeenCalledOnce();
+    expect(harness.tx.botProfile.create).toHaveBeenCalledOnce();
     expect(harness.committedScopes).toEqual([]);
   });
 
@@ -370,7 +370,7 @@ interface ScopeFixture {
   id: string;
   whatsAppAccountId: string;
   parentScopeId: string | null;
-  kind: ScopeKind;
+  kind: BotProfileKind;
   name: string;
 }
 
@@ -380,7 +380,7 @@ function createHarness(options: HarnessOptions = {}) {
         id: SOURCE_ID,
         whatsAppAccountId: ACCOUNT_ID,
         parentScopeId: 'scope-parent',
-        kind: ScopeKind.SINGLE_GROUP,
+        kind: BotProfileKind.SINGLE_GROUP,
         name: 'Source'
       }
     : options.source;
@@ -398,7 +398,7 @@ function createHarness(options: HarnessOptions = {}) {
     actionRateLimit: createForbiddenModel('actionRateLimit')
   };
   const tx = {
-    scope: {
+    botProfile: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
         source?.id === where.id && source.whatsAppAccountId === where.whatsAppAccountId ? source : null),
       create: vi.fn(async ({ data }: { data: Omit<ScopeFixture, 'id' | 'name'> & { name: string } }) => {
@@ -420,7 +420,7 @@ function createHarness(options: HarnessOptions = {}) {
     pluginIdentityConfig: createMany(options.pluginIdentityConfigs),
     languagePackInstallation: createMany(options.languagePackInstallations),
     localePreference: createMany(options.localePreferences),
-    scopeGroup: createMany(options.scopeGroups),
+    chatProfile: createMany(options.scopeGroups),
     roleAssignment: createMany(options.roleAssignments),
     permissionOverride: createMany(options.permissionOverrides),
     runtimeSetting: {
@@ -437,7 +437,7 @@ function createHarness(options: HarnessOptions = {}) {
     ...forbidden
   };
   const db = {
-    scope: {
+    botProfile: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
         source?.id === where.id && source.whatsAppAccountId === where.whatsAppAccountId ? source : null)
     },

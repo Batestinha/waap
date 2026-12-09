@@ -2,7 +2,7 @@ import {
   ConfigRestartRequirement,
   LocalePreferenceSubjectKind,
   Prisma,
-  ScopeKind,
+  BotProfileKind,
   type PrismaClient
 } from '@prisma/client';
 import type { ChatArchivePolicy } from '../../chatArchive/chatArchiveService';
@@ -41,7 +41,7 @@ export interface ScopeDuplicationResult {
     id: string;
     whatsAppAccountId: string;
     parentScopeId: string | null;
-    kind: ScopeKind;
+    kind: BotProfileKind;
     name: string;
   };
   sourceScopeId: string;
@@ -62,7 +62,7 @@ interface ScopeDuplicationServiceDeps {
 
 export class ScopeDuplicationSourceNotFoundError extends Error {
   constructor(readonly sourceScopeId: string) {
-    super(`Shared Settings entry not found: ${sourceScopeId}`);
+    super(`Bot Profile not found: ${sourceScopeId}`);
     this.name = 'ScopeDuplicationSourceNotFoundError';
   }
 }
@@ -76,7 +76,7 @@ export class ScopeDuplicationGlobalSourceError extends Error {
 
 export class ScopeDuplicationRateLimitError extends Error {
   constructor(readonly retryAfterMs: number) {
-    super(`Duplicating Shared Settings is rate-limited. Retry after ${retryAfterMs}ms.`);
+    super(`Duplicating Bot Profiles is rate-limited. Retry after ${retryAfterMs}ms.`);
     this.name = 'ScopeDuplicationRateLimitError';
   }
 }
@@ -96,7 +96,7 @@ export class ScopeDuplicationService {
   }
 
   async duplicate(input: ScopeDuplicationInput, context: ScopeDuplicationContext): Promise<ScopeDuplicationResult> {
-    const source = await this.db.scope.findFirst({
+    const source = await this.db.botProfile.findFirst({
       where: {
         id: input.sourceScopeId,
         whatsAppAccountId: this.whatsAppAccountId
@@ -109,13 +109,13 @@ export class ScopeDuplicationService {
     if (!source) {
       throw new ScopeDuplicationSourceNotFoundError(input.sourceScopeId);
     }
-    if (source.kind === ScopeKind.GLOBAL) {
+    if (source.kind === BotProfileKind.GLOBAL) {
       throw new ScopeDuplicationGlobalSourceError(input.sourceScopeId);
     }
 
     const actorIdentityId = context.actorIdentityId.trim();
     if (!actorIdentityId) {
-      throw new Error('Duplicating Shared Settings requires a verified operator identity.');
+      throw new Error('Duplicating Bot Profiles requires a verified operator identity.');
     }
     const actor = await this.db.waIdentity.findUnique({
       where: { id: actorIdentityId },
@@ -135,7 +135,7 @@ export class ScopeDuplicationService {
     }
 
     return this.db.$transaction(async (tx) => {
-      const transactionSource = await tx.scope.findFirst({
+      const transactionSource = await tx.botProfile.findFirst({
         where: {
           id: source.id,
           whatsAppAccountId: this.whatsAppAccountId
@@ -151,7 +151,7 @@ export class ScopeDuplicationService {
       if (!transactionSource) {
         throw new ScopeDuplicationSourceNotFoundError(source.id);
       }
-      if (transactionSource.kind === ScopeKind.GLOBAL) {
+      if (transactionSource.kind === BotProfileKind.GLOBAL) {
         throw new ScopeDuplicationGlobalSourceError(source.id);
       }
 
@@ -163,7 +163,7 @@ export class ScopeDuplicationService {
       if (!transactionActor) {
         throw new Error(`Operator identity ${actorIdentityId} disappeared during the transaction.`);
       }
-      const destination = await tx.scope.create({
+      const destination = await tx.botProfile.create({
         data: {
           whatsAppAccountId: this.whatsAppAccountId,
           parentScopeId: transactionSource.parentScopeId,
@@ -186,7 +186,7 @@ export class ScopeDuplicationService {
 
       if (input.copyPlugins) {
         const instances = await tx.pluginInstance.findMany({
-          where: { scopeId: transactionSource.id },
+          where: { botProfileId: transactionSource.id },
           select: {
             pluginId: true,
             enabled: true,
@@ -197,7 +197,7 @@ export class ScopeDuplicationService {
           const copied = await tx.pluginInstance.createMany({
             data: instances.map((instance) => ({
               pluginId: instance.pluginId,
-              scopeId: destination.id,
+              botProfileId: destination.id,
               enabled: instance.enabled,
               configJson: copyJson(instance.configJson)
             }))
@@ -210,7 +210,7 @@ export class ScopeDuplicationService {
         const identityConfigs = await tx.pluginIdentityConfig.findMany({
           where: {
             whatsAppAccountId: this.whatsAppAccountId,
-            scopeId: transactionSource.id
+            botProfileId: transactionSource.id
           },
           select: {
             pluginId: true,
@@ -299,9 +299,9 @@ export class ScopeDuplicationService {
       }
 
       if (input.copyGroups) {
-        const groupLinks = await tx.scopeGroup.findMany({
+        const groupLinks = await tx.chatProfile.findMany({
           where: {
-            scopeId: transactionSource.id,
+            botProfileId: transactionSource.id,
             directlyAttached: true,
             inheritedFromCommunityGroupId: null,
             group: {
@@ -315,9 +315,9 @@ export class ScopeDuplicationService {
           }
         });
         if (groupLinks.length > 0) {
-          const copied = await tx.scopeGroup.createMany({
+          const copied = await tx.chatProfile.createMany({
             data: groupLinks.map((link) => ({
-              scopeId: destination.id,
+              botProfileId: destination.id,
               groupId: link.groupId,
               directlyAttached: true,
               inheritedFromCommunityGroupId: null

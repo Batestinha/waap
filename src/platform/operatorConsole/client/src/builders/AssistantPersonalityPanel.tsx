@@ -132,7 +132,7 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
               <Button icon={<RotateCcw size={14} />} disabled={disabled}>Start fresh</Button>
             </Popconfirm>
             <Popconfirm title={`Forget learning in ${state.scope.name}?`}
-              description="Clear all habits and evidence learned under these Shared Settings and turn learning off."
+              description="Clear all habits and evidence learned under this Bot Profile and turn learning off."
               okText="Forget learning" okButtonProps={{ danger: true }} disabled={!state.expected || disabled}
               onConfirm={() => change('FORGET', { confirm: true })}>
               <Button danger icon={<Trash2 size={14} />} disabled={!state.expected || disabled}>Forget learning</Button>

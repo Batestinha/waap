@@ -1,6 +1,6 @@
 import type { ResourceTimezone, ScopeClockContext, GroupTimezoneResolver, ScopeTimezoneResolution, ScopeClock } from '../../../../packages/plugin-sdk/src/clock';
 export type { ResourceTimezone, ScopeClockContext, GroupTimezoneResolver, ScopeTimezoneResolution, ScopeClock } from '../../../../packages/plugin-sdk/src/clock';
-import type { PrismaClient, Scope } from '@prisma/client';
+import type { PrismaClient, BotProfile } from '@prisma/client';
 import { parseLocalizedDateTimeInput } from '../../naturalDate/localizedDateTime';
 
 import { canonicalTimezone, scopeClockMetadataSchema, type ScopeClockMetadata } from '../../../../packages/plugin-sdk/src/clock';
@@ -9,7 +9,7 @@ export { canonicalTimezone, scopeTimezoneSchema, scopeClockMetadataSchema, type 
 export class ScopeClockResolutionError extends Error {}
 
 export class ScopeClockService {
-  constructor(private readonly db: Pick<PrismaClient, 'scope'>, private readonly whatsAppAccountId: string, private readonly groupTimezone?: GroupTimezoneResolver) {}
+  constructor(private readonly db: Pick<PrismaClient, 'botProfile'>, private readonly whatsAppAccountId: string, private readonly groupTimezone?: GroupTimezoneResolver) {}
 
   async clockFor(scopeId: string, context: ScopeClockContext = {}): Promise<ScopeClock> {
     if (context.scopeId && context.scopeId !== scopeId) throw new ScopeClockResolutionError('Clock context belongs to a different scope');
@@ -33,7 +33,7 @@ export class ScopeClockService {
     while (currentScopeId) {
       if (visited.has(currentScopeId)) throw new ScopeClockResolutionError(`Scope tree cycle detected at ${currentScopeId}`);
       visited.add(currentScopeId);
-      const scope: Pick<Scope, 'id' | 'whatsAppAccountId' | 'parentScopeId' | 'timezone'> | null = await this.db.scope.findFirst({
+      const scope: Pick<BotProfile, 'id' | 'whatsAppAccountId' | 'parentScopeId' | 'timezone'> | null = await this.db.botProfile.findFirst({
         where: { id: currentScopeId, whatsAppAccountId: this.whatsAppAccountId },
         select: { id: true, whatsAppAccountId: true, parentScopeId: true, timezone: true }
       });

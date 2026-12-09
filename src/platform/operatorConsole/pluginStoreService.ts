@@ -230,8 +230,8 @@ export class PluginStoreService {
     const [installations, instances] = await Promise.all([
       this.activeInstallations(),
       this.db.pluginInstance.findMany({
-        where: { scope: { whatsAppAccountId: context.whatsAppAccountId } },
-        orderBy: [{ pluginId: 'asc' }, { scopeId: 'asc' }]
+        where: { botProfile: { whatsAppAccountId: context.whatsAppAccountId } },
+        orderBy: [{ pluginId: 'asc' }, { botProfileId: 'asc' }]
       })
     ]);
     return {
@@ -256,8 +256,8 @@ export class PluginStoreService {
       this.loadRegistryIndexes(),
       this.activeInstallations(),
       this.db.pluginInstance.findMany({
-        ...(context ? { where: { scope: { whatsAppAccountId: context.whatsAppAccountId } } } : {}),
-        orderBy: [{ pluginId: 'asc' }, { scopeId: 'asc' }]
+        ...(context ? { where: { botProfile: { whatsAppAccountId: context.whatsAppAccountId } } } : {}),
+        orderBy: [{ pluginId: 'asc' }, { botProfileId: 'asc' }]
       }),
       this.pluginRuntimeActivationSummary(context)
     ]);

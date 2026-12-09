@@ -1,11 +1,11 @@
 import type { PrismaClient } from '@prisma/client';
 
 export class PluginConsoleScopeDirectory {
-  constructor(private readonly db: Pick<PrismaClient, 'scope'>, private readonly accountId: string) {}
+  constructor(private readonly db: Pick<PrismaClient, 'botProfile'>, private readonly accountId: string) {}
 
   async assertScope(scopeId: string): Promise<void> {
-    const scope = await this.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: this.accountId }, select: { id: true } });
-    if (!scope) throw Object.assign(new Error(`Shared Settings entry not found: ${scopeId}`), { statusCode: 404 });
+    const scope = await this.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: this.accountId }, select: { id: true } });
+    if (!scope) throw Object.assign(new Error(`Bot Profile not found: ${scopeId}`), { statusCode: 404 });
   }
 
   async lineage(scopeId: string): Promise<string[]> {
@@ -15,10 +15,10 @@ export class PluginConsoleScopeDirectory {
     while (currentScopeId) {
       if (visited.has(currentScopeId)) throw cycle(currentScopeId);
       visited.add(currentScopeId);
-      const scope: { id: string; parentScopeId: string | null } | null = await this.db.scope.findFirst({
+      const scope: { id: string; parentScopeId: string | null } | null = await this.db.botProfile.findFirst({
         where: { id: currentScopeId, whatsAppAccountId: this.accountId }, select: { id: true, parentScopeId: true }
       });
-      if (!scope) throw Object.assign(new Error(`Shared Settings entry not found: ${currentScopeId}`), { statusCode: 404 });
+      if (!scope) throw Object.assign(new Error(`Bot Profile not found: ${currentScopeId}`), { statusCode: 404 });
       lineage.unshift(scope.id);
       currentScopeId = scope.parentScopeId;
     }
@@ -30,7 +30,7 @@ export class PluginConsoleScopeDirectory {
     const visited = new Set([scopeId]);
     let frontier = [scopeId];
     while (frontier.length) {
-      const children = await this.db.scope.findMany({
+      const children = await this.db.botProfile.findMany({
         where: { whatsAppAccountId: this.accountId, parentScopeId: { in: frontier } }, select: { id: true }
       });
       frontier = children.map(scope => scope.id);
@@ -44,5 +44,5 @@ export class PluginConsoleScopeDirectory {
 }
 
 function cycle(scopeId: string): Error {
-  return Object.assign(new Error(`Shared Settings hierarchy contains a cycle at ${scopeId}`), { statusCode: 409 });
+  return Object.assign(new Error(`Bot Profile hierarchy contains a cycle at ${scopeId}`), { statusCode: 409 });
 }

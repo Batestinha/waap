@@ -24,15 +24,15 @@ describe.skipIf(!url)('migration of scoped Onboarding wording', () => {
         key text, "valueJson" jsonb, "createdAt" timestamp DEFAULT now(), "updatedAt" timestamp DEFAULT now(), UNIQUE ("pluginId","scopeId",key))`);
       for (const [scope, rules] of Object.entries({ parent: { text: 'Be kind.' }, empty: { text: '' }, inherit: null, conflict: { text: 'Old rule.' }, unrelated: { text: 'Other account.' } })) {
         await db.$executeRaw`INSERT INTO "Scope" VALUES (${scope}, ${scope === 'unrelated' ? 'other' : 'account'})`;
-        await db.pluginInstance.create({ data: { scopeId: scope, pluginId: onb.pluginId, enabled: true,
+        await db.pluginInstance.create({ data: { botProfileId: scope, pluginId: onb.pluginId, enabled: true,
           configJson: { greeting: 'Hello', ...(rules ? { rules } : {}) } } });
       }
       const existing = [{ id: 'admin', text: 'Current rule.', checks: [] }];
-      await db.pluginInstance.create({ data: { scopeId: 'conflict', pluginId: admin.pluginId, enabled: true, configJson: { rulebook: existing } } });
+      await db.pluginInstance.create({ data: { botProfileId: 'conflict', pluginId: admin.pluginId, enabled: true, configJson: { rulebook: existing } } });
       await migrateMemberRules(db, 'account', [onb]);
       expect(await db.pluginDataRecord.count()).toBe(3);
       await Promise.all([migrateMemberRules(db, 'account', [onb, admin]), migrateMemberRules(db, 'account', [onb, admin])]);
-      const get = (scopeId: string, pluginId: string) => db.pluginInstance.findUnique({ where: { pluginId_scopeId: { pluginId, scopeId } } });
+      const get = (scopeId: string, pluginId: string) => db.pluginInstance.findUnique({ where: { pluginId_botProfileId: { pluginId, botProfileId: scopeId } } });
       expect(await get('parent', admin.pluginId)).toMatchObject({ enabled: false, configJson: { rulebook: [{ id: 'onboarding', text: 'Be kind.', checks: [] }] } });
       expect((await get('empty', admin.pluginId))?.configJson).toEqual({ rulebook: [] });
       expect(await get('inherit', admin.pluginId)).toBeNull();

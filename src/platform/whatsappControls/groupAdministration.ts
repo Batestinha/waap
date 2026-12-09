@@ -102,7 +102,7 @@ export function pluginWhatsAppAdministration(deps: GroupAdministrationDependenci
   return async (input) => {
     const groupWid = groupWidSchema.parse(input.groupWid);
     const { operation, signal } = input;
-    if (!await deps.authorize(input, groupWid)) throw operationError(403, 'Shared Settings access is required.');
+    if (!await deps.authorize(input, groupWid)) throw operationError(403, 'Bot Profile access is required.');
     const metadata = await deps.transport.getGroupMetadataSnapshot(groupWid, { ...socketRead, signal });
     if (metadata.chatId !== groupWid || metadata.source === 'not-found') throw operationError(404, 'WhatsApp group not found.');
     switch (operation.kind) {
@@ -114,7 +114,7 @@ export function pluginWhatsAppAdministration(deps: GroupAdministrationDependenci
         if (!communityWid || !groupWidSchema.safeParse(communityWid).success) throw operationError(400, 'Select a community or one of its joined groups.');
         if (reviewing && metadata.isCommunity) throw operationError(400, 'Select a joined community subgroup.');
         if (communityWid !== groupWid && !await deps.authorize(input, communityWid)) {
-          throw operationError(403, 'Shared Settings must cover the community as well as the selected subgroup.');
+          throw operationError(403, 'The Bot Profile must cover the community as well as the selected subgroup.');
         }
         const [parent, role] = await Promise.all([
           communityWid === groupWid ? metadata : deps.transport.getGroupMetadataSnapshot(communityWid, { ...socketRead, signal }),
@@ -128,7 +128,7 @@ export function pluginWhatsAppAdministration(deps: GroupAdministrationDependenci
           if (!parsed.success) throw operationError(400, 'Enter a WhatsApp group ID.');
           const child = parsed.data;
           if (!await deps.canAttachChild(input.scopeId, input.actorIdentityId, child)) {
-            throw operationError(403, 'The existing group is outside these Shared Settings.');
+            throw operationError(403, 'The existing group is outside this Bot Profile.');
           }
           const attached = await attachExistingCommunityGroup(deps, communityWid, child, operation.visibility === 'hidden', signal);
           return { kind: attached.status === 'succeeded' ? 'completed' : 'unconfirmed' };

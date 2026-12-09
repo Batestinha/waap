@@ -3527,13 +3527,13 @@ function fakeDb(seed: {
         return state.botSetting;
       }
     },
-    scope: {
+    botProfile: {
       findFirst: async (input: { where: { id: string; whatsAppAccountId: string }; select?: unknown }) =>
         state.scopes.find((scope) => scope.id === input.where.id && scope.whatsAppAccountId === input.where.whatsAppAccountId) ?? null,
       findUnique: async (input: { where: { id: string }; select?: unknown }) =>
         state.scopes.find((scope) => scope.id === input.where.id) ?? null
     },
-    scopeGroup: {
+    chatProfile: {
       findMany: async (input: {
         where: {
           scopeId?: string;
@@ -3591,16 +3591,16 @@ function fakeDb(seed: {
     pluginInstance: {
       findMany: async ({ where }: { where?: { pluginId?: string } } = {}) =>
         state.pluginInstances.filter(instance => !where?.pluginId || instance.pluginId === where.pluginId),
-      findUnique: async (input: { where: { pluginId_scopeId: { pluginId: string; scopeId: string } }; select?: unknown }) => {
-        const key = input.where.pluginId_scopeId;
+      findUnique: async (input: { where: { pluginId_botProfileId: { pluginId: string; scopeId: string } }; select?: unknown }) => {
+        const key = input.where.pluginId_botProfileId;
         return state.pluginInstances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId) ?? null;
       },
       upsert: async (input: {
-        where: { pluginId_scopeId: { pluginId: string; scopeId: string } };
+        where: { pluginId_botProfileId: { pluginId: string; scopeId: string } };
         create: { pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> };
         update: { enabled?: boolean; configJson: Record<string, unknown> };
       }) => {
-        const key = input.where.pluginId_scopeId;
+        const key = input.where.pluginId_botProfileId;
         const existing = state.pluginInstances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId);
         if (existing) {
           existing.enabled = input.update.enabled ?? existing.enabled;

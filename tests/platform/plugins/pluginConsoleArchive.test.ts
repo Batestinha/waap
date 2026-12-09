@@ -12,7 +12,7 @@ function fixture() {
     scopePolicies: { 'retained-scope': { includeCommands: true, includeBotMessages: false } } };
   const owned = new Map([['scope-root', null], ['scope-child', 'scope-root']] as const);
   const db = {
-    scope: {
+    botProfile: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
         where.whatsAppAccountId === 'account-fixture' && owned.has(where.id as 'scope-root')
           ? { id: where.id, parentScopeId: owned.get(where.id as 'scope-root') } : null),
@@ -86,9 +86,9 @@ it('reports retained counts and delivery-window counts separately for owned scop
 
 it('rejects scope cycles instead of looping through descendants or inheritance', async () => {
   const f = fixture();
-  f.db.scope.findMany.mockResolvedValue([{ id: 'scope-root' }]);
+  f.db.botProfile.findMany.mockResolvedValue([{ id: 'scope-root' }]);
   await expect(f.scopes.descendants('scope-root')).rejects.toMatchObject({ statusCode: 409 });
-  f.db.scope.findFirst.mockResolvedValue({ id: 'scope-root', parentScopeId: 'scope-root' });
+  f.db.botProfile.findFirst.mockResolvedValue({ id: 'scope-root', parentScopeId: 'scope-root' });
   await expect(f.scopes.lineage('scope-root')).rejects.toMatchObject({ statusCode: 409 });
 });
 

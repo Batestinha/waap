@@ -90,9 +90,9 @@ export function createPluginCommunityOperations(
       where: {
         runtimeBindingId,
         topologyCoverageGrants: { some: { enabled: true } },
-        scopes: {
+        chatProfiles: {
           some: {
-            scopeId,
+            botProfileId: scopeId,
             directlyAttached: true
           }
         }
@@ -106,7 +106,7 @@ export function createPluginCommunityOperations(
     input: CommunitySuggestionTargetInput
   ): Promise<CommunitySuggestionTarget> => {
     const scopeId = requireExactValue(input.scopeId, 'scopeId');
-    const scope = await deps.db.scope.findFirst({
+    const scope = await deps.db.botProfile.findFirst({
       where: {
         id: scopeId,
         whatsAppAccountId: deps.whatsAppAccountId
@@ -141,9 +141,9 @@ export function createPluginCommunityOperations(
           runtimeBindingId,
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           topologyCoverageGrants: { some: { enabled: true } },
-          scopes: {
+          chatProfiles: {
             some: {
-              scopeId,
+              botProfileId: scopeId,
               directlyAttached: true
             }
           }

@@ -18,7 +18,7 @@ const LANGUAGE_PACKS_PATH = '/operations/language-packs';
 const revisionErrors: Record<string, string> = {
   no_qualified_model: 'No model is qualified for this language pair.',
   budget: 'AI account or installation budget reached.',
-  local_only: 'These Shared Settings require a qualified local model.',
+  local_only: 'This Bot Profile requires a qualified local model.',
   invalid_output: 'The model returned an invalid translation.',
   account_unavailable: 'The eligible AI accounts are unavailable.',
   source_or_revision_changed: 'The source pack or revision could not be prepared.'
@@ -75,7 +75,7 @@ function DefaultLanguageSection(props: { data: JsonRecord; runAction: RunAction 
   const global = preferences.find((preference) => preference.subjectKind === 'GLOBAL' && preference.subjectId === 'global');
   const current = stringValue(global?.locale, builtIn);
   return (
-    <SettingsSection title="Bot language" description="The language the bot uses for its replies, unless Shared Settings, a group or a person has its own language preference below.">
+    <SettingsSection title="Bot language" description="The language the bot uses for its replies, unless a Bot Profile, a group or a person has its own language preference below.">
       <SettingRow label="Default language" help={`Built in: ${localeLabel(props.data, builtIn)}. Install more languages under Operations → Language packs.`}>
         <Select
           aria-label="Default language"
@@ -100,7 +100,7 @@ function ConversationLanguagesSection(props: { runtimeBindingId: string; data: J
   const subject = (row: JsonRecord): { title: string; kind: string } => {
     const id = stringValue(row.subjectId);
     const kind = stringValue(row.subjectKind);
-    if (kind === 'SCOPE') return { title: stringValue(props.scopes.find(scope => scope.id === id)?.name, 'A Shared Settings entry'), kind: 'Shared Settings' };
+    if (kind === 'SCOPE') return { title: stringValue(props.scopes.find(scope => scope.id === id)?.name, 'A Bot Profile'), kind: 'Bot Profile' };
     if (kind === 'GROUP') {
       const group = props.groups.find(candidate => candidate.id === id || candidate.chatId === id);
       return { title: stringValue(group?.displayName, 'A group'), kind: 'Group' };
@@ -109,7 +109,7 @@ function ConversationLanguagesSection(props: { runtimeBindingId: string; data: J
     return { title: kind ? kind.charAt(0) + kind.slice(1).toLowerCase() : 'Other', kind: 'Other' };
   };
   return (
-    <Section title="Languages for specific conversations" description="Shared Settings, groups and people that use a language other than the default.">
+    <Section title="Languages for specific conversations" description="Bot Profiles, groups and people that use a language other than the default.">
       {rows.length ? <div className="m-list">
         {rows.map((row) => {
           const who = subject(row);
@@ -119,7 +119,7 @@ function ConversationLanguagesSection(props: { runtimeBindingId: string; data: J
             leading={<RowIcon><Languages size={18} /></RowIcon>}
             title={who.title}
             subtitle={who.kind}
-            trailing={row.subjectKind === 'SCOPE' ? <Button type="link" href={withQueryParams('/settings/shared-settings', {
+            trailing={row.subjectKind === 'SCOPE' ? <Button type="link" href={withQueryParams('/settings/bot-profiles', {
               runtimeBindingId: props.runtimeBindingId, scopeId: stringValue(row.subjectId), scopeTab: 'language'
             })}>{localeLabel(props.data, locale)}</Button> : <Select size="small" aria-label={`Language for ${who.title}`} value={locale} style={{ minWidth: 170 }}
               options={localeChoices(props.data, locale).map(value => ({ value, label: localeLabel(props.data, value) }))}
@@ -132,7 +132,7 @@ function ConversationLanguagesSection(props: { runtimeBindingId: string; data: J
               })} />}
           />;
         })}
-      </div> : <EmptyState compact icon={<Languages size={22} />} title="Everyone uses the default language" description="Use the Language tab of a Shared Settings entry to set its language." />}
+      </div> : <EmptyState compact icon={<Languages size={22} />} title="Everyone uses the default language" description="Use the Language tab of a Bot Profile to set its language." />}
     </Section>
   );
 }
@@ -162,7 +162,7 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction; 
           return <div key={stringValue(pack.id, stringValue(pack.locale))}><EntityRow
             leading={<RowIcon tone={enabled ? 'neutral' : 'warning'}><PackageCheck size={18} /></RowIcon>}
             title={stringValue(pack.displayName, stringValue(pack.locale))}
-            subtitle={[stringValue(pack.locale), stringValue(pack.version) ? `version ${stringValue(pack.version)}` : '', stringValue(pack.scopeKind, 'GLOBAL') === 'GLOBAL' ? 'everywhere' : 'one Shared Settings entry',
+            subtitle={[stringValue(pack.locale), stringValue(pack.version) ? `version ${stringValue(pack.version)}` : '', stringValue(pack.scopeKind, 'GLOBAL') === 'GLOBAL' ? 'everywhere' : 'one Bot Profile',
               Number(pack.refreshConflictCount) ? `${stringValue(pack.refreshConflictCount)} conflicts to review` : ''].filter(Boolean).join(' · ')}
             meta={<StatusLabel tone={enabled ? 'ok' : 'neutral'}>{enabled ? 'On' : 'Off'}</StatusLabel>}
             trailing={<Space size={4} wrap>

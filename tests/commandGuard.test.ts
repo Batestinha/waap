@@ -257,8 +257,8 @@ describe('CommandGuard private plugin managed target authorization', () => {
     const group = managedGroup({ id: 'held-group', chatId: 'held@g.us', displayName: 'Held', scopeId: 'held-scope' });
     const other = managedGroup({ id: 'a-group', chatId: 'a@g.us', displayName: 'A', scopeId: 'held-scope' });
     const base = privateManagedDb({ accessRecords: [], groups: [group, other], enabledScopes: ['held-scope'] });
-    const findFirst = base.scope.findFirst;
-    const db = { ...base, scope: { ...base.scope, findFirst: vi.fn(async (args: { where: { id?: string; kind?: string }; select?: { groups?: unknown } }) =>
+    const findFirst = base.botProfile.findFirst;
+    const db = { ...base, scope: { ...base.botProfile, findFirst: vi.fn(async (args: { where: { id?: string; kind?: string }; select?: { groups?: unknown } }) =>
       args.select?.groups && args.where.id === 'held-scope'
         ? { id: 'held-scope', name: 'Held', groups: [{ group: other }, { group }] }
         : findFirst(args)) } };
@@ -783,7 +783,7 @@ function principalDb(input: {
   activeSubownerIdentity: unknown;
 }) {
   return {
-    scope: {
+    botProfile: {
       findFirst: vi.fn(async () => ({ id: 'scope-1' }))
     },
     whatsAppSession: {
@@ -805,7 +805,7 @@ function permissionDb(input: {
   botAdminAccessRecord?: boolean | undefined;
 }) {
   return {
-    scope: {
+    botProfile: {
       findFirst: vi.fn(async () => ({ id: 'scope-global' }))
     },
     waIdentity: {
@@ -969,7 +969,7 @@ function privateManagedDb(input: {
   }
 
   return {
-    scope: {
+    botProfile: {
       findFirst: vi.fn(async ({ where }: { where: { id?: string; kind?: string } }) => {
         if (where.kind === 'GLOBAL') {
           return scopes.get('scope-global');
@@ -1043,7 +1043,7 @@ function privateManagedDb(input: {
           .filter((group): group is PrivateManagedGroup => Boolean(group))
       )
     },
-    scopeGroup: {
+    chatProfile: {
       findMany: vi.fn(async () => [])
     },
     pluginInstance: {

@@ -160,7 +160,7 @@ export function historyGroupsFor(state: Pick<ConsolePersonalityState, 'groups'>,
   const groupsById = new Map(state.groups.map(group => [group.id, group]));
   return groupIds.map(id => {
     const group = groupsById.get(id);
-    if (!group) throw Object.assign(new Error('Choose enrolled or retired groups covered by these Shared Settings.'), { statusCode: 409 });
+    if (!group) throw Object.assign(new Error('Choose enrolled or retired groups covered by this Bot Profile.'), { statusCode: 409 });
     return group;
   });
 }

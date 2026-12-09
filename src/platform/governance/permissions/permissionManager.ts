@@ -1,4 +1,4 @@
-import { PermissionEffect, Prisma, ScopeKind, type PrismaClient } from '@prisma/client';
+import { PermissionEffect, Prisma, BotProfileKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { DEFAULT_PERMISSION_ACTIONS } from '../authz/permissions';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -595,7 +595,7 @@ export class PermissionManager {
       }),
       scopeId
         ? this.findOwnedScopeById(scopeId)
-        : this.db.scope.findFirst({ where: { whatsAppAccountId: this.whatsAppAccountId, kind: ScopeKind.GLOBAL, name: 'Global' }, select: { id: true, name: true } })
+        : this.db.botProfile.findFirst({ where: { whatsAppAccountId: this.whatsAppAccountId, kind: BotProfileKind.GLOBAL, name: 'Global' }, select: { id: true, name: true } })
     ]);
 
     if (!identity) {
@@ -723,19 +723,19 @@ export class PermissionManager {
   async ensureGlobalScope(createdByWid?: string): Promise<string> {
     const createdBy = createdByWid ? await this.identityAddresses.ensureIdentity(createdByWid) : null;
     await ensureWhatsAppAccount(this.db, this.whatsAppAccountId);
-    const existing = await this.db.scope.findFirst({
-      where: { whatsAppAccountId: this.whatsAppAccountId, kind: ScopeKind.GLOBAL, name: 'Global' }
+    const existing = await this.db.botProfile.findFirst({
+      where: { whatsAppAccountId: this.whatsAppAccountId, kind: BotProfileKind.GLOBAL, name: 'Global' }
     });
     if (existing) {
       return existing.id;
     }
-    const data: Prisma.ScopeUncheckedCreateInput = {
-      kind: ScopeKind.GLOBAL,
+    const data: Prisma.BotProfileUncheckedCreateInput = {
+      kind: BotProfileKind.GLOBAL,
       name: 'Global',
       whatsAppAccountId: this.whatsAppAccountId,
       ...(createdBy ? { createdByIdentityId: createdBy.id } : {})
     };
-    const scope = await this.db.scope.create({
+    const scope = await this.db.botProfile.create({
       data
     });
     return scope.id;
@@ -837,7 +837,7 @@ export class PermissionManager {
       throw new Error('Only roles declared by an installed plugin can be delegated.');
     }
     if (!target || !await this.access.hasCurrentManagedGroupMembershipForIdentity({ identityId: target.id, scopeId, mode: 'effective_scope' })) {
-      throw new Error('Choose a current member of these Shared Settings.');
+      throw new Error('Choose a current member of this Bot Profile.');
     }
     const created = await runSerializablePermissionTransaction(this.db, async tx => {
       const role = await tx.role.findUniqueOrThrow({ where: { name: input.roleName } });
@@ -954,14 +954,14 @@ export class PermissionManager {
 
     if (input.createGlobal) {
       const scopeId = await this.ensureGlobalScope(input.actorWid);
-      return this.db.scope.findFirst({
+      return this.db.botProfile.findFirst({
         where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId },
         select: { id: true, name: true }
       });
     }
 
-    return this.db.scope.findFirst({
-      where: { whatsAppAccountId: this.whatsAppAccountId, kind: ScopeKind.GLOBAL, name: 'Global' },
+    return this.db.botProfile.findFirst({
+      where: { whatsAppAccountId: this.whatsAppAccountId, kind: BotProfileKind.GLOBAL, name: 'Global' },
       select: { id: true, name: true }
     });
   }
@@ -983,16 +983,16 @@ export class PermissionManager {
   }
 
   private async delegationScope(scopeId?: string): Promise<string> {
-    const scope = scopeId && await this.db.scope.findFirst({
-      where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId, kind: { not: ScopeKind.GLOBAL } },
+    const scope = scopeId && await this.db.botProfile.findFirst({
+      where: { id: scopeId, whatsAppAccountId: this.whatsAppAccountId, kind: { not: BotProfileKind.GLOBAL } },
       select: { id: true }
     });
-    if (!scope) throw new Error('Choose Shared Settings for a group or community on this bot.');
+    if (!scope) throw new Error('Choose a Bot Profile for a group or community on this bot.');
     return scope.id;
   }
 
   private async findOwnedScopeById(scopeId: string): Promise<{ id: string; name: string } | null> {
-    const scope = await this.db.scope.findUnique({
+    const scope = await this.db.botProfile.findUnique({
       where: { id: scopeId },
       select: { id: true, name: true, whatsAppAccountId: true }
     });

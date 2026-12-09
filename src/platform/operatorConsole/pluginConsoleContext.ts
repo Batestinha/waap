@@ -30,8 +30,8 @@ export function createPluginConsoleContext(input: {
   const groups = new PluginConsoleGroupDirectory(input.db, input.runtime);
   const clock = new ScopeClockService(input.db, input.runtime.whatsAppAccountId);
   const assertScope = async (scopeId: string) => {
-    const scope = await input.db.scope.findFirst({ where: { id: scopeId, whatsAppAccountId: input.runtime.whatsAppAccountId }, select: { id: true } });
-    if (!scope) throw forbidden('Shared Settings entry not found.', 404);
+    const scope = await input.db.botProfile.findFirst({ where: { id: scopeId, whatsAppAccountId: input.runtime.whatsAppAccountId }, select: { id: true } });
+    if (!scope) throw forbidden('Bot Profile not found.', 404);
   };
   const assertOperator = () => {
     if (input.declaration.authorization !== 'operator') throw forbidden('This operation has no operator authority.');
@@ -42,7 +42,7 @@ export function createPluginConsoleContext(input: {
   };
   const read = async (scopeId: string) => {
     await assertScope(scopeId);
-    return input.db.pluginInstance.findUnique({ where: { pluginId_scopeId: { pluginId: input.manifest.pluginId, scopeId } },
+    return input.db.pluginInstance.findUnique({ where: { pluginId_botProfileId: { pluginId: input.manifest.pluginId, botProfileId: scopeId } },
       select: { id: true, configJson: true, updatedAt: true } });
   };
   const context: PluginConsoleContext = {
@@ -85,8 +85,8 @@ export function createPluginConsoleContext(input: {
           ? bindScopeClockDefaults(record(config), input.manifest.scopeClock, (await clock.clockFor(scopeId)).timezone) : config;
         const parsed = input.manifest.configSchema.parse(bound);
         const preserved = preserveStoredScopeClockDefaults(parsed, input.manifest.scopeClock, record(current.configJson));
-        return input.db.pluginInstance.updateMany({ where: { id: current.id, pluginId: input.manifest.pluginId, scopeId,
-          updatedAt: expected.updatedAt, scope: { whatsAppAccountId: input.runtime.whatsAppAccountId } },
+        return input.db.pluginInstance.updateMany({ where: { id: current.id, pluginId: input.manifest.pluginId, botProfileId: scopeId,
+          updatedAt: expected.updatedAt, botProfile: { whatsAppAccountId: input.runtime.whatsAppAccountId } },
           data: { configJson: preserved as Prisma.InputJsonObject } });
       }
     },

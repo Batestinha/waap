@@ -77,13 +77,13 @@ describe('chat read confinement source', () => {
 describe('AccessRestrictionService', () => {
   function service(rows: Record<string, unknown>[] = []) {
     const db = {
-      scope: {
+      botProfile: {
         findFirst: vi.fn(async () => ({ id: 'root' })),
         findMany: vi.fn(async (args: { where: { parentScopeId: { in: string[] } } }) =>
           args.where.parentScopeId.in.includes('root') ? [{ id: 'child' }] : [])
       },
       waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity' })) },
-      scopeGroup: { findMany: vi.fn(async () => [{ groupId: 'group-left', group: { chatId: 'left@g.us' } }]) },
+      chatProfile: { findMany: vi.fn(async () => [{ groupId: 'group-left', group: { chatId: 'left@g.us' } }]) },
       groupRegistry: { findMany: vi.fn(async () => [{ id: 'group-a', chatId: 'a@g.us' }]) },
       accessRestriction: {
         findUnique: vi.fn(async () => rows[0] ?? null),
@@ -108,7 +108,7 @@ describe('AccessRestrictionService', () => {
 
   it('drops chats outside the scope tree and refuses unknown capabilities', async () => {
     const { db, service: restrictions } = service();
-    db.scopeGroup.findMany.mockResolvedValue([]);
+    db.chatProfile.findMany.mockResolvedValue([]);
     await expect(restrictions.restrict({ pluginId: 'p', scopeId: 'root', capability: 'chat-archive.read', identityId: 'identity',
       ref: 'r', allowedChatIds: ['elsewhere@g.us', 'a@g.us'], reason: 'x' })).resolves.toBe('recorded');
     expect(db.accessRestriction.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ allowedGroupIds: ['group-a'] }) }));

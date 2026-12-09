@@ -42,12 +42,12 @@ function checkTarget(state: ConsolePersonalityState, change: z.infer<typeof targ
 }
 
 async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scopeId }: ConsoleScope, includeLabels = true): Promise<ConsolePersonalityState> {
-  const scope = await db.scope.findFirst({
+  const scope = await db.botProfile.findFirst({
     where: { id: scopeId, account: { runtimeBinding: { id: runtimeBindingId } } },
     select: { id: true, name: true, whatsAppAccountId: true, account: { select: { identityId: true, displayName: true,
       runtimeBinding: { select: { displayName: true } } } } }
   });
-  if (!scope) throw Object.assign(new Error('These Shared Settings are unavailable for the selected bot.'), { statusCode: 404 });
+  if (!scope) throw Object.assign(new Error('This Bot Profile is unavailable for the selected bot.'), { statusCode: 404 });
   const { identityId, displayName, runtimeBinding } = scope.account;
   const profile = identityId && await db.assistantScopePersonality.findUnique({
     where: { botIdentityId_scopeId: { botIdentityId: identityId, scopeId } },
@@ -160,7 +160,7 @@ export class AssistantPersonalityService {
         const state = await readState(tx, context);
         checkTarget(state, change);
         const key = { botIdentityId: change.botIdentityId, scopeId: context.scopeId };
-        const scope = await tx.scope.findUniqueOrThrow({ where: { id: context.scopeId }, select: { whatsAppAccountId: true } });
+        const scope = await tx.botProfile.findUniqueOrThrow({ where: { id: context.scopeId }, select: { whatsAppAccountId: true } });
         const conversation = conversationSetting(scope.whatsAppAccountId, key.scopeId, key.botIdentityId);
         const conversationWhere = { whatsAppAccountId_key: conversation };
         const setConversation = async (profileId: string, fromHistory: boolean) => {
@@ -176,7 +176,7 @@ export class AssistantPersonalityService {
           const routeChanged = config.mode !== current?.config.mode || config.localAccountId !== current?.config.localAccountId ||
             config.cloudAccountId !== current?.config.cloudAccountId;
           if (config.mode === 'hybrid' && routeChanged && !change.confirmCloud) {
-            throw Object.assign(new Error('Confirm external processing for these Shared Settings.'), { statusCode: 400 });
+            throw Object.assign(new Error('Confirm external processing for this Bot Profile.'), { statusCode: 400 });
           }
           if (config.mode !== 'deterministic' && routeChanged) {
             const accounts = await humourAccountOptions(tx);

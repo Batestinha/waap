@@ -8,7 +8,7 @@ function db(transfers: Array<{ from: string; to: string; at: Date }>, ownedNow: 
   return {
     scopeAccountTransfer: { findMany: vi.fn(async () => transfers.map((transfer) => ({
       fromBindingId: transfer.from, toBindingId: transfer.to, fromAccountId: `acct-${transfer.from}`, appliedAt: transfer.at }))) },
-    scope: { groupBy: vi.fn(async ({ where }: { where: { whatsAppAccountId: { in: string[] } } }) =>
+    botProfile: { groupBy: vi.fn(async ({ where }: { where: { whatsAppAccountId: { in: string[] } } }) =>
       where.whatsAppAccountId.in.map((account) => ({ whatsAppAccountId: account, _count: { _all: ownedNow[account.replace('acct-', '')] ?? 0 } }))) },
     runtimeBinding: { findMany: vi.fn(async () => []) }
   };
@@ -161,13 +161,13 @@ describe('archive scope segments (a community moved away and back keeps its hist
     const fake = {
       scopeAccountTransfer: { findMany: vi.fn(async () => transfers) },
       // GIZ keeps other communities, so it never succeeds as a whole bot.
-      scope: {
+      botProfile: {
         groupBy: vi.fn(async ({ where }: { where: { whatsAppAccountId: { in: string[] } } }) =>
           where.whatsAppAccountId.in.map((account) => ({ whatsAppAccountId: account, _count: { _all: account === 'acct-giz' ? 4 : 1 } }))),
         findMany: vi.fn(async () => [{ id: 'tm' }])
       },
       runtimeBinding: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => ({ whatsAppAccountId: 'acct-mag' })) },
-      scopeGroup: { findMany: vi.fn(async () => [{ group: { chatId: 'principal@g.us' } }, { group: { chatId: 'principal@g.us' } }, { group: { chatId: 'x@c.us' } }]) },
+      chatProfile: { findMany: vi.fn(async () => [{ group: { chatId: 'principal@g.us' } }, { group: { chatId: 'principal@g.us' } }, { group: { chatId: 'x@c.us' } }]) },
       botSetting: { findUnique: vi.fn(async () => null) },
       waChat: { findMany: vi.fn(async () => []) }
     };

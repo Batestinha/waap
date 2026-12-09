@@ -5,7 +5,7 @@ import { PluginConsoleGroupDirectory } from '../../../src/platform/operatorConso
 
 it('counts what a native history share could carry only for a group the scope covers, for a member joining now', async () => {
   const db = {
-    scope: {
+    botProfile: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
         where.whatsAppAccountId === 'account-fixture' && where.id === 'scope-root' ? { id: 'scope-root', parentScopeId: null } : null),
       findMany: vi.fn(async () => [])

@@ -22,7 +22,7 @@ export interface ArchiveLineageSegment {
   until?: Date | undefined;
 }
 
-type Db = Pick<PrismaClient, 'scopeAccountTransfer' | 'runtimeBinding' | 'scope'>;
+type Db = Pick<PrismaClient, 'scopeAccountTransfer' | 'runtimeBinding' | 'botProfile'>;
 
 /**
  * One community's group history while another bot owned it (12-01: T&M went MAG → GIZ → MAG; GIZ kept other
@@ -46,7 +46,7 @@ export async function archiveLineage(db: Db, runtimeBindingId: string): Promise<
   });
   if (!transfers.length) return [{ runtimeBindingId }];
   const sources = [...new Set(transfers.map((transfer) => transfer.fromAccountId))];
-  const owned = await db.scope.groupBy({
+  const owned = await db.botProfile.groupBy({
     by: ['whatsAppAccountId'],
     where: { whatsAppAccountId: { in: sources }, kind: { not: 'GLOBAL' } },
     _count: { _all: true }
@@ -121,10 +121,10 @@ const covers = (segments: readonly ArchiveLineageSegment[], bindingId: string, f
     (!segment.from || (from && from >= segment.from)) && (!segment.until || (until && until <= segment.until)));
 
 /** Who owned each of the anchor's communities when, from the applied transfers; periods the lineage misses. */
-async function scopeSegments(db: Db & Pick<PrismaClient, 'scopeGroup'>, anchor: string, segments: readonly ArchiveLineageSegment[]): Promise<ArchiveScopeSegment[]> {
+async function scopeSegments(db: Db & Pick<PrismaClient, 'chatProfile'>, anchor: string, segments: readonly ArchiveLineageSegment[]): Promise<ArchiveScopeSegment[]> {
   const binding = await db.runtimeBinding.findUnique({ where: { id: anchor }, select: { whatsAppAccountId: true } });
   if (!binding) return [];
-  const scopes = await db.scope.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'GLOBAL' } }, select: { id: true } });
+  const scopes = await db.botProfile.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'GLOBAL' } }, select: { id: true } });
   if (!scopes.length) return [];
   const transfers = await db.scopeAccountTransfer.findMany({
     where: { status: 'applied', appliedAt: { not: null }, scopeId: { in: scopes.map((scope) => scope.id) } },
@@ -141,7 +141,7 @@ async function scopeSegments(db: Db & Pick<PrismaClient, 'scopeGroup'>, anchor: 
     ];
     const others = owners.filter((owner) => owner.bindingId !== anchor && !covers(segments, owner.bindingId, owner.from, owner.until));
     if (!others.length) continue;
-    const links = await db.scopeGroup.findMany({ where: { scopeId: scope.id }, select: { group: { select: { chatId: true } } } });
+    const links = await db.chatProfile.findMany({ where: { botProfileId: scope.id }, select: { group: { select: { chatId: true } } } });
     const chatIds = [...new Set(links.map((link) => link.group.chatId).filter((chatId) => chatId.endsWith('@g.us')))];
     if (!chatIds.length) continue;
     for (const owner of others) result.push({ runtimeBindingId: owner.bindingId, chatIds, from: owner.from, until: owner.until });
@@ -197,7 +197,7 @@ export function hiddenPrivateChats(ranked: readonly string[], identities: Readon
   });
 }
 
-export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'waChat' | 'scopeGroup'> & Partial<Pick<PrismaClient, '$queryRaw'>>, runtimeBindingId: string, perspective: 'crew' | 'account' = 'crew'): Promise<ArchiveView> {
+export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'waChat' | 'chatProfile'> & Partial<Pick<PrismaClient, '$queryRaw'>>, runtimeBindingId: string, perspective: 'crew' | 'account' = 'crew'): Promise<ArchiveView> {
   const membership = crewRoleOf(await readCrews(db), runtimeBindingId);
   const anchor = membership ? membership.crew.employerBindingId : runtimeBindingId;
   const segments = await archiveLineage(db, anchor);

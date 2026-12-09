@@ -497,7 +497,7 @@ export class CommandGuard {
       if (context.scopeId) {
         return { scopeId: context.scopeId };
       }
-      const globalScope = await this.db.scope.findFirst({
+      const globalScope = await this.db.botProfile.findFirst({
         where: { whatsAppAccountId: this.whatsAppAccountId, kind: 'GLOBAL', name: 'Global' }
       });
       return { scopeId: globalScope?.id };
@@ -510,7 +510,7 @@ export class CommandGuard {
         ? resolvedScopes[0]
         : undefined;
     if (!context.scopeId && resolvedScopes.length > 1) {
-      const scopeModel = this.db.scope as PrismaClient['scope'] | undefined;
+      const scopeModel = this.db.botProfile as PrismaClient['botProfile'] | undefined;
       const scopeNames = scopeModel?.findMany
         ? await scopeModel.findMany({
             where: {
@@ -554,16 +554,16 @@ export class CommandGuard {
     const reach = await this.reach.reachFor(identityId, pluginId);
     const targets: PrivateManagedTarget[] = [];
     for (const row of reach) {
-      const scope = await this.db.scope.findFirst({
+      const scope = await this.db.botProfile.findFirst({
         where: { id: row.scopeId, whatsAppAccountId: this.whatsAppAccountId },
-        select: { id: true, name: true, groups: {
+        select: { id: true, name: true, chats: {
           where: { group: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: 'ENROLLED' } },
           orderBy: { groupId: 'asc' },
           select: { group: { select: { id: true, chatId: true } } }
         } }
       });
       if (!scope || !await this.isPluginEnabled(pluginId, scope.id)) continue;
-      const groups = scope.groups.map((link) => link.group);
+      const groups = scope.chats.map((link) => link.group);
       const group = row.allowedGroupIds.map((id) => groups.find((candidate) => candidate.id === id)).find(Boolean) ?? groups[0];
       if (!group) continue;
       targets.push({ id: scope.id, scopeId: scope.id, displayName: scope.name, matchNames: [scope.name],
@@ -692,8 +692,8 @@ export class CommandGuard {
       where: {
         pluginId,
         enabled: true,
-        scopeId: { in: scopeIds },
-        scope: { whatsAppAccountId: this.whatsAppAccountId }
+        botProfileId: { in: scopeIds },
+        botProfile: { whatsAppAccountId: this.whatsAppAccountId }
       }
     });
     return Boolean(plugin);

@@ -28,7 +28,7 @@ describe('PluginScopeResolver', () => {
           return null;
         })
       },
-      scope: {
+      botProfile: {
         findMany: vi.fn(async () => [
           { id: 'child-scope', name: 'Subgroup', kind: 'GROUP', memberCollection: false },
           { id: 'community-scope', name: 'Community', kind: 'GROUP_BUNDLE', memberCollection: true }
@@ -49,7 +49,7 @@ describe('PluginScopeResolver', () => {
           };
         })
       },
-      scopeGroup: {
+      chatProfile: {
         findMany: vi.fn(async ({ where }: {
           where: { scopeId?: string; groupId?: string };
         }) =>
@@ -127,7 +127,7 @@ describe('PluginScopeResolver', () => {
           return null;
         })
       },
-      scope: {
+      botProfile: {
         findFirst: vi.fn(async ({ where }: { where: { id: string } }) => {
           const parentScopeIdById: Record<string, string | null> = {
             'global-scope': null,
@@ -144,7 +144,7 @@ describe('PluginScopeResolver', () => {
           };
         })
       },
-      scopeGroup: {
+      chatProfile: {
         findMany: vi.fn(async () => [])
       }
     };

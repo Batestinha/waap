@@ -57,7 +57,7 @@ export function createPluginConsoleArchive(input: PluginConsoleArchiveDependenci
           ? await input.archive.summarizeMessageTypes({ chatId: group.chatId, ...(since ? { since } : {}), includeExpired: false })
           : { messageCount: 0, messageTypeCounts: {}, placeholderMessageTypeCounts: {} };
         result.push({ chatId: group.chatId, displayName: group.displayName, groupId: group.id,
-          scopes: group.scopes.map(link => ({ id: link.scope.id, name: link.scope.name, kind: link.scope.kind })),
+          scopes: group.chatProfiles.map(link => ({ id: link.botProfile.id, name: link.botProfile.name, kind: link.botProfile.kind })),
           inheritedFromCommunity: Boolean(group.communityMetadata?.linkedParentChatId && group.communityMetadata.linkedParentChatId !== group.chatId),
           archivedMessageCount, firstMessageAt: summary?.firstMessageAt ?? null, lastMessageAt: summary?.lastMessageAt ?? null, deliverySummary });
       }
@@ -70,14 +70,14 @@ export function createPluginConsoleArchive(input: PluginConsoleArchiveDependenci
     async countNativeHistory(scopeId, chatId) {
       const groups = await coveredGroups(scopeId);
       if (!groups.some(group => group.chatId === chatId)) {
-        throw Object.assign(new Error(`Managed group ${chatId} is not covered by Shared Settings ${scopeId}.`), { statusCode: 404 });
+        throw Object.assign(new Error(`Managed group ${chatId} is not covered by a Bot Profile ${scopeId}.`), { statusCode: 404 });
       }
       return countArchivedGroupHistory(input.archive, chatId, new Date());
     },
     async exportChatSet(request) {
       const groups = await coveredGroups(request.scopeId);
       if (!groups.some(group => group.chatId === request.chatId)) {
-        throw Object.assign(new Error(`Managed group ${request.chatId} is not covered by Shared Settings ${request.scopeId}.`), { statusCode: 404 });
+        throw Object.assign(new Error(`Managed group ${request.chatId} is not covered by a Bot Profile ${request.scopeId}.`), { statusCode: 404 });
       }
       if (request.maxBytes !== undefined && (!Number.isSafeInteger(request.maxBytes) || request.maxBytes <= 0)) {
         throw Object.assign(new Error('Archive size limit must be a positive integer.'), { statusCode: 400 });

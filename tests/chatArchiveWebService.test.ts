@@ -17,7 +17,7 @@ function harness(
   const db = {
     federatedSubjectLink: { findFirst: vi.fn(async () => actor as typeof actor | null), findMany: vi.fn(async () => [{ identityId: 'identity', identity: { wid: '111@c.us', aliases: [{ wid: 'own@lid' }] } }]) },
     waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity', wid: '111@c.us', aliases: [{ wid: 'own@lid' }] })) },
-    scope: { findMany: vi.fn(async () => [{ id: 'scope', name: 'Community' }]) },
+    botProfile: { findMany: vi.fn(async () => [{ id: 'scope', name: 'Community' }]) },
     waChatArchiveScopeLink: { findMany: vi.fn(async () => access.windows ?? [{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]) },
     groupRegistry: { findMany: vi.fn(async () => access.groups ?? []) },
     waChat: { findMany: vi.fn(async () => [] as Array<Record<string, unknown>>), findFirst: vi.fn(async () => ({ id: 'retired', chatId: 'retired@g.us', context: 'GROUP', displayName: 'Old chat', group: null })) },
@@ -227,7 +227,7 @@ describe('archive web service authorization', () => {
     expect(await service.read(envelope)).toMatchObject({ body: { scopes: [{ id: 'scope' }] } });
     expect(membership).not.toHaveBeenCalled();
     expect(db.federatedSubjectLink.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ identityId: { in: ['identity'] } }) }));
-    expect(JSON.stringify(db.scope.findMany.mock.calls)).not.toContain('accessRecords');
+    expect(JSON.stringify(db.botProfile.findMany.mock.calls)).not.toContain('accessRecords');
     for (const authorization of [ { ...envelope.authorization, installationId: 'other' },
       { ...envelope.authorization, expiresAt: '2000-01-01T00:00:00Z' } ]) {
       await expect(service.read({ ...envelope, authorization })).rejects.toMatchObject({ statusCode: 503 });
@@ -251,7 +251,7 @@ describe('archive web service authorization', () => {
       body: { scopes: [{ id: 'scope' }], personal: { available: false } }
     });
     expect(membership).not.toHaveBeenCalled();
-    expect(JSON.stringify(db.scope.findMany.mock.calls)).not.toContain('accessRecords');
+    expect(JSON.stringify(db.botProfile.findMany.mock.calls)).not.toContain('accessRecords');
   });
   it('requires fresh exact membership for hidden community subgroup windows', async () => {
     const now = new Date('2026-10-01T12:00:00.000Z');
@@ -538,7 +538,7 @@ describe('archive web service authorization', () => {
       issuer: actor.issuer, subject: actor.subject,
       OR: [{ accountId: actor.topomareUserId }, { topomareUserId: actor.topomareUserId }],
       revokedAt: null, verifiedAt: expect.any(Object) }) }));
-    expect(db.scope.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: ['scope'] }, whatsAppAccountId: 'account', kind: { not: 'GLOBAL' }, pluginInstances: { some: { pluginId: 'official.chat-archive', enabled: true } } }) }));
+    expect(db.botProfile.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: ['scope'] }, whatsAppAccountId: 'account', kind: { not: 'GLOBAL' }, pluginInstances: { some: { pluginId: 'official.chat-archive', enabled: true } } }) }));
   });
   it('rejects stale persisted membership when the current participant snapshot removes the actor', async () => {
     const { service } = harness(async () => ['different-identity']);

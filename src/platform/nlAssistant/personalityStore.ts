@@ -94,9 +94,9 @@ export class AssistantPersonalityStore {
     if (!botIdentityId || botIdentityId !== this.ownIdentity()) return;
     // Read the same direct scope values shown by the console. Per-member overrides
     // and parent scopes cannot silently change this bot's presentation here.
-    const scope = await this.db.scope.findFirst({
+    const scope = await this.db.botProfile.findFirst({
       where: { id: scopeId, whatsAppAccountId: this.account, account: { identityId: botIdentityId },
-        groups: { some: { group: { ...this.audienceGroup(audience), runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } } } },
+        chats: { some: { group: { ...this.audienceGroup(audience), runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } } } },
       select: { name: true, assistantPersonalities: { where: { botIdentityId, mode: 'ACTIVE' }, select: { summary: true } },
         pluginInstances: { where: { pluginId: 'official.nl-assistant' }, select: { configJson: true } } }
     });
@@ -114,7 +114,7 @@ export class AssistantPersonalityStore {
     if (key.botIdentityId !== this.ownIdentity()) return;
     const row = await this.db.assistantScopePersonality.findFirst({
       where: { scopeId: key.scopeId, botIdentityId: key.botIdentityId, scope: { whatsAppAccountId: this.account, account: { identityId: key.botIdentityId },
-        groups: { some: { group: { ...group, runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } } } } },
+        chats: { some: { group: { ...group, runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' } } } } },
       select: { id: true, generation: true, mode: true, summary: true }
     });
     if (row) return { ...row, summary: practiceSummary(row.summary) };
@@ -123,7 +123,7 @@ export class AssistantPersonalityStore {
   async configure(a: PersonalityAddress, mode: LearningMode | 'FORGET'): Promise<boolean> {
     if (a.botIdentityId !== this.ownIdentity()) return false;
     return this.db.$transaction(async tx => {
-      if (!await tx.scopeGroup.findFirst({ where: this.link(a), select: { id: true } })) return false;
+      if (!await tx.chatProfile.findFirst({ where: this.link(a), select: { id: true } })) return false;
       await setPersonalityMode(tx, { botIdentityId: a.botIdentityId, scopeId: a.scopeId }, mode);
       return true;
     });
@@ -181,7 +181,7 @@ export class AssistantPersonalityStore {
     await this.db.$transaction(async tx => {
       const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantScopePersonality"
         WHERE id = ${room.id} AND generation = ${room.generation} AND mode <> 'PAUSED' FOR UPDATE`;
-      if (!locked || a.botIdentityId !== this.ownIdentity() || !await tx.scopeGroup.findFirst({ where: this.link(a), select: { id: true } })) return;
+      if (!locked || a.botIdentityId !== this.ownIdentity() || !await tx.chatProfile.findFirst({ where: this.link(a), select: { id: true } })) return;
       const vote = await tx.assistantScopeEvidence.findUnique({ where });
       if (!vote?.seededAt || !vote.practice || !newerFeedback(change, vote)) return;
       await tx.assistantScopeEvidence.update({ where, data: { weight: removed ? 0 : emoji === '👎' ? -1 : 1, seedBatchId: null, occurredAt: at,
@@ -207,7 +207,7 @@ export class AssistantPersonalityStore {
         const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantScopePersonality" WHERE id = ${room.id}
           AND generation = ${room.generation} AND mode <> 'PAUSED' FOR UPDATE`;
         if (!locked || a.botIdentityId !== this.ownIdentity()) return;
-        if (!await tx.scopeGroup.findFirst({ where: this.link(a), select: { id: true } })) return;
+        if (!await tx.chatProfile.findFirst({ where: this.link(a), select: { id: true } })) return;
         const previous = await tx.assistantScopeEvidence.findUnique({ where });
         if (!newerFeedback(feedback, previous)) return;
         const vote = { memberKey: feedback.memberKey, practice: signal?.practice.toLowerCase() ?? (previous?.seededAt ? previous.practice : ''), weight: signal?.weight ?? 0, occurredAt: new Date(feedback.occurredAt),

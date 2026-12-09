@@ -342,7 +342,7 @@ function resolverFixture(
 ) {
   const byChatId = new Map(groups.map((candidate) => [candidate.chatId, candidate]));
   const db = {
-    scope: {
+    botProfile: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
         const name = scopeNames.get(where.id);
         return name ? { name } : null;

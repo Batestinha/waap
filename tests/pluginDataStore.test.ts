@@ -68,7 +68,7 @@ describe('PluginDataStore list', () => {
     const findScopes = vi.fn(async () => [{ id: 'scope-owned-a' }, { id: 'scope-owned-b' }]);
     const findMany = vi.fn(async () => []);
     const store = new PrismaPluginDataStore('official.example-a', {
-      scope: { findMany: findScopes },
+      botProfile: { findMany: findScopes },
       pluginDataRecord: { findMany }
     } as never, { whatsAppAccountId: 'account-a' });
 

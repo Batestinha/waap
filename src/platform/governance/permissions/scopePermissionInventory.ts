@@ -35,7 +35,7 @@ export async function scopePermissionInventory(db: PrismaClient, input: {
       where: { runtimeBindings: { some: { id: runtimeBindingId } } }, select: { wid: true }
     }),
     db.pluginInstance.findMany({
-      where: { scopeId: { in: scopeIds }, scope: { whatsAppAccountId } },
+      where: { botProfileId: { in: scopeIds }, botProfile: { whatsAppAccountId } },
       select: { pluginId: true, enabled: true }
     }),
     db.groupRegistry.findMany({

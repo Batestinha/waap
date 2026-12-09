@@ -214,8 +214,8 @@ export class PolicyEngine {
       where: {
         pluginId,
         enabled: true,
-        scopeId: { in: scopeIds },
-        scope: { whatsAppAccountId: this.whatsAppAccountId }
+        botProfileId: { in: scopeIds },
+        botProfile: { whatsAppAccountId: this.whatsAppAccountId }
       }
     });
   }

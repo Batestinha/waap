@@ -245,7 +245,7 @@ async function readPostgresSnapshot(db: PrismaClient): Promise<PostgresSnapshot>
         select: { id: true, identityId: true },
         orderBy: { id: 'asc' }
       }),
-      tx.scope.findMany({
+      tx.botProfile.findMany({
         select: { id: true, whatsAppAccountId: true, parentScopeId: true, kind: true },
         orderBy: { id: 'asc' }
       }),
@@ -283,11 +283,11 @@ async function readPostgresSnapshot(db: PrismaClient): Promise<PostgresSnapshot>
         select: {
           whatsAppAccountId: true,
           identityId: true,
-          scopeId: true,
+          botProfileId: true,
           configJson: true
         },
         orderBy: [{ whatsAppAccountId: 'asc' }, { identityId: 'asc' }, { id: 'asc' }]
-      })
+      }).then((rows) => rows.map(({ botProfileId, ...row }) => ({ ...row, scopeId: botProfileId })))
     ]);
     return {
       identities,

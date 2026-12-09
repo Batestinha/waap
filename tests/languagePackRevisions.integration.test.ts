@@ -19,8 +19,8 @@ describe.skipIf(!url)('durable pack revisions on PostgreSQL', () => {
       defaultMessages: { 'fixture.seed.first': 'First', 'fixture.seed.second': 'Second' } };
     try {
       await db.whatsAppAccount.createMany({ data: [{ id: account }, { id: foreign }] });
-      await db.scope.create({ data: { id: parent, name: 'Parent', kind: 'GROUP_BUNDLE', whatsAppAccountId: account } });
-      await db.scope.create({ data: { id: child, name: 'Child', kind: 'SINGLE_GROUP', whatsAppAccountId: account, parentScopeId: parent } });
+      await db.botProfile.create({ data: { id: parent, name: 'Parent', kind: 'GROUP_BUNDLE', whatsAppAccountId: account } });
+      await db.botProfile.create({ data: { id: child, name: 'Child', kind: 'SINGLE_GROUP', whatsAppAccountId: account, parentScopeId: parent } });
       for (const [owner, scopeId, value] of [[account,'global','global'],[account,parent,'parent'],[account,child,'child'],[foreign,'global','foreign']] as const) {
         await db.languagePackInstallation.create({ data: { whatsAppAccountId: owner, scopeKind: scopeId === 'global' ? 'GLOBAL' : 'SCOPE', scopeId,
           packId: 'fixture', version: '1', locale: 'pt-PT', displayName: 'Português', manifestJson: {},

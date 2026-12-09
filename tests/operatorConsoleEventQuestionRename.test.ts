@@ -560,7 +560,7 @@ async function renameFixture() {
         envFile: null
       }))
     },
-    scope: {
+    botProfile: {
       findFirst: vi.fn(async () => ({ id: 'scope-1', whatsAppAccountId: 'account-1', parentScopeId: null, timezone: 'UTC' }))
     },
     pluginInstance: {

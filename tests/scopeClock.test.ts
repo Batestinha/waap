@@ -18,7 +18,7 @@ function harness() {
   ];
   const instances = [{ pluginId: 'example.glasshouse', scopeId: 'child', enabled: true, configJson: { local: { zone: 'invalid legacy timezone' }, value: 7 } }];
   const db = {
-    scope: {
+    botProfile: {
       findFirst: vi.fn(async ({ where }: any) => scopes.find((scope) => scope.id === where.id && scope.whatsAppAccountId === where.whatsAppAccountId) ?? null),
       findUnique: vi.fn(async ({ where }: any) => scopes.find((scope) => scope.id === where.id) ?? null),
       updateMany: vi.fn(async ({ where, data }: any) => {

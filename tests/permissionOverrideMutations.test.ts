@@ -437,7 +437,7 @@ function permissionOverrideDb() {
     permission: {
       findUnique: vi.fn(async ({ where }: { where: { action: string } }) => permissions.get(where.action) ?? null)
     },
-    scope: {
+    botProfile: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
         scopes.get(where.id) ?? null
       ),

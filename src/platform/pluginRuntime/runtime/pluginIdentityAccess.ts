@@ -35,17 +35,17 @@ export class AccountPluginIdentityAccess implements PluginIdentityAccess {
     const found = new Map<string, PluginIdentityScopeMembership>();
     for (const group of groups.values()) {
       for (const resolved of await this.scopes.resolveGroupScopes(group.chatId)) {
-        const scope = await this.db.scope.findFirst({
+        const scope = await this.db.botProfile.findFirst({
           where: { id: resolved.scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { name: true }
         });
         if (!scope) continue;
         const lineage = await this.scopes.resolveEffectiveScopeIds(resolved.scopeId);
         const instances = await this.db.pluginInstance.findMany({
-          where: { pluginId: this.pluginId, enabled: true, scopeId: { in: lineage }, scope: { whatsAppAccountId: this.whatsAppAccountId } },
-          select: { scopeId: true, configJson: true }
+          where: { pluginId: this.pluginId, enabled: true, botProfileId: { in: lineage }, botProfile: { whatsAppAccountId: this.whatsAppAccountId } },
+          select: { botProfileId: true, configJson: true }
         });
         if (!instances.length) continue;
-        const byScope = new Map(instances.map(instance => [instance.scopeId, instance.configJson]));
+        const byScope = new Map(instances.map(instance => [instance.botProfileId, instance.configJson]));
         const enabledConfigLayers = lineage.flatMap(scopeId => {
           const config = byScope.get(scopeId);
           return config && typeof config === 'object' && !Array.isArray(config) ? [config as Record<string, unknown>] : [];

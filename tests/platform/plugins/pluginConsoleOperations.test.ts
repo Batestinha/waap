@@ -103,7 +103,7 @@ function capabilityFixture(access: 'read' | 'mutation' = 'mutation', authorizati
   };
   const updatedAt = new Date('2026-09-12T12:00:00Z');
   const db = {
-    scope: { findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
+    botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
       where.id === 'owned-scope' && where.whatsAppAccountId === 'account-fixture'
         ? { id: where.id, whatsAppAccountId: where.whatsAppAccountId, parentScopeId: null, timezone: 'Europe/Lisbon' } : null) },
     pluginInstance: {

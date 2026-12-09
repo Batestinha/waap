@@ -48,7 +48,7 @@ describe('plugin configuration migrations', () => {
     const source = { messages: { mentionEligible: false, publication: 'Custom prose' } };
     const tx = {
       pluginDataRecord: { findFirst: vi.fn(async () => backup ? { id: 'backup' } : null), create: vi.fn(async (input: any) => { backup = input.data; }) },
-      scope: { findMany: vi.fn(async () => [{ id: 'scope-a', parentScopeId: null }]) },
+      botProfile: { findMany: vi.fn(async () => [{ id: 'scope-a', parentScopeId: null }]) },
       pluginInstance: { findMany: vi.fn(async () => [{ id: 'instance-a', scopeId: 'scope-a', configJson: source }]), update: vi.fn() },
       pluginIdentityConfig: { findMany: vi.fn(async () => []) },
       languagePackInstallation: { findMany: vi.fn(async () => []) }
@@ -59,7 +59,7 @@ describe('plugin configuration migrations', () => {
     expect(await migrate('messages-v2', transform)).toMatchObject({ changed: 1 });
     expect(backup.valueJson.layers[0].config.messages.publication).toBe('Custom prose');
     expect(source.messages.publication).toBe('Custom prose');
-    expect(tx.scope.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { whatsAppAccountId: 'account-a' } }));
+    expect(tx.botProfile.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { whatsAppAccountId: 'account-a' } }));
     expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable', timeout: 30000 });
     expect(await migrate('messages-v2', transform)).toMatchObject({ changed: 0 });
     expect(transform).toHaveBeenCalledTimes(1);

@@ -17,7 +17,7 @@ describe('PrismaAssistantQuotaStore', () => {
     };
     const querySql: string[] = [];
     const db = {
-      scope: {
+      botProfile: {
         findUnique: vi.fn(async () => ({ whatsAppAccountId: 'profile-1' }))
       },
       whatsAppSession: {

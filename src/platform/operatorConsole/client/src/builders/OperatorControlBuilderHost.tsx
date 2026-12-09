@@ -273,7 +273,7 @@ export function DesiredPermissionSelector(props: DesiredPermissionSelectorProps)
       title: `Apply ${props.subjectLabel.toLowerCase()}`,
       content: previousAction
         ? `Replace explicit ALLOW overrides for ${props.action} with the ${selection.length} selected identities and atomically clear overrides for ${previousAction}?`
-        : `Apply ${selection.length} explicit grants for ${props.action}? Access through these Shared Settings and assigned roles remains active.`,
+        : `Apply ${selection.length} explicit grants for ${props.action}? Access through this Bot Profile and assigned roles remains active.`,
       okButtonProps: { danger: true, loading: saving },
       onCancel: () => {
         setDraftSelection(currentSelection);
@@ -378,7 +378,7 @@ export function DesiredPermissionSelector(props: DesiredPermissionSelectorProps)
       {!selectableAccounts.length ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={props.inventoryLoading ? 'Loading accounts' : 'No WhatsApp accounts with canonical identities found in these Shared Settings'}
+          description={props.inventoryLoading ? 'Loading accounts' : 'No WhatsApp accounts with canonical identities found in this Bot Profile'}
         />
       ) : null}
     </Space>
@@ -408,7 +408,7 @@ function EffectiveScopeMembershipToggle(props: {
     modal.confirm({
       title: `${nextValue ? 'Enable' : 'Disable'} access through group membership?`,
       content: nextValue
-        ? 'Give access to current members of the groups covered by these Shared Settings. Access follows changes in group membership.'
+        ? 'Give access to current members of the groups covered by this Bot Profile. Access follows changes in group membership.'
         : 'Only explicit grants and other applicable permissions will continue to grant access.',
       okText: nextValue ? 'Enable access' : 'Disable access',
       okButtonProps: { danger: true },

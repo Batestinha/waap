@@ -315,9 +315,9 @@ export class IdentityAccessService {
           is: {
             runtimeBindingId: this.runtimeBindingId,
             enrollmentStatus: EnrollmentStatus.ENROLLED,
-            scopes: {
+            chatProfiles: {
               some: {
-                scope: { whatsAppAccountId: this.whatsAppAccountId }
+                botProfile: { whatsAppAccountId: this.whatsAppAccountId }
               }
             }
           }
@@ -336,7 +336,7 @@ export class IdentityAccessService {
   }): Promise<void> {
     const group = await this.db.groupRegistry.findUnique({
       where: this.groupChatWhere(input.chatId),
-      include: { scopes: true }
+      include: { chatProfiles: true }
     });
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
       return;
@@ -352,8 +352,8 @@ export class IdentityAccessService {
     const sourceKind =
       input.isAdmin || input.isSuperAdmin ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : KnownAccessSourceKind.MANAGED_GROUP_MEMBER;
     const plane = input.isAdmin || input.isSuperAdmin ? KnownAccessPlane.GROUP_ADMIN : KnownAccessPlane.GROUP_MEMBER;
-    const scopeIds = group.scopes.length > 0
-      ? uniqueStrings(group.scopes.map((scope) => scope.scopeId))
+    const scopeIds = group.chatProfiles.length > 0
+      ? uniqueStrings(group.chatProfiles.map((scope) => scope.botProfileId))
       : [undefined];
     for (const scopeId of scopeIds) {
       const existing = await this.db.identityAccessRecord.findFirst({
@@ -396,15 +396,15 @@ export class IdentityAccessService {
   async syncManagedGroupParticipants(chatId: string, participants: GroupParticipant[], source?: IdentityAddressSource): Promise<number> {
     const group = await this.db.groupRegistry.findUnique({
       where: this.groupChatWhere(chatId),
-      include: { scopes: true }
+      include: { chatProfiles: true }
     });
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
       return 0;
     }
 
     const now = new Date();
-    const scopeIds = group.scopes.length > 0
-      ? uniqueStrings(group.scopes.map((scope) => scope.scopeId))
+    const scopeIds = group.chatProfiles.length > 0
+      ? uniqueStrings(group.chatProfiles.map((scope) => scope.botProfileId))
       : [undefined];
     const identityAddresses = source ? new IdentityAddressService(this.db) : this.identityAddresses;
     if (source) identityAddresses.bindSource(source);

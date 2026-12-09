@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PrismaClient, ScopeKind } from '@prisma/client';
+import type { PrismaClient, BotProfileKind } from '@prisma/client';
 import { resolveWorkspaceOtpMessageSettings } from '../src/platform/integrations/topomareMfaWhatsapp/messageSettings';
 
-function setup(scopes: Array<{ id: string; kind: ScopeKind }>, configs: Record<string, Record<string, unknown>>) {
+function setup(scopes: Array<{ id: string; kind: BotProfileKind }>, configs: Record<string, Record<string, unknown>>) {
   const findMany = vi.fn().mockResolvedValue(scopes);
   const resolveConfig = vi.fn(async (_pluginId: string, scopeId: string) => ({ config: { enabled: true, websiteAccountAccess: true, ...configs[scopeId] } }));
   const run = () => resolveWorkspaceOtpMessageSettings({
-    db: { scope: { findMany } } as unknown as Pick<PrismaClient, 'scope'>,
+    db: { botProfile: { findMany } } as unknown as Pick<PrismaClient, 'botProfile'>,
     whatsAppAccountId: 'account-fixture', pluginId: 'official.integration-manager', resolveConfig
   });
   return { run, findMany, resolveConfig };

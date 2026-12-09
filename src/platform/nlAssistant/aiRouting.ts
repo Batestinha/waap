@@ -183,7 +183,7 @@ export async function resolveAssistantScopeLocality(db: PrismaClient | Prisma.Tr
   let current = scopeId ?? null;
   while (current && !seen.has(current) && seen.size < MAX_SCOPE_DEPTH) {
     seen.add(current);
-    const scope = await db.scope.findUnique({
+    const scope = await db.botProfile.findUnique({
       where: { id: current, ...(accountId && { whatsAppAccountId: accountId }) },
       select: { parentScopeId: true, assistantAiPolicy: { select: { locality: true } } }
     });

@@ -11,14 +11,14 @@ export const workspaceOtpMessageSettingsSchema = z.object({
 /** Private OTP delivery belongs to the account, including accounts whose only
  * configured scope is a community. Never pick an arbitrary conflicting scope. */
 export async function resolveWorkspaceOtpMessageSettings(input: {
-  db: Pick<PrismaClient, 'scope'>;
+  db: Pick<PrismaClient, 'botProfile'>;
   whatsAppAccountId: string;
   /** The workspace-registration owner (host.workspace-registration.v1), whose settings hold the OTP texts. */
   pluginId: string;
   resolveConfig(pluginId: string, scopeId: string): Promise<{ config: Record<string, unknown> }>;
 }): Promise<z.infer<typeof workspaceOtpMessageSettingsSchema>> {
   const pluginId = input.pluginId;
-  const scopes = await input.db.scope.findMany({
+  const scopes = await input.db.botProfile.findMany({
     where: { whatsAppAccountId: input.whatsAppAccountId, OR: [
       { kind: 'GLOBAL' },
       { pluginInstances: { some: { pluginId, enabled: true } } }

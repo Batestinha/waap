@@ -1,4 +1,4 @@
-import { EnrollmentStatus, ManagementMode, ScopeKind } from '@prisma/client';
+import { EnrollmentStatus, ManagementMode, BotProfileKind } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { GroupManager } from '../src/platform/governance/groups/groupManager';
 import {
@@ -19,8 +19,8 @@ const root: TopologyCoverageRoot = {
   displayName: 'Ops Community',
   managementMode: ManagementMode.MANAGE,
   attachedScopes: [
-    { id: 'scope-community', name: 'Ops', kind: ScopeKind.GROUP_BUNDLE, memberCollection: true },
-    { id: 'scope-standalone', name: 'Solo', kind: ScopeKind.STANDALONE_GROUP, memberCollection: false }
+    { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE, memberCollection: true },
+    { id: 'scope-standalone', name: 'Solo', kind: BotProfileKind.STANDALONE_GROUP, memberCollection: false }
   ]
 };
 
@@ -95,7 +95,7 @@ function childDb(input: {
     },
     runtimeBinding: { upsert: vi.fn(async () => ({})), findUnique: vi.fn(async () => ({ id: 'test-bot' })) },
     whatsAppAccount: { upsert: vi.fn(async () => ({})), findUnique: vi.fn(async () => ({ id: 'test-bot' })) },
-    scopeGroup: {
+    chatProfile: {
       findMany: vi.fn(async () => input.existingDerived ?? []),
       upsert: vi.fn(async (args: unknown) => {
         writes.push({ op: 'scopeGroup.upsert', args });
@@ -161,7 +161,7 @@ describe('GroupManager coverage writer', () => {
       op: 'groupRegistry.update',
       args: { where: { id: 'child-group' }, data: { enrollmentStatus: EnrollmentStatus.ENROLLED, managementMode: ManagementMode.MANAGE } }
     });
-    expect(db.scopeGroup.upsert).toHaveBeenCalledWith(expect.objectContaining({
+    expect(db.chatProfile.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({ scopeId: 'scope-community', derivedByPluginId: PLUGIN, inheritedFromCommunityGroupId: 'root-group' }),
       update: { inheritedFromCommunityGroupId: 'root-group', derivedByPluginId: PLUGIN }
     }));
@@ -297,8 +297,8 @@ describe('plugin topology coverage provider', () => {
       root: {
         groupId: 'root-group',
         attachedScopes: [
-          { scopeId: 'scope-community', name: 'Ops', collectionKind: ScopeKind.GROUP_BUNDLE },
-          { scopeId: 'scope-standalone', name: 'Solo', collectionKind: ScopeKind.STANDALONE_GROUP }
+          { scopeId: 'scope-community', name: 'Ops', collectionKind: BotProfileKind.GROUP_BUNDLE },
+          { scopeId: 'scope-standalone', name: 'Solo', collectionKind: BotProfileKind.STANDALONE_GROUP }
         ]
       }
     });

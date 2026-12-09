@@ -41,10 +41,10 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const fresh = () => new AssistantPersonalityStore(db, new MemoryPluginEphemeralStore(), id, account.id, () => bot.id);
     const store = fresh();
     async function group(chat: string, scopeId?: string) {
-      const scope = scopeId ?? (await db.scope.create({ data: { kind: 'GROUP_BUNDLE', name: chat, whatsAppAccountId: account.id } })).id;
+      const scope = scopeId ?? (await db.botProfile.create({ data: { kind: 'GROUP_BUNDLE', name: chat, whatsAppAccountId: account.id } })).id;
       const groupWid = chat + '@g.us';
       const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: groupWid, displayName: chat, enrollmentStatus: 'ENROLLED' } });
-      const link = await db.scopeGroup.create({ data: { scopeId: scope, groupId: group.id } });
+      const link = await db.chatProfile.create({ data: { botProfileId: scope, groupId: group.id } });
       return { a: { botIdentityId: bot.id, scopeId: scope, groupWid }, group: group.id, linkId: link.id };
     }
     async function member(groupId: string, scopeId: string) {
@@ -219,7 +219,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const unrelated = await first.group('style-three');
     const member = await first.member(group, a.scopeId);
     await db.pluginInstance.create({ data: {
-      pluginId: 'official.nl-assistant', scopeId: a.scopeId, enabled: true,
+      pluginId: 'official.nl-assistant', botProfileId: a.scopeId, enabled: true,
       configJson: { replyStyle: { tone: 'professional', emoji: 'off', warmth: 'default' } }
     } });
     const style = { tone: 'professional', emoji: 'off' };
@@ -390,7 +390,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await db.waMessageSearchDocument.update({ where: { waMessageId: (await db.waMessage.findUniqueOrThrow({
       where: { runtimeBindingId_waMsgId: { runtimeBindingId: ctx.runtimeBindingId, waMsgId: 'owned' } } })).id }, data: { redactedAt: new Date() } });
     await expect(service.update(ctx, { ...recheck, mode: 'IMPORT', selected: [unverified.id], confirm: true }, actor)).rejects.toMatchObject({ statusCode: 409 });
-    await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', scopeId: a.scopeId, enabled: true, configJson: { replyStyle: { tone: 'professional' } } } });
+    await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', botProfileId: a.scopeId, enabled: true, configJson: { replyStyle: { tone: 'professional' } } } });
     await expect(service.update(ctx, { ...bot, expected: active.expected, mode: 'START_FRESH' }, actor)).rejects.toThrow();
     const reset = await service.update(ctx, { ...bot, expected: active.expected, mode: 'START_FRESH', confirm: true }, actor);
     expect(reset).toMatchObject({ mode: 'ACTIVE', practices: [], imports: [], historyGroupIds: filter.groupIds });
@@ -595,13 +595,13 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
 
     // A scope that keeps AI local never escalates, even in hybrid mode with escalations left.
     await configure({ mode: 'hybrid', cloudAccountId: cloud!.id, dailyRequests: 10, dailyEscalations: 5 }, true);
-    await db.assistantScopeAiPolicy.create({ data: { scopeId: a.scopeId, locality: 'local-only' } });
+    await db.assistantProfileAiPolicy.create({ data: { botProfileId: a.scopeId, locality: 'local-only' } });
     await addExchange('A agenda da reunião fugiu pela janela.');
     call = await checkArchive();
     let before = providerCalls.length;
     await worker().advance(...call);
     expect(providerCalls.slice(before)).toEqual(['ollama']);
-    await db.assistantScopeAiPolicy.delete({ where: { scopeId: a.scopeId } });
+    await db.assistantProfileAiPolicy.delete({ where: { botProfileId: a.scopeId } });
     await db.assistantHumourCandidate.updateMany({ where: { profileId: expected.id }, data: { nextCheckAt: new Date(0) } });
     before = providerCalls.length;
     await worker().advance(...call);
@@ -618,10 +618,10 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await db.assistantModelAccount.update({ where: { id: local!.id }, data: { enabled: false } });
     expect((await service.state(ctx)).semanticHumour).toMatchObject({ status: 'enabled', cloudReady: true });
     await classifyNext('O teto pediu uma ata para a reunião.', ['openai']);
-    await db.assistantScopeAiPolicy.create({ data: { scopeId: a.scopeId, locality: 'local-only' } });
+    await db.assistantProfileAiPolicy.create({ data: { botProfileId: a.scopeId, locality: 'local-only' } });
     expect((await service.state(ctx)).semanticHumour).toMatchObject({ status: 'unavailable', cloudReady: false });
     await classifyNext('O quadro branco exigiu um advogado.', []);
-    await db.assistantScopeAiPolicy.delete({ where: { scopeId: a.scopeId } });
+    await db.assistantProfileAiPolicy.delete({ where: { botProfileId: a.scopeId } });
 
     await db.assistantModelAccount.update({ where: { id: local!.id }, data: { enabled: true } });
     failLocal = true;
@@ -738,7 +738,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
       .toContainEqual({ use: 'greeting', wording: 'boas', members: 3, days: 4 });
     await db.sensitiveMessageSuppression.create({ data: { runtimeBindingId: ctx.runtimeBindingId, providerMessageId: 'normal-message', purpose: 'test' } });
     expect((await service.evidence(ctx, { ...query, practice: 'conversation|stickers_as_replies' })).entries.every(e => e.kind === 'record')).toBe(true);
-    await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', scopeId: a.scopeId, enabled: true,
+    await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', botProfileId: a.scopeId, enabled: true,
       configJson: { replyStyle: { emoji: 'off' } } } });
     expect(await owner.store.replyStyle(a.scopeId, owner.bot, { groupWid: a.groupWid })).toEqual({ ...applied, stickerUse: 'replies', emoji: 'off' });
     const expected = (await service.state(ctx)).expected;

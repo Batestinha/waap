@@ -68,7 +68,7 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
   }, [phone, selectedScopeId, scopeRows]);
 
   if (!runtimeBindingId) {
-    return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage its Shared Settings." />;
+    return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage its Bot Profiles." />;
   }
 
   return (
@@ -79,10 +79,10 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
           railWidth={320}
           hasDetail={Boolean(phone && selectedScopeId)}
           rail={<>
-            <RailHeader title="Shared Settings" actions={<Button type="primary" size="small" icon={<Plus size={15} />} onClick={() => setScopeActionDrawer('create')}>New</Button>}>
+            <RailHeader title="Bot Profiles" actions={<Button type="primary" size="small" icon={<Plus size={15} />} onClick={() => setScopeActionDrawer('create')}>New</Button>}>
               <span className="m-section-description">Plugins, access, language and archive rules shared by a group of chats.</span>
             </RailHeader>
-            <RailList label="Shared Settings">
+            <RailList label="Bot Profiles">
               <AsyncBoundary state={tree}>
                 {(data) => (
                   <ScopeHierarchy
@@ -98,9 +98,9 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
           detail={selectedScope.id ? <>
             <DetailHeader
               onBack={phone ? () => setSelectedScopeId(null) : undefined}
-              backLabel="Back to Shared Settings"
+              backLabel="Back to Bot Profiles"
               leading={<RowIcon><Settings size={18} /></RowIcon>}
-              title={scopeLabel(selectedScope) || 'Shared Settings entry'}
+              title={scopeLabel(selectedScope) || 'Bot Profile'}
               subtitle={scopeKindLabel(selectedScope.kind)}
               actions={<Space size={4} wrap>
                 <Button icon={<Pencil size={15} />} disabled={!selectedScopeIsRenamable} onClick={() => setScopeActionDrawer('rename')} aria-label="Rename"><span className="m-label">Rename</span></Button>
@@ -122,11 +122,11 @@ export function ScopesPage(props: RoutedPageProps): ReactElement {
                 )}
               </AsyncBoundary>
               {selectedScopeIsDeletable ? <DangerZone>
-                <DangerRow title="Delete these Shared Settings" description="Removes its plugin settings, roles, language and archive rules. Its groups stay in WhatsApp."
+                <DangerRow title="Delete this Bot Profile" description="Removes its plugin settings, roles, language and archive rules. Its groups stay in WhatsApp."
                   action={<Button danger icon={<Trash2 size={15} />} onClick={() => setScopeActionDrawer('delete')}>Delete</Button>} />
               </DangerZone> : null}
             </DetailBody>
-          </> : <EmptyState icon={<Settings size={22} />} title="Choose Shared Settings" description="Each Shared Settings entry holds the plugins, access, language and archive rules for a set of chats." />}
+          </> : <EmptyState icon={<Settings size={22} />} title="Choose a Bot Profile" description="Each Bot Profile holds the plugins, access, language and archive rules for a set of chats." />}
         />
       </div>
       <CreateScopeDrawer open={scopeActionDrawer === 'create'} onClose={() => setScopeActionDrawer(null)} runAction={actions.runAction} onCreated={setSelectedScopeId} />
@@ -175,7 +175,7 @@ function ScopeHierarchy(props: {
   }, [visibleKeySignature]);
 
   if (!props.roots.length) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No Shared Settings entries" />;
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No Bot Profiles" />;
   }
 
   return (
@@ -183,7 +183,7 @@ function ScopeHierarchy(props: {
       <Input.Search
         allowClear
         value={query}
-        placeholder="Find a Shared Settings entry"
+        placeholder="Find a Bot Profile"
         onChange={(event) => setQuery(event.target.value)}
       />
       {treeData.length ? (
@@ -203,7 +203,7 @@ function ScopeHierarchy(props: {
           }}
         />
       ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching Shared Settings entries" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching Bot Profiles" />
       )}
     </Space>
   );
@@ -217,14 +217,14 @@ function CreateScopeDrawer(props: {
 }): ReactElement {
   const [form] = Form.useForm();
   return (
-    <Drawer title="Create Shared Settings" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+    <Drawer title="Create Bot Profile" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
       <Form layout="vertical" form={form} initialValues={{ kind: 'SINGLE_GROUP' }} onFinish={(values) => void props.runAction<{ scopeId?: unknown }>({
         actionId: 'group.newScope',
         body: values,
         confirm: true,
-        confirmTitle: 'Create Shared Settings',
-        confirmContent: `Create Shared Settings named “${values.name}”?`,
-        successMessage: 'Shared Settings created.',
+        confirmTitle: 'Create Bot Profile',
+        confirmContent: `Create a Bot Profile named “${values.name}”?`,
+        successMessage: 'Bot Profile created.',
         onSuccess: (result) => {
           const scopeId = stringValue(asRecord(result).scopeId);
           if (scopeId) {
@@ -236,7 +236,7 @@ function CreateScopeDrawer(props: {
       })}>
         <Form.Item name="kind" label="Kind" rules={[{ required: true }]}><Select options={SCOPE_KINDS.map((value) => ({ value, label: scopeKindLabel(value) }))} /></Form.Item>
         <Form.Item name="name" label="Name" rules={[{ required: true }]}><Input /></Form.Item>
-        <Button type="primary" htmlType="submit" icon={<Plus size={16} />}>Create Shared Settings</Button>
+        <Button type="primary" htmlType="submit" icon={<Plus size={16} />}>Create Bot Profile</Button>
       </Form>
     </Drawer>
   );
@@ -286,23 +286,23 @@ function RenameScopeDrawer(props: {
   }, [form, props.open, scopeId, scopeName]);
 
   return (
-    <Drawer title="Rename Shared Settings" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+    <Drawer title="Rename Bot Profile" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
       {!canRename ? (
         <Alert type="warning" showIcon message="Choose an entry other than the account defaults to rename." />
       ) : (
         <Form<RenameScopeFormValues> layout="vertical" form={form} onFinish={(values) => void props.runAction({
           actionId: 'scope.rename',
           body: { scopeId, name: values.name },
-          successMessage: 'Shared Settings name saved.',
+          successMessage: 'Bot Profile name saved.',
           onSuccess: () => {
             form.resetFields();
             props.onClose();
           }
         })}>
-          <Form.Item label="Shared Settings ID">
+          <Form.Item label="Bot Profile ID">
             <Input value={scopeId} readOnly />
           </Form.Item>
-          <Form.Item name="name" label="Name" rules={[{ required: true, whitespace: true, message: 'Enter a name for these Shared Settings.' }]}>
+          <Form.Item name="name" label="Name" rules={[{ required: true, whitespace: true, message: 'Enter a name for this Bot Profile.' }]}>
             <Input autoFocus />
           </Form.Item>
           <Button
@@ -330,7 +330,7 @@ function DuplicateScopeDrawer(props: {
   const [form] = Form.useForm<DuplicateScopeFormValues>();
   const [options, setOptions] = useState(DEFAULT_DUPLICATE_SCOPE_OPTIONS);
   const sourceScopeId = stringValue(props.source.id);
-  const sourceName = stringValue(props.source.name, sourceScopeId || 'Shared Settings');
+  const sourceName = stringValue(props.source.name, sourceScopeId || 'Bot Profile');
   const sourceKind = stringValue(props.source.kind);
   const parentLabel = [
     stringValue(props.source.parentName),
@@ -362,9 +362,9 @@ function DuplicateScopeDrawer(props: {
         ...values
       },
       confirm: true,
-      confirmTitle: 'Duplicate Shared Settings',
+      confirmTitle: 'Duplicate Bot Profile',
       confirmContent: `Create "${values.name}" from ${scopeLabel(props.source)}? Selected copies: ${selectedSummary}.`,
-      successMessage: 'Shared Settings duplicated.',
+      successMessage: 'Bot Profile duplicated.',
       onSuccess: (result) => {
         const createdScopeId = stringValue(asRecord(asRecord(result).scope).id);
         if (createdScopeId) {
@@ -377,7 +377,7 @@ function DuplicateScopeDrawer(props: {
   };
 
   return (
-    <Drawer title="Duplicate Shared Settings" open={props.open} onClose={props.onClose} width={680} destroyOnClose>
+    <Drawer title="Duplicate Bot Profile" open={props.open} onClose={props.onClose} width={680} destroyOnClose>
       <Form<DuplicateScopeFormValues>
         layout="vertical"
         form={form}
@@ -463,7 +463,7 @@ function DuplicateScopeDrawer(props: {
           icon={<Copy size={16} />}
           disabled={!sourceScopeId || sourceKind === 'GLOBAL'}
         >
-          Duplicate Shared Settings
+          Duplicate Bot Profile
         </Button>
       </Form>
     </Drawer>
@@ -522,7 +522,7 @@ function DeleteScopeDrawer(props: {
   const [form] = Form.useForm<DeleteScopeFormValues>();
   const scopeId = stringValue(props.scope.id);
   const scopeKind = stringValue(props.scope.kind);
-  const scopeName = stringValue(props.scope.name, scopeId || 'Shared Settings');
+  const scopeName = stringValue(props.scope.name, scopeId || 'Bot Profile');
   const confirmationText = stringValue(Form.useWatch('confirmationText', form));
   const canDelete = Boolean(scopeId && scopeKind !== 'GLOBAL');
   useEffect(() => {
@@ -532,14 +532,14 @@ function DeleteScopeDrawer(props: {
   }, [form, props.open, scopeId]);
 
   return (
-    <Drawer title="Delete these Shared Settings" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+    <Drawer title="Delete this Bot Profile" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
       {!canDelete ? (
         <Alert type="warning" showIcon message="The account defaults are required." />
       ) : (
         <Form<DeleteScopeFormValues> layout="vertical" form={form} onFinish={() => void props.runAction({
           actionId: 'scope.delete',
           body: { scopeId, confirm: true },
-          successMessage: 'Shared Settings deleted.',
+          successMessage: 'Bot Profile deleted.',
           validateResult: validateScopeDeleteResult,
           onSuccess: () => {
             form.resetFields();
@@ -583,8 +583,8 @@ function validateScopeDeleteResult(result: unknown): string | null {
   const scopeId = stringValue(record.scopeId, 'the selected entry');
   const blockers = formatScopeDeleteBlockers(asRecord(record.blockers));
   return blockers
-    ? `Shared Settings ${scopeId} could not be deleted. Related data remains: ${blockers}.`
-    : `Shared Settings ${scopeId} could not be deleted.`;
+    ? `Bot Profile ${scopeId} could not be deleted. Related data remains: ${blockers}.`
+    : `Bot Profile ${scopeId} could not be deleted.`;
 }
 
 function formatScopeDeleteBlockers(blockers: JsonRecord): string {
@@ -661,7 +661,7 @@ function scopeKindLabel(kind: unknown): string {
   if (value === 'GLOBAL') return 'Everything';
   if (value === 'GROUP_LIKE') return 'Group';
   const text = value.replace(/_LIKE$/, '').replace(/_/g, ' ').toLowerCase();
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Shared Settings entry';
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Bot Profile';
 }
 
 function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
@@ -674,7 +674,7 @@ function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
         { label: 'Plugins on', value: `${instances.filter(instance => instance.enabled === true).length} of ${instances.length}` },
         { label: 'People with a role', value: String(asArray(props.scope.roleAssignments).length) },
         { label: 'Language packs', value: String(asArray(props.scope.languagePacks).length) },
-        { label: 'Shared Settings ID', value: null, copy: stringValue(props.scope.id), technical: true }
+        { label: 'Bot Profile ID', value: null, copy: stringValue(props.scope.id), technical: true }
       ]} />
     </div>
   );
@@ -714,7 +714,7 @@ function ScopePluginPanel(props: { scope: JsonRecord; pluginStore: JsonRecord; r
             <EntityRow key={pluginId || index} className="scope-plugin-row"
               leading={<RowIcon tone={enabled ? 'neutral' : 'warning'}><Puzzle size={17} /></RowIcon>}
               title={pluginName}
-              subtitle={stringValue(plugin.description, 'Settings and tools for these Shared Settings.')}
+              subtitle={stringValue(plugin.description, 'Settings and tools for this Bot Profile.')}
               meta={<StatusLabel tone={enabled ? 'ok' : 'neutral'}>{enabled ? 'On' : 'Off'}</StatusLabel>}
               trailing={<Space size={4} wrap>
                 {quotaRows.length ? <PluginQuotaUsageDrawer pluginId={pluginId} scopeId={scopeId} rows={quotaRows} /> : null}
@@ -843,10 +843,10 @@ function ScopeAiLocalitySetting(props: { scope: JsonRecord; runAction: ReturnTyp
         }}
       />
       <Typography.Text>Keep AI on local models</Typography.Text>
-      {inherited ? <Tag>Inherited from parent Shared Settings</Tag> : null}
+      {inherited ? <Tag>Inherited from the parent Bot Profile</Tag> : null}
     </Space>
     <Typography.Text type="secondary">
-      When on, no group content from this Shared Settings entry or its children goes to a cloud AI provider. Assistant conversations need a cloud
+      When on, no group content from this Bot Profile or its children goes to a cloud AI provider. Assistant conversations need a cloud
       account, so they stop here with the assistant&apos;s failure reply, and humour recognition does not escalate.
     </Typography.Text>
   </Space>;
@@ -880,7 +880,7 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
                 actionId: 'language.install',
                 body: { sourcePath: stringValue(pack.sourcePath), scope: { kind: 'SCOPE', subjectId: scopeId } },
                 confirm: true,
-                successMessage: 'Language pack installed for these Shared Settings.'
+                successMessage: 'Language pack installed for this Bot Profile.'
               })}
             >
               Install
@@ -983,7 +983,7 @@ function ScopeHierarchyTitle(props: { scope: JsonRecord; selected: boolean }): R
   return (
     <div className={['scope-hierarchy-row', props.selected ? 'selected' : ''].filter(Boolean).join(' ')}>
       <div className="scope-hierarchy-row-main">
-        <Typography.Text strong>{stringValue(props.scope.name, scopeId || 'Shared Settings')}</Typography.Text>
+        <Typography.Text strong>{stringValue(props.scope.name, scopeId || 'Bot Profile')}</Typography.Text>
         <Tag>{scopeKindLabel(props.scope.kind)}</Tag>
       </div>
       <Typography.Text type="secondary" className="scope-hierarchy-row-meta">{meta.join(' / ')}</Typography.Text>
@@ -997,7 +997,7 @@ function scopeGroupCount(scope: JsonRecord): number {
 }
 
 function scopeLabel(scope: JsonRecord): string {
-  return [scope.name ?? scope.id ?? 'Shared Settings', scope.kind, scope.id].filter(Boolean).map(String).join(' / ');
+  return [scope.name ?? scope.id ?? 'Bot Profile', scope.kind, scope.id].filter(Boolean).map(String).join(' / ');
 }
 
 function installedPlugins(store: JsonRecord): JsonRecord[] {
@@ -1062,12 +1062,12 @@ function providerLabel(provider: string): string {
 function quotaScopeLabel(row: JsonRecord, scopeId: string): string {
   const scopeKey = stringValue(row.scopeKey);
   if (!scopeKey || scopeKey === scopeId) {
-    return 'This Shared Settings entry';
+    return 'This Bot Profile';
   }
   if (scopeKey === '__global__') {
     return 'Account-wide';
   }
-  return `Shared Settings ${scopeKey}`;
+  return `Bot Profile ${scopeKey}`;
 }
 
 function quotaUsageIdentityLabel(identity: JsonRecord): string {

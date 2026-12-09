@@ -24,15 +24,15 @@ const locale = z.string().trim().max(63).refine(isValidLocale, 'Enter a language
 const querySchema = z.object({
   runtimeBindingId: id.optional(), scopeId: id.optional(),
   sourceLocale: locale.default('en'), targetLocale: locale.default('pt-PT')
-}).strict().refine(q => Boolean(q.runtimeBindingId) === Boolean(q.scopeId), 'Choose a bot and a Shared Settings entry.');
+}).strict().refine(q => Boolean(q.runtimeBindingId) === Boolean(q.scopeId), 'Choose a bot and a Bot Profile.');
 
 const replyConfig = assistantConfigSchema.pick({ enabled: true, model: true });
 const assistantId = ASSISTANT_CONVERSATION_TASK.pluginId;
 
 async function readScope(db: PrismaClient, runtimeBindingId: string, scopeId: string) {
-  const scope = await db.scope.findFirst({ where: { id: scopeId, account: { runtimeBinding: { id: runtimeBindingId } } },
+  const scope = await db.botProfile.findFirst({ where: { id: scopeId, account: { runtimeBinding: { id: runtimeBindingId } } },
     select: { name: true, whatsAppAccountId: true, account: { select: { identityId: true } } } });
-  if (!scope) throw Object.assign(new Error('These Shared Settings are unavailable for the selected bot.'), { statusCode: 404 });
+  if (!scope) throw Object.assign(new Error('This Bot Profile is unavailable for the selected bot.'), { statusCode: 404 });
   const accountId = scope.whatsAppAccountId;
   const manager = new PluginManager(db, [], undefined, { whatsAppAccountId: accountId, runtimeBindingId });
   const [instance, locality] = await Promise.all([
@@ -41,7 +41,7 @@ async function readScope(db: PrismaClient, runtimeBindingId: string, scopeId: st
   const params = new URLSearchParams({ runtimeBindingId, scopeId });
   return { name: scope.name, scopeId, runtimeBindingId, accountId, identityId: scope.account.identityId, locality,
     enabled: instance.enabled, reply: replyConfig.safeParse(instance.config),
-    localityHref: '/settings/shared-settings?' + params + '&scopeTab=ai',
+    localityHref: '/settings/bot-profiles?' + params + '&scopeTab=ai',
     assistantHref: pluginSettingsPath(assistantId) + '?' + params };
 }
 type Scope = Awaited<ReturnType<typeof readScope>>;
@@ -86,11 +86,11 @@ function routed(task: 'conversations' | 'translation' | 'plugin', available: Ass
 }
 
 function conversations(accounts: AssistantAccountRecord[], scope: Scope | null, budget: AssistantBudgetSnapshot, now: Date) {
-  if (scope && !scope.enabled) return outcome('conversations', 'Disabled', 'AI Assistant is disabled in these Shared Settings.');
+  if (scope && !scope.enabled) return outcome('conversations', 'Disabled', 'AI Assistant is disabled in this Bot Profile.');
   if (scope && !scope.reply.success) return outcome('conversations', 'Unavailable', 'The saved assistant settings are invalid.');
   const config = scope?.reply.data;
-  if (config && !config.enabled) return outcome('conversations', 'Disabled', 'Assistant replies are disabled in these Shared Settings.');
-  if (config?.model.provider === 'deterministic') return outcome('conversations', 'Deterministic replies', 'These Shared Settings use the built-in reply mode.');
+  if (config && !config.enabled) return outcome('conversations', 'Disabled', 'Assistant replies are disabled in this Bot Profile.');
+  if (config?.model.provider === 'deterministic') return outcome('conversations', 'Deterministic replies', 'This Bot Profile uses the built-in reply mode.');
   const pool = accounts.filter(account => account.conversationEnabled);
   if (!hasAvailableTaskAccount(pool, ASSISTANT_CONVERSATION_TASK, now)) {
     return outcome('conversations', 'Deterministic replies', 'There is no available cloud account enabled for conversations.');
@@ -109,16 +109,16 @@ async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scop
     const compatible = accounts.flatMap(account => modelCandidates(account, humourTask.tier)).filter(account => account.encryptedCredential &&
       (eligibleHumourAccount(account, 'openai') || eligibleHumourAccount(account, 'ollama')));
     const available = installationCapped ? [] : compatible.filter(account => !capped(account));
-    return outcome(task, available.length ? 'Available to Shared Settings' : 'Unavailable',
+    return outcome(task, available.length ? 'Available to the Bot Profile' : 'Unavailable',
       installationCapped ? 'The installation has reached its monthly AI limit.'
         : compatible.length && !available.length ? 'The compatible accounts have reached their monthly limits.'
-          : 'Choose classification accounts and allow cloud processing in Personality for each Shared Settings entry.',
+          : 'Choose classification accounts and allow cloud processing in Personality for each Bot Profile.',
       available.map(account => publicAccount(account, now)));
   }
   const { identityId, accountId, runtimeBindingId, scopeId } = scope;
   const policy = identityId && await readSemanticHumourPolicy(db, accountId, scopeId, identityId);
   if (!identityId || !policy || policy.config.mode === 'deterministic') {
-    return outcome(task, 'Deterministic only', 'These Shared Settings use built-in rules to recognise humour.');
+    return outcome(task, 'Deterministic only', 'This Bot Profile uses built-in rules to recognise humour.');
   }
   const config = policy.config;
   const [profile, learning, remaining] = await Promise.all([
@@ -141,7 +141,7 @@ async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scop
       { label: 'Selected local account', value: selectedLabel(config.localAccountId) },
       { label: 'Cloud processing', value: config.mode === 'hybrid' ? 'Approved for ' + selectedLabel(config.cloudAccountId) : 'Off' }
     ];
-    if (config.mode === 'hybrid') details.push({ label: 'Shared Settings cloud allowance',
+    if (config.mode === 'hybrid') details.push({ label: 'Bot Profile cloud allowance',
       value: remaining.cloudDailyRemaining + ' left today · ' + remaining.cloudMonthlyRemaining + ' left this month' });
     return { ...outcome(task, status, reason, attempts), details };
   }
@@ -153,13 +153,13 @@ async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scop
   const first = plan.attempts[0];
   if (installationCapped || !remaining.dailyRemaining || !remaining.monthlyRemaining ||
     (!first && (plan.skipped.some(s => s.code === 'budget') || (config.mode === 'hybrid' && !cloudQuota))))
-    return finish('Budget reached', 'The installation, account or Shared Settings entry has reached its limit.');
-  if (!first) return finish('Unavailable', scope.locality === 'local-only' ? 'These Shared Settings require a local account, and the selected local route is unavailable.'
+    return finish('Budget reached', 'The installation, account or Bot Profile has reached its limit.');
+  if (!first) return finish('Unavailable', scope.locality === 'local-only' ? 'This Bot Profile requires a local account, and the selected local route is unavailable.'
     : 'No selected classification account is available.');
   const provider = first.provider;
   const attempts = plan.attempts.map(account => publicAccount(account, now));
-  const reason = provider === 'openai' ? 'Automatic mode can use the cloud account approved in these Shared Settings immediately.'
-    : 'These Shared Settings use the selected local account, followed by eligible fallback models in order.';
+  const reason = provider === 'openai' ? 'Automatic mode can use the cloud account approved in this Bot Profile immediately.'
+    : 'This Bot Profile uses the selected local account, followed by eligible fallback models in order.';
   return finish(provider === 'openai' ? 'Cloud' : 'Local', reason, attempts);
 }
 
@@ -213,7 +213,7 @@ export async function aiRoutingPreview(db: PrismaClient, input: unknown, now = n
     const parsed = pluginAiTaskSchema.safeParse(row.declaration);
     if (!parsed.success || row.pluginId === assistantId) continue;
     const task = parsed.data;
-    const preview = enabled && !enabled.has(row.pluginId) ? outcome('plugin', 'Disabled', 'This plugin is disabled in these Shared Settings.')
+    const preview = enabled && !enabled.has(row.pluginId) ? outcome('plugin', 'Disabled', 'This plugin is disabled in this Bot Profile.')
       : task.operation === 'translation' ? translationRoute(task)
       : routed('plugin', accounts.filter(account => account.conversationEnabled), scope?.locality ?? 'any',
         'local-first', 0, 1024, budget, now, task);

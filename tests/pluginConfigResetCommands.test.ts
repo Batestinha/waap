@@ -458,25 +458,25 @@ function pluginDb(input: {
   ]);
   const identitiesByWid = new Map([...identities.values()].map((row) => [row.wid, row]));
   return {
-    scope: {
+    botProfile: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
         where.id === 'scope-global' ? { id: 'scope-global', parentScopeId: null } : null
       )
     },
     pluginInstance: {
-      findUnique: vi.fn(async ({ where }: { where: { pluginId_scopeId: { pluginId: string; scopeId: string } } }) => {
-        const key = where.pluginId_scopeId;
+      findUnique: vi.fn(async ({ where }: { where: { pluginId_botProfileId: { pluginId: string; scopeId: string } } }) => {
+        const key = where.pluginId_botProfileId;
         return instances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId) ?? null;
       }),
       findMany: vi.fn(async ({ where }: { where: { pluginId: string; scopeId: { in: string[] } } }) =>
         instances.filter((instance) => instance.pluginId === where.pluginId && where.scopeId.in.includes(instance.scopeId))
       ),
       upsert: vi.fn(async ({ where, create, update }: {
-        where: { pluginId_scopeId: { pluginId: string; scopeId: string } };
+        where: { pluginId_botProfileId: { pluginId: string; scopeId: string } };
         create: { pluginId: string; scopeId: string; enabled: boolean; configJson: Record<string, unknown> };
         update: { configJson: Record<string, unknown> };
       }) => {
-        const key = where.pluginId_scopeId;
+        const key = where.pluginId_botProfileId;
         const existing = instances.find((instance) => instance.pluginId === key.pluginId && instance.scopeId === key.scopeId);
         if (existing) {
           existing.configJson = update.configJson;

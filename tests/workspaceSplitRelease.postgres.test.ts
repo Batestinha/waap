@@ -35,11 +35,11 @@ describe.skipIf(!database || !archives)('Workspace cutover with immutable packag
       await db.whatsAppAccount.create({ data: { id: accountId } });
       const grants = ['gallery.media.upload.v1', 'calendar.feed.replace.v1', 'account.registration.v1'];
       for (const id of [scopeId, excludedScope]) {
-        await db.scope.create({ data: { id, whatsAppAccountId: accountId, kind: 'SINGLE_GROUP', name: id } });
-        await db.pluginInstance.create({ data: { scopeId: id, pluginId: connectorId, enabled: true,
+        await db.botProfile.create({ data: { id, whatsAppAccountId: accountId, kind: 'SINGLE_GROUP', name: id } });
+        await db.pluginInstance.create({ data: { botProfileId: id, pluginId: connectorId, enabled: true,
           configJson: { enabled: true, allowedCapabilities: grants } } });
       }
-      const historical = await db.pluginInstance.create({ data: { scopeId, pluginId: piwigoId, enabled: false, configJson: { retained: true } } });
+      const historical = await db.pluginInstance.create({ data: { botProfileId: scopeId, pluginId: piwigoId, enabled: false, configJson: { retained: true } } });
       const old = await db.pluginInstallation.create({ data: { pluginId: connectorId, version: '0.8.12',
         sourceKind: 'ARCHIVE', trustLevel: 'VERIFIED', manifestJson: {}, packageManifestJson: {}, compatibilityJson: {}, dependencyJson: [] } });
       const id = randomUUID(), prompt = { sessionId: 'remote-session', lockedChoice: 'album', operationId: 'reply-key' };
@@ -62,7 +62,7 @@ describe.skipIf(!database || !archives)('Workspace cutover with immutable packag
         .toEqual([managerId, calendarId, piwigoId, archiveId, 'official.community-events'].sort());
       expect((await db.pluginDataRecord.findUniqueOrThrow({ where: { id: before.id } }))).toMatchObject({ pluginId: managerId, valueJson: prompt });
       expect((await db.pluginInstance.findUniqueOrThrow({ where: { id: historical.id } }))).toMatchObject({ enabled: true, configJson: { uploadsEnabled: true } });
-      expect(await db.pluginInstance.count({ where: { scopeId: excludedScope, pluginId: archiveId, enabled: true } })).toBe(0);
+      expect(await db.pluginInstance.count({ where: { botProfileId: excludedScope, pluginId: archiveId, enabled: true } })).toBe(0);
       expect((await stat(path.join(stage(managerId), id + '.bin'))).ino).toBe(inode);
       expect(await readdir(stage(connectorId))).toEqual([]);
       const post = await db.pluginDataRecord.create({ data: { pluginId: managerId, scopeId, key: 'delivery:two', valueJson: { providerMessageId: 'two' } } });

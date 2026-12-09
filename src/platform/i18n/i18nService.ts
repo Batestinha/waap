@@ -613,7 +613,7 @@ export class I18nService {
     const translated: Array<{ id: string; updatedAt: Date; configJson: Prisma.InputJsonObject }> = [];
     if ((subjectKind === 'SCOPE' || subjectKind === 'GLOBAL') && db.pluginInstance?.findMany) {
       const rows = await db.pluginInstance.findMany({
-        where: { scope: { whatsAppAccountId: this.whatsAppAccountId }, ...(subjectKind === 'SCOPE' ? { scopeId: subjectId } : {}) }
+        where: { botProfile: { whatsAppAccountId: this.whatsAppAccountId }, ...(subjectKind === 'SCOPE' ? { scopeId: subjectId } : {}) }
       });
       for (const row of rows) {
         const candidate = row.configJson as Record<string, unknown>;
@@ -621,7 +621,7 @@ export class I18nService {
         if (!messages.success || messages.data.namespace !== row.pluginId) continue;
         const config = structuredClone(candidate);
         const changed = await translateMissingConfiguredLocale({ config, namespace: row.pluginId, locale: normalizedLocale,
-          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig(), { feature: row.pluginId, accountId: this.whatsAppAccountId, scopeId: row.scopeId }) });
+          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig(), { feature: row.pluginId, accountId: this.whatsAppAccountId, scopeId: row.botProfileId }) });
         if (!changed) continue;
         const installation = await db.pluginInstallation.findFirst({ where: { pluginId: row.pluginId, status: 'INSTALLED' } });
         const source = installation && await new PluginRuntimeLoader({ db, policy: pluginLoadPolicyFromConfig(loadConfig()) }).loadInstallation(installation);
@@ -1086,8 +1086,8 @@ export class I18nService {
     await this.loadSavedCatalogs(scopeIds);
     if (scopeIds.length && this.options.db?.pluginInstance?.findMany) {
       const rows = await this.options.db.pluginInstance.findMany({
-        where: { scopeId: { in: scopeIds }, scope: { whatsAppAccountId: this.whatsAppAccountId } },
-        select: { scopeId: true, pluginId: true, configJson: true }
+        where: { botProfileId: { in: scopeIds }, botProfile: { whatsAppAccountId: this.whatsAppAccountId } },
+        select: { botProfileId: true, pluginId: true, configJson: true }
       });
       for (const scopeId of scopeIds) this.configuredCatalogs.set(scopeId, new Map());
       for (const row of rows) {
@@ -1097,7 +1097,7 @@ export class I18nService {
         if (candidate?.version !== 1 || candidate.namespace !== row.pluginId) continue;
         const parsed = configuredMessagesSchema.parse(config.messages);
         if (parsed.namespace !== row.pluginId) throw new Error('Configured message namespace does not match its owner.');
-        this.configuredCatalogs.get(row.scopeId)!.set(row.pluginId, parsed);
+        this.configuredCatalogs.get(row.botProfileId)!.set(row.pluginId, parsed);
       }
     }
     readyNaturalDateParserForLocale(locale.locale);
