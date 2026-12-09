@@ -262,6 +262,12 @@ draws exactly as before, and v2 words in a v1 layout are refused.
   for when the row holding the role is used (a start time question only for a
   day trip): drawn on that row as a built-in "Only when …" and read by the
   sample event like the row's own condition.
+- Row identity is the console's (12-09). A row's ID (`idPath`) is the plugin's
+  data and may change while someone types (a new row's ID follows its label,
+  `idFrom`), so the console never builds a React key from it: rows, cards and
+  timeline steps keep their own keys, and IDs only tell which row is which when
+  rows are added, removed or moved. A plugin cannot make a field lose focus by
+  how it names or derives its IDs.
 - **Previews** are WhatsApp surfaces rendered from the item's texts with the
   editor's sample event, counted against each surface's limit: `message`,
   `reply` (the member's sample answer), `poll`, `group`, `card`,

@@ -16,6 +16,7 @@ import {
   capabilityKey, fieldVisible, followIdFrom, newRow, optionsFor, rowRoleEligible, setRowRole, splitAdvanced, summaryBadges,
   type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path
 } from './model';
+import { useRowKeys } from './rowKeys';
 import { endpointUrl } from './endpoints';
 
 export type PermissionRenderer = (props: { pluginId: string; action: string; savedAction: string; label: string; itemKey: string;
@@ -249,6 +250,8 @@ export function ListEditor(props: FieldProps & { item: StructuredItem }): ReactE
   const rows = asArray(structuredGet(props.value, props.field.path)).map(asRecord) as Item[];
   const savedRows = asArray(props.savedItem ? structuredGet(props.savedItem, props.field.path) : []).map(asRecord) as Item[];
   const savedIds = new Set(savedRows.map((row) => String(structuredGet(row, props.item.idPath) ?? '')));
+  // The console's own row keys: a row's ID may change while someone types in it (idFrom), so it is never the key.
+  const keys = useRowKeys(rows.map((row) => String(structuredGet(row, props.item.idPath) ?? '')));
   const set = (next: Item[]) => props.onChange(structuredSet(props.value, props.field.path, next));
   const move = (index: number, delta: number) => {
     const next = [...rows]; const [row] = next.splice(index, 1); next.splice(index + delta, 0, row!); set(next);
@@ -286,7 +289,7 @@ export function ListEditor(props: FieldProps & { item: StructuredItem }): ReactE
     return <Space direction="vertical" size="small" className="full-width structured-inline-list">
       <Typography.Text strong>{props.field.label}</Typography.Text>
       {props.field.help ? <Typography.Text type="secondary">{props.field.help}</Typography.Text> : null}
-      {rows.map((row, index) => <div key={`${index}:${String(structuredGet(row, props.item.idPath) ?? '')}`} className="structured-inline-row">
+      {rows.map((row, index) => <div key={keys[index]} className="structured-inline-row">
         <div className="structured-inline-fields"><FieldGroup {...rowProps(row, index)} fields={props.item.fields} /></div>
         <Space size={4}>{moveButtons(index)}{removeButton(index)}</Space>
       </div>)}
@@ -299,7 +302,7 @@ export function ListEditor(props: FieldProps & { item: StructuredItem }): ReactE
     {rows.map((row, index) => {
       const rowId = String(structuredGet(row, props.item.idPath) ?? '');
       const badges = summaryBadges(props.item, row, (source) => editor.describeCondition(source, editor.capabilities.get(capabilityKey([...props.textPath, ...props.field.path.split('.'), index, ...(props.item.fields.find((f) => f.kind === 'condition')?.path.split('.') ?? [])]))?.variables));
-      return <Card key={`${index}:${rowId}`} size="small" title={<Space wrap size={4}>
+      return <Card key={keys[index]} size="small" title={<Space wrap size={4}>
         <span>{String(structuredGet(row, props.item.labelPath) || rowId || `${props.item.noun} ${index + 1}`)}</span>
         {badges.map((badge) => <Tag key={badge}>{badge}</Tag>)}</Space>}
         extra={<Space>{moveButtons(index)}{removeButton(index)}</Space>}>

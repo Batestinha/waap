@@ -12,6 +12,7 @@ import {
   capabilityKey, defaultSampleValue, followIdFrom, newRow, predicateTokens, renderSample, roleConditions, rowRoleFields, sampleContext, stageVisible, stepStates, summaryBadges,
   textDefinition, withVariableSets, type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path, type SampleEvent, type VariableSetOffer
 } from './model';
+import { useRowKeys } from './rowKeys';
 import { FieldGroup, RowRoleSwitches, type FieldProps, type RemoveRowRequest } from './fields';
 import { PreviewBlocks, StageIcon, type PreviewSource } from './previews';
 
@@ -193,6 +194,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
     (row) => roleConditions(stage.fields, stage.steps!.list, props.item, row)) : [];
   const conditionPath = list?.fields.find((field) => field.kind === 'condition')?.path;
   const ownVariable = list?.provides && 'variable' in list.provides ? list.provides.variable : undefined;
+  const stepKeys = useRowKeys(states.map((state) => list ? String(structuredGet(state.row, list.idPath) ?? '') : ''));
   const insert = (index: number) => {
     const row = newRow(list!, rows);
     props.onChange(structuredSet(props.item, stage.steps!.list, [...rows.slice(0, index), row, ...rows.slice(index)]));
@@ -222,7 +224,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
         const conditionVariables = conditionPath ? props.capabilities.get(capabilityKey([...rowBase, ...conditionPath.split('.')]))?.variables : undefined;
         const badges = summaryBadges(list, row, (source) => props.describeCondition(source, conditionVariables)).filter((badge) => !badge.startsWith('Only when'));
         const selected = props.active && props.selection.step === state.index;
-        return <li key={`${state.index}:${token ?? ''}`} className="structured-step-entry">
+        return <li key={stepKeys[state.index]} className="structured-step-entry">
           {stage.steps!.insertable ? <InsertHere onClick={() => insert(state.index)} noun={list.noun} /> : null}
           <div role="button" tabIndex={0} className={`structured-step${selected ? ' is-selected' : ''}${state.skipped ? ' is-skipped' : ''}`}
             onClick={() => props.onSelect({ stage: stage.id, step: state.index })}
