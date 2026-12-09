@@ -1,5 +1,5 @@
-import { GROUP_CONTROL_GOVERNOR_DEFAULT_LIMITS, type GroupControlGovernorPolicy } from './groupControlGovernor';
-import { PRIVATE_MESSAGE_SAFETY_DEFAULT_LIMITS, type PrivateMessageSafetyPolicy } from './privateMessageSafety';
+import { GROUP_CONTROL_GOVERNOR_DEFAULT_LIMITS, RETIRED_GROUP_CONTROL_POLICY_KEYS, type GroupControlGovernorPolicy } from './groupControlGovernor';
+import { PRIVATE_MESSAGE_SAFETY_DEFAULT_LIMITS, RETIRED_PRIVATE_MESSAGE_SAFETY_POLICY_KEYS, type PrivateMessageSafetyPolicy } from './privateMessageSafety';
 import { TRAFFIC_LIMIT_CEILING, trafficLimitFloor, structuralTrafficBounds, type TrafficLimitBounds } from './trafficLimitBounds';
 
 /**
@@ -7,7 +7,7 @@ import { TRAFFIC_LIMIT_CEILING, trafficLimitFloor, structuralTrafficBounds, type
  * setting may be set for an account, stored as the runtime setting `transport.trafficLimits` (per account, with a
  * platform-wide row as the fallback):
  *
- *   { groupControlGovernor: { readsPerHour: { max: 3600 }, ... }, privateMessageSafety: { privateSpacingMs: { min: 500 } } }
+ *   { groupControlGovernor: { lookupIntervalMs: { min: 2500 }, ... }, privateMessageSafety: { privateSpacingMs: { min: 1000 } } }
  *
  * A missing bound is the default limit. The bots clamp every traffic setting into its limits, so a limit always holds,
  * and the console's controls offer only values inside them.
@@ -34,6 +34,12 @@ export const STRUCTURAL_TRAFFIC_LIMITS: TrafficLimits = {
 
 export const TRAFFIC_LIMIT_POLICIES = Object.keys(DEFAULT_TRAFFIC_LIMITS) as TrafficLimitPolicy[];
 
+/** Limits of settings retired on 12-09 (hourly and daily budgets, now rates): still found in saved limits, ignored. */
+const RETIRED_TRAFFIC_LIMIT_KEYS: Record<TrafficLimitPolicy, readonly string[]> = {
+  groupControlGovernor: RETIRED_GROUP_CONTROL_POLICY_KEYS,
+  privateMessageSafety: RETIRED_PRIVATE_MESSAGE_SAFETY_POLICY_KEYS
+};
+
 /** For the bots: a bound that isn't a usable whole number, or a pair whose lowest is above its highest, keeps its default. */
 export function trafficLimitsFromSetting(value: unknown): TrafficLimits {
   return mergeTrafficLimits(value, () => undefined);
@@ -46,6 +52,7 @@ export function validateTrafficLimitsSetting(value: unknown): TrafficLimits {
     if (!(TRAFFIC_LIMIT_POLICIES as string[]).includes(policy)) throw new Error(`Traffic limits: unknown policy ${policy}.`);
     if (!isRecord(entries)) throw new Error(`Traffic limits: ${policy} must be an object.`);
     for (const [key, bounds] of Object.entries(entries)) {
+      if (RETIRED_TRAFFIC_LIMIT_KEYS[policy as TrafficLimitPolicy].includes(key)) continue;
       if (!Object.hasOwn(DEFAULT_TRAFFIC_LIMITS[policy as TrafficLimitPolicy], key)) throw new Error(`Traffic limits: unknown setting ${policy}.${key}.`);
       if (!isRecord(bounds) || Object.keys(bounds).some((end) => end !== 'min' && end !== 'max')) {
         throw new Error(`Traffic limits: ${policy}.${key} takes only min and max.`);

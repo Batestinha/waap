@@ -9,7 +9,8 @@ export const JOB_TYPES = [
   'group.capabilityCheck',
   'contacts.refresh',
   'languagePack.prepare',
-  'plugin.job'
+  'plugin.job',
+  'plugin.deferredAction'
 ] as const;
 
 export type JobType = (typeof JOB_TYPES)[number];
@@ -33,6 +34,18 @@ export interface BotJobPayloads {
     groupId?: string | undefined;
     groupWid?: string | undefined;
     payload: unknown;
+  };
+  /** 12-09: a plugin action the pace refused, run when it allows it (pluginActionExecutor.ts). */
+  'plugin.deferredAction': {
+    pluginId: string;
+    scopeId: string;
+    actorIdentityId?: string | undefined;
+    groupId?: string | undefined;
+    groupWid?: string | undefined;
+    deliveryClass?: import('@prisma/client').OutboxDeliveryClass | undefined;
+    action: import('../pluginRuntime/runtime/pluginActionTypes').PluginAction;
+    /** When the action was first refused; it fails after DEFERRED_ACTION_MAX_AGE_MS. */
+    deferredAt: string;
   };
 }
 

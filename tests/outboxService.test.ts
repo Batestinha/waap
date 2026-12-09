@@ -617,7 +617,7 @@ describe('OutboxService private message safety holds', () => {
     const audit = { record: vi.fn(async () => undefined) };
     const transport = transportMock();
     vi.mocked(transport.sendText).mockRejectedValueOnce(
-      new PrivateMessageHeldError({ retryAt, reason: 'first-contact-spacing', audience: 'first-contact' }));
+      new PrivateMessageHeldError({ retryAt, reason: 'new-person-pace', audience: 'first-contact' }));
 
     await expect(outboxService(db, { audit }).sendNext(transport)).resolves.toMatchObject({
       kind: 'retry-scheduled', outboxId: row.id, attempts: 1, nextAttemptAt: retryAt
@@ -633,7 +633,7 @@ describe('OutboxService private message safety holds', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'outbox.private_message_held' }));
   });
 
-  const held = () => new PrivateMessageHeldError({ retryAt: new Date('2026-09-02T10:00:00.000Z'), reason: 'newcomer-daily-limit', audience: 'newcomer' });
+  const held = () => new PrivateMessageHeldError({ retryAt: new Date('2026-09-02T10:00:00.000Z'), reason: 'new-person-pace', audience: 'newcomer' });
 
   it('posts a held private message in its fallback group once the hold would pass its deliver-by time', async () => {
     const row = outboxRow({ chatId: 'person@lid', dedupeKey: 'plugin:p:s:welcome-1', payloadJson: {
@@ -655,7 +655,7 @@ describe('OutboxService private message safety holds', () => {
     expect(db.outboxMessage.update).toHaveBeenCalledWith({ where: { id: row.id }, data: expect.objectContaining({
       status: OutboxStatus.FAILED, lastError: expect.stringContaining('posted in the group') }) });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'outbox.private_message_expired',
-      metadataJson: expect.objectContaining({ fellBackTo: 'group@g.us', reason: 'newcomer-daily-limit' }) }));
+      metadataJson: expect.objectContaining({ fellBackTo: 'group@g.us', reason: 'new-person-pace' }) }));
   });
 
   it('drops a held private message past its deliver-by time when it has no fallback', async () => {

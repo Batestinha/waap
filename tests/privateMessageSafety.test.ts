@@ -34,74 +34,58 @@ function step(state: PrivateMessageSafetyState, chatId: string, now: number, isC
 }
 
 describe('private message safety decisions', () => {
-  it('allows at most three people messaged first per day, at least 20 minutes apart', () => {
+  it('lets three people who never wrote go at least 10 minutes apart, then one new person per 90 minutes', () => {
     let state = emptyPrivateMessageSafetyState();
     const first = step(state, 'a@lid', T0);
     expect(first.outcome).toEqual({ kind: 'send', audience: 'first-contact' });
     state = first.state;
     expect(step(state, 'b@lid', T0 + 5 * MINUTE).outcome)
-      .toEqual({ kind: 'hold', untilMs: T0 + 20 * MINUTE, reason: 'first-contact-spacing', audience: 'first-contact' });
-    state = step(state, 'b@lid', T0 + 20 * MINUTE).state;
-    state = step(state, 'c@lid', T0 + 40 * MINUTE).state;
-    expect(state.firstContacts.map(([chatId]) => chatId)).toEqual(['a@lid', 'b@lid', 'c@lid']);
-    expect(step(state, 'd@lid', T0 + 2 * HOUR).outcome)
-      .toEqual({ kind: 'hold', untilMs: T0 + DAY, reason: 'first-contact-daily-limit', audience: 'first-contact' });
-    expect(step(state, 'd@lid', T0 + DAY + 1).outcome.kind).toBe('send');
+      .toEqual({ kind: 'wait', untilMs: T0 + 10 * MINUTE, reason: 'new-person-pace', audience: 'first-contact' });
+    state = step(state, 'b@lid', T0 + 10 * MINUTE).state;
+    state = step(state, 'c@lid', T0 + 20 * MINUTE).state;
+    expect(Object.keys(state.unanswered ?? {})).toEqual(['a@lid', 'b@lid', 'c@lid']);
+    expect(step(state, 'd@lid', T0 + 30 * MINUTE).outcome).toMatchObject({ kind: 'wait', reason: 'new-person-pace' });
+    expect(step(state, 'd@lid', T0 + 91 * MINUTE).outcome.kind).toBe('send');
   });
 
-  it('lets a first contact receive a multi-part message, then holds follow-ups for a day', () => {
-    let state = emptyPrivateMessageSafetyState();
-    for (const offset of [0, 5_000, 10_000]) {
-      const decided = step(state, 'a@lid', T0 + offset);
-      expect(decided.outcome.kind).toBe('send');
-      state = decided.state;
-    }
-    expect(step(state, 'a@lid', T0 + HOUR).outcome)
-      .toEqual({ kind: 'hold', untilMs: T0 + DAY, reason: 'per-contact-daily-limit', audience: 'first-contact' });
+  it('holds a second message to someone who never wrote until they reply', () => {
+    const state = step(emptyPrivateMessageSafetyState(), 'a@lid', T0).state;
+    expect(step(state, 'a@lid', T0 + 5_000).outcome)
+      .toEqual({ kind: 'hold', untilMs: Number.POSITIVE_INFINITY, reason: 'awaiting-reply', audience: 'first-contact' });
+    expect(step(state, 'a@lid', T0 + 5_000, true).outcome).toEqual({ kind: 'send', audience: 'contact' });
   });
 
-  it('holds people who wrote privately only to spacing and the human-pace budgets, and waits out the spacing inline', () => {
+  it('holds people who wrote privately only to the pace, and waits out the gap inline', () => {
     let state = emptyPrivateMessageSafetyState();
-    const last = policy.peopleMessagedPerHour - 1;
-    for (let index = 0; index <= last; index += 1) {
-      const decided = step(state, `contact-${index}@lid`, T0 + index * 5_000, true);
+    for (let index = 0; index < policy.privateBurst; index += 1) {
+      const decided = step(state, `contact-${index}@lid`, T0 + index * policy.privateSpacingMs, true);
       expect(decided.outcome).toEqual({ kind: 'send', audience: 'contact' });
       state = decided.state;
     }
-    expect(step(state, 'contact-0@lid', T0 + last * 5_000 + 500, true).outcome)
-      .toEqual({ kind: 'wait', untilMs: T0 + last * 5_000 + policy.privateSpacingMs, audience: 'contact' });
-    // Human pace (user 12-03): a contact is no reason for superhuman speed.
-    expect(step(state, 'contact-new@lid', T0 + (last + 1) * 5_000, true).outcome)
-      .toEqual({ kind: 'hold', untilMs: T0 + HOUR, reason: 'people-hourly-limit', audience: 'contact' });
+    const last = T0 + (policy.privateBurst - 1) * policy.privateSpacingMs;
+    expect(step(state, 'contact-0@lid', last + 500, true).outcome)
+      .toEqual({ kind: 'wait', untilMs: last + policy.privateSpacingMs, reason: 'spacing', audience: 'contact' });
   });
 
-  it('answers a recent requester privately, within the hourly limit for people who never wrote', () => {
+  it('treats a recent requester as someone who never wrote, routed as a requester', () => {
     let state = markPrivateRequester(emptyPrivateMessageSafetyState(), 'r@lid', T0, policy);
-    for (let index = 0; index < policy.newChatMessagesPerHour; index += 1) {
-      const decided = step(state, 'r@lid', T0 + index * 5_000);
-      expect(decided.outcome).toEqual({ kind: 'send', audience: 'requester' });
-      state = decided.state;
-    }
-    expect(state.firstContacts).toEqual([]);
-    expect(step(state, 'r@lid', T0 + 30 * MINUTE).outcome)
-      .toEqual({ kind: 'hold', untilMs: T0 + HOUR, reason: 'hourly-limit', audience: 'requester' });
+    const answered = step(state, 'r@lid', T0);
+    expect(answered.outcome).toEqual({ kind: 'send', audience: 'requester' });
+    state = answered.state;
+    expect(step(state, 'r@lid', T0 + MINUTE).outcome).toMatchObject({ kind: 'hold', reason: 'awaiting-reply', audience: 'requester' });
     expect(step(state, 'r@lid', T0 + 7 * HOUR).outcome.audience).toBe('first-contact');
   });
 
-  it('welcomes newcomers from their own daily budget instead of the first-contact cap, counting people not messages', () => {
+  it('welcomes newcomers at the same pace as anyone new', () => {
     let state = emptyPrivateMessageSafetyState();
-    for (let index = 0; index < 20; index += 1) state = markPrivateNewcomer(state, `new-${index}@lid`, T0, policy);
+    for (let index = 0; index < 5; index += 1) state = markPrivateNewcomer(state, `new-${index}@lid`, T0, policy);
     let sent = 0;
-    for (let index = 0; index < 20; index += 1) {
-      for (let part = 0; part < 2; part += 1) {
-        const decided = step(state, `new-${index}@lid`, T0 + (index * 2 + part) * 3 * MINUTE);
-        if (decided.outcome.kind === 'send') { sent += 1; state = decided.state; expect(decided.outcome.audience).toBe('newcomer'); }
-        else expect(decided.outcome).toMatchObject({ kind: 'hold', reason: 'newcomer-daily-limit', audience: 'newcomer' });
-      }
+    for (let index = 0; index < 5; index += 1) {
+      const decided = step(state, `new-${index}@lid`, T0 + index * policy.newPersonSpacingMs);
+      if (decided.outcome.kind === 'send') { sent += 1; state = decided.state; expect(decided.outcome.audience).toBe('newcomer'); }
+      else expect(decided.outcome).toMatchObject({ kind: 'wait', reason: 'new-person-pace', audience: 'newcomer' });
     }
-    // 15 newcomers (two parts each), far beyond the 3 first contacts a day.
-    expect(sent).toBe(policy.newcomersPerDay * 2);
-    expect(state.firstContacts).toEqual([]);
+    expect(sent).toBe(policy.newPersonBurst);
   });
 
   it('keeps the throttle pause and the window for newcomers', () => {
@@ -117,7 +101,7 @@ describe('private message safety decisions', () => {
     expect(step(old, 'someone@lid', T0).outcome).toEqual({ kind: 'send', audience: 'first-contact' });
   });
 
-  it('pauses first contacts after WhatsApp throttles, doubling on a streak, and leaves contacts alone', () => {
+  it('pauses people who never wrote after WhatsApp throttles, doubling on a streak, and leaves contacts alone', () => {
     let state = notePrivateThrottle(emptyPrivateMessageSafetyState(), T0, policy);
     expect(step(state, 'a@lid', T0 + HOUR).outcome)
       .toEqual({ kind: 'hold', untilMs: T0 + 6 * HOUR, reason: 'throttle-pause', audience: 'first-contact' });
@@ -126,10 +110,10 @@ describe('private message safety decisions', () => {
     expect(state.pauseUntil).toBe(T0 + 14 * HOUR);
   });
 
-  it('stops first contacts entirely when the daily budget is zero', () => {
-    const none = { ...policy, firstContactsPerDay: 0 };
+  it('stops new people entirely when their burst is zero', () => {
+    const none = { ...policy, newPersonBurst: 0 };
     expect(decidePrivateMessage(emptyPrivateMessageSafetyState(), { chatId: 'a@lid', isContact: false, now: T0, jitterMs: 0, policy: none }).outcome)
-      .toMatchObject({ kind: 'hold', reason: 'first-contact-daily-limit' });
+      .toMatchObject({ kind: 'hold', reason: 'new-people-stopped' });
   });
 
   it('targets only new private messages', () => {
@@ -142,16 +126,15 @@ describe('private message safety decisions', () => {
   });
 
   it('keeps the presets slower than the default and refuses settings outside the hard bounds', () => {
-    expect(PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES.cautious.firstContactsPerDay).toBeLessThan(policy.firstContactsPerDay);
-    expect(PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES['extra-cautious'].firstContactsPerDay).toBe(1);
+    expect(PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES.cautious.newPersonIntervalMs).toBeGreaterThan(policy.newPersonIntervalMs);
+    expect(PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES['extra-cautious'].newPersonBurst).toBe(1);
     expect(privateMessageSafetyPolicyFromSetting(undefined)).toEqual(policy);
-    // A policy without the human-pace budgets (saved before 0.3.61) takes the ones of the preset its first-contact limit matches.
+    // A policy saved before the pace (12-09) takes the pace of the preset its first-contact limit matches.
     const extra = PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES['extra-cautious'];
-    expect(privateMessageSafetyPolicyFromSetting({ firstContactsPerDay: 1 })).toEqual({ ...policy, firstContactsPerDay: 1,
-      privateMessagesPerHour: extra.privateMessagesPerHour, peopleMessagedPerHour: extra.peopleMessagedPerHour, peopleMessagedPerDay: extra.peopleMessagedPerDay,
-      groupMessageSpacingMs: extra.groupMessageSpacingMs, groupMessagesPerHour: extra.groupMessagesPerHour, groupMessagesPerDay: extra.groupMessagesPerDay });
+    expect(privateMessageSafetyPolicyFromSetting({ firstContactsPerDay: 1 })).toMatchObject({
+      newPersonIntervalMs: extra.newPersonIntervalMs, newPersonBurst: extra.newPersonBurst, groupMessageIntervalMs: extra.groupMessageIntervalMs });
     // 12-08: above the account's traffic limit (20 unless raised) a value is clamped, not refused; see trafficLimits.test.ts.
-    expect(privateMessageSafetyPolicyFromSetting({ firstContactsPerDay: 500 }).firstContactsPerDay).toBe(20);
+    expect(privateMessageSafetyPolicyFromSetting({ privateBurst: 500 }).privateBurst).toBe(20);
     expect(() => privateMessageSafetyPolicyFromSetting({ privateSpacingMs: 0 })).toThrow();
   });
 });
@@ -182,7 +165,7 @@ describe('PrivateMessageSafety', () => {
     expect(sleeps).toEqual([policy.privateSpacingMs]);
   });
 
-  it('keeps the holds for login codes: only the spacing wait is skipped', () => {
+  it('keeps the throttle pause for login codes: only the waits are skipped', () => {
     let state = emptyPrivateMessageSafetyState();
     state = { ...state, pauseUntil: T0 + HOUR };
     expect(decidePrivateMessage(state, { chatId: 'stranger@lid', isContact: false, now: T0, jitterMs: 0, policy, skipSpacing: true }).outcome)
@@ -255,14 +238,14 @@ describe('PrivateMessageSafety', () => {
     expect(sleeps).toEqual([policy.privateSpacingMs]);
     const held = await guard.admit('b@lid').catch((error: unknown) => error);
     expect(held).toBeInstanceOf(PrivateMessageHeldError);
-    expect(held).toMatchObject({ reason: 'first-contact-spacing', audience: 'first-contact', code: 'private_message_held' });
+    expect(held).toMatchObject({ reason: 'new-person-pace', audience: 'first-contact', code: 'private_message_held' });
   });
 
-  it('treats a recent command requester as asked for', async () => {
+  it('knows a recent command requester, who still counts as a new person', async () => {
     const { guard } = safety();
-    await guard.admit('a@lid');
     await guard.markRequester('r@lid');
     await expect(guard.admit('r@lid')).resolves.toBe('requester');
+    await expect(guard.admit('a@lid')).rejects.toMatchObject({ reason: 'new-person-pace' });
   });
 
   it('holds everyone but known contacts when its shared state is unavailable', async () => {
@@ -320,7 +303,7 @@ describe('RedisPrivateMessageSafetyStore', () => {
     const store = new RedisPrivateMessageSafetyStore(redis as never, async () => undefined);
     const result = await store.update('account-1', (state) => ({ state: step(state, 'a@lid', T0).state, result: 'done' }));
     expect(result).toBe('done');
-    expect(JSON.parse(values.get('wabp:private-message-safety:v1:account-1')!).firstContacts).toEqual([['a@lid', T0]]);
+    expect(JSON.parse(values.get('wabp:private-message-safety:v1:account-1')!).unanswered).toEqual({ 'a@lid': { n: 1, at: T0 } });
     expect(values.has('wabp:private-message-safety:v1:account-1:lock')).toBe(false);
   });
 });

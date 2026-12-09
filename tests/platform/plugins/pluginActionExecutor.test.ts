@@ -7,6 +7,7 @@ import { armDismantleJoinRefusal } from '../../../src/platform/governance/groups
 import { PluginActionExecutor } from '../../../src/platform/pluginRuntime/runtime/pluginActionExecutor';
 import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifest';
 import { MockTransportAdapter, type GroupCapabilities } from '../../support/transportTypes';
+import { TransportRateLimitError } from '../../../src/platform/transport/transportErrors';
 import { botSendOriginForPlugin, currentBotSendOrigin, withBotSendOrigin } from '../../../src/platform/delivery/sendOrigin';
 
 describe('PluginActionExecutor', () => {
@@ -1004,6 +1005,56 @@ describe('PluginActionExecutor', () => {
       { kind: 'removeParticipant', chatId: 'group@g.us', payload: { participantWid: 'user@c.us' } }
     ]);
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.executed' }));
+  });
+
+  describe('actions the pace refuses (user 12-09: "currently actions are just lost")', () => {
+    const paced = (retryAt: Date) => new TransportRateLimitError({ providerId: 'transport-governor', method: 'removeParticipant',
+      source: 'local_cooldown', outcome: 'not_attempted', retryAt });
+    const removal = { type: 'group.removeParticipant' as const, groupWid: 'group@g.us', userWid: 'user@c.us', reason: 'spam' };
+
+    it('waits in the job queue until the pace allows them, instead of failing', async () => {
+      const transport = new MockTransportAdapter();
+      const retryAt = new Date(Date.now() + 40_000);
+      vi.spyOn(transport, 'removeParticipant').mockRejectedValueOnce(paced(retryAt));
+      const audit = auditMock();
+      const queue = { add: vi.fn().mockResolvedValue(undefined) };
+      const executor = executorFor({ transport, audit, queue });
+      const [outcome] = await executor.executeMany({ ...baseInput(['group.removeParticipant']), managementMode: 'MANAGE', actions: [removal] });
+      expect(outcome).toMatchObject({ type: 'group.removeParticipant', status: 'deferred', reason: expect.stringContaining('held by the account’s pace') });
+      expect(queue.add).toHaveBeenCalledWith('plugin.deferredAction', expect.objectContaining({
+        type: 'plugin.deferredAction',
+        payload: expect.objectContaining({ pluginId: 'test.plugin', scopeId: 'scope-1', groupWid: 'group@g.us', action: removal })
+      }), expect.objectContaining({ attempts: 1 }));
+      const delay = (queue.add.mock.calls[0]![2] as { delay: number }).delay;
+      expect(delay).toBeGreaterThanOrEqual(39_000);
+      expect(delay).toBeLessThanOrEqual(44_000);
+      expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.deferred' }));
+      expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.failed' }));
+    });
+
+    it('rethrows the refusal on its own replay, so the job waits again', async () => {
+      const transport = new MockTransportAdapter();
+      vi.spyOn(transport, 'removeParticipant').mockRejectedValueOnce(paced(new Date(Date.now() + 10_000)));
+      const queue = { add: vi.fn().mockResolvedValue(undefined) };
+      const executor = executorFor({ transport, audit: auditMock(), queue });
+      await expect(executor.executeMany({ ...baseInput(['group.removeParticipant']), managementMode: 'MANAGE', actions: [removal], paceRefusal: 'throw' }))
+        .rejects.toBeInstanceOf(TransportRateLimitError);
+      expect(queue.add).not.toHaveBeenCalled();
+    });
+
+    it('still fails what may have happened, what can\'t be replayed, and what stops its batch', async () => {
+      const transport = new MockTransportAdapter();
+      const queue = { add: vi.fn().mockResolvedValue(undefined) };
+      const executor = executorFor({ transport, audit: auditMock(), queue });
+      vi.spyOn(transport, 'removeParticipant').mockRejectedValueOnce(new TransportRateLimitError({
+        providerId: 'whatsmeow', method: 'removeParticipant', source: 'provider', outcome: 'unknown' }));
+      const [unknown] = await executor.executeMany({ ...baseInput(['group.removeParticipant']), managementMode: 'MANAGE', actions: [removal] });
+      expect(unknown).toMatchObject({ status: 'failed' });
+      vi.spyOn(transport, 'sendText').mockRejectedValueOnce(paced(new Date(Date.now() + 10_000)));
+      await expect(executor.executeMany({ ...baseInput([]), managementMode: 'MANAGE',
+        actions: [{ type: 'message.sendText', chatId: 'group@g.us', text: 'Hello', abortBatchOnFailure: true }] })).rejects.toBeInstanceOf(TransportRateLimitError);
+      expect(queue.add).not.toHaveBeenCalled();
+    });
   });
 
   it('shares a history bundle with a member without adding them or requiring admin', async () => {

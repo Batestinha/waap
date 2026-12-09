@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Job } from 'bullmq';
 import { processBotJob, rateLimitRetryAt } from '../../src/platform/jobs/botJobProcessor';
 import { TransportRateLimitError } from '../../src/platform/transport/transportErrors';
+import { PrivateMessageHeldError } from '../../src/platform/transport/privateMessageSafety';
 import type { BotJob, JobType } from '../../src/platform/jobs/jobTypes';
 
 describe('processBotJob', () => {
@@ -71,5 +72,27 @@ describe('rateLimitRetryAt', () => {
     expect(rateLimitRetryAt(job(), limit({ method: 'sendText', retryAt }), now)).toBeUndefined();
     expect(rateLimitRetryAt(job({ timestamp: now - 7 * 3_600_000 }), limit({ retryAt }), now)).toBeUndefined();
     expect(rateLimitRetryAt(job(), new Error('other'), now)).toBeUndefined();
+  });
+});
+
+describe('deferred plugin actions (12-09)', () => {
+  const now = Date.parse('2026-12-09T20:00:00Z');
+  const payload = { pluginId: 'p', scopeId: 's', groupWid: 'g@g.us', action: { type: 'message.pin', messageId: 'm', durationSeconds: 60 },
+    deferredAt: new Date(now - 60_000).toISOString() };
+  const deferredJob = { timestamp: now - 60_000, opts: { attempts: 1, delay: 30_000 }, data: { type: 'plugin.deferredAction', payload } } as never;
+
+  it('replays the action through the plugin runtime', async () => {
+    const replayDeferredAction = vi.fn().mockResolvedValue({ type: 'message.pin', status: 'executed' });
+    await processBotJob(deferredJob, { pluginEvents: { replayDeferredAction } } as never);
+    expect(replayDeferredAction).toHaveBeenCalledWith(payload);
+  });
+
+  it('waits again for any pace refusal, a held group message included, with its single attempt', () => {
+    const held = new PrivateMessageHeldError({ retryAt: new Date(now + 20_000), reason: 'group-chat-pace', audience: 'group' });
+    expect(rateLimitRetryAt(deferredJob, held, now, () => 0)).toBe(now + 21_000);
+    const sendLimit = new TransportRateLimitError({ providerId: 'whatsmeow', method: 'sendText', source: 'provider', outcome: 'rejected', retryAfterMs: 5_000 });
+    expect(rateLimitRetryAt(deferredJob, sendLimit, now, () => 0)).toBe(now + 6_000);
+    expect(rateLimitRetryAt(deferredJob, new TransportRateLimitError({ providerId: 'whatsmeow', method: 'sendText', source: 'provider', outcome: 'unknown' }), now)).toBeUndefined();
+    expect(rateLimitRetryAt(deferredJob, new Error('other'), now)).toBeUndefined();
   });
 });

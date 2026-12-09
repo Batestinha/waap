@@ -172,11 +172,17 @@ type BotQueue = Pick<Queue, 'getJobs' | 'add'>;
 type QueuedJob = { id?: string | undefined; name: string; data: { type?: string; payload?: Record<string, unknown> }; opts: JobsOptions; timestamp: number; delay: number; remove(): Promise<void> };
 const MOVABLE_STATES = ['delayed', 'waiting', 'paused', 'prioritized'] as const;
 
-/** `pluginId:jobName`, the unit an operator can choose to drop instead of move. */
-const jobType = (job: QueuedJob) => `${String(job.data.payload?.pluginId)}:${String(job.data.payload?.jobName)}`;
+/**
+ * `pluginId:jobName`, the unit an operator can choose to drop instead of move. A plugin action waiting for the pace
+ * (12-09) is `pluginId:deferred <action type>`.
+ */
+const jobType = (job: QueuedJob) => job.name === 'plugin.deferredAction'
+  ? `${String(job.data.payload?.pluginId)}:deferred ${String((job.data.payload?.action as { type?: unknown } | undefined)?.type)}`
+  : `${String(job.data.payload?.pluginId)}:${String(job.data.payload?.jobName)}`;
 
 const forScope = (job: QueuedJob, scopeIds: ReadonlySet<string>) =>
-  job.name === 'plugin.job' && typeof job.data?.payload?.scopeId === 'string' && scopeIds.has(job.data.payload.scopeId);
+  (job.name === 'plugin.job' || job.name === 'plugin.deferredAction')
+  && typeof job.data?.payload?.scopeId === 'string' && scopeIds.has(job.data.payload.scopeId);
 
 export async function planScopeJobs(source: BotQueue, scopeIds: readonly string[]): Promise<ScopeJobPlan> {
   const scopes = new Set(scopeIds);

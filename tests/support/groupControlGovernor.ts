@@ -15,6 +15,9 @@ export function createTestGroupControlGovernorRuntime(
     mutationSpacingMs: 0,
     readSpacingMs: 0,
     spacingJitterMs: 0,
+    // No pace unless a test asks for one: its own tests are in humanPace.test.ts.
+    lookupIntervalMs: 1, lookupBurst: 10_000, changeIntervalMs: 1, changeBurst: 10_000,
+    contactSaveIntervalMs: 1, contactSaveBurst: 10_000, createIntervalMs: 1, createBurst: 10_000, createSpacingMs: 0,
     ...overrides
   };
   const governor = new GroupControlGovernor({

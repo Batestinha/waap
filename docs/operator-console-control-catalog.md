@@ -71,20 +71,26 @@ Normal mutable config lives in the database:
 
 ### Group-Control Traffic Controls
 
-Settings → **Delivery** (formerly WhatsApp Accounts & Providers > Traffic policy) exposes the selected account's `transport.groupControlGovernor` object as individual schema-backed duration controls. They auto-save as `NO_RESTART` account `RuntimeSetting` fields; the running account runtime refreshes its cached policy on demand within five seconds. Plugins and platform domains do not own separate pacing settings because every group/community control method enters the same governor at the transport-router boundary. Provider adapters also apply the live mutation spacing and jitter to consecutive provider-native mutation primitives inside a compound public operation.
+Settings → **Delivery** (formerly WhatsApp Accounts & Providers > Traffic policy) exposes the selected account's `transport.groupControlGovernor` object as individual schema-backed duration and number controls. They auto-save as `NO_RESTART` account `RuntimeSetting` fields; the running account runtime refreshes its cached policy on demand within five seconds. Plugins and platform domains do not own separate pacing settings because every group/community control method enters the same governor at the transport-router boundary. Provider adapters also apply the live mutation spacing and jitter to consecutive provider-native mutation primitives inside a compound public operation.
 
 | Field | Default | Purpose |
 | --- | ---: | --- |
 | `mutationSpacingMs` | 2 seconds | Quiet interval after a mutation completes. |
-| `readSpacingMs` | 250 milliseconds | Quiet interval after a group-control read completes. |
+| `readSpacingMs` | 1 second | Quiet interval after a group-control read completes. |
 | `spacingJitterMs` | 500 milliseconds | Maximum random delay added to mutation spacing. |
 | `baseCooldownMs` | 60 seconds | Initial cooldown after a structured provider 429. |
 | `maxCooldownMs` | 15 minutes | Exponential cooldown cap, unless a provider supplies a longer `Retry-After`. |
 | `cooldownJitterMs` | 5 seconds | Maximum random delay added to an adaptive cooldown. |
 | `strikeResetAfterMs` | 30 minutes | Rate-limit-free interval after which the strike count resets. |
-| `maxEligibilityWaitMs` | 10 seconds | Longest head-of-lane spacing/cooldown wait before returning a local 429 marked `not_attempted`; queue backlog is additional. |
+| `maxEligibilityWaitMs` | 10 seconds | Longest head-of-lane spacing/cooldown/pace wait before returning a local 429 marked `not_attempted`; queue backlog is additional. |
+| `lookupIntervalMs`, `lookupBurst` | 5 seconds, 10 | Lookups: one per interval in the long run, up to the burst back to back. |
+| `changeIntervalMs`, `changeBurst` | 10 seconds, 4 | Group and community changes. |
+| `contactSaveIntervalMs`, `contactSaveBurst` | 10 seconds, 5 | Contact saves and other account changes. |
+| `createIntervalMs`, `createBurst`, `createSpacingMs` | 1 hour, 3, 1 minute | Group and community creations. |
 
-The governor never automatically replays the operation that received a provider 429. A successful group creation whose participant result contains a 429 is returned as created, without replay, while the participant throttle still opens cooldown for later work. Redis persists only the account cooldown and strike state; the serialized request queue stays in the single transport-owning account process. Redis operations are bounded to 2 seconds, with failures opening a 60-second degraded circuit before the next persistence probe while in-memory pacing and known cooldown state stay active.
+The hourly and daily budgets `mutationsPerHour`, `mutationsPerDay` and `readsPerHour` were retired on 12-09; a saved row that still holds them is read without them. The message pace (`transport.privateMessageSafety`) is described in [private message safety](private-message-safety.md).
+
+The governor never automatically replays the operation that received a provider 429. A successful group creation whose participant result contains a 429 is returned as created, without replay, while the participant throttle still opens cooldown for later work. Redis persists the account cooldown, strike state and pace buckets; the serialized request queue stays in the single transport-owning account process. Redis operations are bounded to 2 seconds, with failures opening a 60-second degraded circuit before the next persistence probe while in-memory pacing and known cooldown state stay active.
 
 The same page (formerly Traffic status) shows the selected account runtime's queue, current wait, provider cooldown, cooldown-persistence health, and counters, refreshing every five seconds. These controls reduce bot-generated bursts but cannot guarantee zero 429 responses under WhatsApp's undocumented and dynamic provider limits.
 

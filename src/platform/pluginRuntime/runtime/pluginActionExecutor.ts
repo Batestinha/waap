@@ -7,7 +7,8 @@ import { prisma } from '../../db/prisma';
 import { OutboxDeliveryClass, type ManagementMode } from '@prisma/client';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { BotJobQueue } from '../../jobs/queue';
-import { enqueuePluginJob } from '../../jobs/queue';
+import { enqueueJob, enqueuePluginJob, JOB_PRIORITIES } from '../../jobs/queue';
+import { paceRefusal } from '../../transport/paceRefusal';
 import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
 import { botSendOriginForPlugin, currentBotSendOrigin, withBotSendOrigin, type BotSendOrigin } from '../../delivery/sendOrigin';
 import {
@@ -117,9 +118,38 @@ export interface ExecutePluginActionInput {
    */
   sourceMessageId?: string | undefined;
   signal?: AbortSignal | undefined;
+  /**
+   * What happens to an action the pace refuses (nothing was done): 'defer' (default) queues it as a
+   * plugin.deferredAction job; 'throw' rethrows the refusal, for that job's own replay, which the job
+   * processor then delays.
+   */
+  paceRefusal?: 'defer' | 'throw' | undefined;
 }
 
-type ActionAuditStatus = 'executed' | 'rejected' | 'failed';
+type ActionAuditStatus = 'executed' | 'rejected' | 'failed' | 'deferred';
+
+/**
+ * User 12-09: "currently actions are just lost if the quota is exceeded". An action the account's pace (or WhatsApp's
+ * rate limit) refused before anything was done waits in the bot's job queue and runs when the pace allows it. Only
+ * actions that do the same thing whenever they run, and whose result no later action needs: not creations, dismantles,
+ * history deliveries, invite revocations, standings or queued plugin work. Batch-aborting actions keep failing so their
+ * batch stops as before.
+ */
+const DEFERRABLE_ACTION_TYPES: ReadonlySet<string> = new Set([
+  'group.addParticipant', 'group.approveMembershipRequest', 'group.rejectMembershipRequest', 'group.removeParticipant',
+  'group.promoteParticipant', 'group.demoteParticipant', 'group.setMemberTag', 'group.setSubject', 'group.setDescription',
+  'group.setPicture', 'group.deletePicture', 'group.lockInfo', 'group.unlockInfo', 'group.lockMessages', 'group.unlockMessages',
+  'group.setAddMembersAdminsOnly', 'group.setDisappearingMessages', 'group.setHistoryShareMode', 'group.setInviteLinkAdminsOnly',
+  'group.setMembershipApprovalMode', 'group.setReportToAdminMode', 'community.setGroupCreateEveryoneAllowed',
+  'community.setMemberAddEveryoneAllowed', 'contact.saveToAddressBook', 'message.delete', 'message.pin', 'message.unpin',
+  'message.sendText', 'message.sendPoll', 'message.sendScheduledEvent', 'message.sendMedia', 'message.sendDocument',
+  'message.sendSticker', 'message.sendStickerPack', 'message.sendContacts'
+]);
+
+/** A deferred action the pace still refuses this long after it was asked for fails, as it did before 12-09. */
+export const DEFERRED_ACTION_MAX_AGE_MS = 6 * 3_600_000;
+const DEFERRED_ACTION_JITTER_MS = 3_000;
+
 type IdentityAddressedExecutePluginActionInput = ExecutePluginActionInput & {
   recipientResolution?: PluginActionRecipientResolutionAudit | undefined;
 };
@@ -331,6 +361,12 @@ export class PluginActionExecutor {
       if (error instanceof PluginActionBatchAbortError) {
         throw error;
       }
+      const refused = abortsActionBatch(quotedInput.action) ? undefined : paceRefusal(error, Date.now());
+      if (refused && input.paceRefusal === 'throw') throw error;
+      if (refused && this.deps.queue && DEFERRABLE_ACTION_TYPES.has(type) && !this.isOutboxBackedMessageSend(quotedInput)) {
+        const deferred = await this.defer(quotedInput, refused).catch(() => undefined);
+        if (deferred) return { type, status: 'deferred', reason: deferred };
+      }
       const reason = error instanceof Error ? error.message : String(error);
       await this.audit(quotedInput, 'failed', reason);
       if (abortsActionBatch(quotedInput.action)) {
@@ -338,6 +374,30 @@ export class PluginActionExecutor {
       }
       return { type, status: 'failed', reason };
     }
+  }
+
+  /** Queues a refused action to run when the pace allows it; returns the outcome's reason. */
+  private async defer(input: ExecutePluginActionInput, refused: { retryAt: number; reason: string }): Promise<string> {
+    const now = Date.now();
+    const runAt = Math.max(refused.retryAt, now) + Math.floor(Math.random() * DEFERRED_ACTION_JITTER_MS);
+    await enqueueJob(this.deps.queue, 'plugin.deferredAction', {
+      pluginId: input.pluginId,
+      scopeId: input.scopeId,
+      ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
+      ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(input.groupWid ? { groupWid: input.groupWid } : {}),
+      ...(input.deliveryClass ? { deliveryClass: input.deliveryClass } : {}),
+      action: input.action,
+      deferredAt: new Date(now).toISOString()
+    }, {
+      delay: runAt - now,
+      // One run: the replay rethrows a pace refusal, which the job processor delays without using an attempt.
+      attempts: 1,
+      priority: JOB_PRIORITIES.maintenance
+    });
+    const reason = `${refused.reason}; runs at ${new Date(runAt).toISOString()}`;
+    await this.audit(input, 'deferred', reason, { runAt: new Date(runAt).toISOString() });
+    return reason;
   }
 
   private withSourceMessageQuote(input: ExecutePluginActionInput): ExecutePluginActionInput {

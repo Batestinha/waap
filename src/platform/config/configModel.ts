@@ -16,6 +16,9 @@ import {
 import type { TransportProviderMethodPolicy } from '../transport/methodPolicy';
 import {
   DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY,
+  GROUP_CONTROL_BUDGET_KEYS,
+  GROUP_CONTROL_PACE_KEYS,
+  RETIRED_GROUP_CONTROL_POLICY_KEYS,
   validatePolicy as validateGroupControlGovernorPolicy,
   type GroupControlGovernorPolicy
 } from '../transport/groupControlGovernor';
@@ -23,6 +26,7 @@ import {
   DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
   HUMAN_PACE_PRIVATE_KEYS,
   PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES,
+  RETIRED_PRIVATE_MESSAGE_SAFETY_POLICY_KEYS,
   presetForPrivatePolicy,
   validatePrivateMessageSafetyPolicy,
   type PrivateMessageSafetyPolicy
@@ -173,17 +177,18 @@ const groupControlGovernorPolicySchema = structuralPolicySchema(STRUCTURAL_TRAFF
 const privateMessageSafetyPolicySchema = structuralPolicySchema(STRUCTURAL_TRAFFIC_LIMITS.privateMessageSafety);
 
 /**
- * Missing values take the conservative defaults. The human-pace budgets (Core API 0.3.61) missing from a policy saved
- * before them take the values of the preset it was saved from, so an account on Cautious stays on Cautious. 12-08: every
- * value is then moved into the account's traffic limits (the defaults unless given).
+ * Missing values take the conservative defaults. The pace keys (user 12-09) missing from a policy saved before them take
+ * the values of the preset it was saved from, so an account on Cautious stays on Cautious; a policy that had stopped
+ * first contacts (0 a day) keeps new people stopped. The hourly and daily budgets it may still hold are dropped. 12-08:
+ * every value is then moved into the account's traffic limits (the defaults unless given).
  */
 export function privateMessageSafetyPolicyFromSetting(value: unknown, limits: TrafficLimits = DEFAULT_TRAFFIC_LIMITS): PrivateMessageSafetyPolicy {
-  const configured = isRecord(value) ? privateMessageSafetyPolicySchema.parse(value) : {};
-  const preset = PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES[presetForPrivatePolicy({
-    firstContactsPerDay: configured.firstContactsPerDay ?? DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY.firstContactsPerDay
-  })];
+  const saved = isRecord(value) ? value : {};
+  const configured = isRecord(value) ? privateMessageSafetyPolicySchema.parse(withoutKeys(value, RETIRED_PRIVATE_MESSAGE_SAFETY_POLICY_KEYS)) : {};
+  const preset = PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES[presetForPrivatePolicy(saved)];
   const policy = { ...DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
     ...Object.fromEntries(HUMAN_PACE_PRIVATE_KEYS.map((key) => [key, preset[key]])) } as PrivateMessageSafetyPolicy;
+  if (saved.firstContactsPerDay === 0) policy.newPersonBurst = 0;
   for (const [key, entry] of Object.entries(configured) as Array<[keyof PrivateMessageSafetyPolicy, number | undefined]>) {
     if (entry !== undefined) policy[key] = entry;
   }
@@ -202,7 +207,7 @@ const DEFAULT_RUNTIME_CONFIG_HOT_CACHE_TTL_MS = 5_000;
 
 export function groupControlGovernorPolicyFromSetting(value: unknown, limits: TrafficLimits = DEFAULT_TRAFFIC_LIMITS): GroupControlGovernorPolicy {
   const configured = isRecord(value)
-    ? groupControlGovernorPolicySchema.parse(value)
+    ? groupControlGovernorPolicySchema.parse(withoutKeys(value, RETIRED_GROUP_CONTROL_POLICY_KEYS))
     : {};
   const saved = validateGroupControlGovernorPolicy({
     mutationSpacingMs: configured.mutationSpacingMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs,
@@ -213,7 +218,7 @@ export function groupControlGovernorPolicyFromSetting(value: unknown, limits: Tr
     cooldownJitterMs: configured.cooldownJitterMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.cooldownJitterMs,
     strikeResetAfterMs: configured.strikeResetAfterMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.strikeResetAfterMs,
     maxEligibilityWaitMs: configured.maxEligibilityWaitMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.maxEligibilityWaitMs,
-    ...groupControlBudgetsFor(configured)
+    ...groupControlPaceFor(configured)
   });
   // 12-08: moved into the account's traffic limits; the longest cooldown stays at least the first.
   const clamped = clampToTrafficLimits(saved, limits.groupControlGovernor);
@@ -222,20 +227,25 @@ export function groupControlGovernorPolicyFromSetting(value: unknown, limits: Tr
 }
 
 /**
- * Human pace budgets (Core API 0.3.61). A policy saved before them keeps its preset's pace: Cautious doubles the
- * spacing and halves the budgets, Extra cautious quadruples and quarters, so the saved change spacing tells which.
+ * The pace (user 12-09: rates instead of hourly and daily budgets). A policy saved before it keeps its preset's pace:
+ * Cautious doubles the spacing, Extra cautious quadruples it, so the saved change spacing tells which; their intervals
+ * grow and their bursts shrink by the same factor.
  */
-function groupControlBudgetsFor(configured: { mutationSpacingMs?: number | undefined; mutationsPerHour?: number | undefined;
-  mutationsPerDay?: number | undefined; readsPerHour?: number | undefined }): Pick<GroupControlGovernorPolicy, 'mutationsPerHour' | 'mutationsPerDay' | 'readsPerHour'> {
+function groupControlPaceFor(configured: Partial<Record<keyof GroupControlGovernorPolicy, number | undefined>>):
+  Pick<GroupControlGovernorPolicy, (typeof GROUP_CONTROL_PACE_KEYS)[number]> {
   const spacing = configured.mutationSpacingMs ?? DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs;
-  const divisor = spacing >= 4 * DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs ? 4
+  const factor = spacing >= 4 * DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs ? 4
     : spacing >= 2 * DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationSpacingMs ? 2 : 1;
-  const scaled = (value: number) => Math.max(1, Math.round(value / divisor));
-  return {
-    mutationsPerHour: configured.mutationsPerHour ?? scaled(DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationsPerHour),
-    mutationsPerDay: configured.mutationsPerDay ?? scaled(DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.mutationsPerDay),
-    readsPerHour: configured.readsPerHour ?? scaled(DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY.readsPerHour)
-  };
+  const bursts = GROUP_CONTROL_BUDGET_KEYS as readonly string[];
+  return Object.fromEntries(GROUP_CONTROL_PACE_KEYS.map((key) => {
+    const standard = DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY[key];
+    return [key, configured[key] ?? (bursts.includes(key) ? Math.max(1, Math.round(standard / factor)) : standard * factor)];
+  })) as Pick<GroupControlGovernorPolicy, (typeof GROUP_CONTROL_PACE_KEYS)[number]>;
+}
+
+/** A saved setting without keys that were retired; the rest is still checked strictly. */
+function withoutKeys(value: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
 }
 
 export function readReceiptPolicyFromSetting(value: unknown): ReadReceiptPolicy {

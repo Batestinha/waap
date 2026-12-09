@@ -939,29 +939,29 @@ describe('operator console container runtime catalog', () => {
   it('offers traffic settings within the account’s traffic limits, which are settings too (12-08, user)', async () => {
     const db = fakeDb();
     const { service } = fixture({ db });
-    const lookups = 'runtime.transport.groupControlGovernor.readsPerHour';
-    const highest = 'runtime.transport.trafficLimits.groupControlGovernor.readsPerHour.max';
-    const lowest = 'runtime.transport.trafficLimits.groupControlGovernor.readsPerHour.min';
-    await expect(service.patchControl(lookups, { ...SELECTED_RUNTIME, value: 3_600 })).rejects.toThrow('Lookups per hour must be at most 1800.');
-    await expect(service.controlValue(lookups, SELECTED_RUNTIME)).resolves.toMatchObject({ descriptor: { schema: { min: 1, max: 1_800 } } });
+    const lookups = 'runtime.transport.groupControlGovernor.lookupBurst';
+    const highest = 'runtime.transport.trafficLimits.groupControlGovernor.lookupBurst.max';
+    const lowest = 'runtime.transport.trafficLimits.groupControlGovernor.lookupBurst.min';
+    await expect(service.patchControl(lookups, { ...SELECTED_RUNTIME, value: 40 })).rejects.toThrow('Lookups at once must be at most 20.');
+    await expect(service.controlValue(lookups, SELECTED_RUNTIME)).resolves.toMatchObject({ descriptor: { schema: { min: 1, max: 20 } } });
     // A limit asks first, and is a setting of the account.
-    await expect(service.patchControl(highest, { ...SELECTED_RUNTIME, value: 3_600 })).rejects.toThrow('Confirmation required');
-    await service.patchControl(highest, { ...SELECTED_RUNTIME, value: 3_600, confirm: true });
-    expect(db.state.runtimeSettingsByKey.get('transport.trafficLimits')?.valueJson).toEqual({ groupControlGovernor: { readsPerHour: { max: 3_600 } } });
-    await expect(service.patchControl(lookups, { ...SELECTED_RUNTIME, value: 3_600 }))
-      .resolves.toMatchObject({ effectiveValue: 3_600, descriptor: { schema: { min: 1, max: 3_600 } } });
-    expect(db.state.runtimeSettingsByKey.get('transport.groupControlGovernor')?.valueJson).toEqual({ readsPerHour: 3_600 });
+    await expect(service.patchControl(highest, { ...SELECTED_RUNTIME, value: 40 })).rejects.toThrow('Confirmation required');
+    await service.patchControl(highest, { ...SELECTED_RUNTIME, value: 40, confirm: true });
+    expect(db.state.runtimeSettingsByKey.get('transport.trafficLimits')?.valueJson).toEqual({ groupControlGovernor: { lookupBurst: { max: 40 } } });
+    await expect(service.patchControl(lookups, { ...SELECTED_RUNTIME, value: 40 }))
+      .resolves.toMatchObject({ effectiveValue: 40, descriptor: { schema: { min: 1, max: 40 } } });
+    expect(db.state.runtimeSettingsByKey.get('transport.groupControlGovernor')?.valueJson).toEqual({ lookupBurst: 40 });
     // A lowest can't pass its highest, nor a highest its lowest.
-    await expect(service.patchControl(lowest, { ...SELECTED_RUNTIME, value: 4_000, confirm: true })).rejects.toThrow('must be at most 3600');
-    await service.patchControl(lowest, { ...SELECTED_RUNTIME, value: 100, confirm: true });
-    await expect(service.patchControl(highest, { ...SELECTED_RUNTIME, value: 50, confirm: true })).rejects.toThrow('must be at least 100');
+    await expect(service.patchControl(lowest, { ...SELECTED_RUNTIME, value: 50, confirm: true })).rejects.toThrow('must be at most 40');
+    await service.patchControl(lowest, { ...SELECTED_RUNTIME, value: 5, confirm: true });
+    await expect(service.patchControl(highest, { ...SELECTED_RUNTIME, value: 3, confirm: true })).rejects.toThrow('must be at least 5');
     // Lowered below the saved value: the setting reads as what the bots use, the limit, and says so.
-    await service.patchControl(highest, { ...SELECTED_RUNTIME, value: 1_000, confirm: true });
+    await service.patchControl(highest, { ...SELECTED_RUNTIME, value: 30, confirm: true });
     const lowered = await service.controlValue(lookups, SELECTED_RUNTIME);
-    expect(lowered).toMatchObject({ effectiveValue: 1_000, dbOverride: 3_600, descriptor: { schema: { min: 100, max: 1_000 } } });
-    expect(lowered.validationWarnings.join(' ')).toContain('traffic limits make it 1000');
+    expect(lowered).toMatchObject({ effectiveValue: 30, dbOverride: 40, descriptor: { schema: { min: 5, max: 30 } } });
+    expect(lowered.validationWarnings.join(' ')).toContain('traffic limits make it 30');
     expect(db.state.runtimeSettingsByKey.get('transport.trafficLimits')?.valueJson)
-      .toEqual({ groupControlGovernor: { readsPerHour: { min: 100, max: 1_000 } } });
+      .toEqual({ groupControlGovernor: { lookupBurst: { min: 5, max: 30 } } });
   });
 
   it('rejects invalid ports and editing deployment-owned secret configuration', async () => {

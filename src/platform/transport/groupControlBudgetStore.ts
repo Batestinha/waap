@@ -1,111 +1,131 @@
-import { randomBytes } from 'node:crypto';
 import Redis from 'ioredis';
+import { bucketIsFull, bucketOutlook, bucketReadyAt, bucketTake, type PaceBucket, type PaceBucketPolicy } from './pace';
 
 /**
- * Human pace for group changes and server lookups (Core API 0.3.61, user 12-03: "wabp should never ever permit
- * calling native whatsapp apis at super human speeds"): how many an account made in the last hour and day.
+ * Pace of group changes, group and community creation, contact saves and server lookups (user 12-09: rates, not hourly
+ * or daily quotas): one token bucket per account and class (see pace.ts), plus a minimum gap per class.
  *
- * The count lives in Redis, shared by every process of the account, so a restart doesn't hand out a fresh
- * budget (the 12-03 rate limit came right after restarts). Checking and recording are one atomic step.
+ * The buckets live in Redis, shared by every process of the account, so a restart doesn't hand out a fresh burst (the
+ * 12-03 and 12-08 rate limits came right after restarts). Checking and taking are one atomic step.
  */
-export type GroupControlBudgetKind = 'mutation' | 'read';
+export type GroupControlPaceClass = 'lookup' | 'groupChange' | 'groupCreate' | 'contactSave';
 
-export interface GroupControlBudgetLimits {
-  perHour: number;
-  /** 0 or absent: no daily budget. */
-  perDay?: number | undefined;
+export interface GroupControlBucketPolicy extends PaceBucketPolicy {
+  /** Minimum time between two calls of this class (0: none beyond the governor's own spacing). */
+  spacingMs: number;
 }
 
 export type GroupControlBudgetTake = { ok: true } | { ok: false; retryAtMs: number };
 
 export interface GroupControlBudgetStore {
-  /** Records one operation at `nowMs` if the budgets allow it; otherwise changes nothing and says when they will. */
-  take(accountId: string, kind: GroupControlBudgetKind, nowMs: number, limits: GroupControlBudgetLimits): Promise<GroupControlBudgetTake>;
+  /** Takes one token at `nowMs` if the class's pace allows a call now; otherwise changes nothing and says when it will. */
+  take(accountId: string, paceClass: GroupControlPaceClass, nowMs: number, policy: GroupControlBucketPolicy): Promise<GroupControlBudgetTake>;
+  /** When `count` calls of the class queued now would start and finish; changes nothing. */
+  outlook(accountId: string, paceClass: GroupControlPaceClass, nowMs: number, policy: GroupControlBucketPolicy, count: number): Promise<{ startAt: number; doneAt: number }>;
   close(): Promise<void>;
 }
 
-const HOUR = 60 * 60_000;
-const DAY = 24 * HOUR;
+interface StoredBucket extends PaceBucket {
+  /** The last call's time, for the class's spacing. */
+  last?: number | undefined;
+}
 
-/** The decision on a sorted list of past operation times (oldest first), shared by both stores. */
-export function budgetRetryAt(times: readonly number[], nowMs: number, limits: GroupControlBudgetLimits): number | undefined {
-  let retryAtMs = 0;
-  const thisHour = times.filter((time) => time > nowMs - HOUR);
-  if (limits.perHour > 0 && thisHour.length >= limits.perHour) retryAtMs = Math.max(retryAtMs, thisHour[thisHour.length - limits.perHour]! + HOUR);
-  const today = times.filter((time) => time > nowMs - DAY);
-  if (limits.perDay && limits.perDay > 0 && today.length >= limits.perDay) retryAtMs = Math.max(retryAtMs, today[today.length - limits.perDay]! + DAY);
-  return retryAtMs > 0 ? retryAtMs : undefined;
+/** The decision on one class's bucket, shared by both stores. */
+export function bucketDecision(bucket: StoredBucket | undefined, nowMs: number, policy: GroupControlBucketPolicy):
+  { ok: true; next: StoredBucket } | { ok: false; retryAtMs: number } {
+  const spacedAt = bucket?.last !== undefined ? bucket.last + policy.spacingMs : nowMs;
+  const readyAt = Math.max(spacedAt, bucketReadyAt(bucket, nowMs, policy));
+  if (readyAt > nowMs) return { ok: false, retryAtMs: readyAt };
+  return { ok: true, next: { ...bucketTake(bucket, nowMs, policy), last: nowMs } };
 }
 
 export class MemoryGroupControlBudgetStore implements GroupControlBudgetStore {
-  private readonly times = new Map<string, number[]>();
+  private readonly buckets = new Map<string, StoredBucket>();
 
-  async take(accountId: string, kind: GroupControlBudgetKind, nowMs: number, limits: GroupControlBudgetLimits): Promise<GroupControlBudgetTake> {
-    const key = `${accountId}\u0000${kind}`;
-    const kept = (this.times.get(key) ?? []).filter((time) => time > nowMs - DAY);
-    const retryAtMs = budgetRetryAt(kept, nowMs, limits);
-    if (retryAtMs !== undefined) {
-      this.times.set(key, kept);
-      return { ok: false, retryAtMs };
-    }
-    kept.push(nowMs);
-    this.times.set(key, kept);
+  async take(accountId: string, paceClass: GroupControlPaceClass, nowMs: number, policy: GroupControlBucketPolicy): Promise<GroupControlBudgetTake> {
+    const key = `${accountId}\u0000${paceClass}`;
+    const decision = bucketDecision(this.buckets.get(key), nowMs, policy);
+    if (!decision.ok) return decision;
+    this.buckets.set(key, decision.next);
     return { ok: true };
+  }
+
+  async outlook(accountId: string, paceClass: GroupControlPaceClass, nowMs: number, policy: GroupControlBucketPolicy, count: number) {
+    const bucket = this.buckets.get(`${accountId}\u0000${paceClass}`);
+    return bucketOutlook(bucket, nowMs, policy, count, policy.spacingMs, bucket?.last !== undefined ? bucket.last + policy.spacingMs : nowMs);
+  }
+
+  /** Forgets full buckets; for tests and long-lived fallbacks. */
+  prune(nowMs: number, policies: (paceClass: GroupControlPaceClass) => GroupControlBucketPolicy): void {
+    for (const [key, bucket] of this.buckets) {
+      const paceClass = key.slice(key.indexOf('\u0000') + 1) as GroupControlPaceClass;
+      const policy = policies(paceClass);
+      if (bucketIsFull(bucket, nowMs, policy) && (bucket.last ?? 0) + policy.spacingMs <= nowMs) this.buckets.delete(key);
+    }
   }
 
   async close(): Promise<void> {}
 }
 
-// One sorted set per account and kind; scores are operation times. Returns 0 when recorded, else the retry time.
+// One hash per account and class: tokens, at (their time), last (the last call). Returns 0 when taken, else the retry time.
+// Burst 0 stops the class: the answer is then a day from now, and the caller treats it as a long wait.
 const TAKE_SCRIPT = `
 local key = KEYS[1]
 local now = tonumber(ARGV[1])
-local hourLimit = tonumber(ARGV[3])
-local dayLimit = tonumber(ARGV[4])
-local HOUR = 3600000
-local DAY = 86400000
-redis.call('ZREMRANGEBYSCORE', key, '-inf', now - DAY)
-local retry = 0
-if hourLimit > 0 then
-  local n = redis.call('ZCOUNT', key, '(' .. string.format('%d', now - HOUR), '+inf')
-  if n >= hourLimit then
-    local oldest = redis.call('ZRANGEBYSCORE', key, '(' .. string.format('%d', now - HOUR), '+inf', 'WITHSCORES', 'LIMIT', n - hourLimit, 1)
-    retry = math.max(retry, tonumber(oldest[2]) + HOUR)
-  end
+local interval = tonumber(ARGV[2])
+local burst = tonumber(ARGV[3])
+local spacing = tonumber(ARGV[4])
+local ttl = tonumber(ARGV[5])
+if burst <= 0 then return string.format('%d', now + 86400000) end
+local stored = redis.call('HMGET', key, 'tokens', 'at', 'last')
+local tokens = burst
+if stored[1] and stored[2] then
+  tokens = math.min(burst, tonumber(stored[1]) + math.max(0, now - tonumber(stored[2])) / interval)
 end
-if dayLimit > 0 then
-  local n = redis.call('ZCARD', key)
-  if n >= dayLimit then
-    local oldest = redis.call('ZRANGE', key, n - dayLimit, n - dayLimit, 'WITHSCORES')
-    retry = math.max(retry, tonumber(oldest[2]) + DAY)
-  end
-end
-if retry > 0 then return string.format('%d', retry) end
-redis.call('ZADD', key, now, ARGV[2])
-redis.call('PEXPIRE', key, DAY + HOUR)
+local ready = now
+if stored[3] then ready = math.max(ready, tonumber(stored[3]) + spacing) end
+if tokens < 1 then ready = math.max(ready, now + math.ceil((1 - tokens) * interval)) end
+if ready > now then return string.format('%d', ready) end
+redis.call('HSET', key, 'tokens', tostring(tokens - 1), 'at', string.format('%d', now), 'last', string.format('%d', now))
+redis.call('PEXPIRE', key, ttl)
 return '0'
 `;
 
-type RedisBudgetClient = Pick<Redis, 'eval'>;
+type RedisBudgetClient = Pick<Redis, 'eval' | 'hmget'>;
 
 export class RedisGroupControlBudgetStore implements GroupControlBudgetStore {
   constructor(private readonly redis: RedisBudgetClient) {}
 
-  async take(accountId: string, kind: GroupControlBudgetKind, nowMs: number, limits: GroupControlBudgetLimits): Promise<GroupControlBudgetTake> {
-    const key = `wabp:group-control-budget:v1:${accountId}:${kind}`;
-    const member = `${nowMs}:${randomBytes(6).toString('hex')}`;
-    const answer = await this.redis.eval(TAKE_SCRIPT, 1, key, String(nowMs), member, String(limits.perHour), String(limits.perDay ?? 0));
+  async take(accountId: string, paceClass: GroupControlPaceClass, nowMs: number, policy: GroupControlBucketPolicy): Promise<GroupControlBudgetTake> {
+    const answer = await this.redis.eval(TAKE_SCRIPT, 1, bucketKey(accountId, paceClass), String(nowMs), String(policy.intervalMs),
+      String(policy.burst), String(policy.spacingMs), String(bucketTtlMs(policy)));
     const retryAtMs = Number(answer);
-    if (!Number.isFinite(retryAtMs)) throw new Error('Group-control budget answer was not a number.');
+    if (!Number.isFinite(retryAtMs)) throw new Error('Group-control pace answer was not a number.');
     return retryAtMs > 0 ? { ok: false, retryAtMs } : { ok: true };
+  }
+
+  async outlook(accountId: string, paceClass: GroupControlPaceClass, nowMs: number, policy: GroupControlBucketPolicy, count: number) {
+    const [tokens, at, last] = await this.redis.hmget(bucketKey(accountId, paceClass), 'tokens', 'at', 'last');
+    const bucket: StoredBucket | undefined = tokens !== null && at !== null
+      ? { tokens: Number(tokens), at: Number(at), ...(last !== null ? { last: Number(last) } : {}) } : undefined;
+    return bucketOutlook(bucket, nowMs, policy, count, policy.spacingMs, last !== null ? Number(last) + policy.spacingMs : nowMs);
   }
 
   async close(): Promise<void> {}
 }
 
+function bucketKey(accountId: string, paceClass: GroupControlPaceClass): string {
+  return `wabp:pace-bucket:v1:${accountId}:${paceClass}`;
+}
+
+/** Long enough for the bucket to refill and the spacing to pass: after that an absent bucket means the same. */
+function bucketTtlMs(policy: GroupControlBucketPolicy): number {
+  return Math.max(60_000, Math.ceil(policy.intervalMs * Math.max(1, policy.burst)) + policy.spacingMs + 60_000);
+}
+
 /**
- * Redis first; while Redis can't be reached the count is kept in this process, so the pace still holds (only a
- * restart in that time starts it again).
+ * Redis first; while Redis can't be reached the pace is kept in this process, so it still holds (only a restart in
+ * that time starts it again).
  */
 export function createRedisGroupControlBudgetStore(redisUrl: string, logger?: { warn(object: unknown, message: string): void }): GroupControlBudgetStore {
   const redis = new Redis(redisUrl, {
@@ -131,14 +151,25 @@ export function withMemoryFallback(
 ): GroupControlBudgetStore {
   const fallback = new MemoryGroupControlBudgetStore();
   let warned = false;
+  const warnOnce = (error: unknown) => {
+    if (!warned) logger?.warn({ error }, 'Group-control pace state unavailable; pacing in this process');
+    warned = true;
+  };
   return {
-    async take(accountId, kind, nowMs, limits) {
+    async take(accountId, paceClass, nowMs, policy) {
       try {
-        return await primary.take(accountId, kind, nowMs, limits);
+        return await primary.take(accountId, paceClass, nowMs, policy);
       } catch (error) {
-        if (!warned) logger?.warn({ error }, 'Group-control budget state unavailable; counting in this process');
-        warned = true;
-        return fallback.take(accountId, kind, nowMs, limits);
+        warnOnce(error);
+        return fallback.take(accountId, paceClass, nowMs, policy);
+      }
+    },
+    async outlook(accountId, paceClass, nowMs, policy, count) {
+      try {
+        return await primary.outlook(accountId, paceClass, nowMs, policy, count);
+      } catch (error) {
+        warnOnce(error);
+        return fallback.outlook(accountId, paceClass, nowMs, policy, count);
       }
     },
     close: closePrimary

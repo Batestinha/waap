@@ -10,6 +10,7 @@ import { enqueueOutboxWake, type OutboxDeliveryQueue } from '../outbox/outboxDel
 import type { TransportAdapter } from '../transport/transportTypes';
 import { TRANSPORT_GROUP_CONTROL_POLICIES } from '../transport/groupControlGovernor';
 import { findTransportRateLimitError } from '../transport/transportErrors';
+import { paceRefusal } from '../transport/paceRefusal';
 import type { ContactCacheService } from '../governance/authz/contactCache';
 import type { PluginEventDispatcher } from '../pluginRuntime/runtime/pluginEventDispatcher';
 import type { BotJob, JobType } from './jobTypes';
@@ -101,6 +102,13 @@ export async function processBotJob(job: Job<BotJob, void, JobType>, deps: BotJo
       } else await dispatch();
       break;
     }
+    case 'plugin.deferredAction': {
+      if (!deps.pluginEvents) {
+        throw new Error('Plugin job processor is not configured.');
+      }
+      await deps.pluginEvents.replayDeferredAction(job.data.payload);
+      break;
+    }
   }
 }
 
@@ -115,8 +123,14 @@ const RATE_LIMIT_JITTER_MS = 5_000;
  * all land inside a 60-second pause, and the work was lost). Only for group operations WhatsApp refused or the host held back:
  * when the outcome is unknown, or the sender asked for a single try, the job fails as before.
  */
-export function rateLimitRetryAt(job: Pick<Job<BotJob, void, JobType>, 'opts' | 'timestamp'>, error: unknown, now = Date.now(),
+export function rateLimitRetryAt(job: Pick<Job<BotJob, void, JobType>, 'opts' | 'timestamp' | 'data'>, error: unknown, now = Date.now(),
   random: () => number = Math.random): number | undefined {
+  // 12-09: a deferred plugin action waits as long as the pace (or WhatsApp) says, for any action it holds; its replay
+  // gives up after DEFERRED_ACTION_MAX_AGE_MS on its own.
+  if (job.data?.type === 'plugin.deferredAction') {
+    const refused = paceRefusal(error, now);
+    return refused ? Math.max(refused.retryAt, now) + 1_000 + Math.floor(random() * RATE_LIMIT_JITTER_MS) : undefined;
+  }
   const limit = findTransportRateLimitError(error);
   if (!limit || limit.outcome === 'unknown') return undefined;
   const policy = (TRANSPORT_GROUP_CONTROL_POLICIES as Record<string, { lane: string } | undefined>)[limit.method];
@@ -143,7 +157,7 @@ export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps,
       if (maintenance) maintenanceActive += 1;
       else interactiveActive += 1;
       try {
-        const chat = job.data.type === 'plugin.job' ? job.data.payload.groupWid ?? '' :
+        const chat = job.data.type === 'plugin.job' || job.data.type === 'plugin.deferredAction' ? job.data.payload.groupWid ?? '' :
           job.data.type === 'group.capabilityCheck' ? job.data.payload.chatId : '';
         const traffic = job.data.statisticsTraffic ?? await statisticsTrafficFor(config.RUNTIME_BINDING_ID, chat);
         await statisticsContext.run(traffic, async () => {
@@ -154,7 +168,7 @@ export function createBotJobWorker(config: AppConfig, deps: BotJobProcessorDeps,
             const retryAt = rateLimitRetryAt(job, error);
             if (retryAt !== undefined) {
               logger.info({ jobId: job.id, name: job.name, method: findTransportRateLimitError(error)?.method, retryAt: new Date(retryAt).toISOString() },
-                'Job waits until WhatsApp accepts group operations again');
+                'Job waits for the account’s pace or WhatsApp’s rate limit');
               await job.moveToDelayed(retryAt, token);
               throw new DelayedError();
             }

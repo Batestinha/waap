@@ -7,7 +7,7 @@ import {
   type GroupControlCooldownState,
   type GroupControlCooldownStore
 } from './groupControlCooldownStore';
-import { MemoryGroupControlBudgetStore, type GroupControlBudgetStore } from './groupControlBudgetStore';
+import { MemoryGroupControlBudgetStore, type GroupControlBucketPolicy, type GroupControlBudgetStore, type GroupControlPaceClass } from './groupControlBudgetStore';
 import { TransportRateLimitError, findTransportRateLimitError } from './transportErrors';
 import { consumeTransportRateLimitObservation } from './transportRateLimitObservation';
 
@@ -147,45 +147,117 @@ export interface GroupControlGovernorPolicy {
   cooldownJitterMs: number;
   strikeResetAfterMs: number;
   maxEligibilityWaitMs: number;
-  /** Human pace (Core API 0.3.61): group changes per rolling hour and 24 hours, and server lookups per hour. */
-  mutationsPerHour: number;
-  mutationsPerDay: number;
-  readsPerHour: number;
+  /**
+   * Pace by rate (user 12-09): one token bucket per class (pace.ts). The interval is the long-run pace (one call per
+   * interval), the burst how many may go back to back after a quiet spell.
+   */
+  lookupIntervalMs: number;
+  lookupBurst: number;
+  changeIntervalMs: number;
+  changeBurst: number;
+  createIntervalMs: number;
+  createBurst: number;
+  /** Minimum time between two group or community creations. */
+  createSpacingMs: number;
+  contactSaveIntervalMs: number;
+  contactSaveBurst: number;
 }
 
-/** Budgets, not durations: a slower preset divides them instead of multiplying. */
-export const GROUP_CONTROL_BUDGET_KEYS = ['mutationsPerHour', 'mutationsPerDay', 'readsPerHour'] as const satisfies ReadonlyArray<keyof GroupControlGovernorPolicy>;
+/** Burst sizes, not durations: a slower preset divides them instead of multiplying. */
+export const GROUP_CONTROL_BUDGET_KEYS = ['lookupBurst', 'changeBurst', 'createBurst', 'contactSaveBurst'] as const satisfies ReadonlyArray<keyof GroupControlGovernorPolicy>;
 
+/** Pace keys of the policy (user 12-09): a policy saved before them takes its preset's values for them. */
+export const GROUP_CONTROL_PACE_KEYS = ['lookupIntervalMs', 'lookupBurst', 'changeIntervalMs', 'changeBurst', 'createIntervalMs', 'createBurst',
+  'createSpacingMs', 'contactSaveIntervalMs', 'contactSaveBurst'] as const satisfies ReadonlyArray<keyof GroupControlGovernorPolicy>;
+
+/** Hourly and daily budgets replaced by rates on 12-09; still found in saved settings and dropped when read. */
+export const RETIRED_GROUP_CONTROL_POLICY_KEYS = ['mutationsPerHour', 'mutationsPerDay', 'readsPerHour'] as const;
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/**
+ * Standard (user 12-09, from WhatsApp's documentation, field reports of other WhatsApp clients and this deployment's own
+ * rate limits; docs/private-message-safety.md): lookups 1 s apart, one per 5 s, 10 at once; group changes 2 s apart, one
+ * per 10 s, 4 at once; creations a minute apart, one an hour, 3 at once; contact and account changes one per 10 s, 5 at once.
+ */
 export const DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY = {
   mutationSpacingMs: 2_000,
-  readSpacingMs: 250,
+  readSpacingMs: 1_000,
   spacingJitterMs: 500,
   baseCooldownMs: 60_000,
   maxCooldownMs: 15 * 60_000,
   cooldownJitterMs: 5_000,
   strikeResetAfterMs: 30 * 60_000,
   maxEligibilityWaitMs: 10_000,
-  mutationsPerHour: 60,
-  mutationsPerDay: 400,
-  readsPerHour: 900
+  lookupIntervalMs: 5_000,
+  lookupBurst: 10,
+  changeIntervalMs: 10_000,
+  changeBurst: 4,
+  createIntervalMs: HOUR,
+  createBurst: 3,
+  createSpacingMs: MINUTE,
+  contactSaveIntervalMs: 10_000,
+  contactSaveBurst: 5
 } as const satisfies GroupControlGovernorPolicy;
 
 /**
  * The default traffic limits of the group-control policy: how low or high each value may be set for an account until
- * its traffic limits (`transport.trafficLimits`) say otherwise. Budgets at most double Standard's (Core API 0.3.61).
+ * its traffic limits (`transport.trafficLimits`) say otherwise. By default no pace goes past double Standard's.
  */
 export const GROUP_CONTROL_GOVERNOR_DEFAULT_LIMITS: Record<keyof GroupControlGovernorPolicy, TrafficLimitBounds> = {
-  mutationSpacingMs: { min: 250, max: 60_000 },
-  readSpacingMs: { min: 50, max: 10_000 },
+  mutationSpacingMs: { min: 1_000, max: MINUTE },
+  readSpacingMs: { min: 500, max: 10_000 },
   spacingJitterMs: { min: 0, max: 10_000 },
-  baseCooldownMs: { min: 1_000, max: 3_600_000 },
-  maxCooldownMs: { min: 1_000, max: 86_400_000 },
-  cooldownJitterMs: { min: 0, max: 60_000 },
-  strikeResetAfterMs: { min: 60_000, max: 86_400_000 },
-  maxEligibilityWaitMs: { min: 0, max: 60_000 },
-  mutationsPerHour: { min: 1, max: 120 },
-  mutationsPerDay: { min: 1, max: 800 },
-  readsPerHour: { min: 1, max: 1_800 }
+  baseCooldownMs: { min: 1_000, max: HOUR },
+  maxCooldownMs: { min: 1_000, max: DAY },
+  cooldownJitterMs: { min: 0, max: MINUTE },
+  strikeResetAfterMs: { min: MINUTE, max: DAY },
+  maxEligibilityWaitMs: { min: 0, max: MINUTE },
+  lookupIntervalMs: { min: 2_500, max: HOUR },
+  lookupBurst: { min: 1, max: 20 },
+  changeIntervalMs: { min: 5_000, max: HOUR },
+  changeBurst: { min: 1, max: 8 },
+  createIntervalMs: { min: 30 * MINUTE, max: DAY },
+  createBurst: { min: 1, max: 6 },
+  createSpacingMs: { min: 30_000, max: DAY },
+  contactSaveIntervalMs: { min: 5_000, max: HOUR },
+  contactSaveBurst: { min: 1, max: 10 }
+};
+
+/** Which bucket a group-control method draws on. */
+export function groupControlPaceClass(method: RoutedTransportMethodName): GroupControlPaceClass | undefined {
+  const policy = TRANSPORT_GROUP_CONTROL_POLICIES[method] as TransportGroupControlPolicy;
+  if (policy.lane === 'bypass') return undefined;
+  if (policy.priority === 'read') return 'lookup';
+  if (GROUP_CREATE_METHODS.has(method)) return 'groupCreate';
+  if (ACCOUNT_CHANGE_METHODS.has(method)) return 'contactSave';
+  return 'groupChange';
+}
+
+/** Creating groups and communities: "created too many groups" is a ban reason of its own. */
+const GROUP_CREATE_METHODS = new Set<RoutedTransportMethodName>(['createGroup', 'createCommunity', 'createCommunitySubgroupCandidate']);
+
+/** Contact and account changes (app state): 08-12, about 90 contact saves in a minute got rate-overlimit. */
+const ACCOUNT_CHANGE_METHODS = new Set<RoutedTransportMethodName>(['saveContactToAddressBook', 'operateContact', 'operateNativeContact',
+  'operateNativeAccount', 'setAccountDisplayName', 'setFavoriteStickers']);
+
+/** The bucket of a class under a policy. */
+export function groupControlBucketPolicy(policy: GroupControlGovernorPolicy, paceClass: GroupControlPaceClass): GroupControlBucketPolicy {
+  switch (paceClass) {
+    case 'lookup': return { intervalMs: policy.lookupIntervalMs, burst: policy.lookupBurst, spacingMs: 0 };
+    case 'groupChange': return { intervalMs: policy.changeIntervalMs, burst: policy.changeBurst, spacingMs: 0 };
+    case 'groupCreate': return { intervalMs: policy.createIntervalMs, burst: policy.createBurst, spacingMs: policy.createSpacingMs };
+    case 'contactSave': return { intervalMs: policy.contactSaveIntervalMs, burst: policy.contactSaveBurst, spacingMs: 0 };
+  }
+}
+
+const PACE_CLASS_LABELS: Record<GroupControlPaceClass, string> = {
+  lookup: 'lookups',
+  groupChange: 'group changes',
+  groupCreate: 'group and community creations',
+  contactSave: 'contact and account changes'
 };
 
 export interface GroupControlGovernorClock {
@@ -201,7 +273,7 @@ export interface GroupControlGovernorLogger {
 export interface GroupControlGovernorOptions {
   accountId: string;
   cooldownStore: GroupControlCooldownStore;
-  /** Hourly and daily budgets, shared by the account's processes. Default: counted in this process only. */
+  /** The pace buckets, shared by the account's processes. Default: kept in this process only. */
   budgetStore?: GroupControlBudgetStore | undefined;
   policy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
   clock?: GroupControlGovernorClock | undefined;
@@ -277,6 +349,8 @@ export interface GroupControlGovernorRuntime {
     options?: GroupControlGovernorRunOptions
   ): Promise<T>;
   status(): GroupControlGovernorStatus;
+  /** When calls of a pace class queued now would start and finish (read-only; see GroupControlGovernor.outlook). */
+  outlook?(paceClass: GroupControlPaceClass, count?: number): Promise<{ startAt: number; doneAt: number; queued: number; pausedUntil?: number | undefined }>;
   close(): Promise<void>;
 }
 
@@ -292,6 +366,7 @@ export function createGroupControlGovernorRuntime(
   return {
     run: (method, operation, options) => governor.run(method, operation, options),
     status: () => governor.status(),
+    outlook: (paceClass, count) => governor.outlook(paceClass, count),
     close: async () => {
       const failures: unknown[] = [];
       try {
@@ -650,7 +725,7 @@ export class GroupControlGovernor {
       if (budgetRetryAtMs !== undefined && waitMs > policy.maxEligibilityWaitMs) {
         this.counters.localDeferrals += 1;
         this.emit('locally_deferred', entry, { waitMs, retryAtMs: budgetRetryAtMs });
-        const what = entry.priority === 'mutation' ? 'group changes' : 'lookups';
+        const what = PACE_CLASS_LABELS[groupControlPaceClass(entry.method) ?? (entry.priority === 'read' ? 'lookup' : 'groupChange')];
         throw new TransportRateLimitError({
           providerId: 'transport-governor',
           method: entry.method,
@@ -658,7 +733,7 @@ export class GroupControlGovernor {
           outcome: 'not_attempted',
           retryAfterMs: waitMs,
           retryAt: new Date(budgetRetryAtMs),
-          message: `WhatsApp method ${entry.method} was not attempted: account ${this.accountId} used its budget of ${what} until ${new Date(budgetRetryAtMs).toISOString()} (human pace).`
+          message: `WhatsApp method ${entry.method} was not attempted: account ${this.accountId} is at its pace for ${what}; next at ${new Date(budgetRetryAtMs).toISOString()} (human pace).`
         });
       }
       if (waitMs > policy.maxEligibilityWaitMs) {
@@ -695,13 +770,30 @@ export class GroupControlGovernor {
     }
   }
 
-  /** Takes one operation from the account's hourly (and daily) budget; returns when to retry if it is used up. */
+  /** Takes one token from the method's pace bucket; returns when to retry if the pace doesn't allow a call now. */
   private async takeBudget(entry: QueuedOperation, policy: GroupControlGovernorPolicy, nowMs: number): Promise<number | undefined> {
-    const limits = entry.priority === 'mutation'
-      ? { perHour: policy.mutationsPerHour, perDay: policy.mutationsPerDay }
-      : { perHour: policy.readsPerHour };
-    const taken = await this.budgetStore.take(this.accountId, entry.priority, nowMs, limits);
+    const paceClass = groupControlPaceClass(entry.method) ?? (entry.priority === 'read' ? 'lookup' : 'groupChange');
+    const taken = await this.budgetStore.take(this.accountId, paceClass, nowMs, groupControlBucketPolicy(policy, paceClass));
     return taken.ok ? undefined : taken.retryAtMs;
+  }
+
+  /**
+   * When `count` calls of a class queued now would start and finish at the account's pace (crew routing, 12-09
+   * agreement with the crew session); read-only. A running WhatsApp cooldown delays the start.
+   */
+  async outlook(paceClass: GroupControlPaceClass, count = 1): Promise<{ startAt: number; doneAt: number; queued: number; pausedUntil?: number | undefined }> {
+    const policy = validatePolicy(await this.policyProvider());
+    const nowMs = this.now();
+    const classPolicy = groupControlBucketPolicy(policy, paceClass);
+    // The governor's own gap between two reads or two changes applies on top of the class's.
+    const bucket = { ...classPolicy, spacingMs: Math.max(classPolicy.spacingMs, paceClass === 'lookup' ? policy.readSpacingMs : policy.mutationSpacingMs) };
+    const pausedUntil = this.cachedCooldown && this.cachedCooldown.untilMs > nowMs ? this.cachedCooldown.untilMs : undefined;
+    const sameClass = (entry: QueuedOperation | undefined) => entry !== undefined && groupControlPaceClass(entry.method) === paceClass;
+    const queued = this.queue.filter(sameClass).length + (sameClass(this.currentWaiting) ? 1 : 0);
+    const from = Math.max(nowMs, pausedUntil ?? nowMs);
+    const startAt = (await this.budgetStore.outlook(this.accountId, paceClass, from, bucket, queued + 1)).doneAt;
+    const doneAt = count > 1 ? (await this.budgetStore.outlook(this.accountId, paceClass, from, bucket, queued + count)).doneAt : startAt;
+    return { startAt, doneAt, queued, ...(pausedUntil !== undefined ? { pausedUntil } : {}) };
   }
 
   private async recordProviderRateLimit(
@@ -942,9 +1034,15 @@ export function validatePolicy(policy: GroupControlGovernorPolicy): GroupControl
   requireNonNegativeInteger(policy.cooldownJitterMs, 'cooldown jitter');
   requirePositiveInteger(policy.strikeResetAfterMs, 'strike reset interval');
   requireNonNegativeInteger(policy.maxEligibilityWaitMs, 'maximum eligibility wait');
-  requirePositiveInteger(policy.mutationsPerHour, 'group changes per hour');
-  requirePositiveInteger(policy.mutationsPerDay, 'group changes per day');
-  requirePositiveInteger(policy.readsPerHour, 'lookups per hour');
+  requirePositiveInteger(policy.lookupIntervalMs, 'lookup interval');
+  requirePositiveInteger(policy.lookupBurst, 'lookup burst');
+  requirePositiveInteger(policy.changeIntervalMs, 'group change interval');
+  requirePositiveInteger(policy.changeBurst, 'group change burst');
+  requirePositiveInteger(policy.createIntervalMs, 'creation interval');
+  requirePositiveInteger(policy.createBurst, 'creation burst');
+  requireNonNegativeInteger(policy.createSpacingMs, 'creation spacing');
+  requirePositiveInteger(policy.contactSaveIntervalMs, 'contact change interval');
+  requirePositiveInteger(policy.contactSaveBurst, 'contact change burst');
   if (policy.maxCooldownMs < policy.baseCooldownMs) {
     throw new Error('Group-control maximum cooldown must be at least the base cooldown.');
   }

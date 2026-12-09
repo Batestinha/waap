@@ -40,7 +40,7 @@ export interface ForecastResult {
   recipients: Array<{ chatId: string; audience: PrivateMessageAudience; deliveredAt: number | null }>;
   /** End of the simulated time: a message not out by then has deliveredAt null. */
   horizonEnd: number;
-  /** First contacts and newcomers are paused (WhatsApp throttled the account) until then. */
+  /** People who never wrote are paused (WhatsApp throttled the account) until then. */
   pausedUntil?: number | undefined;
 }
 
@@ -105,12 +105,15 @@ export function forecastPrivateDeliveries(input: {
       : [employer, ...(input.memberOrder ? input.memberOrder(item.chatId, members.slice(1)) : members.slice(1))];
     let sent = false;
     let retryAt = Number.POSITIVE_INFINITY;
-    for (const member of candidates) {
+    // Unanswered messages from the other members count too: a hand-off can't reset "one message until they reply".
+    const unanswered = candidates.map((member) => member.state.unanswered?.[item.chatId]?.n ?? 0);
+    const unansweredTotal = unanswered.reduce((sum, count) => sum + count, 0);
+    for (const [index, member] of candidates.entries()) {
       const seeded = member !== employer && audience === 'newcomer' && !member.isContact(item.chatId)
         ? markPrivateNewcomer(member.state, item.chatId, t, member.policy) : member.state;
       const decided = decidePrivateMessage(seeded, {
         chatId: item.chatId, isContact: member === employer ? employerIsContact : member.isContact(item.chatId), now: t,
-        jitterMs: member.policy.spacingJitterMs, policy: member.policy
+        jitterMs: member.policy.spacingJitterMs, policy: member.policy, unansweredElsewhere: unansweredTotal - unanswered[index]!
       });
       if (decided.outcome.kind === 'send') {
         member.state = decided.state;

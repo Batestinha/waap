@@ -4,6 +4,7 @@ import { RuntimeConfigService } from '../../config/configModel';
 import {
   archivedPrivateContactLookup,
   peekPrivateAudience,
+  peekUnanswered,
   reservePrivateSend,
   type PrivateMessageSafetyPolicy,
   type PrivateMessageSafetyStore
@@ -83,13 +84,22 @@ export class CrewPrivateDelivery {
     for (const worker of workers) {
       if (await archivedPrivateContactLookup(this.options.db, worker.bindingId)(row.chatId)) contacts.add(worker.bindingId);
     }
+    // Messages the person already got from each member without replying (12-09 pace): the member that wrote first
+    // stays theirs, and a hand-off can't reset "one message until they reply".
+    const unanswered = new Map<string, number>();
+    for (const member of [employer, ...workers]) {
+      unanswered.set(member.bindingId, await peekUnanswered({ store: this.options.store, accountId: member.accountId, chatId: row.chatId, now }).catch(() => 0));
+    }
+    const unansweredTotal = [...unanswered.values()].reduce((sum, count) => sum + count, 0);
     const order = [employer, ...workers]
-      .map((member) => ({ member, contact: contacts.has(member.bindingId), rank: rendezvous(row.chatId, member.bindingId) }))
-      .sort((a, b) => Number(b.contact) - Number(a.contact) || b.rank.localeCompare(a.rank));
+      .map((member) => ({ member, contact: contacts.has(member.bindingId), wrote: (unanswered.get(member.bindingId) ?? 0) > 0,
+        rank: rendezvous(row.chatId, member.bindingId) }))
+      .sort((a, b) => Number(b.contact) - Number(a.contact) || Number(b.wrote) - Number(a.wrote) || b.rank.localeCompare(a.rank));
     for (const { member, contact } of order) {
       const reserved = await reservePrivateSend({
         store: this.options.store, accountId: member.accountId, chatId: row.chatId, isContact: member === employer ? employerIsContact : contact,
-        now, policy: await this.policyFor(member.accountId), newcomer: audience === 'newcomer'
+        now, policy: await this.policyFor(member.accountId), newcomer: audience === 'newcomer',
+        unansweredElsewhere: unansweredTotal - (unanswered.get(member.bindingId) ?? 0)
       }).catch(() => undefined);
       if (!reserved) continue;
       if (member === employer) return { kind: 'employer' };

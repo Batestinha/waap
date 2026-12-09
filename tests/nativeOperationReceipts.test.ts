@@ -242,10 +242,11 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
       }}]}]};
       expect((await post(inbound)).statusCode).toBe(200);
       const limit = await client.runtimeSetting.create({
-        data: { whatsAppAccountId: accountId, key: PRIVATE_MESSAGE_SAFETY_SETTING_KEY, valueJson: { privateMessagesPerHour: 1 } }
+        data: { whatsAppAccountId: accountId, key: PRIVATE_MESSAGE_SAFETY_SETTING_KEY, valueJson: { privateIntervalMs: 3_600_000, privateBurst: 1 } }
       });
+      // One private message a minute ago used the account's only one per hour.
       const linked = new PrivateMessageSafety({
-        accountId, store, policy: () => DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
+        accountId, store, policy: () => ({ ...DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY, privateIntervalMs: 3_600_000, privateBurst: 1 }),
         isKnownContact: async () => true, now: () => Date.now() - 60_000
       });
       await linked.admit('10000000002@c.us');
@@ -256,11 +257,12 @@ describe.skipIf(!dbUrl)('disposable PostgreSQL operation receipts', () => {
       expect(Number(held.headers['retry-after'])).toBeGreaterThan(0);
       expect(sends).toBe(0);
       expect(audit).not.toHaveBeenCalled();
-      await client.runtimeSetting.update({ where: { id: limit.id }, data: { valueJson: { privateMessagesPerHour: 2 } } });
+      await client.runtimeSetting.update({ where: { id: limit.id }, data: { valueJson: { privateIntervalMs: 30_000, privateBurst: 1 } } });
       const attempts = await Promise.all([send(), send()]);
       expect(attempts.map(r => r.statusCode)).toEqual([200, 200]);
       expect((await send()).json().replay).toBe(true);
-      expect(store.snapshot(accountId)?.privateSends).toHaveLength(2);
+      // One more admitted: a second would have had to wait 30 s and been held.
+      expect(store.snapshot(accountId)?.privateBucket?.tokens).toBeCloseTo(0);
       expect(sends).toBe(1);
       expect(audit).toHaveBeenCalledTimes(1);
       expect(audit.mock.calls[0]?.[0]).toEqual({ runtimeBindingId: bind, requestId, operation: 'send' });

@@ -13,7 +13,7 @@ import {
 const NOW = Date.parse('2026-11-30T20:00:00.000Z');
 const GIZ = { bindingId: 'bot-wa-giz', accountId: 'acct-giz' };
 const TB1 = { bindingId: 'bot-wa-tb1', accountId: 'acct-tb1' };
-const policy = { ...DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY, firstContactsPerDay: 1 };
+const policy = { ...DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY, newPersonBurst: 1 };
 const EARLIER = NOW - 60 * 60_000;
 
 function row(chatId: string, input: Partial<OutboxMessage> = {}): OutboxMessage {
@@ -52,7 +52,7 @@ describe('private message reservations', () => {
     const reserve = (chatId: string) => reservePrivateSend({ store, accountId: 'a', chatId, isContact: false, now: NOW, policy });
     await expect(reserve('p1@lid')).resolves.toBe('first-contact');
     await expect(reserve('p2@lid')).resolves.toBeUndefined();
-    expect(store.snapshot('a')?.firstContacts.map(([id]) => id)).toEqual(['p1@lid']);
+    expect(Object.keys(store.snapshot('a')?.unanswered ?? {})).toEqual(['p1@lid']);
     // Spacing still applies to contacts: right away it is a wait (nothing reserved), a moment later it goes.
     await expect(reservePrivateSend({ store, accountId: 'a', chatId: 'p2@lid', isContact: true, now: NOW, policy })).resolves.toBeUndefined();
     await expect(reservePrivateSend({ store, accountId: 'a', chatId: 'p2@lid', isContact: true, now: NOW + 60_000, policy })).resolves.toBe('contact');
@@ -62,7 +62,7 @@ describe('private message reservations', () => {
     const store = new MemoryPrivateMessageSafetyStore();
     await expect(peekPrivateAudience({ store, accountId: 'a', chatId: 'n@lid', isContact: false, now: NOW })).resolves.toBe('first-contact');
     await expect(reservePrivateSend({ store, accountId: 'a', chatId: 'n@lid', isContact: false, now: NOW, policy, newcomer: true })).resolves.toBe('newcomer');
-    expect(store.snapshot('a')?.firstContacts).toEqual([]);
+    expect(store.snapshot('a')?.newcomers).toHaveProperty('n@lid');
   });
 });
 
@@ -73,30 +73,37 @@ describe('CrewPrivateDelivery', () => {
     expect(upserts).toEqual([]);
   });
 
-  it('hands a first contact to the worker once the employer\'s budget is used, under the worker\'s own limits', async () => {
+  it('hands a first contact to the worker while the employer\'s new-person pace is used, under the worker\'s own pace', async () => {
     const { crew, store, upserts, wakeWorker } = setup();
-    // The employer's one first contact today is taken.
+    // The employer's one new person is taken; the next comes 90 minutes after it.
     await reservePrivateSend({ store, accountId: GIZ.accountId, chatId: 'earlier@lid', isContact: false, now: EARLIER, policy });
     const route = await crew.route(row('p@lid'), { kind: 'text', text: 'Olá', deliveryGuard: { pluginId: 'p', scopeId: 's', input: {} } });
     expect(route).toEqual({ kind: 'worker', workerBindingId: TB1.bindingId, outboxId: 'handoff-1' });
     expect(upserts[0]).toMatchObject({ where: { dedupeKey: 'plugin:p:s:p@lid:crew' }, create: { runtimeBindingId: TB1.bindingId, chatId: 'p@lid',
       payloadJson: { kind: 'text', text: 'Olá', crewReservation: { bindingId: TB1.bindingId, employerBindingId: GIZ.bindingId } } } });
     expect((upserts[0] as { create: { payloadJson: Record<string, unknown> } }).create.payloadJson).not.toHaveProperty('deliveryGuard');
-    expect(store.snapshot(TB1.accountId)?.firstContacts.map(([id]) => id)).toEqual(['p@lid']);
+    expect(Object.keys(store.snapshot(TB1.accountId)?.unanswered ?? {})).toEqual(['p@lid']);
     expect(wakeWorker).toHaveBeenCalledWith(TB1.bindingId, 'handoff-1');
-    // Nobody left with budget: the message stays with the employer and waits.
+    // Nobody can take a new person now: the message stays with the employer and waits.
     await expect(crew.route(row('q@lid'), { kind: 'text', text: 'Olá' })).resolves.toBeUndefined();
   });
 
   it('keeps a newcomer a newcomer on the worker', async () => {
     const { crew, store } = setup();
     await store.update(GIZ.accountId, (state) => ({ state: markPrivateNewcomer(state, 'n@lid', NOW, policy), result: undefined }));
-    for (let i = 0; i < policy.newcomersPerDay; i += 1) {
-      await reservePrivateSend({ store, accountId: GIZ.accountId, chatId: `old${i}@lid`, isContact: false, now: EARLIER + i * 60_000, policy, newcomer: true });
-    }
+    await reservePrivateSend({ store, accountId: GIZ.accountId, chatId: 'old@lid', isContact: false, now: EARLIER, policy, newcomer: true });
     await expect(crew.route(row('n@lid'), { kind: 'text', text: 'Bem-vindo' })).resolves.toMatchObject({ kind: 'worker' });
-    expect(store.snapshot(TB1.accountId)?.newcomerSends?.map(([id]) => id)).toEqual(['n@lid']);
-    expect(store.snapshot(TB1.accountId)?.firstContacts).toEqual([]);
+    expect(store.snapshot(TB1.accountId)?.newcomers).toHaveProperty('n@lid');
+    expect(Object.keys(store.snapshot(TB1.accountId)?.unanswered ?? {})).toEqual(['n@lid']);
+  });
+
+  it('keeps "one message until they reply" across the crew: a hand-off resets nothing', async () => {
+    const { crew, store, upserts } = setup();
+    // The worker already wrote to p@lid, who hasn't replied; the employer has room for a new person.
+    await reservePrivateSend({ store, accountId: TB1.accountId, chatId: 'p@lid', isContact: false, now: EARLIER, policy });
+    await expect(crew.route(row('p@lid'), { kind: 'text', text: 'Olá de novo' })).resolves.toBeUndefined();
+    expect(upserts).toEqual([]);
+    expect(store.snapshot(GIZ.accountId)?.unanswered ?? {}).toEqual({});
   });
 
   it('only spreads with ready workers that share private messages', async () => {

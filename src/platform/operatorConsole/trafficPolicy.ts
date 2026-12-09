@@ -16,14 +16,14 @@ export const READ_RECEIPT_CONTROL_IDS = [
 ] as const;
 export const NATIVE_CONTROL_IDS = NATIVE_CONTROL_TYPES.map((type) => 'runtime.transport.nativeControls.' + type);
 export const TRAFFIC_PRESETS = [
-  { id: 'standard', label: 'Standard', description: 'The platform defaults, at human pace: at most 60 group changes, 60 group messages and 20 people messaged privately an hour, and at most 3 people messaged first a day.', multiplier: 1 },
-  { id: 'cautious', label: 'Cautious', description: 'Longer pauses between operations and after rate limits, half the hourly budgets (30 group changes, 40 group messages, 12 people messaged privately an hour), and at most 2 people messaged first a day.', multiplier: 2 },
-  { id: 'extra-cautious', label: 'Extra cautious', description: 'The longest pauses, a quarter of the hourly budgets, and at most 1 person messaged first a day. Useful when this account repeatedly encounters rate limits or was restricted.', multiplier: 4 }
+  { id: 'standard', label: 'Standard', description: 'The platform defaults, at human pace and by rate, not by quota: a lookup every 5 seconds, a group change every 10 seconds, a group message every 6 seconds and a private message every 3 seconds in the long run, with small bursts; a new person who never wrote every 90 minutes, one message each until they reply.', multiplier: 1 },
+  { id: 'cautious', label: 'Cautious', description: 'Twice the waits and smaller bursts: a group change every 20 seconds, a group message every 12 seconds, a new person every 3 hours, and longer pauses after rate limits.', multiplier: 2 },
+  { id: 'extra-cautious', label: 'Extra cautious', description: 'Four times the waits and the smallest bursts: a group change every 40 seconds, a new person every 6 hours, and the longest pauses. Useful when this account repeatedly encounters rate limits or was restricted.', multiplier: 4 }
 ].map(({ multiplier, ...preset }) => ({
   ...preset,
   values: Object.fromEntries(Object.entries(DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY)
     .map(([key, value]) => [key, key === 'maxEligibilityWaitMs' ? value
-      // Budgets shrink as the pauses grow.
+      // Bursts shrink as the waits grow.
       : (GROUP_CONTROL_BUDGET_KEYS as readonly string[]).includes(key) ? Math.max(1, Math.round(value / multiplier))
         : value * multiplier])) as unknown as GroupControlGovernorPolicy,
   privateValues: { ...PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES[preset.id as keyof typeof PRIVATE_MESSAGE_SAFETY_PRESET_POLICIES] } as PrivateMessageSafetyPolicy
@@ -45,19 +45,20 @@ export const TRAFFIC_CONTROL_LAYOUT = {
   groups: [
     { title: 'Read receipts', ids: [...READ_RECEIPT_CONTROL_IDS] },
     { title: 'Native WhatsApp controls', ids: NATIVE_CONTROL_IDS },
-    { title: 'Basic', ids: ['mutationSpacingMs', 'readSpacingMs', 'baseCooldownMs', 'mutationsPerHour', 'mutationsPerDay', 'readsPerHour'].map((key) => TRAFFIC_CONTROL_PREFIX + key) },
-    { title: 'Advanced', collapsed: true, ids: ['spacingJitterMs', 'maxCooldownMs', 'cooldownJitterMs', 'strikeResetAfterMs', 'maxEligibilityWaitMs'].map((key) => TRAFFIC_CONTROL_PREFIX + key) },
-    { title: 'Private messages', ids: ['firstContactsPerDay', 'firstContactSpacingMs', 'messagesPerFirstContactPerDay', 'newChatMessagesPerHour',
-      'privateMessagesPerHour', 'peopleMessagedPerHour', 'peopleMessagedPerDay'].map((key) => PRIVATE_MESSAGE_CONTROL_PREFIX + key) },
-    { title: 'Group messages', ids: ['groupMessageSpacingMs', 'groupMessagesPerHour', 'groupMessagesPerDay'].map((key) => PRIVATE_MESSAGE_CONTROL_PREFIX + key) },
-    { title: 'Private messages, advanced', collapsed: true, ids: ['privateSpacingMs', 'spacingJitterMs', 'throttlePauseMs', 'maxThrottlePauseMs', 'strikeResetAfterMs', 'requesterWindowMs', 'maxInlineWaitMs'].map((key) => PRIVATE_MESSAGE_CONTROL_PREFIX + key) },
-    { title: 'Limits: group changes and lookups', collapsed: true, description: LIMITS_DESCRIPTION, ids: limitIds('groupControlGovernor', ['mutationsPerHour',
-      'mutationsPerDay', 'readsPerHour', 'mutationSpacingMs', 'readSpacingMs', 'baseCooldownMs', 'spacingJitterMs', 'maxCooldownMs', 'cooldownJitterMs',
-      'strikeResetAfterMs', 'maxEligibilityWaitMs']) },
-    { title: 'Limits: messages', collapsed: true, description: LIMITS_DESCRIPTION, ids: limitIds('privateMessageSafety', ['firstContactsPerDay',
-      'firstContactSpacingMs', 'messagesPerFirstContactPerDay', 'newChatMessagesPerHour', 'privateMessagesPerHour', 'peopleMessagedPerHour',
-      'peopleMessagedPerDay', 'groupMessageSpacingMs', 'groupMessagesPerHour', 'groupMessagesPerDay', 'privateSpacingMs', 'spacingJitterMs',
-      'throttlePauseMs', 'maxThrottlePauseMs', 'strikeResetAfterMs', 'requesterWindowMs', 'maxInlineWaitMs', 'newcomersPerDay', 'newcomerWindowMs']) }
+    { title: 'Lookups and group changes', ids: ['readSpacingMs', 'lookupIntervalMs', 'lookupBurst', 'mutationSpacingMs', 'changeIntervalMs', 'changeBurst',
+      'contactSaveIntervalMs', 'contactSaveBurst', 'createSpacingMs', 'createIntervalMs', 'createBurst', 'baseCooldownMs'].map((key) => TRAFFIC_CONTROL_PREFIX + key) },
+    { title: 'Lookups and group changes, advanced', collapsed: true, ids: ['spacingJitterMs', 'maxCooldownMs', 'cooldownJitterMs', 'strikeResetAfterMs', 'maxEligibilityWaitMs'].map((key) => TRAFFIC_CONTROL_PREFIX + key) },
+    { title: 'Private messages', ids: ['privateSpacingMs', 'privateIntervalMs', 'privateBurst', 'personIntervalMs', 'personBurst', 'newPersonIntervalMs',
+      'newPersonBurst', 'newPersonSpacingMs', 'messagesUntilReply'].map((key) => PRIVATE_MESSAGE_CONTROL_PREFIX + key) },
+    { title: 'Group messages', ids: ['groupMessageSpacingMs', 'groupMessageIntervalMs', 'groupMessageBurst', 'groupChatIntervalMs', 'groupChatBurst'].map((key) => PRIVATE_MESSAGE_CONTROL_PREFIX + key) },
+    { title: 'Private messages, advanced', collapsed: true, ids: ['spacingJitterMs', 'throttlePauseMs', 'maxThrottlePauseMs', 'strikeResetAfterMs', 'requesterWindowMs', 'newcomerWindowMs', 'maxInlineWaitMs'].map((key) => PRIVATE_MESSAGE_CONTROL_PREFIX + key) },
+    { title: 'Limits: group changes and lookups', collapsed: true, description: LIMITS_DESCRIPTION, ids: limitIds('groupControlGovernor', ['readSpacingMs',
+      'lookupIntervalMs', 'lookupBurst', 'mutationSpacingMs', 'changeIntervalMs', 'changeBurst', 'contactSaveIntervalMs', 'contactSaveBurst', 'createSpacingMs',
+      'createIntervalMs', 'createBurst', 'baseCooldownMs', 'spacingJitterMs', 'maxCooldownMs', 'cooldownJitterMs', 'strikeResetAfterMs', 'maxEligibilityWaitMs']) },
+    { title: 'Limits: messages', collapsed: true, description: LIMITS_DESCRIPTION, ids: limitIds('privateMessageSafety', ['privateSpacingMs', 'privateIntervalMs',
+      'privateBurst', 'personIntervalMs', 'personBurst', 'newPersonIntervalMs', 'newPersonBurst', 'newPersonSpacingMs', 'messagesUntilReply',
+      'groupMessageSpacingMs', 'groupMessageIntervalMs', 'groupMessageBurst', 'groupChatIntervalMs', 'groupChatBurst', 'spacingJitterMs', 'throttlePauseMs',
+      'maxThrottlePauseMs', 'strikeResetAfterMs', 'requesterWindowMs', 'newcomerWindowMs', 'maxInlineWaitMs']) }
   ],
   presets: TRAFFIC_PRESETS.map(({ values, privateValues, ...preset }) => ({
     ...preset,

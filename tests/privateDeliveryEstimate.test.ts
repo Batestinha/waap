@@ -51,28 +51,29 @@ describe('privateDeliveryEstimate', () => {
     expect(result).toMatchObject({ neverContactedBot: 0, allDeliveredBy: iso(8_000), queuedAhead: 0, estimatedAt: iso(0), horizonEnd: iso(7 * DAY) });
   });
 
-  it('people who never contacted the bot follow the first-contact limits: on Cautious the third waits a day', async () => {
+  it('people who never contacted the bot follow the new-person pace: on Cautious two 20 minutes apart, then one per 3 hours', async () => {
     const { read } = estimate();
     const result = await read('scope-1', [{ chatId: chat(1) }, { chatId: chat(2) }, { chatId: chat(3) }]);
     expect(result.recipients.map((entry) => [entry.contactedBot, entry.deliveredBy])).toEqual([
-      [false, iso(0)], [false, iso(45 * MINUTE)], [false, iso(DAY)]
+      [false, iso(0)], [false, iso(20 * MINUTE)], [false, iso(3 * HOUR)]
     ]);
     expect(result.neverContactedBot).toBe(3);
-    expect(result.allDeliveredBy).toBe(iso(DAY));
+    expect(result.allDeliveredBy).toBe(iso(3 * HOUR));
   });
 
   it('messages already waiting on the bot go first', async () => {
     const { read } = estimate({ queued: [{ chatId: chat(9), nextAttemptAt: null }] });
     const result = await read('scope-1', [{ chatId: chat(1) }]);
     expect(result.queuedAhead).toBe(1);
-    expect(result.recipients[0]!.deliveredBy).toBe(iso(45 * MINUTE));
+    expect(result.recipients[0]!.deliveredBy).toBe(iso(20 * MINUTE));
   });
 
-  it('several messages to one person count against their daily limit', async () => {
-    const { read } = estimate();
-    const result = await read('scope-1', [{ chatId: chat(1), messages: 4 }]);
-    // messagesPerFirstContactPerDay is 3: the fourth goes once the first is a day old.
-    expect(result.recipients[0]!.deliveredBy).toBe(iso(DAY));
+  it('several messages to one person follow their pace; to someone who never wrote only the first goes until they reply', async () => {
+    // Cautious: 3 at once to one person, one per 12 s, and 8 s between any two (spacing and jitter).
+    const contact = await estimate({ wrote: [['bot', chat(1)]] }).read('scope-1', [{ chatId: chat(1), messages: 4 }]);
+    expect(contact.recipients[0]!.deliveredBy).toBe(iso(24_000));
+    const stranger = await estimate().read('scope-1', [{ chatId: chat(1), messages: 2 }]);
+    expect(stranger.recipients[0]!.deliveredBy).toBeNull();
   });
 
   it('beyond the horizon there is no time, and a running pause is reported', async () => {
@@ -81,7 +82,7 @@ describe('privateDeliveryEstimate', () => {
     expect(paused.pausedUntil).toBe(iso(2 * HOUR));
     expect(paused.recipients[0]!.deliveredBy).toBe(iso(2 * HOUR));
 
-    const closed = estimate({ members: [{ bindingId: 'bot', accountId: 'account-bot', policy: { ...cautious, firstContactsPerDay: 0 } }] });
+    const closed = estimate({ members: [{ bindingId: 'bot', accountId: 'account-bot', policy: { ...cautious, newPersonBurst: 0 } }] });
     const none = await closed.read('scope-1', [{ chatId: chat(1) }, { chatId: chat(2) }]);
     expect(none.recipients.map((entry) => entry.deliveredBy)).toEqual([null, null]);
     expect(none.allDeliveredBy).toBeNull();
@@ -90,8 +91,8 @@ describe('privateDeliveryEstimate', () => {
   it('a crew worker with room sends what the bot would hold', async () => {
     const members = [{ bindingId: 'bot', accountId: 'account-bot', policy: cautious }, { bindingId: 'worker', accountId: 'account-worker', policy: cautious }];
     const result = await estimate({ members }).read('scope-1', [{ chatId: chat(1) }, { chatId: chat(2) }, { chatId: chat(3) }]);
-    // Two accounts, two first contacts a day each: all three within the first-contact spacing of one of them.
-    expect(result.allDeliveredBy).toBe(iso(45 * MINUTE));
+    // Two accounts, each with its own new-person pace: all three within one account's 20-minute gap.
+    expect(result.allDeliveredBy).toBe(iso(20 * MINUTE));
   });
 
   it('changes nothing in the limits’ state', async () => {

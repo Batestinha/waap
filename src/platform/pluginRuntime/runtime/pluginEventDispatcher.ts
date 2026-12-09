@@ -51,7 +51,7 @@ import type {
 } from '../types';
 import type { PluginAction } from './pluginActionTypes';
 import type { PluginActionOutcome } from './pluginActionExecutor';
-import { PluginActionExecutor } from './pluginActionExecutor';
+import { DEFERRED_ACTION_MAX_AGE_MS, PluginActionExecutor } from './pluginActionExecutor';
 import { MemoryPluginEphemeralStore, type PluginEphemeralStore } from './pluginEphemeralStore';
 import type { PluginMediaStore } from './pluginMediaStore';
 import type { PluginDatabaseRegistry } from './pluginDatabase';
@@ -481,6 +481,47 @@ export class PluginEventDispatcher {
       pluginId, manifest: plugin.manifest, scopeId: input.scopeId, groupId: group.groupId, groupWid: group.groupWid,
       managementMode: group.managementMode, actions
     })));
+  }
+
+  /**
+   * 12-09: runs a plugin action the pace refused earlier (a plugin.deferredAction job) with the plugin's current
+   * manifest and the group's current coverage. A pace refusal is rethrown so the job processor delays the job again;
+   * anything else is the action's outcome, audited as usual. Past DEFERRED_ACTION_MAX_AGE_MS it fails.
+   */
+  async replayDeferredAction(input: import('../../jobs/jobTypes').BotJobPayloads['plugin.deferredAction'], now = Date.now()): Promise<PluginActionOutcome> {
+    await this.initialize();
+    const type = String((input.action as { type?: unknown })?.type ?? '');
+    const fail = async (reason: string): Promise<PluginActionOutcome> => {
+      await this.deps.audit.record({
+        ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
+        scopeId: input.scopeId,
+        ...(input.groupId ? { groupId: input.groupId } : {}),
+        action: 'plugin.action.failed',
+        targetJson: { pluginId: input.pluginId, actionType: type },
+        metadataJson: { reason, deferredAt: input.deferredAt }
+      }).catch(() => undefined);
+      return { type, status: 'failed', reason };
+    };
+    const deferredAt = Date.parse(input.deferredAt);
+    if (!Number.isFinite(deferredAt) || now - deferredAt > DEFERRED_ACTION_MAX_AGE_MS) {
+      return fail('The account’s pace refused this action for too long.');
+    }
+    const plugin = this.deps.plugins.find((candidate) => candidate.manifest.pluginId === input.pluginId);
+    if (!plugin) return fail('The plugin is no longer installed.');
+    if (!await this.deps.pluginManager.isEnabled(input.pluginId, input.scopeId).catch(() => false)) return fail('The plugin is not enabled in this scope.');
+    const group = input.groupWid ? await this.coveredGroup(input.scopeId, input.groupWid) : undefined;
+    if (input.groupWid && !group) return fail('The group is not covered by this scope.');
+    const sendOrigin = botSendOriginForPlugin(input.pluginId, { scheduled: true });
+    const [outcome] = await withBotSendOrigin(sendOrigin, () => withScopeClockContext({ scopeId: input.scopeId, ...(group ? { groupWid: group.groupWid } : {}) },
+      () => this.deps.actionExecutor.executeMany({
+        pluginId: input.pluginId, manifest: plugin.manifest, scopeId: input.scopeId,
+        ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
+        ...(group ? { groupId: group.groupId, groupWid: group.groupWid, managementMode: group.managementMode } : {}),
+        ...(input.deliveryClass ? { deliveryClass: input.deliveryClass } : {}),
+        actions: [input.action],
+        paceRefusal: 'throw'
+      })));
+    return outcome ?? { type, status: 'failed', reason: 'No outcome.' };
   }
 
   /** The group as the scope covers it, directly or through the scope's inheritance (as the operator's resolveCoveredGroup). */
