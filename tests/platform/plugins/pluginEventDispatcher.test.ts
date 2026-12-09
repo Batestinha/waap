@@ -161,6 +161,51 @@ describe('PluginEventDispatcher', () => {
     expect(context.queue.add).toHaveBeenLastCalledWith('plugin.job', expect.objectContaining({ payload: expect.objectContaining({ pluginId: 'owner.plugin' }) }), expect.anything());
   });
 
+  it('runs a hook’s own actions for one fully managed group of an enabled scope and answers each outcome, and nothing wider', async () => {
+    const owner = 'identity.plugin';
+    const actionExecutor = actionExecutorMock();
+    const outcomes = [{ type: 'group.setDescription', status: 'executed' }];
+    actionExecutor.executeMany.mockResolvedValue(outcomes);
+    const manager = managerMock({ enabled: { [owner]: true } });
+    const fixture = plugin(owner, [], {});
+    const dispatcher = dispatcherFor({ plugins: [fixture], manager, actionExecutor });
+    const context = dispatcher.runtimeContextForPlugin(owner) as unknown as {
+      executeGroupActions(input: { scopeId: string; groupWid: string; actions: unknown[] }): Promise<unknown[]>; operator?: unknown };
+    // Hooks never get the operator: archive exports, contacts and document sends stay at the administration boundary.
+    expect(context.operator).toBeUndefined();
+    const action = { type: 'group.setDescription', groupWid: 'group@g.us', description: 'Hello', reason: 'test' };
+    await expect(context.executeGroupActions({ scopeId: 'scope-1', groupWid: 'group@g.us', actions: [action] })).resolves.toEqual(outcomes);
+    expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: owner, manifest: fixture.manifest, scopeId: 'scope-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE', actions: [action]
+    }));
+    expect(actionExecutor.executeMany.mock.calls[0]![0]).not.toHaveProperty('actorIdentityId');
+    const refused = async (input: { scopeId: string; groupWid: string; actions: unknown[] }) =>
+      ((await context.executeGroupActions(input)) as Array<{ status: string; reason: string }>).map(outcome => `${outcome.status}: ${outcome.reason}`);
+    // Not covered by the scope, aimed elsewhere, or a scope where the plugin is off: refused, the executor never asked.
+    await expect(refused({ scopeId: 'scope-1', groupWid: 'other@g.us', actions: [{ ...action, groupWid: 'other@g.us' }] }))
+      .resolves.toEqual(['rejected: The group is not covered by this scope.']);
+    await expect(refused({ scopeId: 'scope-1', groupWid: 'group@g.us', actions: [{ ...action, groupWid: 'other@g.us' }] }))
+      .resolves.toEqual(['rejected: Every action must be aimed at the given group.']);
+    await expect(refused({ scopeId: 'scope-2', groupWid: 'group@g.us', actions: [action] }))
+      .resolves.toEqual(['rejected: The group is not covered by this scope.']);
+    manager.isEnabled.mockResolvedValueOnce(false);
+    await expect(refused({ scopeId: 'scope-1', groupWid: 'group@g.us', actions: [action] }))
+      .resolves.toEqual(['rejected: The plugin is not enabled in this scope.']);
+    expect(actionExecutor.executeMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a hook’s group actions where the bot only observes the group', async () => {
+    const owner = 'identity.plugin';
+    const actionExecutor = actionExecutorMock();
+    const dispatcher = dispatcherFor({ plugins: [plugin(owner, [], {})], manager: managerMock({ enabled: { [owner]: true } }), actionExecutor,
+      scopeResolver: { ...scopeResolverMock(), resolveGroupScopes: vi.fn(async () => [{ scopeId: 'scope-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'OBSERVE' }]) } });
+    const context = dispatcher.runtimeContextForPlugin(owner) as unknown as {
+      executeGroupActions(input: { scopeId: string; groupWid: string; actions: unknown[] }): Promise<Array<{ status: string; reason: string }>> };
+    await expect(context.executeGroupActions({ scopeId: 'scope-1', groupWid: 'group@g.us', actions: [{ type: 'group.setSubject', groupWid: 'group@g.us', subject: 'x', reason: 'test' }] }))
+      .resolves.toEqual([{ type: 'group.setSubject', status: 'rejected', reason: 'The bot doesn’t fully manage this group.' }]);
+    expect(actionExecutor.executeMany).not.toHaveBeenCalled();
+  });
+
   it('exposes configured message deletion to plugin runtime contexts', async () => {
     const deleteMessage = vi.fn().mockResolvedValue(undefined);
     const dispatcher = dispatcherFor({
@@ -1428,6 +1473,7 @@ function dispatcherFor(input: {
   messageAttachmentStore?: MessageAttachmentStore | undefined;
   getOperatorBots?: PluginGetOperatorBots | undefined;
   arrivalRequests?: ArrivalRequests | undefined;
+  scopeResolver?: ReturnType<typeof scopeResolverMock> | undefined;
 }) {
   return new PluginEventDispatcher({
     ...(input.arrivalRequests ? { arrivalRequests: input.arrivalRequests } : {}),
@@ -1435,7 +1481,7 @@ function dispatcherFor(input: {
     config: {} as never,
     pluginManager: input.manager as never,
     actionExecutor: input.actionExecutor as unknown as PluginActionExecutor,
-    scopeResolver: scopeResolverMock() as unknown as PluginScopeResolver,
+    scopeResolver: (input.scopeResolver ?? scopeResolverMock()) as unknown as PluginScopeResolver,
     logger,
     audit: input.audit ?? auditMock(),
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,

@@ -50,6 +50,7 @@ import type {
   PluginScopeTransferredEvent
 } from '../types';
 import type { PluginAction } from './pluginActionTypes';
+import type { PluginActionOutcome } from './pluginActionExecutor';
 import { PluginActionExecutor } from './pluginActionExecutor';
 import { MemoryPluginEphemeralStore, type PluginEphemeralStore } from './pluginEphemeralStore';
 import type { PluginMediaStore } from './pluginMediaStore';
@@ -117,6 +118,13 @@ interface DispatchScope {
 export interface ArchivedStickerSource {
   list(input: { chatId: string; afterMediaId?: string | undefined; limit: number }): Promise<PluginArchivedSticker[]>;
   download(chatId: string, mediaId: string): Promise<{ messageId: string; filename?: string | undefined; mimeType: string; buffer: Buffer } | null>;
+}
+
+/** 12-09: the actions for one group of a scope, run from a hook with their outcomes (executeGroupActions). */
+export interface HookGroupActionsInput {
+  scopeId: string;
+  groupWid: string;
+  actions: PluginAction[];
 }
 
 export interface PluginEventDispatcherDeps {
@@ -440,6 +448,48 @@ export class PluginEventDispatcher {
         }
       }
     }
+  }
+
+  /**
+   * 12-09: a hook's own writes in one group, with each action's outcome, so a plugin can record only what WhatsApp took
+   * (Community Governor's main groups, Onboarding's welcome group) and try a held-back write again. Hooks never get the
+   * operator (archive exports, contacts, document sends: the authenticated administration boundary's); this is only the
+   * path their returned actions take, answered. It is narrower than returning actions: the plugin must be enabled in the
+   * scope, the group covered by it and fully managed, and every action aimed at that group. The executor then applies the
+   * manifest's dangerous actions, the bot's capabilities in the group, the pace and the audit as for returned actions.
+   */
+  private async executeGroupActions(plugin: BotPlugin, input: HookGroupActionsInput): Promise<PluginActionOutcome[]> {
+    const pluginId = plugin.manifest.pluginId;
+    const actions = Array.isArray(input?.actions) ? input.actions : [];
+    const refuse = (reason: string): PluginActionOutcome[] =>
+      actions.map((action) => ({ type: String((action as { type?: unknown })?.type ?? ''), status: 'rejected' as const, reason }));
+    if (typeof input?.scopeId !== 'string' || typeof input.groupWid !== 'string' || !input.groupWid.endsWith('@g.us')) {
+      return refuse('A scope and a group are needed.');
+    }
+    if (!await this.deps.pluginManager.isEnabled(pluginId, input.scopeId).catch(() => false)) return refuse('The plugin is not enabled in this scope.');
+    const group = await this.coveredGroup(input.scopeId, input.groupWid);
+    if (!group) return refuse('The group is not covered by this scope.');
+    if (group.managementMode !== 'MANAGE') return refuse('The bot doesn’t fully manage this group.');
+    const elsewhere = actions.find((action) => {
+      const target = action as { groupWid?: unknown; chatId?: unknown };
+      const aimedAt = typeof target.groupWid === 'string' ? target.groupWid : typeof target.chatId === 'string' ? target.chatId : undefined;
+      return aimedAt !== undefined && aimedAt !== group.groupWid;
+    });
+    if (elsewhere) return refuse('Every action must be aimed at the given group.');
+    const sendOrigin = botSendOriginForPlugin(pluginId, { scheduled: true });
+    return withBotSendOrigin(sendOrigin, () => withScopeClockContext({ scopeId: input.scopeId, groupWid: group.groupWid }, () => this.deps.actionExecutor.executeMany({
+      pluginId, manifest: plugin.manifest, scopeId: input.scopeId, groupId: group.groupId, groupWid: group.groupWid,
+      managementMode: group.managementMode, actions
+    })));
+  }
+
+  /** The group as the scope covers it, directly or through the scope's inheritance (as the operator's resolveCoveredGroup). */
+  private async coveredGroup(scopeId: string, groupWid: string) {
+    for (const group of await this.deps.scopeResolver.resolveGroupScopes(groupWid)) {
+      if (group.scopeId === scopeId) return group;
+      if ((await this.deps.scopeResolver.resolveEffectiveScopeIds(group.scopeId)).includes(scopeId)) return group;
+    }
+    return undefined;
   }
 
   private async callBoundedHook<Name extends 'resolveTopologyCoverage' | 'readTopologyCoveragePolicy' | 'onTopologyCoveragePolicyChange' | 'authorizeDelivery' | 'authorizeParticipantPromotion'>(
@@ -1303,6 +1353,8 @@ export class PluginEventDispatcher {
       ...(this.deps.editMessage ? { editMessage: this.deps.editMessage } : {}),
       ...(this.deps.deleteMessage ? { deleteMessage: this.deps.deleteMessage } : {}),
       ...(this.deps.setGroupSubject ? { setGroupSubject: this.deps.setGroupSubject } : {}),
+      // 12-09: what a hook would return for one group, run now, with each action's outcome (executeGroupActions below).
+      executeGroupActions: (input: HookGroupActionsInput) => this.executeGroupActions(plugin, input),
       clockFor: (scopeId: string, context?: ScopeClockContext) => this.deps.pluginManager.clockFor(scopeId, context),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
         (await this.deps.pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
