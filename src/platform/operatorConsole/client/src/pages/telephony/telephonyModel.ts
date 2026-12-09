@@ -48,7 +48,7 @@ export const HOLDER_NAMES: Record<NonNullable<Hello['holder']>, string> = {
   home: 'Returning to the home number'
 };
 
-/** Where a number stands in Greenhouse; null for an active number on the card, which needs no word. */
+/** Where a number stands in Columbarium; null for an active number on the card, which needs no word. */
 export function lifecycleState(profile: Pick<Profile, 'lifecycle' | 'onCard'>): { tone: Tone; text: string } | null {
   switch (profile.lifecycle) {
     case 'leaving': return { tone: 'info', text: 'Moving to a phone' };

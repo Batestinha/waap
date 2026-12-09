@@ -3,7 +3,7 @@ import { codeExpectSchema, consumerNameSchema, consumerRoleSchema, type CodeExpe
 
 /**
  * Who may use the service. Each consumer gets its own socket, and the socket a request comes in on is the only thing
- * that says whose it is. The host lists consumers in a read-only file (GREENHOUSE_CONSUMERS), with at least one admin:
+ * that says whose it is. The host lists consumers in a read-only file (COLUMBARIUM_CONSUMERS), with at least one admin:
  *
  *   { "consumers": {
  *       "me":   { "role": "admin", "fullBodies": true, "readSocket": true },
@@ -24,7 +24,7 @@ export interface Consumer {
    */
   fullBodies: boolean;
   /**
-   * Also a read-only socket at /run/greenhouse/<name>.read/telephony.sock: protocol 2's GET routes only, as this
+   * Also a read-only socket at /run/columbarium/<name>.read/telephony.sock: protocol 2's GET routes only, as this
    * consumer. For a helper that only reads, such as the mail forwarder, which reaches the internet and so should not
    * be able to change numbers, send SMS or delete profiles.
    */

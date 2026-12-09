@@ -248,7 +248,7 @@ describe('operator console', () => {
     expect(withDevice.find(page => page.id === 'primary-device')).toMatchObject({
       renderer: 'primaryDevice', path: '/operations/primary-device', apiPath: '/api/v1/primary-device/status', runtimeContext: 'hidden'
     });
-    // And one with Greenhouse (the telephony platform) lists Telephony after it.
+    // And one with Columbarium (the telephony platform) lists Telephony after it.
     const withTelephony = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true, telephony: true })).manifest(config)
       .modules.flatMap(module => module.pages)
       .filter(page => page.workspace?.id === 'operations' && !page.navHidden)

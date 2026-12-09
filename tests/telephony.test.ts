@@ -33,7 +33,7 @@ function rule(patch: Partial<CarrierRuleBody> = {}): CarrierRuleBody {
   });
 }
 
-/** As Greenhouse's install names them: its admin, and the console as the owner of the bots' numbers, watching for WhatsApp's codes. */
+/** As Columbarium's install names them: its admin, and the console as the owner of the bots' numbers, watching for WhatsApp's codes. */
 const CONSUMERS = parseConsumers({
   consumers: {
     me: { role: 'admin' },
@@ -42,12 +42,12 @@ const CONSUMERS = parseConsumers({
 });
 
 /**
- * Greenhouse, the telephony platform (Batestinha/greenhouse, copied into tests/fixtures/telephony), with the scripted
+ * Columbarium, the telephony platform (Batestinha/columbarium, copied into tests/fixtures/telephony), with the scripted
  * modem and card of its own tests and a socket per consumer. Its admin numbers both profiles and gives B to `wabp`;
  * the console speaks only on wabp's socket. `active` is the profile the card starts with enabled.
  */
-async function greenhouse(active: 'A' | 'B' = 'A'): Promise<{ socket: string; modem: FakeModem; service: TelephonyService; wabp: Consumer; a: string; b: string }> {
-  const dir = mkdtempSync(path.join(tmpdir(), 'wabp-greenhouse-console-'));
+async function columbarium(active: 'A' | 'B' = 'A'): Promise<{ socket: string; modem: FakeModem; service: TelephonyService; wabp: Consumer; a: string; b: string }> {
+  const dir = mkdtempSync(path.join(tmpdir(), 'wabp-columbarium-console-'));
   const card = new FakeCard();
   card.add(A, active === 'A', 'UZO');
   card.add(B, active === 'B', 'Lyca');
@@ -69,7 +69,7 @@ async function greenhouse(active: 'A' | 'B' = 'A'): Promise<{ socket: string; mo
     service.stop();
     rmSync(dir, { recursive: true, force: true });
   });
-  // Greenhouse's admin (`greenhouse set` on the host) numbers the profiles and gives B to the console.
+  // Columbarium's admin (`columbarium set` on the host) numbers the profiles and gives B to the console.
   const profiles = service.profiles(CONSUMERS.find((c) => c.name === 'me')!);
   const a = profiles.find((p) => p.iccidTail === A.slice(-4))!.id;
   const b = profiles.find((p) => p.iccidTail === B.slice(-4))!.id;
@@ -113,22 +113,22 @@ describe('TelephonyClient', () => {
     expect(TelephonyClient.fromEnv({ WABP_TELEPHONY_SOCKET: '/run/wabp-telephony/telephony.sock' })).toBeInstanceOf(TelephonyClient);
   });
 
-  it('says Greenhouse does not answer when its socket is missing', async () => {
+  it('says Columbarium does not answer when its socket is missing', async () => {
     await expect(new TelephonyClient('/nonexistent/telephony.sock').hello()).rejects.toBeInstanceOf(TelephonyUnavailableError);
   });
 
-  it('asks for the same WhatsApp code that Greenhouse watches the console\'s numbers for', () => {
+  it('asks for the same WhatsApp code that Columbarium watches the console\'s numbers for', () => {
     const file = JSON.parse(readFileSync(path.join(FIXTURE, 'deploy/topomare/consumers.json'), 'utf8'));
     expect(parseConsumers(file).find((c) => c.name === 'wabp')!.watch).toEqual([WHATSAPP_CODE]);
   });
 
   it('sees only its own numbers, and takes a registration lease that collects WhatsApp\'s code once', async () => {
-    const { socket, modem } = await greenhouse();
+    const { socket, modem } = await columbarium();
     const client = new TelephonyClient(socket);
     const hello = await client.hello();
     expect(hello).toMatchObject({ protocols: [2], consumer: { name: 'wabp', role: 'consumer' }, card: { profiles: 1, freeBytes: null } });
     expect((await client.profiles()).map((p) => p.number)).toEqual([NUMBER_B]);
-    // A number Greenhouse did not give the console is as unknown as one not on the card: onboarding asks a person.
+    // A number Columbarium did not give the console is as unknown as one not on the card: onboarding asks a person.
     await expect(client.requestLease({ number: NUMBER_A, purpose: 'WhatsApp registration', expect: WHATSAPP_CODE }))
       .rejects.toMatchObject({ status: 404, code: 'not-on-card' });
     const lease = await client.requestLease({ number: NUMBER_B, purpose: 'WhatsApp registration', expect: WHATSAPP_CODE, ttlMs: 35 * 60_000 });
@@ -149,7 +149,7 @@ describe('TelephonyClient', () => {
 
 describe('TelephonyManagementService', () => {
   it('shows the console\'s numbers with its account for each, and changes only an owner\'s fields', async () => {
-    const { socket, b } = await greenhouse();
+    const { socket, b } = await columbarium();
     const { service, audits } = management(new TelephonyClient(socket));
     const before = await service.status();
     expect(before).toMatchObject({ available: true, reachable: true });
@@ -160,24 +160,24 @@ describe('TelephonyManagementService', () => {
     expect(patched).toMatchObject({ label: 'Bot B\'s number', note: 'Bought 2026-12', collectEveryHours: 12, account: { displayName: 'Bot B' } });
     expect(audits).toEqual([{ action: 'operator_console.telephony.profile_updated', targetJson: { profileId: b }, metadataJson: { fields: ['label', 'note', 'collectEveryHours'] } }]);
     expect(await service.patchProfile(b, { label: null })).toMatchObject({ label: null, note: 'Bought 2026-12' });
-    // The number, its carrier rule and the rest are Greenhouse's admin's.
+    // The number, its carrier rule and the rest are Columbarium's admin's.
     await expect(service.patchProfile(b, { phoneNumber: '+351 930 000 009' })).rejects.toMatchObject({ statusCode: 400 });
     await expect(service.patchProfile(b, { carrier: 'seed' })).rejects.toMatchObject({ statusCode: 400 });
   });
 
   it('reports a number in a phone as used there, and only then', async () => {
-    const { socket, service: greenhouseService, wabp, b } = await greenhouse();
+    const { socket, service: columbariumService, wabp, b } = await columbarium();
     const { service, audits } = management(new TelephonyClient(socket));
     await expect(service.reportActivity(b)).rejects.toMatchObject({ statusCode: 409 });
-    await greenhouseService.changeLifecycle(wabp, b, { action: 'take-out', updatedBy: 'test' });
-    await greenhouseService.changeLifecycle(wabp, b, { action: 'taken-out', iccidTail: B.slice(-4), updatedBy: 'test' });
+    await columbariumService.changeLifecycle(wabp, b, { action: 'take-out', updatedBy: 'test' });
+    await columbariumService.changeLifecycle(wabp, b, { action: 'taken-out', iccidTail: B.slice(-4), updatedBy: 'test' });
     const reported = await service.reportActivity(b);
     expect(reported).toMatchObject({ lifecycle: 'out', onCard: false, lastQualifyingEvent: 'reported' });
     expect(audits.map((a) => a.action)).toEqual(['operator_console.telephony.activity_reported']);
   });
 
-  it('turns warnings about its numbers into audit rows once, also after Greenhouse\'s state was replaced', async () => {
-    const first = await greenhouse('B');
+  it('turns warnings about its numbers into audit rows once, also after Columbarium\'s state was replaced', async () => {
+    const first = await columbarium('B');
     const client = new TelephonyClient(first.socket);
     const { service, audits, settings } = management(client);
     first.modem.deliver(deliverPdu({ sender: 'WhatsApp', alphanumeric: true, text: 'Your WhatsApp code: 999-111' }));
@@ -190,8 +190,8 @@ describe('TelephonyManagementService', () => {
     expect(JSON.stringify(audits)).not.toContain('999');
     expect(await service.collectEvents()).toBe(0);
 
-    // A new Greenhouse state: its events count from 1 again.
-    const second = await greenhouse('B');
+    // A new Columbarium state: its events count from 1 again.
+    const second = await columbarium('B');
     const { service: again, audits: newAudits } = management(new TelephonyClient(second.socket), settings);
     second.modem.deliver(deliverPdu({ sender: 'WhatsApp', alphanumeric: true, text: 'Your WhatsApp code: 222-333' }));
     await until(() => new TelephonyClient(second.socket).events(0), (events) => events.some((e) => e.kind === 'unsolicited-code'));
@@ -199,8 +199,8 @@ describe('TelephonyManagementService', () => {
     expect(newAudits.map((a) => a.action)).toEqual(['telephony.event.unsolicited-code']);
   });
 
-  it('never hears of a code that reached a number Greenhouse did not give it', async () => {
-    const { socket, modem } = await greenhouse('A');
+  it('never hears of a code that reached a number Columbarium did not give it', async () => {
+    const { socket, modem } = await columbarium('A');
     const client = new TelephonyClient(socket);
     const { service } = management(client);
     modem.deliver(deliverPdu({ sender: 'WhatsApp', alphanumeric: true, text: 'Your WhatsApp code: 999-111' }));
@@ -209,19 +209,19 @@ describe('TelephonyManagementService', () => {
     expect(await service.collectEvents()).toBe(0);
   });
 
-  it('says so when Greenhouse does not answer', async () => {
+  it('says so when Columbarium does not answer', async () => {
     const { service } = management(new TelephonyClient('/nonexistent/telephony.sock'));
-    expect(await service.status()).toMatchObject({ available: true, reachable: false, problem: expect.stringContaining('Greenhouse does not answer') });
+    expect(await service.status()).toMatchObject({ available: true, reachable: false, problem: expect.stringContaining('Columbarium does not answer') });
     await expect(service.patchProfile('p0123456789ab', { label: 'x' })).rejects.toMatchObject({ statusCode: 503 });
   });
 
-  it('maps Greenhouse\'s refusals to console errors', () => {
+  it('maps Columbarium\'s refusals to console errors', () => {
     expect(new TelephonyRequestError(409, 'lifecycle', 'The number is active.').status).toBe(409);
   });
 });
 
 describe('telephony notifications', () => {
-  it('raise Greenhouse\'s warnings in their own category, with its text and page', () => {
+  it('raise Columbarium\'s warnings in their own category, with its text and page', () => {
     const event = {
       id: 'audit-1', action: 'telephony.event.unsolicited-code', createdAt: new Date('2026-12-07T02:00:00Z'),
       targetJson: { profileId: 'p0123456789ab', label: 'Bot B' },
@@ -235,7 +235,7 @@ describe('telephony notifications', () => {
     });
   });
 
-  it('name every warning Greenhouse raises', () => {
+  it('name every warning Columbarium raises', () => {
     for (const kind of ['retention-failed', 'retention-unproven', 'balance-low', 'top-up-due', 'expiry-near', 'modem-missing', 'card-missing', 'profile-missing', 'retention-reminder']) {
       const title = classifyNotificationAudit({ id: kind, action: `telephony.event.${kind}`, createdAt: new Date(), targetJson: {}, metadataJson: { severity: 'warning' } } as never)?.title;
       expect(title, kind).not.toBe('Telephony needs attention');

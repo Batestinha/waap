@@ -69,7 +69,7 @@ export interface ServiceConfig {
   /** Who may use the service (consumers.ts). */
   consumers: Consumer[];
   /**
-   * For an ordinary SIM (GREENHOUSE_APDU=none), which nobody downloads and so nobody describes: its number and carrier
+   * For an ordinary SIM (COLUMBARIUM_APDU=none), which nobody downloads and so nobody describes: its number and carrier
    * rule, given to its profile while those are unset. An operator's edit wins.
    */
   sim: { number: string | null; carrier: string | null } | null;
@@ -172,7 +172,7 @@ export interface ModemPortOpener {
 }
 
 /**
- * Greenhouse's service: the modem's AT port, the eSIM card (through lpac), and the queue of tasks
+ * Columbarium's service: the modem's AT port, the eSIM card (through lpac), and the queue of tasks
  * that need the one active profile. Tasks run one at a time by priority: a registration lease, an
  * operator's check, a card change or download, a retention visit, and last bringing the home
  * profile back. A retention visit or the home switch yields to anything more urgent.

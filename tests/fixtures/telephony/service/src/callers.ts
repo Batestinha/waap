@@ -7,7 +7,7 @@ import { callerNameSchema, V2_PREFIX } from '../../protocol/src';
  * ordinary SIM whose carrier charges for the SMS (README, "A caller"). This service is a consumer of each, as an
  * admin, over protocol 2: the caller's profiles give the number it sends from, its outbox sends.
  *
- * GREENHOUSE_CALLERS lists them, comma-separated, in the order they are tried: `name=socketPath`.
+ * COLUMBARIUM_CALLERS lists them, comma-separated, in the order they are tried: `name=socketPath`.
  */
 export interface CallerEndpoint {
   name: string;
@@ -20,11 +20,11 @@ export function parseCallers(spec: string | undefined): CallerEndpoint[] {
     const name = entry.slice(0, at).trim();
     const socket = entry.slice(at + 1).trim();
     if (at < 1 || !callerNameSchema.safeParse(name).success || !socket.startsWith('/')) {
-      throw new Error(`GREENHOUSE_CALLERS: "${entry}" is not name=/absolute/socket/path (a name of lower-case letters, digits and dashes).`);
+      throw new Error(`COLUMBARIUM_CALLERS: "${entry}" is not name=/absolute/socket/path (a name of lower-case letters, digits and dashes).`);
     }
     return { name, socket };
   });
-  if (new Set(callers.map((c) => c.name)).size !== callers.length) throw new Error('GREENHOUSE_CALLERS names a caller twice.');
+  if (new Set(callers.map((c) => c.name)).size !== callers.length) throw new Error('COLUMBARIUM_CALLERS names a caller twice.');
   return callers;
 }
 

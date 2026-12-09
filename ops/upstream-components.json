@@ -114,14 +114,14 @@
     },
     {
       "id": "telephony",
-      "title": "The bots' numbers in Greenhouse, the telephony platform: WhatsApp's SMS codes for onboarding, and prepaid number retention by carrier rules",
+      "title": "The bots' numbers in Columbarium, the telephony platform: WhatsApp's SMS codes for onboarding, and prepaid number retention by carrier rules",
       "upstreams": ["cellular-modem"],
       "paths": ["packages/telephony-protocol/**", "src/platform/telephony/**", "tests/fixtures/telephony/**"],
-      "contract": "Greenhouse, the telephony platform, lives in its own repository (Batestinha/greenhouse); the console is an ordinary consumer (owner wabp) and sees only the numbers Greenhouse's admin gave it. packages/telephony-protocol (protocol 2 over the console's socket, routes under /v2), the console's copy of Greenhouse's protocol/; TelephonyClient; tests/fixtures/telephony holds the Greenhouse the console is tested against. A registration lease names the code it waits for (WHATSAPP_CODE: WhatsApp's verification SMS, the same pattern Greenhouse's consumers.json watches the console's numbers for) and makes the number's profile the active one before the primary device asks WhatsApp for a code; the code is handed out once (GET /v2/leases/:id/code). The console changes only a number's label, note and collection, and reports a number in a phone as used; carrier rules, numbers, USSD and deletes are Greenhouse's admin's. The hello schema is not strict, so a newer Greenhouse may add fields.",
+      "contract": "Columbarium, the telephony platform, lives in its own repository (Batestinha/columbarium); the console is an ordinary consumer (owner wabp) and sees only the numbers Columbarium's admin gave it. packages/telephony-protocol (protocol 2 over the console's socket, routes under /v2), the console's copy of Columbarium's protocol/; TelephonyClient; tests/fixtures/telephony holds the Columbarium the console is tested against. A registration lease names the code it waits for (WHATSAPP_CODE: WhatsApp's verification SMS, the same pattern Columbarium's consumers.json watches the console's numbers for) and makes the number's profile the active one before the primary device asks WhatsApp for a code; the code is handed out once (GET /v2/leases/:id/code). The console changes only a number's label, note and collection, and reports a number in a phone as used; carrier rules, numbers, USSD and deletes are Columbarium's admin's. The hello schema is not strict, so a newer Columbarium may add fields.",
       "offlineSuites": [],
       "liveTests": [],
       "release": "sidecar",
-      "rollback": "Reactivate the previous console release, or stop Greenhouse's unit (topomare-greenhouse): without Greenhouse onboarding asks a person for WhatsApp's code, as before (the console's Telephony page says Greenhouse does not answer). Greenhouse keeps the numbers alive on its own."
+      "rollback": "Reactivate the previous console release, or stop Columbarium's unit (topomare-columbarium): without Columbarium onboarding asks a person for WhatsApp's code, as before (the console's Telephony page says Columbarium does not answer). Columbarium keeps the numbers alive on its own."
     },
     {
       "id": "private-probes",

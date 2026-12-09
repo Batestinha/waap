@@ -37,7 +37,7 @@ interface Fake {
 }
 
 /**
- * Greenhouse: `ready` holds the number and switches to it; `fails` cannot bring its profile up; `not-on-card` does not
+ * Columbarium: `ready` holds the number and switches to it; `fails` cannot bring its profile up; `not-on-card` does not
  * hold it (or did not give it to the console); `down` does not answer.
  */
 type TelephonyFake = 'ready' | 'fails' | 'not-on-card' | 'down';
@@ -224,7 +224,7 @@ function fake(options: { existingSession?: boolean; workspace?: 'linked' | 'refu
           expect(code).toEqual(WHATSAPP_CODE);
           expect(ttlMs).toBeLessThanOrEqual(40 * 60_000);
           if (options.telephony === 'not-on-card') throw new TelephonyRequestError(404, 'not-on-card', 'No profile on the card carries this number.');
-          if (options.telephony === 'down') throw new TelephonyUnavailableError('Greenhouse is not reachable: ENOENT.');
+          if (options.telephony === 'down') throw new TelephonyUnavailableError('Columbarium is not reachable: ENOENT.');
           f.calls.push(`sim lease for ${purpose}`);
           leasePolls = 0;
           return leaseView('switching');

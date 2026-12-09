@@ -1,5 +1,5 @@
 /**
- * The protocol between Greenhouse (a telephony service) and its consumers: the cellular modem whose eSIM card holds
+ * The protocol between Columbarium (a telephony service) and its consumers: the cellular modem whose eSIM card holds
  * prepaid numbers, and the numbers' owners.
  *
  * Transport: HTTP/1.1 with JSON bodies over Unix sockets, one per consumer, each mounted only by its consumer. The
@@ -96,7 +96,7 @@ export const smsSettingsSchema = z.object({
   target: retentionTargetSchema,
   text: z.string().min(1).max(140)
 }).strict();
-/** A caller's name, as the bank's GREENHOUSE_CALLERS lists it. */
+/** A caller's name, as the bank's COLUMBARIUM_CALLERS lists it. */
 export const callerNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 
 /** An incoming SMS: what the caller sends, and which caller (else any that answers, in the order configured). */

@@ -8,7 +8,7 @@ import { sameIccid } from './store';
  * alternative. lpac prints JSON lines; the last one, `{"type":"lpa", "payload":{code, message, data}}`,
  * is the result.
  *
- * A modem with an ordinary SIM instead (a caller's, GREENHOUSE_APDU=none) gets `PhysicalSim`: the same interface,
+ * A modem with an ordinary SIM instead (a caller's, COLUMBARIUM_APDU=none) gets `PhysicalSim`: the same interface,
  * one profile.
  */
 

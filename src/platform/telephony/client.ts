@@ -24,7 +24,7 @@ import {
   type TelephonyEvent
 } from '../../../packages/telephony-protocol/src';
 
-/** Greenhouse answered with an error (it never echoes numbers or codes back). */
+/** Columbarium answered with an error (it never echoes numbers or codes back). */
 export class TelephonyRequestError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message);
@@ -32,7 +32,7 @@ export class TelephonyRequestError extends Error {
   }
 }
 
-/** Greenhouse did not answer: not installed, restarting, or its socket is missing. */
+/** Columbarium did not answer: not installed, restarting, or its socket is missing. */
 export class TelephonyUnavailableError extends Error {
   constructor(message: string) {
     super(message);
@@ -43,11 +43,11 @@ export class TelephonyUnavailableError extends Error {
 const MAX_RESPONSE = 512 * 1024;
 
 /**
- * WhatsApp's verification SMS, as the console's registration leases describe it to Greenhouse, which knows no
+ * WhatsApp's verification SMS, as the console's registration leases describe it to Columbarium, which knows no
  * WhatsApp. WhatsApp and WhatsApp Business send the 6-digit code as "123-456" (and again inside a link), in the
  * phone's language: "<#> Your WhatsApp code: 123-456", "O seu código do WhatsApp: 123-456", "Tu código de WhatsApp
  * Business: 123 456". The SMS must name WhatsApp, so a carrier's balance or a date is never read as a code; the code is
- * split by a dash or a space, or is 6 digits after a word for "code". Greenhouse watches WABP's numbers for the same
+ * split by a dash or a space, or is 6 digits after a word for "code". Columbarium watches WABP's numbers for the same
  * pattern (the `watch` of `wabp` in its consumers file; tests/fixtures/telephony keeps a copy that a test compares).
  */
 export const WHATSAPP_CODE: CodeExpect = {
@@ -55,7 +55,7 @@ export const WHATSAPP_CODE: CodeExpect = {
   pattern: '^(?=[\\s\\S]*whats\\s?app)[\\s\\S]*?(?<!\\d)(?<code>\\d{3}[-\\u2010\\u2011\\u2013\\u00a0 ]\\d{3}|(?<=(?:code|c[oó]digo|codice|kod|verification)\\D{0,24})\\d{6})(?!\\d)'
 };
 
-/** What an owner may change on its own numbers; the rest is Greenhouse's admin's. */
+/** What an owner may change on its own numbers; the rest is Columbarium's admin's. */
 export interface OwnProfilePatch {
   label?: string | null | undefined;
   note?: string | null | undefined;
@@ -65,7 +65,7 @@ export interface OwnProfilePatch {
 
 export interface LeaseRequest {
   number: string;
-  /** A label for Greenhouse's journal and queue, such as "WhatsApp registration". */
+  /** A label for Columbarium's journal and queue, such as "WhatsApp registration". */
   purpose: string;
   /** The code the lease waits for; without it, the lease only makes the number reachable. */
   expect?: CodeExpect | undefined;
@@ -73,14 +73,14 @@ export interface LeaseRequest {
 }
 
 /**
- * The console's client for Greenhouse, the telephony platform that holds the bots' numbers (Batestinha/greenhouse).
- * The console is an ordinary consumer there: it sees and uses only the numbers Greenhouse's admin gave it (owner
+ * The console's client for Columbarium, the telephony platform that holds the bots' numbers (Batestinha/columbarium).
+ * The console is an ordinary consumer there: it sees and uses only the numbers Columbarium's admin gave it (owner
  * `wabp`), and changes only their label, note and collection. Numbers and codes go only in request bodies.
  */
 export class TelephonyClient {
   constructor(private readonly socketPath: string, private readonly defaultTimeoutMs = 20_000) {}
 
-  /** The configured client, or null when this install has no Greenhouse. */
+  /** The configured client, or null when this install has no Columbarium. */
   static fromEnv(env: NodeJS.ProcessEnv = process.env): TelephonyClient | null {
     const socket = env.WABP_TELEPHONY_SOCKET?.trim();
     return socket ? new TelephonyClient(socket) : null;
@@ -89,7 +89,7 @@ export class TelephonyClient {
   async hello(): Promise<Hello> {
     const hello = await this.request('GET', '/hello', helloSchema, undefined, 10_000);
     if (!hello.protocols.some((protocol) => (SUPPORTED_TELEPHONY_PROTOCOLS as readonly number[]).includes(protocol))) {
-      throw new TelephonyUnavailableError(`Greenhouse speaks protocol ${hello.protocols.join(', ')}, not ${SUPPORTED_TELEPHONY_PROTOCOLS.join(', ')}.`);
+      throw new TelephonyUnavailableError(`Columbarium speaks protocol ${hello.protocols.join(', ')}, not ${SUPPORTED_TELEPHONY_PROTOCOLS.join(', ')}.`);
     }
     return hello;
   }
@@ -107,7 +107,7 @@ export class TelephonyClient {
     return this.request('POST', `/profiles/${encodeURIComponent(id)}/lifecycle`, profileSchema, { action: 'activity', updatedBy });
   }
 
-  /** Carrier rules, to name each number's; only Greenhouse's admin changes them. */
+  /** Carrier rules, to name each number's; only Columbarium's admin changes them. */
   async carriers(): Promise<CarrierRule[]> {
     return (await this.request('GET', '/carriers', carrierListSchema)).carriers;
   }
@@ -162,7 +162,7 @@ export class TelephonyClient {
         res.on('data', (chunk: Buffer) => {
           size += chunk.length;
           if (size > MAX_RESPONSE) {
-            req.destroy(new TelephonyUnavailableError('Greenhouse sent an oversized response.'));
+            req.destroy(new TelephonyUnavailableError('Columbarium sent an oversized response.'));
             return;
           }
           chunks.push(chunk);
@@ -172,7 +172,7 @@ export class TelephonyClient {
           try {
             parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           } catch {
-            reject(new TelephonyUnavailableError(`Greenhouse answered ${res.statusCode} without JSON.`));
+            reject(new TelephonyUnavailableError(`Columbarium answered ${res.statusCode} without JSON.`));
             return;
           }
           const status = res.statusCode ?? 0;
@@ -180,21 +180,21 @@ export class TelephonyClient {
             const error = errorSchema.safeParse(parsed);
             reject(error.success
               ? new TelephonyRequestError(status, error.data.error, error.data.message)
-              : new TelephonyRequestError(status, 'unknown', `Greenhouse answered ${status}.`));
+              : new TelephonyRequestError(status, 'unknown', `Columbarium answered ${status}.`));
             return;
           }
           const result = schema.safeParse(parsed);
           if (!result.success) {
-            reject(new TelephonyUnavailableError(`Greenhouse's answer to ${where} did not match protocol 2.`));
+            reject(new TelephonyUnavailableError(`Columbarium's answer to ${where} did not match protocol 2.`));
             return;
           }
           resolve(result.data);
         });
         res.on('error', reject);
       });
-      req.on('timeout', () => req.destroy(new TelephonyUnavailableError(`Greenhouse did not answer ${where} within ${Math.round(timeoutMs / 1000)} s.`)));
+      req.on('timeout', () => req.destroy(new TelephonyUnavailableError(`Columbarium did not answer ${where} within ${Math.round(timeoutMs / 1000)} s.`)));
       req.on('error', (error) => {
-        reject(error instanceof TelephonyUnavailableError ? error : new TelephonyUnavailableError(`Greenhouse is not reachable: ${(error as NodeJS.ErrnoException).code ?? error.message}.`));
+        reject(error instanceof TelephonyUnavailableError ? error : new TelephonyUnavailableError(`Columbarium is not reachable: ${(error as NodeJS.ErrnoException).code ?? error.message}.`));
       });
       req.end(payload);
     });

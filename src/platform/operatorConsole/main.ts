@@ -58,7 +58,7 @@ async function main(): Promise<void> {
   }, accountRuntimes);
   // The accounts' primary device (Waydroid) types pairing codes, connects accounts from their number and relinks them.
   const primaryDevice = PrimaryDeviceClient.fromEnv();
-  // Greenhouse, the telephony platform that holds the bots' numbers (Batestinha/greenhouse), when this install has it.
+  // Columbarium, the telephony platform that holds the bots' numbers (Batestinha/columbarium), when this install has it.
   const telephonyClient = TelephonyClient.fromEnv();
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({
     primaryDevice: Boolean(primaryDevice), telephony: Boolean(telephonyClient)

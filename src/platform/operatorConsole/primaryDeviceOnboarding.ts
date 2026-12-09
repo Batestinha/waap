@@ -86,7 +86,7 @@ interface Job extends OnboardingView {
   registrationId?: string | undefined;
   /** A code or PIN handed to the device, still being checked by WhatsApp. */
   submitting?: Promise<void> | undefined;
-  /** Greenhouse's lease that keeps the number's SIM reachable while it registers, and whether it is ready. */
+  /** Columbarium's lease that keeps the number's SIM reachable while it registers, and whether it is ready. */
   simLeaseId?: string | undefined;
   simReady?: boolean | undefined;
   /** Reading the SIM's code failed once already: logged once, the person types the code. */
@@ -143,7 +143,7 @@ export interface PrimaryDeviceOnboardingDeps {
   links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'linkNewSession'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'register' | 'registration' | 'submitCode' | 'submitPin' | 'cancelRegistration' | 'linkCode'>;
   /**
-   * Greenhouse, the telephony platform that holds the bots' numbers (Batestinha/greenhouse). With it, a number it gave
+   * Columbarium, the telephony platform that holds the bots' numbers (Batestinha/columbarium). With it, a number it gave
    * the console registers without a person: its SIM is made reachable first, and WhatsApp's SMS code is entered from it.
    */
   telephony?: Pick<TelephonyClient, 'requestLease' | 'lease' | 'leaseCode' | 'releaseLease'> | null | undefined;
@@ -639,7 +639,7 @@ export class PrimaryDeviceOnboardingService {
 
   /**
    * Makes the number's eSIM profile the modem's active one before WhatsApp sends its code: an SMS to a profile that is
-   * not active waits at the carrier until it is. Never stops onboarding: without Greenhouse, for a number it did not give
+   * not active waits at the carrier until it is. Never stops onboarding: without Columbarium, for a number it did not give
    * the console (or not on its card), or when the switch fails, a person enters the code as before.
    */
   private async takeSimLease(job: Job): Promise<void> {

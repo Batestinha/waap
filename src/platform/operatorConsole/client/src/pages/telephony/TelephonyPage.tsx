@@ -15,9 +15,9 @@ import {
 } from './telephonyModel';
 
 /**
- * The bots' numbers in Greenhouse, the telephony platform: what each one is for and what keeps it alive by its
+ * The bots' numbers in Columbarium, the telephony platform: what each one is for and what keeps it alive by its
  * carrier's rules, and the SMS, calls and warnings of the last days. The console owns these numbers there; adding
- * numbers, carrier rules, USSD and deletes are Greenhouse's admin's, on the host.
+ * numbers, carrier rules, USSD and deletes are Columbarium's admin's, on the host.
  */
 export function TelephonyPage(props: RoutedPageProps): ReactElement {
   const state = useOptionalPageData<unknown>(props.page.apiPath ?? `${TELEPHONY_API}/status`, props.refreshKey, props.onAuthLost);
@@ -25,8 +25,8 @@ export function TelephonyPage(props: RoutedPageProps): ReactElement {
     {(data) => isTelephonyStatusView(data) && data.available
       ? <TelephonyContent status={data} reload={state.reload} />
       : <div className="m-page telephony-page">
-        <EmptyState icon={<Smartphone size={22} />} title="This install has no Greenhouse"
-          description="Greenhouse, the telephony platform, reads WhatsApp's codes from the bots' SIMs and keeps prepaid numbers alive. Without it, WhatsApp's codes are entered by hand when a number registers." />
+        <EmptyState icon={<Smartphone size={22} />} title="This install has no Columbarium"
+          description="Columbarium, the telephony platform, reads WhatsApp's codes from the bots' SIMs and keeps prepaid numbers alive. Without it, WhatsApp's codes are entered by hand when a number registers." />
       </div>}
   </AsyncBoundary>;
 }
@@ -39,9 +39,9 @@ function TelephonyContent(props: { status: TelephonyStatusView; reload: () => vo
   const selected = profiles.find((profile) => profile.id === editing) ?? null;
   if (!status.reachable) {
     return <div className="m-page telephony-page">
-      <Alert type="error" showIcon message="Greenhouse does not answer" description={status.problem} />
+      <Alert type="error" showIcon message="Columbarium does not answer" description={status.problem} />
       <EmptyState icon={<Unplug size={22} />} title="No numbers to show"
-        description="Check that Greenhouse runs on the host and its modem is plugged in. Meanwhile WhatsApp's codes are entered by hand." />
+        description="Check that Columbarium runs on the host and its modem is plugged in. Meanwhile WhatsApp's codes are entered by hand." />
     </div>;
   }
   const atRisk = profiles.filter((profile) => profile.retention.state === 'failed' || profile.retention.state === 'due').length;
@@ -72,7 +72,7 @@ function TelephonyContent(props: { status: TelephonyStatusView; reload: () => vo
       <FactList facts={[
         { label: 'Model', value: hello?.modem.model ?? null },
         { label: 'Firmware', value: hello?.modem.firmware ?? null, technical: true },
-        { label: 'Greenhouse revision', value: hello?.revision ?? null, technical: true }
+        { label: 'Columbarium revision', value: hello?.revision ?? null, technical: true }
       ]} />
     </Section>
     <ProfileDrawer profile={selected} status={status} onClose={() => setEditing(null)} reload={props.reload} />
@@ -85,10 +85,10 @@ function ProfilesSection(props: { status: TelephonyStatusView; onEdit: (id: stri
   const profiles = props.status.profiles ?? [];
   const carriers = new Map((props.status.carriers ?? []).map((carrier) => [carrier.id, carrier.rule.name]));
   return <Section title="This console's numbers"
-    description="The numbers Greenhouse gave this console. One number is active on the modem at a time: it receives its SMS while active, and queued SMS arrive at its next visit.">
-    <Alert type="info" showIcon className="telephony-admin-note" message="Greenhouse's admin manages the card"
+    description="The numbers Columbarium gave this console. One number is active on the modem at a time: it receives its SMS while active, and queued SMS arrive at its next visit.">
+    <Alert type="info" showIcon className="telephony-admin-note" message="Columbarium's admin manages the card"
       description={<>Adding numbers, giving them to this console, carrier rules, USSD, deletes and moving a number to a phone are done
-        on the host with <Typography.Text code>greenhouse</Typography.Text>, for example <Typography.Text code>greenhouse set +351… --owner wabp</Typography.Text>.</>} />
+        on the host with <Typography.Text code>columbarium</Typography.Text>, for example <Typography.Text code>columbarium set +351… --owner wabp</Typography.Text>.</>} />
     {profiles.length ? <div className="m-list">
       {profiles.map((profile) => {
         const state = retentionState(profile);
@@ -115,7 +115,7 @@ function ProfilesSection(props: { status: TelephonyStatusView; onEdit: (id: stri
         />;
       })}
     </div> : <EmptyState compact icon={<Smartphone size={22} />} title="No numbers yet"
-      description="Greenhouse's admin gives this console its numbers; they appear here once given." />}
+      description="Columbarium's admin gives this console its numbers; they appear here once given." />}
   </Section>;
 }
 
@@ -139,7 +139,7 @@ function ProfileDetails(props: { profile: TelephonyProfileView; status: Telephon
     setReporting(true);
     try {
       await api(`${TELEPHONY_API}/profiles/${encodeURIComponent(profile.id)}/activity`, { method: 'POST' });
-      message.success('Reported: Greenhouse counts it as the number\'s activity.');
+      message.success('Reported: Columbarium counts it as the number\'s activity.');
       props.reload();
     } catch (error) {
       message.error(errorMessage(error));
@@ -172,7 +172,7 @@ function ProfileDetails(props: { profile: TelephonyProfileView; status: Telephon
     ]} />
     {profile.lifecycle === 'out' ? <div className="telephony-actions">
       <Popconfirm title="Report that this number was used in its phone?"
-        description="Only once the phone made the call or sent the SMS its carrier counts: Greenhouse then treats it as the number's activity."
+        description="Only once the phone made the call or sent the SMS its carrier counts: Columbarium then treats it as the number's activity."
         okText="Report" onConfirm={() => void report()}>
         <Button icon={<Smartphone size={15} />} loading={reporting}>Report activity in its phone</Button>
       </Popconfirm>
@@ -182,7 +182,7 @@ function ProfileDetails(props: { profile: TelephonyProfileView; status: Telephon
 
 interface NotesState { label: string; note: string; collectEveryHours: number | null }
 
-/** What the number is for, a note, and how often Greenhouse collects its SMS: each saves when its field is left. */
+/** What the number is for, a note, and how often Columbarium collects its SMS: each saves when its field is left. */
 function ProfileNotes(props: { profile: TelephonyProfileView }): ReactElement {
   const { message } = App.useApp();
   const { profile } = props;
@@ -208,7 +208,7 @@ function ProfileNotes(props: { profile: TelephonyProfileView }): ReactElement {
       <Input.TextArea rows={3} maxLength={500} value={values.note} onChange={(event) => setValues({ ...values, note: event.target.value })} onBlur={() => void save('note')} />
     </Form.Item>
     <Form.Item label="Collect its SMS every (hours)"
-      extra="Greenhouse makes the number active this often to pick up SMS its network holds while another number is active. Blank: only at its visits.">
+      extra="Columbarium makes the number active this often to pick up SMS its network holds while another number is active. Blank: only at its visits.">
       <InputNumber min={1} max={168} value={values.collectEveryHours} onChange={(value) => setValues({ ...values, collectEveryHours: typeof value === 'number' ? value : null })}
         onBlur={() => void save('collectEveryHours')} />
     </Form.Item>

@@ -230,8 +230,8 @@ services:
       # The primary-device sidecar (ops/primary-device) listens here. Until it runs, number-only
       # onboarding fails with a clear message and relinks wait; manual linking is unaffected.
       WABP_PRIMARY_DEVICE_SOCKET: /run/wabp-primary-device/primary-device.sock
-      # Greenhouse, the telephony platform (Batestinha/greenhouse), will listen on /run/wabp-telephony/telephony.sock.
-      # The console-only release that follows its install mounts Greenhouse's topomare-greenhouse-consumer-wabp volume
+      # Columbarium, the telephony platform (Batestinha/columbarium), will listen on /run/wabp-telephony/telephony.sock.
+      # The console-only release that follows its install mounts Columbarium's topomare-columbarium-consumer-wabp volume
       # there in place of telephony-ipc and sets WABP_TELEPHONY_SOCKET to that path; until then telephony stays off in
       # the console (no Telephony page, onboarding asks a person for WhatsApp's code).
       START_ON_OPERATOR_CONSOLE_BOOT: "false"

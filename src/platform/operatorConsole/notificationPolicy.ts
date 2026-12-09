@@ -40,7 +40,7 @@ const FAILURE_RULES: Record<string, { category: NotificationCategory; domain: Op
   'security.authentication.failed': { category: 'security-problems', domain: 'security', title: 'Authentication failed' }
 };
 
-/** Greenhouse's warnings about the console's numbers, audited by TelephonyManagementService as `telephony.event.<kind>`. */
+/** Columbarium's warnings about the console's numbers, audited by TelephonyManagementService as `telephony.event.<kind>`. */
 const TELEPHONY_TITLES: Record<string, string> = {
   'unsolicited-code': 'A code nobody here asked for',
   'retention-failed': 'A number may lapse: its carrier activity failed',

@@ -17,7 +17,7 @@ import {
 } from '../../../packages/telephony-protocol/src';
 import { TelephonyRequestError, TelephonyUnavailableError, type TelephonyClient } from '../telephony/client';
 
-/** What Greenhouse is told made a change: console actions are audited here, without an operator identity. */
+/** What Columbarium is told made a change: console actions are audited here, without an operator identity. */
 const UPDATED_BY = 'operator console';
 const EVENT_CURSOR_KEY = 'operatorConsole.telephony.eventCursor';
 const EVENT_POLL_MS = 60_000;
@@ -31,9 +31,9 @@ export interface TelephonyProfileView extends Profile {
 }
 
 export interface TelephonyStatusView {
-  /** This install has Greenhouse. */
+  /** This install has Columbarium. */
   available: boolean;
-  /** Greenhouse answered. */
+  /** Columbarium answered. */
   reachable?: boolean | undefined;
   problem?: string | undefined;
   hello?: Hello | undefined;
@@ -51,7 +51,7 @@ export class TelephonyConsoleError extends Error {
   }
 }
 
-/** What an owner may change: what the number is for, and how often Greenhouse collects its SMS. */
+/** What an owner may change: what the number is for, and how often Columbarium collects its SMS. */
 const profilePatchInput = z.object({
   label: labelSchema.nullable().optional(),
   note: noteSchema.nullable().optional(),
@@ -66,12 +66,12 @@ export interface TelephonyManagementDeps {
 }
 
 /**
- * The console's view of its numbers in Greenhouse, the telephony platform (Batestinha/greenhouse), where the console
- * is an ordinary consumer: the modem, the numbers Greenhouse's admin gave it with the console's account for each,
+ * The console's view of its numbers in Columbarium, the telephony platform (Batestinha/columbarium), where the console
+ * is an ordinary consumer: the modem, the numbers Columbarium's admin gave it with the console's account for each,
  * recent SMS (codes masked), calls and events. It changes only what an owner may: a number's label, note and
  * collection, and reports a number in a phone as used. Adding numbers, carrier rules, USSD, deletes and moving numbers
- * to and from phones are Greenhouse's admin's (`greenhouse` on the host).
- * Every change is audited. Greenhouse's warnings reach the notification center as audit rows
+ * to and from phones are Columbarium's admin's (`columbarium` on the host).
+ * Every change is audited. Columbarium's warnings reach the notification center as audit rows
  * (`telephony.event.<kind>`).
  */
 export class TelephonyManagementService {
@@ -118,7 +118,7 @@ export class TelephonyManagementService {
     return (await this.withAccounts([profile]))[0]!;
   }
 
-  /** The number is in a phone and was used there, which counts as its carrier activity (Greenhouse's reminder asks for it). */
+  /** The number is in a phone and was used there, which counts as its carrier activity (Columbarium's reminder asks for it). */
   async reportActivity(id: string): Promise<TelephonyProfileView> {
     const profileId = parse(profileIdSchema, id, 'Unknown number.');
     const profile = await this.call(() => this.deps.telephony.reportActivity(profileId, UPDATED_BY));
@@ -126,7 +126,7 @@ export class TelephonyManagementService {
     return (await this.withAccounts([profile]))[0]!;
   }
 
-  /** Turns Greenhouse's warnings into audit rows for the notification center, once a minute. */
+  /** Turns Columbarium's warnings into audit rows for the notification center, once a minute. */
   start(): void {
     if (this.running) return;
     this.running = true;
@@ -147,7 +147,7 @@ export class TelephonyManagementService {
   }
 
   /**
-   * Audits every warning or critical event after the stored cursor. A Greenhouse whose state was replaced counts from 0
+   * Audits every warning or critical event after the stored cursor. A Columbarium whose state was replaced counts from 0
    * again: its events are read from the start, skipping any not newer than the last one audited.
    */
   async collectEvents(): Promise<number> {
@@ -233,6 +233,6 @@ function parse<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown, m
 }
 
 function problemText(error: unknown): string {
-  if (error instanceof TelephonyUnavailableError) return `Greenhouse does not answer (${error.message.replace(/^Greenhouse /, '')})`;
+  if (error instanceof TelephonyUnavailableError) return `Columbarium does not answer (${error.message.replace(/^Columbarium /, '')})`;
   return error instanceof Error ? error.message : String(error);
 }
