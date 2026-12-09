@@ -97,7 +97,13 @@ describe('operator WhatsApp boundaries',() => {
     const pages=modules.map(module => workspacePresentation(module.manifest)).flatMap(module => module.pages);
     expect(new Set(pages.map(page=>page.workspace?.id))).toEqual(new Set(['accounts','whatsapp','plugins','settings','operations']));
     expect(pages.filter(page=>page.defaultPage).map(page=>page.id)).toEqual(['chat-archive']);
-    for(const page of original)expect(pages.find(candidate=>candidate.id === page.id)?.path).toBe(page.path);
+    // A page may move (scopes: /bot/scopes -> /settings/bot-profiles), but its original path stays a plain route alias.
+    for(const page of original){
+      const presented=pages.find(candidate=>candidate.id === page.id);
+      expect(presented,page.id).toBeDefined();
+      expect([presented?.path,...(presented?.routeAliases ?? []).filter(alias=>!alias.search).map(alias=>alias.path)],page.id).toContain(page.path);
+    }
+    expect(pages.find(page=>page.id === 'scopes')).toMatchObject({ path:'/settings/bot-profiles',routeAliases:expect.arrayContaining([{ path:'/bot/scopes' }]) });
     expect(pages.some(page=>page.navParentId)).toBe(false);
   });
   it('maps the chat and contact operations to native socket calls, with no WhatsApp Web provider',() => {

@@ -6,7 +6,8 @@ import { migrateMemberRules } from '../src/platform/pluginRuntime/manager/member
 
 const url = process.env.WABP_MEMBER_RULES_TEST_DATABASE_URL;
 const onb = { pluginId: 'official.onboarding', commands: [] } as unknown as PluginManifest;
-const admin = { pluginId: 'official.community-admin', services: [{ serviceId: 'official.community-admin.rules.v1' }] } as PluginManifest;
+// The rules provider is official.admin-assistant since the plugin ID rename; its service keeps the old name.
+const admin = { pluginId: 'official.admin-assistant', services: [{ serviceId: 'official.community-admin.rules.v1' }] } as PluginManifest;
 
 describe.skipIf(!url)('migration of scoped Onboarding wording', () => {
   it('preserves absent, empty and conflicting local overrides across staged upgrades and retries', async () => {

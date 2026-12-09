@@ -131,7 +131,7 @@ describe('plugin dependencies', () => {
       loaded.plugins.map((plugin) => plugin.manifest)
     );
 
-    await expect(manager.setEnabled('vendor.app', 'scope-1', true)).rejects.toThrow('must be enabled in the effective scope');
+    await expect(manager.setEnabled('vendor.app', 'scope-1', true)).rejects.toThrow('Plugin vendor.app dependency vendor.dep must be enabled in the Bot Profile that covers this conversation.');
     await manager.setEnabled('vendor.dep', 'scope-1', true);
     await expect(manager.setEnabled('vendor.app', 'scope-1', true)).resolves.toBeUndefined();
   });

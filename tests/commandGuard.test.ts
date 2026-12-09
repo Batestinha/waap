@@ -134,25 +134,30 @@ describe('CommandGuard permission authorization', () => {
     }
   });
 
-  it('allows permission-gated bot-admin commands through an active bot-admin access record', async () => {
+  it('ignores a retired bot-admin access record for permission-gated bot-admin commands', async () => {
     const db = permissionDb({
       identity: identity({ id: 'identity-admin', wid: 'admin@lid' }),
       botAdminAccessRecord: true
     });
     const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
+    // Bot admin comes only from the bound owner or an active subowner; a stored BOT_ADMIN access
+    // record no longer grants it, so a private bot-admin command from that person is ignored.
     await expect(guard.authorize(context({
       actor: { wid: 'admin@lid', addresses: ['admin@lid'], fromMe: false }
     }), resolveCommandMetadata(botAdminPermissionMetadata())))
-      .resolves.toMatchObject({ allowed: true, scopeId: 'scope-global' });
+      .resolves.toEqual({ allowed: false, silent: true });
 
+    // Only the current managed-group roster is read for access planes.
     expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith({
       where: {
         runtimeBindingId: 'test-bot',
         identityId: 'identity-admin',
         active: true,
-        AND: [{ OR: [{ scopeId: 'scope-global' }, { scopeId: null }] }]
-      }
+        sourceKind: { in: [KnownAccessSourceKind.MANAGED_GROUP_ADMIN, KnownAccessSourceKind.MANAGED_GROUP_MEMBER] },
+        group: { is: { runtimeBindingId: 'test-bot', enrollmentStatus: EnrollmentStatus.ENROLLED } }
+      },
+      select: { sourceKind: true }
     });
   });
 
@@ -593,16 +598,12 @@ describe('CommandGuard private plugin managed target authorization', () => {
     });
   });
 
-  it('denies candidates that fail the required group_member access plane', async () => {
+  it('denies candidates that fail the required group_admin access plane', async () => {
+    // Planes come from the group's current WhatsApp roster: an admin is also a member, so the
+    // plane an inferred candidate can fail is group_admin, for a plain member.
     const db = privateManagedDb({
       accessRecords: [
-        managedAccessRecord({
-          id: 'access-alpha-admin',
-          groupId: 'group-alpha',
-          scopeId: 'scope-alpha',
-          plane: KnownAccessPlane.GROUP_ADMIN,
-          sourceKind: KnownAccessSourceKind.MANAGED_GROUP_ADMIN
-        })
+        managedAccessRecord({ id: 'access-alpha-member', groupId: 'group-alpha', scopeId: 'scope-alpha' })
       ],
       groups: [
         managedGroup({ id: 'group-alpha', chatId: 'alpha@g.us', displayName: 'Alpha', scopeId: 'scope-alpha' })
@@ -611,7 +612,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
     });
     const guard = new CommandGuard(db as never, 'test-bot', 'test-bot');
 
-    await expect(guard.authorize(privatePluginContext(), privatePluginMetadata()))
+    await expect(guard.authorize(privatePluginContext(), privatePluginMetadata({ requiredAccessPlane: 'group_admin' })))
       .resolves.toMatchObject({
         allowed: false,
         reason: 'core.guard.commandPlaneUnauthorized'
@@ -643,8 +644,9 @@ describe('CommandGuard private plugin managed target authorization', () => {
       requiredAccessPlane: 'group_member',
       mutation: 'none'
     }))).resolves.toMatchObject({
+      // A role-derived record is not roster membership, so it no longer confers the group_member plane.
       allowed: false,
-      reason: 'core.guard.currentManagedGroupMembershipRequired'
+      reason: 'core.guard.commandPlaneUnauthorized'
     });
   });
 
@@ -877,7 +879,7 @@ function botAdminPermissionMetadata() {
   };
 }
 
-function privatePluginMetadata() {
+function privatePluginMetadata(overrides: Partial<Parameters<typeof resolveCommandMetadata>[0]> = {}) {
   return resolveCommandMetadata({
     plane: 'group_operation',
     invocation: 'private_only',
@@ -890,7 +892,8 @@ function privatePluginMetadata() {
       explicitArgPosition: 0,
       collapseCommunities: true
     },
-    mutation: 'durable'
+    mutation: 'durable',
+    ...overrides
   });
 }
 
@@ -1037,10 +1040,17 @@ function privateManagedDb(input: {
       findUnique: vi.fn(async ({ where }: {
         where: { runtimeBindingId_chatId: { chatId: string } };
       }) => groupsByChatId.get(where.runtimeBindingId_chatId.chatId) ?? null),
-      findMany: vi.fn(async ({ where }: { where: { chatId: { in: string[] } } }) =>
-        where.chatId.in
-          .map((chatId) => groupsByChatId.get(chatId))
-          .filter((group): group is PrivateManagedGroup => Boolean(group))
+      // By chat IDs, or every enrolled group of the binding (effective-scope group resolution).
+      findMany: vi.fn(async ({ where }: {
+        where: { chatId?: { in: string[] }; runtimeBindingId?: string; enrollmentStatus?: EnrollmentStatus };
+      }) =>
+        (where.chatId
+          ? where.chatId.in
+            .map((chatId) => groupsByChatId.get(chatId))
+            .filter((group): group is PrivateManagedGroup => Boolean(group))
+          : input.groups)
+          .filter((group) => !where.runtimeBindingId || group.whatsAppAccountId === where.runtimeBindingId)
+          .filter((group) => !where.enrollmentStatus || group.enrollmentStatus === where.enrollmentStatus)
       )
     },
     chatProfile: {

@@ -14,7 +14,7 @@ describe('WhatsApp account service', () => {
 
     await expect(ensureWhatsAppAccountForPhone(
       phoneDb as never,
-      '+351 920 121 402',
+      '+351 999 000 101',
       '+351999000101'
     )).resolves.toMatchObject({
       identityId: null,
@@ -48,7 +48,7 @@ describe('WhatsApp account service', () => {
 
     await expect(ensureWhatsAppAccountForPhone(
       db as never,
-      '+351 920 121 402',
+      '+351 999 000 101',
       profileName
     )).resolves.toMatchObject({
       identityId: null,
@@ -69,7 +69,7 @@ describe('WhatsApp account service', () => {
     }]);
     const pending = await ensureWhatsAppAccountForPhone(
       db as never,
-      '+351 920 121 402',
+      '+351 999 000 101',
       profileName
     );
 

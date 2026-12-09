@@ -144,7 +144,8 @@ describe('IdentityAddressService delivery authority', () => {
         baileys: '351999000104@s.whatsapp.net',
         whatsmeow: '10000000000027@lid'
       },
-      correlationWids: ['351999000104@s.whatsapp.net', '10000000000027@lid']
+      // Sorted by the SDK evidence builder (stable digest): this LID sorts before the PN.
+      correlationWids: ['10000000000027@lid', '351999000104@s.whatsapp.net']
     });
     expect(evidence.evidenceDigest).toMatch(/^[a-f0-9]{64}$/);
     expect(Object.isFrozen(evidence)).toBe(true);

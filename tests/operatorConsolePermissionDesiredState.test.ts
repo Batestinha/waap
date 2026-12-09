@@ -58,7 +58,7 @@ describe('operator-console desired permission editors', () => {
     expect(toggle).toContain('saveInFlight.current');
     expect(toggle).toContain('modal.confirm');
     expect(toggle).toContain("okText: nextValue ? 'Enable access' : 'Disable access'");
-    expect(toggle).toContain('Explicit user grants remain unchanged.');
+    expect(toggle).toContain('Only explicit grants and other applicable permissions will continue to grant access.');
     expect(builderHost.match(/<EffectiveScopeMembershipToggle/g)).toHaveLength(2);
     expect(builderHost).not.toContain('official.nl-assistant.access.v1');
     expect(builderHost).not.toContain('Allow active managed-scope members to download');

@@ -13,7 +13,7 @@ describe('commandsLeftToAnotherBot', () => {
     expect(db.groupRegistry.findFirst).toHaveBeenCalledWith({
       where: {
         chatId: 'group@g.us', runtimeBindingId: { not: 'bot-b' }, enrollmentStatus: 'ENROLLED',
-        managementMode: { in: ['ASSIST', 'MANAGE'] }, chatProfiles: { some: {} },
+        chatProfiles: { some: {} },
         binding: { desiredRunning: true, whatsAppSession: { state: 'READY' } }
       },
       select: { id: true }

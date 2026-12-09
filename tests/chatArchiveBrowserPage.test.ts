@@ -13,7 +13,7 @@ describe('interactive archive binary boundary', () => {
     const service = new ChatArchiveService(db as never, 'runtime', { runtimeBindingId: 'runtime', mediaStore: { read } as never });
     await expect(service.getMediaDownload('media', now)).resolves.toBeNull();
     expect(read).not.toHaveBeenCalled();
-    expect(db.waMessageMedia.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'media', runtimeBindingId: 'runtime', redactedAt: null }) }));
+    expect(db.waMessageMedia.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'media', runtimeBindingId: { in: ['runtime'] }, redactedAt: null }) }));
     expect(db.waMessageSearchDocument.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { AND: expect.arrayContaining([
       expect.objectContaining({ waMessageId: 'parent', runtimeBindingId: 'runtime', redactedAt: null,
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] })

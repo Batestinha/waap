@@ -1216,11 +1216,7 @@ export class GroupManager {
   }
 
   private async rosterContainsJoinedMembers(participants: GroupParticipant[], joinedWids: readonly string[]): Promise<boolean> {
-    const listed = new Set(participants.map(participant => participant.wid));
-    const missing = [...new Set(joinedWids)].filter(wid => !listed.has(wid));
-    if (!missing.length) return true;
-    const matches = await this.identityAddresses.resolvePersistedStableIdentities(missing, 'whatsmeow', { skipConflicts: true });
-    return matches.length === missing.length && matches.every(({ resolution }) => resolution.aliases.some(wid => listed.has(wid)));
+    return this.identityAddresses.rosterContainsPersistedIdentities(joinedWids, participants.map(participant => participant.wid), 'whatsmeow');
   }
 
   async syncEnrolledGroupMembers(transport: TransportAdapter) {

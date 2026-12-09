@@ -3615,14 +3615,13 @@ describe('operator console', () => {
   it('routes generic account labels through readable display-name helpers', () => {
     const valueHelper = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/value.tsx'), 'utf8');
     const providersPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/platform/ProvidersPage.tsx'), 'utf8');
-    const scopesPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/groups/ScopesPage.tsx'), 'utf8');
     const builderHost = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'), 'utf8');
 
     expect(valueHelper).toContain('export function readableDisplayNameForRecord');
     expect(valueHelper).toContain('normalizeLabelPlaceholderCandidates');
     expect(valueHelper).toContain('record.principalDisplayName');
     expect(providersPage).toContain('displayNameForRecord(account');
-    expect(scopesPage).toContain('scopeRoleIdentityLabel(assignment)');
+    // The Bot Profile page no longer lists role assignments: roles moved to the plugins that own them (12-04).
     expect(builderHost).toContain('readableDisplayNameForRecord(account)');
   });
 
@@ -3709,7 +3708,7 @@ describe('operator console', () => {
     // A section that is one console view shows the view's own title, not a second heading above it.
     expect(app).toContain("&& !(page.id === 'general' && item === items[0]) && !titledPanel(item)");
     expect(app).toContain('This plugin has no settings here.');
-    expect(scopesPage).toContain('function PluginSettingsLink');
+    expect(scopesPage).toContain('href={withQueryParams(pluginSettingsPath(pluginId), { runtimeBindingId: props.runtimeBindingId, scopeId })}');
     expect(pluginsPage).not.toContain('OperatorControlBuilderHost');
     expect(pluginsPage).not.toContain('builderControlsFor');
     expect(pluginsPage).not.toContain('OPERATOR_CONTROL_BUILDERS');
@@ -3764,8 +3763,8 @@ describe('operator console', () => {
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.reply-mode.v1'");
     expect(builderHost).toContain('Every current member');
     expect(builderHost).toContain('key={operatorControlBuilderKey(builderId, props.context)}');
-    expect(builderHost).toContain('Managed-scope access was not saved');
-    expect(builderHost).toContain('active members of any managed group enrolled in the effective scope');
+    expect(builderHost).toContain('Access through group membership was not saved');
+    expect(builderHost).toContain('Give access to current members of the groups covered by this Bot Profile.');
     expect(builderHost).toContain('Not applied yet');
     expect(builderHost).toContain('explicit grants');
     expect(builderHost).toContain('Apply permission changes');
@@ -3906,6 +3905,7 @@ describe('operator console', () => {
     const css = operatorClientStyles();
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
     const scopesPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/groups/ScopesPage.tsx'), 'utf8');
+    const pluginSettingsWorkspace = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/runtime/PluginSettingsWorkspace.tsx'), 'utf8');
 
     expect(app).not.toContain('function GroupsPage');
     expect(app).toContain('function GroupsMovedToChats');
@@ -3920,12 +3920,13 @@ describe('operator console', () => {
     expect(app).toContain('name="creatorParticipantIdentityId"');
     expect(app).toContain('label="Post-link attendees"');
     expect(app).not.toContain('name="parentCommunityChatId"');
-    expect(app).toContain('function ManagementTab');
+    // The Groups registry page and its registry-status tab (with the community inheritance switch) were retired
+    // on 12-04: the groups route redirects to Chats, where a group's Bot Profiles are kept.
+    expect(app).not.toContain('function GroupRegistryPage');
+    expect(app).not.toContain('function ManagementTab');
     expect(app).not.toContain('Stop managing');
     expect(app).not.toContain('Start managing');
     expect(app).not.toContain('/management-mode');
-    expect(app).toContain('Share settings with its groups');
-    expect(app).toContain("api('/api/v1/operator-console/actions/group.communityInherit'");
     expect(app).toContain('Inherited from');
     expect(app).not.toContain('group.communityMap');
     expect(app).not.toContain('bulkMemberLiveDetails');
@@ -3940,13 +3941,16 @@ describe('operator console', () => {
     expect(app).toContain('optionsByPath[path] = options');
     expect(app).toContain('optionFilterProp="label"');
     expect(app).toContain('WhatsApp did not answer');
-    expect(app).toContain('Some details could not be read from WhatsApp');
-    expect(app).toContain('Getting the latest details from WhatsApp…');
-    expect(app).toContain('description={props.live.liveError}');
-    expect(app).toContain('action={retry}');
+    // Live-detail feedback lives in the WhatsApp info pane: a retry on failure, the error and warnings under Technical details.
+    expect(app).toContain("message={participants ? 'WhatsApp did not answer. Showing the last verified details.' : 'WhatsApp did not answer'}");
+    expect(app).toContain('action={<Button onClick={retry}>Retry</Button>}');
+    expect(app).toContain('{live?.liveError ? <Typography.Text>{live.liveError}</Typography.Text> : null}');
+    expect(app).toContain('live?.liveWarnings?.map(warning =>');
+    expect(app).toContain('loading={props.loading} refresh={retry}');
+    expect(app).toContain("label: 'Refresh from WhatsApp'");
     expect(app).toContain('{ signal: request.signal }');
     expect(app).not.toContain('Refresh live details to load native WhatsApp controls.');
-    expect(app).toContain('Attach scope');
+    expect(app).toContain('Add to a Bot Profile');
     expect(modules).toContain('Groups & Communities');
     expect(modules).toContain('/api/v1/groups/:chatId/enrollment');
     expect(modules).toContain('/api/v1/groups/:chatId/scopes/:scopeId');
@@ -3964,7 +3968,7 @@ describe('operator console', () => {
     expect(scopesPage).toContain("actionId: 'scope.rename'");
     expect(scopesPage).toContain('Save name');
     expect(scopesPage).toContain('disabled={!trimmedName || trimmedName === scopeName}');
-    expect(scopesPage).toContain('Delete this shared setting');
+    expect(scopesPage).toContain('Delete this Bot Profile');
     expect(scopesPage).toContain('label={`Type ${scopeName} to confirm`}');
     expect(scopesPage).toContain('body: { scopeId, confirm: true }');
     expect(scopesPage).toContain('disabled={confirmationText.trim() !== scopeName.trim()}');
@@ -3973,13 +3977,18 @@ describe('operator console', () => {
     expect(scopesPage).not.toContain("setFieldValue('scopeId'");
     expect(app).toContain('Community member archive access');
     expect(app).not.toContain('Command history fetch');
-    expect(app).toContain('Global toggle enabled: chat archiving is on for all group scopes.');
-    expect(app).toContain('Global toggle enabled: community member access is on for all managed community scopes.');
+    // A Bot Profile's archive tab links to the Archive policy page (12-04), which holds its per-profile policy.
+    expect(scopesPage).toContain("withQueryParams('/settings/archive', {");
+    expect(scopesPage).toContain('Open Archive policy');
+    expect(app).toContain('function ArchiveEntryPolicy');
+    expect(app).toContain('The account policy lets community members read their groups’ archives.');
     expect(app).not.toContain('Global toggle enabled: /history fetch is on for all archived groups.');
-    expect(app).toContain('Leave blank for indefinite message/search retention.');
-    expect(scopesPage).toContain('pluginSettingsPath(props.pluginId)');
+    expect(app).toContain('Leave empty to keep messages forever.');
+    expect(scopesPage).toContain('pluginSettingsPath(pluginId)');
     expect(scopesPage).not.toContain('function PluginConfigEditor');
-    expect(scopesPage).toContain("actionId: 'plugin.enable', body: { pluginId, scopeId }, confirm: true");
+    // Turning a plugin on or off for a Bot Profile moved to the plugin's settings page (12-04).
+    expect(pluginSettingsWorkspace).toContain("actionId: enabled ? 'plugin.enable' : 'plugin.disable',");
+    expect(pluginSettingsWorkspace).toContain('body: { pluginId, scopeId }, confirm: true,');
     expect(app).toContain('function PluginRelatedActions');
     expect(app).toContain('body: { ...(action.defaultInput ?? {}), scopeId: props.scopeId }');
     expect(app).toContain('function relatedControlActions');
@@ -4023,7 +4032,7 @@ describe('operator console', () => {
     expect(app).toContain('Fetch private messages');
     expect(app).toContain('onReplayKnownPrivate');
     expect(app).toContain('await runHistoryReplay(');
-    expect(app).toContain('Groups in shared settings');
+    expect(app).toContain('Groups covered by a Bot Profile');
     expect(app).toContain('Private messages');
     expect(app).not.toContain('Unscoped conversations');
     expect(app).toContain('function ArchiveChatRow');
@@ -4241,8 +4250,8 @@ describe('operator console', () => {
     expect(app).toContain('Archive every managed group');
     expect(app).toContain('Let community members read their groups');
     expect(app).toContain('scopePolicies: asRecord(record.scopePolicies)');
-    expect(app).toContain('Leave blank for indefinite message/search retention.');
-    expect(app).toContain('Also archive these shared settings');
+    expect(app).toContain('Leave empty to keep messages forever.');
+    expect(app).toContain('Also archive these Bot Profiles');
     expect(app).not.toContain('data-chat-archive-download-open');
     expect(app).not.toContain('downloadAndOpenChatArchive');
     expect(modules).toContain("server.get('/api/v1/chat/archive/messages'");

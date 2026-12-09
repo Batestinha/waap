@@ -225,15 +225,8 @@ describe('OwnerManager owner onboarding gate', () => {
       expect.objectContaining({ identityId: 'identity-1', status: 'ACTIVE' }),
       expect.objectContaining({ identityId: 'identity-2', grantedByIdentityId: 'identity-1', status: 'ACTIVE' })
     ]);
-    expect(fixture.accessRecords).toEqual([
-      expect.objectContaining({
-        identityId: 'identity-2',
-        plane: 'BOT_ADMIN',
-        sourceKind: 'SUBOWNER',
-        sourceId: requested.session.sessionId,
-        active: true
-      })
-    ]);
+    // Subowner access is the ACTIVE subowner row above; BOT_ADMIN access records are retired and no longer written.
+    expect(fixture.accessRecords).toEqual([]);
     expect(transport.sentMessages).toHaveLength(1);
     expect(transport.sentMessages[0]).toMatchObject({
       chatId: 'requester@s.whatsapp.net',
