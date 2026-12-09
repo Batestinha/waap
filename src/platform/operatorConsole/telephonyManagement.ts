@@ -4,14 +4,12 @@ import type { AuditLogger } from '../audit/auditLog';
 import { primaryDeviceNumber } from '../primaryDevice/client';
 import { formattedPhoneNumber, normalizePhoneNumber } from '../whatsapp/accountService';
 import {
-  carrierIdSchema,
-  carrierRuleBodySchema,
+  labelSchema,
   maskNumber,
+  noteSchema,
   profileIdSchema,
-  ruleOverridesSchema,
   type Call,
   type CarrierRule,
-  type Download,
   type Hello,
   type Message,
   type Profile,
@@ -19,13 +17,13 @@ import {
 } from '../../../packages/telephony-protocol/src';
 import { TelephonyRequestError, TelephonyUnavailableError, type TelephonyClient } from '../telephony/client';
 
-/** What the sidecar is told made a change: console actions are audited here, without an operator identity. */
+/** What Columbarium is told made a change: console actions are audited here, without an operator identity. */
 const UPDATED_BY = 'operator console';
 const EVENT_CURSOR_KEY = 'operatorConsole.telephony.eventCursor';
 const EVENT_POLL_MS = 60_000;
 const RECENT = 30;
 
-/** A profile on the card, with the console's account for its number. */
+/** One of the console's numbers, with the console's account for it. */
 export interface TelephonyProfileView extends Profile {
   /** The number as the console shows numbers (+351…). */
   phoneNumber: string | null;
@@ -33,9 +31,9 @@ export interface TelephonyProfileView extends Profile {
 }
 
 export interface TelephonyStatusView {
-  /** This install has a telephony sidecar. */
+  /** This install has Columbarium. */
   available: boolean;
-  /** The sidecar answered. */
+  /** Columbarium answered. */
   reachable?: boolean | undefined;
   problem?: string | undefined;
   hello?: Hello | undefined;
@@ -53,42 +51,28 @@ export class TelephonyConsoleError extends Error {
   }
 }
 
-const numberInput = z.string().trim().max(32).transform((value, ctx) => {
-  const number = primaryDeviceNumber(normalizePhoneNumber(value));
-  if (!number) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Enter the number with its country code, e.g. +351 912 345 678.' });
-  return number ?? '';
-});
+/** What an owner may change: what the number is for, and how often Columbarium collects its SMS. */
 const profilePatchInput = z.object({
-  phoneNumber: numberInput.nullable().optional(),
-  carrier: carrierIdSchema.nullable().optional(),
-  nickname: z.string().trim().min(1).max(64).nullable().optional(),
-  overrides: ruleOverridesSchema.optional(),
-  home: z.literal(true).optional()
+  label: labelSchema.nullable().optional(),
+  note: noteSchema.nullable().optional(),
+  collectEveryHours: z.number().int().min(1).max(168).nullable().optional()
 }).strict();
-const deleteInput = z.object({ iccidTail: z.string().regex(/^\d{4}$/, 'Type the last 4 digits of the profile\'s ICCID.') }).strict();
-const downloadInput = z.object({
-  activationCode: z.string().trim().regex(/^LPA:1\$[^$\s]{3,255}\$[^$\s]{0,255}(\$[^$\s]{0,255})?$/i, 'Paste the carrier\'s activation code, LPA:1$…'),
-  confirmationCode: z.string().trim().min(1).max(32).optional(),
-  phoneNumber: numberInput.optional(),
-  carrier: carrierIdSchema.optional(),
-  nickname: z.string().trim().min(1).max(64).optional()
-}).strict();
-const ussdInput = z.object({ code: z.string().trim().regex(/^[*#0-9]{2,30}$/, 'A USSD code is made of *, # and digits, e.g. *#100#.') }).strict();
-const carrierInput = z.object({ rule: carrierRuleBodySchema }).strict();
-const retentionInput = z.object({ force: z.boolean().default(false) }).strict();
 
 export interface TelephonyManagementDeps {
-  telephony: Pick<TelephonyClient, 'hello' | 'profiles' | 'patchProfile' | 'deleteProfile' | 'ussd' | 'download' | 'downloadState' | 'carriers'
-    | 'putCarrier' | 'deleteCarrier' | 'messages' | 'calls' | 'events' | 'runRetention'>;
+  telephony: Pick<TelephonyClient, 'hello' | 'profiles' | 'patchProfile' | 'reportActivity' | 'carriers' | 'messages' | 'calls' | 'events'>;
   db: Pick<PrismaClient, 'whatsAppAccount' | 'botSetting'>;
   audit: AuditLogger;
   log: (line: string) => void;
 }
 
 /**
- * The console's view of the telephony sidecar (ops/telephony): the modem, the eSIM profiles on its card with the
- * console's account for each number, carrier rules, recent SMS (codes masked), calls and events. Every change is
- * audited. The sidecar's warnings reach the notification center as audit rows (`telephony.event.<kind>`).
+ * The console's view of its numbers in Columbarium, the telephony platform (Batestinha/columbarium), where the console
+ * is an ordinary consumer: the modem, the numbers Columbarium's admin gave it with the console's account for each,
+ * recent SMS (codes masked), calls and events. It changes only what an owner may: a number's label, note and
+ * collection, and reports a number in a phone as used. Adding numbers, carrier rules, USSD, deletes and moving numbers
+ * to and from phones are Columbarium's admin's (`columbarium` on the host).
+ * Every change is audited. Columbarium's warnings reach the notification center as audit rows
+ * (`telephony.event.<kind>`).
  */
 export class TelephonyManagementService {
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -127,74 +111,22 @@ export class TelephonyManagementService {
   }
 
   async patchProfile(id: string, raw: unknown): Promise<TelephonyProfileView> {
-    const profileId = parse(profileIdSchema, id, 'Unknown profile.');
+    const profileId = parse(profileIdSchema, id, 'Unknown number.');
     const input = parse(profilePatchInput, raw ?? {});
-    const { phoneNumber, ...rest } = input;
-    const profile = await this.call(() => this.deps.telephony.patchProfile(profileId, {
-      ...rest,
-      ...(phoneNumber !== undefined ? { number: phoneNumber } : {}),
-      updatedBy: UPDATED_BY
-    }));
+    const profile = await this.call(() => this.deps.telephony.patchProfile(profileId, { ...input, updatedBy: UPDATED_BY }));
     await this.record('operator_console.telephony.profile_updated', { profileId }, { fields: Object.keys(input) });
     return (await this.withAccounts([profile]))[0]!;
   }
 
-  async deleteProfile(id: string, raw: unknown): Promise<{ deleted: true }> {
-    const profileId = parse(profileIdSchema, id, 'Unknown profile.');
-    const { iccidTail } = parse(deleteInput, raw ?? {});
-    await this.call(() => this.deps.telephony.deleteProfile(profileId, iccidTail, UPDATED_BY));
-    await this.record('operator_console.telephony.profile_deleted', { profileId }, { iccidTail });
-    return { deleted: true };
-  }
-
-  /** Downloads a profile onto the card. The activation code is single-use: never audited, logged or returned. */
-  async download(raw: unknown): Promise<Download> {
-    const { phoneNumber, ...input } = parse(downloadInput, raw ?? {});
-    const download = await this.call(() => this.deps.telephony.download({ ...input, ...(phoneNumber ? { number: phoneNumber } : {}), updatedBy: UPDATED_BY }));
-    await this.record('operator_console.telephony.profile_download_started', { downloadId: download.id },
-      { carrier: input.carrier ?? null, withNumber: Boolean(phoneNumber) });
-    return download;
-  }
-
-  downloadState(id: string): Promise<Download> {
-    return this.call(() => this.deps.telephony.downloadState(parse(z.string().uuid(), id, 'Unknown download.')));
-  }
-
-  async ussd(id: string, raw: unknown): Promise<{ reply: string | null; balance: number | null; validUntil: string | null }> {
-    const profileId = parse(profileIdSchema, id, 'Unknown profile.');
-    const { code } = parse(ussdInput, raw ?? {});
-    const result = await this.call(() => this.deps.telephony.ussd(profileId, code));
-    await this.record('operator_console.telephony.ussd_sent', { profileId }, { code, answered: result.reply !== null });
-    return result;
-  }
-
-  async putCarrier(id: string, raw: unknown): Promise<CarrierRule> {
-    const carrierId = parse(carrierIdSchema, id, 'A carrier id is 2–32 lowercase letters, digits or dashes.');
-    const { rule } = parse(carrierInput, raw ?? {});
-    const before = (await this.call(() => this.deps.telephony.carriers())).find((carrier) => carrier.id === carrierId);
-    const saved = await this.call(() => this.deps.telephony.putCarrier(carrierId, rule, UPDATED_BY));
-    await this.record('operator_console.telephony.carrier_rule_saved', { carrierId, name: rule.name },
-      { version: saved.version, before: before?.rule ?? null, after: saved.rule });
-    return saved;
-  }
-
-  async deleteCarrier(id: string): Promise<{ deleted: true }> {
-    const carrierId = parse(carrierIdSchema, id, 'Unknown carrier rule.');
-    const before = (await this.call(() => this.deps.telephony.carriers())).find((carrier) => carrier.id === carrierId);
-    await this.call(() => this.deps.telephony.deleteCarrier(carrierId));
-    await this.record('operator_console.telephony.carrier_rule_deleted', { carrierId, name: before?.rule.name ?? carrierId }, { before: before?.rule ?? null });
-    return { deleted: true };
-  }
-
-  async runRetention(id: string, raw: unknown): Promise<TelephonyProfileView> {
-    const profileId = parse(profileIdSchema, id, 'Unknown profile.');
-    const { force } = parse(retentionInput, raw ?? {});
-    const profile = await this.call(() => this.deps.telephony.runRetention(profileId, force));
-    await this.record('operator_console.telephony.retention_run', { profileId }, { force });
+  /** The number is in a phone and was used there, which counts as its carrier activity (Columbarium's reminder asks for it). */
+  async reportActivity(id: string): Promise<TelephonyProfileView> {
+    const profileId = parse(profileIdSchema, id, 'Unknown number.');
+    const profile = await this.call(() => this.deps.telephony.reportActivity(profileId, UPDATED_BY));
+    await this.record('operator_console.telephony.activity_reported', { profileId }, {});
     return (await this.withAccounts([profile]))[0]!;
   }
 
-  /** Turns the sidecar's warnings into audit rows for the notification center, once a minute. */
+  /** Turns Columbarium's warnings into audit rows for the notification center, once a minute. */
   start(): void {
     if (this.running) return;
     this.running = true;
@@ -215,7 +147,7 @@ export class TelephonyManagementService {
   }
 
   /**
-   * Audits every warning or critical event after the stored cursor. A sidecar whose state was replaced counts from 0
+   * Audits every warning or critical event after the stored cursor. A Columbarium whose state was replaced counts from 0
    * again: its events are read from the start, skipping any not newer than the last one audited.
    */
   async collectEvents(): Promise<number> {
@@ -231,12 +163,12 @@ export class TelephonyManagementService {
     for (;;) {
       const events = await this.deps.telephony.events(cursor.seq, 200);
       if (!events.length) break;
-      const profiles = new Map((await this.deps.telephony.profiles()).map((profile) => [profile.id, profile]));
+      const profiles = new Map((await this.withAccounts(await this.deps.telephony.profiles())).map((profile) => [profile.id, profile]));
       for (const event of events) {
         if ((auditedUntil === null || event.at > auditedUntil) && event.severity !== 'info') {
           const profile = event.profileId ? profiles.get(event.profileId) : undefined;
           await this.record(`telephony.event.${event.kind}`,
-            { profileId: event.profileId, label: profile ? profileLabel(profile) : 'Telephony' },
+            { profileId: event.profileId, label: profile ? profile.account?.displayName ?? profileLabel(profile) : 'Telephony' },
             { severity: event.severity, message: event.message, seq: event.seq });
           audited += 1;
         }
@@ -289,9 +221,9 @@ export class TelephonyManagementService {
 const cursorSchema = z.object({ stateId: z.string().nullable().default(null), seq: z.number().int().min(0), at: z.string().nullable() });
 type EventCursor = z.infer<typeof cursorSchema>;
 
-/** A profile as notifications name it: its nickname, else its number's last digits. */
-export function profileLabel(profile: Pick<Profile, 'nickname' | 'number' | 'iccidTail'>): string {
-  return profile.nickname ?? (profile.number ? maskNumber(profile.number) : `Profile …${profile.iccidTail}`);
+/** A number as notifications name it when no account of the console uses it: its label, else its nickname, else its last digits. */
+export function profileLabel(profile: Pick<Profile, 'label' | 'nickname' | 'number' | 'iccidTail'>): string {
+  return profile.label ?? profile.nickname ?? (profile.number ? maskNumber(profile.number) : `Number …${profile.iccidTail}`);
 }
 
 function parse<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown, message?: string): T {
@@ -301,6 +233,6 @@ function parse<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown, m
 }
 
 function problemText(error: unknown): string {
-  if (error instanceof TelephonyUnavailableError) return `The telephony service does not answer (${error.message.replace(/^The telephony sidecar /, '')})`;
+  if (error instanceof TelephonyUnavailableError) return `Columbarium does not answer (${error.message.replace(/^Columbarium /, '')})`;
   return error instanceof Error ? error.message : String(error);
 }

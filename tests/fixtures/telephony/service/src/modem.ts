@@ -3,7 +3,9 @@ import { AtChannel, AtError, quote } from './at';
 import { alphabetOf, encodeSubmit } from './pdu';
 
 /**
- * What the sidecar asks of the modem, as AT commands (Quectel EG25-G; the 3GPP ones are standard).
+ * What the sidecar asks of the modem, as AT commands. The 3GPP ones are standard; a few differ by maker, chosen
+ * by what `ATI` says: Quectel (the EG25-G, which holds the eSIM card) and SIMCom (the A76XX, an ordinary SIM in a
+ * caller's modem). Reading the ICCID: `AT+QCCID` or `AT+CICCID`. The data ping (`QPING`) is Quectel's only.
  * Never `AT+CFUN=1,1`: that resets the module, which leaves and re-enters USB, and the container
  * loses its device nodes. Radio off and on (`AT+CFUN=0`/`1`) re-reads the SIM without that.
  */
@@ -23,14 +25,28 @@ export interface ActiveCall {
   number: string | null;
 }
 
+export type ModemVendor = 'quectel' | 'simcom' | 'unknown';
+
 export interface ModemInfo {
   model: string | null;
   firmware: string | null;
+  vendor: ModemVendor;
+}
+
+/** Reads `ATI`: Quectel prints its name, model and `Revision:`; SIMCom prints `Manufacturer:`, `Model:`, `Revision:`. */
+export function parseModemInfo(lines: string[]): ModemInfo {
+  const field = (name: string) => lines.find((l) => l.toLowerCase().startsWith(`${name}:`))?.slice(name.length + 1).trim() || null;
+  const text = lines.join(' ');
+  const vendor: ModemVendor = /quectel/i.test(text) ? 'quectel' : /simcom/i.test(text) ? 'simcom' : 'unknown';
+  const model = field('model') ?? lines.find((l) => /^(EG|EC|EM|RM|BG|A76|SIM7)/i.test(l)) ?? lines[1] ?? null;
+  return { model, firmware: field('revision'), vendor };
 }
 
 export class Modem {
   private ussdWaiter: ((text: string | null, dcs: number | null, more: boolean) => void) | null = null;
   private pingWaiter: ((line: string) => void) | null = null;
+  /** Set by `info()`; until then commands that differ by maker try Quectel's first. */
+  vendor: ModemVendor = 'unknown';
 
   constructor(readonly at: AtChannel) {
     at.onUrc((line) => {
@@ -56,10 +72,9 @@ export class Modem {
   }
 
   async info(): Promise<ModemInfo> {
-    const lines = await this.at.command('ATI');
-    const model = lines.find((l) => /^EG|^EC|^EM|^RM|^BG/i.test(l)) ?? lines[1] ?? null;
-    const firmware = lines.find((l) => l.startsWith('Revision:'))?.replace('Revision:', '').trim() ?? null;
-    return { model, firmware };
+    const info = parseModemInfo(await this.at.command('ATI'));
+    this.vendor = info.vendor;
+    return info;
   }
 
   async simState(): Promise<SimState> {
@@ -78,9 +93,16 @@ export class Modem {
 
   /** The active profile's ICCID as the modem reads it (digits only, padding removed). */
   async iccid(): Promise<string | null> {
-    const lines = await this.at.command('AT+QCCID', { timeoutMs: 5_000 }).catch(() => [] as string[]);
-    const digits = (lines[0] ?? '').replace(/^\+QCCID:\s*/, '').replace(/[^0-9]/g, '');
-    return digits.length >= 18 ? digits : null;
+    // SIMCom answers AT+CICCID with +ICCID:, and AT+QCCID with ERROR.
+    const commands = this.vendor === 'simcom'
+      ? [['AT+CICCID', '+ICCID:']]
+      : this.vendor === 'quectel' ? [['AT+QCCID', '+QCCID:']] : [['AT+QCCID', '+QCCID:'], ['AT+CICCID', '+ICCID:']];
+    for (const [command, prefix] of commands) {
+      const lines = await this.at.command(command!, { timeoutMs: 5_000, responsePrefix: prefix! }).catch(() => [] as string[]);
+      const digits = (lines[0] ?? '').replace(/^\+[A-Z]*CCID:\s*/i, '').replace(/[^0-9]/g, '');
+      if (digits.length >= 18) return digits;
+    }
+    return null;
   }
 
   async network(): Promise<Network> {
@@ -183,6 +205,7 @@ export class Modem {
    * routes are never touched. Resolves true when any reply came.
    */
   async ping(apn: string, host: string): Promise<boolean> {
+    if (this.vendor !== 'quectel') throw new Error(`The data event needs a Quectel modem; this one is ${this.vendor === 'simcom' ? 'SIMCom' : 'unknown'}.`);
     await this.at.command(`AT+QICSGP=1,1,${quote(apn)},"","",1`, { timeoutMs: 10_000 });
     await this.at.command('AT+QIACT=1', { timeoutMs: 150_000 });
     try {

@@ -114,14 +114,14 @@
     },
     {
       "id": "telephony",
-      "title": "The bots' numbers on an eSIM card in a cellular modem: WhatsApp's SMS codes for onboarding, and prepaid number retention by carrier rules",
+      "title": "The bots' numbers in Columbarium, the telephony platform: WhatsApp's SMS codes for onboarding, and prepaid number retention by carrier rules",
       "upstreams": ["cellular-modem"],
       "paths": ["packages/telephony-protocol/**", "src/platform/telephony/**", "tests/fixtures/telephony/**"],
-      "contract": "The telephony service lives in its own repository (Batestinha/telephony); the console is one of its consumers. packages/telephony-protocol (protocol 1 over telephony.sock), the console's copy of the service's protocol/; TelephonyClient; tests/fixtures/telephony holds the service the console is tested against. A registration lease makes a number's profile the active one before the primary device asks WhatsApp for a code; the code is handed out once (GET /leases/:id/code). Carrier rules are data (PUT /carriers/:id), never code; the image ships only unconfirmed seeds. The hello schema is not strict, so a newer sidecar may add fields.",
+      "contract": "Columbarium, the telephony platform, lives in its own repository (Batestinha/columbarium); the console is an ordinary consumer (owner wabp) and sees only the numbers Columbarium's admin gave it. packages/telephony-protocol (protocol 2 over the console's socket, routes under /v2), the console's copy of Columbarium's protocol/; TelephonyClient; tests/fixtures/telephony holds the Columbarium the console is tested against. A registration lease names the code it waits for (WHATSAPP_CODE: WhatsApp's verification SMS, the same pattern Columbarium's consumers.json watches the console's numbers for) and makes the number's profile the active one before the primary device asks WhatsApp for a code; the code is handed out once (GET /v2/leases/:id/code). The console changes only a number's label, note and collection, and reports a number in a phone as used; carrier rules, numbers, USSD and deletes are Columbarium's admin's. The hello schema is not strict, so a newer Columbarium may add fields.",
       "offlineSuites": [],
       "liveTests": [],
       "release": "sidecar",
-      "rollback": "Reactivate the previous telephony image, or stop the telephony service's unit: without the sidecar onboarding asks a person for WhatsApp's code, as before, and no retention runs (the console's Telephony page says the sidecar does not answer)."
+      "rollback": "Reactivate the previous console release, or stop Columbarium's unit (topomare-columbarium): without Columbarium onboarding asks a person for WhatsApp's code, as before (the console's Telephony page says Columbarium does not answer). Columbarium keeps the numbers alive on its own."
     },
     {
       "id": "private-probes",

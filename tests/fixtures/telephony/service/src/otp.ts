@@ -1,39 +1,5 @@
 import type { CodeExpect } from '../../protocol/src';
 
-/**
- * WhatsApp's verification SMS. WhatsApp and WhatsApp Business send the 6-digit code as "123-456"
- * (and again inside a link), from the alphanumeric sender "WhatsApp" or a short number, in the
- * phone's language:
- *   "<#> Your WhatsApp code: 123-456 … Don't share this code with others"
- *   "<#> O seu código do WhatsApp: 123-456 … Não partilhe este código"
- *   "<#> Tu código de WhatsApp Business: 123-456 …"
- * A message counts only when its sender or text names WhatsApp, so a carrier's balance or a date
- * is never read as a code.
- */
-const WHATSAPP = /whats\s?app/i;
-const DASHED = /(?<!\d)(\d{3})[-‐‑–  ](\d{3})(?!\d)/;
-const KEYWORD_PLAIN = /(?:code|c[oó]digo|codice|kod|verification)\D{0,24}?(?<!\d)(\d{6})(?!\d)/i;
-
-export function mentionsWhatsApp(sender: string, body: string): boolean {
-  return WHATSAPP.test(sender) || WHATSAPP.test(body);
-}
-
-/** The 6-digit code of a WhatsApp verification SMS, or null. */
-export function whatsAppCode(sender: string, body: string): string | null {
-  if (!mentionsWhatsApp(sender, body)) return null;
-  const dashed = DASHED.exec(body);
-  if (dashed) return `${dashed[1]}${dashed[2]}`;
-  const plain = KEYWORD_PLAIN.exec(body);
-  return plain ? plain[1]! : null;
-}
-
-/** The text with every code-shaped run masked, for storing and showing a code SMS. */
-export function maskCodes(body: string): string {
-  return body.replace(/(?<!\d)\d{3}[-‐‑–  ]?\d{3}(?!\d)/g, '•••-•••');
-}
-
-export type MessageKind = 'whatsapp-code' | 'carrier' | 'other';
-
 /** A carrier's own message: from one of its listed senders, or matching its pattern. */
 export function isCarrierMessage(sender: string, body: string, senders: readonly string[], pattern: string | null): boolean {
   const from = sender.trim().toLowerCase();
@@ -50,7 +16,6 @@ export function isCarrierMessage(sender: string, body: string, senders: readonly
 export interface CodeMatch {
   code: string;
   masked: string;
-  preset: 'whatsapp' | null;
 }
 
 /** Without a pattern: 4 to 8 digits, optionally split once by a dash or a space, not inside a longer run. */
@@ -63,15 +28,12 @@ function sameSender(a: string, b: string): boolean {
 }
 
 /**
- * Whether an SMS carries the code an expectation waits for (protocol 2's `expect`, or a consumer's watch).
- * `preset: whatsapp` is whatsAppCode(). Otherwise the sender must be one of `senders` (when given) and the code is
- * the pattern's named group `code`, else its first group, else its match; the default pattern when none is given.
+ * Whether an SMS carries the code an expectation waits for (a lease's `expect`, or a consumer's watch). The sender must
+ * be one of `senders` (when given) and the code is the pattern's named group `code`, else its first group, else its
+ * match; the default pattern when none is given. The code is masked where it was found and wherever else it appears:
+ * senders often repeat it inside a link.
  */
 export function matchCode(expect: CodeExpect, sender: string, body: string): CodeMatch | null {
-  if (expect.preset === 'whatsapp') {
-    const code = whatsAppCode(sender, body);
-    return code ? { code, masked: maskCodes(body), preset: 'whatsapp' } : null;
-  }
   if (expect.senders && !expect.senders.some((s) => sameSender(s, sender))) return null;
   let pattern: RegExp;
   try {
@@ -86,5 +48,11 @@ export function matchCode(expect: CodeExpect, sender: string, body: string): Cod
   const [start, end] = span;
   const code = body.slice(start, end).replace(SEPARATORS, '');
   if (!/^[A-Za-z0-9]{4,12}$/.test(code)) return null;
-  return { code, masked: `${body.slice(0, start)}${'•'.repeat(end - start)}${body.slice(end)}`, preset: null };
+  return { code, masked: maskElsewhere(`${body.slice(0, start)}${'•'.repeat(end - start)}${body.slice(end)}`, code) };
+}
+
+/** Every other run of the code's characters, separators allowed between them, that is not part of a longer number. */
+function maskElsewhere(text: string, code: string): string {
+  const spread = [...code].join(`${SEPARATORS.source}?`);
+  return text.replace(new RegExp(`(?<!\\p{N})${spread}(?!\\p{N})`, 'giu'), (run) => '•'.repeat(run.length));
 }

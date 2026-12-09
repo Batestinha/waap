@@ -1,0 +1,6 @@
+{
+  "consumers": {
+    "wabp": { "role": "consumer", "watch": [{ "name": "WhatsApp", "pattern": "^(?=[\\s\\S]*whats\\s?app)[\\s\\S]*?(?<!\\d)(?<code>\\d{3}[-\\u2010\\u2011\\u2013\\u00a0 ]\\d{3}|(?<=(?:code|c[oó]digo|codice|kod|verification)\\D{0,24})\\d{6})(?!\\d)" }], "maxLeases": 4 },
+    "me": { "role": "admin", "fullBodies": true, "readSocket": true, "maxLeases": 3, "sendsPerHour": 30 }
+  }
+}
