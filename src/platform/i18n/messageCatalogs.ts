@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Prisma, type PrismaClient, type RuntimeSetting } from '@prisma/client';
 import { configuredMessagesSchema, type ConfiguredMessages } from '../../../packages/plugin-sdk/src/configuration';
 import type { PluginTextDefinition } from '../../../packages/plugin-sdk/src/controls-types';
-import { translateConfiguredText, type ConfiguredTextTranslationProvider } from './configuredTextTranslation';
+import { applyTranslatedConfiguredText, deferConfiguredFieldTranslation } from './configuredTextTranslation';
 import type { MessageCatalog } from './types';
 
 export const SAVED_MESSAGE_CATALOG_PREFIX = 'i18n.savedMessages:';
@@ -188,11 +188,12 @@ export class MessageCatalogService {
     throw new Error('Messages changed while initializing. Retry without replacing the saved wording.');
   }
 
+  /** Store one edited source message. Its translations follow in the background: the returned keys are queued
+   * (operatorConsole/controlCatalog/textTranslationQueue.ts) and the other languages keep their last wording until then. */
   async save(input: {
     namespace: string; seeds: MessageCatalogSeeds; scopeSeeds?: MessageCatalogSeeds | undefined; scopeId?: string | undefined;
     fieldPath: Array<string | number>; expectedValue: unknown; value: unknown; scopeLocale: string;
-    provider: ConfiguredTextTranslationProvider;
-  }): Promise<ConfiguredMessages> {
+  }): Promise<{ messages: ConfiguredMessages; pending: string[] }> {
     const { row, messages } = await this.read(input.namespace, input.seeds, input.scopeId, input.scopeSeeds);
     const [catalogs, locale, key] = input.fieldPath;
     if (input.fieldPath.length !== 3 || catalogs !== 'catalogs' || locale !== messages.defaultLocale || typeof key !== 'string'
@@ -205,8 +206,8 @@ export class MessageCatalogService {
     const source = namespacedCatalog(input.namespace, input.seeds.en ?? {})[key]!;
     validateCatalogText(input.value, source);
     messages.catalogs[messages.defaultLocale]![key] = input.value;
-    await translateConfiguredText({ config: { messages }, fieldPath: ['messages', ...input.fieldPath], namespace: input.namespace,
-      scopeLocale: input.scopeLocale, provider: input.provider });
+    const pending = deferConfiguredFieldTranslation({ config: { messages }, fieldPath: ['messages', ...input.fieldPath], namespace: input.namespace,
+      scopeLocale: input.scopeLocale });
     for (const catalog of Object.values(messages.catalogs)) if (catalog[key] !== undefined) validateCatalogText(catalog[key]!, source);
     const data = { valueJson: savedMessageCatalogSchema.parse({ scopeId: input.scopeId ?? null, messages }) as unknown as Prisma.InputJsonObject };
     if (row) {
@@ -222,6 +223,28 @@ export class MessageCatalogService {
         throw error;
       });
     }
-    return messages;
+    return { messages, pending };
+  }
+
+  /** Store translations made from a copy read earlier, for the keys whose source is still the one translated.
+   * Returns the keys that are done. Throws with status 409 if the catalog changed meanwhile. */
+  async applyTranslations(input: {
+    namespace: string; seeds: MessageCatalogSeeds; scopeSeeds?: MessageCatalogSeeds | undefined; scopeId?: string | undefined;
+    translated: ConfiguredMessages; fieldIds: readonly string[];
+  }): Promise<string[]> {
+    const { row, messages } = await this.read(input.namespace, input.seeds, input.scopeId, input.scopeSeeds);
+    if (!row) return [...input.fieldIds];
+    const done = applyTranslatedConfiguredText({ config: { messages }, translated: { messages: input.translated }, namespace: input.namespace, fieldIds: input.fieldIds });
+    const sources = namespacedCatalog(input.namespace, input.seeds.en ?? {});
+    for (const key of done) {
+      if (!Object.hasOwn(sources, key)) continue;
+      for (const catalog of Object.values(messages.catalogs)) if (catalog[key] !== undefined) validateCatalogText(catalog[key]!, sources[key]!);
+    }
+    const valueJson = savedMessageCatalogSchema.parse({ scopeId: input.scopeId ?? null, messages }) as unknown as Prisma.InputJsonObject;
+    if (!isDeepStrictEqual(row.valueJson, valueJson)) {
+      const result = await this.db.runtimeSetting.updateMany({ where: { id: row.id, whatsAppAccountId: this.whatsAppAccountId, updatedAt: row.updatedAt }, data: { valueJson } });
+      if (result.count !== 1) throw Object.assign(new Error('Messages changed while translating.'), { statusCode: 409 });
+    }
+    return done;
   }
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { translateChangedConfiguredText, translateConfiguredText, translateMissingConfiguredLocale } from '../src/platform/i18n/configuredTextTranslation';
+import { applyTranslatedConfiguredText, authoredConfiguredText, deferChangedConfiguredText, deferConfiguredFieldTranslation,
+  translateMissingConfiguredLocale, translatePendingConfiguredText } from '../src/platform/i18n/configuredTextTranslation';
 import type { TranslationProvider, TranslationProviderInput } from '../src/platform/i18n/languagePackTranslation';
 import { resolveLocalizedTextTree } from '../packages/plugin-sdk/src/configuration';
 
@@ -16,6 +17,23 @@ function translator(transform: (source: string, locale: string) => string = (sou
   return { translateBatch, provider: vi.fn(async () => provider) };
 }
 
+type Config = Record<string, unknown>;
+type FieldInput = { config: Config; namespace: string; fieldPath: Array<string | number>; scopeLocale: string; sourceLocale?: string; provider: () => Promise<TranslationProvider> };
+/** A field save followed by the background translation the console queues for it (textTranslationQueue.ts). */
+async function translateField(input: FieldInput): Promise<void> {
+  const pending = deferConfiguredFieldTranslation(input);
+  const copy = structuredClone(input.config);
+  await translatePendingConfiguredText({ ...input, config: copy, fieldIds: pending });
+  applyTranslatedConfiguredText({ config: input.config, translated: copy, namespace: input.namespace, fieldIds: pending });
+}
+async function translateChanged(input: { config: Config; previous: Config; namespace: string; scopeLocale: string; provider: () => Promise<TranslationProvider> }): Promise<boolean> {
+  const pending = deferChangedConfiguredText(input);
+  const copy = structuredClone(input.config);
+  await translatePendingConfiguredText({ ...input, config: copy, fieldIds: pending });
+  applyTranslatedConfiguredText({ config: input.config, translated: copy, namespace: input.namespace, fieldIds: pending });
+  return pending.length > 0;
+}
+
 describe('automatic configured text translation', () => {
   it.each([
     ['fr', 'Abonne-toi au calendrier'],
@@ -26,7 +44,7 @@ describe('automatic configured text translation', () => {
     const config = fixture();
     config.profiles[0]!.prompt = { defaultLocale: 'en', $text: { en: source, [locale]: 'Generated wording' } } as typeof config.profiles[0]['prompt'];
     const t = translator();
-    await translateConfiguredText({ config, namespace, fieldPath: ['profiles', 0, 'prompt', '$text', 'en'],
+    await translateField({ config, namespace, fieldPath: ['profiles', 0, 'prompt', '$text', 'en'],
       sourceLocale: locale, scopeLocale: locale, provider: t.provider });
     const prompt = config.profiles[0]!.prompt;
     expect(prompt.defaultLocale).toBe(locale);
@@ -36,45 +54,78 @@ describe('automatic configured text translation', () => {
     expect(prompt.$text.en).toBe(`en: ${source}`);
     const previous = structuredClone(config);
     t.provider.mockClear();
-    expect(await translateChangedConfiguredText({ config, previous, namespace, scopeLocale: locale, provider: t.provider })).toBe(false);
+    expect(await translateChanged({ config, previous, namespace, scopeLocale: locale, provider: t.provider })).toBe(false);
     expect(t.provider).not.toHaveBeenCalled();
   });
   it('does not obtain a provider when only the original language is requested', async () => {
     const config = { messages: { version: 1, namespace, defaultLocale: 'de', catalogs: { de: {} } },
       prompt: { defaultLocale: 'de', $text: { de: 'Unverändert {place}\n  /cancel' } } };
     const t = translator();
-    await translateConfiguredText({ config, namespace, fieldPath: ['prompt', '$text', 'de'], scopeLocale: 'de', provider: t.provider });
+    await translateField({ config, namespace, fieldPath: ['prompt', '$text', 'de'], scopeLocale: 'de', provider: t.provider });
     expect(t.provider).not.toHaveBeenCalled();
     expect(config.prompt.$text).toEqual({ de: 'Unverändert {place}\n  /cancel' });
   });
-  it('keeps the original label and conflicting variant when another-language translation fails', async () => {
-    const config = fixture(); const before = structuredClone(config); const t = translator();
+  it('applies a corrected original language at once and keeps the other translations when translating fails', async () => {
+    const config = fixture(); const t = translator();
     t.translateBatch.mockRejectedValue(new Error('offline'));
-    await expect(translateConfiguredText({ config, namespace, fieldPath: ['profiles', 0, 'prompt', '$text', 'en'],
-      sourceLocale: 'fr', scopeLocale: 'fr', provider: t.provider })).rejects.toThrow('Nothing was saved');
-    expect(config).toEqual(before);
+    await expect(translateField({ config, namespace, fieldPath: ['profiles', 0, 'prompt', '$text', 'en'],
+      sourceLocale: 'fr', scopeLocale: 'fr', provider: t.provider })).rejects.toThrow('Automatic translation');
+    // The save stands; the queued translation retries later.
+    expect(config.profiles[0]!.prompt).toEqual({ defaultLocale: 'fr', $text: { en: 'Choose {place}', 'pt-PT': 'Escolhe {place}', fr: 'Choose {place}' } });
+  });
+  it('stores edits without the AI, keeps the last translation, and queues only changed wording', () => {
+    const previous = fixture(); previous.profiles.push({ id: 'two', prompt: { defaultLocale: 'en', $text: { en: 'Second', 'pt-PT': 'Segundo' } } });
+    const config = structuredClone(previous);
+    config.profiles[0]!.prompt.$text.en = 'Pick {place}';
+    config.profiles[0]!.prompt.$text['pt-PT'] = 'Stale editor copy';
+    config.profiles.push({ id: 'three', prompt: { defaultLocale: 'en', $text: { en: '{place}' } as { en: string; 'pt-PT': string } } });
+    const pending = deferChangedConfiguredText({ config, previous, namespace, scopeLocale: 'pt-PT' });
+    expect(pending).toEqual([JSON.stringify(['profiles', 'one', 'prompt'])]);
+    expect(config.profiles[0]!.prompt.$text).toEqual({ en: 'Pick {place}', 'pt-PT': 'Escolhe {place}' });
+    expect(config.profiles[2]!.prompt.$text).toEqual({ en: '{place}', 'pt-PT': '{place}' });
+  });
+  it('stores a translation only while its source is still the one translated', async () => {
+    const config = fixture(); const t = translator();
+    const pending = deferConfiguredFieldTranslation({ config, namespace, fieldPath: ['profiles', 0, 'prompt', '$text', 'en'], scopeLocale: 'pt-PT' });
+    const copy = structuredClone(config);
+    await translatePendingConfiguredText({ config: copy, namespace, scopeLocale: 'pt-PT', fieldIds: pending, provider: t.provider });
+    const newer = structuredClone(config); newer.profiles[0]!.prompt.$text.en = 'Typed meanwhile {place}';
+    expect(applyTranslatedConfiguredText({ config: newer, translated: copy, namespace, fieldIds: pending })).toEqual([]);
+    expect(newer.profiles[0]!.prompt.$text['pt-PT']).toBe('Escolhe {place}');
+    const removed = { ...structuredClone(config), profiles: [] };
+    expect(applyTranslatedConfiguredText({ config: removed, translated: copy, namespace, fieldIds: pending })).toEqual(pending);
+    expect(applyTranslatedConfiguredText({ config, translated: copy, namespace, fieldIds: pending })).toEqual(pending);
+    expect(config.profiles[0]!.prompt.$text['pt-PT']).toBe('pt-PT: Choose {place}');
+  });
+  it('compares only authored wording, never generated translations', () => {
+    const stored = fixture(); const editor = structuredClone(stored);
+    editor.profiles[0]!.prompt.$text['pt-PT'] = 'Older translation';
+    editor.messages.catalogs['pt-PT'][key] = 'Older catalog translation';
+    expect(authoredConfiguredText(editor)).toEqual(authoredConfiguredText(stored));
+    editor.profiles[0]!.prompt.$text.en = 'Changed source';
+    expect(authoredConfiguredText(editor)).not.toEqual(authoredConfiguredText(stored));
   });
   it('rejects a stale source-language path instead of promoting a translation', async () => {
     const config = fixture(); const t = translator();
     config.profiles[0]!.prompt.defaultLocale = 'pt-PT';
-    await expect(translateConfiguredText({ config, namespace, fieldPath: ['profiles', 0, 'prompt', '$text', 'en'],
+    await expect(translateField({ config, namespace, fieldPath: ['profiles', 0, 'prompt', '$text', 'en'],
       sourceLocale: 'fr', scopeLocale: 'fr', provider: t.provider })).rejects.toThrow('Edit the source');
     expect(t.provider).not.toHaveBeenCalled();
   });
   it('updates the scope locale and stored variants from the only editable source', async () => {
     const config = fixture(); const t = translator();
-    await translateConfiguredText({ config, namespace, fieldPath: ['messages', 'catalogs', 'en', key], scopeLocale: 'fr', provider: t.provider });
+    await translateField({ config, namespace, fieldPath: ['messages', 'catalogs', 'en', key], scopeLocale: 'fr', provider: t.provider });
     expect(config.messages.catalogs['pt-PT'][key]).toBe('pt-PT: Choose {place}\nReply /cancel.');
     expect((config.messages.catalogs as Record<string, Record<string, string>>).fr![key]).toBe('fr: Choose {place}\nReply /cancel.');
     expect(config.messages.catalogs.en[key]).toBe('Choose {place}\nReply /cancel.');
-    await expect(translateConfiguredText({ config, namespace, fieldPath: ['messages', 'catalogs', 'pt-PT', key], scopeLocale: 'pt-PT', provider: t.provider })).rejects.toThrow('Edit the source');
+    await expect(translateField({ config, namespace, fieldPath: ['messages', 'catalogs', 'pt-PT', key], scopeLocale: 'pt-PT', provider: t.provider })).rejects.toThrow('Edit the source');
   });
   it('keeps complex conditions, mentions, repeated tokens, commands and URLs intact', async () => {
     const config = fixture();
     const source = '{{#if {"token":"place","op":"eq","value":"cliff }} \\\"x\\\""}}}Hello {place} {place} {{mention {"kind":"person","id":"id1","label":"Ana"}}} https://example.test/a?q=x /cancel{{else}}Later{{/if}}';
     config.profiles[0]!.prompt.$text.en = source;
     const t = translator(source => source.replace('Hello', 'Olá').replace('Later', 'Depois'));
-    await translateConfiguredText({ config, namespace, fieldPath: ['profiles', 0, 'prompt', '$text', 'en'], scopeLocale: 'pt-PT', provider: t.provider });
+    await translateField({ config, namespace, fieldPath: ['profiles', 0, 'prompt', '$text', 'en'], scopeLocale: 'pt-PT', provider: t.provider });
     expect(config.profiles[0]!.prompt.$text['pt-PT']).toBe(source.replace('Hello', 'Olá').replace('Later', 'Depois'));
     expect(t.translateBatch.mock.calls[0]![0].entries[0]!.source).not.toContain('id1');
   });
@@ -96,7 +147,7 @@ describe('automatic configured text translation', () => {
         return { namespace, key: entry.key, translated: text, warnings: failure === 'warning' ? ['Cannot translate safely'] : [] };
       });
     });
-    await expect(translateConfiguredText({ config, namespace, fieldPath: ['profiles', 0, 'prompt', '$text', 'en'], scopeLocale: 'fr', provider: t.provider })).rejects.toThrow('Nothing was saved');
+    await expect(translateField({ config, namespace, fieldPath: ['profiles', 0, 'prompt', '$text', 'en'], scopeLocale: 'fr', provider: t.provider })).rejects.toThrow('Automatic translation');
     expect(config.profiles[0]!.prompt.$text['pt-PT']).toBe(before.profiles[0]!.prompt.$text['pt-PT']);
     expect(config.profiles[0]!.prompt.$text).not.toHaveProperty('fr');
   });
@@ -104,7 +155,7 @@ describe('automatic configured text translation', () => {
     const config = fixture(); const t = translator();
     for (const source of ['', '{place}', '{{mention {"kind":"all"}}}']) {
       config.profiles[0]!.prompt.$text.en = source;
-      await translateConfiguredText({ config, namespace, fieldPath: ['profiles', 0, 'prompt', '$text', 'en'], scopeLocale: 'pt-PT', provider: t.provider });
+      await translateField({ config, namespace, fieldPath: ['profiles', 0, 'prompt', '$text', 'en'], scopeLocale: 'pt-PT', provider: t.provider });
       expect(config.profiles[0]!.prompt.$text['pt-PT']).toBe(source);
     }
     expect(t.provider).not.toHaveBeenCalled();
@@ -121,11 +172,11 @@ describe('automatic configured text translation', () => {
     const previous = fixture(); previous.profiles.push({ id: 'two', prompt: { defaultLocale: 'en', $text: { en: 'Second', 'pt-PT': 'Segundo' } } });
     const config = structuredClone(previous); config.profiles.reverse(); config.profiles[0]!.prompt.$text['pt-PT'] = 'Stale legacy builder';
     const t = translator();
-    expect(await translateChangedConfiguredText({ config, previous, namespace, scopeLocale: 'pt-PT', provider: t.provider })).toBe(false);
+    expect(await translateChanged({ config, previous, namespace, scopeLocale: 'pt-PT', provider: t.provider })).toBe(false);
     expect(config.profiles[0]!.prompt.$text['pt-PT']).toBe('Segundo');
     expect(t.provider).not.toHaveBeenCalled();
     config.profiles[1]!.prompt.$text.en = 'New source';
-    expect(await translateChangedConfiguredText({ config, previous, namespace, scopeLocale: 'pt-PT', provider: t.provider })).toBe(true);
+    expect(await translateChanged({ config, previous, namespace, scopeLocale: 'pt-PT', provider: t.provider })).toBe(true);
     expect(t.translateBatch.mock.calls[0]![0].entries).toHaveLength(1);
     expect(config.profiles[1]!.prompt.$text['pt-PT']).toBe('pt-PT: New source');
   });

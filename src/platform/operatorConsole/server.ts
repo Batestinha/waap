@@ -42,6 +42,11 @@ const operatorConsoleControlQuerySchema = z.object({
   scopeId: z.string().min(1).optional(),
   pluginId: z.string().trim().min(1).max(160).optional()
 });
+const operatorConsoleTextTranslationFlushSchema = z.object({
+  runtimeBindingId: z.string().min(1).optional(),
+  scopeId: z.string().min(1).optional(),
+  retryNow: z.boolean().optional()
+}).strict();
 
 const FRONTEND_BUILD_METADATA_FILE = 'operator-console-build.json';
 const FRONTEND_BUILD_REQUEST_HEADER = 'x-operator-console-frontend-build-id';
@@ -96,8 +101,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   const whatsappWeb = deps.whatsappWeb ?? new OperatorConsoleWhatsAppWebSessionService(deps.config);
   const pluginPages = deps.pluginPages ?? new OperatorConsolePluginPageService();
   const notifications = deps.notifications ?? new OperatorConsoleNotificationCenterService({ accountRuntimes: deps.accountRuntimes, operations: deps.operations });
-  server.addHook('onReady', async () => { deps.notifications?.start?.(); deps.operations.startMaintenance?.(); });
-  server.addHook('onClose', async () => { await deps.notifications?.stop?.(); await deps.operations.stopMaintenance?.(); });
+  // 12-09: saved text is translated in the background once editing pauses; a finished translation changes stored settings.
+  catalog.onBackgroundChange?.(() => controlReads.invalidate());
+  server.addHook('onReady', async () => { deps.notifications?.start?.(); deps.operations.startMaintenance?.(); void catalog.startBackgroundWork?.(); });
+  server.addHook('onClose', async () => { await deps.notifications?.stop?.(); await deps.operations.stopMaintenance?.(); catalog.stopBackgroundWork?.(); });
   const authenticatedPrincipals = new WeakMap<FastifyRequest, OperatorConsolePrincipal>();
 
   server.addHook('onRequest', async (request, reply) => {
@@ -293,6 +300,15 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     const { id } = operatorConsoleControlParamsSchema.parse(request.params);
     const query = operatorConsoleControlQuerySchema.parse(request.query ?? {});
     return catalog.controlValue(id, query);
+  });
+  server.get('/api/v1/operator-console/controls/:id/text-translation', async (request) => {
+    const { id } = operatorConsoleControlParamsSchema.parse(request.params);
+    return catalog.textTranslationStatus(id, operatorConsoleControlQuerySchema.parse(request.query ?? {}));
+  });
+  server.post('/api/v1/operator-console/controls/:id/text-translation/flush', async (request) => {
+    const { id } = operatorConsoleControlParamsSchema.parse(request.params);
+    const { retryNow, ...context } = operatorConsoleTextTranslationFlushSchema.parse(request.body ?? {});
+    return catalog.flushTextTranslation(id, context, { retryNow });
   });
   server.patch('/api/v1/operator-console/controls/:id', async (request) => {
     const { id } = operatorConsoleControlParamsSchema.parse(request.params);

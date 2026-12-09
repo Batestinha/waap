@@ -117,7 +117,7 @@ function SavedTextEditor(props: { id: string; label: string; control: ControlVal
       onCommit={() => void save()} onChange={value => { context.drafts.set(key, { value, baseline: baseline.current, error }); setDraft(value); }} />
     {error ? <Alert type="error" message="Draft kept; text has not been saved" description={error}
       action={<Button onClick={() => void save(true)}>Retry</Button>} />
-      : <Typography.Text role="status" type="secondary">{saving ? 'Saving and translating…' : dirty ? 'Unsaved changes' : 'Saved'}</Typography.Text>}
+      : <Typography.Text role="status" type="secondary">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'Saved'}</Typography.Text>}
     {props.path.at(-2) === '$text' ? <OriginalLanguageControl path={props.path.slice(0, -2)} disabled={dirty || saving} /> : null}
     <TranslationPreview values={props.values} source={props.locale} communityLocale={context.communityLocale} />
   </Space>;
