@@ -102,6 +102,95 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   }),
   action({
+    id: 'crew.distribution.set',
+    title: 'Set how crew bots share a chat',
+    description: "Bot Profiles: when two crew bots act in one chat, crew order (employer first) or synergetic (the bot that can answer soonest). Set for the crew or one chat; clear a chat to follow the crew.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        crewId: { type: 'string', min: 1, required: true },
+        mode: { type: 'string', enum: ['crewOrder', 'synergetic'] },
+        chatId: { type: 'string' }
+      }
+    }
+  }),
+  action({
+    id: 'crew.default.capture',
+    title: 'Make a bot\'s setup the crew\'s starting default',
+    description: "Bot Profiles: copies one crew bot's chat profiles, stand-asides and private-chat profiles as the setup new crew bots start from. Nothing changes for any bot now.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        crewId: { type: 'string', min: 1, required: true },
+        fromBindingId: { type: 'string', min: 1, required: true }
+      }
+    }
+  }),
+  action({
+    id: 'crew.default.preview',
+    title: 'Preview the starting default for a bot',
+    description: "Bot Profiles: what applying the crew's starting default would add for a bot (only chats and people it has no choice for yet).",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        crewId: { type: 'string', min: 1, required: true },
+        bindingId: { type: 'string', min: 1, required: true }
+      }
+    }
+  }),
+  action({
+    id: 'crew.default.apply',
+    title: 'Apply the starting default to a bot',
+    description: "Bot Profiles: adds the crew's starting default to a bot where it has no choice yet. Never changes what the bot already has.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        crewId: { type: 'string', min: 1, required: true },
+        bindingId: { type: 'string', min: 1, required: true }
+      }
+    }
+  }),
+  action({
+    id: 'profiles.v2.set',
+    title: 'Switch Bot Profiles on or off',
+    description: "Bot Profiles v2 for every bot: communities and groups own their data, members and roles; each bot picks a profile per chat; private chats get the person's profiles. Switching on first brings communities and groups up to date with today's links.",
+    domain: 'accounts',
+    commands: [],
+    mutation: 'durable',
+    dangerous: true,
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        enabled: { type: 'boolean', required: true },
+        reason: { type: 'string', min: 1, required: true },
+        confirm: { type: 'boolean', required: true }
+      }
+    },
+    confirmation: { required: true }
+  }),
+  action({
     id: 'crew.employer.swap',
     title: 'Make a worker the employer',
     description: "After a worker took over the employer's communities (Move a community), make it the employer; the old employer becomes a standby worker.",

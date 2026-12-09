@@ -156,6 +156,7 @@ import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
 import { ScopeTransferConsole } from './scopeTransferConsole';
 import { CrewRegistry, CREW_DUTIES, type CrewDuty } from '../governance/crews/crewRegistry';
+import { setProfilesV2 } from '../governance/units/unitSync';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { topomareOperatorConsoleOwner } from './auth';
 import { WHATSAPP_CONNECTION_PROVIDER_ID } from './whatsappConnection';
@@ -397,6 +398,11 @@ const actionSchemas = {
   crewRemove: z.object({ crewId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   crewRoleDrain: z.object({ bindingId: z.string().trim().min(1), role: z.string().trim().regex(/^[a-z][a-z0-9-]{0,40}$/),
     drained: z.boolean(), reason: z.string().trim().min(1) }),
+  crewDistribution: z.object({ crewId: z.string().trim().min(1), mode: z.enum(['crewOrder', 'synergetic']).nullable(),
+    chatId: groupChatIdSchema.optional() }),
+  crewDefaultCapture: z.object({ crewId: z.string().trim().min(1), fromBindingId: z.string().trim().min(1) }),
+  crewDefaultBot: z.object({ crewId: z.string().trim().min(1), bindingId: z.string().trim().min(1) }),
+  profilesV2: z.object({ enabled: z.boolean(), reason: z.string().trim().min(1) }),
   scopeTransferOverview: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1).optional() }),
   scopeTransferApply: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1), fingerprint: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   scopeTransferJobs: z.object({ transferId: z.string().trim().min(1), drop: z.array(z.string().trim().min(1)).max(50).default([]) }),
@@ -2109,6 +2115,21 @@ export class OperatorConsoleOperationsService {
         return this.crews.remove({ ...actionSchemas.crewRemove.parse(body), actor: this.crewActor });
       case 'crew.role.drain':
         return this.crews.setRoleDrain({ ...actionSchemas.crewRoleDrain.parse(body), actor: this.crewActor });
+      case 'crew.distribution.set':
+        return this.crews.setDistribution({ ...actionSchemas.crewDistribution.parse(body), actor: this.crewActor });
+      case 'crew.default.capture':
+        return this.crews.setStartingDefault({ ...actionSchemas.crewDefaultCapture.parse(body), actor: this.crewActor });
+      case 'crew.default.preview':
+        return this.crews.previewStartingDefault(actionSchemas.crewDefaultBot.parse(body));
+      case 'crew.default.apply':
+        return this.crews.applyStartingDefault({ ...actionSchemas.crewDefaultBot.parse(body), actor: this.crewActor });
+      case 'profiles.v2.set': {
+        const input = actionSchemas.profilesV2.parse(body);
+        const synced = await setProfilesV2(this.db, { enabled: input.enabled, actor: this.crewActor });
+        await new PrismaAuditLogger(this.db).record({ action: input.enabled ? 'profiles.v2.enabled' : 'profiles.v2.disabled',
+          targetJson: { ...synced }, metadataJson: { actor: this.crewActor, reason: input.reason } }).catch(() => undefined);
+        return { enabled: input.enabled, ...synced };
+      }
       case 'scope.transfer.overview':
         return this.scopeTransfer.overview(actionSchemas.scopeTransferOverview.parse(body));
       case 'scope.transfer.apply':
