@@ -1,4 +1,3 @@
-import { deleteLegacyUnits } from '../units/legacyUnits';
 import { cp, mkdir, readdir, rename, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -270,7 +269,6 @@ export async function removeScopeCopy(db: PrismaClient, input: { copyScopeId: st
     await tx.languagePackInstallation.deleteMany({ where: { scopeKind: 'SCOPE', scopeId: copy.id } });
     await tx.chatProfile.deleteMany({ where: { botProfileId: copy.id } });
     await tx.botProfile.delete({ where: { id: copy.id } });
-    await deleteLegacyUnits(tx, [copy.id]);
     await tx.auditLog.create({ data: { action: 'scope.copy_removed', targetJson: { copyScopeId: copy.id, intoScopeId: into.id } as Prisma.InputJsonValue,
       metadataJson: { actor: input.actor, reason: input.reason } } });
   });

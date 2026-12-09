@@ -1,6 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
 import { UnitResolver } from '../units/unitResolver';
-import { currentScopeClockContext } from '../scopes/scopeClockContext';
 import { prisma } from '../../db/prisma';
 
 import { IdentityAddressService } from '../../identity/identityAddressService';
@@ -246,7 +245,7 @@ export class PolicyEngine {
   private async findEnabledPluginInstance(pluginId: string, scopeId: string) {
     if ((await this.units.profilesMode()).v2) {
       // The unit's settings are the profile this bot uses in the chat the check is about.
-      const profile = await this.units.profileForUnit(scopeId, currentScopeClockContext(scopeId).groupWid);
+      const profile = await this.units.profileInContext(scopeId);
       return profile ? this.db.pluginInstance.findFirst({ where: { pluginId, enabled: true, botProfileId: profile } }) : null;
     }
     const scopeIds = await this.effectiveScopeIds(scopeId);

@@ -115,6 +115,8 @@ import { commandResponseText, executeParsedCommand, routeReplyOrCommand } from '
 import { parseCommand } from '../../adminBot/router/commandParser';
 import { coreFlowControlCommand } from '../../platform/commands/reservedCommands';
 import { PrivateManagedTargetFlow } from '../../adminBot/router/privateManagedTargetFlow';
+import { PrivateContextFlow } from '../../adminBot/router/privateContextFlow';
+import { PrivateContextResolver } from '../../platform/governance/units/privateContextResolver';
 import { assistantFlowExecution } from '../../adminBot/flows/assistantFlow';
 import { isAttachmentMessage, routeIncomingInteraction } from '../../adminBot/router/incomingInteractionRouter';
 import { HelpNavigationPrompt } from '../../adminBot/router/helpNavigationPrompt';
@@ -563,6 +565,8 @@ async function main(): Promise<void> {
   await pluginManager.prepareSourceBackedDatabases();
   // Plugins name a unit (community or group); settings belong to the Bot Profile this bot uses there.
   const scopeSettings = new PluginScopeSettings(new UnitResolver(prisma, config.RUNTIME_BINDING_ID), pluginManager);
+  // Bot Profiles v2: a person's private contexts with this bot (none until v2 is on).
+  const privateContexts = new PrivateContextResolver(prisma, config.RUNTIME_BINDING_ID, new UnitResolver(prisma, config.RUNTIME_BINDING_ID));
   for (const manifest of loadedPluginManifests) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), manifest.messageNamespace, manifest.defaultMessages);
   }
@@ -570,7 +574,7 @@ async function main(): Promise<void> {
   await i18n.initializeMessageCatalogs(loadedPluginManifests);
   await scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue);
   const router = new CommandRouter(
-    new CommandGuard(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, identityAddresses, scopeSettings, privateCommandReach),
+    new CommandGuard(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, identityAddresses, scopeSettings, privateCommandReach, privateContexts),
     new PrismaAuditLogger(),
     true,
     i18n,
@@ -1336,6 +1340,13 @@ async function main(): Promise<void> {
     },
     i18n.translator('en')
   );
+  // Bot Profiles v2: the one-time "which one?" question when several of a person's private contexts could answer.
+  const privateContextFlow = new PrivateContextFlow(
+    flowEngine,
+    privateContexts,
+    async (input) => { await pluginEventDispatcher?.dispatchPrivateContextAnswer(input); },
+    i18n.translator('en')
+  );
   const helpNavigationPrompt = new HelpNavigationPrompt(
     flowEngine,
     async (input) => {
@@ -1388,6 +1399,11 @@ async function main(): Promise<void> {
   });
   pluginEventDispatcher = new PluginEventDispatcher({
     scopeSettings,
+    privateContexts,
+    askPrivateContext: async (input) => {
+      const locale = await i18n.resolveLocale({ message: input.message, actor: input.actor });
+      await privateContextFlow.ask({ ...input, t: i18n.translator(locale.locale, locale.languagePackScopes) });
+    },
     arrivalRequests,
     privateDeliveryStatusFor: (pluginId) => createPrivateDeliveryStatus({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID, pluginId,
       enabledFor: (scopeId) => scopeSettings.isEnabled(pluginId, scopeId) }),

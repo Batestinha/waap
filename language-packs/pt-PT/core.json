@@ -120,6 +120,7 @@
   "guard.pluginDisabled": "O plugin {pluginId} está desativado neste perfil do bot.",
   "guard.privateManagedTargetUnavailable": "Não há nenhum grupo gerido com este plugin ativado disponível para este comando privado.",
   "guard.privateManagedTargetQuestion": "Que grupo ou comunidade devo usar para {command}?",
+  "privateContext.question": "Qual destes queres dizer?",
   "guard.botCapabilityMissing": "O bot não tem a capacidade necessária: {capability}.",
   "guard.rateLimitExceeded": "Limite de taxa excedido para esta ação. Tenta novamente dentro de {retryAfterSeconds}s.",
   "guard.missingRequiredTarget": "Falta o alvo obrigatório {targetName}.",

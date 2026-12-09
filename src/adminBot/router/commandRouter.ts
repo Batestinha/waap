@@ -392,7 +392,7 @@ export class CommandRouter {
             triggerMessageId: delegated?.sourceMessageId ?? context.message.id
           })
         : undefined;
-      const run = () => withBotSendOrigin(sendOrigin, () => withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid }, () => registration.handler({
+      const run = () => withBotSendOrigin(sendOrigin, () => withConfiguredTextLocale(effectiveScopeId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ scopeId: effectiveScopeId, groupWid: decision.groupWid, ...(decision.botProfileId ? { botProfileId: decision.botProfileId } : {}) }, () => registration.handler({
         ...actorContext,
         ...(commandConversation ? { commandConversation } : {}),
         ...(effectiveScopeId ? { scopeId: effectiveScopeId } : {}),

@@ -1,4 +1,3 @@
-import { deleteLegacyUnits } from '../units/legacyUnits';
 import { ScopeClockService, ScopeClockResolutionError, scopeTimezoneSchema, type ScopeTimezoneResolution } from './scopeClock';
 import { resolveAssistantScopeLocality, type AssistantScopeLocality } from '../../nlAssistant/aiRouting';
 import { LocalePreferenceSubjectKind, Prisma, BotProfileKind, type EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
@@ -860,7 +859,6 @@ export class ScopeManager {
       });
       await this.pruneChatArchiveScopeReferences(tx, scopeIds);
       await tx.botProfile.deleteMany({ where: { id: { in: scopeIds }, whatsAppAccountId: this.whatsAppAccountId } });
-      await deleteLegacyUnits(tx, scopeIds);
     });
 
     return {

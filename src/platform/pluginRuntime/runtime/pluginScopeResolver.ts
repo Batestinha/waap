@@ -176,7 +176,7 @@ export class PluginScopeResolver {
       // A unit is its own member collection: a community's members are the people in the chats it owns.
       const unit = await this.db.unit.findUnique({ where: { id: scopeId }, select: { id: true, name: true } });
       if (!unit) throw new Error('Unknown member scope.');
-      return unit;
+      return { id: unit.id, name: unit.name };
     }
     const lineage = await this.resolveEffectiveScopeIds(scopeId);
     const rows = await this.db.botProfile.findMany({ where: { id: { in: lineage }, whatsAppAccountId: this.whatsAppAccountId },

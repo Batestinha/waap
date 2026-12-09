@@ -1160,9 +1160,14 @@ export class I18nService {
     const scopes = [...new Set(['', ...scopeIds])];
     // A profile's saved texts live with the account that owns the profile (the bot-wide ones with this bot's).
     const owners = await Promise.all(scopes.map(async scopeId => scopeId ? this.profileSettingsAccount(scopeId) : this.whatsAppAccountId));
-    const rows = await this.options.db.runtimeSetting.findMany({ where: {
-      OR: scopes.map((scopeId, index) => ({ whatsAppAccountId: owners[index]!, key: { startsWith: messageCatalogSettingPrefix(scopeId) } }))
-    } });
+    const byOwner = new Map<string, Array<{ key: { startsWith: string } }>>();
+    scopes.forEach((scopeId, index) => {
+      const prefixes = byOwner.get(owners[index]!) ?? [];
+      prefixes.push({ key: { startsWith: messageCatalogSettingPrefix(scopeId) } });
+      byOwner.set(owners[index]!, prefixes);
+    });
+    const perOwner = [...byOwner].map(([whatsAppAccountId, OR]) => ({ whatsAppAccountId, OR }));
+    const rows = await this.options.db.runtimeSetting.findMany({ where: perOwner.length === 1 ? perOwner[0]! : { OR: perOwner } });
     for (const scopeId of scopes) this.savedCatalogs.set(scopeId, new Map());
     for (const row of rows) {
       const saved = savedMessageCatalogSchema.parse(row.valueJson);

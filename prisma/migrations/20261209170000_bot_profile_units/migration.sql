@@ -136,3 +136,73 @@ ALTER TABLE "IdentityAccessRecord" DROP CONSTRAINT "IdentityAccessRecord_scopeId
 ALTER TABLE "IdentityAccessRecord" ADD CONSTRAINT "IdentityAccessRecord_scopeId_fkey" FOREIGN KEY ("scopeId") REFERENCES "Unit"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 ALTER TABLE "AccessRestriction" DROP CONSTRAINT "AccessRestriction_scopeId_fkey";
 ALTER TABLE "AccessRestriction" ADD CONSTRAINT "AccessRestriction_scopeId_fkey" FOREIGN KEY ("scopeId") REFERENCES "Unit"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- Units stay in step with Bot Profiles and chats, however rows are written (console, plugins, scripts):
+-- * until Bot Profiles v2 is on, each profile keeps a unit with its id (created, renamed and deleted with it);
+-- * once v2 is on, profiles are settings only, and a chat that gets a profile while in no unit gets its own group unit.
+CREATE FUNCTION "wabp_profiles_v2_on"() RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT COALESCE((SELECT ("valueJson"->>'enabled')::boolean FROM "BotSetting" WHERE "key" = 'platform.profiles.v2'), false)
+$$;
+
+CREATE FUNCTION "wabp_profile_unit_sync"() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF "wabp_profiles_v2_on"() THEN
+    RETURN NULL;
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    DELETE FROM "Unit" WHERE "id" = OLD."id";
+  ELSIF TG_OP = 'INSERT' THEN
+    INSERT INTO "Unit" ("id", "kind", "name", "whatsAppAccountId", "createdAt", "updatedAt")
+    VALUES (NEW."id",
+            CASE WHEN NEW."kind" = 'GLOBAL' THEN 'ACCOUNT'::"UnitKind"
+                 WHEN NEW."memberCollection" THEN 'COMMUNITY'::"UnitKind"
+                 ELSE 'GROUP'::"UnitKind" END,
+            NEW."name", NEW."whatsAppAccountId", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    ON CONFLICT ("id") DO NOTHING;
+  ELSE
+    UPDATE "Unit" SET
+      "name" = NEW."name",
+      "whatsAppAccountId" = NEW."whatsAppAccountId",
+      "kind" = CASE WHEN NEW."kind" = 'GLOBAL' THEN 'ACCOUNT'::"UnitKind"
+                    WHEN NEW."memberCollection" THEN 'COMMUNITY'::"UnitKind"
+                    ELSE 'GROUP'::"UnitKind" END,
+      "updatedAt" = CURRENT_TIMESTAMP
+    WHERE "id" = NEW."id";
+  END IF;
+  RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER "Scope_unit_sync"
+AFTER INSERT OR DELETE OR UPDATE OF "name", "kind", "memberCollection", "whatsAppAccountId" ON "Scope"
+FOR EACH ROW EXECUTE FUNCTION "wabp_profile_unit_sync"();
+
+CREATE FUNCTION "wabp_chat_unit_ensure"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  chat RECORD;
+  unit_id TEXT;
+BEGIN
+  IF NOT "wabp_profiles_v2_on"() THEN
+    RETURN NULL;
+  END IF;
+  SELECT g."chatId", g."displayName", b."whatsAppAccountId" INTO chat
+  FROM "GroupRegistry" g LEFT JOIN "RuntimeBinding" b ON b."id" = g."runtimeBindingId"
+  WHERE g."id" = NEW."groupId";
+  IF chat."chatId" IS NULL OR EXISTS (SELECT 1 FROM "UnitChat" WHERE "chatId" = chat."chatId") THEN
+    RETURN NULL;
+  END IF;
+  unit_id := 'unit-' || md5('unit:' || chat."chatId");
+  INSERT INTO "Unit" ("id", "kind", "name", "whatsAppAccountId", "rootChatId", "createdAt", "updatedAt")
+  VALUES (unit_id, 'GROUP', COALESCE(NULLIF(chat."displayName", ''), chat."chatId"), chat."whatsAppAccountId", chat."chatId",
+          CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+  ON CONFLICT ("id") DO NOTHING;
+  INSERT INTO "UnitChat" ("id", "unitId", "chatId", "origin", "createdAt", "updatedAt")
+  VALUES (md5('unit-chat:' || chat."chatId"), unit_id, chat."chatId", 'DIRECT', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+  ON CONFLICT ("chatId") DO NOTHING;
+  RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER "ScopeGroup_chat_unit_ensure"
+AFTER INSERT ON "ScopeGroup"
+FOR EACH ROW EXECUTE FUNCTION "wabp_chat_unit_ensure"();

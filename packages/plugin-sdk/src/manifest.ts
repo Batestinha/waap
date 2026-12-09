@@ -33,6 +33,8 @@ export type PluginKind = 'managed_group';
 export const PLUGIN_EVENT_SUBSCRIPTIONS = [
   'message',
   'private.message',
+  /** Core API 0.3.76: private messages in the person's Bot Profile contexts whose profile enables the plugin. */
+  'private.profile.message',
   'participant.change',
   'group.scope.covered',
   'group.topology',

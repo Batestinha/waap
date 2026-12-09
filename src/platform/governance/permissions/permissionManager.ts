@@ -1,4 +1,3 @@
-import { ensureLegacyUnit } from '../units/legacyUnits';
 import { PermissionEffect, Prisma, BotProfileKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { DEFAULT_PERMISSION_ACTIONS } from '../authz/permissions';
@@ -754,10 +753,8 @@ export class PermissionManager {
       whatsAppAccountId: this.whatsAppAccountId,
       ...(createdBy ? { createdByIdentityId: createdBy.id } : {})
     };
-    const scope = await this.db.$transaction(async (tx) => {
-      const created = await tx.botProfile.create({ data });
-      await ensureLegacyUnit(tx, created);
-      return created;
+    const scope = await this.db.botProfile.create({
+      data
     });
     return scope.id;
   }

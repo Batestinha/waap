@@ -1,6 +1,7 @@
 import { SubownerStatus, type PrismaClient } from '@prisma/client';
+import { decidePrivateContext, type PrivateContext, type PrivateContextResolver } from '../../platform/governance/units/privateContextResolver';
+import { withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
 import { UnitResolver } from '../../platform/governance/units/unitResolver';
-import { currentScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
 import { prisma } from '../../platform/db/prisma';
 import { PolicyEngine } from '../../platform/governance/authz/policyEngine';
 import { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
@@ -49,6 +50,8 @@ export interface GuardDecision {
   targets?: ResolvedCommandTargets | undefined;
   remainingArgs?: string[] | undefined;
   privateManagedTargetSelection?: PrivateManagedTargetSelection | undefined;
+  /** Bot Profiles v2: the profile of the person's private context the command runs in. */
+  botProfileId?: string | undefined;
 }
 
 export interface GuardReasonMessage {
@@ -60,6 +63,9 @@ type PrivateManagedTargetDecision =
   | { kind: 'resolved'; target: PrivateManagedTarget; consumedArgs: number }
   | { kind: 'selection_required'; selection: PrivateManagedTargetSelection }
   | { kind: 'denied'; reason: string; reasonKey?: string | undefined; reasonParams?: MessageParams | undefined };
+
+/** A private-context answer in the target question: `context:<key>`. */
+const PRIVATE_CONTEXT_CHOICE_PREFIX = 'context:';
 
 interface CommandActorPrincipal {
   identityId: string;
@@ -75,6 +81,7 @@ export class CommandGuard {
   private readonly privateManagedTargets: PrivateManagedTargetResolver;
   private readonly identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
   private readonly reach: PrivateCommandReachSource;
+  private readonly privateContexts: Pick<PrivateContextResolver, 'contextsFor' | 'rememberedChoice' | 'remember'> | undefined;
 
   constructor(
     private readonly db: PrismaClient = prisma,
@@ -82,9 +89,11 @@ export class CommandGuard {
     private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
     identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'> = new IdentityAddressService(db),
     pluginManager?: Pick<PluginManager, 'resolveConfig'>,
-    reach?: PrivateCommandReachSource
+    reach?: PrivateCommandReachSource,
+    privateContexts?: Pick<PrivateContextResolver, 'contextsFor' | 'rememberedChoice' | 'remember'>
   ) {
     this.identityAddresses = identityAddresses;
+    this.privateContexts = privateContexts;
     this.reach = reach ?? hostPrivateCommandReach(db, whatsAppAccountId, this.runtimeBindingId);
     this.policy = new PolicyEngine(db, whatsAppAccountId, this.runtimeBindingId);
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
@@ -145,6 +154,26 @@ export class CommandGuard {
       }
     }
 
+    if (context.message.context === 'private' && metadata.pluginId && !metadata.privateManagedTarget) {
+      const chosen = await this.privateContextFor(context, actor.identityId, metadata.pluginId);
+      if (chosen?.kind === 'ask') {
+        return { allowed: false, privateManagedTargetSelection: chosen.selection };
+      }
+      if (chosen?.kind === 'one') {
+        // Bot Profiles v2: the command runs in the person's chosen context; every check below resolves its unit to
+        // that context's profile.
+        const { unitId, botProfileId } = chosen.context;
+        const decision = await withScopeClockContext({ scopeId: unitId, botProfileId },
+          () => this.authorizeTarget({ ...context, scopeId: unitId }, metadata, actor, options));
+        return decision.allowed ? { ...decision, botProfileId } : decision;
+      }
+    }
+    return this.authorizeTarget(context, metadata, actor, options);
+  }
+
+  private async authorizeTarget(context: CommandContext, metadata: ResolvedCommandMetadata, actor: CommandActorPrincipal, options?: {
+    consumeRateLimit?: boolean | undefined;
+  }): Promise<GuardDecision> {
     const resolved = await this.resolveScope(context);
     if (resolved.selection) {
       return {
@@ -691,10 +720,48 @@ export class CommandGuard {
     };
   }
 
+  /**
+   * Bot Profiles v2, a plugin command in a private chat: the person's contexts whose profile enables the plugin.
+   * An answer to the question names its context; otherwise one context, the remembered answer, or ask.
+   * No context: today's behaviour.
+   */
+  private async privateContextFor(context: CommandContext, identityId: string, pluginId: string): Promise<
+    | { kind: 'one'; context: PrivateContext }
+    | { kind: 'ask'; selection: PrivateManagedTargetSelection }
+    | undefined
+  > {
+    if (!this.privateContexts) return undefined;
+    const contexts = await this.privateContexts.contextsFor(identityId);
+    if (!contexts.length) return undefined;
+    if (context.privateManagedTargetId?.startsWith(PRIVATE_CONTEXT_CHOICE_PREFIX)) {
+      const key = context.privateManagedTargetId.slice(PRIVATE_CONTEXT_CHOICE_PREFIX.length);
+      const answered = contexts.find((candidate) => candidate.key === key);
+      if (answered) {
+        await this.privateContexts.remember({ identityId, pluginId, context: answered });
+        return { kind: 'one', context: answered };
+      }
+    }
+    const enabling: PrivateContext[] = [];
+    for (const candidate of contexts) {
+      if (await this.db.pluginInstance.findFirst({ where: { pluginId, enabled: true, botProfileId: candidate.botProfileId }, select: { id: true } })) {
+        enabling.push(candidate);
+      }
+    }
+    const decision = await decidePrivateContext({ resolver: this.privateContexts, identityId, pluginId, enabling });
+    if (decision.kind === 'one') return decision;
+    if (decision.kind === 'none') return undefined;
+    return { kind: 'ask', selection: {
+      question: context.t('core.privateContext.question'),
+      choices: decision.contexts.map((candidate) => ({
+        id: `${PRIVATE_CONTEXT_CHOICE_PREFIX}${candidate.key}`, scopeId: candidate.unitId, label: candidate.label
+      }))
+    } };
+  }
+
   private async isPluginEnabled(pluginId: string, scopeId: string): Promise<boolean> {
     if ((await this.units.profilesMode()).v2) {
       // Bot Profiles v2: the command's unit maps to the one profile this bot uses there; no inherited profiles.
-      const profile = await this.units.profileForUnit(scopeId, currentScopeClockContext(scopeId).groupWid);
+      const profile = await this.units.profileInContext(scopeId);
       return Boolean(profile && await this.db.pluginInstance.findFirst({ where: { pluginId, enabled: true, botProfileId: profile }, select: { id: true } }));
     }
     const scopeIds = await this.effectiveScopeIds(scopeId);

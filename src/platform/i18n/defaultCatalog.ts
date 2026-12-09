@@ -126,6 +126,7 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'guard.pluginDisabled': 'Plugin {pluginId} is disabled in this Bot Profile.',
   'guard.privateManagedTargetUnavailable': 'No managed group with this plugin enabled is available for this private command.',
   'guard.privateManagedTargetQuestion': 'Which group or community should I use for {command}?',
+  'privateContext.question': 'Which one do you mean?',
   'guard.botCapabilityMissing': 'Bot lacks required capability: {capability}.',
   'guard.rateLimitExceeded': 'Rate limit exceeded for this action. Try again in {retryAfterSeconds}s.',
   'guard.missingRequiredTarget': 'Missing required {targetName} target.',

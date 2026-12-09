@@ -127,6 +127,16 @@ export class UnitResolver {
     });
   }
 
+  /**
+   * The profile for a unit in the operation in progress: the profile the host set for it (a private context, a
+   * dispatched group event), else this bot's profile in the operation's chat, else in the unit's root chat.
+   */
+  async profileInContext(unitId: string): Promise<string | null> {
+    if (!(await this.profilesMode()).v2) return unitId;
+    const context = currentScopeClockContext(unitId);
+    return context.botProfileId ?? this.profileForUnit(unitId, context.groupWid);
+  }
+
   /** The chats of a unit this bot acts in (enrolled, not standing aside, with a profile). */
   async chatsBotActsIn(unitId: string): Promise<string[]> {
     if (!(await this.profilesMode()).v2) {
@@ -150,5 +160,5 @@ export class UnitResolver {
  */
 export function runtimeProfileForScope(db: ResolverDb, runtimeBindingId: string = resolveRuntimeBindingId()) {
   const units = new UnitResolver(db, runtimeBindingId);
-  return (scopeId: string, chatId?: string | undefined) => units.profileForUnit(scopeId, chatId ?? currentScopeClockContext(scopeId).groupWid);
+  return (scopeId: string, chatId?: string | undefined) => chatId ? units.profileForUnit(scopeId, chatId) : units.profileInContext(scopeId);
 }

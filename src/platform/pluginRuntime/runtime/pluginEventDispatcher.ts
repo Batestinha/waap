@@ -1,4 +1,5 @@
 import { dispatchedJobPluginId } from '../manager/retiredPluginAliases';
+import { decidePrivateContext, type PrivateContext, type PrivateContextResolver } from '../../governance/units/privateContextResolver';
 import { unitKeyedSettings, type UnitKeyedPluginSettings } from '../../governance/units/pluginScopeSettings';
 import { pluginDeploymentConfig } from './pluginDeploymentConfig';
 import { loggableError } from '../../logging/errorDetails';
@@ -141,6 +142,10 @@ export interface PluginEventDispatcherDeps {
   pluginManager: PluginManager;
   /** Settings by the unit a plugin names (Bot Profiles v2). Defaults to the PluginManager, where units are profiles. */
   scopeSettings?: UnitKeyedPluginSettings | undefined;
+  /** Bot Profiles v2: a person's private contexts with this bot, for `private.profile.message`. */
+  privateContexts?: Pick<PrivateContextResolver, 'contextsFor' | 'rememberedChoice'> | undefined;
+  /** Bot Profiles v2: ask the person once which of several contexts they mean (the answer re-dispatches). */
+  askPrivateContext?: ((input: { message: NormalizedMessage; actor: MessageActor; pluginIds: string[]; contexts: PrivateContext[] }) => Promise<void>) | undefined;
   actionExecutor: PluginActionExecutor;
   scopeResolver: PluginScopeResolver;
   logger: Logger;
@@ -692,10 +697,6 @@ export class PluginEventDispatcher {
         && typeof hooks?.resolvePrivateMessageRoute === 'function'
         && typeof hooks.onMessage === 'function';
     });
-    if (routeCandidates.length === 0) {
-      return;
-    }
-
     const routed: Array<{ pluginId: string; scope: DispatchScope }> = [];
     for (const plugin of routeCandidates) {
       const pluginId = plugin.manifest.pluginId;
@@ -741,6 +742,11 @@ export class PluginEventDispatcher {
       }
     }
 
+    if (routed.length === 0) {
+      // No plugin claimed the conversation: Bot Profiles v2 hands it to plugins in the person's private contexts.
+      await this.dispatchPrivateProfileMessage(input, actor);
+      return;
+    }
     if (routed.length !== 1) {
       if (routed.length > 1) {
         this.deps.logger.warn({
@@ -1159,7 +1165,7 @@ export class PluginEventDispatcher {
           if (configResolution?.kind === 'invalid-config') {
             throw configResolution.error;
           }
-          const clockContext = { scopeId: scope.scopeId, groupWid: scope.groupWid };
+          const clockContext = { scopeId: scope.scopeId, groupWid: scope.groupWid, ...(scope.botProfileId ? { botProfileId: scope.botProfileId } : {}) };
           const sendOrigin = botSendOriginForPlugin(pluginId, {
             triggerMessageId: input.sourceMessage?.id,
             scheduled: input.subscription === 'plugin.job'
@@ -1229,6 +1235,79 @@ export class PluginEventDispatcher {
       this.deps.logger.debug({ groupWid }, 'Skipping plugin group lifecycle event for unmanaged group');
     }
     return scopes.map(toDispatchScope);
+  }
+
+  /**
+   * `private.profile.message`: for each subscribing plugin, the person's contexts whose profile enables it decide
+   * where the message goes: one → that context; several → the person's remembered answer, else one question for all
+   * waiting plugins.
+   */
+  private async dispatchPrivateProfileMessage(input: DispatchPluginMessageInput, actor: MessageActor): Promise<void> {
+    const resolver = this.deps.privateContexts;
+    const identityId = actor.identityAddress?.identityId;
+    if (!resolver || !identityId) return;
+    const contexts = await resolver.contextsFor(identityId);
+    if (!contexts.length) return;
+    const asking: Array<{ pluginId: string; contexts: PrivateContext[] }> = [];
+    for (const plugin of this.deps.plugins) {
+      const pluginId = plugin.manifest.pluginId;
+      if (!(plugin.manifest.eventSubscriptions ?? []).includes('private.profile.message')) continue;
+      if (typeof this.hooks.get(pluginId)?.onMessage !== 'function') continue;
+      const enabling: PrivateContext[] = [];
+      for (const context of contexts) {
+        if (await this.deps.pluginManager.isEnabled(pluginId, context.botProfileId).catch(() => false)) enabling.push(context);
+      }
+      const decision = await decidePrivateContext({ resolver, identityId, pluginId, enabling });
+      if (decision.kind === 'one') await this.dispatchInPrivateContext(input, actor, pluginId, decision.context);
+      else if (decision.kind === 'ask') asking.push({ pluginId, contexts: decision.contexts });
+    }
+    if (asking.length && this.deps.askPrivateContext) {
+      const choices = [...new Map(asking.flatMap((entry) => entry.contexts).map((context) => [context.key, context])).values()];
+      await this.deps.askPrivateContext({ message: input.message, actor, pluginIds: asking.map((entry) => entry.pluginId), contexts: choices });
+    }
+  }
+
+  /** The person answered "which one?": the waiting message goes to each waiting plugin the chosen profile enables. */
+  async dispatchPrivateContextAnswer(input: { message: NormalizedMessage; actor: MessageActor; pluginIds: readonly string[]; context: PrivateContext }): Promise<void> {
+    await this.initialize();
+    for (const pluginId of input.pluginIds) {
+      if (!await this.deps.pluginManager.isEnabled(pluginId, input.context.botProfileId).catch(() => false)) continue;
+      await this.dispatchInPrivateContext({
+        message: input.message,
+        isCommandLike: input.message.body.trim().startsWith('/'),
+        mentionsBot: false
+      }, input.actor, pluginId, input.context);
+    }
+  }
+
+  private async dispatchInPrivateContext(
+    input: Pick<DispatchPluginMessageInput, 'message' | 'isCommandLike' | 'mentionsBot'> & Partial<Pick<DispatchPluginMessageInput, 'receivedAt' | 'botIdentityId'>>,
+    actor: MessageActor,
+    pluginId: string,
+    context: PrivateContext
+  ): Promise<void> {
+    const privateContext = { source: context.source, unitId: context.unitId, botProfileId: context.botProfileId, label: context.label };
+    await this.dispatchToPlugins({
+      subscription: 'private.profile.message',
+      hookName: 'onMessage',
+      scopes: [{ scopeId: context.unitId, botProfileId: context.botProfileId, directPrivateChatId: input.message.chatId }],
+      targetPluginId: pluginId,
+      actorIdentityId: actor.identityAddress!.identityId!,
+      sourceMessage: input.message,
+      buildEvent: (plugin, scope): PluginMessageEvent => ({
+        pluginId: plugin.manifest.pluginId,
+        scopeId: scope.scopeId,
+        receivedAt: input.receivedAt ?? new Date(),
+        message: input.message,
+        actor,
+        actorIdentityId: actor.identityAddress!.identityId!,
+        actorWid: actor.wid,
+        isCommandLike: input.isCommandLike,
+        mentionsBot: input.mentionsBot,
+        ...(input.botIdentityId ? { botIdentityId: input.botIdentityId } : {}),
+        privateContext
+      })
+    });
   }
 
   private async resolvePrivateMessageRoute(

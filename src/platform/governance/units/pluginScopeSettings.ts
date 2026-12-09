@@ -53,7 +53,7 @@ function asProfile<T>(scopeId: string, profile: string, operation: () => T): T {
   if (profile === scopeId) return operation();
   const clock = currentScopeClockContext(scopeId);
   const text = configuredTextLocale(scopeId);
-  const keyedClock = () => clock.scopeId ? withScopeClockContext({ ...clock, scopeId: profile }, operation) : operation();
+  const keyedClock = () => clock.scopeId ? withScopeClockContext({ ...clock, scopeId: profile, botProfileId: profile }, operation) : operation();
   return text ? withConfiguredTextLocale(profile, text.locale, text.fallbackLocales, keyedClock) : keyedClock();
 }
 
@@ -65,7 +65,7 @@ export class PluginScopeSettings<S extends ProfileKeyedPluginSettings = ProfileK
   }
 
   async profileFor(scopeId: string, chatId?: string | undefined): Promise<string | null> {
-    return this.units.profileForUnit(scopeId, chatId ?? currentScopeClockContext(scopeId).groupWid);
+    return chatId ? this.units.profileForUnit(scopeId, chatId) : this.units.profileInContext(scopeId);
   }
 
   async isEnabled(pluginId: string, scopeId: string, chatId?: string | undefined): Promise<boolean> {
@@ -110,7 +110,7 @@ export class PluginScopeSettings<S extends ProfileKeyedPluginSettings = ProfileK
 
   /** The event context is looked up by the unit the plugin named, before the profile replaces it. */
   async clockFor(scopeId: string, context: ScopeClockContext = currentScopeClockContext(scopeId)): Promise<ScopeClock> {
-    const profile = await this.profileFor(scopeId, context.groupWid);
+    const profile = context.botProfileId && (await this.units.profilesMode()).v2 ? context.botProfileId : await this.profileFor(scopeId, context.groupWid);
     return this.settings.clockFor(profile ?? scopeId, profile && profile !== scopeId && context.scopeId ? { ...context, scopeId: profile } : context);
   }
 }

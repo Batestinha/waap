@@ -1453,6 +1453,114 @@ describe('PluginEventDispatcher', () => {
   });
 });
 
+describe('PluginEventDispatcher private profile contexts (Bot Profiles v2)', () => {
+  const walking = { key: 'COMMUNITY:unit-walk:p-walk', source: 'COMMUNITY' as const, unitId: 'unit-walk', botProfileId: 'p-walk', label: 'Walking club · Walking club' };
+  const group5 = { key: 'COMMUNITY:unit-walk:p-g5', source: 'COMMUNITY' as const, unitId: 'unit-walk', botProfileId: 'p-g5', label: 'Walking club · Group 5' };
+  const helpdesk = { key: 'PRIVATE:p-help', source: 'PRIVATE' as const, unitId: 'direct:person:identity-user', botProfileId: 'p-help', label: 'Help desk' };
+
+  function profileManager(enabled: Record<string, string[]>) {
+    const manager = managerMock({ enabled: Object.fromEntries(Object.keys(enabled).map((pluginId) => [pluginId, true])) });
+    manager.isEnabled.mockImplementation((pluginId: string, profileId?: string) =>
+      Promise.resolve(Boolean(profileId && enabled[pluginId]?.includes(profileId))));
+    return manager;
+  }
+
+  function contextsOf(contexts: typeof walking[], remembered?: typeof walking) {
+    return {
+      contextsFor: vi.fn(async () => contexts),
+      rememberedChoice: vi.fn(async () => remembered)
+    };
+  }
+
+  it('delivers a message in the one context whose profile enables the plugin', async () => {
+    const seen: Array<{ scopeId: string; privateContext: unknown; clock: unknown }> = [];
+    const { currentScopeClockContext } = await import('../../../src/platform/governance/scopes/scopeClockContext');
+    const onMessage = vi.fn(async (event: { scopeId: string; privateContext?: unknown }) => {
+      seen.push({ scopeId: event.scopeId, privateContext: event.privateContext, clock: currentScopeClockContext(event.scopeId) });
+      return [];
+    });
+    const manager = profileManager({ 'events.plugin': ['p-g5'] });
+    const ask = vi.fn();
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('events.plugin', ['private.profile.message'], { onMessage })],
+      manager, actionExecutor: actionExecutorMock(),
+      privateContexts: contextsOf([walking, group5, helpdesk]), askPrivateContext: ask
+    });
+    await dispatcher.dispatchMessage({ message: privateMessage(), actorWid: 'user@c.us', isCommandLike: false, mentionsBot: false });
+    expect(ask).not.toHaveBeenCalled();
+    expect(seen).toEqual([{
+      scopeId: 'unit-walk',
+      privateContext: { source: 'COMMUNITY', unitId: 'unit-walk', botProfileId: 'p-g5', label: 'Walking club · Group 5' },
+      clock: expect.objectContaining({ scopeId: 'unit-walk', botProfileId: 'p-g5' })
+    }]);
+    expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith(expect.objectContaining({ scopeIds: ['p-g5'] }));
+  });
+
+  it('asks once for every waiting plugin when several contexts could answer, and delivers the answer', async () => {
+    const eventsMessage = vi.fn(async () => []);
+    const notesMessage = vi.fn(async () => []);
+    const ask = vi.fn(async () => undefined);
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('events.plugin', ['private.profile.message'], { onMessage: eventsMessage }),
+        plugin('notes.plugin', ['private.profile.message'], { onMessage: notesMessage }),
+        plugin('legacy.plugin', ['private.message'], { onMessage: vi.fn(async () => []) })
+      ],
+      manager: profileManager({ 'events.plugin': ['p-walk', 'p-g5'], 'notes.plugin': ['p-g5', 'p-help'], 'legacy.plugin': ['p-walk'] }),
+      actionExecutor: actionExecutorMock(),
+      privateContexts: contextsOf([walking, group5, helpdesk]), askPrivateContext: ask
+    });
+    await dispatcher.dispatchMessage({ message: privateMessage(), actorWid: 'user@c.us', isCommandLike: false, mentionsBot: false });
+    expect(eventsMessage).not.toHaveBeenCalled();
+    expect(notesMessage).not.toHaveBeenCalled();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({
+      pluginIds: ['events.plugin', 'notes.plugin'],
+      contexts: [walking, group5, helpdesk]
+    }));
+
+    await dispatcher.dispatchPrivateContextAnswer({ message: privateMessage(), actor: { wid: 'user@c.us', identityAddress: { identityId: 'identity-user' } } as never,
+      pluginIds: ['events.plugin', 'notes.plugin'], context: walking });
+    expect(eventsMessage).toHaveBeenCalledOnce();
+    expect(eventsMessage).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 'unit-walk', privateContext: expect.objectContaining({ botProfileId: 'p-walk' }) }));
+    expect(notesMessage).not.toHaveBeenCalled();
+  });
+
+  it('uses the remembered answer instead of asking', async () => {
+    const onMessage = vi.fn(async () => []);
+    const ask = vi.fn();
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('events.plugin', ['private.profile.message'], { onMessage })],
+      manager: profileManager({ 'events.plugin': ['p-walk', 'p-g5'] }), actionExecutor: actionExecutorMock(),
+      privateContexts: contextsOf([walking, group5], group5), askPrivateContext: ask
+    });
+    await dispatcher.dispatchMessage({ message: privateMessage(), actorWid: 'user@c.us', isCommandLike: false, mentionsBot: false });
+    expect(ask).not.toHaveBeenCalled();
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ privateContext: expect.objectContaining({ botProfileId: 'p-g5' }) }));
+  });
+
+  it('leaves a conversation a plugin has claimed with that plugin', async () => {
+    const claimed = vi.fn(async () => []);
+    const profileMessage = vi.fn(async () => []);
+    const contexts = contextsOf([walking]);
+    const dispatcher = dispatcherFor({
+      plugins: [
+        plugin('flow.plugin', ['private.message'], {
+          onMessage: claimed,
+          resolvePrivateMessageRoute: async () => ({ scopeId: 'direct:flow-1', privateChatId: 'user@c.us' })
+        }),
+        plugin('events.plugin', ['private.profile.message'], { onMessage: profileMessage })
+      ],
+      manager: profileManager({ 'events.plugin': ['p-walk'] }), actionExecutor: actionExecutorMock(),
+      privateContexts: contexts
+    });
+    await dispatcher.dispatchMessage({ message: privateMessage(), actorWid: 'user@c.us', isCommandLike: false, mentionsBot: false });
+    expect(claimed).toHaveBeenCalledOnce();
+    expect(profileMessage).not.toHaveBeenCalled();
+    expect(contexts.contextsFor).not.toHaveBeenCalled();
+  });
+});
+
 function dispatcherFor(input: {
   plugins: BotPlugin[];
   manager: ReturnType<typeof managerMock>;
@@ -1474,9 +1582,13 @@ function dispatcherFor(input: {
   getOperatorBots?: PluginGetOperatorBots | undefined;
   arrivalRequests?: ArrivalRequests | undefined;
   scopeResolver?: ReturnType<typeof scopeResolverMock> | undefined;
+  privateContexts?: ConstructorParameters<typeof PluginEventDispatcher>[0]['privateContexts'];
+  askPrivateContext?: ConstructorParameters<typeof PluginEventDispatcher>[0]['askPrivateContext'];
 }) {
   return new PluginEventDispatcher({
     ...(input.arrivalRequests ? { arrivalRequests: input.arrivalRequests } : {}),
+    ...(input.privateContexts ? { privateContexts: input.privateContexts } : {}),
+    ...(input.askPrivateContext ? { askPrivateContext: input.askPrivateContext } : {}),
     plugins: input.plugins,
     config: {} as never,
     pluginManager: input.manager as never,

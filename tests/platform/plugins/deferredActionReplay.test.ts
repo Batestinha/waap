@@ -12,6 +12,7 @@ function dispatcher(input: { installed?: boolean; enabled?: boolean; covered?: b
   const record = vi.fn(async () => undefined);
   const fake = {
     initialize: async () => undefined,
+    settings: { isEnabled: async () => input.enabled !== false },
     coveredGroup: async () => input.covered === false ? undefined : { groupId: 'group-1', groupWid: 'g@g.us', managementMode: 'MANAGE' },
     deps: {
       plugins: input.installed === false ? [] : [{ manifest: { pluginId: 'p' } }],

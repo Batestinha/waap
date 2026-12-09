@@ -28,6 +28,36 @@ const persistedReplySchema = z.object({
   messageId: z.string().min(1)
 });
 
+/** A message kept in a flow's state until the person answers. */
+export const persistedFlowMessageSchema = z.object({
+  id: z.string().min(1),
+  chatId: z.string().min(1),
+  authorWid: z.string().min(1),
+  senderWid: z.string().min(1),
+  senderDisplayName: z.string().optional(),
+  fromMe: z.boolean(),
+  timestamp: z.string().datetime(),
+  type: z.string().min(1),
+  body: z.string(),
+  hasMedia: z.boolean(),
+  media: z.object({
+    filename: z.string().optional(),
+    mimeType: z.string().optional(),
+    sizeBytes: z.number().nonnegative().optional(),
+    width: z.number().nonnegative().optional(),
+    height: z.number().nonnegative().optional(),
+    durationSeconds: z.number().nonnegative().optional()
+  }).optional(),
+  links: z.array(z.object({
+    raw: z.string(),
+    url: z.string(),
+    hostname: z.string().optional()
+  })),
+  replyTo: persistedReplySchema.optional(),
+  mentions: z.array(persistedMentionSchema),
+  context: z.enum(['private', 'group'])
+});
+
 const pendingSelectionSchema = z.object({
   commandBody: z.string().min(1),
   commandMentions: z.array(z.string().min(1)),
@@ -39,34 +69,7 @@ const pendingSelectionSchema = z.object({
     scopeId: z.string().min(1)
   })).min(2),
   actor: messageActorSchema,
-  message: z.object({
-    id: z.string().min(1),
-    chatId: z.string().min(1),
-    authorWid: z.string().min(1),
-    senderWid: z.string().min(1),
-    senderDisplayName: z.string().optional(),
-    fromMe: z.boolean(),
-    timestamp: z.string().datetime(),
-    type: z.string().min(1),
-    body: z.string(),
-    hasMedia: z.boolean(),
-    media: z.object({
-      filename: z.string().optional(),
-      mimeType: z.string().optional(),
-      sizeBytes: z.number().nonnegative().optional(),
-      width: z.number().nonnegative().optional(),
-      height: z.number().nonnegative().optional(),
-      durationSeconds: z.number().nonnegative().optional()
-    }).optional(),
-    links: z.array(z.object({
-      raw: z.string(),
-      url: z.string(),
-      hostname: z.string().optional()
-    })),
-    replyTo: persistedReplySchema.optional(),
-    mentions: z.array(persistedMentionSchema),
-    context: z.enum(['private', 'group'])
-  })
+  message: persistedFlowMessageSchema
 });
 
 type PendingSelection = z.infer<typeof pendingSelectionSchema>;
@@ -237,7 +240,7 @@ function commandInvocationName(command: ParsedCommand): string {
   ].filter((value): value is string => Boolean(value)).join(' ')}`;
 }
 
-function serializeMessage(message: NormalizedMessage): PendingSelection['message'] {
+export function serializeMessage(message: NormalizedMessage): z.infer<typeof persistedFlowMessageSchema> {
   return {
     id: message.id,
     chatId: message.chatId,
@@ -258,8 +261,9 @@ function serializeMessage(message: NormalizedMessage): PendingSelection['message
 }
 
 function restoreMessage(pending: PendingSelection): NormalizedMessage {
-  return {
-    ...pending.message,
-    timestamp: new Date(pending.message.timestamp)
-  };
+  return restoreFlowMessage(pending.message);
+}
+
+export function restoreFlowMessage(message: z.infer<typeof persistedFlowMessageSchema>): NormalizedMessage {
+  return { ...message, timestamp: new Date(message.timestamp) };
 }

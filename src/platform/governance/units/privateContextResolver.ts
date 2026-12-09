@@ -14,7 +14,7 @@ export interface PrivateContext {
   /** Stable while the context exists: what a remembered choice refers to. */
   key: string;
   source: PrivateContextSource;
-  /** The unit whose data the context uses; `direct:<identityId>` for a private-only profile. */
+  /** The unit whose data the context uses; `direct:person:<identityId>` for a private-only profile. */
   unitId: string;
   botProfileId: string;
   /** Readable: the group, "community · profile", or the profile's name. */
@@ -32,8 +32,9 @@ export interface PrivateContextChoiceInput {
 export const PRIVATE_CONTEXT_CHOICE_TTL_MS = 30 * 60_000;
 const CONTEXT_CACHE_MS = 60_000;
 
+/** The data unit of a person's private-only contexts; `direct:person:` keeps it apart from plugins' own `direct:` ids. */
 export function directUnitId(identityId: string): string {
-  return `direct:${identityId}`;
+  return `direct:person:${identityId}`;
 }
 
 /**

@@ -561,7 +561,8 @@ function permissionOverrideDb() {
           ...row,
           identity: identities.get(row.identityId),
           permission: permissionsById.get(row.permissionId),
-          scope: scopes.get(row.scopeId)
+          // Overrides belong to the unit with the Bot Profile's id.
+          unit: scopes.get(row.scopeId)
         })))
     },
     roleAssignment: {
