@@ -1465,7 +1465,8 @@ describe('PluginEventDispatcher private profile contexts (Bot Profiles v2)', () 
     return manager;
   }
 
-  function contextsOf(contexts: typeof walking[], remembered?: typeof walking) {
+  type Context = { key: string; source: 'GROUP' | 'COMMUNITY' | 'PRIVATE'; unitId: string; botProfileId: string; label: string };
+  function contextsOf(contexts: Context[], remembered?: Context) {
     return {
       contextsFor: vi.fn(async () => contexts),
       rememberedChoice: vi.fn(async () => remembered)

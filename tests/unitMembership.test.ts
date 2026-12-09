@@ -19,10 +19,10 @@ function fakeDb(input: { units: UnitRow[]; chats: UnitChatRow[]; actedIn?: strin
       upsert: async ({ where, create, update }: { where: { chatId: string }; create: UnitChatRow; update: Partial<UnitChatRow> }) => {
         const row = chats.find((chat) => chat.chatId === where.chatId);
         if (row) return Object.assign(row, update);
-        chats.push({ derivedByPluginId: null, ...create }); return create;
+        chats.push({ ...create, derivedByPluginId: create.derivedByPluginId ?? null }); return create;
       },
       delete: async ({ where }: { where: { chatId: string } }) => { chats.splice(chats.findIndex((chat) => chat.chatId === where.chatId), 1); },
-      create: async ({ data }: { data: UnitChatRow }) => { chats.push({ derivedByPluginId: null, ...data }); return data; }
+      create: async ({ data }: { data: UnitChatRow }) => { chats.push({ ...data, derivedByPluginId: data.derivedByPluginId ?? null }); return data; }
     },
     chatProfile: { findFirst: async ({ where }: { where: { group: { chatId: string } } }) => (input.actedIn ?? []).includes(where.group.chatId) ? { id: 'link' } : null },
     groupRegistry: { findFirst: async () => ({ displayName: 'Group 2', binding: { whatsAppAccountId: 'acc' } }) }
