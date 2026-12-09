@@ -5,6 +5,11 @@
  * stanzas before 12-09, and every sample response is decoded by the Baileys decoder. The Go test
  * proves the bridge sends the same stanzas and hands the runtime the same responses.
  *
+ * Baileys is gone: WABP removed @whiskeysockets/baileys on 12-09, after R1 moved its operations to
+ * whatsmeow. This generator was last run before that removal and needs the package (from 317a853cf or
+ * earlier) to run again. No tsconfig include or test runner picks it up; the fixtures it wrote stay
+ * committed and the Go test keeps reading them.
+ *
  * Run once while @whiskeysockets/baileys is installed:  npx tsx ops/parity/protocol-bridge-fixtures.mts
  * The output is committed; the test needs no Node or Baileys.
  */
