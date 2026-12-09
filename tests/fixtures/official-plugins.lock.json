@@ -97,6 +97,16 @@
       "tree": "41e6c7bd73c19860794de1af3adeb349f1b12606",
       "version": "0.7.1",
       "packageLockSha256": "539b9f2008218c1e701abfee8e8f5aa6223605cbaad66d1f30da0a65759af07d"
+    },
+    {
+      "pluginId": "official.integration-manager",
+      "directory": "integration-manager",
+      "repository": "https://github.com/Batestinha/wabp-plugin-integration-manager.git",
+      "commit": "0e275e632d4e4f8e050fe40b227dd14bee1d3636",
+      "tree": "ffc373af520391e28bee392a1c0e1d49643543ba",
+      "version": "1.8.0",
+      "packageLockSha256": "1538f555bf4bac66767f2efaa993c5b4f1e324f2f6e3475288d52639986660a6",
+      "sourceOnly": true
     }
   ]
 }
