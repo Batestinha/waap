@@ -20,8 +20,10 @@ describe.skipIf(!database || !archives)('Community administration release agains
     const dir = await mkdtemp(path.join(os.tmpdir(),'community-admin-release-'));
     const accountId = randomUUID(), scopeId = randomUUID(), binding = randomUUID(), identityId = randomUUID();
     const accounts = [{ accountId, databaseRoot: path.join(dir,'databases') }];
+    let owned = false;
     try {
       if (await db.whatsAppAccount.count() || await db.pluginInstallation.count()) throw new Error('Use an empty disposable database.');
+      owned = true;
       // The release ran on 11-25 against databases from before migration 20261125143000, which then forbade installed
       // predecessors (its rollback reinstalls them). Recreate that schema; the check comes back below to show that the
       // activated state is one the migration accepts, and again, unchecked, when the test ends.
@@ -111,6 +113,12 @@ describe.skipIf(!database || !archives)('Community administration release agains
       expect(await db.flowPrompt.findUniqueOrThrow({ where: { id: lockedPrompt.id } })).toEqual(lockedPrompt);
       expect((await db.flowSession.findUniqueOrThrow({where:{id:flow.id}})).flowType).toBe(flow.flowType);
     } finally {
+      // The database was empty: every installation and the account are this test's. Later suites in the same database
+      // read installed manifests (language pack revisions), and these fixture manifests have no message namespace.
+      if (owned) {
+        await db.pluginInstallation.deleteMany({}).catch(() => undefined);
+        await db.whatsAppAccount.delete({ where: { id: accountId } }).catch(() => undefined);
+      }
       await db.$executeRawUnsafe(`ALTER TABLE "PluginInstallation" ADD CONSTRAINT ${RETIRED_CHECK} ${RETIRED_CHECK_SQL} NOT VALID`).catch(() => undefined);
       await db.$disconnect(); await rm(dir,{ recursive:true,force:true });
     }
