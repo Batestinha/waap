@@ -346,7 +346,7 @@ export interface PluginManifest {
   aiTasks?: PluginAiTask[] | undefined;
   scopeClock?: ScopeClockMetadata | undefined;
   /**
-   * Core API 0.3.80: asks for queue priority. Work this plugin starts (hooks, jobs, actions, outbox messages) then skips
+   * Core API 0.3.79: asks for queue priority. Work this plugin starts (hooks, jobs, actions, outbox messages) then skips
    * the account's pace: it never waits for it, though it still counts against it and WhatsApp's rate-limit pause still
    * holds it. Nothing changes until an operator grants it to the plugin on an account (off by default). Meant for work
    * a person is waiting on right now, such as a sign-in code. `reason` tells the operator why (shown next to the switch).
