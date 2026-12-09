@@ -270,17 +270,21 @@ describe('PrivateMessageSafety', () => {
     await expect(known('p@s.whatsapp.net')).resolves.toBe(true);
     await expect(archivedPrivateContactLookup({ waMessage: { findFirst } }, 'binding-1')('p@s.whatsapp.net')).resolves.toBe(false);
     const store = new MemoryPrivateMessageSafetyStore();
+    let now = T0;
     const guard = new PrivateMessageSafety({ accountId: 'account-1', store, policy: () => policy, isKnownContact: known, chatAliases: aliasesOf,
-      now: () => T0, sleep: async () => undefined, random: () => 0 });
+      now: () => now, sleep: async (ms) => { now += ms; }, random: () => 0 });
     await expect(guard.admit('p@s.whatsapp.net')).resolves.toBe('contact');
+    // A contact only waits out the spacing (the clock moves with the wait).
     await expect(guard.admit('p@s.whatsapp.net')).resolves.toBe('contact');
+    expect(now).toBe(T0 + policy.privateSpacingMs);
   });
 
   it('keeps one count for a new person across their addresses, and the crew reads it the same way', async () => {
     const store = new MemoryPrivateMessageSafetyStore();
     const aliasesOf = async () => ['n@s.whatsapp.net', 'n@lid'];
+    let now = T0;
     const guard = new PrivateMessageSafety({ accountId: 'account-1', store, policy: () => policy, isKnownContact: async () => false, chatAliases: aliasesOf,
-      now: () => T0, sleep: async () => undefined, random: () => 0 });
+      now: () => now, sleep: async (ms) => { now += ms; }, random: () => 0 });
     await expect(guard.admit('n@s.whatsapp.net')).resolves.toBe('first-contact');
     await expect(guard.admit('n@lid')).rejects.toMatchObject({ reason: 'awaiting-reply' });
     await expect(peekUnanswered({ store, accountId: 'account-1', chatId: 'n@lid', now: T0, aliases: ['n@s.whatsapp.net', 'n@lid'] })).resolves.toBe(1);
