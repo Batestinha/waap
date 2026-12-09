@@ -2203,6 +2203,41 @@ describe('WhatsmeowRpcAdapter', () => {
       });
     });
 
+    it('moves the Baileys ledger into the daemon once the account is ready, unless the daemon holds one', async () => {
+      const legacyDirectory = await mkdtemp(path.join(os.tmpdir(), 'wabp-legacy-ledger-'));
+      try {
+        const legacy = fileCommunityMutationLedgerStore(() => path.join(legacyDirectory, COMMUNITY_MUTATION_LEDGER_FILENAME));
+        const document = { version: 1, entries: [] };
+        await legacy.save(document as never, () => undefined);
+        const ready = (adapter: WhatsmeowRpcAdapter) => (adapter as unknown as {
+          handleEvent(event: unknown): Promise<void>;
+        }).handleEvent({ type: 'ready', at: new Date().toISOString(), botWid: '351900000009:4@s.whatsapp.net' });
+
+        const daemon = fakeProtocolDaemon({ answer: () => { throw new Error('no IQ expected'); } });
+        const adapter = adapterWith(daemon, { legacyCommunityLedgerDirectory: legacyDirectory });
+        await ready(adapter);
+        await vi.waitFor(() => expect(daemon.ledgerWrites).toHaveLength(1));
+        expect(JSON.parse(daemon.ledgerWrites[0]!)).toEqual(document);
+        await ready(adapter);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(daemon.ledgerWrites).toHaveLength(1);
+        // The Baileys file stays as it was.
+        await expect(legacy.load()).resolves.toEqual(document);
+
+        const holding = fakeProtocolDaemon({
+          answer: () => { throw new Error('no IQ expected'); },
+          ledgerPayload: JSON.stringify({ version: 1, entries: [] })
+        });
+        const second = adapterWith(holding, { legacyCommunityLedgerDirectory: legacyDirectory });
+        await ready(second);
+        await vi.waitFor(() => expect(holding.calls).toContain('GET /v1/community-mutation-ledger'));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(holding.ledgerWrites).toEqual([]);
+      } finally {
+        await rm(legacyDirectory, { recursive: true, force: true });
+      }
+    });
+
     it('reads the former provider ledger until the daemon holds one, then keeps it in the daemon', async () => {
       const legacyDirectory = await mkdtemp(path.join(os.tmpdir(), 'wabp-legacy-ledger-'));
       try {

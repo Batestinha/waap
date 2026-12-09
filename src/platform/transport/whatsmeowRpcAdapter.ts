@@ -19,6 +19,7 @@ import { CommunityOperations } from './protocol/communityOperations';
 import {
   COMMUNITY_MUTATION_LEDGER_FILENAME,
   daemonCommunityMutationLedgerStore,
+  type DaemonCommunityMutationLedgerStore,
   fileCommunityMutationLedgerStore
 } from './protocol/communityLedgerStores';
 import { createBridgeProtocolSocket, type BridgeIqResponse } from './protocol/bridgeProtocolSocket';
@@ -487,6 +488,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private sessionGeneration = 0;
   private protocolSocketState: { generation: number; socket: ProtocolSocket } | undefined;
   private readonly readyWaiters = new Set<() => void>();
+  private communityLedgerStore!: DaemonCommunityMutationLedgerStore;
+  private readonly adoptsLegacyCommunityLedger: boolean;
+  private legacyCommunityLedgerAdopted = false;
   private readonly identityAddresses: WhatsmeowRpcAdapterOptions['identityAddresses'];
   private readonly community: CommunityOperations;
   private readonly groupHistoryMutations: NativeGroupMutationPacer;
@@ -513,6 +517,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     this.groupHistoryMutations = nativeGroupMutations;
     this.readArchivedGroupHistory = options.readArchivedGroupHistory;
     const legacyLedgerDirectory = options.legacyCommunityLedgerDirectory ?? config.WA_BAILEYS_AUTH_PATH ?? '';
+    this.adoptsLegacyCommunityLedger = Boolean(legacyLedgerDirectory);
     this.community = new CommunityOperations({
       providerId: 'whatsmeow',
       lifecycleGeneration: () => this.sessionGeneration,
@@ -528,7 +533,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       rememberGroups: () => undefined,
       runNativeGroupMutation: (operation) => nativeGroupMutations.run(operation),
       readTrustedContactPrivacyToken: (_socket, evidence) => this.readTrustedContactPrivacyToken(evidence),
-      ledgerStore: daemonCommunityMutationLedgerStore({
+      ledgerStore: this.communityLedgerStore = daemonCommunityMutationLedgerStore({
         read: async () => {
           const response = await this.request<{ payload?: string | null }>('GET', '/v1/community-mutation-ledger');
           return typeof response.payload === 'string' ? response.payload : undefined;
@@ -2862,6 +2867,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     if (!botWid || this.emittedReadyWid === botWid) {
       return;
     }
+    this.adoptLegacyCommunityLedger();
     this.emittedReadyWid = botWid;
     const cleanDisplayName = displayName?.trim();
     if (cleanDisplayName) {
@@ -2869,6 +2875,26 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     } else {
       await this.handlers.onReady?.(botWid);
     }
+  }
+
+  /**
+   * Once per adapter, with the account logged in: the daemon takes over the ledger Baileys kept in its auth
+   * folder (when it holds none), so the ledger outlives that folder. Best effort; a failure retries on the
+   * next ready session.
+   */
+  private adoptLegacyCommunityLedger(): void {
+    if (!this.adoptsLegacyCommunityLedger || this.legacyCommunityLedgerAdopted) {
+      return;
+    }
+    this.legacyCommunityLedgerAdopted = true;
+    void this.community.runLedgerStep(() => this.communityLedgerStore.adoptLegacy()).then((adopted) => {
+      if (adopted) {
+        logger.info('The whatsmeow daemon now keeps the community mutation ledger Baileys kept on disk');
+      }
+    }, (error: unknown) => {
+      this.legacyCommunityLedgerAdopted = false;
+      logger.warn({ error: errorMessage(error) }, 'Could not move the Baileys community mutation ledger into the whatsmeow daemon');
+    });
   }
 
   private async emitPairingCode(code: string): Promise<void> {

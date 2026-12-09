@@ -28,16 +28,25 @@ export function fileCommunityMutationLedgerStore(path: () => string): CommunityM
   };
 }
 
+/** The daemon's ledger store; it can also move the former provider's ledger in for good. */
+export interface DaemonCommunityMutationLedgerStore extends CommunityMutationLedgerStore {
+  /**
+   * When the former provider kept a ledger on disk and the daemon holds none, copy it into the daemon,
+   * so the daemon keeps it once that provider's folder is gone. Returns whether it copied one.
+   */
+  adoptLegacy(): Promise<boolean>;
+}
+
 /**
  * The ledger the whatsmeow daemon keeps for the logged-in account. Until the daemon holds one, the
  * ledger the former provider kept on disk for the same account is read, so a mutation it already
- * sent is never sent a second time; the first save moves it into the daemon.
+ * sent is never sent a second time; the first save (or adoptLegacy) moves it into the daemon.
  */
 export function daemonCommunityMutationLedgerStore(options: {
   read(): Promise<string | undefined>;
   write(payload: string): Promise<void>;
   legacy?: CommunityMutationLedgerStore | undefined;
-}): CommunityMutationLedgerStore {
+}): DaemonCommunityMutationLedgerStore {
   return {
     async load() {
       const payload = await options.read();
@@ -50,6 +59,14 @@ export function daemonCommunityMutationLedgerStore(options: {
       const payload = JSON.stringify(document);
       beforeCommit();
       await options.write(payload);
+    },
+    async adoptLegacy() {
+      const document = options.legacy ? await options.legacy.load() : undefined;
+      if (document === undefined || (await options.read()) !== undefined) {
+        return false;
+      }
+      await options.write(JSON.stringify(document));
+      return true;
     }
   };
 }

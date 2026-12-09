@@ -171,6 +171,17 @@ export class CommunityOperations {
     this.communityMutationLedger = undefined;
   }
 
+  /** Runs `step` after the queued community mutations and before later ones; the ledger is reloaded afterwards. */
+  runLedgerStep<T>(step: () => Promise<T>): Promise<T> {
+    return this.serializeCommunityMutation(async () => {
+      try {
+        return await step();
+      } finally {
+        this.communityMutationLedger = undefined;
+      }
+    });
+  }
+
   /**
    * The account's pairing ends or begins afresh: store an empty ledger and forget the cache. The
    * ledger belongs to the pairing (Baileys kept it inside its auth folder, which an unpair or a new
