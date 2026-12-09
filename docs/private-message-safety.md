@@ -108,6 +108,12 @@ operations only, and on 12-08 an account was rate-limited again right after it. 
 the stop doesn't hold: it asks nothing of anyone and receives, and holding it would leave the account deaf.
 It keeps its own pace. The 6-hour pause for new people after a private-message rate limit stays as well.
 
+**WhatsApp's time-lock.** When WhatsApp refuses a send with 463 (the account messaged too many people who never
+wrote), the daemon reports it as `reachout_timelock` and the message counts as not sent. People who never wrote then
+wait: until the end WhatsApp gives in its time-lock notice (`NotifyAccountReachoutTimelock`, which the daemon passes
+on), or like a rate limit (6 hours, doubling) when it gives none. A notice that the lock is over changes nothing, and
+the pause runs out on its own. People who wrote are not held.
+
 **Priority, not exceptions.** User, 2026-12-09: "formalize exemption by giving the queue priority rules".
 Every call runs at a tier (`pace.ts`):
 - **critical**: system work that must not wait (the host's login codes and their explanation) and plugins an

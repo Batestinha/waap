@@ -1,3 +1,4 @@
+import { isReachoutTimelockError } from '../../src/platform/transport/privateMessageSafety';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -152,6 +153,27 @@ describe('WhatsmeowRpcAdapter', () => {
     await expect(adapter.getGroupMetadataSnapshot('missing@g.us')).rejects.toBeInstanceOf(
       TransportGroupNotFoundError
     );
+  });
+
+  it('reports WhatsApp\'s 463 time-lock on a send as not sent, marked for the pace gate', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
+      JSON.stringify({ code: 'reachout_timelock', message: 'server returned error 463' }),
+      { status: 403, headers: { 'content-type': 'application/json' } }
+    ));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const error = await adapter.sendText('stranger@lid', 'hello').catch((failure: unknown) => failure);
+    // Not sent (safe to retry later); the daemon's code stays in the cause chain, where the pace gate looks.
+    expect(error).toMatchObject({ certainty: 'not_sent' });
+    expect(isReachoutTimelockError(error)).toBe(true);
+  });
+
+  it('passes WhatsApp\'s time-lock notice on, with its end', async () => {
+    const locks: unknown[] = [];
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>(), onReachoutTimelock: (lock) => { locks.push(lock); } });
+    const handle = (adapter as unknown as { handleEvent(event: unknown): Promise<unknown> }).handleEvent.bind(adapter);
+    await handle({ type: 'reachout_timelock', at: '2026-12-09T19:00:00Z', reachoutTimelock: { active: true, endsAt: '2026-12-10T06:00:00Z' } });
+    await handle({ type: 'reachout_timelock', at: '2026-12-09T19:00:00Z', reachoutTimelock: { active: false } });
+    expect(locks).toEqual([{ active: true, endsAt: Date.parse('2026-12-10T06:00:00Z') }, { active: false }]);
   });
 
   it('bounds whatsmeow health requests to two seconds', async () => {

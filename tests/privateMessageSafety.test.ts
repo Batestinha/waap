@@ -311,6 +311,18 @@ describe('PrivateMessageSafety', () => {
     await expect(aliasesOf('group@g.us')).resolves.toEqual(['group@g.us']);
   });
 
+  it('holds people who never wrote until WhatsApp\'s time-lock ends, and keeps people who wrote going', async () => {
+    const { guard, advance } = safety({ known: ['friend@lid'] });
+    await guard.noteReachoutTimelock({ active: true, endsAt: T0 + 2 * 60 * MINUTE });
+    await expect(guard.admit('stranger@lid')).rejects.toMatchObject({ reason: 'throttle-pause', retryAt: new Date(T0 + 2 * 60 * MINUTE) });
+    await expect(guard.admit('friend@lid')).resolves.toBe('contact');
+    // "Released" changes nothing; the pause runs out at the end WhatsApp gave.
+    await guard.noteReachoutTimelock({ active: false });
+    await expect(guard.admit('stranger@lid')).rejects.toMatchObject({ reason: 'throttle-pause' });
+    advance(2 * 60 * MINUTE);
+    await expect(guard.admit('stranger@lid')).resolves.toBe('first-contact');
+  });
+
   it('knows a recent command requester, who still counts as a new person', async () => {
     const { guard } = safety();
     await guard.markRequester('r@lid');

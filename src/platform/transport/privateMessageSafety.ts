@@ -832,6 +832,25 @@ export class PrivateMessageSafety {
       .catch((failure: unknown) => this.options.logger?.warn({ error: failure }, 'Could not record a private message throttle'));
   }
 
+  /**
+   * WhatsApp time-locked the account for messaging people who never wrote (a 463 on a send, or its notice): people
+   * who never wrote wait until the lock ends. Without a known end it counts as a throttle (6 hours, doubling). A
+   * notice that the lock is over changes nothing: the pause runs out on its own.
+   */
+  async noteReachoutTimelock(lock: ReachoutTimelock): Promise<void> {
+    if (!lock.active) return;
+    const policy = validatePrivateMessageSafetyPolicy({ ...await this.options.policy() });
+    const now = this.now();
+    await this.options.store.update(this.options.accountId, (state) => ({
+      state: lock.endsAt !== undefined && lock.endsAt > now
+        ? { ...state, pauseUntil: Math.max(state.pauseUntil ?? 0, lock.endsAt) }
+        : notePrivateThrottle(state, now, policy),
+      result: undefined
+    }))
+      .then(() => this.options.logger?.warn({ endsAt: lock.endsAt }, 'WhatsApp time-locked messages to new people; people who never wrote are paused'))
+      .catch((failure: unknown) => this.options.logger?.warn({ error: failure }, 'Could not record a WhatsApp time-lock'));
+  }
+
   /** The person invoked a command or the assistant: the bot may answer them privately for a while. */
   async markRequester(chatId: string | undefined): Promise<void> {
     if (!chatId || !privateSendTargetChatId('sendText', [chatId])) return;
@@ -861,6 +880,22 @@ export class PrivateMessageSafety {
     }
     return known;
   }
+}
+
+/** WhatsApp's time-lock on messaging people who never wrote (error 463, or its notice). `endsAt` in ms, when known. */
+export interface ReachoutTimelock {
+  active: boolean;
+  endsAt?: number | undefined;
+}
+
+/** A send WhatsApp refused with 463: the account is time-locked for messaging people who never wrote. */
+export function isReachoutTimelockError(error: unknown): boolean {
+  for (let current = error, depth = 0; current && typeof current === 'object' && depth < 5; depth += 1) {
+    const record = current as { code?: unknown; cause?: unknown };
+    if (record.code === 'reachout_timelock') return true;
+    current = record.cause;
+  }
+  return false;
 }
 
 let activePrivateMessageSafety: PrivateMessageSafety | undefined;

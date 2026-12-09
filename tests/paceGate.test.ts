@@ -20,7 +20,7 @@ import {
   PrivateMessageSafety,
   hostAuthenticationCodeSend
 } from '../src/platform/transport/privateMessageSafety';
-import { TransportRateLimitError } from '../src/platform/transport/transportErrors';
+import { TransportDeliveryError, TransportRateLimitError } from '../src/platform/transport/transportErrors';
 import { MockTransportAdapter } from './support/transportTypes';
 import { createTestPacedTransport } from './support/pacedTransport';
 import { testGroupControlPolicy } from './support/groupControlGovernor';
@@ -262,5 +262,22 @@ describe('pace gate: defaults', () => {
       baseCooldownMs: 5 * MINUTE, maxCooldownMs: 60 * MINUTE, strikeResetAfterMs: 60 * MINUTE,
       mediaIntervalMs: 2_000, mediaBurst: 10, receiptIntervalMs: 2_000, receiptBurst: 20, presenceIntervalMs: 2_000, presenceBurst: 10
     });
+  });
+});
+
+describe('pace gate: WhatsApp time-locks messages to new people', () => {
+  it('pauses people who never wrote after a 463, and keeps sending to people who did', async () => {
+    const { transport, adapter, now } = harness({}, { known: false });
+    const extra = adapter as unknown as { sendText: (...args: unknown[]) => Promise<unknown> };
+    const original = extra.sendText.bind(adapter);
+    extra.sendText = async () => {
+      throw new TransportDeliveryError('server returned error 463', 'not_sent', 'delivery_rejected', { cause: { code: 'reachout_timelock' } });
+    };
+    await expect(transport.sendText('first@lid', 'hello')).rejects.toBeInstanceOf(TransportDeliveryError);
+    extra.sendText = original;
+    // Six hours (no end given): someone new is held well past the inline wait.
+    await expect(transport.sendText('second@lid', 'hello')).rejects.toMatchObject({ reason: 'throttle-pause' });
+    const held = await transport.sendText('second@lid', 'hello').catch((error: { retryAt?: Date }) => error.retryAt);
+    expect((held as Date).getTime() - now()).toBeGreaterThanOrEqual(5 * 60 * MINUTE);
   });
 });

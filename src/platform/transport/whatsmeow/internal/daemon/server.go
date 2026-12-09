@@ -3262,6 +3262,8 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.HistorySync:
 		s.storeHistorySync(event)
 		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})
+	case *events.NotifyAccountReachoutTimelock:
+		s.publish(rpc.Event{Type: "reachout_timelock", ReachoutTimelock: reachoutTimelockEvent(event)})
 	case *events.GroupInfo:
 		s.observeGroupDepartures(event)
 		s.observeGroupHistoryInfo(event)
@@ -3361,10 +3363,38 @@ func writeCodedError(w http.ResponseWriter, status int, code string, message str
 }
 
 func writeProviderError(w http.ResponseWriter, err error) {
+	if writeReachoutTimelockError(w, err) {
+		return
+	}
 	if writeRateOverLimitError(w, err) {
 		return
 	}
 	writeError(w, http.StatusInternalServerError, err.Error())
+}
+
+// reachoutTimelockErrorPattern is how whatsmeow reports WhatsApp's 463 on a send ("server returned error 463"): the
+// account is time-locked for messaging people who never wrote to it.
+var reachoutTimelockErrorPattern = regexp.MustCompile(regexp.QuoteMeta(whatsmeow.ErrServerReturnedError.Error()) + ` 463\b`)
+
+func isReachoutTimelockError(err error) bool {
+	return err != nil && errors.Is(err, whatsmeow.ErrServerReturnedError) && reachoutTimelockErrorPattern.MatchString(err.Error())
+}
+
+// writeReachoutTimelockError reports a 463 as its own code, so WABP stops messaging new people until the lock ends.
+func writeReachoutTimelockError(w http.ResponseWriter, err error) bool {
+	if !isReachoutTimelockError(err) {
+		return false
+	}
+	writeCodedError(w, http.StatusForbidden, "reachout_timelock", err.Error())
+	return true
+}
+
+func reachoutTimelockEvent(event *events.NotifyAccountReachoutTimelock) *rpc.ReachoutTimelock {
+	lock := &rpc.ReachoutTimelock{Active: event.IsActive, EnforcementType: event.EnforcementType}
+	if !event.TimeEnforcementEnds.IsZero() {
+		lock.EndsAt = event.TimeEnforcementEnds.UTC().Format(time.RFC3339)
+	}
+	return lock
 }
 
 func writeRateOverLimitError(w http.ResponseWriter, err error) bool {
@@ -3610,6 +3640,9 @@ func groupSendRefusal(err error) (status int, code string, ok bool) {
 // writeSendError reports a failed send or message operation: not sent when its group is gone (groupSendRefusal),
 // otherwise a 500 whose outcome stays unknown, as before.
 func writeSendError(w http.ResponseWriter, err error) {
+	if writeReachoutTimelockError(w, err) {
+		return
+	}
 	if status, code, ok := groupSendRefusal(err); ok {
 		writeCodedError(w, status, code, err.Error())
 		return
