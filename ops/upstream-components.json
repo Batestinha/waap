@@ -24,7 +24,6 @@
     "chromium": { "kind": "pinned", "title": "Chromium, driven through Puppeteer", "packages": ["puppeteer"] },
     "whatsapp-web.js": { "kind": "pinned", "title": "whatsapp-web.js", "packages": ["whatsapp-web.js"] },
     "wa-js": { "kind": "pinned", "title": "WPPConnect WA-JS", "packages": ["@wppconnect/wa-js"] },
-    "baileys": { "kind": "pinned", "title": "Baileys", "packages": ["@whiskeysockets/baileys"] },
     "whatsmeow": { "kind": "pinned", "title": "whatsmeow (vendored Go module)" },
     "meta-cloud-flows": { "kind": "live", "title": "Meta WhatsApp Business Platform Flows", "hosts": ["graph.facebook.com"] },
     "cloudflare-turn": { "kind": "live", "title": "Cloudflare Realtime TURN", "hosts": ["rtc.live.cloudflare.com"] },
@@ -139,9 +138,8 @@
     {
       "id": "transport-adapters",
       "title": "Adapters from each WhatsApp library to the transport contract",
-      "upstreams": ["whatsapp-web", "whatsapp-protocol", "chromium", "whatsapp-web.js", "wa-js", "baileys", "whatsmeow"],
+      "upstreams": ["whatsapp-web", "whatsapp-protocol", "chromium", "whatsapp-web.js", "wa-js", "whatsmeow"],
       "paths": [
-        "src/platform/transport/baileys*.ts",
         "src/platform/transport/{whatsappWebVersion,whatsappWebNormalizer,clientFactory,whatsmeowRpcAdapter}.ts",
         "src/platform/webCompatibility/publishedWebBuild.ts"
       ],
@@ -152,19 +150,6 @@
       "rollback": "Previous WABP release.",
       "repairPaths": ["src/platform/transport/[a-zA-Z0-9]+\\.ts"],
       "repairSuites": ["WhatsApp transport adapters"]
-    },
-    {
-      "id": "baileys",
-      "title": "Patches to Baileys",
-      "upstreams": ["baileys", "whatsapp-protocol"],
-      "paths": ["patches/@whiskeysockets+baileys+*.patch", "ops/dependencies/baileys-regression.test.mjs"],
-      "contract": "The patched package, used only by transport-adapters.",
-      "offlineSuites": ["Baileys patches"],
-      "liveTests": [],
-      "release": "core",
-      "rollback": "Previous WABP release.",
-      "repairPaths": ["patches/@whiskeysockets\\+baileys\\+[\\w.+-]+\\.patch"],
-      "repairSuites": ["Baileys patches"]
     },
     {
       "id": "whatsapp-web-js",

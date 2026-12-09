@@ -50,7 +50,7 @@ test('core files that stay in core belong to no component', () => {
     assert.deepEqual(ids(`src/platform/${file}`), [], file);
   }
   assert.deepEqual(ids('src/platform/operatorConsole/whatsappWebCompact.ts'), ['web-viewer']);
-  assert.deepEqual(ids('src/platform/transport/baileysAdapter.ts'), ['transport-adapters']);
+  assert.deepEqual(ids('src/platform/transport/whatsmeowRpcAdapter.ts'), ['transport-adapters']);
 });
 
 test('new upstream uses outside a component are counted', () => {

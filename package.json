@@ -67,8 +67,7 @@
     "contracts:verify": "node scripts/verify-vendored-contracts.mjs",
     "test:member-packages": "tsx scripts/verify-member-service-packages.ts",
     "test:fixtures": "node scripts/prepare-official-plugin-tests.mjs",
-    "postinstall": "patch-package --error-on-fail && npm run deps:verify:baileys && npm run deps:verify:whatsapp-web",
-    "deps:verify:baileys": "node --test ops/dependencies/baileys-regression.test.mjs",
+    "postinstall": "patch-package --error-on-fail && npm run deps:verify:whatsapp-web",
     "deps:verify:whatsapp-web": "node --test ops/dependencies/whatsapp-web-regression.test.mjs",
     "plugins:workspace-cutover": "node dist/src/tools/workspacePluginCutover.js"
   },
@@ -93,7 +92,6 @@
     "@topomare/archive-ui": "file:vendor/topomare/topomare-archive-ui-0.1.19.605ea6c81982.tgz",
     "@topomare/contracts": "file:vendor/topomare/topomare-contracts-0.1.0-wabp.e6616d6.tgz",
     "@wabp/plugin-module-loader": "file:packages/plugin-module-loader",
-    "@whiskeysockets/baileys": "7.0.0-rc14",
     "@wppconnect/wa-js": "4.8.6",
     "ajv": "8.20.0",
     "antd": "^5.29.3",

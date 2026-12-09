@@ -19,7 +19,6 @@ updates:
         update-types: [minor, patch]
     ignore:
       # The transport release job qualifies patched packages against upstream.
-      - dependency-name: '@whiskeysockets/baileys'
       - dependency-name: 'whatsapp-web.js'
       - dependency-name: '@topomare/*'
       - dependency-name: '@wabp/*'

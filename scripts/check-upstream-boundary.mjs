@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Core code that depends on an upstream (WhatsApp Web, Chromium, Baileys, a provider API, ...) belongs to a
+// Core code that depends on an upstream (WhatsApp Web, Chromium, whatsmeow, a provider API, ...) belongs to a
 // component declared in ops/upstream-components.json. This check is a ratchet: it fails when core code outside
 // such a component starts using an upstream, or calls a host the registry does not know.
 // Plugins (src/plugins) are developed independently and are not scanned. See docs/upstream-components.md.
