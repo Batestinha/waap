@@ -1174,6 +1174,9 @@ select {
 .structured-timeline-group-head { margin-bottom: 8px; }
 .structured-timeline-group-head > h5.ant-typography { margin: 0; }
 
+/* A rule of the plugin's own on a step (rowRole.condition): same place as the operator's condition, quieter. */
+.structured-branch.is-built-in { color: var(--m-text-muted); font-style: italic; }
+
 /* What starts a stage, on the thread before it. */
 .structured-stage-when {
   display: flex;

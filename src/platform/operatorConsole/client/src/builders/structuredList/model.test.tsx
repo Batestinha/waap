@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseStructuredListLayout, type StructuredListLayout } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import {
   applyRemoval, capabilityKey, draftIssues, fieldSites, findUses, followIdFrom, listPermissions, locateIssues, newRow, removalFor,
-  rowRoleEligible, rowRoleFields, sampleContext, setRowRole, siteLabel, stepStates, structureSignature, summaryBadges,
+  roleConditions, rowRoleEligible, rowRoleFields, sampleContext, setRowRole, siteLabel, stepStates, structureSignature, summaryBadges,
   type Capabilities, type Item, type VariableSetOffer
 } from './model';
 
@@ -129,6 +129,23 @@ describe('the sample event and branches', () => {
     expect(steps('Boulder').map((step) => step.skipped)).toEqual([false, false, true, true]);
     expect(steps('Hike').map((step) => step.skipped)).toEqual([false, false, false, false]);
     expect(steps('Boulder')[2]!.description).toBe('Que tipo de evento? is Caminhada OR Que tipo de evento? is Viagem');
+  });
+
+  it('applies the plugin\'s own rule to the row holding a role, and to no other row (Core API 0.3.76)', () => {
+    const fields = [{ path: 'startsAtDateQuestionKey', label: 'Date question', kind: 'select' as const,
+      optionsFrom: { list: 'questions', value: 'key', label: 'prompt', where: { path: 'type', values: ['date'] } },
+      rowRole: { label: "Gives the event's date", condition: 'spanKind == "day_trip"' } }];
+    const item = profile();
+    const rows = item.questions as Item[];
+    expect(rows.map((row) => roleConditions(fields, 'questions', item, row).length)).toEqual([0, 1, 0, 0]);
+    const span = { token: 'spanKind', label: 'Event length', valueType: 'enum' as const, options: [{ value: 'day_trip', label: 'Day trip' }, { value: 'multi_day', label: 'Several days' }] };
+    const questionItem = layout.view.kind === 'timeline' ? layout.view.stages[1]!.fields[0]!.item : undefined;
+    const steps = (value: string) => stepStates(rows, questionItem, [...variables(), span], { style: { value: 'Hike', available: true }, spanKind: { value, available: true } },
+      (row) => roleConditions(fields, 'questions', item, row));
+    expect(steps('day_trip').map((step) => step.skipped)).toEqual([false, false, false, false]);
+    expect(steps('multi_day').map((step) => step.skipped)).toEqual([false, true, false, false]);
+    expect(steps('multi_day')[1]!.builtIn).toEqual([{ label: "Gives the event's date", condition: 'spanKind == "day_trip"', holds: false }]);
+    expect(steps('multi_day')[1]!.condition).toBe('');
   });
 
   it('shows choices by label and leaves unavailable answers empty', () => {

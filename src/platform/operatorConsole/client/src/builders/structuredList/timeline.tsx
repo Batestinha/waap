@@ -9,7 +9,7 @@ import { TemplateComparisonValue } from '../../components/TemplatePredicateInput
 import { TemplateSampleContext } from '../../components/ValueTemplateBuilder';
 import { ConfiguredTextContext } from '../../components/ConfiguredTextContext';
 import {
-  capabilityKey, defaultSampleValue, followIdFrom, newRow, predicateTokens, renderSample, rowRoleFields, sampleContext, stageVisible, stepStates, summaryBadges,
+  capabilityKey, defaultSampleValue, followIdFrom, newRow, predicateTokens, renderSample, roleConditions, rowRoleFields, sampleContext, stageVisible, stepStates, summaryBadges,
   textDefinition, withVariableSets, type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path, type SampleEvent, type VariableSetOffer
 } from './model';
 import { FieldGroup, RowRoleSwitches, type FieldProps, type RemoveRowRequest } from './fields';
@@ -189,7 +189,8 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
   const stageIssues = props.issues.filter((issue) => issue.site?.group === stage.id && issue.site.step === undefined).length;
   const list = stepItem(stage);
   const rows = stage.steps ? asRows(structuredGet(props.item, stage.steps.list)) : [];
-  const states = list ? stepStates(rows, list, props.variables, props.sample) : [];
+  const states = list ? stepStates(rows, list, props.variables, props.sample,
+    (row) => roleConditions(stage.fields, stage.steps!.list, props.item, row)) : [];
   const conditionPath = list?.fields.find((field) => field.kind === 'condition')?.path;
   const ownVariable = list?.provides && 'variable' in list.provides ? list.provides.variable : undefined;
   const insert = (index: number) => {
@@ -232,6 +233,8 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
             </div>
             {state.condition ? <div className="structured-branch"><GitBranch size={14} />
               <span>{state.invalid ? 'Only when … (the condition needs attention)' : `Only when ${props.describeCondition(state.condition, conditionVariables) ?? state.description ?? state.condition}`}</span></div> : null}
+            {(state.builtIn ?? []).map((rule) => <div key={rule.label} className="structured-branch is-built-in" title={`${rule.label}: a rule of the plugin's own`}><Lock size={14} />
+              <span>{`Only when ${props.describeCondition(rule.condition, conditionVariables) ?? rule.condition}`}</span></div>)}
             {state.skipped ? <div className="structured-branch is-skipped"><SkipForward size={14} /><span>Skipped for this sample event</span></div> : null}
             <PreviewBlocks blocks={stage.steps!.preview} source={previewSource(row, rowBase, props.capabilities, props.variables, props.sample, token, variableSets)} />
           </div>
@@ -277,7 +280,9 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
             onClick={() => props.removeRow({ listPath: listPath.split('.'), index: step, row, item: list, parentRow: props.item, listName: listPath })}>Remove</Button>
         </Space>
       </div>
-      <RowRoleSwitches fields={rowRoleFields(stage.fields, listPath)} item={props.item} row={row} onChange={props.onChange} />
+      <RowRoleSwitches fields={rowRoleFields(stage.fields, listPath)} item={props.item} row={row} onChange={props.onChange}
+        variables={(() => { const conditionPath = list.fields.find((field) => field.kind === 'condition')?.path;
+          return conditionPath ? props.capabilities.get(capabilityKey([props.configPath, props.itemIndex, ...listPath.split('.'), step, ...conditionPath.split('.')]))?.variables : undefined; })()} />
       <FieldGroup {...fieldProps} value={row} saved={Boolean(savedRow)} savedItem={savedRow} ownerItem={list} parentRow={props.item}
         textPath={[props.configPath, props.itemIndex, ...listPath.split('.'), step]} parentIds={[...fieldProps.parentIds, rowId]}
         fields={list.fields} onChange={(next) => {

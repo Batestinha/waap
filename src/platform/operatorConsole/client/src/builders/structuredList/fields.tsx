@@ -313,15 +313,21 @@ export function ListEditor(props: FieldProps & { item: StructuredItem }): ReactE
 }
 
 /** v2 rowRole: "This answer gives the event's date" on a row; one row holds the role, the stage's select says which. */
-export function RowRoleSwitches(props: { fields: readonly StructuredField[]; item: Item; row: Item; onChange(next: Item): void }): ReactElement | null {
+export function RowRoleSwitches(props: { fields: readonly StructuredField[]; item: Item; row: Item; onChange(next: Item): void;
+  /** Variables the row's own condition may read: they describe a role's condition too. */
+  variables?: readonly CapabilityVariable[] | undefined }): ReactElement | null {
+  const editor = useContext(StructuredEditorContext);
+  const describe = (condition: string) => editor?.describeCondition(condition, props.variables);
   const eligible = props.fields.filter((field) => rowRoleEligible(field, props.row));
   if (!eligible.length) return null;
   return <Space direction="vertical" size={4} className="full-width structured-row-roles">
     {eligible.map((field) => {
       const value = String(structuredGet(props.row, field.optionsFrom!.value) ?? '');
       const on = String(structuredGet(props.item, field.path) ?? '') === value;
-      return <Space key={field.path}><Switch size="small" aria-label={field.rowRole!.label} checked={on}
-        onChange={(next) => props.onChange(setRowRole(props.item, field, props.row, next))} /><Typography.Text>{field.rowRole!.label}</Typography.Text></Space>;
+      const condition = field.rowRole!.condition;
+      return <Space key={field.path} wrap><Switch size="small" aria-label={field.rowRole!.label} checked={on}
+        onChange={(next) => props.onChange(setRowRole(props.item, field, props.row, next))} /><Typography.Text>{field.rowRole!.label}</Typography.Text>
+        {condition ? <Typography.Text type="secondary">{`(then asked only when ${describe(condition) ?? condition})`}</Typography.Text> : null}</Space>;
     })}
   </Space>;
 }

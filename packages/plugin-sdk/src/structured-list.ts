@@ -16,10 +16,14 @@
  * the private conversation, then what happens to an event over time) instead of one list of `stages`. A stage gains `when`
  * (what starts it, drawn on the line before it, with `{path}` values like a note) and `visibleWhen` (drawn only while an item
  * path holds one of the values). A stage without fields is the plugin's own fixed step: shown for orientation, not edited.
+ * Up to 4 timelines and 40 stages in all (20 in one). A `rowRole` may carry a `condition`: the plugin's own rule for when the
+ * row holding the role is used (a start time question only for a day trip), drawn on that row and read by the sample event.
  */
+import { parseTemplatePredicate } from './template-predicates';
+
 export const STRUCTURED_LIST_KIND = 'structured-list.v1' as const;
 export const STRUCTURED_LIST_V2_KIND = 'structured-list.v2' as const;
-export const STRUCTURED_LIST_LIMITS = { sections: 30, fields: 60, options: 300, depth: 3, text: 4000, stages: 20, previews: 6, summary: 6, timelines: 4 } as const;
+export const STRUCTURED_LIST_LIMITS = { sections: 30, fields: 60, options: 300, depth: 3, text: 4000, stages: 20, previews: 6, summary: 6, timelines: 4, allStages: 40 } as const;
 
 export type StructuredValue = string | number | boolean;
 export interface StructuredOption { value: string; label: string }
@@ -61,7 +65,11 @@ export interface StructuredField {
   /** v2: the value is kept while the field is hidden by visibleWhen (custom wording survives turning its switch off). */
   keepWhenHidden?: boolean | undefined;
   /** v2, a select with optionsFrom: also drawn as a one-of-a-kind switch with this label on each eligible row of that list. */
-  rowRole?: { label: string } | undefined;
+  /**
+   * Core API 0.3.76: `condition` is a rule of the plugin's own: the row holding the role is used only while it holds (a
+   * condition in the `{{#if …}}` language, as the steps' sample event reads it). Drawn on that row as "only when …".
+   */
+  rowRole?: { label: string; condition?: string | undefined } | undefined;
 }
 
 /** v2: a badge on a row or step. `labels` maps the value; `label` is shown when the value is in `when` (or truthy). */
@@ -246,7 +254,15 @@ function field(raw: unknown, where: string, endpoints: ReadonlySet<string>, dept
   if (f.keepWhenHidden === true) out.keepWhenHidden = true;
   if (f.rowRole !== undefined) {
     if (kind !== 'select' || !out.optionsFrom) throw new LayoutError(`${where}.rowRole needs a select with optionsFrom`);
-    out.rowRole = { label: text(record(f.rowRole, `${where}.rowRole`).label, `${where}.rowRole.label`) };
+    const role = record(f.rowRole, `${where}.rowRole`);
+    out.rowRole = { label: text(role.label, `${where}.rowRole.label`) };
+    if (role.condition !== undefined) {
+      const condition = text(role.condition, `${where}.rowRole.condition`);
+      try { parseTemplatePredicate(condition); } catch (error) {
+        throw new LayoutError(`${where}.rowRole.condition: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      out.rowRole.condition = condition;
+    }
   }
   if (kind === 'list') {
     if (depth >= STRUCTURED_LIST_LIMITS.depth) throw new LayoutError(`${where} nests lists too deeply`);
@@ -390,7 +406,7 @@ export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<s
     const settings = view.settings === undefined ? []
       : list(view.settings, 'layout.view.settings', STRUCTURED_LIST_LIMITS.sections).map((s, index) => section(s, `layout.view.settings[${index}]`, endpoints, true));
     const stages = timelines.flatMap((entry) => entry.stages);
-    if (stages.length > STRUCTURED_LIST_LIMITS.stages) throw new LayoutError(`layout.view has more than ${STRUCTURED_LIST_LIMITS.stages} stages`);
+    if (stages.length > STRUCTURED_LIST_LIMITS.allStages) throw new LayoutError(`layout.view has more than ${STRUCTURED_LIST_LIMITS.allStages} stages`);
     const ids = new Set<string>();
     for (const entry of [...timelines, ...stages]) {
       if (ids.has(entry.id)) throw new LayoutError(`layout.view: the id ${entry.id} is used twice`);

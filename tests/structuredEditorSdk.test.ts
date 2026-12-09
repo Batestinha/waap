@@ -205,6 +205,23 @@ describe('structured-list.v2 layouts (Core API 0.3.75)', () => {
     expect(refused({ settings: [{ title: 'x', fields: [{ path: 'a', label: 'A', kind: 'rocket' }] }] }).ok).toBe(false);
   });
 
+  it('takes a plugin rule on a row role, and up to 40 stages over its timelines (Core API 0.3.76)', () => {
+    const roles = (condition: unknown) => {
+      const copy = structuredClone(timeline.view.stages);
+      (copy[0]!.fields[1] as Record<string, unknown>).rowRole = { label: 'Gives the start time', condition };
+      return parseStructuredListLayout({ ...timeline, view: { kind: 'timeline', stages: copy } }, ['layout']);
+    };
+    const parsed = roles('spanKind == "day_trip"');
+    if (!parsed.ok) throw new Error(parsed.reason);
+    expect(parsed.layout.view.stages[0]!.fields[1]!.rowRole).toEqual({ label: 'Gives the start time', condition: 'spanKind == "day_trip"' });
+    expect(roles('spanKind ==')).toEqual({ ok: false, reason: expect.stringContaining('rowRole.condition') });
+    expect(roles('').ok).toBe(false);
+    const many = (count: number, per: number) => parseStructuredListLayout({ ...timeline, view: { kind: 'timeline', timelines: Array.from({ length: count }, (_, t) => ({
+      id: `t${t}`, title: 'T', stages: Array.from({ length: per }, (_, s) => ({ id: `s${t}-${s}`, title: 'S' })) })) } }, ['layout']);
+    expect(many(2, 20).ok).toBe(true);
+    expect(many(3, 14)).toEqual({ ok: false, reason: expect.stringContaining('more than 40 stages') });
+  });
+
   it('keeps v1 meaning exactly: v2 words in a v1 layout are refused, and a v1 layout is a form', () => {
     const v1 = { kind: 'structured-list.v1', item: { idPath: 'id', labelPath: 'label', noun: 'Calendar', newItem: {} },
       sections: [{ title: 'Calendar', fields: [{ path: 'label', label: 'Name', kind: 'text' }] }] };

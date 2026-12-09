@@ -395,13 +395,23 @@ export interface StepState {
   skipped: boolean;
   /** The condition cannot be read; the step is shown as asked. */
   invalid?: boolean | undefined;
+  /** Core API 0.3.76: the plugin's own rules for this row, from the roles it holds (rowRole.condition). */
+  builtIn?: Array<{ label: string; condition: string; holds: boolean }> | undefined;
+}
+
+/** The plugin's own conditions on a row, from the roles of the item the row holds (rowRole.condition). */
+export function roleConditions(fields: readonly StructuredField[], list: string, item: Item, row: Item): Array<{ label: string; condition: string }> {
+  return rowRoleFields(fields, list).filter((field) => field.rowRole!.condition
+    && String(structuredGet(item, field.path) ?? '') === String(structuredGet(row, field.optionsFrom!.value) ?? '') && rowRoleEligible(field, row))
+    .map((field) => ({ label: field.rowRole!.label, condition: field.rowRole!.condition! }));
 }
 
 /**
  * Which steps the sample event skips. A skipped row that provides a variable leaves it absent for later steps, as the
  * plugin's flow does (a skipped question has no answer).
  */
-export function stepStates(rows: Item[], item: StructuredItem | undefined, variables: readonly TemplateConditionVariable[], sample: SampleEvent): StepState[] {
+export function stepStates(rows: Item[], item: StructuredItem | undefined, variables: readonly TemplateConditionVariable[], sample: SampleEvent,
+  rules: (row: Item) => Array<{ label: string; condition: string }> = () => []): StepState[] {
   const conditionField = item?.fields.find((field) => field.kind === 'condition');
   const providedToken = item?.provides && 'variable' in item.provides ? item.provides.variable : undefined;
   const { conditionValues } = sampleContext(variables, sample);
@@ -416,11 +426,16 @@ export function stepStates(rows: Item[], item: StructuredItem | undefined, varia
         skipped = !evaluateTemplatePredicate(predicate, values);
       } catch { invalid = true; }
     }
+    const builtIn = rules(row).map((rule) => {
+      try { return { ...rule, holds: evaluateTemplatePredicate(parseTemplatePredicate(rule.condition), values) }; } catch { return { ...rule, holds: true }; }
+    });
+    if (builtIn.some((rule) => !rule.holds)) skipped = true;
     if (skipped && providedToken) {
       const token = String(structuredGet(row, providedToken) ?? '');
       if (token) values[token] = undefined;
     }
-    return { index, row, condition, skipped, ...(description ? { description: description.replace(/^\((.*)\)$/su, '$1') } : {}), ...(invalid ? { invalid } : {}) };
+    return { index, row, condition, skipped, ...(description ? { description: description.replace(/^\((.*)\)$/su, '$1') } : {}), ...(invalid ? { invalid } : {}),
+      ...(builtIn.length ? { builtIn } : {}) };
   });
 }
 

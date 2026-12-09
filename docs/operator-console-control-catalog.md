@@ -257,7 +257,11 @@ draws exactly as before, and v2 words in a v1 layout are refused.
   one of the values. A stage with no fields, steps or panel is the plugin's own
   fixed step (a summary the bot shows, a lookup it does): drawn for orientation,
   marked "Built in", never edited. Do not put configuration that is not a step
-  of a sequence on a timeline: it belongs in `settings`.
+  of a sequence on a timeline: it belongs in `settings`. Up to 40 stages in all,
+  20 in one timeline. A `rowRole` may carry `condition`, the plugin's own rule
+  for when the row holding the role is used (a start time question only for a
+  day trip): drawn on that row as a built-in "Only when …" and read by the
+  sample event like the row's own condition.
 - **Previews** are WhatsApp surfaces rendered from the item's texts with the
   editor's sample event, counted against each surface's limit: `message`,
   `reply` (the member's sample answer), `poll`, `group`, `card`,
