@@ -5,7 +5,7 @@ import { DEFERRED_ACTION_MAX_AGE_MS } from '../../../src/platform/pluginRuntime/
 // 12-09: a plugin action the pace refused waits as a plugin.deferredAction job and runs later (pluginActionExecutor.ts).
 const NOW = Date.parse('2026-12-09T20:00:00Z');
 const action = { type: 'group.removeParticipant', groupWid: 'g@g.us', userWid: 'u@c.us', reason: 'spam' } as const;
-const payload = { pluginId: 'p', scopeId: 's', actorIdentityId: 'actor', groupWid: 'g@g.us', action, deferredAt: new Date(NOW - 60_000).toISOString() };
+const payload = { pluginId: 'p', scopeId: 's', actorIdentityId: 'actor', groupWid: 'g@g.us', action, intent: 'intent-1', deferredAt: new Date(NOW - 60_000).toISOString() };
 
 function dispatcher(input: { installed?: boolean; enabled?: boolean; covered?: boolean } = {}) {
   const executeMany = vi.fn(async () => [{ type: action.type, status: 'executed' as const }]);
@@ -30,7 +30,7 @@ describe('deferred plugin action replay', () => {
     await expect(replay()).resolves.toEqual({ type: action.type, status: 'executed' });
     expect(executeMany).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'p', scopeId: 's', actorIdentityId: 'actor', groupId: 'group-1', groupWid: 'g@g.us', managementMode: 'MANAGE',
-      actions: [action], paceRefusal: 'throw'
+      actions: [action], paceRefusal: 'throw', deferredIntent: 'intent-1'
     }));
   });
 

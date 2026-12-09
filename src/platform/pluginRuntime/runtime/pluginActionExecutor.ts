@@ -9,6 +9,7 @@ import type { AuditLogger } from '../../audit/auditLog';
 import type { BotJobQueue } from '../../jobs/queue';
 import { enqueueJob, enqueuePluginJob, JOB_PRIORITIES } from '../../jobs/queue';
 import { paceRefusal } from '../../transport/paceRefusal';
+import { actionIntentTarget, type ActionIntents } from './actionIntents';
 import { serializeScheduledEvent, type OutboxService } from '../../outbox/outboxService';
 import { botSendOriginForPlugin, currentBotSendOrigin, withBotSendOrigin, type BotSendOrigin } from '../../delivery/sendOrigin';
 import {
@@ -65,6 +66,11 @@ export interface PluginActionExecutorDeps {
   authorizeArrivalArchive?: ((pluginId: string, scopeId: string, sourceChatId: string, recipientWid: string) => Promise<boolean>) | undefined;
   transport: TransportAdapter;
   queue: BotJobQueue;
+  /**
+   * 12-09: the latest instruction per target (actionIntents.ts), so a deferred action never replays after a later one
+   * that undid it. Without it nothing that could be superseded is deferred.
+   */
+  actionIntents?: { store: ActionIntents; accountId: string } | undefined;
   audit: AuditLogger;
   /** Core API 0.3.24: records moderation standings requested by `member.*` actions. */
   /** Core API 0.3.36: records access restrictions requested by `access.*` actions. */
@@ -124,6 +130,8 @@ export interface ExecutePluginActionInput {
    * processor then delays.
    */
   paceRefusal?: 'defer' | 'throw' | undefined;
+  /** A deferred action's replay: its intent, which must still be the latest for its target. */
+  deferredIntent?: string | undefined;
 }
 
 type ActionAuditStatus = 'executed' | 'rejected' | 'failed' | 'deferred';
@@ -312,6 +320,11 @@ export class PluginActionExecutor {
     }
 
     try {
+      const superseded = await this.claimIntent(quotedInput);
+      if (superseded) {
+        await this.audit(quotedInput, 'rejected', superseded);
+        return rejected(superseded);
+      }
       if (this.isGroupMessageSend(quotedInput.action) && !this.isOutboxBackedMessageSend(quotedInput)) {
         const capabilityCheck = await this.checkMessageSendCapabilities(quotedInput.action.chatId);
         throwIfAborted(input.signal);
@@ -363,7 +376,8 @@ export class PluginActionExecutor {
       }
       const refused = abortsActionBatch(quotedInput.action) ? undefined : paceRefusal(error, Date.now());
       if (refused && input.paceRefusal === 'throw') throw error;
-      if (refused && this.deps.queue && DEFERRABLE_ACTION_TYPES.has(type) && !this.isOutboxBackedMessageSend(quotedInput)) {
+      if (refused && this.deps.queue && DEFERRABLE_ACTION_TYPES.has(type) && !this.isOutboxBackedMessageSend(quotedInput)
+        && (this.deps.actionIntents || !this.intentTarget(quotedInput.action))) {
         const deferred = await this.defer(quotedInput, refused).catch(() => undefined);
         if (deferred) return { type, status: 'deferred', reason: deferred };
       }
@@ -376,10 +390,35 @@ export class PluginActionExecutor {
     }
   }
 
+  private intentTarget(action: PluginAction): string | undefined {
+    return actionIntentTarget(action, this.deps.actionIntents?.accountId ?? '');
+  }
+
+  /**
+   * Marks a new action as the latest for what it sets; a replay that is no longer the latest (a later action changed the
+   * same thing: an unlock after a deferred lock, a re-add after a deferred removal) is superseded: returns why.
+   */
+  private async claimIntent(input: ExecutePluginActionInput): Promise<string | undefined> {
+    const intents = this.deps.actionIntents;
+    if (!intents || !DEFERRABLE_ACTION_TYPES.has(input.action.type)) return undefined;
+    const target = this.intentTarget(input.action);
+    if (!target) return undefined;
+    if (input.deferredIntent) {
+      const latest = await intents.store.latest(target).then((token) => token ?? '', () => undefined);
+      if (latest === undefined) return 'Not replayed: could not confirm that no later action changed the same thing.';
+      return latest && latest !== input.deferredIntent ? 'Not replayed: a later action changed the same thing.' : undefined;
+    }
+    await intents.store.mark(target, randomUUID()).catch(() => undefined);
+    return undefined;
+  }
+
   /** Queues a refused action to run when the pace allows it; returns the outcome's reason. */
   private async defer(input: ExecutePluginActionInput, refused: { retryAt: number; reason: string }): Promise<string> {
     const now = Date.now();
     const runAt = Math.max(refused.retryAt, now) + Math.floor(Math.random() * DEFERRED_ACTION_JITTER_MS);
+    const target = this.intentTarget(input.action);
+    const intent = target ? input.deferredIntent ?? randomUUID() : undefined;
+    if (target && intent) await this.deps.actionIntents!.store.mark(target, intent);
     await enqueueJob(this.deps.queue, 'plugin.deferredAction', {
       pluginId: input.pluginId,
       scopeId: input.scopeId,
@@ -388,6 +427,7 @@ export class PluginActionExecutor {
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),
       ...(input.deliveryClass ? { deliveryClass: input.deliveryClass } : {}),
       action: input.action,
+      ...(intent ? { intent } : {}),
       deferredAt: new Date(now).toISOString()
     }, {
       delay: runAt - now,

@@ -1,3 +1,4 @@
+import { MemoryActionIntents } from '../../../src/platform/pluginRuntime/runtime/actionIntents';
 import { describe, expect, it, vi } from 'vitest';
 import { IdentityAddressTestDouble, identityAddressResolution } from '../../identityAddressTestDouble';
 import { z } from 'zod';
@@ -1018,12 +1019,12 @@ describe('PluginActionExecutor', () => {
       vi.spyOn(transport, 'removeParticipant').mockRejectedValueOnce(paced(retryAt));
       const audit = auditMock();
       const queue = { add: vi.fn().mockResolvedValue(undefined) };
-      const executor = executorFor({ transport, audit, queue });
+      const executor = executorFor({ transport, audit, queue, actionIntents: new MemoryActionIntents() });
       const [outcome] = await executor.executeMany({ ...baseInput(['group.removeParticipant']), managementMode: 'MANAGE', actions: [removal] });
       expect(outcome).toMatchObject({ type: 'group.removeParticipant', status: 'deferred', reason: expect.stringContaining('held by the account’s pace') });
       expect(queue.add).toHaveBeenCalledWith('plugin.deferredAction', expect.objectContaining({
         type: 'plugin.deferredAction',
-        payload: expect.objectContaining({ pluginId: 'test.plugin', scopeId: 'scope-1', groupWid: 'group@g.us', action: removal })
+        payload: expect.objectContaining({ pluginId: 'test.plugin', scopeId: 'scope-1', groupWid: 'group@g.us', action: removal, intent: expect.any(String) })
       }), expect.objectContaining({ attempts: 1 }));
       const delay = (queue.add.mock.calls[0]![2] as { delay: number }).delay;
       expect(delay).toBeGreaterThanOrEqual(39_000);
@@ -1054,6 +1055,64 @@ describe('PluginActionExecutor', () => {
       await expect(executor.executeMany({ ...baseInput([]), managementMode: 'MANAGE',
         actions: [{ type: 'message.sendText', chatId: 'group@g.us', text: 'Hello', abortBatchOnFailure: true }] })).rejects.toBeInstanceOf(TransportRateLimitError);
       expect(queue.add).not.toHaveBeenCalled();
+    });
+
+    it('defers nothing a later action could undo when it can\'t tell which came last', async () => {
+      const transport = new MockTransportAdapter();
+      vi.spyOn(transport, 'removeParticipant').mockRejectedValueOnce(paced(new Date(Date.now() + 10_000)));
+      const queue = { add: vi.fn().mockResolvedValue(undefined) };
+      const [outcome] = await executorFor({ transport, audit: auditMock(), queue })
+        .executeMany({ ...baseInput(['group.removeParticipant']), managementMode: 'MANAGE', actions: [removal] });
+      expect(outcome).toMatchObject({ status: 'failed' });
+      expect(queue.add).not.toHaveBeenCalled();
+    });
+
+    it('drops a deferred lock that an unlock overtook, so the group does not stay locked (moderation, 12-09)', async () => {
+      const transport = new MockTransportAdapter();
+      const intents = new MemoryActionIntents();
+      const queue = { add: vi.fn().mockResolvedValue(undefined) };
+      const audit = auditMock();
+      const executor = executorFor({ transport, audit, queue, actionIntents: intents });
+      const lock = { type: 'group.lockMessages' as const, groupWid: 'group@g.us', reason: 'raid' };
+      const unlock = { type: 'group.unlockMessages' as const, groupWid: 'group@g.us', reason: 'raid over' };
+      const setAnnouncement = vi.spyOn(transport, 'setGroupMessagesAdminsOnly')
+        .mockRejectedValueOnce(new TransportRateLimitError({ providerId: 'transport-governor', method: 'setGroupMessagesAdminsOnly',
+          source: 'local_cooldown', outcome: 'not_attempted', retryAt: new Date(Date.now() + 60_000) }));
+      const input = { ...baseInput(['group.lockMessages', 'group.unlockMessages']), managementMode: 'MANAGE' as const };
+
+      const [deferred] = await executor.executeMany({ ...input, actions: [lock] });
+      expect(deferred).toMatchObject({ status: 'deferred' });
+      const intent = (queue.add.mock.calls[0]![1] as { payload: { intent: string } }).payload.intent;
+      await executor.executeMany({ ...input, actions: [unlock] });
+      const calls = setAnnouncement.mock.calls.length;
+
+      const [replayed] = await executor.executeMany({ ...input, actions: [lock], paceRefusal: 'throw', deferredIntent: intent });
+      expect(replayed).toMatchObject({ status: 'rejected', reason: expect.stringContaining('later action') });
+      expect(setAnnouncement).toHaveBeenCalledTimes(calls);
+    });
+
+    it('replays a deferred action that is still the latest for its target, once', async () => {
+      const transport = new MockTransportAdapter();
+      const intents = new MemoryActionIntents();
+      const queue = { add: vi.fn().mockResolvedValue(undefined) };
+      const executor = executorFor({ transport, audit: auditMock(), queue, actionIntents: intents });
+      const remove = vi.spyOn(transport, 'removeParticipant').mockRejectedValueOnce(paced(new Date(Date.now() + 10_000)));
+      const input = { ...baseInput(['group.removeParticipant']), managementMode: 'MANAGE' as const };
+      await executor.executeMany({ ...input, actions: [removal] });
+      const intent = (queue.add.mock.calls[0]![1] as { payload: { intent: string } }).payload.intent;
+      const [replayed] = await executor.executeMany({ ...input, actions: [removal], paceRefusal: 'throw', deferredIntent: intent });
+      expect(replayed).toMatchObject({ status: 'executed' });
+      expect(remove).toHaveBeenCalledTimes(2);
+      // A second deferral of the same thing supersedes the first: only the newest replays.
+      remove.mockRejectedValueOnce(paced(new Date(Date.now() + 10_000)));
+      await executor.executeMany({ ...input, actions: [removal] });
+      remove.mockRejectedValueOnce(paced(new Date(Date.now() + 10_000)));
+      await executor.executeMany({ ...input, actions: [removal] });
+      const [first, second] = queue.add.mock.calls.slice(1).map((call) => (call[1] as { payload: { intent: string } }).payload.intent);
+      await expect(executor.executeMany({ ...input, actions: [removal], paceRefusal: 'throw', deferredIntent: first }))
+        .resolves.toMatchObject([{ status: 'rejected' }]);
+      await expect(executor.executeMany({ ...input, actions: [removal], paceRefusal: 'throw', deferredIntent: second }))
+        .resolves.toMatchObject([{ status: 'executed' }]);
     });
   });
 
@@ -2303,6 +2362,7 @@ function executorFor(input: {
   groups?: ReturnType<typeof groupsMock> | undefined;
   knownGroupSettings?: ConstructorParameters<typeof PluginActionExecutor>[0]['knownGroupSettings'] | undefined;
   authorizeArrivalArchive?: ConstructorParameters<typeof PluginActionExecutor>[0]['authorizeArrivalArchive'];
+  actionIntents?: MemoryActionIntents | undefined;
 }): PluginActionExecutor {
   const identityAddresses = Object.assign(new IdentityAddressTestDouble([{
     wid: '351900000001@c.us',
@@ -2323,6 +2383,7 @@ function executorFor(input: {
     ...(input.afterGroupDismantle ? { afterGroupDismantle: input.afterGroupDismantle } : {}),
     ...(input.afterMessageSend ? { afterMessageSend: input.afterMessageSend } : {}),
     ...(input.knownGroupSettings ? { knownGroupSettings: input.knownGroupSettings } : {}),
+    ...(input.actionIntents ? { actionIntents: { store: input.actionIntents, accountId: 'account-1' } } : {}),
     authorizeArrivalArchive: input.authorizeArrivalArchive
   });
 }

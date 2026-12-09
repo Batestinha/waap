@@ -519,7 +519,8 @@ export class PluginEventDispatcher {
         ...(group ? { groupId: group.groupId, groupWid: group.groupWid, managementMode: group.managementMode } : {}),
         ...(input.deliveryClass ? { deliveryClass: input.deliveryClass } : {}),
         actions: [input.action],
-        paceRefusal: 'throw'
+        paceRefusal: 'throw',
+        ...(input.intent ? { deferredIntent: input.intent } : {})
       })));
     return outcome ?? { type, status: 'failed', reason: 'No outcome.' };
   }

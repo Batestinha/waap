@@ -1,4 +1,5 @@
 import { nativeAccountOperation } from '../../platform/whatsappControls/accountOperations';
+import { createRedisActionIntents } from '../../platform/pluginRuntime/runtime/actionIntents';
 import { prepareLanguageRevision, scheduleLanguageRevisions } from '../../platform/i18n/languagePackRevisions';
 import { AssistantCommandDiscovery } from '../../platform/nlAssistant/discoveryCache';
 import { knownGroupSettingsStore } from '../../platform/pluginRuntime/runtime/groupSettingsInEffect';
@@ -423,6 +424,8 @@ async function main(): Promise<void> {
     db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID, live: (groupWid) => transport.getGroupParticipants(groupWid), logger
   });
   const queue = createJobQueue(config);
+  // 12-09: a deferred plugin action replays only while no later action changed the same thing (actionIntents.ts).
+  const actionIntents = createRedisActionIntents(config.REDIS_URL);
   const assistantContinuationQueue = createAssistantContinuationQueue(config);
   const outboxQueue = createOutboxDeliveryQueue(config);
   // Worker bots: background private texts may be sent by a crew worker whose limits allow it now.
@@ -673,6 +676,7 @@ async function main(): Promise<void> {
       canRead: canReadArchive, planner: deliveryPlanner(() => pluginEventDispatcher) }),
     transport,
     queue,
+    actionIntents: { store: actionIntents, accountId: config.WHATSAPP_ACCOUNT_ID },
     audit: new PrismaAuditLogger(prisma),
     knownGroupSettings: knownGroupSettingsStore(prisma, config.RUNTIME_BINDING_ID),
     accessRestrictions,
@@ -3895,6 +3899,7 @@ async function main(): Promise<void> {
         await assistantContinuationQueue.close();
         await outboxQueue.close();
         await crewWorkQueues.close();
+        await actionIntents.close?.();
         await crewGroupPace.close();
         await crewGroupCooldown.close();
         await pluginEphemeralStores.close();

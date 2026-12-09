@@ -111,6 +111,12 @@ User, 2026-12-09: "currently actions are just lost if the quota is exceeded". No
   actions that do the same whenever they run: not creations, dismantles, history deliveries, invite
   revocations, standings or queued plugin jobs, and not an action whose failure stops its batch. After
   6 hours of waiting it fails, as before. A scope moved to another account takes its waiting actions along.
+- **A waiting action never overtakes a later one.** Each deferrable action marks itself as the latest for
+  what it sets (`actionIntents.ts`): a group setting such as messages locked, one member's membership or
+  admin role, a message's pin, a contact. A replay that is no longer the latest is dropped as superseded
+  (audited as rejected), whichever plugin or crew bot acted later. Without this, a raid lock deferred past
+  its unlock would replay after it and leave the group locked, and a removal deferred past the re-add
+  would take the member out again. When the latest can't be read, those actions fail instead of waiting.
 - **Jobs** that run into WhatsApp's rate limit or a group-operation pace go back until it ends, without
   using an attempt, for up to 6 hours.
 

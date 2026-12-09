@@ -1,4 +1,5 @@
 import { prepareLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
+import { createRedisActionIntents } from '../pluginRuntime/runtime/actionIntents';
 import { createFreshScopeMembershipReader } from '../governance/authz/freshScopeMembership';
 import { historyCourierId } from '../pluginRuntime/hostContracts';
 import { knownGroupSettingsStore } from '../pluginRuntime/runtime/groupSettingsInEffect';
@@ -185,6 +186,8 @@ async function main(): Promise<void> {
     logger
   });
   const queue = createJobQueue(config);
+  // 12-09: a deferred plugin action replays only while no later action changed the same thing (actionIntents.ts).
+  const actionIntents = createRedisActionIntents(config.REDIS_URL);
   await scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue);
   const assistantContinuationQueue = createAssistantContinuationQueue(config);
   const outboxQueue = createOutboxDeliveryQueue(config);
@@ -389,6 +392,7 @@ async function main(): Promise<void> {
         planner: deliveryPlanner(() => deliveryEvents) }),
       transport,
       queue,
+      actionIntents: { store: actionIntents, accountId: config.WHATSAPP_ACCOUNT_ID },
       audit: new PrismaAuditLogger(prisma),
       knownGroupSettings: knownGroupSettingsStore(prisma, config.RUNTIME_BINDING_ID),
       accessRestrictions,
@@ -599,6 +603,7 @@ async function main(): Promise<void> {
         await assistantContinuationQueue.close();
         await outboxQueue.close();
         await pluginEphemeralStores.close();
+        await actionIntents.close?.();
         for (const registry of pluginDatabaseRegistries) {
           registry.closeAll();
         }
