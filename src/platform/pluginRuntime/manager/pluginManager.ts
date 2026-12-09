@@ -1,4 +1,5 @@
 import { compactConfiguredMessages, seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
+import { cachedProfilesMode, type ProfilesMode } from '../../governance/units/unitResolver';
 import { migrateMemberRules } from "./memberRulesMigration";
 import { assertRulesCommandOwner, needsWorkspaceCutover } from './retiredPluginAliases';
 import { workspaceDependency, managerId } from './workspacePluginCutover';
@@ -131,6 +132,8 @@ export type PluginDispatchConfigResolution =
     };
 
 export interface PluginManagerOptions {
+  /** Bot Profiles v2 switch; read from BotSetting (cached) when absent. */
+  profilesMode?: (() => Promise<ProfilesMode>) | undefined;
   enqueueScopeConfigurationChange?: (pluginId: string, scopeId: string, jobName?: 'scope.configuration.changed' | 'scope.help.changed') => Promise<void>;
   installDir?: string | undefined;
   registryIndexPaths?: string[] | undefined;
@@ -349,6 +352,8 @@ export class PluginManager {
   private readonly pluginDatabaseDir: string;
   private registryIndexes?: PluginRegistryIndex[] | undefined;
 
+  private readonly profilesMode: () => Promise<ProfilesMode>;
+
   constructor(
     private readonly db: PrismaClient = prisma,
     manifests: readonly PluginManifest[] = PLUGIN_MANIFESTS,
@@ -360,6 +365,7 @@ export class PluginManager {
       (options.runtimePluginSources ?? []).map((source) => [source.plugin.manifest.pluginId, source])
     );
     this.identityAddresses = new IdentityAddressService(db);
+    this.profilesMode = options.profilesMode ?? cachedProfilesMode(db);
     this.policy = {
       allowLocalDev: options.allowLocalDev ?? false,
       allowUnverifiedLoad: options.allowUnverifiedLoad ?? false,
@@ -2345,6 +2351,10 @@ export class PluginManager {
   }
 
   private async findScopeById(scopeId: string): Promise<Pick<BotProfile, 'id' | 'parentScopeId'> | null> {
+    if ((await this.profilesMode()).v2) {
+      // Bot Profiles v2: profiles are a library every bot may use.
+      return this.db.botProfile.findUnique({ where: { id: scopeId }, select: { id: true, parentScopeId: true } });
+    }
     const scopeModel = this.db.botProfile as PrismaClient['botProfile'] & {
       findFirst?: PrismaClient['botProfile']['findFirst'];
       findUnique?: PrismaClient['botProfile']['findUnique'];
@@ -2640,6 +2650,9 @@ export class PluginManager {
 
   private async scopeLineage(scopeId: string): Promise<string[]> {
     const physicalLineage = await this.physicalScopeLineage(scopeId);
+    // Bot Profiles v2: a chat uses one profile (and its parents); Community Governor writes that profile per chat
+    // instead of the host layering the community's profile under the group's.
+    if ((await this.profilesMode()).v2) return physicalLineage;
     const inheritedScopeIds = await this.resolveCommunityInheritanceScopes(scopeId);
     const inheritedLineages: string[] = [];
     for (const inheritedScopeId of inheritedScopeIds) {

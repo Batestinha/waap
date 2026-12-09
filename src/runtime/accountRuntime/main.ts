@@ -1,4 +1,6 @@
 import { nativeAccountOperation } from '../../platform/whatsappControls/accountOperations';
+import { PluginScopeSettings } from '../../platform/governance/units/pluginScopeSettings';
+import { UnitResolver } from '../../platform/governance/units/unitResolver';
 import { createRedisActionIntents } from '../../platform/pluginRuntime/runtime/actionIntents';
 import { prepareLanguageRevision, scheduleLanguageRevisions } from '../../platform/i18n/languagePackRevisions';
 import { AssistantCommandDiscovery } from '../../platform/nlAssistant/discoveryCache';
@@ -487,7 +489,7 @@ async function main(): Promise<void> {
       wake: createOutboxWakeCallback(outboxQueue),
       crewRoute: (row, payload) => crewPrivateDelivery.route(row, payload),
       allowPluginDelivery: async (guard, recipient) => {
-        if (!await pluginManager.isEnabled(guard.pluginId, guard.scopeId)) return false;
+        if (!await scopeSettings.isEnabled(guard.pluginId, guard.scopeId)) return false;
         const result = await pluginServiceRegistry.forPlugin(guard.pluginId).call<{ allowed: boolean }>({
           serviceId: guard.pluginId + '.delivery.v1', method: 'allowDelivery', scopeId: guard.scopeId,
           input: { ...guard.input, recipient }
@@ -558,6 +560,8 @@ async function main(): Promise<void> {
     }
   );
   await pluginManager.prepareSourceBackedDatabases();
+  // Plugins name a unit (community or group); settings belong to the Bot Profile this bot uses there.
+  const scopeSettings = new PluginScopeSettings(new UnitResolver(prisma, config.RUNTIME_BINDING_ID), pluginManager);
   for (const manifest of loadedPluginManifests) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), manifest.messageNamespace, manifest.defaultMessages);
   }
@@ -565,7 +569,7 @@ async function main(): Promise<void> {
   await i18n.initializeMessageCatalogs(loadedPluginManifests);
   await scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue);
   const router = new CommandRouter(
-    new CommandGuard(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, identityAddresses, pluginManager, privateCommandReach),
+    new CommandGuard(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, identityAddresses, scopeSettings, privateCommandReach),
     new PrismaAuditLogger(),
     true,
     i18n,
@@ -687,7 +691,7 @@ async function main(): Promise<void> {
     authorizeArrivalArchive: authorizeArrivalArchive({ plugins: pluginManager,
       covers: async (scopeId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.scopeId === scopeId),
       identityId: async wid => (await identityAddresses.resolveStableIdentity(wid)).identityId,
-      memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(historyCourierId(loadedPlugins.map((plugin) => plugin.manifest)) ?? '', id)),
+      memberScope: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => scopeSettings.isEnabled(historyCourierId(loadedPlugins.map((plugin) => plugin.manifest)) ?? '', id)),
       canRead: canReadArchive, planner: deliveryPlanner(() => pluginEventDispatcher) }),
     transport,
     queue,
@@ -909,8 +913,8 @@ async function main(): Promise<void> {
       ?.flatMap(row => row.feature?.provider === 'official.nl-assistant'
         && row.feature.consumer === pluginId && row.feature.settingsOwner === pluginId ? [row.feature] : []);
     if (!features?.length) return true;
-    if (!await pluginManager.isEnabled('official.nl-assistant', scopeId)) return false;
-    const { config: settings } = await pluginManager.resolveConfig(pluginId, scopeId);
+    if (!await scopeSettings.isEnabled('official.nl-assistant', scopeId)) return false;
+    const { config: settings } = await scopeSettings.resolveConfig(pluginId, scopeId);
     const prefix = `plugin.${pluginId}.`;
     return features.some(feature => feature.controlIds.some(id => id.startsWith(prefix)
       && (settings[id.slice(prefix.length)] ?? feature.defaultEnabled) === true));
@@ -919,9 +923,9 @@ async function main(): Promise<void> {
     assistantIntegrationEnabled,
     commandDiscovery,
     listManifests: () => loadedPluginManifests,
-    enabledFor: (pluginId: string, scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
+    enabledFor: (pluginId: string, scopeId: string) => scopeSettings.isEnabled(pluginId, scopeId),
     configFor: async (pluginId: string, scopeId: string, actorIdentityId?: string | undefined) =>
-      (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config
+      (await scopeSettings.resolveConfig(pluginId, scopeId, actorIdentityId)).config
   };
   // Core API 0.3.25: the member guide a plugin may send to newcomers, from the same help data as /help.
   const permissionHoldersFor = createPluginPermissionHolders({
@@ -933,7 +937,7 @@ async function main(): Promise<void> {
     suspendedIdentityIds: ({ scopeId, permission }) => permissionSuspensions.suspendedIdentityIds(scopeId, permission)
   });
   const newcomerGuideFor = createNewcomerGuideFor({
-    enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+    enabledFor: (pluginId, scopeId) => scopeSettings.isEnabled(pluginId, scopeId),
     listEnabledScopes: (pluginId) => pluginManager.listEnabledScopes(pluginId),
     commands: () => router.listCommands(),
     translatorForIdentity: (identityId, scopeId) => i18n.translatorForIdentity(identityId, scopeId),
@@ -1023,11 +1027,12 @@ async function main(): Promise<void> {
   };
   pluginManager.setGroupTimezoneResolver(createPluginGroupTimezoneResolver({
     plugins: loadedPlugins,
-    isEnabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+    isEnabled: (pluginId, scopeId) => scopeSettings.isEnabled(pluginId, scopeId),
     databasesFor: databaseRegistryFor
   }));
   const pluginServiceRegistry = new PluginServiceRegistry({
-    pluginManager,
+    // Registries ask whether a plugin is on in the unit a call names: the profile this bot uses there.
+    pluginManager: scopeSettings,
     identityAddresses,
     audit: new PrismaAuditLogger(prisma),
     logger,
@@ -1039,7 +1044,8 @@ async function main(): Promise<void> {
   });
   const loadedPluginIds = new Set(loadedPlugins.map((plugin) => plugin.manifest.pluginId));
   const pluginExternalActionRegistry = new PluginExternalActionRegistry({
-    pluginManager,
+    // Registries ask whether a plugin is on in the unit a call names: the profile this bot uses there.
+    pluginManager: scopeSettings,
     isPluginLoaded: (pluginId) => loadedPluginIds.has(pluginId),
     audit: new PrismaAuditLogger(prisma),
     logger
@@ -1049,8 +1055,8 @@ async function main(): Promise<void> {
   const { managerLoaded, connectionOwnerId, archiveOwnerId, archiveAccess } = resolveArchiveAccess({
     manifests: loadedManifests, loadedPluginIds, nativeSite: chatArchiveWebConfig?.mode === 'native',
     allowedScopeIds: () => chatArchiveWebConfig?.allowedScopeIds,
-    isEnabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
-    resolveConfig: (pluginId, scopeId) => pluginManager.resolveConfig(pluginId, scopeId),
+    isEnabled: (pluginId, scopeId) => scopeSettings.isEnabled(pluginId, scopeId),
+    resolveConfig: (pluginId, scopeId) => scopeSettings.resolveConfig(pluginId, scopeId),
     callAccessService: (pluginId, serviceId, scopeId, feature) => pluginServiceRegistry.forPlugin(pluginId)
       .call<{ allowed: boolean; noticeTemplate?: string }>({ serviceId, method: 'resolve', scopeId, input: { feature } })
   });
@@ -1100,7 +1106,7 @@ async function main(): Promise<void> {
     },
     async plugin(input) {
       try {
-        if (!await pluginManager.isEnabled('official.sticker-thief', input.scopeId)) return { result: 'refused', reason: 'disabled' };
+        if (!await scopeSettings.isEnabled('official.sticker-thief', input.scopeId)) return { result: 'refused', reason: 'disabled' };
         const output = await pluginExternalActionRegistry.execute('official.sticker-thief.sendArchivedSticker', input);
         const parsed = z.object({ result: z.enum(['offered', 'sent', 'already-sent', 'refused']), reason: z.string().optional() }).safeParse(output);
         return parsed.success ? { result: parsed.data.result, ...(parsed.data.reason ? { reason: parsed.data.reason } : {}) } : { result: 'refused', reason: 'invalid-plugin-result' };
@@ -1108,7 +1114,7 @@ async function main(): Promise<void> {
     },
     async pluginPack(input) {
       try {
-        if (!await pluginManager.isEnabled('official.sticker-thief', input.scopeId)) return { result: 'refused', reason: 'disabled' };
+        if (!await scopeSettings.isEnabled('official.sticker-thief', input.scopeId)) return { result: 'refused', reason: 'disabled' };
         const output = await pluginExternalActionRegistry.execute('official.sticker-thief.sendArchivedStickerPack', input);
         const parsed = z.object({ result: z.enum(['offered', 'sent', 'already-sent', 'refused']), reason: z.string().optional() }).safeParse(output);
         return parsed.success ? { result: parsed.data.result, ...(parsed.data.reason ? { reason: parsed.data.reason } : {}) } : { result: 'refused', reason: 'invalid-plugin-result' };
@@ -1202,9 +1208,9 @@ async function main(): Promise<void> {
   flowEngine.configureWorkflowActions({
     native: new NativeWorkflowActions({ db: prisma, transport, identities: identityAddresses,
       translatorFor: (actor, scope) => i18n.translatorForIdentity(actor, scope),
-      configFor: async (id, scope) => (await pluginManager.resolveConfig(id, scope)).config }),
+      configFor: async (id, scope) => (await scopeSettings.resolveConfig(id, scope)).config }),
     manifests: () => loadedPluginManifests,
-    enabled: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+    enabled: (pluginId, scopeId) => scopeSettings.isEnabled(pluginId, scopeId),
     assistantIntegrationEnabled,
     services: pluginServiceRegistry,
     authorize: workflowAuthorizer({ explainPermission: explainPluginPermission, capabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid) })
@@ -1371,7 +1377,7 @@ async function main(): Promise<void> {
     platform: { transport }, audit: new PrismaAuditLogger(prisma),
     logger: logger.child({ pluginId: plugin.manifest.pluginId }),
     ephemeralStore: pluginEphemeralStores.create(plugin.manifest.pluginId),
-    enabledFor: (scopeId) => pluginManager.isEnabled(plugin.manifest.pluginId, scopeId),
+    enabledFor: (scopeId) => scopeSettings.isEnabled(plugin.manifest.pluginId, scopeId),
     coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
     resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
     resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
@@ -1379,19 +1385,20 @@ async function main(): Promise<void> {
     getGroupParticipants: pluginGroupParticipants
   });
   pluginEventDispatcher = new PluginEventDispatcher({
+    scopeSettings,
     arrivalRequests,
     privateDeliveryStatusFor: (pluginId) => createPrivateDeliveryStatus({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID, pluginId,
-      enabledFor: (scopeId) => pluginManager.isEnabled(pluginId, scopeId) }),
+      enabledFor: (scopeId) => scopeSettings.isEnabled(pluginId, scopeId) }),
     privateDeliveryEstimateFor: (pluginId) => createPrivateDeliveryEstimate({ db: prisma, store: privateMessageSafetyStore,
       runtimeBindingId: config.RUNTIME_BINDING_ID, members: () => crewPrivateDelivery.membersForEstimate(),
-      enabledFor: (scopeId) => pluginManager.isEnabled(pluginId, scopeId) }),
+      enabledFor: (scopeId) => scopeSettings.isEnabled(pluginId, scopeId) }),
     commandDiscovery,
     messageAttachmentStore: new MessageAttachmentStore(prisma, config.WHATSAPP_ACCOUNT_ID),
     hostPollsFor,
     contactCapabilitiesFor: plugin => createPluginContactCapabilities({
       db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
       scopes: pluginScopeResolver, transport, actions: pluginActionExecutor,
-      enabledFor: scopeId => pluginManager.isEnabled(plugin.manifest.pluginId, scopeId),
+      enabledFor: scopeId => scopeSettings.isEnabled(plugin.manifest.pluginId, scopeId),
       resolve: wid => identityAddresses.resolveStableIdentity(wid),
       contactLookupAddresses: identity => identityAddresses.contactLookupAddresses(identity)
     }),
@@ -2371,7 +2378,7 @@ async function main(): Promise<void> {
     }
 
     const assistantConfig = parseAssistantConfig(
-      (await pluginManager.resolveConfig(
+      (await scopeSettings.resolveConfig(
         assistantManifest.pluginId,
         target.target.scopeId,
         actorAddress.identityId
@@ -2626,10 +2633,10 @@ async function main(): Promise<void> {
       // A private request is about the community, not about whichever
       // sibling group happens to sort first (often an event subgroup).
       preferCommunityParent: true,
-      enabledFor: (pluginId, scopeId) => pluginManager.isEnabled(pluginId, scopeId),
+      enabledFor: (pluginId, scopeId) => scopeSettings.isEnabled(pluginId, scopeId),
       available: async (target) => {
         const assistantConfig = parseAssistantConfig(
-          (await pluginManager.resolveConfig(
+          (await scopeSettings.resolveConfig(
             assistantManifest.pluginId,
             target.scopeId,
             actorAddress.identityId
@@ -2825,16 +2832,16 @@ async function main(): Promise<void> {
         groups: groupManager,
         hasArchivedMessage: (chatId, messageId) => hasRuntimeArchivedMessage(prisma, config.RUNTIME_BINDING_ID, chatId, messageId),
         authorize: async ({ scopeId }, groupWid) =>
-          await pluginManager.isEnabled(pluginId, scopeId) && pluginScopeResolver.coversGroup(scopeId, undefined, groupWid),
+          await scopeSettings.isEnabled(pluginId, scopeId) && pluginScopeResolver.coversGroup(scopeId, undefined, groupWid),
         canAttachChild: async (scopeId, actorIdentityId, childGroupWid) =>
           await pluginScopeResolver.coversGroup(scopeId, undefined, childGroupWid) ||
           await ownerManager.getOwnerIdentityId() === actorIdentityId
       }),
       ...hostPollsFor(plugin),
       identityAccess: new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
-      clockFor: (scopeId: string, context?: ScopeClockContext) => pluginManager.clockFor(scopeId, context),
-      configFor: async (scopeId: string, actorIdentityId?: string | undefined) => (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
-      enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
+      clockFor: (scopeId: string, context?: ScopeClockContext) => scopeSettings.clockFor(scopeId, context),
+      configFor: async (scopeId: string, actorIdentityId?: string | undefined) => (await scopeSettings.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
+      enabledFor: (scopeId: string) => scopeSettings.isEnabled(pluginId, scopeId),
       catalog: assistantCatalog,
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
       getGroupMetadataSnapshot: (groupWid: string) => transport.getGroupMetadataSnapshot(groupWid),
@@ -2873,12 +2880,12 @@ async function main(): Promise<void> {
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
       listEnabledScopes: () => pluginManager.listEnabledScopes(pluginId),
-      memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(pluginId, id)),
+      memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => scopeSettings.isEnabled(pluginId, id)),
       currentMemberIdentityIdsForScope: (scopeId) =>
         freshScopeMembers(scopeId),
       accessRestrictionsForScope: pluginAccessRestrictionsReader({
         pluginId, restrictions: accessRestrictions,
-        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
+        enabledFor: scopeId => scopeSettings.isEnabled(pluginId, scopeId)
       }),
       newcomerGuideFor: newcomerGuideFor(pluginId),
       privateTextReceipt: pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
@@ -2920,8 +2927,7 @@ async function main(): Promise<void> {
         });
       },
       setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
-        const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
-        await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
+        await scopeSettings.setConfig(pluginId, scopeId, patch);
       },
       configureIdentity: (scopeId: string, targetIdentityId: string, patch: Record<string, unknown>, actorIdentityId: string) =>
         pluginManager.configureIdentity(pluginId, scopeId, targetIdentityId, patch, actorIdentityId),
@@ -2965,13 +2971,12 @@ async function main(): Promise<void> {
       enqueuePluginJob: (input) => enqueuePluginJob(queue, { ...input, pluginId }),
       ai: pluginAi(plugin.manifest, i18n, config, pluginManager),
       i18n: pluginLanguageService(i18n, pluginId, config, pluginManager),
-      clockFor: (scopeId: string, context?: ScopeClockContext) => pluginManager.clockFor(scopeId, context),
+      clockFor: (scopeId: string, context?: ScopeClockContext) => scopeSettings.clockFor(scopeId, context),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
-        (await pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
-      enabledFor: (scopeId: string) => pluginManager.isEnabled(pluginId, scopeId),
+        (await scopeSettings.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
+      enabledFor: (scopeId: string) => scopeSettings.isEnabled(pluginId, scopeId),
       setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
-        const current = (await pluginManager.resolveConfig(pluginId, scopeId)).config;
-        await pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
+        await scopeSettings.setConfig(pluginId, scopeId, patch);
       },
       catalog: assistantCatalog,
       botCapabilitiesFor: (groupWid: string) => transport.getGroupCapabilities(groupWid),
@@ -2999,12 +3004,12 @@ async function main(): Promise<void> {
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
       coveredGroupsForScope: (scopeId) => pluginScopeResolver.resolveGroupsForEffectiveScope(scopeId),
-      memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => pluginManager.isEnabled(pluginId, id)),
+      memberScopeFor: scopeId => pluginScopeResolver.memberScopeFor(scopeId, id => scopeSettings.isEnabled(pluginId, id)),
       currentMemberIdentityIdsForScope: (scopeId) =>
         freshScopeMembers(scopeId),
       accessRestrictionsForScope: pluginAccessRestrictionsReader({
         pluginId, restrictions: accessRestrictions,
-        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
+        enabledFor: scopeId => scopeSettings.isEnabled(pluginId, scopeId)
       }),
       newcomerGuideFor: newcomerGuideFor(pluginId),
       privateTextReceipt: pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
@@ -3040,8 +3045,8 @@ async function main(): Promise<void> {
     archiveSite: !chatArchiveWebConfig ? undefined : chatArchiveWebConfig.mode === 'native' ? 'wabp' : 'separate',
     archiveWebsiteServes: async (scopeId) => (await archiveAccess(scopeId, 'browserLinks')).allowed,
     assistantAudience: async (scopeId) => {
-      if (!await pluginManager.isEnabled(assistantManifest.pluginId, scopeId)) return 'off';
-      const assistant = parseAssistantConfig((await pluginManager.resolveConfig(assistantManifest.pluginId, scopeId)).config);
+      if (!await scopeSettings.isEnabled(assistantManifest.pluginId, scopeId)) return 'off';
+      const assistant = parseAssistantConfig((await scopeSettings.resolveConfig(assistantManifest.pluginId, scopeId)).config);
       return !assistant.enabled ? 'off' : assistant.access.allowScopeMemberMentions ? 'members' : 'staff';
     }
   };
@@ -3065,7 +3070,7 @@ async function main(): Promise<void> {
       contacts: createPluginContactCapabilities({
         db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, manifest: plugin.manifest,
         scopes: pluginScopeResolver, transport, actions: pluginActionExecutor,
-        enabledFor: scopeId => pluginManager.isEnabled(plugin.manifest.pluginId, scopeId),
+        enabledFor: scopeId => scopeSettings.isEnabled(plugin.manifest.pluginId, scopeId),
         resolve: wid => identityAddresses.resolveStableIdentity(wid),
       contactLookupAddresses: identity => identityAddresses.contactLookupAddresses(identity)
       }),
@@ -3130,8 +3135,8 @@ async function main(): Promise<void> {
       const group = session?.scopeId ? scopes.find(entry => entry.scopeId === session.scopeId)
         : scopes.length === 1 ? scopes[0] : undefined;
       const scopeId = session?.scopeId ?? group?.scopeId;
-      if (!scopeId || !await pluginManager.isEnabled(assistantManifest.pluginId, scopeId)) return undefined;
-      const settings = parseAssistantConfig((await pluginManager.resolveConfig(assistantManifest.pluginId, scopeId, input.actorIdentityId)).config);
+      if (!scopeId || !await scopeSettings.isEnabled(assistantManifest.pluginId, scopeId)) return undefined;
+      const settings = parseAssistantConfig((await scopeSettings.resolveConfig(assistantManifest.pluginId, scopeId, input.actorIdentityId)).config);
       if (!settings.enabled) return undefined;
       const permission = await explainManagedAssistantAccess({
         actorIdentityId: input.actorIdentityId, scopeId, groupId: group?.groupId, groupWid: group?.groupWid,
@@ -3185,7 +3190,7 @@ async function main(): Promise<void> {
         return undefined;
       }
       const actorAddress = requireStableIdentityAddress(actor);
-      if (!(await pluginManager.isEnabled(assistantManifest.pluginId, scopeId))) {
+      if (!(await scopeSettings.isEnabled(assistantManifest.pluginId, scopeId))) {
         return undefined;
       }
       const platformAdmin = !input.target.groupId && !input.target.groupWid &&
@@ -3194,7 +3199,7 @@ async function main(): Promise<void> {
           plane: 'bot_admin'
         });
       const assistantConfig = parseAssistantConfig(
-        (await pluginManager.resolveConfig(
+        (await scopeSettings.resolveConfig(
           assistantManifest.pluginId,
           scopeId,
           actorAddress.identityId
@@ -3254,7 +3259,7 @@ async function main(): Promise<void> {
   const memberSubscriptions = new MemberSubscriptions({ plugins: pluginManager, services: pluginServiceRegistry,
     targets: privateManagedTargetResolver,
     isMember: async (scopeId, actor) => identityAddresses.isParticipantInRoster(actor, await freshParticipants(scopeId)),
-    memberScope: (scopeId, id) => pluginScopeResolver.memberScopeFor(scopeId, s => pluginManager.isEnabled(id, s)) });
+    memberScope: (scopeId, id) => pluginScopeResolver.memberScopeFor(scopeId, s => scopeSettings.isEnabled(id, s)) });
   registerSubscriptions(router, memberSubscriptions, input => helpNavigationPrompt.start(input));
   registerChatArchiveCommands(router, {
     options: archiveCourier({ plugins: pluginManager, actions: pluginExternalActionRegistry,

@@ -1,4 +1,6 @@
 import { SubownerStatus, type PrismaClient } from '@prisma/client';
+import { UnitResolver } from '../../platform/governance/units/unitResolver';
+import { currentScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
 import { prisma } from '../../platform/db/prisma';
 import { PolicyEngine } from '../../platform/governance/authz/policyEngine';
 import { IdentityAccessService } from '../../platform/governance/authz/accessPlanes';
@@ -68,6 +70,7 @@ export class CommandGuard {
   private readonly access: IdentityAccessService;
   private readonly rateLimiter: ActionRateLimiter;
   private readonly scopeResolver: PluginScopeResolver;
+  private readonly units: UnitResolver;
   private readonly pluginManager: Pick<PluginManager, 'resolveConfig'>;
   private readonly privateManagedTargets: PrivateManagedTargetResolver;
   private readonly identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
@@ -87,6 +90,7 @@ export class CommandGuard {
     this.access = new IdentityAccessService(db, whatsAppAccountId, this.runtimeBindingId);
     this.rateLimiter = new ActionRateLimiter(db, 60_000, this.runtimeBindingId);
     this.scopeResolver = new PluginScopeResolver(db, whatsAppAccountId, this.runtimeBindingId);
+    this.units = new UnitResolver(db, this.runtimeBindingId);
     this.privateManagedTargets = new PrivateManagedTargetResolver(
       db,
       this.access,
@@ -688,6 +692,11 @@ export class CommandGuard {
   }
 
   private async isPluginEnabled(pluginId: string, scopeId: string): Promise<boolean> {
+    if ((await this.units.profilesMode()).v2) {
+      // Bot Profiles v2: the command's unit maps to the one profile this bot uses there; no inherited profiles.
+      const profile = await this.units.profileForUnit(scopeId, currentScopeClockContext(scopeId).groupWid);
+      return Boolean(profile && await this.db.pluginInstance.findFirst({ where: { pluginId, enabled: true, botProfileId: profile }, select: { id: true } }));
+    }
     const scopeIds = await this.effectiveScopeIds(scopeId);
     const plugin = await this.db.pluginInstance.findFirst({
       where: {

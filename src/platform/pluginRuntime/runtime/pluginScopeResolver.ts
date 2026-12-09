@@ -2,9 +2,13 @@ import { EnrollmentStatus, type ManagementMode, type PrismaClient, type BotProfi
 import { prisma } from '../../db/prisma';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 import { UnknownScopeError } from '../../governance/scopes/scopeErrors';
+import { UnitResolver } from '../../governance/units/unitResolver';
 
 export interface ResolvedPluginScope {
+  /** The unit (community or group) plugins see as scopeId; until Bot Profiles v2, the linked profile. */
   scopeId: string;
+  /** The Bot Profile this bot uses in the chat (Bot Profiles v2 only). */
+  botProfileId?: string | undefined;
   groupId: string;
   groupWid: string;
   groupDisplayName?: string | undefined;
@@ -12,13 +16,58 @@ export interface ResolvedPluginScope {
 }
 
 export class PluginScopeResolver {
+  private readonly units: UnitResolver;
+
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly whatsAppAccountId: string = resolveWhatsAppAccountId(),
-    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId)
-  ) {}
+    private readonly runtimeBindingId: string = resolveRuntimeBindingId(undefined, whatsAppAccountId),
+    units?: UnitResolver
+  ) {
+    this.units = units ?? new UnitResolver(db, runtimeBindingId);
+  }
+
+  private async v2(): Promise<boolean> {
+    return (await this.units.profilesMode()).v2;
+  }
+
+  /**
+   * Bot Profiles v2: a group resolves to its unit and the one profile this bot uses there, or to nothing when this bot
+   * stands aside, uses no profile, or the chat belongs to no unit. Lifecycle events also reach groups not enrolled.
+   */
+  private async resolveV2GroupScope(groupWid: string, lifecycle: boolean): Promise<ResolvedPluginScope[]> {
+    const group = await this.db.groupRegistry.findUnique({
+      where: { runtimeBindingId_chatId: { runtimeBindingId: this.runtimeBindingId, chatId: groupWid } },
+      select: { id: true, chatId: true, displayName: true, enrollmentStatus: true, standsAside: true,
+        chatProfiles: { select: { botProfileId: true, directlyAttached: true }, orderBy: { id: 'asc' } } }
+    });
+    const enrolled = group?.enrollmentStatus === EnrollmentStatus.ENROLLED;
+    if (!group || group.standsAside || (!lifecycle && !enrolled)) return [];
+    const profile = [...group.chatProfiles].sort((a, b) => Number(b.directlyAttached) - Number(a.directlyAttached))[0]?.botProfileId;
+    const unitId = profile ? await this.units.unitForChat(groupWid) : null;
+    if (!profile || !unitId) return [];
+    return [{
+      scopeId: unitId,
+      botProfileId: profile,
+      groupId: group.id,
+      groupWid: group.chatId,
+      ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
+      managementMode: enrolled ? 'MANAGE' : 'OBSERVE'
+    }];
+  }
+
+  /** Bot Profiles v2: the unit's chats this bot acts in, one resolved scope each. */
+  private async resolveV2UnitChats(unitId: string): Promise<ResolvedPluginScope[]> {
+    const resolved: ResolvedPluginScope[] = [];
+    for (const chatId of await this.units.chatsBotActsIn(unitId)) {
+      const [scope] = await this.resolveV2GroupScope(chatId, false);
+      if (scope?.scopeId === unitId) resolved.push(scope);
+    }
+    return resolved;
+  }
 
   async resolveGroupScopes(groupWid: string): Promise<ResolvedPluginScope[]> {
+    if (await this.v2()) return this.resolveV2GroupScope(groupWid, false);
     const group = await this.db.groupRegistry.findUnique({
       where: {
         runtimeBindingId_chatId: {
@@ -49,6 +98,7 @@ export class PluginScopeResolver {
   }
 
   async resolveGroupLifecycleScopes(groupWid: string): Promise<ResolvedPluginScope[]> {
+    if (await this.v2()) return this.resolveV2GroupScope(groupWid, true);
     const group = await this.db.groupRegistry.findUnique({
       where: {
         runtimeBindingId_chatId: {
@@ -79,6 +129,13 @@ export class PluginScopeResolver {
 
   async coversGroup(scopeId: string, groupId?: string, groupWid?: string): Promise<boolean> {
     if (!groupId && !groupWid) return false;
+    if (await this.v2()) {
+      const chatId = groupWid ?? (await this.db.groupRegistry.findFirst({
+        where: { id: groupId!, runtimeBindingId: this.runtimeBindingId }, select: { chatId: true } }))?.chatId;
+      if (!chatId) return false;
+      const [scope] = await this.resolveV2GroupScope(chatId, false);
+      return scope?.scopeId === scopeId && (!groupId || scope.groupId === groupId);
+    }
     const group = await this.db.groupRegistry.findFirst({
       where: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED,
         ...(groupId ? { id: groupId } : {}), ...(groupWid ? { chatId: groupWid } : {}) },
@@ -92,7 +149,9 @@ export class PluginScopeResolver {
     return false;
   }
 
+  /** The scopes whose settings and data a scope sees. Bot Profiles v2: only the unit itself. */
   async resolveEffectiveScopeIds(scopeId: string): Promise<string[]> {
+    if (await this.v2()) return [scopeId];
     const physicalLineage = await this.physicalScopeLineage(scopeId);
     const inheritedScopeIds = await this.resolveCommunityInheritanceScopesForScope(scopeId);
     const inheritedLineages: string[] = [];
@@ -108,6 +167,12 @@ export class PluginScopeResolver {
   }
 
   async memberScopeFor(scopeId: string, enabled: (scopeId: string) => Promise<boolean>): Promise<{ id: string; name: string }> {
+    if (await this.v2()) {
+      // A unit is its own member collection: a community's members are the people in the chats it owns.
+      const unit = await this.db.unit.findUnique({ where: { id: scopeId }, select: { id: true, name: true } });
+      if (!unit) throw new Error('Unknown member scope.');
+      return unit;
+    }
     const lineage = await this.resolveEffectiveScopeIds(scopeId);
     const rows = await this.db.botProfile.findMany({ where: { id: { in: lineage }, whatsAppAccountId: this.whatsAppAccountId },
       select: { id: true, name: true, memberCollection: true } });
@@ -121,6 +186,7 @@ export class PluginScopeResolver {
   }
 
   async resolveGroupsForEffectiveScope(scopeId: string): Promise<ResolvedPluginScope[]> {
+    if (await this.v2()) return this.resolveV2UnitChats(scopeId);
     await this.physicalScopeLineage(scopeId);
     const groups = await this.db.groupRegistry.findMany({
       where: {
@@ -151,6 +217,8 @@ export class PluginScopeResolver {
   }
 
   async resolveCommunityInheritanceScopesForScope(scopeId: string): Promise<string[]> {
+    // Bot Profiles v2: Community Governor writes each chat's profile; the host layers none.
+    if (await this.v2()) return [];
     const links = await this.db.chatProfile.findMany({
       where: { botProfileId: scopeId, botProfile: { whatsAppAccountId: this.whatsAppAccountId }, group: { runtimeBindingId: this.runtimeBindingId } },
       take: 2,
@@ -226,6 +294,7 @@ export class PluginScopeResolver {
   }
 
   async resolveScope(scopeId: string): Promise<ResolvedPluginScope | undefined> {
+    if (await this.v2()) return (await this.resolveV2UnitChats(scopeId))[0];
     const link = await this.db.chatProfile.findFirst({
       where: { botProfileId: scopeId, botProfile: { whatsAppAccountId: this.whatsAppAccountId }, group: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED } },
       orderBy: { id: 'asc' },

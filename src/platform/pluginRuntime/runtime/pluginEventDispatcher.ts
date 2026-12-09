@@ -1,4 +1,5 @@
 import { dispatchedJobPluginId } from '../manager/retiredPluginAliases';
+import { unitKeyedSettings, type UnitKeyedPluginSettings } from '../../governance/units/pluginScopeSettings';
 import { pluginDeploymentConfig } from './pluginDeploymentConfig';
 import { loggableError } from '../../logging/errorDetails';
 import type {
@@ -108,7 +109,10 @@ export type PluginTopologyHookResult<T> =
   | { kind: 'failed'; reason: string };
 
 interface DispatchScope {
+  /** The unit (community or group) plugins see as scopeId. */
   scopeId: string;
+  /** The Bot Profile this bot uses there (Bot Profiles v2); the unit itself until then. */
+  botProfileId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   groupDisplayName?: string | undefined;
@@ -135,6 +139,8 @@ export interface PluginEventDispatcherDeps {
   plugins: BotPlugin[];
   config: AppConfig;
   pluginManager: PluginManager;
+  /** Settings by the unit a plugin names (Bot Profiles v2). Defaults to the PluginManager, where units are profiles. */
+  scopeSettings?: UnitKeyedPluginSettings | undefined;
   actionExecutor: PluginActionExecutor;
   scopeResolver: PluginScopeResolver;
   logger: Logger;
@@ -353,7 +359,11 @@ export class PluginEventDispatcher {
   private shutdownPromise: Promise<void> | undefined;
   private readonly readyIdentityByPlugin = new Map<string, string>();
 
-  constructor(private readonly deps: PluginEventDispatcherDeps) {}
+  private readonly settings: UnitKeyedPluginSettings;
+
+  constructor(private readonly deps: PluginEventDispatcherDeps) {
+    this.settings = deps.scopeSettings ?? unitKeyedSettings(deps.pluginManager);
+  }
 
   async initialize(): Promise<void> {
     if (this.initialized) {
@@ -443,7 +453,7 @@ export class PluginEventDispatcher {
     const scopes = new Set((await Promise.all(groups.map(group => this.deps.scopeResolver.resolveEffectiveScopeIds(group.scopeId)))).flat());
     for (const { manifest } of providers) {
       for (const scopeId of scopes) {
-        if (!await this.deps.pluginManager.isEnabled(manifest.pluginId, scopeId)) continue;
+        if (!await this.settings.isEnabled(manifest.pluginId, scopeId)) continue;
         const decision = await this.callBoundedHook(manifest.pluginId, 'participant.promotion.authorize', 'authorizeParticipantPromotion',
           5000, hook => hook({ scopeId, groupWid, participantWid }));
         if (decision.kind !== 'answered' || decision.value !== true) {
@@ -469,7 +479,7 @@ export class PluginEventDispatcher {
     if (typeof input?.scopeId !== 'string' || typeof input.groupWid !== 'string' || !input.groupWid.endsWith('@g.us')) {
       return refuse('A scope and a group are needed.');
     }
-    if (!await this.deps.pluginManager.isEnabled(pluginId, input.scopeId).catch(() => false)) return refuse('The plugin is not enabled in this scope.');
+    if (!await this.settings.isEnabled(pluginId, input.scopeId).catch(() => false)) return refuse('The plugin is not enabled in this scope.');
     const group = await this.coveredGroup(input.scopeId, input.groupWid);
     if (!group) return refuse('The group is not covered by this scope.');
     if (group.managementMode !== 'MANAGE') return refuse('The bot doesn’t fully manage this group.');
@@ -511,7 +521,7 @@ export class PluginEventDispatcher {
     }
     const plugin = this.deps.plugins.find((candidate) => candidate.manifest.pluginId === input.pluginId);
     if (!plugin) return fail('The plugin is no longer installed.');
-    if (!await this.deps.pluginManager.isEnabled(input.pluginId, input.scopeId).catch(() => false)) return fail('The plugin is not enabled in this scope.');
+    if (!await this.settings.isEnabled(input.pluginId, input.scopeId).catch(() => false)) return fail('The plugin is not enabled in this scope.');
     const group = input.groupWid ? await this.coveredGroup(input.scopeId, input.groupWid) : undefined;
     if (input.groupWid && !group) return fail('The group is not covered by this scope.');
     const sendOrigin = botSendOriginForPlugin(input.pluginId, { scheduled: true });
@@ -1118,15 +1128,17 @@ export class PluginEventDispatcher {
     if (candidatePlugins.length === 0 || input.scopes.length === 0) {
       return;
     }
+    // Settings come from the profile each scope (unit) resolved to.
+    const profileOf = (scope: DispatchScope) => scope.botProfileId ?? scope.scopeId;
     const dispatchConfigs = await this.deps.pluginManager.resolveDispatchConfigs({
       pluginIds: candidatePlugins.map((plugin) => plugin.manifest.pluginId),
-      scopeIds: input.scopes.map((scope) => scope.scopeId),
-      clockContexts: new Map(input.scopes.map((scope) => [scope.scopeId, { scopeId: scope.scopeId, groupWid: scope.groupWid }]))
+      scopeIds: input.scopes.map(profileOf),
+      clockContexts: new Map(input.scopes.map((scope) => [profileOf(scope), { scopeId: profileOf(scope), groupWid: scope.groupWid }]))
     });
       for (const scope of input.scopes) {
       for (const plugin of candidatePlugins) {
         const pluginId = plugin.manifest.pluginId;
-        const configResolution = dispatchConfigs.get(scope.scopeId)?.get(pluginId);
+        const configResolution = dispatchConfigs.get(profileOf(scope))?.get(pluginId);
         const installedJobDispatch = input.subscription === 'plugin.job'
           && input.targetPluginId === pluginId
           && plugin.manifest.backgroundJobAvailability === 'installed'
@@ -1281,14 +1293,14 @@ export class PluginEventDispatcher {
       ...(listFavoriteStickerIds ? {
         // Read-only, so not audited: the ids are hashes of files the account already holds.
         listFavorites: async (input: { scopeId: string }) => {
-          if (!(await this.deps.pluginManager.isEnabled(pluginId, input.scopeId))) {
+          if (!(await this.settings.isEnabled(pluginId, input.scopeId))) {
             throw new Error(`Plugin ${pluginId} is not enabled in scope ${input.scopeId}`);
           }
           return { ids: await listFavoriteStickerIds() };
         }
       } : {}),
       setFavorite: async (input) => {
-        if (!(await this.deps.pluginManager.isEnabled(pluginId, input.scopeId))) {
+        if (!(await this.settings.isEnabled(pluginId, input.scopeId))) {
           throw new Error(`Plugin ${pluginId} is not enabled in scope ${input.scopeId}`);
         }
         const result = await setFavoriteStickers(input.files, input.favorite);
@@ -1368,7 +1380,7 @@ export class PluginEventDispatcher {
       i18n: pluginLanguageService(this.deps.i18n, pluginId, this.deps.config, this.deps.pluginManager),
       ...(messageAttachmentStore ? {
         messageSlotsWithAttachments: async (scopeId: string) => {
-          if (!(await this.deps.pluginManager.isEnabled(pluginId, scopeId))) return new Set<string>();
+          if (!(await this.settings.isEnabled(pluginId, scopeId))) return new Set<string>();
           const attachmentsBySlot = await messageAttachmentStore.effective(scopeId);
           const namespacePrefix = `${plugin.manifest.messageNamespace}.`;
           return new Set(Object.keys(plugin.manifest.defaultMessages).filter(key =>
@@ -1400,21 +1412,20 @@ export class PluginEventDispatcher {
       ...(this.deps.setGroupSubject ? { setGroupSubject: this.deps.setGroupSubject } : {}),
       // 12-09: what a hook would return for one group, run now, with each action's outcome (executeGroupActions below).
       executeGroupActions: (input: HookGroupActionsInput) => this.executeGroupActions(plugin, input),
-      clockFor: (scopeId: string, context?: ScopeClockContext) => this.deps.pluginManager.clockFor(scopeId, context),
+      clockFor: (scopeId: string, context?: ScopeClockContext) => this.settings.clockFor(scopeId, context),
       configFor: async (scopeId: string, actorIdentityId?: string | undefined) =>
-        (await this.deps.pluginManager.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
-      enabledFor: (scopeId: string) => this.deps.pluginManager.isEnabled(pluginId, scopeId),
+        (await this.settings.resolveConfig(pluginId, scopeId, actorIdentityId)).config,
+      enabledFor: (scopeId: string) => this.settings.isEnabled(pluginId, scopeId),
       setConfig: async (scopeId: string, patch: Record<string, unknown>) => {
-        const current = (await this.deps.pluginManager.resolveConfig(pluginId, scopeId)).config;
-        await this.deps.pluginManager.configure(pluginId, scopeId, { ...current, ...patch });
+        await this.settings.setConfig(pluginId, scopeId, patch);
       },
       catalog: {
         commandDiscovery: this.deps.commandDiscovery,
         listManifests: () => this.deps.plugins.map((candidate) => candidate.manifest),
         enabledFor: (candidatePluginId: string, scopeId: string) =>
-          this.deps.pluginManager.isEnabled(candidatePluginId, scopeId),
+          this.settings.isEnabled(candidatePluginId, scopeId),
         configFor: async (candidatePluginId: string, scopeId: string, actorIdentityId?: string | undefined) =>
-          (await this.deps.pluginManager.resolveConfig(candidatePluginId, scopeId, actorIdentityId)).config
+          (await this.settings.resolveConfig(candidatePluginId, scopeId, actorIdentityId)).config
       },
       ...(this.deps.botCapabilitiesFor ? { botCapabilitiesFor: this.deps.botCapabilitiesFor } : {}),
       ...(this.deps.getGroupParticipants ? { getGroupParticipants: this.deps.getGroupParticipants } : {}),
@@ -1453,7 +1464,7 @@ export class PluginEventDispatcher {
         : {}),
       ...(this.deps.communityParentGroupWidForGroup ? { communityParentGroupWidForGroup: this.deps.communityParentGroupWidForGroup } : {}),
       ...(this.deps.isCommunityChildGroup ? { isCommunityChildGroup: this.deps.isCommunityChildGroup } : {}),
-      memberScopeFor: (scopeId: string) => this.deps.scopeResolver.memberScopeFor(scopeId, id => this.deps.pluginManager.isEnabled(pluginId, id)),
+      memberScopeFor: (scopeId: string) => this.deps.scopeResolver.memberScopeFor(scopeId, id => this.settings.isEnabled(pluginId, id)),
       listEnabledScopes: () => this.deps.pluginManager.listEnabledScopes(pluginId),
       ...(this.deps.coveredGroupsForScope ? { coveredGroupsForScope: this.deps.coveredGroupsForScope } : {}),
       ...(this.deps.currentMemberIdentityIdsForScope
@@ -1465,7 +1476,7 @@ export class PluginEventDispatcher {
         ? { accessRestrictionsForScope: pluginAccessRestrictionsReader({
           pluginId,
           restrictions: this.deps.accessRestrictions,
-          enabledFor: scopeId => this.deps.pluginManager.isEnabled(pluginId, scopeId)
+          enabledFor: scopeId => this.settings.isEnabled(pluginId, scopeId)
         }) }
         : {}),
       ...(this.deps.permissionSuspensions ? {
