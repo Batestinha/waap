@@ -3242,6 +3242,8 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.publish(rpc.Event{Type: "pair_success", BotWid: event.ID.String()})
 	case *events.Connected:
 		s.publish(rpc.Event{Type: "ready", BotWid: s.currentBotWid(), DisplayName: s.currentDisplayName(context.Background())})
+		// Not in the event loop: it waits for the socket.
+		go s.announceAvailable()
 	case *events.Disconnected:
 		s.publish(rpc.Event{Type: "disconnected", Reason: "websocket disconnected"})
 	case *events.ClientOutdated:
@@ -3274,6 +3276,23 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		go s.publishUnnamedMembershipRequests(event)
 	default:
 		s.publish(rpc.Event{Type: "raw", RawType: reflect.TypeOf(evt).String()})
+	}
+}
+
+// announceAvailable tells WhatsApp the account is online, once per connection, as WhatsApp Web does when it opens:
+// WhatsApp shows "typing…" only from an online client (WABP pace gate, 12-09). One call per connection, after the
+// connection's own pace.
+func (s *Server) announceAvailable() {
+	s.mu.Lock()
+	client := s.client
+	s.mu.Unlock()
+	if client == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := client.SendPresence(ctx, types.PresenceAvailable); err != nil {
+		fmt.Fprintf(os.Stderr, "presence available failed: %v\n", err)
 	}
 }
 

@@ -58,6 +58,8 @@ export function createTestPacedTransport(
     snapshots?: GroupSnapshotCache | undefined;
     currentBotWid?: (() => Promise<string | undefined>) | undefined;
     pluginQueuePriority?: ((pluginId: string) => boolean | Promise<boolean>) | undefined;
+    typing?: boolean | undefined;
+    random?: (() => number) | undefined;
   } = {}
 ): TransportAdapter {
   const governor = options.governor ?? createTestGroupControlGovernorRuntime();
@@ -73,6 +75,8 @@ export function createTestPacedTransport(
     snapshots: options.snapshots,
     currentBotWid: options.currentBotWid,
     pluginQueuePriority: options.pluginQueuePriority,
+    typing: options.typing,
+    random: options.random,
     now: options.now,
     sleep: options.sleep
   });

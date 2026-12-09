@@ -303,6 +303,13 @@ export interface PaceGateOptions {
    * a plugin that has it runs at the critical tier.
    */
   pluginQueuePriority?: ((pluginId: string) => boolean | Promise<boolean>) | undefined;
+  /**
+   * Step 3 (user 12-09): show "typing…" (or "recording…" for a voice note) before a text or media send, as a person
+   * would, for about as long as the text takes to type (TYPING_MIN_MS to TYPING_MAX_MS). On the typing pace; skipped
+   * when that is used up, for critical sends, and on any failure: it never holds a message back.
+   */
+  typing?: boolean | undefined;
+  random?: (() => number) | undefined;
   /** The bot's own address, to tell whether another bot's member list shows it (local, no WhatsApp call). */
   currentBotWid?: (() => Promise<string | undefined>) | undefined;
   logger?: { info(object: unknown, message: string): void; warn(object: unknown, message: string): void } | undefined;
@@ -311,6 +318,25 @@ export interface PaceGateOptions {
 }
 
 const CACHED_READ_SET = new Set<string>(CACHED_GROUP_READS);
+
+/** "Typing…" before a send: about 30 ms a character (a quick typist), between 1 and 4 seconds, ±20%. */
+export const TYPING_MIN_MS = 1_000;
+export const TYPING_MAX_MS = 4_000;
+const TYPING_MS_PER_CHARACTER = 30;
+
+function typingKind(method: string, args: readonly unknown[]): 'typing' | 'recording' | undefined {
+  if (method === 'sendText') return 'typing';
+  if (method !== 'sendMedia') return undefined;
+  const options = isRecord(args[2]) ? args[2] : {};
+  if (options.sticker === true) return undefined;
+  return options.voice === true ? 'recording' : 'typing';
+}
+
+function typingLength(method: string, args: readonly unknown[]): number {
+  if (method === 'sendText') return typeof args[1] === 'string' ? [...args[1]].length : 0;
+  const caption = isRecord(args[2]) ? args[2].caption : undefined;
+  return typeof caption === 'string' ? [...caption].length : 0;
+}
 
 /** Group reads are whatsmeow's (AGENTS.md): snapshots answer those, and a read pinned to another provider goes live. */
 function whatsmeowRead(options: unknown): boolean {
@@ -327,6 +353,7 @@ export class PaceGate {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly inFlight = new Set<Promise<unknown>>();
+  private transport: TransportAdapter | undefined;
   /** Per group, how often its snapshots were dropped in this process: a read that started before isn't stored. */
   private readonly snapshotGenerations = new Map<string, number>();
   private closed = false;
@@ -337,6 +364,26 @@ export class PaceGate {
   }
 
   /** The tier a call runs at: the highest of the caller's context, a host-only login-code marker and an interactive read. */
+  /** The router behind the gate, for "typing…" before sends (createPacedTransport binds it). */
+  bindTransport(transport: TransportAdapter): void {
+    this.transport = transport;
+  }
+
+  private async showTyping(method: string, args: readonly unknown[], chatId: string | undefined): Promise<void> {
+    const transport = this.transport;
+    if (!this.options.typing || !transport?.operateChat || !chatId) return;
+    const kind = typingKind(method, args);
+    if (!kind) return;
+    const typedMs = Math.min(TYPING_MAX_MS, Math.max(TYPING_MIN_MS, typingLength(method, args) * TYPING_MS_PER_CHARACTER));
+    const jitter = 0.8 + 0.4 * (this.options.random ?? Math.random)();
+    try {
+      await this.run('operateChat', [chatId, { kind }], () => Promise.resolve(transport.operateChat!(chatId, { kind } as never)));
+    } catch {
+      return;
+    }
+    await this.sleep(Math.round(typedMs * jitter));
+  }
+
   /** Critical when the plugin that started this work has queue priority on the account. */
   private async withPluginPriority(tier: PaceTier): Promise<PaceTier> {
     if (tier === 'critical' || !this.options.pluginQueuePriority) return tier;
@@ -480,6 +527,7 @@ export class PaceGate {
       // A message the message pace can't place (no chat): paced as a group message without a chat.
       await safety.admitGroupMessage(undefined, { tier });
     }
+    if (tier !== 'critical') await this.showTyping(method, args, target);
     try {
       return await operation();
     } catch (error) {
@@ -568,6 +616,7 @@ export function createPacedTransport(
   gate: PaceGate,
   options: { close: () => Promise<void> }
 ): TransportAdapter {
+  gate.bindTransport(router);
   return new Proxy(router, {
     get(target, property, receiver) {
       if (typeof property !== 'string') return Reflect.get(target, property, receiver);

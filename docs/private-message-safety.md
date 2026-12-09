@@ -114,6 +114,12 @@ wait: until the end WhatsApp gives in its time-lock notice (`NotifyAccountReacho
 on), or like a rate limit (6 hours, doubling) when it gives none. A notice that the lock is over changes nothing, and
 the pause runs out on its own. People who wrote are not held.
 
+**"Typing…" before sends (12-09).** Before a text or media message, the bot shows "typing…" ("recording…" for a
+voice note) for about as long as a quick typist would take: 30 ms a character, between 1 and 4 seconds, give or take
+a fifth. It goes after the message's own pace, on the typing pace above. When that is used up, or typing fails, the
+message goes without it, so typing never holds a message back. Critical sends (login codes) don't type. For WhatsApp to
+show it, the daemon tells WhatsApp the account is online once per connection, as WhatsApp Web does when it opens.
+
 **Priority, not exceptions.** User, 2026-12-09: "formalize exemption by giving the queue priority rules".
 Every call runs at a tier (`pace.ts`):
 - **critical**: system work that must not wait (the host's login codes and their explanation) and plugins an

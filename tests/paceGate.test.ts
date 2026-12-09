@@ -281,3 +281,43 @@ describe('pace gate: WhatsApp time-locks messages to new people', () => {
     expect((held as Date).getTime() - now()).toBeGreaterThanOrEqual(5 * 60 * MINUTE);
   });
 });
+
+describe('pace gate: "typing…" before sends (step 3)', () => {
+  function typingAccount(options: { presenceBurst?: number } = {}) {
+    let now = T0;
+    const sleeps: number[] = [];
+    const policy = testGroupControlPolicy({ maxEligibilityWaitMs: 0, presenceBurst: options.presenceBurst ?? 10, presenceIntervalMs: 2_000 });
+    const adapter = new MockTransportAdapter();
+    const calls: string[] = [];
+    const extra = adapter as unknown as Record<string, unknown>;
+    extra.operateChat = vi.fn(async (_chatId: string, operation: { kind: string }) => { calls.push(operation.kind); return { completed: true }; });
+    const original = adapter.sendText.bind(adapter);
+    adapter.sendText = (async (...args: Parameters<typeof adapter.sendText>) => { calls.push('send'); return original(...args); }) as typeof adapter.sendText;
+    const transport = createTestPacedTransport([{
+      id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['start', 'stop', 'sendText', 'sendMedia', 'operateChat'])
+    }], { policy, typing: true, random: () => 0.5, now: () => now, sleep: async (ms) => { sleeps.push(ms); now += ms; } });
+    return { transport, calls, sleeps };
+  }
+
+  it('types for about as long as the text takes, between 1 and 4 seconds, then sends', async () => {
+    const { transport, calls, sleeps } = typingAccount();
+    await transport.sendText('120363000000000001@g.us', 'ok');
+    await transport.sendText('120363000000000001@g.us', 'x'.repeat(60));
+    await transport.sendText('120363000000000001@g.us', 'x'.repeat(500));
+    expect(calls).toEqual(['typing', 'send', 'typing', 'send', 'typing', 'send']);
+    expect(sleeps.filter((ms) => ms >= 1_000)).toEqual([1_000, 1_800, 4_000]);
+  });
+
+  it('never holds a message back: without typing pace left, it sends without typing', async () => {
+    const { transport, calls } = typingAccount({ presenceBurst: 1 });
+    await transport.sendText('120363000000000001@g.us', 'one');
+    await transport.sendText('120363000000000001@g.us', 'two');
+    expect(calls).toEqual(['typing', 'send', 'send']);
+  });
+
+  it('skips typing for critical sends', async () => {
+    const { transport, calls } = typingAccount();
+    await runWithPaceTier('critical', () => transport.sendText('120363000000000001@g.us', 'code 123456'));
+    expect(calls).toEqual(['send']);
+  });
+});
