@@ -136,6 +136,8 @@ ALTER TABLE "IdentityAccessRecord" DROP CONSTRAINT "IdentityAccessRecord_scopeId
 ALTER TABLE "IdentityAccessRecord" ADD CONSTRAINT "IdentityAccessRecord_scopeId_fkey" FOREIGN KEY ("scopeId") REFERENCES "Unit"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 ALTER TABLE "AccessRestriction" DROP CONSTRAINT "AccessRestriction_scopeId_fkey";
 ALTER TABLE "AccessRestriction" ADD CONSTRAINT "AccessRestriction_scopeId_fkey" FOREIGN KEY ("scopeId") REFERENCES "Unit"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "PermissionSuspension" DROP CONSTRAINT "PermissionSuspension_scopeId_fkey";
+ALTER TABLE "PermissionSuspension" ADD CONSTRAINT "PermissionSuspension_scopeId_fkey" FOREIGN KEY ("scopeId") REFERENCES "Unit"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- Units stay in step with Bot Profiles and chats, however rows are written (console, plugins, scripts):
 -- * until Bot Profiles v2 is on, each profile keeps a unit with its id (created, renamed and deleted with it);

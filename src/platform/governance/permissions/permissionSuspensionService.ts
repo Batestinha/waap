@@ -476,7 +476,7 @@ export async function listPermissionSuspensionsForConsole(
   const [rows, installations] = await Promise.all([
     db.permissionSuspension.findMany({
       where: { runtimeBindingId: input.runtimeBindingId, active: true, OR: [{ endsAt: null }, { endsAt: { gt: input.now ?? new Date() } }] },
-      include: { scope: { select: { name: true } }, identity: { select: { wid: true, displayName: true } } },
+      include: { unit: { select: { name: true } }, identity: { select: { wid: true, displayName: true } } },
       orderBy: [{ startedAt: 'desc' }, { id: 'asc' }],
       take: 500
     }),
@@ -490,7 +490,7 @@ export async function listPermissionSuspensionsForConsole(
     pluginId: row.pluginId,
     pluginName: pluginNames.get(row.pluginId) ?? row.pluginId,
     scopeId: row.scopeId,
-    scopeName: row.scope.name,
+    scopeName: row.unit.name,
     identityId: row.identityId,
     wid: row.identity.wid,
     displayName: row.identity.displayName,

@@ -2921,11 +2921,11 @@ async function main(): Promise<void> {
       permissionHoldersForScope: permissionHoldersFor(pluginId, plugin.manifest.requiredPermissions ?? []),
       permissionSuspensionsForScope: pluginPermissionSuspensionsReader({
         pluginId, suspensions: permissionSuspensions,
-        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
+        enabledFor: scopeId => scopeSettings.isEnabled(pluginId, scopeId)
       }),
       suspendablePermissionsForScope: pluginSuspendablePermissionsReader({
         suspensions: permissionSuspensions,
-        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
+        enabledFor: scopeId => scopeSettings.isEnabled(pluginId, scopeId)
       }),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
@@ -3045,11 +3045,11 @@ async function main(): Promise<void> {
       permissionHoldersForScope: permissionHoldersFor(pluginId, plugin.manifest.requiredPermissions ?? []),
       permissionSuspensionsForScope: pluginPermissionSuspensionsReader({
         pluginId, suspensions: permissionSuspensions,
-        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
+        enabledFor: scopeId => scopeSettings.isEnabled(pluginId, scopeId)
       }),
       suspendablePermissionsForScope: pluginSuspendablePermissionsReader({
         suspensions: permissionSuspensions,
-        enabledFor: scopeId => pluginManager.isEnabled(pluginId, scopeId)
+        enabledFor: scopeId => scopeSettings.isEnabled(pluginId, scopeId)
       }),
       ensureChatArchivePolicyForScope: pluginCommunityOperations.ensureChatArchivePolicyForScope,
       createGroup: pluginCommunityOperations.createGroup,
