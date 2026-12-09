@@ -10,6 +10,7 @@ import { runWebCompatibilitySuites, type WebCompatibilitySuiteFailure } from './
 import type { ViewportResult } from './viewport';
 import { readViewerIdentity } from './viewerIdentity';
 import { LEASE_KEY, leaseSchema, monitorLock, TEMPORARY_RUNTIME_KEY, temporaryRuntimeSchema } from './runtime';
+import { fetchPublishedWebBuild } from './publishedWebBuild';
 
 const pendingProviderReport = z.object({ sessionReadyState: z.enum(['not-started', 'client-created']) });
 const startingProviderReport = z.object({ sessionReadyState: z.literal('client-created') });
@@ -359,11 +360,5 @@ export class WhatsAppWebCompatibilityMonitor {
 }
 
 async function publishedWebBuild(): Promise<string> {
-  // This deployment is CommonJS; Baileys provides the published-version reader as ESM.
-  const { fetchLatestWaWebVersion } = await importBaileys();
-  const result = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(15_000) });
-  if (!result.isLatest) throw new Error('Published build unavailable');
-  return result.version.join('.');
+  return fetchPublishedWebBuild({ signal: AbortSignal.timeout(15_000) });
 }
-
-const importBaileys = new Function("return import('@whiskeysockets/baileys')") as () => Promise<typeof import('@whiskeysockets/baileys')>;
