@@ -45,7 +45,8 @@ export async function runCutover(action: string, argument: string) {
       assertV2CatalogDigest(catalog);
       if (!catalog.aliases.some((a: {namespace: string; capabilityId: string}) =>
         a.namespace === 'gallery' && a.capabilityId === 'gallery.media.upload.v1')) throw new Error('Workspace does not offer /gallery.');
-      return await client.standaloneGallerySettings();
+      // Integration Manager after 1.8.0 names this method neutrally (IM #26); older packages keep the old name.
+      return await (client.standaloneCutoverSettings ?? client.standaloneGallerySettings).call(client);
     }
   });
   return { receiptId };

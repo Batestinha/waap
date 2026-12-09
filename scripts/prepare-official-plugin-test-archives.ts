@@ -9,12 +9,12 @@ async function main() {
   const root = path.resolve('.cache/official-plugin-tests');
   const registry = pluginRegistryIndexSchema.parse(JSON.parse(await readFile(path.join(root, 'index.json'), 'utf8')));
   const lock = JSON.parse(await readFile('tests/fixtures/official-plugins.lock.json', 'utf8')) as {
-    plugins: Array<{ pluginId: string; version: string }>;
+    plugins: Array<{ pluginId: string; version: string; sourceOnly?: boolean }>;
   };
   const archives = path.join(root, 'archives');
   await mkdir(archives, { recursive: true });
   const packages: PreparedPluginPackage[] = [];
-  for (const item of lock.plugins) {
+  for (const item of lock.plugins.filter(plugin => !plugin.sourceOnly)) {
     const entry = registry.plugins.find(plugin => plugin.pluginId === item.pluginId)!;
     const version = entry.versions.find(version => version.version === item.version)!;
     assert.ok(version?.checksumSha256 && version.source.kind === 'archive');
