@@ -246,11 +246,25 @@ draws exactly as before, and v2 words in a v1 layout are refused.
   drawn dimmed and keeps its values. `steps: { list, preview, insertable }` draws
   one of the stage's list fields as one step per row, edited beside the timeline,
   with "Add here" between steps when `insertable`.
+- **Settings and several timelines** (Core API 0.3.76): a timeline view may
+  separate plain configuration from sequences. `settings` are form sections
+  drawn above the timelines and edited in place; `timelines: [{ id, title,
+  help, stages }]` (up to 4) replace `stages` when the item has more than one
+  sequence, for example the private conversation, then what happens to an event
+  over time. A stage's `when` says what starts it ("When the poll closes,
+  {poll.closeOffsetHoursBeforeStart} h before the start"), drawn on the line
+  before it; `visibleWhen: { path, values }` draws it only while the item holds
+  one of the values. A stage with no fields, steps or panel is the plugin's own
+  fixed step (a summary the bot shows, a lookup it does): drawn for orientation,
+  marked "Built in", never edited. Do not put configuration that is not a step
+  of a sequence on a timeline: it belongs in `settings`.
 - **Previews** are WhatsApp surfaces rendered from the item's texts with the
   editor's sample event, counted against each surface's limit: `message`,
   `reply` (the member's sample answer), `poll`, `group`, `card`,
   `calendar-entry` and `note` (a line with `{path}` values). In `steps`, paths
-  are relative to the row.
+  are relative to the row. A value the plugin gives no example for (no
+  `sampleValue`, or its label) is drawn as a stand-in placeholder, and counted
+  without the marks; give a realistic `sampleValue` where one exists.
 - **Fields**: kind `condition` (a condition in the `{{#if …}}` language; `''`
   means always), `keepWhenHidden` (kept while `visibleWhen` hides it),
   `optionsFrom.where` (only rows whose `path` holds one of `values`), and

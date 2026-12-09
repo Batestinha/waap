@@ -164,6 +164,47 @@ describe('structured-list.v2 layouts (Core API 0.3.75)', () => {
     expect(stages((copy) => { ((copy[0]!.fields[0] as { item: { provides: Record<string, unknown> } }).item.provides).option = 'x'; })).toEqual({ ok: false, reason: expect.stringContaining('exactly one') });
   });
 
+  it('a layout with stages reads as one untitled timeline and no settings (Core API 0.3.76)', () => {
+    const parsed = parseStructuredListLayout(timeline, ['layout']);
+    if (!parsed.ok || parsed.layout.view.kind !== 'timeline') throw new Error('timeline expected');
+    expect(parsed.layout.view.settings).toEqual([]);
+    expect(parsed.layout.view.timelines).toEqual([{ id: 'timeline', title: '', stages: parsed.layout.view.stages }]);
+  });
+
+  it('separates settings from timelines, and the conversation from what happens later (Core API 0.3.76)', () => {
+    const [asks, poll, card] = structuredClone(timeline.view.stages);
+    const split = { ...timeline, view: { kind: 'timeline',
+      settings: [{ title: 'Profile', fields: [{ path: 'label', label: 'Profile name', kind: 'text' }] }],
+      timelines: [
+        { id: 'conversation', title: 'The conversation', help: 'In a private chat with the member.', stages: [
+          asks, { id: 'confirm', title: 'Summary to confirm', help: 'The bot shows the answers.' }] },
+        { id: 'lifecycle', title: 'After the event is created', stages: [
+          { ...poll, when: 'When the event is created' },
+          { ...card, when: 'When the poll closes, {poll.closeOffsetHoursBeforeStart} h before the start', visibleWhen: { path: 'eventCard.enabled', values: [true] } }] }
+      ] } };
+    const parsed = parseStructuredListLayout(split, ['layout']);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    if (parsed.layout.view.kind !== 'timeline') throw new Error('timeline expected');
+    const view = parsed.layout.view;
+    expect(view.timelines!.map((entry) => [entry.id, entry.title, entry.stages.map((stage) => stage.id)])).toEqual([
+      ['conversation', 'The conversation', ['asks', 'confirm']], ['lifecycle', 'After the event is created', ['poll', 'card']]]);
+    expect(view.stages.map((stage) => stage.id)).toEqual(['asks', 'confirm', 'poll', 'card']);
+    expect(view.stages[1]).toEqual({ id: 'confirm', title: 'Summary to confirm', help: 'The bot shows the answers.', fields: [] });
+    expect(view.stages[3]).toMatchObject({ when: 'When the poll closes, {poll.closeOffsetHoursBeforeStart} h before the start',
+      visibleWhen: { path: 'eventCard.enabled', values: [true] } });
+    // Settings fields are the item's fields too: saving keeps them, and issues find them.
+    expect(structuredLayoutFields(parsed.layout).map((field) => field.path)).toEqual(['label', 'questions', 'startsAtDateQuestionKey', 'poll.titleTemplate', 'eventCard.extrasTemplate']);
+
+    const refused = (view: Record<string, unknown>) => parseStructuredListLayout({ ...split, view: { ...split.view, ...view } }, ['layout']);
+    expect(refused({ stages: [asks] })).toEqual({ ok: false, reason: expect.stringContaining('stages or timelines, not both') });
+    expect(refused({ timelines: [{ id: 'conversation', title: 'A', stages: [asks] }, { id: 'asks', title: 'B', stages: [] }] }))
+      .toEqual({ ok: false, reason: expect.stringContaining('used twice') });
+    expect(refused({ timelines: Array.from({ length: 5 }, (_, index) => ({ id: `t${index}`, title: 'T', stages: [] })) }).ok).toBe(false);
+    expect(refused({ timelines: [{ id: 'big', title: 'Big', stages: Array.from({ length: 21 }, (_, index) => ({ id: `s${index}`, title: 'S' })) }] }).ok).toBe(false);
+    expect(refused({ timelines: [{ id: 'a', title: 'A', stages: [{ id: 's', title: 'S', when: '' }] }] }).ok).toBe(false);
+    expect(refused({ settings: [{ title: 'x', fields: [{ path: 'a', label: 'A', kind: 'rocket' }] }] }).ok).toBe(false);
+  });
+
   it('keeps v1 meaning exactly: v2 words in a v1 layout are refused, and a v1 layout is a form', () => {
     const v1 = { kind: 'structured-list.v1', item: { idPath: 'id', labelPath: 'label', noun: 'Calendar', newItem: {} },
       sections: [{ title: 'Calendar', fields: [{ path: 'label', label: 'Name', kind: 'text' }] }] };

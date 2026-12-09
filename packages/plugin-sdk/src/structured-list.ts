@@ -10,10 +10,16 @@
  * get; a stage can expand a list into one step per row. Items and fields gain `provides` (rows that define template
  * variables or choice values, so the editor finds their uses), `idFrom`, `summary`, `display`, `condition` fields,
  * `keepWhenHidden`, typed `optionsFrom.where` and `rowRole`. A v1 layout parses exactly as before.
+ *
+ * Core API 0.3.76 (12-09): a timeline view may separate what is a sequence from what is plain configuration. `settings`
+ * are form sections drawn above the timelines and edited in place; `timelines` are several titled timelines (for example
+ * the private conversation, then what happens to an event over time) instead of one list of `stages`. A stage gains `when`
+ * (what starts it, drawn on the line before it, with `{path}` values like a note) and `visibleWhen` (drawn only while an item
+ * path holds one of the values). A stage without fields is the plugin's own fixed step: shown for orientation, not edited.
  */
 export const STRUCTURED_LIST_KIND = 'structured-list.v1' as const;
 export const STRUCTURED_LIST_V2_KIND = 'structured-list.v2' as const;
-export const STRUCTURED_LIST_LIMITS = { sections: 30, fields: 60, options: 300, depth: 3, text: 4000, stages: 20, previews: 6, summary: 6 } as const;
+export const STRUCTURED_LIST_LIMITS = { sections: 30, fields: 60, options: 300, depth: 3, text: 4000, stages: 20, previews: 6, summary: 6, timelines: 4 } as const;
 
 export type StructuredValue = string | number | boolean;
 export interface StructuredOption { value: string; label: string }
@@ -125,9 +131,26 @@ export interface StructuredStage {
   preview?: StructuredPreviewBlock[] | undefined;
   steps?: { list: string; title?: string | undefined; preview?: StructuredPreviewBlock[] | undefined; insertable?: boolean | undefined } | undefined;
   panel?: { endpoint: string; params?: Record<string, string> | undefined } | undefined;
+  /** Core API 0.3.76: what starts this stage ("When the poll closes"), drawn on the line before it; `{path}` shows an item value. */
+  when?: string | undefined;
+  /** Core API 0.3.76: drawn only while another path of the item holds one of these values. */
+  visibleWhen?: { path: string; values: StructuredValue[] } | undefined;
 }
 
-export type StructuredView = { kind: 'form'; sections: StructuredSection[] } | { kind: 'timeline'; stages: StructuredStage[] };
+/** Core API 0.3.76: one titled timeline of a timeline view. */
+export interface StructuredTimeline {
+  id: string;
+  title: string;
+  help?: string | undefined;
+  stages: StructuredStage[];
+}
+
+/**
+ * How one item is drawn. A parsed timeline always has `settings` (possibly empty), `timelines` (one untitled timeline when
+ * the plugin sent `stages`) and `stages` (every stage of every timeline, in order).
+ */
+export type StructuredView = { kind: 'form'; sections: StructuredSection[] }
+  | { kind: 'timeline'; stages: StructuredStage[]; settings?: StructuredSection[] | undefined; timelines?: StructuredTimeline[] | undefined };
 
 export interface StructuredListLayout {
   kind: typeof STRUCTURED_LIST_KIND | typeof STRUCTURED_LIST_V2_KIND;
@@ -325,9 +348,21 @@ function stage(raw: unknown, where: string, endpoints: ReadonlySet<string>): Str
   })();
   const stagePanel = panel(s.panel, `${where}.panel`, endpoints);
   const enabledPath = optPath(s.enabledPath, `${where}.enabledPath`);
+  const visibleWhen = s.visibleWhen === undefined ? undefined : (() => {
+    const w = record(s.visibleWhen, `${where}.visibleWhen`);
+    return { path: path(w.path, `${where}.visibleWhen.path`), values: scalars(w.values, `${where}.visibleWhen.values`) };
+  })();
   return { id: s.id, title: text(s.title, `${where}.title`), ...(s.help !== undefined ? { help: text(s.help, `${where}.help`) } : {}),
     ...(s.icon !== undefined ? { icon: s.icon as StructuredIcon } : {}), ...(enabledPath ? { enabledPath } : {}), fields,
-    ...(stagePreview ? { preview: stagePreview } : {}), ...(steps ? { steps } : {}), ...(stagePanel ? { panel: stagePanel } : {}) };
+    ...(stagePreview ? { preview: stagePreview } : {}), ...(steps ? { steps } : {}), ...(stagePanel ? { panel: stagePanel } : {}),
+    ...(s.when !== undefined ? { when: text(s.when, `${where}.when`) } : {}), ...(visibleWhen ? { visibleWhen } : {}) };
+}
+
+function timeline(raw: unknown, where: string, endpoints: ReadonlySet<string>): StructuredTimeline {
+  const t = record(raw, where);
+  if (typeof t.id !== 'string' || !KEY.test(t.id)) throw new LayoutError(`${where}.id must be a key`);
+  return { id: t.id, title: text(t.title, `${where}.title`), ...(t.help !== undefined ? { help: text(t.help, `${where}.help`) } : {}),
+    stages: list(t.stages, `${where}.stages`, STRUCTURED_LIST_LIMITS.stages).map((s, index) => stage(s, `${where}.stages[${index}]`, endpoints)) };
 }
 
 /** Checks a layout against the control's endpoint keys; anything unknown or oversized is refused whole. */
@@ -348,13 +383,20 @@ export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<s
       return { ok: true, layout: { kind: STRUCTURED_LIST_V2_KIND, item: layoutItem, sections, view: { kind: 'form', sections } } };
     }
     if (view.kind !== 'timeline') throw new LayoutError('layout.view.kind must be form or timeline');
-    const stages = list(view.stages, 'layout.view.stages', STRUCTURED_LIST_LIMITS.stages).map((s, index) => stage(s, `layout.view.stages[${index}]`, endpoints));
+    if ((view.stages === undefined) === (view.timelines === undefined)) throw new LayoutError('layout.view needs stages or timelines, not both');
+    const timelines: StructuredTimeline[] = view.timelines === undefined
+      ? [{ id: 'timeline', title: '', stages: list(view.stages, 'layout.view.stages', STRUCTURED_LIST_LIMITS.stages).map((s, index) => stage(s, `layout.view.stages[${index}]`, endpoints)) }]
+      : list(view.timelines, 'layout.view.timelines', STRUCTURED_LIST_LIMITS.timelines).map((t, index) => timeline(t, `layout.view.timelines[${index}]`, endpoints));
+    const settings = view.settings === undefined ? []
+      : list(view.settings, 'layout.view.settings', STRUCTURED_LIST_LIMITS.sections).map((s, index) => section(s, `layout.view.settings[${index}]`, endpoints, true));
+    const stages = timelines.flatMap((entry) => entry.stages);
+    if (stages.length > STRUCTURED_LIST_LIMITS.stages) throw new LayoutError(`layout.view has more than ${STRUCTURED_LIST_LIMITS.stages} stages`);
     const ids = new Set<string>();
-    for (const [index, entry] of stages.entries()) {
-      if (ids.has(entry.id)) throw new LayoutError(`layout.view.stages[${index}].id is used twice`);
+    for (const entry of [...timelines, ...stages]) {
+      if (ids.has(entry.id)) throw new LayoutError(`layout.view: the id ${entry.id} is used twice`);
       ids.add(entry.id);
     }
-    return { ok: true, layout: { kind: STRUCTURED_LIST_V2_KIND, item: layoutItem, sections: [], view: { kind: 'timeline', stages } } };
+    return { ok: true, layout: { kind: STRUCTURED_LIST_V2_KIND, item: layoutItem, sections: [], view: { kind: 'timeline', stages, settings, timelines } } };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }
@@ -364,7 +406,9 @@ export function parseStructuredListLayout(raw: unknown, endpointKeys: Iterable<s
 export function structuredLayoutFields(layout: StructuredListLayout): StructuredField[] {
   // A layout built by hand (not parsed) may have only v1 `sections`.
   const view = layout.view as StructuredView | undefined;
-  return view?.kind === 'timeline' ? view.stages.flatMap((stage) => stage.fields) : (view?.sections ?? layout.sections).flatMap((section) => section.fields);
+  return view?.kind === 'timeline'
+    ? [...(view.settings ?? []).flatMap((section) => section.fields), ...view.stages.flatMap((stage) => stage.fields)]
+    : (view?.sections ?? layout.sections).flatMap((section) => section.fields);
 }
 
 /**
