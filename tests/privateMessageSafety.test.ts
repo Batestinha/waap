@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { transportCapabilitySet } from '../src/platform/transport/capabilities';
-import { createTransportRouter } from '../src/platform/transport/router';
 import { TransportRateLimitError } from '../src/platform/transport/transportErrors';
 import {
   DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY,
@@ -25,7 +24,7 @@ import {
 } from '../src/platform/transport/privateMessageSafety';
 import { privateMessageSafetyPolicyFromSetting } from '../src/platform/config/configModel';
 import { MockTransportAdapter } from './support/transportTypes';
-import { createTestGroupControlGovernorRuntime } from './support/groupControlGovernor';
+import { createTestPacedTransport } from './support/pacedTransport';
 
 const policy = DEFAULT_PRIVATE_MESSAGE_SAFETY_POLICY;
 const MINUTE = 60_000;
@@ -175,8 +174,8 @@ describe('PrivateMessageSafety', () => {
 
   it('sends a host login code and its explanation back to back under the Standard policy, still counting both', async () => {
     const { guard, sleeps } = safety({ known: ['member@lid'] });
-    await expect(guard.admit('member@lid', { hostAuthenticationCode: true })).resolves.toBe('contact');
-    await expect(guard.admit('member@lid', { hostAuthenticationCode: true })).resolves.toBe('contact');
+    await expect(guard.admit('member@lid', { tier: 'critical' })).resolves.toBe('contact');
+    await expect(guard.admit('member@lid', { tier: 'critical' })).resolves.toBe('contact');
     expect(sleeps).toEqual([]);
     // An ordinary private message right after still waits the account-wide spacing.
     await expect(guard.admit('member@lid')).resolves.toBe('contact');
@@ -186,9 +185,9 @@ describe('PrivateMessageSafety', () => {
   it('keeps the throttle pause for login codes: only the waits are skipped', () => {
     let state = emptyPrivateMessageSafetyState();
     state = { ...state, pauseUntil: T0 + HOUR };
-    expect(decidePrivateMessage(state, { chatId: 'stranger@lid', isContact: false, now: T0, jitterMs: 0, policy, skipSpacing: true }).outcome)
+    expect(decidePrivateMessage(state, { chatId: 'stranger@lid', isContact: false, now: T0, jitterMs: 0, policy, tier: 'critical' }).outcome)
       .toEqual({ kind: 'hold', untilMs: T0 + HOUR, reason: 'throttle-pause', audience: 'first-contact' });
-    const sent = decidePrivateMessage(emptyPrivateMessageSafetyState(), { chatId: 'a@lid', isContact: true, now: T0, jitterMs: 0, policy, skipSpacing: true });
+    const sent = decidePrivateMessage(emptyPrivateMessageSafetyState(), { chatId: 'a@lid', isContact: true, now: T0, jitterMs: 0, policy, tier: 'critical' });
     expect(sent.state.lastSendAt).toBe(T0);
   });
 
@@ -201,9 +200,7 @@ describe('PrivateMessageSafety', () => {
       accountId: 'account-1', store: new MemoryPrivateMessageSafetyStore(), policy: () => policy,
       isKnownContact: async () => true, now: () => now, sleep: async (ms) => { sleeps.push(ms); now += ms; }, random: () => 0
     });
-    const transport = createTransportRouter({ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }, {
-      identityAddresses: { resolveDeliveryAddress: async (wid: string) => wid, resolveGroupParticipantAddress: async (wid: string) => wid, resolveMentionAddress: async (wid: string) => wid },
-      groupControlGovernor: createTestGroupControlGovernorRuntime(),
+    const transport = createTestPacedTransport({ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }, {
       privateMessageSafety: guard
     });
     // Plugin path: options cross a JSON bridge, so only the label can arrive.
@@ -219,27 +216,23 @@ describe('PrivateMessageSafety', () => {
     expect(sleeps).toEqual([]);
   });
 
-  it('passes only the host marker from the router to the safety check', async () => {
+  it('passes only the host marker from the pace gate to the safety check, as critical', async () => {
     const admit = vi.fn(async () => 'contact' as const);
     const adapter = new MockTransportAdapter();
     vi.spyOn(adapter, 'sendText').mockResolvedValue({ messageId: 'm1' } as never);
-    const transport = createTransportRouter({ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }, {
-      identityAddresses: { resolveDeliveryAddress: async (wid: string) => wid, resolveGroupParticipantAddress: async (wid: string) => wid, resolveMentionAddress: async (wid: string) => wid },
-      groupControlGovernor: createTestGroupControlGovernorRuntime(),
+    const transport = createTestPacedTransport({ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }, {
       privateMessageSafety: { admit, noteSendFailure: vi.fn(), markRequester: vi.fn(), close: vi.fn() } as never
     });
     await transport.sendText('member@lid', 'code', { sensitiveContent: 'authentication-code', ...hostAuthenticationCodeSend() });
     await transport.sendText('member@lid', 'label only', { sensitiveContent: 'authentication-code' });
-    expect(admit.mock.calls).toEqual([['member@lid', { hostAuthenticationCode: true }], ['member@lid', { hostAuthenticationCode: false }]]);
+    expect(admit.mock.calls).toEqual([['member@lid', { tier: 'critical' }], ['member@lid', { tier: 'background' }]]);
   });
 
   it('skips admission only for an in-process crew-reserved send', async () => {
     const admit = vi.fn(async () => 'first-contact' as const);
     const adapter = new MockTransportAdapter();
     vi.spyOn(adapter, 'sendText').mockResolvedValue({ messageId: 'm1' } as never);
-    const transport = createTransportRouter({ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }, {
-      identityAddresses: { resolveDeliveryAddress: async (wid: string) => wid, resolveGroupParticipantAddress: async (wid: string) => wid, resolveMentionAddress: async (wid: string) => wid },
-      groupControlGovernor: createTestGroupControlGovernorRuntime(),
+    const transport = createTestPacedTransport({ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }, {
       privateMessageSafety: { admit, noteSendFailure: vi.fn(), markRequester: vi.fn(), close: vi.fn() } as never
     });
     await transport.sendText('member@lid', 'reserved', { ...crewReservedPrivateSend() });
@@ -341,9 +334,7 @@ describe('transport router private message safety', () => {
       accountId: 'account-1', store, policy: () => policy, isKnownContact: async () => false,
       now: () => now, sleep: async (ms) => { now += ms; }, random: () => 0
     });
-    const transport = createTransportRouter({ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }, {
-      identityAddresses: { resolveDeliveryAddress: async (wid: string) => wid, resolveGroupParticipantAddress: async (wid: string) => wid, resolveMentionAddress: async (wid: string) => wid },
-      groupControlGovernor: createTestGroupControlGovernorRuntime(),
+    const transport = createTestPacedTransport({ id: 'whatsmeow', adapter, capabilities: transportCapabilitySet(['sendText']) }, {
       privateMessageSafety: guard
     });
 
@@ -356,7 +347,8 @@ describe('transport router private message safety', () => {
     now += 30 * MINUTE;
     await expect(transport.sendText('b@lid', 'Welcome')).rejects.toBeInstanceOf(TransportRateLimitError);
     expect(store.snapshot('account-1')?.pauseUntil).toBe(now + policy.throttlePauseMs);
-    await expect(transport.sendText('c@lid', 'Welcome')).rejects.toMatchObject({ reason: 'throttle-pause' });
+    // Pace gate: WhatsApp's rate limit also pauses all of the account's traffic (at least 5 minutes).
+    await expect(transport.sendText('c@lid', 'Welcome')).rejects.toMatchObject({ reason: 'whatsapp-stop' });
   });
 });
 

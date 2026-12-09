@@ -9,8 +9,9 @@ restricted in under two hours.
 
 So every private message passes an account-wide guard **before** any WhatsApp provider is called. The
 guard doesn't depend on who sends: plugins, flows, the assistant, operator console sends and scripts
-are all held to it. It lives in the transport router (`src/platform/transport/privateMessageSafety.ts`),
-the one path every transport method takes.
+are all held to it (`src/platform/transport/privateMessageSafety.ts`). It sits in the pace gate
+(`src/platform/transport/paceGate.ts`, [below](#the-pace-gate-no-exceptions-12-09)), the one path every call to
+WhatsApp takes.
 
 ## Who counts as what
 
@@ -51,6 +52,10 @@ Nothing fills up for the hour or the day: what is over the pace waits its turn (
 | Private messages to anyone | 2 s (+ up to 2 s) / 3 s / 10 | 4 s (+ 4 s) / 6 s / 5 | 8 s (+ 8 s) / 12 s / 3 |
 | Private messages to one person | 6 s / 5 | 12 s / 3 | 24 s / 2 |
 | New people (never wrote privately) | 10 min / 90 min / 3 | 20 min / 3 h / 2 | 40 min / 6 h / 1 |
+| Media downloads (incoming media, sticker images) | 2 s / 10 | 4 s / 5 | 8 s / 3 |
+| Read receipts | 2 s / 20 | 4 s / 10 | 8 s / 5 |
+| "Typing…" and "recording…" | 2 s / 10 | 4 s / 5 | 8 s / 3 |
+| Connecting, pairing, unlinking (not a setting) | 2 min / 3 | 2 min / 3 | 2 min / 3 |
 
 - **One message until they reply.** Someone who never wrote gets one private message (`messagesUntilReply`,
   up to 3), then nothing more until they write to the bot. That ends a multi-part welcome after its first
@@ -61,14 +66,61 @@ Nothing fills up for the hour or the day: what is over the pace waits its turn (
 - The buckets are kept in Redis, shared by every process of the account, so a restart hands out no fresh
   burst. While Redis can't be reached, group changes and lookups are paced in the process and messages to
   people who never wrote are held. A state saved before 12-09 carries its last day into the buckets once.
-- Not paced, on purpose: read receipts (the read-receipt policy decides them), media downloads (they come
-  from WhatsApp's file servers), and reads of the daemon's own store (known contacts, chats, the bot's
-  own address).
+- Reads of the daemon's own store (known contacts, chats, the bot's own address, poll votes) ask WhatsApp
+  nothing and aren't paced. Read receipts and media downloads are, since 12-09 (below).
 - A policy saved before 12-09 keeps its preset: the new values come from the preset it was saved from
   (told by its first-contact limit or its spacing), and its hourly and daily budgets are dropped when read.
   A saved `firstContactsPerDay: 0` keeps new people stopped.
 - Every value is editable per account within its traffic limits, by default at most double Standard's (see
   [Traffic limits](#traffic-limits)).
+
+## The pace gate: no exceptions (12-09)
+
+User, 2026-12-09: "the pacing can have no exceptions". The pace gate (`src/platform/transport/paceGate.ts`)
+wraps the router, and `createRuntimeTransport` is the only way a process gets a transport (a test fails if
+anything else builds an adapter or a router, or reads the daemon's address). Every transport method has a
+lane in `TRANSPORT_PACE_RULES`, a table with no default, so a new method doesn't compile until it has one:
+
+- **governed**: group reads and changes, creations, contact and account changes, queued one at a time by the
+  account's group-control governor;
+- **message**: private and group messages and message operations (edits, deletions, pins, reactions, votes,
+  forwards, locations, contacts), on the message pace above. A process without a message pace can send nothing;
+- **flow**: everything else that reaches WhatsApp, on a bucket of its own: media downloads, read receipts,
+  "typing…", requests to the phone (history, messages the device lacks), connecting and pairing;
+- **local**: answered from WABP's or the daemon's own data; each row says what it reads, and the list is
+  checked by a test.
+
+Chat operations go by what they do (`operateChat`: a look-up, a message, a read receipt, "typing…" or a
+change to the account's chat state). The router's own controls have lanes too, and the gate hides everything
+else it has, so nothing reaches a provider around it.
+
+**WhatsApp's stop.** After WhatsApp rate-limits any call of the account, **all** of its traffic pauses:
+5 minutes, doubling up to an hour (Cautious 10 minutes to 2 hours, Extra cautious 20 minutes to 4 hours), and
+never less than 5 minutes, whatever an account's settings say. Before 12-09 it was 60 seconds for group
+operations only, and on 12-08 an account was rate-limited again right after it. Connecting is the one call
+the stop doesn't hold: it asks nothing of anyone and receives, and holding it would leave the account deaf.
+It keeps its own pace. The 6-hour pause for new people after a private-message rate limit stays as well.
+
+**Priority, not exceptions.** User, 2026-12-09: "formalize exemption by giving the queue priority rules".
+Every call runs at a tier (`pace.ts`):
+- **critical**: system work that must not wait (the host's login codes and their explanation) and plugins an
+  operator has granted queue priority (off by default). It never waits for the pace, skips "one message until
+  they reply", and still counts: the bucket may go below zero, so everything else slows down to make up for
+  it. WhatsApp's stop still holds it.
+- **interactive**: direct requests, which are commands, the assistant, operator console actions, replies queued as
+  interactive in the outbox, a reply to someone who just used a command, and interactive group reads. It
+  goes ahead of background reads and may use the reserve.
+- **background**: everything else. It leaves a fifth of each burst (rounded down) for the two above, so a
+  sweep can't starve a reply.
+
+Outside the gate is only the protocol's own housekeeping that every WhatsApp client does: keepalives,
+encryption sessions and device lists, and acknowledging what arrives. Still to close:
+- look-ups the whatsmeow daemon makes inside one call (reading a group before changing it) ride on that
+  call's token until the daemon reports them;
+- the Baileys provider starts its own connection when a Baileys-only method is first used; it goes away with
+  Baileys;
+- the console's WhatsApp Web compatibility monitor loads WhatsApp Web on its own schedule and pauses after a
+  rate limit; it isn't bot traffic and doesn't use the transport.
 
 ### Where the figures come from
 

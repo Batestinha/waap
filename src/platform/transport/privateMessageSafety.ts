@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import Redis from 'ioredis';
 import { findTransportRateLimitError } from './transportErrors';
 import { structuralTrafficBounds, type TrafficLimitBounds } from './trafficLimitBounds';
-import { bucketIsFull, bucketLevel, bucketReadyAt, bucketTake, type PaceBucket, type PaceBucketPolicy } from './pace';
+import { bucketIsFull, bucketLevel, bucketReadyAt, bucketTake, paceReserve, type PaceBucket, type PaceBucketPolicy, type PaceTier } from './pace';
 
 /**
  * Account-wide pace of messages, enforced for every sender at the transport router.
@@ -224,7 +224,9 @@ export type PrivateMessageHoldReason =
   | 'group-pace'
   | 'group-chat-pace'
   | 'spacing'
-  | 'safety-unavailable';
+  | 'safety-unavailable'
+  /** WhatsApp rate-limited the account: all of its traffic pauses (pace gate). */
+  | 'whatsapp-stop';
 
 /** Nothing was sent. The message may be retried at `retryAt`; durable senders reschedule it. */
 export class PrivateMessageHeldError extends Error {
@@ -409,9 +411,9 @@ function pruned(previous: PrivateMessageSafetyState, now: number, policy: Privat
 }
 
 /**
- * Host-only marker for the MFA service's login-code sends (the code and its explanation). It is a
- * Symbol on purpose: plugin send options cross a JSON bridge and can't carry one, so no plugin can
- * claim the exemption. `sensitiveContent` keeps only its archive/origin meaning.
+ * Host-only marker for the MFA service's login-code sends (the code and its explanation): the pace gate sends them as
+ * critical work (pace.ts tiers). It is a Symbol on purpose: plugin send options cross a JSON bridge and can't carry one,
+ * so no plugin can claim it. `sensitiveContent` keeps only its archive/origin meaning.
  */
 export const HOST_AUTHENTICATION_CODE_SEND: unique symbol = Symbol('wabp.host-authentication-code-send');
 
@@ -422,7 +424,8 @@ export function hostAuthenticationCodeSend(): { [HOST_AUTHENTICATION_CODE_SEND]:
 
 /**
  * A private send whose pace was already taken on this account's state (by its crew employer choosing it as the
- * sender, see reservePrivateSend). The router skips admission for it; nothing else may set it.
+ * sender, see reservePrivateSend). The pace gate doesn't take it twice (WhatsApp's stop still holds it); nothing else
+ * may set it.
  */
 export const CREW_RESERVED_PRIVATE_SEND: unique symbol = Symbol('wabp.crew-reserved-private-send');
 
@@ -500,9 +503,10 @@ export function decidePrivateMessage(
   previous: PrivateMessageSafetyState,
   input: {
     chatId: string; isContact: boolean; now: number; jitterMs: number; policy: PrivateMessageSafetyPolicy;
-    /** Login codes: the person asked for them and they must arrive within seconds. They skip the account-wide spacing and pace,
-     * the new-person pace and "one message until they reply", and still count. A throttle pause still holds them. */
-    skipSpacing?: boolean | undefined;
+    /** Who is waiting (pace.ts tiers). Critical work (login codes, plugins an operator granted queue priority) skips the
+     * account-wide spacing and pace, the new-person pace and "one message until they reply", and still counts; a throttle
+     * pause still holds it. Background work leaves the reserve; a reply to a requester counts as interactive. */
+    tier?: PaceTier | undefined;
     /** Unanswered messages from other bots of the crew (see reservePrivateSend). */
     unansweredElsewhere?: number | undefined;
     /** The person's other saved addresses (phone number or @lid): their unanswered messages and marks count too. */
@@ -517,7 +521,9 @@ export function decidePrivateMessage(
       : latestOf(state.newcomers, keys) > now ? 'newcomer' : 'first-contact';
   const hold = (untilMs: number, reason: PrivateMessageHoldReason) => ({ state, outcome: { kind: 'hold' as const, untilMs, reason, audience } });
   const wait = (untilMs: number, reason: PrivateMessageHoldReason) => ({ state, outcome: { kind: 'wait' as const, untilMs, reason, audience } });
-  const loginCode = input.skipSpacing === true;
+  const critical = input.tier === 'critical';
+  // Someone who just used a command or the assistant is waiting for this reply.
+  const tier: PaceTier = critical ? 'critical' : audience === 'requester' ? 'interactive' : input.tier ?? 'background';
   const neverWrote = audience !== 'contact';
 
   const unanswered = neverWrote
@@ -526,22 +532,22 @@ export function decidePrivateMessage(
   const newPersonPolicy = bucketOf(policy.newPersonIntervalMs, policy.newPersonBurst);
   // After WhatsApp throttled a private send, nobody who never wrote gets one (login codes included) until the pause ends.
   if (neverWrote && state.pauseUntil !== undefined) return hold(state.pauseUntil, 'throttle-pause');
-  if (neverWrote && !loginCode) {
+  if (neverWrote && !critical) {
     if (unanswered >= policy.messagesUntilReply) return hold(Number.POSITIVE_INFINITY, 'awaiting-reply');
     if (newPerson) {
       if (policy.newPersonBurst <= 0) return hold(now + DAY, 'new-people-stopped');
       const spacedAt = state.lastNewPersonAt !== undefined ? state.lastNewPersonAt + policy.newPersonSpacingMs : now;
-      const readyAt = Math.max(spacedAt, bucketReadyAt(state.newPersonBucket, now, newPersonPolicy));
+      const readyAt = Math.max(spacedAt, bucketReadyAt(state.newPersonBucket, now, newPersonPolicy, paceReserve(tier, policy.newPersonBurst)));
       if (readyAt > now) return wait(readyAt, 'new-person-pace');
     }
   }
   const personPolicy = bucketOf(policy.personIntervalMs, policy.personBurst);
   const personBucket = state.personBuckets?.[chatId];
-  const personReadyAt = bucketReadyAt(personBucket, now, personPolicy);
+  const personReadyAt = bucketReadyAt(personBucket, now, personPolicy, paceReserve(tier, policy.personBurst));
   if (personReadyAt > now) return wait(personReadyAt, 'person-pace');
   const privatePolicy = bucketOf(policy.privateIntervalMs, policy.privateBurst);
-  if (!loginCode) {
-    const privateReadyAt = bucketReadyAt(state.privateBucket, now, privatePolicy);
+  if (!critical) {
+    const privateReadyAt = bucketReadyAt(state.privateBucket, now, privatePolicy, paceReserve(tier, policy.privateBurst));
     if (privateReadyAt > now) return wait(privateReadyAt, 'private-pace');
     if (state.lastSendAt !== undefined) {
       const allowedAt = state.lastSendAt + policy.privateSpacingMs + Math.max(0, Math.floor(input.jitterMs));
@@ -557,7 +563,7 @@ export function decidePrivateMessage(
   if (neverWrote) {
     next.unanswered = { ...state.unanswered, [chatId]: { n: (state.unanswered?.[chatId]?.n ?? 0) + 1, at: now } };
     if (newPerson) {
-      // A login code's new person still uses the pace (the bucket may go below zero), so other new people slow down.
+      // A critical message's new person still uses the pace (the bucket may go below zero), so other new people slow down.
       next.newPersonBucket = { tokens: bucketLevel(state.newPersonBucket, now, bucketOf(policy.newPersonIntervalMs, Math.max(1, policy.newPersonBurst))) - 1, at: now };
       next.lastNewPersonAt = now;
     }
@@ -575,20 +581,24 @@ export type GroupMessagePaceOutcome =
  */
 export function decideGroupMessage(
   previous: PrivateMessageSafetyState,
-  input: { now: number; jitterMs: number; policy: PrivateMessageSafetyPolicy; chatId?: string | undefined }
+  input: { now: number; jitterMs: number; policy: PrivateMessageSafetyPolicy; chatId?: string | undefined; tier?: PaceTier | undefined }
 ): { state: PrivateMessageSafetyState; outcome: GroupMessagePaceOutcome } {
   const { now, policy, chatId } = input;
+  const tier = input.tier ?? 'background';
   const state = pruned(previous, now, policy);
   const groupPolicy = bucketOf(policy.groupMessageIntervalMs, policy.groupMessageBurst);
   const chatPolicy = bucketOf(policy.groupChatIntervalMs, policy.groupChatBurst);
-  const groupReadyAt = bucketReadyAt(state.groupBucket, now, groupPolicy);
-  if (groupReadyAt > now) return { state, outcome: { kind: 'wait', untilMs: groupReadyAt, reason: 'group-pace' } };
   const chatBucket = chatId ? state.groupChatBuckets?.[chatId] : undefined;
-  if (chatId) {
-    const chatReadyAt = bucketReadyAt(chatBucket, now, chatPolicy);
-    if (chatReadyAt > now) return { state, outcome: { kind: 'wait', untilMs: chatReadyAt, reason: 'group-chat-pace' } };
+  // Critical work (pace.ts tiers) doesn't wait; it still counts, so the buckets may go below zero.
+  if (tier !== 'critical') {
+    const groupReadyAt = bucketReadyAt(state.groupBucket, now, groupPolicy, paceReserve(tier, policy.groupMessageBurst));
+    if (groupReadyAt > now) return { state, outcome: { kind: 'wait', untilMs: groupReadyAt, reason: 'group-pace' } };
+    if (chatId) {
+      const chatReadyAt = bucketReadyAt(chatBucket, now, chatPolicy, paceReserve(tier, policy.groupChatBurst));
+      if (chatReadyAt > now) return { state, outcome: { kind: 'wait', untilMs: chatReadyAt, reason: 'group-chat-pace' } };
+    }
   }
-  if (state.lastGroupSendAt !== undefined) {
+  if (tier !== 'critical' && state.lastGroupSendAt !== undefined) {
     const allowedAt = state.lastGroupSendAt + policy.groupMessageSpacingMs + Math.max(0, Math.floor(input.jitterMs));
     if (allowedAt > now) return { state, outcome: { kind: 'wait', untilMs: allowedAt, reason: 'spacing' } };
   }
@@ -747,12 +757,13 @@ export class PrivateMessageSafety {
     this.random = options.random ?? Math.random;
   }
 
-  /** Waits out a short wait; throws PrivateMessageHeldError when the message must not go now. */
-  async admit(chatId: string, options: { hostAuthenticationCode?: boolean | undefined } = {}): Promise<PrivateMessageAudience> {
-    // A host login code (and its explanation) has its own recipient and account limits in the MFA service and must
-    // arrive within seconds; it skips the account-wide waits and the new-person rules (see decidePrivateMessage), and
-    // still counts as a send.
-    const skipSpacing = options.hostAuthenticationCode === true;
+  /**
+   * Waits out a short wait; throws PrivateMessageHeldError when the message must not go now. Critical work (a login code
+   * and its explanation, with their own recipient and account limits in the MFA service) skips the account-wide waits and
+   * the new-person rules (see decidePrivateMessage), and still counts as a send.
+   */
+  async admit(chatId: string, options: { tier?: PaceTier | undefined } = {}): Promise<PrivateMessageAudience> {
+    const tier = options.tier;
     const policy = validatePrivateMessageSafetyPolicy({ ...await this.options.policy() });
     const isContact = await this.isKnownContact(chatId);
     const aliases = isContact ? [] : await (this.options.chatAliases?.(chatId) ?? Promise.resolve([])).catch(() => []);
@@ -762,7 +773,7 @@ export class PrivateMessageSafety {
       let outcome: PrivateMessageSafetyOutcome;
       try {
         outcome = await this.options.store.update(this.options.accountId, (state) => {
-          const decided = decidePrivateMessage(state, { chatId, isContact, now: this.now(), jitterMs, policy, skipSpacing, aliases });
+          const decided = decidePrivateMessage(state, { chatId, isContact, now: this.now(), jitterMs, policy, tier, aliases });
           return { state: decided.state, result: decided.outcome };
         });
       } catch (error) {
@@ -787,7 +798,7 @@ export class PrivateMessageSafety {
    * A group message or message operation (edit, delete, pin, poll vote): waits out short spacing; throws
    * PrivateMessageHeldError (audience 'group') when the account's group pace says it must not go now.
    */
-  async admitGroupMessage(chatId?: string | undefined): Promise<void> {
+  async admitGroupMessage(chatId?: string | undefined, options: { tier?: PaceTier | undefined } = {}): Promise<void> {
     const policy = validatePrivateMessageSafetyPolicy({ ...await this.options.policy() });
     const jitterMs = Math.floor(this.random() * (policy.spacingJitterMs + 1));
     const deadline = this.now() + policy.maxInlineWaitMs;
@@ -795,7 +806,7 @@ export class PrivateMessageSafety {
       let outcome: GroupMessagePaceOutcome;
       try {
         outcome = await this.options.store.update(this.options.accountId, (state) => {
-          const decided = decideGroupMessage(state, { now: this.now(), jitterMs, policy, chatId });
+          const decided = decideGroupMessage(state, { now: this.now(), jitterMs, policy, chatId, tier: options.tier });
           return { state: decided.state, result: decided.outcome };
         });
       } catch (error) {

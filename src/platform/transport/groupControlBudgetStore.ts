@@ -8,7 +8,9 @@ import { bucketIsFull, bucketOutlook, bucketReadyAt, bucketTake, type PaceBucket
  * The buckets live in Redis, shared by every process of the account, so a restart doesn't hand out a fresh burst (the
  * 12-03 and 12-08 rate limits came right after restarts). Checking and taking are one atomic step.
  */
-export type GroupControlPaceClass = 'lookup' | 'groupChange' | 'groupCreate' | 'contactSave';
+export type GroupControlPaceClass = 'lookup' | 'groupChange' | 'groupCreate' | 'contactSave'
+  /** Pace gate (user 12-09, no exceptions): media downloads, read receipts, presence (typing), connecting and pairing. */
+  | 'media' | 'receipt' | 'presence' | 'session';
 
 export interface GroupControlBucketPolicy extends PaceBucketPolicy {
   /** Minimum time between two calls of this class (0: none beyond the governor's own spacing). */
@@ -17,9 +19,16 @@ export interface GroupControlBucketPolicy extends PaceBucketPolicy {
 
 export type GroupControlBudgetTake = { ok: true } | { ok: false; retryAtMs: number };
 
+/** How a call takes its token (pace.ts tiers): `reserve` tokens must stay (background work); `force` takes one anyway (critical). */
+export interface GroupControlBudgetTakeOptions {
+  reserve?: number | undefined;
+  force?: boolean | undefined;
+}
+
 export interface GroupControlBudgetStore {
   /** Takes one token at `nowMs` if the class's pace allows a call now; otherwise changes nothing and says when it will. */
-  take(accountId: string, paceClass: GroupControlPaceClass, nowMs: number, policy: GroupControlBucketPolicy): Promise<GroupControlBudgetTake>;
+  take(accountId: string, paceClass: GroupControlPaceClass, nowMs: number, policy: GroupControlBucketPolicy,
+    options?: GroupControlBudgetTakeOptions): Promise<GroupControlBudgetTake>;
   /** When `count` calls of the class queued now would start and finish; changes nothing. */
   outlook(accountId: string, paceClass: GroupControlPaceClass, nowMs: number, policy: GroupControlBucketPolicy, count: number): Promise<{ startAt: number; doneAt: number }>;
   close(): Promise<void>;
@@ -31,20 +40,21 @@ interface StoredBucket extends PaceBucket {
 }
 
 /** The decision on one class's bucket, shared by both stores. */
-export function bucketDecision(bucket: StoredBucket | undefined, nowMs: number, policy: GroupControlBucketPolicy):
-  { ok: true; next: StoredBucket } | { ok: false; retryAtMs: number } {
+export function bucketDecision(bucket: StoredBucket | undefined, nowMs: number, policy: GroupControlBucketPolicy,
+  options: GroupControlBudgetTakeOptions = {}): { ok: true; next: StoredBucket } | { ok: false; retryAtMs: number } {
   const spacedAt = bucket?.last !== undefined ? bucket.last + policy.spacingMs : nowMs;
-  const readyAt = Math.max(spacedAt, bucketReadyAt(bucket, nowMs, policy));
-  if (readyAt > nowMs) return { ok: false, retryAtMs: readyAt };
+  const readyAt = Math.max(spacedAt, bucketReadyAt(bucket, nowMs, policy, options.reserve ?? 0));
+  if (readyAt > nowMs && options.force !== true) return { ok: false, retryAtMs: readyAt };
   return { ok: true, next: { ...bucketTake(bucket, nowMs, policy), last: nowMs } };
 }
 
 export class MemoryGroupControlBudgetStore implements GroupControlBudgetStore {
   private readonly buckets = new Map<string, StoredBucket>();
 
-  async take(accountId: string, paceClass: GroupControlPaceClass, nowMs: number, policy: GroupControlBucketPolicy): Promise<GroupControlBudgetTake> {
+  async take(accountId: string, paceClass: GroupControlPaceClass, nowMs: number, policy: GroupControlBucketPolicy,
+    options?: GroupControlBudgetTakeOptions): Promise<GroupControlBudgetTake> {
     const key = `${accountId}\u0000${paceClass}`;
-    const decision = bucketDecision(this.buckets.get(key), nowMs, policy);
+    const decision = bucketDecision(this.buckets.get(key), nowMs, policy, options);
     if (!decision.ok) return decision;
     this.buckets.set(key, decision.next);
     return { ok: true };
@@ -68,7 +78,9 @@ export class MemoryGroupControlBudgetStore implements GroupControlBudgetStore {
 }
 
 // One hash per account and class: tokens, at (their time), last (the last call). Returns 0 when taken, else the retry time.
-// Burst 0 stops the class: the answer is then a day from now, and the caller treats it as a long wait.
+// Burst 0 stops the class: the answer is then a day from now, and the caller treats it as a long wait. ARGV[6] is the
+// reserve a background call must leave, ARGV[7] '1' for a critical call: it takes a token whatever the level, and the
+// bucket may go below zero (the key then lives until it has refilled).
 const TAKE_SCRIPT = `
 local key = KEYS[1]
 local now = tonumber(ARGV[1])
@@ -76,7 +88,10 @@ local interval = tonumber(ARGV[2])
 local burst = tonumber(ARGV[3])
 local spacing = tonumber(ARGV[4])
 local ttl = tonumber(ARGV[5])
-if burst <= 0 then return string.format('%d', now + 86400000) end
+local reserve = tonumber(ARGV[6] or '0')
+local force = ARGV[7] == '1'
+if burst <= 0 and not force then return string.format('%d', now + 86400000) end
+if reserve > burst - 1 then reserve = math.max(0, burst - 1) end
 local stored = redis.call('HMGET', key, 'tokens', 'at', 'last')
 local tokens = burst
 if stored[1] and stored[2] then
@@ -84,10 +99,10 @@ if stored[1] and stored[2] then
 end
 local ready = now
 if stored[3] then ready = math.max(ready, tonumber(stored[3]) + spacing) end
-if tokens < 1 then ready = math.max(ready, now + math.ceil((1 - tokens) * interval)) end
-if ready > now then return string.format('%d', ready) end
+if tokens < 1 + reserve then ready = math.max(ready, now + math.ceil((1 + reserve - tokens) * interval)) end
+if ready > now and not force then return string.format('%d', ready) end
 redis.call('HSET', key, 'tokens', tostring(tokens - 1), 'at', string.format('%d', now), 'last', string.format('%d', now))
-redis.call('PEXPIRE', key, ttl)
+redis.call('PEXPIRE', key, math.max(ttl, math.ceil((burst - tokens + 1) * interval) + spacing + 60000))
 return '0'
 `;
 
@@ -96,9 +111,11 @@ type RedisBudgetClient = Pick<Redis, 'eval' | 'hmget'>;
 export class RedisGroupControlBudgetStore implements GroupControlBudgetStore {
   constructor(private readonly redis: RedisBudgetClient) {}
 
-  async take(accountId: string, paceClass: GroupControlPaceClass, nowMs: number, policy: GroupControlBucketPolicy): Promise<GroupControlBudgetTake> {
+  async take(accountId: string, paceClass: GroupControlPaceClass, nowMs: number, policy: GroupControlBucketPolicy,
+    options: GroupControlBudgetTakeOptions = {}): Promise<GroupControlBudgetTake> {
     const answer = await this.redis.eval(TAKE_SCRIPT, 1, bucketKey(accountId, paceClass), String(nowMs), String(policy.intervalMs),
-      String(policy.burst), String(policy.spacingMs), String(bucketTtlMs(policy)));
+      String(policy.burst), String(policy.spacingMs), String(bucketTtlMs(policy)), String(Math.max(0, Math.floor(options.reserve ?? 0))),
+      options.force === true ? '1' : '0');
     const retryAtMs = Number(answer);
     if (!Number.isFinite(retryAtMs)) throw new Error('Group-control pace answer was not a number.');
     return retryAtMs > 0 ? { ok: false, retryAtMs } : { ok: true };
@@ -156,12 +173,12 @@ export function withMemoryFallback(
     warned = true;
   };
   return {
-    async take(accountId, paceClass, nowMs, policy) {
+    async take(accountId, paceClass, nowMs, policy, options) {
       try {
-        return await primary.take(accountId, paceClass, nowMs, policy);
+        return await primary.take(accountId, paceClass, nowMs, policy, options);
       } catch (error) {
         warnOnce(error);
-        return fallback.take(accountId, paceClass, nowMs, policy);
+        return fallback.take(accountId, paceClass, nowMs, policy, options);
       }
     },
     async outlook(accountId, paceClass, nowMs, policy, count) {

@@ -27,6 +27,8 @@ import {
   type TransportStatusSnapshot
 } from '../support/transportTypes';
 import { createTestGroupControlGovernorRuntime } from '../support/groupControlGovernor';
+import { createTestPacedTransport } from '../support/pacedTransport';
+import type { GroupControlGovernorRuntime } from '../../src/platform/transport/groupControlGovernor';
 
 const testIdentityAddresses = {
   resolveDeliveryAddress: async (wid: string) => wid,
@@ -51,15 +53,15 @@ function participantEvidence(input: {
   });
 }
 
+/** The router behind the pace gate, as createRuntimeTransport builds it. */
 function createTransportRouter(
   provider: TransportProviderBinding,
-  options: Omit<TransportRouterOptions, 'groupControlGovernor'> &
-    Partial<Pick<TransportRouterOptions, 'groupControlGovernor'>> = {}
+  options: TransportRouterOptions & { groupControlGovernor?: GroupControlGovernorRuntime | undefined } = {}
 ) {
-  return createPlatformTransportRouter(provider, {
-    identityAddresses: testIdentityAddresses,
-    ...options,
-    groupControlGovernor: options.groupControlGovernor ?? createTestGroupControlGovernorRuntime()
+  const { groupControlGovernor, ...routerOptions } = options;
+  return createTestPacedTransport(provider, {
+    governor: groupControlGovernor,
+    routerOptions: { identityAddresses: testIdentityAddresses, ...routerOptions }
   });
 }
 
@@ -90,7 +92,7 @@ describe('createTransportRouter', () => {
     expect(governorRun).toHaveBeenCalledWith(
       'getGroupMetadataSnapshot',
       expect.any(Function),
-      { priority: 'interactive', signal: controller.signal }
+      { tier: 'interactive', signal: controller.signal }
     );
   });
 
@@ -183,7 +185,6 @@ describe('createTransportRouter', () => {
       adapter: provider,
       capabilities: transportCapabilitySet(['sendDocument'])
     }, {
-      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       identityAddresses: {
         resolveDeliveryAddress,
         resolveGroupParticipantAddress,
@@ -217,7 +218,7 @@ describe('createTransportRouter', () => {
       id: 'whatsmeow',
       adapter: provider,
       capabilities: transportCapabilitySet(['sendText'])
-    }, { groupControlGovernor: createTestGroupControlGovernorRuntime() });
+    }, {});
 
     await expect(transport.sendText('user@c.us', 'private'))
       .rejects.toThrow('Transport method sendText requires IdentityAddressService.');
@@ -234,7 +235,6 @@ describe('createTransportRouter', () => {
       adapter: provider,
       capabilities: transportCapabilitySet(['sendText'])
     }, {
-      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       identityAddresses: {
         resolveDeliveryAddress,
         resolveGroupParticipantAddress,
@@ -387,7 +387,6 @@ describe('createTransportRouter', () => {
       adapter: primary,
       capabilities: transportCapabilitySet(['start', 'stop', 'createGroup'])
     }, {
-      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       identityAddresses: {
         resolveDeliveryAddress: async (wid) => wid,
         resolveGroupParticipantAddress,
@@ -435,7 +434,6 @@ describe('createTransportRouter', () => {
       adapter: whatsmeowOwner,
       capabilities: transportCapabilitySet(['start', 'stop', 'createCommunitySubgroupCandidate'])
     }, {
-      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       identityAddresses: {
         resolveDeliveryAddress,
         resolveGroupParticipantAddress,
@@ -482,7 +480,6 @@ describe('createTransportRouter', () => {
         'rejectMembershipRequest'
       ])
     }, {
-      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       identityAddresses: {
         resolveDeliveryAddress: async (wid) => wid,
         resolveGroupParticipantAddress,
@@ -551,7 +548,6 @@ describe('createTransportRouter', () => {
         'addRequiredGroupCreatorOnce'
       ])
     }, {
-      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       identityAddresses: {
         resolveDeliveryAddress: async (wid) => wid,
         resolveGroupParticipantAddress,
@@ -616,7 +612,6 @@ describe('createTransportRouter', () => {
         'linkCommunityGroup'
       ])
     }, {
-      groupControlGovernor: createTestGroupControlGovernorRuntime(),
       identityAddresses: {
         resolveDeliveryAddress: async (wid) => wid,
         resolveGroupParticipantAddress,

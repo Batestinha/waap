@@ -72,14 +72,22 @@ describe('pace: token buckets', () => {
 });
 
 describe('pace: private messages to people who wrote', () => {
-  it('lets five go to one person at once, then one per 6 seconds', () => {
+  it('lets five go to one person at once, then one per 6 seconds (background work leaves the fifth)', () => {
+    let background: PrivateMessageSafetyState = emptyPrivateMessageSafetyState();
+    for (let index = 0; index < noGap.personBurst - 1; index += 1) {
+      background = decidePrivateMessage(background, { chatId: person(1), isContact: true, now: T0, jitterMs: 0, policy: noGap }).state;
+    }
+    expect(decidePrivateMessage(background, { chatId: person(1), isContact: true, now: T0, jitterMs: 0, policy: noGap }).outcome)
+      .toMatchObject({ kind: 'wait', reason: 'person-pace' });
+    expect(decidePrivateMessage(background, { chatId: person(1), isContact: true, now: T0, jitterMs: 0, policy: noGap, tier: 'interactive' }).outcome)
+      .toEqual({ kind: 'send', audience: 'contact' });
     let state: PrivateMessageSafetyState = emptyPrivateMessageSafetyState();
     for (let index = 0; index < noGap.personBurst; index += 1) {
-      const decided = decidePrivateMessage(state, { chatId: person(1), isContact: true, now: T0, jitterMs: 0, policy: noGap });
+      const decided = decidePrivateMessage(state, { chatId: person(1), isContact: true, now: T0, jitterMs: 0, policy: noGap, tier: 'interactive' });
       expect(decided.outcome).toEqual({ kind: 'send', audience: 'contact' });
       state = decided.state;
     }
-    expect(decidePrivateMessage(state, { chatId: person(1), isContact: true, now: T0, jitterMs: 0, policy: noGap }).outcome)
+    expect(decidePrivateMessage(state, { chatId: person(1), isContact: true, now: T0, jitterMs: 0, policy: noGap, tier: 'interactive' }).outcome)
       .toEqual({ kind: 'wait', untilMs: T0 + noGap.personIntervalMs, reason: 'person-pace', audience: 'contact' });
     // Somebody else is not held by that.
     expect(decidePrivateMessage(state, { chatId: person(2), isContact: true, now: T0, jitterMs: 0, policy: noGap }).outcome.kind).toBe('send');
@@ -164,19 +172,19 @@ describe('pace: people who never wrote', () => {
 });
 
 describe('pace: group messages and message operations', () => {
-  it('five at once into one chat, ten at once across chats, then one per 6 seconds', () => {
+  it('five at once into one chat, ten at once across chats, then one per 6 seconds (interactive; background leaves a fifth)', () => {
     let state: PrivateMessageSafetyState = emptyPrivateMessageSafetyState();
     for (let index = 0; index < noGap.groupChatBurst; index += 1) {
-      const decided = decideGroupMessage(state, { now: T0, jitterMs: 0, policy: noGap, chatId: GROUP_A });
+      const decided = decideGroupMessage(state, { now: T0, jitterMs: 0, policy: noGap, chatId: GROUP_A, tier: 'interactive' });
       expect(decided.outcome).toEqual({ kind: 'send' });
       state = decided.state;
     }
-    expect(decideGroupMessage(state, { now: T0, jitterMs: 0, policy: noGap, chatId: GROUP_A }).outcome)
+    expect(decideGroupMessage(state, { now: T0, jitterMs: 0, policy: noGap, chatId: GROUP_A, tier: 'interactive' }).outcome)
       .toEqual({ kind: 'wait', untilMs: T0 + noGap.groupChatIntervalMs, reason: 'group-chat-pace' });
     for (let index = 0; index < noGap.groupChatBurst; index += 1) {
-      state = decideGroupMessage(state, { now: T0, jitterMs: 0, policy: noGap, chatId: GROUP_B }).state;
+      state = decideGroupMessage(state, { now: T0, jitterMs: 0, policy: noGap, chatId: GROUP_B, tier: 'interactive' }).state;
     }
-    expect(decideGroupMessage(state, { now: T0, jitterMs: 0, policy: noGap, chatId: GROUP_C }).outcome)
+    expect(decideGroupMessage(state, { now: T0, jitterMs: 0, policy: noGap, chatId: GROUP_C, tier: 'interactive' }).outcome)
       .toEqual({ kind: 'wait', untilMs: T0 + noGap.groupMessageIntervalMs, reason: 'group-pace' });
   });
 

@@ -518,6 +518,7 @@ describe('GroupControlGovernor', () => {
     const governor = new GroupControlGovernor({
       accountId: 'account-1',
       cooldownStore: failedStore,
+      minimumStopMs: 0,
       policy: () => policy,
       clock,
       random: () => 0,
@@ -767,7 +768,9 @@ function createGovernor(
     cooldownStore,
     policy: () => policy,
     clock,
-    random: () => 0
+    random: () => 0,
+    // These tests are about the pause's mechanics, with short pauses; the 5-minute floor is tested in paceGate.test.ts.
+    minimumStopMs: 0
   });
 }
 
