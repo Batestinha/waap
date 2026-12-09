@@ -159,6 +159,7 @@ import { CrewRegistry, CREW_DUTIES, type CrewDuty } from '../governance/crews/cr
 import { setProfilesV2 } from '../governance/units/unitSync';
 import { crewChatOverview, setChatStandsAside } from '../governance/units/crewChatProfiles';
 import { changePersonProfiles, crewPersonOverview } from '../governance/units/crewPersonProfiles';
+import { profileUsage } from '../governance/units/profileUsage';
 import type { TransportAdapter } from '../transport/transportTypes';
 import { topomareOperatorConsoleOwner } from './auth';
 import { WHATSAPP_CONNECTION_PROVIDER_ID } from './whatsappConnection';
@@ -407,6 +408,7 @@ const actionSchemas = {
   profilesV2: z.object({ enabled: z.boolean(), reason: z.string().trim().min(1) }),
   crewChat: z.object({ bindingId: z.string().trim().min(1), chatId: groupChatIdSchema }),
   crewChatStandAside: z.object({ bindingId: z.string().trim().min(1), chatId: groupChatIdSchema, standsAside: z.boolean() }),
+  profileUsage: z.object({ botProfileId: z.string().trim().min(1) }),
   crewPerson: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200) }),
   crewPersonChange: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200),
     change: z.discriminatedUnion('kind', [
@@ -2139,6 +2141,8 @@ export class OperatorConsoleOperationsService {
         return crewChatOverview(this.db, actionSchemas.crewChat.parse(body));
       case 'chat.crew.stand-aside':
         return setChatStandsAside(this.db, { ...actionSchemas.crewChatStandAside.parse(body), actor: this.crewActor });
+      case 'profile.usage':
+        return profileUsage(this.db, actionSchemas.profileUsage.parse(body).botProfileId);
       case 'person.crew.overview':
         return crewPersonOverview(this.db, actionSchemas.crewPerson.parse(body));
       case 'person.crew.profiles':

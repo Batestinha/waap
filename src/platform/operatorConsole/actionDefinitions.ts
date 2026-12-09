@@ -206,6 +206,22 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     }
   }),
   action({
+    id: 'profile.usage',
+    title: 'Where a Bot Profile is used',
+    description: "Bot Profiles: every bot that uses a profile, the groups it uses it in, and how many people have it in private chats.",
+    domain: 'scopes',
+    commands: [],
+    mutation: 'none',
+    runtime: 'operator-console',
+    status: 'implemented',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        botProfileId: { type: 'string', min: 1, required: true }
+      }
+    }
+  }),
+  action({
     id: 'person.crew.overview',
     title: 'Crew bots with a person',
     description: "Bot Profiles: for every bot of the bot's crew, the profiles it uses in a person's private chat (from their groups and communities, and private-only ones).",

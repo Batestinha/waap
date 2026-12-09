@@ -1,4 +1,5 @@
 import { pluginSettingsPath } from '../../../../pluginSettingsLayout';
+import { ProfileUsagePanel } from './ProfileUsagePanel';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
@@ -22,7 +23,7 @@ import type { OperatorConsoleActionDescriptor } from '../../types';
 // The community kind is retired (12-01): a community is a GROUP_BUNDLE marked as a member collection.
 const SCOPE_KINDS = ['SINGLE_GROUP', 'GROUP_BUNDLE', 'STANDALONE_GROUP', 'GLOBAL'];
 type ScopeActionDrawer = 'create' | 'duplicate' | 'rename' | 'delete';
-type ScopeConfigDrawer = 'plugins' | 'roles' | 'language' | 'ai' | 'archive';
+type ScopeConfigDrawer = 'plugins' | 'roles' | 'language' | 'ai' | 'usage' | 'archive';
 
 export function ScopesPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
@@ -649,6 +650,7 @@ export function ScopeDetail(props: {
       { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel scope={props.scope} pluginStore={asRecord(data)} runtimeBindingId={props.runtimeBindingId} />}</AsyncBoundary> },
       { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
       { key:'ai', label:'AI', children:<ScopeAiLocalitySetting key={scopeId} scope={props.scope} runAction={props.runAction} /> },
+      ...(isGlobal ? [] : [{ key:'usage', label:'Used in', children:<ProfileUsagePanel botProfileId={scopeId} /> }]),
       { key:'archive', label:'Archive', children:<Button href={withQueryParams('/settings/archive', {
         runtimeBindingId: props.runtimeBindingId, scopeId
       })}>Open Archive policy</Button> }
