@@ -14,6 +14,7 @@ import {
   type TemplateConditionVariable, type TemplateScalar, type ValueTemplateDefinition, type ValueTemplateRemoval
 } from '../../../../../../../packages/plugin-sdk/src/templates';
 import { isLocalizedText } from '../../../../../../../packages/plugin-sdk/src/configured-text';
+import { markStandIn, standsIn } from '../../components/standIn';
 import type { TextEditorCapabilities } from '../ConfiguredMessagesBuilder';
 
 export type Item = Record<string, unknown>;
@@ -191,10 +192,20 @@ export interface FieldSite {
   visible: boolean;
 }
 
+/** A timeline's settings section, as a site group: `settings-<n>` (drawn above the timelines, always open). */
+export const settingsGroupId = (index: number): string => `settings-${index}`;
+export const isSettingsGroup = (group: string): boolean => /^settings-\d+$/u.test(group);
+
+/** Whether a stage is drawn for this item (Core API 0.3.76 visibleWhen). */
+export function stageVisible(stage: StructuredStage, item: Item): boolean {
+  return !stage.visibleWhen || stage.visibleWhen.values.some((value) => value === structuredGet(item, stage.visibleWhen!.path));
+}
+
 export function viewGroups(layout: StructuredListLayout): Array<{ id: string; title: string; fields: StructuredField[]; stage?: StructuredStage }> {
   const view = layout.view as StructuredListLayout['view'] | undefined;
   return view?.kind === 'timeline'
-    ? view.stages.map((stage) => ({ id: stage.id, title: stage.title, fields: stage.fields, stage }))
+    ? [...(view.settings ?? []).map((section, index) => ({ id: settingsGroupId(index), title: section.title, fields: section.fields })),
+      ...view.stages.map((stage) => ({ id: stage.id, title: stage.title, fields: stage.fields, stage }))]
     : (view?.sections ?? layout.sections).map((section, index) => ({ id: `section-${index}`, title: section.title, fields: section.fields }));
 }
 
@@ -211,7 +222,8 @@ export function fieldSites(layout: StructuredListLayout, item: Item, itemIndex: 
     });
   };
   for (const group of viewGroups(layout)) {
-    for (const field of group.fields) visit(field, item, [configPath, itemIndex], [], group.id, undefined, true, group.stage?.steps?.list);
+    const shown = !group.stage || stageVisible(group.stage, item);
+    for (const field of group.fields) visit(field, item, [configPath, itemIndex], [], group.id, undefined, shown, group.stage?.steps?.list);
   }
   return sites;
 }
@@ -345,7 +357,7 @@ export function defaultSampleValue(variable: TemplateConditionVariable): Templat
 }
 
 /** Display and condition values for the sample: chosen values first, then each variable's own sample. */
-export function sampleContext(variables: readonly TemplateConditionVariable[], sample: SampleEvent): {
+export function sampleContext(variables: readonly TemplateConditionVariable[], sample: SampleEvent, options: { markStandIns?: boolean } = {}): {
   displayValues: Record<string, string | undefined>; conditionValues: Record<string, TemplateScalar | undefined>;
 } {
   const displayValues: Record<string, string | undefined> = {};
@@ -356,7 +368,8 @@ export function sampleContext(variables: readonly TemplateConditionVariable[], s
     const raw = chosen?.value ?? defaultSampleValue(variable);
     conditionValues[variable.token] = raw;
     displayValues[variable.token] = typeof raw === 'boolean' ? raw ? 'true' : undefined
-      : variable.options?.find((option) => option.value === raw)?.label ?? (chosen ? String(raw) : variable.sampleValue ?? String(raw));
+      : variable.options?.find((option) => option.value === raw)?.label
+        ?? (chosen ? String(raw) : options.markStandIns && standsIn(variable) ? markStandIn(variable.label) : variable.sampleValue ?? String(raw));
   }
   return { displayValues, conditionValues };
 }

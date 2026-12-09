@@ -1135,7 +1135,7 @@ select {
 
 .structured-timeline-split.is-narrow { grid-template-columns: minmax(0, 1fr); }
 
-.structured-timeline-column,
+.structured-timeline-list,
 .structured-steps {
   list-style: none;
   margin: 0;
@@ -1145,7 +1145,59 @@ select {
 .structured-timeline-column {
   display: flex;
   flex-direction: column;
+  gap: 20px;
+}
+
+.structured-timeline-list {
+  display: flex;
+  flex-direction: column;
   gap: 10px;
+}
+
+/* Core API 0.3.76: plain settings above the timelines, edited in place. */
+.structured-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.structured-settings-section {
+  padding: 12px 16px;
+  border: 1px solid var(--m-border);
+  border-radius: var(--m-radius);
+  background: var(--m-surface);
+}
+
+.structured-settings-section > h5.ant-typography { margin: 0 0 8px; }
+
+.structured-timeline-group-head { margin-bottom: 8px; }
+.structured-timeline-group-head > h5.ant-typography { margin: 0; }
+
+/* What starts a stage, on the thread before it. */
+.structured-stage-when {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 6px 22px;
+  padding: 2px 0 2px 14px;
+  border-left: 2px solid var(--m-border-strong);
+  color: var(--m-text-muted);
+  font-size: 12px;
+}
+
+/* The plugin's own step: shown for orientation, nothing to set. */
+.structured-stage.is-fixed { border-style: dashed; background: transparent; }
+.structured-stage.is-fixed .structured-stage-header { cursor: default; }
+.structured-stage.is-fixed .structured-stage-header:hover { background: none; }
+
+/* A value the preview only stands in for: the bot fills in the real one. */
+.preview-stand-in {
+  padding: 0 4px;
+  border: 1px dashed var(--m-border-strong);
+  border-radius: 4px;
+  color: var(--m-text-muted);
+  font-style: italic;
 }
 
 .structured-stage {
@@ -2223,6 +2275,18 @@ dt {
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.16);
 }
+
+.guided-token-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--m-border);
+  border-radius: 8px;
+  background: var(--m-surface-2);
+}
+
+.guided-token-drawer > .ant-input-affix-wrapper { max-width: 280px; }
 
 .guided-token-palette-compact {
   min-height: 0;

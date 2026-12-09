@@ -6,6 +6,8 @@ import {
 import type { StructuredIcon, StructuredPreviewBlock } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import type { WhatsAppTextSurface } from '../../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { TextSurfaceCounter } from '../../components/GuidedBuilder';
+import { StandInText } from '../../components/StandInText';
+import { withoutStandInMarks } from '../../components/standIn';
 
 /** The console's semantic icon set for timeline stages (STRUCTURED_ICONS). */
 const STAGE_ICONS: Record<StructuredIcon, typeof Users> = {
@@ -34,11 +36,11 @@ export interface PreviewSource {
 
 function Shown({ value, empty }: { value: PreviewText | undefined; empty: string }): ReactElement {
   if (!value || !value.text.trim()) return <Typography.Text type="secondary" italic>{empty}</Typography.Text>;
-  return <span className={value.invalid ? 'structured-preview-invalid' : undefined}>{value.text}</span>;
+  return <span className={value.invalid ? 'structured-preview-invalid' : undefined}><StandInText text={value.text} /></span>;
 }
 
 function Counter({ surface, value }: { surface: WhatsAppTextSurface; value: PreviewText | undefined }): ReactElement | null {
-  return value && !value.invalid ? <TextSurfaceCounter surface={surface} text={value.text} /> : null;
+  return value && !value.invalid ? <TextSurfaceCounter surface={surface} text={withoutStandInMarks(value.text)} /> : null;
 }
 
 function Bubble({ from, children }: { from: 'bot' | 'member'; children: ReactNode }): ReactElement {
@@ -58,7 +60,7 @@ export function PreviewBlock({ block, source }: { block: StructuredPreviewBlock;
       return <div className="structured-preview-reply">
         {answer.choices?.length ? <div className="structured-preview-choices">{answer.choices.map((choice, index) =>
           <Tag key={index} {...(choice.chosen ? { color: 'green' } : {})}>{choice.label}</Tag>)}</div> : null}
-        <Bubble from="member">{answer.label}</Bubble>
+        <Bubble from="member"><StandInText text={answer.label} /></Bubble>
       </div>;
     }
     case 'poll': {

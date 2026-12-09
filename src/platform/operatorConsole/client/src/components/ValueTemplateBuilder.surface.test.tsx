@@ -53,6 +53,17 @@ describe('text builders know the WhatsApp surface and other plugins’ variables
     expect(notOffered).toContain('Template needs attention');
   });
 
+  it('keeps a long list of fields behind "Insert a field" (12-09), and a short one in view', () => {
+    const many = Array.from({ length: 9 }, (_, index) => ({ token: `field${index}`, label: `Field ${index}`, sampleValue: 'x' }));
+    const folded = render(<ValueTemplateBuilder label="Group name" value="{field0}" variables={many} onChange={() => {}} />);
+    expect(folded).toContain('Insert a field (9)');
+    expect(folded).not.toContain('guided-token-button');
+    expect(folded).toContain('Add condition');
+    const short = render(<ValueTemplateBuilder label="Group name" value="{field0}" variables={many.slice(0, 8)} onChange={() => {}} />);
+    expect(short).not.toContain('Insert a field');
+    expect(short).toContain('{field7}');
+  });
+
   it('counts a plain text setting with its surface', () => {
     const html = renderToStaticMarkup(<SchemaValueInput schema={{ type: 'string' }} ui={{ widget: 'text', helpText: 'Name', textSurface: 'group-name' }}
       value="Welcome" onChange={() => {}} onCommit={() => {}} />);

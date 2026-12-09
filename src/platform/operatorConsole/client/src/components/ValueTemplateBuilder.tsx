@@ -1,6 +1,8 @@
 import { createContext, Fragment, useContext, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Alert, Button, Checkbox, Space, Typography } from 'antd';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { StandInText } from './StandInText';
+import { markStandIn, standsIn, withoutStandInMarks } from './standIn';
+import { Alert, Button, Checkbox, Input, Space, Typography } from 'antd';
+import { Braces, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { ConfiguredTextContext } from './ConfiguredTextContext';
 import { WHATSAPP_TEXT_SURFACES, whatsAppTextLength, type WhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
@@ -43,6 +45,9 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   const [missing, setMissing] = useState<Record<string, boolean>>({});
   // 12-09: variables and conditions read as chips; the text as written is one click away, remembered in this browser.
   const [rawText, setRawText] = useState(storedRawText);
+  // 12-09: a long list of fields waits behind "Insert a field", with a search, so the text stays the first thing you see.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteFilter, setPaletteFilter] = useState('');
   useOperatorDraftActivity({ focused, dirty: Boolean(draft) });
   const textContext = useContext(ConfiguredTextContext);
   const shared = useContext(TemplateSampleContext);
@@ -71,7 +76,8 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
     const raw = samples[field.token] ?? shared?.[field.token]?.value ?? field.conditionSampleValue ?? (field.valueType === 'boolean' ? true : field.valueType === 'number' ? 1 : field.options?.[0]?.value ?? field.sampleValue ?? field.label);
     conditionValues[field.token] = isMissing(field.token) ? undefined : raw;
     displayValues[field.token] = isMissing(field.token) ? undefined : typeof raw === 'boolean' ? raw ? 'true' : undefined
-      : field.options?.find(option => option.value === raw)?.label ?? (Object.hasOwn(samples, field.token) || shared?.[field.token] ? String(raw) : field.sampleValue ?? String(raw));
+      : field.options?.find(option => option.value === raw)?.label ?? (Object.hasOwn(samples, field.token) || shared?.[field.token] ? String(raw)
+        : standsIn(field) ? markStandIn(field.label) : field.sampleValue ?? String(raw));
   }
   const scenario = props.previewForConditions?.(Object.fromEntries([...used].map(token =>
     [token, conditionValues[token] !== undefined && conditionValues[token] !== false])), conditionValues);
@@ -108,7 +114,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   };
   const ownWordsIssue = surfaceIssue(props.value);
   if (ownWordsIssue) issues.push({ message: ownWordsIssue });
-  const previewLength = surface ? whatsAppTextLength(preview) : 0;
+  const previewLength = surface ? whatsAppTextLength(withoutStandInMarks(preview)) : 0;
   const commit = (value: string) => { if (!validateValueTemplate(value, definition).length && (props.maxLength === undefined || value.length <= props.maxLength) && !surfaceIssue(value)) props.onCommit?.(value); };
   let draftIssue = '';
   let block = '';
@@ -120,6 +126,24 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
       if (props.maxLength !== undefined && next.length > props.maxLength) draftIssue = `Template must be ${props.maxLength} characters or fewer.`;
     } catch (error) { draftIssue = error instanceof Error ? error.message : String(error); }
   }
+  const paletteCount = props.variables.length + offeredVariables.length;
+  const foldPalette = paletteCount > PALETTE_FOLD_AT;
+  const wanted = foldText(paletteFilter.trim());
+  const shownInPalette = (list: readonly TemplateConditionVariable[]) => !foldPalette || !wanted ? list
+    : list.filter(field => foldText(`${field.label} ${field.token}`).includes(wanted));
+  const fieldButtons = <>
+      {paletteGroups(shownInPalette(props.variables)).map(([group, groupVariables]) => {
+        const buttons = groupVariables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
+          onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert(`{${field.token}}`)}><span>{field.label}</span><small>{`{${field.token}}`}</small></Button>);
+        return group ? <div key={group} className="guided-token-source"><Typography.Text type="secondary">{group}</Typography.Text>
+          <div className="guided-token-palette">{buttons}</div></div> : <Fragment key="">{buttons}</Fragment>;
+      })}
+      {offered.map(item => ({ ...item, variables: shownInPalette(item.variables) })).filter(item => item.variables.length).map(({ set, variables: setVariables }) => <div key={set.id} className="guided-token-source" data-text-variable-set={set.id}>
+        <Typography.Text type="secondary">From {set.providerName}: {set.label}{set.available ? '' : ` (${set.providerName} is off here, so these stay empty until it is on)`}</Typography.Text>
+        <div className="guided-token-palette">{setVariables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
+          onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert(`{${field.token}}`)}><span>{field.label}</span><small>{`{${field.token}}`}</small></Button>)}</div>
+      </div>)}
+  </>;
   return <div className="guided-token-template value-template-builder" onFocusCapture={() => setFocused(true)} onBlurCapture={event => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
   }}>
@@ -131,22 +155,17 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
         if (condition && !props.disabled && !draft) setDraft(condition);
       }} />
     <div className="guided-token-palette">
-      {paletteGroups(props.variables).map(([group, groupVariables]) => {
-        const buttons = groupVariables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
-          onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert(`{${field.token}}`)}><span>{field.label}</span><small>{`{${field.token}}`}</small></Button>);
-        return group ? <div key={group} className="guided-token-source"><Typography.Text type="secondary">{group}</Typography.Text>
-          <div className="guided-token-palette">{buttons}</div></div> : <Fragment key="">{buttons}</Fragment>;
-      })}
+      {foldPalette ? <Button size="small" icon={<Braces size={14} />} aria-expanded={paletteOpen} disabled={Boolean(props.disabled)}
+        onMouseDown={event => event.preventDefault()} onClick={() => setPaletteOpen(!paletteOpen)}>{paletteOpen ? 'Hide fields' : `Insert a field (${paletteCount})`}</Button> : fieldButtons}
       {props.allowDefault ? <Button size="small" disabled={Boolean(props.disabled)} onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert('{{default}}')}>Default message</Button> : null}
-      {offered.filter(item => item.variables.length).map(({ set, variables: setVariables }) => <div key={set.id} className="guided-token-source" data-text-variable-set={set.id}>
-        <Typography.Text type="secondary">From {set.providerName}: {set.label}{set.available ? '' : ` (${set.providerName} is off here, so these stay empty until it is on)`}</Typography.Text>
-        <div className="guided-token-palette">{setVariables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
-          onMouseDown={event => event.preventDefault()} onClick={() => editor.current?.insert(`{${field.token}}`)}><span>{field.label}</span><small>{`{${field.token}}`}</small></Button>)}</div>
-      </div>)}
       {fields[0] ? <Button size="small" icon={<Plus size={14} />} disabled={props.disabled || Boolean(draft)} onMouseDown={event => event.preventDefault()}
         onClick={() => setDraft({ predicate: defaultTemplatePredicate(fields[0]!), truthySource: editor.current?.selectedText() ?? '', falsySource: '', hasElse: false })}>Add condition</Button> : null}
       <Button size="small" type="link" onMouseDown={event => event.preventDefault()} onClick={toggleRaw}>{rawText ? 'Show as chips' : 'Edit as text'}</Button>
     </div>
+    {foldPalette && paletteOpen ? <div className="guided-token-drawer">
+      <Input size="small" allowClear placeholder="Find a field" aria-label="Find a field" value={paletteFilter} onChange={event => setPaletteFilter(event.target.value)} />
+      <div className="guided-token-palette">{fieldButtons}</div>
+    </div> : null}
     {issues[0] ? <Alert type="error" showIcon message="Template needs attention" description={issues[0].message} /> : null}
     {draft ? <div className="guided-builder-card"><Space direction="vertical" className="full-width">
       <Typography.Text strong>{draft.path ? 'Edit conditional text' : 'Add conditional text'}</Typography.Text>
@@ -176,7 +195,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
           onChange={value => { if (!Array.isArray(value)) setSamples({ ...samples, [field.token]: value }); }} />
         <Checkbox checked={!isMissing(field.token)} onChange={event => setMissing({ ...missing, [field.token]: !event.target.checked })}>Available</Checkbox>
       </div>)}
-      <div className="template-preview-output" aria-live="polite">{preview || (props.emptyResult === 'reject' ? 'No output — this message cannot be sent' : 'No output — message is suppressed')}</div>
+      <div className="template-preview-output" aria-live="polite">{preview ? <StandInText text={preview} /> : props.emptyResult === 'reject' ? 'No output — this message cannot be sent' : 'No output — message is suppressed'}</div>
       {surface ? <Typography.Text type={previewLength > surface.maxCodepoints ? 'danger' : 'secondary'} className="template-length" data-text-surface={props.surface}>
         {previewLength} / {surface.maxCodepoints} characters · {surface.label}</Typography.Text> : null}
       {surface && !ownWordsIssue && previewLength > surface.maxCodepoints ? <Alert type="warning" showIcon message={`Longer than a ${surface.label} allows with these sample values`}
@@ -185,6 +204,9 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   </div>;
 }
 /** Palette groups in first-seen order; variables without a group come first, ungrouped. */
+/** More fields than this wait behind "Insert a field". */
+const PALETTE_FOLD_AT = 8;
+const foldText = (text: string): string => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 function paletteGroups(variables: readonly TemplateConditionVariable[]): Array<[string, TemplateConditionVariable[]]> {
   const groups = new Map<string, TemplateConditionVariable[]>();
   for (const variable of variables) {

@@ -8,7 +8,8 @@ import { refusedIssues } from './StructuredListEditor';
 import { capabilityKey, type Capabilities, type Item } from './model';
 import { PreviewBlocks } from './previews';
 import { applyPlan, planRemoval, rowListPath } from './safeDelete';
-import { previewSource } from './timeline';
+import { StructuredEditorContext, type StructuredEditorContextValue } from './fields';
+import { TimelineView, previewSource, selectedStage } from './timeline';
 
 const question = { idPath: 'key', labelPath: 'prompt', noun: 'Question', newItem: { key: '', prompt: '' }, provides: { variable: 'key' },
   fields: [{ path: 'prompt', label: 'Prompt', kind: 'template' }, { path: 'askWhen', label: 'Ask only when', kind: 'condition' },
@@ -110,5 +111,61 @@ describe('previews with the sample event', () => {
       <ValueTemplateBuilder label="Title" value={'{{#if style == "Travel"}}Trip{{else}}Day out{{/if}}'} variables={variables} onChange={() => undefined} />
     </TemplateSampleContext.Provider>);
     expect(html).toContain('>Trip<');
+  });
+});
+
+describe('settings above, then the conversation and what follows (Core API 0.3.76)', () => {
+  const split = parseStructuredListLayout({ kind: 'structured-list.v2', item: { idPath: 'id', labelPath: 'label', noun: 'Profile', newItem: {} },
+    view: { kind: 'timeline',
+      settings: [{ title: 'Profile', fields: [{ path: 'label', label: 'Profile name', kind: 'text' }] }],
+      timelines: [
+        { id: 'conversation', title: 'The conversation', help: 'In a private chat.', stages: [
+          { id: 'asks', title: 'The bot asks', fields: [{ path: 'questions', label: 'Questions', kind: 'list', item: question }], steps: { list: 'questions' } },
+          { id: 'summary', title: 'Summary to confirm', help: 'The bot lists the answers.' }] },
+        { id: 'lifecycle', title: 'After the event is created', stages: [
+          { id: 'poll', title: 'Poll', when: 'When the event is created', fields: [{ path: 'title', label: 'Title', kind: 'template' }] },
+          { id: 'card', title: 'Event card', when: 'When the poll closes, {closeHours} h before', visibleWhen: { path: 'cardOn', values: [true] },
+            fields: [{ path: 'cardOn', label: 'Card', kind: 'switch' }] }] }] } }, ['layout']);
+  if (!split.ok) throw new Error(split.reason);
+  const splitLayout = split.layout as typeof split.layout & { view: { kind: 'timeline'; stages: never[] } };
+  const context = { builder: {}, endpoints: {}, capabilities: new Map(), issues: new Map(), removeRow: () => undefined, describeCondition: () => undefined } as unknown as StructuredEditorContextValue;
+  const draw = (item: Item, stage = 'poll') => renderToStaticMarkup(<StructuredEditorContext.Provider value={context}>
+    <TimelineView layout={splitLayout} item={item} itemIndex={0} configPath="list" saved savedItem={item} capabilities={new Map()} variables={[]} sample={{}}
+      onSample={() => undefined} issues={[]} selection={{ stage }} onSelect={() => undefined} onChange={() => undefined} onBeforeApply={() => Promise.resolve(true)}
+      removeRow={() => undefined} describeCondition={() => undefined} panel={() => null} />
+  </StructuredEditorContext.Provider>);
+
+  it('draws settings in place, titled timelines, what starts a stage, and fixed steps that cannot be selected', () => {
+    const html = draw({ ...profile(), closeHours: 48, cardOn: false });
+    expect(html).toMatch(/structured-settings[\s\S]*Profile name[\s\S]*The conversation[\s\S]*In a private chat[\s\S]*After the event is created/u);
+    expect(html).toContain('When the event is created');
+    expect(html).toMatch(/is-fixed[\s\S]*Summary to confirm[\s\S]*Built in/u);
+    expect(html).not.toMatch(/<button[^>]*structured-stage-header[^>]*>(?:(?!<\/button>)[\s\S])*Summary to confirm/u);
+    // A stage drawn only while its switch is on.
+    expect(html).not.toContain('Event card');
+    expect(draw({ ...profile(), closeHours: 48, cardOn: true })).toContain('When the poll closes, 48 h before');
+  });
+
+  it('edits the first editable stage the operator can see', () => {
+    const item = { ...profile(), cardOn: false };
+    expect(selectedStage(splitLayout, item, { stage: 'summary' })?.id).toBe('asks');
+    expect(selectedStage(splitLayout, item, { stage: 'card' })?.id).toBe('asks');
+    expect(selectedStage(splitLayout, { ...item, cardOn: true }, { stage: 'card' })?.id).toBe('card');
+  });
+
+  it('shows a value the plugin has no example for as a stand-in, and counts the text without the marks', () => {
+    const variables = [{ token: 'creator', label: 'Event creator' }, { token: 'place', label: 'Onde?', sampleValue: 'Sintra' }];
+    const caps: Capabilities = new Map([[capabilityKey(['list', 0, 'title', '$text']), { path: [], variables, dialect: 'conditional-values-v2' }]]);
+    const html = renderToStaticMarkup(<PreviewBlocks source={previewSource({ title: 'Por {creator} em {place}' }, ['list', 0], caps, variables, {})}
+      blocks={[{ kind: 'group', name: 'title' }]} />);
+    expect(html).toMatch(/<span>Por <\/span><span[^>]*preview-stand-in[^>]*>Event creator<\/span><span> em Sintra<\/span>/u);
+    expect(html).toContain('27 / 100 characters');
+    // A value chosen in the sample bar is the operator's, not a stand-in.
+    const chosen = renderToStaticMarkup(<PreviewBlocks source={previewSource({ title: 'Por {creator}' }, ['list', 0], caps, variables, { creator: { value: 'Ana', available: true } })}
+      blocks={[{ kind: 'group', name: 'title' }]} />);
+    expect(chosen).not.toContain('preview-stand-in');
+    expect(chosen).toContain('Por Ana');
+    const field = renderToStaticMarkup(<ValueTemplateBuilder label="Title" value="Por {creator}" variables={variables} onChange={() => undefined} />);
+    expect(field).toMatch(/preview-stand-in[^>]*>Event creator</u);
   });
 });

@@ -1,15 +1,16 @@
 import { useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Badge, Button, Checkbox, Input, Space, Switch, Tag, Typography } from 'antd';
-import { ArrowDown, ArrowUp, GitBranch, Plus, SkipForward, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Clock, GitBranch, Lock, Plus, SkipForward, Trash2 } from 'lucide-react';
 import {
-  structuredGet, structuredSet, type StructuredField, type StructuredItem, type StructuredListLayout, type StructuredStage
+  structuredGet, structuredSet, type StructuredField, type StructuredItem, type StructuredListLayout, type StructuredSection, type StructuredStage,
+  type StructuredTimeline
 } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import { TemplateComparisonValue } from '../../components/TemplatePredicateInput';
 import { TemplateSampleContext } from '../../components/ValueTemplateBuilder';
 import { ConfiguredTextContext } from '../../components/ConfiguredTextContext';
 import {
-  capabilityKey, defaultSampleValue, followIdFrom, newRow, predicateTokens, renderSample, rowRoleFields, sampleContext, stepStates, summaryBadges, textDefinition,
-  withVariableSets, type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path, type SampleEvent, type VariableSetOffer
+  capabilityKey, defaultSampleValue, followIdFrom, newRow, predicateTokens, renderSample, rowRoleFields, sampleContext, stageVisible, stepStates, summaryBadges,
+  textDefinition, withVariableSets, type Capabilities, type CapabilityVariable, type DraftIssue, type Item, type Path, type SampleEvent, type VariableSetOffer
 } from './model';
 import { FieldGroup, RowRoleSwitches, type FieldProps, type RemoveRowRequest } from './fields';
 import { PreviewBlocks, StageIcon, type PreviewSource } from './previews';
@@ -34,7 +35,7 @@ function useNarrow(): boolean {
 /** Previews read the item (or a step's row) through this, with the sample event. */
 export function previewSource(owner: Item, base: Path, capabilities: Capabilities, variables: readonly CapabilityVariable[], sample: SampleEvent,
   ownVariable?: string, variableSets: readonly VariableSetOffer[] = []): PreviewSource {
-  const context = sampleContext(variables, sample);
+  const context = sampleContext(variables, sample, { markStandIns: true });
   return {
     text(path) {
       const value = structuredGet(owner, path);
@@ -101,20 +102,36 @@ export function SampleEventBar(props: { variables: readonly CapabilityVariable[]
   </section>;
 }
 
+type TimelineLayout = StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[]; settings?: StructuredSection[] | undefined; timelines?: StructuredTimeline[] | undefined } };
+
+/** A stage the plugin draws for orientation only (its own fixed step): nothing in it is edited. */
+export const fixedStage = (stage: StructuredStage): boolean => stage.fields.length === 0 && !stage.steps && !stage.panel;
+
+/** The stage selected for editing: the chosen one when it is drawn and editable, else the first that is. */
+export function selectedStage(layout: TimelineLayout, item: Item, selection: TimelineSelection): StructuredStage | undefined {
+  const editable = layout.view.stages.filter((stage) => !fixedStage(stage) && stageVisible(stage, item));
+  return editable.find((stage) => stage.id === selection.stage) ?? editable[0];
+}
+
 interface TimelineProps {
-  layout: StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[] } };
+  layout: TimelineLayout;
   item: Item; itemIndex: number; configPath: string; saved: boolean; savedItem?: Item | undefined;
   capabilities: Capabilities; variables: CapabilityVariable[]; sample: SampleEvent; onSample(next: SampleEvent): void;
   issues: readonly DraftIssue[]; selection: TimelineSelection; onSelect(next: TimelineSelection): void;
   onChange(next: Item): void; onBeforeApply(): Promise<boolean>; removeRow(request: RemoveRowRequest): void;
   describeCondition(source: string, variables?: readonly CapabilityVariable[]): string | undefined;
-  panel(stage: StructuredStage): ReactNode;
+  panel(definition: StructuredStage['panel'] | StructuredSection['panel']): ReactNode;
 }
 
-/** v2 `timeline`: the item as members live it, stage by stage, with the selected stage or step edited beside it. */
+/**
+ * v2 `timeline`: the item as members live it, stage by stage, with the selected stage or step edited beside it. Core API
+ * 0.3.76: plain settings above, edited in place, and several titled timelines (the conversation, then what follows).
+ */
 export function TimelineView(props: TimelineProps): ReactElement {
   const narrow = useNarrow();
-  const stages = props.layout.view.stages;
+  const view = props.layout.view;
+  const stages = view.stages;
+  const timelines = view.timelines ?? [{ id: 'timeline', title: '', stages }];
   const base: Path = [props.configPath, props.itemIndex];
   const conditionTokens = useMemo(() => new Set(stages.flatMap((stage) => {
     const list = stage.steps ? stage.fields.find((field) => field.path === stage.steps!.list)?.item : undefined;
@@ -123,19 +140,39 @@ export function TimelineView(props: TimelineProps): ReactElement {
   })), [stages, props.item]);
   const variableSets = useContext(ConfiguredTextContext)?.textVariableSets ?? [];
   const source = previewSource(props.item, base, props.capabilities, props.variables, props.sample, undefined, variableSets);
-  const selected = stages.find((stage) => stage.id === props.selection.stage) ?? stages[0]!;
-  const editor = <TimelineEditor {...props} stage={selected} />;
+  const selected = selectedStage(props.layout, props.item, props.selection);
+  const editor = selected ? <TimelineEditor {...props} stage={selected} /> : null;
+  const fieldProps: Omit<FieldProps, 'field'> = { value: props.item, root: props.item, saved: props.saved, onChange: props.onChange,
+    textPath: [props.configPath, props.itemIndex], parentIds: [String(structuredGet(props.item, props.layout.item.idPath) ?? '')],
+    savedItem: props.savedItem, onBeforeApply: props.onBeforeApply };
   return <TemplateSampleContext.Provider value={props.sample}>
     <div className="structured-timeline">
+      {view.settings?.length ? <section className="structured-settings" aria-label="Settings">
+        {view.settings.map((section, index) => <div key={index} className="structured-settings-section">
+          <Typography.Title level={5}>{section.title}</Typography.Title>
+          {section.help ? <Typography.Text type="secondary">{section.help}</Typography.Text> : null}
+          <FieldGroup {...fieldProps} fields={section.fields} />
+          {props.panel(section.panel)}
+        </div>)}
+      </section> : null}
       <SampleEventBar variables={props.variables} sample={props.sample} onChange={props.onSample} conditionTokens={conditionTokens} />
       <div className={`structured-timeline-split${narrow ? ' is-narrow' : ''}`}>
-        <ol className="structured-timeline-column">
-          {stages.map((stage) => <li key={stage.id} className="structured-timeline-entry">
-            <StageCard {...props} stage={stage} source={source} active={stage.id === selected.id} />
-            {narrow && stage.id === selected.id ? <div className="structured-timeline-inline-editor">{editor}</div> : null}
-          </li>)}
-        </ol>
-        {narrow ? null : <section className="structured-timeline-editor" aria-label="Edit">{editor}</section>}
+        <div className="structured-timeline-column">
+          {timelines.map((timeline) => <section key={timeline.id} className="structured-timeline-group" aria-label={timeline.title || undefined}>
+            {timeline.title ? <header className="structured-timeline-group-head">
+              <Typography.Title level={5}>{timeline.title}</Typography.Title>
+              {timeline.help ? <Typography.Text type="secondary">{timeline.help}</Typography.Text> : null}
+            </header> : null}
+            <ol className="structured-timeline-list">
+              {timeline.stages.filter((stage) => stageVisible(stage, props.item)).map((stage) => <li key={stage.id} className="structured-timeline-entry">
+                {stage.when ? <div className="structured-stage-when"><Clock size={13} aria-hidden /><span>{source.note(stage.when)}</span></div> : null}
+                <StageCard {...props} stage={stage} source={source} active={stage.id === selected?.id} />
+                {narrow && editor && stage.id === selected?.id ? <div className="structured-timeline-inline-editor">{editor}</div> : null}
+              </li>)}
+            </ol>
+          </section>)}
+        </div>
+        {narrow || !editor ? null : <section className="structured-timeline-editor" aria-label="Edit">{editor}</section>}
       </div>
     </div>
   </TemplateSampleContext.Provider>;
@@ -160,14 +197,18 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
     props.onChange(structuredSet(props.item, stage.steps!.list, [...rows.slice(0, index), row, ...rows.slice(index)]));
     props.onSelect({ stage: stage.id, step: index });
   };
-  const select = () => props.onSelect({ stage: stage.id });
-  return <article className={`structured-stage${props.active && props.selection.step === undefined ? ' is-selected' : ''}${off ? ' is-off' : ''}`}>
-    <button type="button" className="structured-stage-header" onClick={select} aria-pressed={props.active && props.selection.step === undefined}>
-      <span className="structured-stage-icon">{stage.icon ? <StageIcon icon={stage.icon} /> : null}</span>
-      <span className="structured-stage-title">{stage.title}</span>
-      {off ? <Tag>Off</Tag> : null}
-      {stageIssues ? <Badge count={stageIssues} title={`${stageIssues} need attention`} /> : null}
-    </button>
+  const fixed = fixedStage(stage);
+  const select = () => { if (!fixed) props.onSelect({ stage: stage.id }); };
+  const head = <>
+    <span className="structured-stage-icon">{stage.icon ? <StageIcon icon={stage.icon} /> : fixed ? <Lock size={14} aria-hidden /> : null}</span>
+    <span className="structured-stage-title">{stage.title}</span>
+    {fixed ? <Tag title="The plugin does this step itself; there is nothing to set here.">Built in</Tag> : null}
+    {off ? <Tag>Off</Tag> : null}
+    {stageIssues ? <Badge count={stageIssues} title={`${stageIssues} need attention`} /> : null}
+  </>;
+  return <article className={`structured-stage${props.active && props.selection.step === undefined ? ' is-selected' : ''}${off ? ' is-off' : ''}${fixed ? ' is-fixed' : ''}`}>
+    {fixed ? <div className="structured-stage-header">{head}</div>
+      : <button type="button" className="structured-stage-header" onClick={select} aria-pressed={props.active && props.selection.step === undefined}>{head}</button>}
     {stage.help && props.active ? <Typography.Text type="secondary" className="structured-stage-help">{stage.help}</Typography.Text> : null}
     <div className="structured-stage-body" onClick={select}><PreviewBlocks blocks={stage.preview} source={props.source} /></div>
     {stage.steps && list ? <ol className="structured-steps">
@@ -257,6 +298,6 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
     {stage.help ? <Typography.Text type="secondary">{stage.help}</Typography.Text> : null}
     {list ? <Typography.Text type="secondary">Select a step in the timeline to edit it, or add one where it belongs.</Typography.Text> : null}
     <FieldGroup {...fieldProps} fields={fields} />
-    {props.panel(stage)}
+    {props.panel(stage.panel)}
   </Space>;
 }

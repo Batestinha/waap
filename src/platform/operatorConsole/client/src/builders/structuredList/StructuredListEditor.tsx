@@ -19,7 +19,7 @@ import type { OperatorControlBuilderProps } from '../operatorControlBuilderRegis
 import { controlConfigPath, endpointUrl } from './endpoints';
 import { FieldGroup, StructuredEditorContext, type RemoveRowRequest, type StructuredEditorContextValue } from './fields';
 import {
-  capabilityKey, draftIssues, fieldSites, itemVariables, keepListDraft, keptListDraft, locateIssues, newRow, rebaseItems, siteLabel,
+  capabilityKey, draftIssues, fieldSites, isSettingsGroup, itemVariables, keepListDraft, keptListDraft, locateIssues, newRow, rebaseItems, siteLabel,
   storedSourceLocale, structureSignature, unsavedEntries,
   type Capabilities, type CapabilityVariable, type DraftIssue, type FieldSite, type Item, type SampleEvent, type ServerIssue
 } from './model';
@@ -222,7 +222,8 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   const goTo = (site: FieldSite | undefined, itemIndex: number | undefined) => {
     if (itemIndex !== undefined) setSelected(itemIndex);
     if (!site) return;
-    if (layout.view.kind === 'timeline') setSelection({ stage: site.group, step: site.step });
+    // Settings sit above the timelines, always open: focusing the field is enough.
+    if (layout.view.kind === 'timeline') { if (!isSettingsGroup(site.group)) setSelection({ stage: site.group, step: site.step }); }
     else setOpenSections((open) => open.includes(site.group) ? open : [...open, site.group]);
     setFocus((current) => ({ key: capabilityKey(site.dataPath), nonce: (current?.nonce ?? 0) + 1 }));
   };
@@ -248,7 +249,7 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
     body = <TimelineView layout={layout as StructuredListLayout & { view: { kind: 'timeline'; stages: StructuredStage[] } }} item={item} itemIndex={selected}
       configPath={configPath} saved={savedIds.has(itemId)} savedItem={savedItem} capabilities={capabilities} variables={variables} sample={sample} onSample={setSample}
       issues={[...located.filter((issue) => issue.itemIndex === selected), ...editorIssues]} selection={selection} onSelect={setSelection}
-      onChange={update} onBeforeApply={fieldProps.onBeforeApply} removeRow={removeRow} describeCondition={describeCondition} panel={(stage) => panel(stage.panel)} />;
+      onChange={update} onBeforeApply={fieldProps.onBeforeApply} removeRow={removeRow} describeCondition={describeCondition} panel={panel} />;
   } else {
     body = <Collapse className="structured-list-sections" activeKey={openSections} onChange={(keys) => setOpenSections(keys as string[])}
       items={layout.view.sections.map((section, sectionIndex) => ({ key: `section-${sectionIndex}`, label: section.title, children:
