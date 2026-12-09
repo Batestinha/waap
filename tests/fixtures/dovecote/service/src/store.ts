@@ -21,7 +21,7 @@ import {
   ruleOverridesSchema,
   type CarrierRuleBody,
   type CarrierRule,
-  type TelephonyEvent
+  type DovecoteEvent
 } from '../../protocol/src';
 
 /**
@@ -98,7 +98,7 @@ const KEEP_CALLS = 500;
 const KEEP_EVENTS = 1000;
 
 export function profileIdOf(iccid: string): string {
-  return `p${createHash('sha256').update(`telephony-profile:${iccid}`).digest('hex').slice(0, 12)}`;
+  return `p${createHash('sha256').update(`dovecote-profile:${iccid}`).digest('hex').slice(0, 12)}`;
 }
 
 export function newProfile(iccid: string, now: Date): StoredProfile {
@@ -180,8 +180,8 @@ export class StateStore {
     }
   }
 
-  event(kind: TelephonyEvent['kind'], severity: TelephonyEvent['severity'], profileId: string | null, message: string): TelephonyEvent {
-    const event: TelephonyEvent = {
+  event(kind: DovecoteEvent['kind'], severity: DovecoteEvent['severity'], profileId: string | null, message: string): DovecoteEvent {
+    const event: DovecoteEvent = {
       seq: ++this.state.eventSeq,
       kind,
       severity,

@@ -1406,15 +1406,15 @@ def validate_release_compose_model(rendered: dict[str, Any], mode: str) -> None:
         for volume in operator_volume_items
     ):
         fail("Rendered release operator-console needs its private primary-device volume for the primary-device socket.")
-    telephony_socket = operator_environment.get("WABP_TELEPHONY_SOCKET", "")
-    if telephony_socket not in ("", "/run/wabp-telephony/telephony.sock"):
-        fail("Rendered release operator-console may use only the fixed telephony socket.")
-    if telephony_socket and not any(
+    dovecote_socket = operator_environment.get("WABP_DOVECOTE_SOCKET", "")
+    if dovecote_socket not in ("", "/run/wabp-dovecote/dovecote.sock"):
+        fail("Rendered release operator-console may use only the fixed Dovecote socket.")
+    if dovecote_socket and not any(
         isinstance(volume, dict) and volume.get("type") == "volume"
-        and volume.get("source") == "telephony-ipc" and volume.get("target") == "/run/wabp-telephony"
+        and volume.get("source") == "dovecote-ipc" and volume.get("target") == "/run/wabp-dovecote"
         for volume in operator_volume_items
     ):
-        fail("Rendered release operator-console needs its private telephony volume for the telephony socket.")
+        fail("Rendered release operator-console needs its private Dovecote volume for the Dovecote socket.")
     operator_serialized = canonical_json_bytes(operator_console).decode("utf-8").lower()
     if "docker.sock" in operator_serialized:
         fail("Rendered release operator-console contains a Docker runtime socket reference.")

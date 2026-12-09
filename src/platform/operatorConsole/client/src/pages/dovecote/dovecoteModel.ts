@@ -1,31 +1,31 @@
 import type { Tone } from '../../components/modern';
 import type {
-  Call, CarrierRule, Hello, LastActivity, Lifecycle, Message, Profile, TelephonyEvent
-} from '../../../../../../../packages/telephony-protocol/src';
+  Call, CarrierRule, Hello, LastActivity, Lifecycle, Message, Profile, DovecoteEvent
+} from '../../../../../../../packages/dovecote-protocol/src';
 
-export type { Call, CarrierRule, Hello, LastActivity, Lifecycle, Message, Profile, TelephonyEvent };
+export type { Call, CarrierRule, Hello, LastActivity, Lifecycle, Message, Profile, DovecoteEvent };
 
-/** Client copy of the console's telephony view (telephonyManagement.ts). */
-export const TELEPHONY_API = '/api/v1/telephony';
+/** Client copy of the console's Dovecote view (dovecoteManagement.ts). */
+export const DOVECOTE_API = '/api/v1/dovecote';
 
-export interface TelephonyProfileView extends Profile {
+export interface DovecoteProfileView extends Profile {
   phoneNumber: string | null;
   account: { whatsAppAccountId: string; displayName: string | null } | null;
 }
 
-export interface TelephonyStatusView {
+export interface DovecoteStatusView {
   available: boolean;
   reachable?: boolean;
   problem?: string;
   hello?: Hello;
-  profiles?: TelephonyProfileView[];
+  profiles?: DovecoteProfileView[];
   carriers?: CarrierRule[];
   messages?: Message[];
   calls?: Call[];
-  events?: TelephonyEvent[];
+  events?: DovecoteEvent[];
 }
 
-export function isTelephonyStatusView(value: unknown): value is TelephonyStatusView {
+export function isDovecoteStatusView(value: unknown): value is DovecoteStatusView {
   return typeof value === 'object' && value !== null && typeof (value as { available?: unknown }).available === 'boolean';
 }
 
@@ -59,11 +59,11 @@ export function lifecycleState(profile: Pick<Profile, 'lifecycle' | 'onCard'>): 
 }
 
 /** The number as rows and notifications name it. */
-export function profileTitle(profile: TelephonyProfileView): string {
+export function profileTitle(profile: DovecoteProfileView): string {
   return profile.account?.displayName ?? profile.label ?? profile.nickname ?? profile.phoneNumber ?? `Number …${profile.iccidTail}`;
 }
 
-export function retentionState(profile: TelephonyProfileView): { tone: Tone; text: string } {
+export function retentionState(profile: DovecoteProfileView): { tone: Tone; text: string } {
   switch (profile.retention.state) {
     case 'ok': return { tone: 'ok', text: 'Kept alive' };
     case 'due': return { tone: 'warning', text: 'Activity due' };

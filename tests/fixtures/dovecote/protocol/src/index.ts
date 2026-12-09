@@ -1,5 +1,5 @@
 /**
- * The protocol between Dovecote (a telephony service) and its consumers: the cellular modem whose eSIM card holds
+ * The protocol between Dovecote (a phone-number service) and its consumers: the cellular modem whose eSIM card holds
  * prepaid numbers, and the numbers' owners.
  *
  * Transport: HTTP/1.1 with JSON bodies over Unix sockets, one per consumer, each mounted only by its consumer. The
@@ -17,12 +17,12 @@
  */
 import { z } from 'zod';
 
-export const TELEPHONY_PROTOCOL = 2;
-export const SUPPORTED_TELEPHONY_PROTOCOLS = [2] as const;
+export const DOVECOTE_PROTOCOL = 2;
+export const SUPPORTED_DOVECOTE_PROTOCOLS = [2] as const;
 /** Every route starts with it. */
 export const V2_PREFIX = '/v2';
 /** The socket inside each consumer's volume. */
-export const TELEPHONY_SOCKET_NAME = 'telephony.sock';
+export const DOVECOTE_SOCKET_NAME = 'dovecote.sock';
 
 export const numberSchema = z.string().regex(/^[1-9]\d{6,14}$/, 'E.164 digits without +');
 /** Opaque ids the service gives profiles; never an ICCID (that identifies the card's subscription). */
@@ -515,7 +515,7 @@ export const eventSchema = z.object({
   /** Without numbers or codes. */
   message: z.string().max(400)
 }).strict();
-export type TelephonyEvent = z.infer<typeof eventSchema>;
+export type DovecoteEvent = z.infer<typeof eventSchema>;
 
 // ---- Sending ------------------------------------------------------------------------------------
 

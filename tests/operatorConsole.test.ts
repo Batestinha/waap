@@ -248,14 +248,14 @@ describe('operator console', () => {
     expect(withDevice.find(page => page.id === 'primary-device')).toMatchObject({
       renderer: 'primaryDevice', path: '/operations/primary-device', apiPath: '/api/v1/primary-device/status', runtimeContext: 'hidden'
     });
-    // And one with Dovecote (the telephony platform) lists Telephony after it.
-    const withTelephony = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true, telephony: true })).manifest(config)
+    // And one with Dovecote (the phone-number platform) lists Dovecote after it.
+    const withDovecote = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true, dovecote: true })).manifest(config)
       .modules.flatMap(module => module.pages)
       .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
       .sort((left, right) => left.order - right.order);
-    expect(withTelephony.map(page => page.navLabel)).toEqual(['Attention', 'Activity', 'Diagnostics', 'Primary device', 'Telephony', 'Language packs', 'Archive management', 'Statistics']);
-    expect(withTelephony.find(page => page.id === 'telephony')).toMatchObject({
-      renderer: 'telephony', path: '/operations/telephony', apiPath: '/api/v1/telephony/status', runtimeContext: 'hidden'
+    expect(withDovecote.map(page => page.navLabel)).toEqual(['Attention', 'Activity', 'Diagnostics', 'Primary device', 'Dovecote', 'Language packs', 'Archive management', 'Statistics']);
+    expect(withDovecote.find(page => page.id === 'dovecote')).toMatchObject({
+      renderer: 'dovecote', path: '/operations/dovecote', apiPath: '/api/v1/dovecote/status', runtimeContext: 'hidden'
     });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-overview',
@@ -273,8 +273,8 @@ describe('operator console', () => {
       'group-control-traffic',
       'container-runtime',
       'primary-device',
+      'dovecote',
       'whatsapp-web',
-      'telephony',
       'scopes',
       'crews',
       'groups',

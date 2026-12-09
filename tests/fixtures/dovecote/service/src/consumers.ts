@@ -24,7 +24,7 @@ export interface Consumer {
    */
   fullBodies: boolean;
   /**
-   * Also a read-only socket at /run/dovecote/<name>.read/telephony.sock: protocol 2's GET routes only, as this
+   * Also a read-only socket at /run/dovecote/<name>.read/dovecote.sock: protocol 2's GET routes only, as this
    * consumer. For a helper that only reads, such as the mail forwarder, which reaches the internet and so should not
    * be able to change numbers, send SMS or delete profiles.
    */

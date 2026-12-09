@@ -10,42 +10,42 @@ import {
   EmptyState, EntityRow, FactList, MetricGrid, MetricTile, RowIcon, Section, StatusLabel, Toolbar, formatWhen, toneForSeverity
 } from '../../components/modern';
 import {
-  EVENT_NAMES, HOLDER_NAMES, isTelephonyStatusView, lifecycleState, modemTone, money, profileTitle, retentionState, signalText,
-  TELEPHONY_API, type TelephonyProfileView, type TelephonyStatusView
-} from './telephonyModel';
+  EVENT_NAMES, HOLDER_NAMES, isDovecoteStatusView, lifecycleState, modemTone, money, profileTitle, retentionState, signalText,
+  DOVECOTE_API, type DovecoteProfileView, type DovecoteStatusView
+} from './dovecoteModel';
 
 /**
- * The bots' numbers in Dovecote, the telephony platform: what each one is for and what keeps it alive by its
+ * The bots' numbers in Dovecote, the phone-number platform: what each one is for and what keeps it alive by its
  * carrier's rules, and the SMS, calls and warnings of the last days. The console owns these numbers there; adding
  * numbers, carrier rules, USSD and deletes are Dovecote's admin's, on the host.
  */
-export function TelephonyPage(props: RoutedPageProps): ReactElement {
-  const state = useOptionalPageData<unknown>(props.page.apiPath ?? `${TELEPHONY_API}/status`, props.refreshKey, props.onAuthLost);
+export function DovecotePage(props: RoutedPageProps): ReactElement {
+  const state = useOptionalPageData<unknown>(props.page.apiPath ?? `${DOVECOTE_API}/status`, props.refreshKey, props.onAuthLost);
   return <AsyncBoundary state={state}>
-    {(data) => isTelephonyStatusView(data) && data.available
-      ? <TelephonyContent status={data} reload={state.reload} />
-      : <div className="m-page telephony-page">
+    {(data) => isDovecoteStatusView(data) && data.available
+      ? <DovecoteContent status={data} reload={state.reload} />
+      : <div className="m-page dovecote-page">
         <EmptyState icon={<Smartphone size={22} />} title="This install has no Dovecote"
-          description="Dovecote, the telephony platform, reads WhatsApp's codes from the bots' SIMs and keeps prepaid numbers alive. Without it, WhatsApp's codes are entered by hand when a number registers." />
+          description="Dovecote, the phone-number platform, reads WhatsApp's codes from the bots' SIMs and keeps prepaid numbers alive. Without it, WhatsApp's codes are entered by hand when a number registers." />
       </div>}
   </AsyncBoundary>;
 }
 
-function TelephonyContent(props: { status: TelephonyStatusView; reload: () => void }): ReactElement {
+function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void }): ReactElement {
   const { status } = props;
   const hello = status.hello;
   const profiles = status.profiles ?? [];
   const [editing, setEditing] = useState<string | null>(null);
   const selected = profiles.find((profile) => profile.id === editing) ?? null;
   if (!status.reachable) {
-    return <div className="m-page telephony-page">
+    return <div className="m-page dovecote-page">
       <Alert type="error" showIcon message="Dovecote does not answer" description={status.problem} />
       <EmptyState icon={<Unplug size={22} />} title="No numbers to show"
         description="Check that Dovecote runs on the host and its modem is plugged in. Meanwhile WhatsApp's codes are entered by hand." />
     </div>;
   }
   const atRisk = profiles.filter((profile) => profile.retention.state === 'failed' || profile.retention.state === 'due').length;
-  return <div className="m-page telephony-page">
+  return <div className="m-page dovecote-page">
     <Toolbar
       start={<>
         <StatusLabel tone={hello?.busy ? 'info' : 'ok'}>{hello?.holder ? HOLDER_NAMES[hello.holder] : 'Idle'}</StatusLabel>
@@ -54,7 +54,7 @@ function TelephonyContent(props: { status: TelephonyStatusView; reload: () => vo
       end={<Button icon={<RefreshCw size={15} />} onClick={props.reload} aria-label="Refresh" />}
     />
     {status.problem ? <Alert type="error" showIcon message={status.problem} /> : null}
-    <MetricGrid label="Telephony summary">
+    <MetricGrid label="Dovecote summary">
       <MetricTile icon={<Smartphone size={15} />} label="Modem" value={hello?.modem.present ? hello.modem.model ?? 'Connected' : 'Missing'}
         detail={hello?.modem.network?.signal != null ? `Signal ${hello.modem.network.signal}%` : undefined} tone={modemTone(hello)} />
       <MetricTile icon={<Activity size={15} />} label="Network" value={signalText(hello)} tone={modemTone(hello)} />
@@ -81,12 +81,12 @@ function TelephonyContent(props: { status: TelephonyStatusView; reload: () => vo
 
 // ---- Numbers ------------------------------------------------------------------------------------
 
-function ProfilesSection(props: { status: TelephonyStatusView; onEdit: (id: string) => void }): ReactElement {
+function ProfilesSection(props: { status: DovecoteStatusView; onEdit: (id: string) => void }): ReactElement {
   const profiles = props.status.profiles ?? [];
   const carriers = new Map((props.status.carriers ?? []).map((carrier) => [carrier.id, carrier.rule.name]));
   return <Section title="This console's numbers"
     description="The numbers Dovecote gave this console. One number is active on the modem at a time: it receives its SMS while active, and queued SMS arrive at its next visit.">
-    <Alert type="info" showIcon className="telephony-admin-note" message="Dovecote's admin manages the card"
+    <Alert type="info" showIcon className="dovecote-admin-note" message="Dovecote's admin manages the card"
       description={<>Adding numbers, giving them to this console, carrier rules, USSD, deletes and moving a number to a phone are done
         on the host with <Typography.Text code>dovecote</Typography.Text>, for example <Typography.Text code>dovecote set +351… --owner wabp</Typography.Text>.</>} />
     {profiles.length ? <div className="m-list">
@@ -119,7 +119,7 @@ function ProfilesSection(props: { status: TelephonyStatusView; onEdit: (id: stri
   </Section>;
 }
 
-function ProfileDrawer(props: { profile: TelephonyProfileView | null; status: TelephonyStatusView; onClose: () => void; reload: () => void }): ReactElement {
+function ProfileDrawer(props: { profile: DovecoteProfileView | null; status: DovecoteStatusView; onClose: () => void; reload: () => void }): ReactElement {
   const { profile } = props;
   return <Drawer open={Boolean(profile)} onClose={props.onClose} width={560} destroyOnHidden
     title={profile ? profileTitle(profile) : ''}>
@@ -131,14 +131,14 @@ function ProfileDrawer(props: { profile: TelephonyProfileView | null; status: Te
   </Drawer>;
 }
 
-function ProfileDetails(props: { profile: TelephonyProfileView; status: TelephonyStatusView; reload: () => void }): ReactElement {
+function ProfileDetails(props: { profile: DovecoteProfileView; status: DovecoteStatusView; reload: () => void }): ReactElement {
   const { message } = App.useApp();
   const { profile } = props;
   const [reporting, setReporting] = useState(false);
   const report = async () => {
     setReporting(true);
     try {
-      await api(`${TELEPHONY_API}/profiles/${encodeURIComponent(profile.id)}/activity`, { method: 'POST' });
+      await api(`${DOVECOTE_API}/profiles/${encodeURIComponent(profile.id)}/activity`, { method: 'POST' });
       message.success('Reported: Dovecote counts it as the number\'s activity.');
       props.reload();
     } catch (error) {
@@ -170,7 +170,7 @@ function ProfileDetails(props: { profile: TelephonyProfileView; status: Telephon
       { label: 'ICCID ends in', value: profile.iccidTail },
       { label: 'Profile id', value: profile.id, technical: true, copy: profile.id }
     ]} />
-    {profile.lifecycle === 'out' ? <div className="telephony-actions">
+    {profile.lifecycle === 'out' ? <div className="dovecote-actions">
       <Popconfirm title="Report that this number was used in its phone?"
         description="Only once the phone made the call or sent the SMS its carrier counts: Dovecote then treats it as the number's activity."
         okText="Report" onConfirm={() => void report()}>
@@ -183,7 +183,7 @@ function ProfileDetails(props: { profile: TelephonyProfileView; status: Telephon
 interface NotesState { label: string; note: string; collectEveryHours: number | null }
 
 /** What the number is for, a note, and how often Dovecote collects its SMS: each saves when its field is left. */
-function ProfileNotes(props: { profile: TelephonyProfileView }): ReactElement {
+function ProfileNotes(props: { profile: DovecoteProfileView }): ReactElement {
   const { message } = App.useApp();
   const { profile } = props;
   const initial: NotesState = { label: profile.label ?? '', note: profile.note ?? '', collectEveryHours: profile.collectEveryHours };
@@ -194,7 +194,7 @@ function ProfileNotes(props: { profile: TelephonyProfileView }): ReactElement {
     const before = typeof saved.current[field] === 'string' ? (saved.current[field] as string).trim() || null : saved.current[field];
     if (value === before) return;
     try {
-      await api(`${TELEPHONY_API}/profiles/${encodeURIComponent(profile.id)}`, { method: 'PATCH', bodyJson: { [field]: value } });
+      await api(`${DOVECOTE_API}/profiles/${encodeURIComponent(profile.id)}`, { method: 'PATCH', bodyJson: { [field]: value } });
       saved.current = { ...saved.current, [field]: values[field] };
     } catch (error) {
       message.error(errorMessage(error));
@@ -217,7 +217,7 @@ function ProfileNotes(props: { profile: TelephonyProfileView }): ReactElement {
 
 // ---- Activity -----------------------------------------------------------------------------------
 
-function ActivitySection(props: { status: TelephonyStatusView }): ReactElement {
+function ActivitySection(props: { status: DovecoteStatusView }): ReactElement {
   const names = new Map((props.status.profiles ?? []).map((profile) => [profile.id, profileTitle(profile)]));
   const name = (id: string | null) => (id ? names.get(id) ?? 'A number no longer here' : 'Unknown number');
   const events = props.status.events ?? [];

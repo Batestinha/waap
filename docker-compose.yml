@@ -276,9 +276,9 @@ services:
       # The primary-device sidecar (ops/primary-device), e.g. /run/wabp-primary-device/primary-device.sock.
       # Empty: no primary device; pairing codes are entered by hand.
       WABP_PRIMARY_DEVICE_SOCKET: ${WABP_PRIMARY_DEVICE_SOCKET:-}
-      # Dovecote, the telephony platform that holds the bots' numbers (Batestinha/dovecote), e.g.
-      # /run/wabp-telephony/telephony.sock: the console's consumer socket there. Empty: WhatsApp's codes are entered by hand.
-      WABP_TELEPHONY_SOCKET: ${WABP_TELEPHONY_SOCKET:-}
+      # Dovecote, the phone-number platform that holds the bots' numbers (Batestinha/dovecote), e.g.
+      # /run/wabp-dovecote/dovecote.sock: the console's consumer socket there. Empty: WhatsApp's codes are entered by hand.
+      WABP_DOVECOTE_SOCKET: ${WABP_DOVECOTE_SOCKET:-}
       # WhatsApp Web windows open at once, beside the primary device's display. The viewer
       # (WEB_VIEWER_MAX_BROWSERS) must allow one browser more, for a compatibility check.
       WABP_WHATSAPP_WEB_WINDOWS: ${WABP_WHATSAPP_WEB_WINDOWS:-1}
@@ -373,7 +373,7 @@ services:
     volumes:
       - whatsapp-web-ipc:/run/wabp-web
       - primary-device-ipc:/run/wabp-primary-device
-      - telephony-ipc:/run/wabp-telephony
+      - dovecote-ipc:/run/wabp-dovecote
       - whatsapp-auth:/app/data/wwebjs_auth
       - baileys-auth:/app/data/baileys_auth
       - operator-console-whatsapp-web:/app/data/operator-console-whatsapp-web
@@ -480,13 +480,14 @@ volumes:
       o: "size=1m,uid=62003,gid=62003,mode=0700,nosuid,nodev,noexec"
   # Where the console reaches Dovecote's socket: an empty placeholder until Dovecote is installed. Dovecote
   # creates its own volume for the console's socket (its user 62015, WABP's group, setgid); an install that runs it
-  # mounts that volume here instead. Owner and mode are fixed when a volume is created, so this one keeps its options.
-  telephony-ipc:
+  # mounts that volume here instead. Owner and mode are fixed when a volume is created: this one is owned by
+  # Dovecote's user, like the volume that replaces it.
+  dovecote-ipc:
     driver: local
     driver_opts:
       type: tmpfs
       device: tmpfs
-      o: "size=1m,uid=62004,gid=62003,mode=0750,nosuid,nodev,noexec"
+      o: "size=1m,uid=62015,gid=62003,mode=0750,nosuid,nodev,noexec"
   postgres-data:
     name: ${WABP_SHARED_VOLUME_PREFIX:-whatsapp-bot-platform}_postgres-data
   redis-data:

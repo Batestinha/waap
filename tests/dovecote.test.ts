@@ -2,14 +2,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { carrierRuleBodySchema, type CarrierRuleBody } from '../packages/telephony-protocol/src';
-import { parseConsumers, type Consumer } from './fixtures/telephony/service/src/consumers';
-import { createTelephonyServer, listen } from './fixtures/telephony/service/src/server';
-import { DEFAULT_CONFIG, TelephonyService } from './fixtures/telephony/service/src/service';
-import { StateStore } from './fixtures/telephony/service/src/store';
-import { deliverPdu, FakeCard, FakeModem } from './fixtures/telephony/service/test/fakes';
-import { TelephonyClient, TelephonyRequestError, TelephonyUnavailableError, WHATSAPP_CODE } from '../src/platform/telephony/client';
-import { TelephonyManagementService } from '../src/platform/operatorConsole/telephonyManagement';
+import { carrierRuleBodySchema, type CarrierRuleBody } from '../packages/dovecote-protocol/src';
+import { parseConsumers, type Consumer } from './fixtures/dovecote/service/src/consumers';
+import { createDovecoteServer, listen } from './fixtures/dovecote/service/src/server';
+import { DEFAULT_CONFIG, DovecoteService } from './fixtures/dovecote/service/src/service';
+import { StateStore } from './fixtures/dovecote/service/src/store';
+import { deliverPdu, FakeCard, FakeModem } from './fixtures/dovecote/service/test/fakes';
+import { DovecoteClient, DovecoteRequestError, DovecoteUnavailableError, WHATSAPP_CODE } from '../src/platform/dovecote/client';
+import { DovecoteManagementService } from '../src/platform/operatorConsole/dovecoteManagement';
 import { classifyNotificationAudit } from '../src/platform/operatorConsole/notificationPolicy';
 import { notificationSourceFromAudit } from '../src/platform/operatorConsole/notificationCenterService';
 
@@ -17,7 +17,7 @@ const A = '8935101000000000011';
 const B = '8935101000000000022';
 const NUMBER_A = '351930000001';
 const NUMBER_B = '351930000002';
-const FIXTURE = path.join(__dirname, 'fixtures/telephony');
+const FIXTURE = path.join(__dirname, 'fixtures/dovecote');
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -42,25 +42,25 @@ const CONSUMERS = parseConsumers({
 });
 
 /**
- * Dovecote, the telephony platform (Batestinha/dovecote, copied into tests/fixtures/telephony), with the scripted
+ * Dovecote, the phone-number platform (Batestinha/dovecote, copied into tests/fixtures/dovecote), with the scripted
  * modem and card of its own tests and a socket per consumer. Its admin numbers both profiles and gives B to `wabp`;
  * the console speaks only on wabp's socket. `active` is the profile the card starts with enabled.
  */
-async function dovecote(active: 'A' | 'B' = 'A'): Promise<{ socket: string; modem: FakeModem; service: TelephonyService; wabp: Consumer; a: string; b: string }> {
+async function dovecote(active: 'A' | 'B' = 'A'): Promise<{ socket: string; modem: FakeModem; service: DovecoteService; wabp: Consumer; a: string; b: string }> {
   const dir = mkdtempSync(path.join(tmpdir(), 'wabp-dovecote-console-'));
   const card = new FakeCard();
   card.add(A, active === 'A', 'UZO');
   card.add(B, active === 'B', 'Lyca');
   const modem = new FakeModem(card);
-  const service = new TelephonyService(new StateStore(path.join(dir, 'state.json'), path.join(dir, 'journal.log')), card, async () => modem, {
+  const service = new DovecoteService(new StateStore(path.join(dir, 'state.json'), path.join(dir, 'journal.log')), card, async () => modem, {
     ...DEFAULT_CONFIG, revision: 'test', retentionTarget: '351919999999', tickMs: 1e9, statusEveryMs: 1e9, homeDelayMs: 1e9,
     simTimeoutMs: 200, attachTimeoutMs: 500, reconnectMs: 1e9, pollMs: 10, secondMs: 5, consumers: CONSUMERS
   });
   const sockets: Record<string, string> = {};
   for (const consumer of CONSUMERS) {
     mkdirSync(path.join(dir, consumer.name));
-    sockets[consumer.name] = path.join(dir, consumer.name, 'telephony.sock');
-    const server = createTelephonyServer(service, consumer);
+    sockets[consumer.name] = path.join(dir, consumer.name, 'dovecote.sock');
+    const server = createDovecoteServer(service, consumer);
     await listen(server, sockets[consumer.name]!);
     cleanups.push(() => server.close());
   }
@@ -87,10 +87,10 @@ async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean): Prom
   throw new Error('timed out');
 }
 
-function management(client: TelephonyClient, settings = new Map<string, unknown>()) {
+function management(client: DovecoteClient, settings = new Map<string, unknown>()) {
   const audits: Array<{ action: string; targetJson?: unknown; metadataJson?: unknown }> = [];
-  const service = new TelephonyManagementService({
-    telephony: client,
+  const service = new DovecoteManagementService({
+    dovecote: client,
     db: {
       whatsAppAccount: { findMany: async () => [{ id: 'account-b', phoneNumber: `+${NUMBER_B}`, displayName: 'Bot B' }] },
       botSetting: {
@@ -107,14 +107,14 @@ function management(client: TelephonyClient, settings = new Map<string, unknown>
   return { service, audits, settings };
 }
 
-describe('TelephonyClient', () => {
+describe('DovecoteClient', () => {
   it('is off unless the install names a socket', () => {
-    expect(TelephonyClient.fromEnv({})).toBeNull();
-    expect(TelephonyClient.fromEnv({ WABP_TELEPHONY_SOCKET: '/run/wabp-telephony/telephony.sock' })).toBeInstanceOf(TelephonyClient);
+    expect(DovecoteClient.fromEnv({})).toBeNull();
+    expect(DovecoteClient.fromEnv({ WABP_DOVECOTE_SOCKET: '/run/wabp-dovecote/dovecote.sock' })).toBeInstanceOf(DovecoteClient);
   });
 
   it('says Dovecote does not answer when its socket is missing', async () => {
-    await expect(new TelephonyClient('/nonexistent/telephony.sock').hello()).rejects.toBeInstanceOf(TelephonyUnavailableError);
+    await expect(new DovecoteClient('/nonexistent/dovecote.sock').hello()).rejects.toBeInstanceOf(DovecoteUnavailableError);
   });
 
   it('asks for the same WhatsApp code that Dovecote watches the console\'s numbers for', () => {
@@ -124,7 +124,7 @@ describe('TelephonyClient', () => {
 
   it('sees only its own numbers, and takes a registration lease that collects WhatsApp\'s code once', async () => {
     const { socket, modem } = await dovecote();
-    const client = new TelephonyClient(socket);
+    const client = new DovecoteClient(socket);
     const hello = await client.hello();
     expect(hello).toMatchObject({ protocols: [2], consumer: { name: 'wabp', role: 'consumer' }, card: { profiles: 1, freeBytes: null } });
     expect((await client.profiles()).map((p) => p.number)).toEqual([NUMBER_B]);
@@ -147,10 +147,10 @@ describe('TelephonyClient', () => {
   });
 });
 
-describe('TelephonyManagementService', () => {
+describe('DovecoteManagementService', () => {
   it('shows the console\'s numbers with its account for each, and changes only an owner\'s fields', async () => {
     const { socket, b } = await dovecote();
-    const { service, audits } = management(new TelephonyClient(socket));
+    const { service, audits } = management(new DovecoteClient(socket));
     const before = await service.status();
     expect(before).toMatchObject({ available: true, reachable: true });
     expect(before.profiles!.map((p) => p.id)).toEqual([b]);
@@ -158,7 +158,7 @@ describe('TelephonyManagementService', () => {
     expect(before.carriers?.map((c) => c.id)).toEqual(['seed']);
     const patched = await service.patchProfile(b, { label: 'Bot B\'s number', note: 'Bought 2026-12', collectEveryHours: 12 });
     expect(patched).toMatchObject({ label: 'Bot B\'s number', note: 'Bought 2026-12', collectEveryHours: 12, account: { displayName: 'Bot B' } });
-    expect(audits).toEqual([{ action: 'operator_console.telephony.profile_updated', targetJson: { profileId: b }, metadataJson: { fields: ['label', 'note', 'collectEveryHours'] } }]);
+    expect(audits).toEqual([{ action: 'operator_console.dovecote.profile_updated', targetJson: { profileId: b }, metadataJson: { fields: ['label', 'note', 'collectEveryHours'] } }]);
     expect(await service.patchProfile(b, { label: null })).toMatchObject({ label: null, note: 'Bought 2026-12' });
     // The number, its carrier rule and the rest are Dovecote's admin's.
     await expect(service.patchProfile(b, { phoneNumber: '+351 930 000 009' })).rejects.toMatchObject({ statusCode: 400 });
@@ -167,24 +167,24 @@ describe('TelephonyManagementService', () => {
 
   it('reports a number in a phone as used there, and only then', async () => {
     const { socket, service: dovecoteService, wabp, b } = await dovecote();
-    const { service, audits } = management(new TelephonyClient(socket));
+    const { service, audits } = management(new DovecoteClient(socket));
     await expect(service.reportActivity(b)).rejects.toMatchObject({ statusCode: 409 });
     await dovecoteService.changeLifecycle(wabp, b, { action: 'take-out', updatedBy: 'test' });
     await dovecoteService.changeLifecycle(wabp, b, { action: 'taken-out', iccidTail: B.slice(-4), updatedBy: 'test' });
     const reported = await service.reportActivity(b);
     expect(reported).toMatchObject({ lifecycle: 'out', onCard: false, lastQualifyingEvent: 'reported' });
-    expect(audits.map((a) => a.action)).toEqual(['operator_console.telephony.activity_reported']);
+    expect(audits.map((a) => a.action)).toEqual(['operator_console.dovecote.activity_reported']);
   });
 
   it('turns warnings about its numbers into audit rows once, also after Dovecote\'s state was replaced', async () => {
     const first = await dovecote('B');
-    const client = new TelephonyClient(first.socket);
+    const client = new DovecoteClient(first.socket);
     const { service, audits, settings } = management(client);
     first.modem.deliver(deliverPdu({ sender: 'WhatsApp', alphanumeric: true, text: 'Your WhatsApp code: 999-111' }));
     await until(() => client.events(0), (events) => events.some((e) => e.kind === 'unsolicited-code'));
     expect(await service.collectEvents()).toBe(1);
     expect(audits[0]).toMatchObject({
-      action: 'telephony.event.unsolicited-code', targetJson: { profileId: first.b, label: 'Bot B' },
+      action: 'dovecote.event.unsolicited-code', targetJson: { profileId: first.b, label: 'Bot B' },
       metadataJson: { severity: 'critical', message: expect.stringContaining('A code for WhatsApp reached') }
     });
     expect(JSON.stringify(audits)).not.toContain('999');
@@ -192,16 +192,16 @@ describe('TelephonyManagementService', () => {
 
     // A new Dovecote state: its events count from 1 again.
     const second = await dovecote('B');
-    const { service: again, audits: newAudits } = management(new TelephonyClient(second.socket), settings);
+    const { service: again, audits: newAudits } = management(new DovecoteClient(second.socket), settings);
     second.modem.deliver(deliverPdu({ sender: 'WhatsApp', alphanumeric: true, text: 'Your WhatsApp code: 222-333' }));
-    await until(() => new TelephonyClient(second.socket).events(0), (events) => events.some((e) => e.kind === 'unsolicited-code'));
+    await until(() => new DovecoteClient(second.socket).events(0), (events) => events.some((e) => e.kind === 'unsolicited-code'));
     expect(await again.collectEvents()).toBe(1);
-    expect(newAudits.map((a) => a.action)).toEqual(['telephony.event.unsolicited-code']);
+    expect(newAudits.map((a) => a.action)).toEqual(['dovecote.event.unsolicited-code']);
   });
 
   it('never hears of a code that reached a number Dovecote did not give it', async () => {
     const { socket, modem } = await dovecote('A');
-    const client = new TelephonyClient(socket);
+    const client = new DovecoteClient(socket);
     const { service } = management(client);
     modem.deliver(deliverPdu({ sender: 'WhatsApp', alphanumeric: true, text: 'Your WhatsApp code: 999-111' }));
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -210,35 +210,35 @@ describe('TelephonyManagementService', () => {
   });
 
   it('says so when Dovecote does not answer', async () => {
-    const { service } = management(new TelephonyClient('/nonexistent/telephony.sock'));
+    const { service } = management(new DovecoteClient('/nonexistent/dovecote.sock'));
     expect(await service.status()).toMatchObject({ available: true, reachable: false, problem: expect.stringContaining('Dovecote does not answer') });
     await expect(service.patchProfile('p0123456789ab', { label: 'x' })).rejects.toMatchObject({ statusCode: 503 });
   });
 
   it('maps Dovecote\'s refusals to console errors', () => {
-    expect(new TelephonyRequestError(409, 'lifecycle', 'The number is active.').status).toBe(409);
+    expect(new DovecoteRequestError(409, 'lifecycle', 'The number is active.').status).toBe(409);
   });
 });
 
-describe('telephony notifications', () => {
+describe('dovecote notifications', () => {
   it('raise Dovecote\'s warnings in their own category, with its text and page', () => {
     const event = {
-      id: 'audit-1', action: 'telephony.event.unsolicited-code', createdAt: new Date('2026-12-07T02:00:00Z'),
+      id: 'audit-1', action: 'dovecote.event.unsolicited-code', createdAt: new Date('2026-12-07T02:00:00Z'),
       targetJson: { profileId: 'p0123456789ab', label: 'Bot B' },
       metadataJson: { severity: 'critical', message: 'A code for WhatsApp reached Bot B while no lease waited for it: someone may be using this number elsewhere.' }
     } as never;
-    expect(classifyNotificationAudit(event)).toMatchObject({ category: 'telephony-problems', severity: 'critical', problem: false, targetLabel: 'Bot B' });
+    expect(classifyNotificationAudit(event)).toMatchObject({ category: 'dovecote-problems', severity: 'critical', problem: false, targetLabel: 'Bot B' });
     expect(notificationSourceFromAudit(event)).toMatchObject({
-      category: 'telephony-problems', severity: 'critical', title: 'A code nobody here asked for',
+      category: 'dovecote-problems', severity: 'critical', title: 'A code nobody here asked for',
       detail: 'A code for WhatsApp reached Bot B while no lease waited for it: someone may be using this number elsewhere.',
-      actions: [{ kind: 'navigate', path: '/operations/telephony' }]
+      actions: [{ kind: 'navigate', path: '/operations/dovecote' }]
     });
   });
 
   it('name every warning Dovecote raises', () => {
     for (const kind of ['retention-failed', 'retention-unproven', 'balance-low', 'top-up-due', 'expiry-near', 'modem-missing', 'card-missing', 'profile-missing', 'retention-reminder']) {
-      const title = classifyNotificationAudit({ id: kind, action: `telephony.event.${kind}`, createdAt: new Date(), targetJson: {}, metadataJson: { severity: 'warning' } } as never)?.title;
-      expect(title, kind).not.toBe('Telephony needs attention');
+      const title = classifyNotificationAudit({ id: kind, action: `dovecote.event.${kind}`, createdAt: new Date(), targetJson: {}, metadataJson: { severity: 'warning' } } as never)?.title;
+      expect(title, kind).not.toBe('Dovecote needs attention');
     }
   });
 });
