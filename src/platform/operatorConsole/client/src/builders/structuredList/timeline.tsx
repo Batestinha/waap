@@ -210,7 +210,8 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
   return <article className={`structured-stage${props.active && props.selection.step === undefined ? ' is-selected' : ''}${off ? ' is-off' : ''}${fixed ? ' is-fixed' : ''}`}>
     {fixed ? <div className="structured-stage-header">{head}</div>
       : <button type="button" className="structured-stage-header" onClick={select} aria-pressed={props.active && props.selection.step === undefined}>{head}</button>}
-    {stage.help && props.active ? <Typography.Text type="secondary" className="structured-stage-help">{stage.help}</Typography.Text> : null}
+    {/* A built-in step cannot be selected: its help is all it says, so it always shows. */}
+    {stage.help && (props.active || fixed) ? <Typography.Text type="secondary" className="structured-stage-help">{stage.help}</Typography.Text> : null}
     <div className="structured-stage-body" onClick={select}><PreviewBlocks blocks={stage.preview} source={props.source} /></div>
     {stage.steps && list ? <ol className="structured-steps">
       {states.map((state) => {

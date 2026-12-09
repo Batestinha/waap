@@ -140,6 +140,8 @@ describe('settings above, then the conversation and what follows (Core API 0.3.7
     expect(html).toMatch(/structured-settings[\s\S]*Profile name[\s\S]*The conversation[\s\S]*In a private chat[\s\S]*After the event is created/u);
     expect(html).toContain('When the event is created');
     expect(html).toMatch(/is-fixed[\s\S]*Summary to confirm[\s\S]*Built in/u);
+    // Its help is all a built-in step says, and it cannot be selected: the help shows without selecting it.
+    expect(html).toContain('The bot lists the answers.');
     expect(html).not.toMatch(/<button[^>]*structured-stage-header[^>]*>(?:(?!<\/button>)[\s\S])*Summary to confirm/u);
     // A stage drawn only while its switch is on.
     expect(html).not.toContain('Event card');
