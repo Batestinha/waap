@@ -261,7 +261,8 @@ export class CrewRegistry {
     return {
       crews,
       available: bindings.filter((binding) => !crewRoleOf(document, binding.id)),
-      duties: CREW_DUTIES
+      duties: CREW_DUTIES,
+      profilesV2: (await readProfilesMode(this.db)).v2
     };
   }
 

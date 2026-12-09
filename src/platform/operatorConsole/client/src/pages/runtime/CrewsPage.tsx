@@ -24,9 +24,18 @@ type Activity = { since: string; expiredToGroup: number; workers: Array<{ bindin
 type RelayMember = { bindingId: string; standing: 'employer' | 'standby'; running: boolean; ready: boolean; readySince: string | null;
   expectedSender: boolean; drained: { roles: string[]; at: string; by: string; reason: string } | null; relayCheckedAt: string | null; relayedAt: string | null };
 type RelayRole = { role: string; members: RelayMember[] };
+type Distribution = 'crewOrder' | 'synergetic';
+type StartingDefault = { capturedFrom: string; capturedAt: string; chats: Array<{ chatId: string; botProfileId: string | null }>;
+  people: Array<{ identityId: string; botProfileIds: string[] | null }> };
+type DefaultPlan = { chats: Array<{ chatId: string; botProfileId: string | null }>; people: Array<{ identityId: string; botProfileIds: string[] | null }> };
 type Crew = { id: string; employerBindingId: string; employer: Binding | null; workers: Worker[]; communities: Community[]; activity: Activity; createdAt: string;
-  relay?: RelayRole[] };
-type Overview = { crews: Crew[]; available: Binding[]; duties: string[] };
+  relay?: RelayRole[]; distribution?: Distribution; chatDistribution?: Record<string, Distribution>; startingDefault?: StartingDefault;
+  sharedData?: { since: string; by: string } };
+type Overview = { crews: Crew[]; available: Binding[]; duties: string[]; profilesV2?: boolean };
+const DISTRIBUTIONS: Array<{ value: Distribution; label: string; help: string }> = [
+  { value: 'crewOrder', label: 'Crew order', help: 'The employer first; the next bot only when the one before cannot (not running, out of pace, or slower than a few seconds).' },
+  { value: 'synergetic', label: 'Synergetic', help: 'The bot whose pace lets it answer soonest, spread evenly among equally quick bots, to cut waiting.' }
+];
 
 const ACTION = (id: string) => `/api/v1/operator-console/actions/${id}`;
 const CREWS_PATH = '/bot/crews';
@@ -185,6 +194,54 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
     </div>;
   };
 
+  /** Bot Profiles: how crew bots share a chat, and the setup new crew bots start from. */
+  const previewDefault = async (crew: Crew, bindingId: string, name: string) => {
+    try {
+      const plan = await run<DefaultPlan>('crew.default.preview', { crewId: crew.id, bindingId });
+      if (!plan.chats.length && !plan.people.length) { message.info(`${name} already has a choice everywhere the starting default names.`); return; }
+      modal.confirm({
+        title: `Apply the starting default to ${name}?`, okText: 'Apply',
+        content: <Space direction="vertical">
+          <Typography.Text>Adds only where {name} has no choice yet; nothing it already has changes.</Typography.Text>
+          <Typography.Text>{plan.chats.length} {plan.chats.length === 1 ? 'chat' : 'chats'}: {plan.chats.filter(chat => chat.botProfileId === null).length} where it stands aside.</Typography.Text>
+          <Typography.Text>{plan.people.length} {plan.people.length === 1 ? 'person' : 'people'} in private chats.</Typography.Text>
+        </Space>,
+        onOk: () => act('crew.default.apply', { crewId: crew.id, bindingId })
+      });
+    } catch (failure) { message.error(errorMessage(failure)); }
+  };
+  const profilesSection = (crew: Crew) => {
+    const members = [{ id: crew.employerBindingId, name: nameOf(crew.employer, crew.employerBindingId) },
+      ...crew.workers.map(worker => ({ id: worker.bindingId, name: nameOf(worker.binding, worker.bindingId) }))];
+    const mode = crew.distribution ?? 'crewOrder';
+    const overrides = Object.keys(crew.chatDistribution ?? {}).length;
+    return <div className="crew-profiles">
+      <Typography.Text strong>Bot Profiles</Typography.Text>
+      {!overview?.profilesV2 ? <><br /><Typography.Text type="secondary">Takes effect once Bot Profiles is switched on.</Typography.Text></> : null}
+      <Space direction="vertical" className="full-width" size={6}>
+        <Space wrap align="start">
+          <Typography.Text>When two crew bots act in one chat</Typography.Text>
+          <Select size="small" className="crew-select" value={mode} loading={busy === 'crew.distribution.set'} aria-label="How crew bots share a chat"
+            options={DISTRIBUTIONS.map(option => ({ value: option.value, label: option.label }))}
+            onChange={value => void act('crew.distribution.set', { crewId: crew.id, mode: value })} />
+        </Space>
+        <Typography.Text type="secondary">{DISTRIBUTIONS.find(option => option.value === mode)?.help}{overrides ? ` ${overrides} ${overrides === 1 ? 'chat has' : 'chats have'} its own setting.` : ''}</Typography.Text>
+        <Typography.Text>Starting default: {crew.startingDefault
+          ? `from ${members.find(member => member.id === crew.startingDefault!.capturedFrom)?.name ?? crew.startingDefault.capturedFrom}, ${when(crew.startingDefault.capturedAt)} (${crew.startingDefault.chats.length} chats, ${crew.startingDefault.people.length} people)`
+          : 'none yet'}</Typography.Text>
+        <Typography.Text type="secondary">The setup a bot gets when it joins this crew. Each bot's setup is its own afterwards.</Typography.Text>
+        <Space wrap>
+          <Select size="small" className="crew-select" placeholder="Take the setup of…" value={null} aria-label="Make a bot's setup the starting default"
+            options={members.map(member => ({ value: member.id, label: member.name }))}
+            onChange={value => void act('crew.default.capture', { crewId: crew.id, fromBindingId: value })} />
+          {crew.startingDefault ? crew.workers.map(worker => <Button key={worker.bindingId} size="small" loading={busy === 'crew.default.apply'}
+            onClick={() => void previewDefault(crew, worker.bindingId, nameOf(worker.binding, worker.bindingId))}>Apply to {nameOf(worker.binding, worker.bindingId)}</Button>) : null}
+        </Space>
+        <Typography.Text type="secondary">Plugin data: {crew.sharedData ? `shared by the crew since ${when(crew.sharedData.since)} (for plugins that support it)` : 'each bot keeps its own'}.</Typography.Text>
+      </Space>
+    </div>;
+  };
+
   const crews = overview?.crews ?? [];
   const available = (overview?.available ?? []).map(binding => ({ value: binding.id, label: label(binding) }));
 
@@ -200,6 +257,7 @@ export function CrewsPage(props: RoutedPageProps): ReactElement {
         <div className="crew-tags">{crew.communities.map(community => <Tag key={community.id}>{community.name}</Tag>)}</div>
       </div>
       {(crew.relay ?? []).map(role => relaySection(crew, role))}
+      {profilesSection(crew)}
       <List itemLayout="vertical" dataSource={crew.workers} locale={{ emptyText: 'No workers yet. Add one below.' }}
         renderItem={worker => {
           const readiness = worker.readiness;
