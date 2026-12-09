@@ -1,4 +1,6 @@
 import { setTimeout as wait } from 'node:timers/promises';
+import { joinCommunityUnit, leaveCommunityUnit } from '../units/unitMembership';
+import { readProfilesMode } from '../units/unitResolver';
 import { EnrollmentStatus, ManagementMode, Prisma, BotProfileKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import type { CommunityLinkedGroup, GroupCapabilities, GroupMetadataSnapshot, GroupParticipant, KnownGroup, TransportAdapter } from '../../transport/transportTypes';
@@ -1818,6 +1820,7 @@ export class GroupManager {
     );
     if (inheritedScopes.length === 0) {
       await this.reconcileInheritedScopeLinks(group.id, communityGroup.id, [], derivedByPluginId);
+      await this.reconcileCommunityUnit(group, communityGroup, false, derivedByPluginId);
       return;
     }
 
@@ -1847,6 +1850,7 @@ export class GroupManager {
       inheritedScopes.map((scope) => scope.id),
       derivedByPluginId
     );
+    await this.reconcileCommunityUnit(group, communityGroup, true, derivedByPluginId);
 
     for (const communityScope of inheritedScopes) {
       const newlyInherited = !inheritedBefore.has(communityScope.id);
@@ -1889,17 +1893,40 @@ export class GroupManager {
     }
   }
 
+  /**
+   * Bot Profiles v2: the Governor's decision also says whether the community owns the child chat (its unit: data,
+   * members, archive). Until v2 is on, units are not kept in step with links (the switch-on sync does that).
+   */
+  private async reconcileCommunityUnit(
+    group: { id: string; chatId: string },
+    communityGroup: { id: string; chatId: string },
+    owned: boolean,
+    derivedByPluginId: string
+  ): Promise<void> {
+    if (!(await readProfilesMode(this.db)).v2) return;
+    const input = { rootChatId: communityGroup.chatId, childChatId: group.chatId, pluginId: derivedByPluginId };
+    const change = owned ? await joinCommunityUnit(this.db, input) : await leaveCommunityUnit(this.db, input);
+    if (change.kind === 'unchanged') return;
+    await this.audit.record({
+      groupId: group.id,
+      action: change.kind === 'joined' ? 'unit.chat.joined_community' : 'unit.chat.left_community',
+      targetJson: { chatId: group.chatId, communityChatId: communityGroup.chatId, unitId: change.unitId,
+        ...(change.kind === 'joined' ? { fromUnitId: change.fromUnitId } : { toUnitId: change.toUnitId }) },
+      metadataJson: { derivedByPluginId }
+    });
+  }
+
   private async directCommunityScopes(communityGroupId: string): Promise<
     Array<Pick<GroupScopeSummary, 'id' | 'name' | 'kind'>>
   > {
+    // Bot Profiles v2: the profile this bot uses on the root, wherever it comes from (profiles are a shared library;
+    // the community is the root's unit, not a member collection).
+    const v2 = (await readProfilesMode(this.db)).v2;
     const links = await this.db.chatProfile.findMany({
       where: {
         groupId: communityGroupId,
         directlyAttached: true,
-        botProfile: {
-          whatsAppAccountId: this.whatsAppAccountId,
-          memberCollection: true
-        }
+        ...(v2 ? {} : { botProfile: { whatsAppAccountId: this.whatsAppAccountId, memberCollection: true } })
       },
       include: {
         botProfile: {
