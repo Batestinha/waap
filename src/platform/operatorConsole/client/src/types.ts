@@ -136,7 +136,6 @@ export interface LauncherState {
   accounts: WhatsAppAccountSummary[];
   runtimes: AccountRuntimeState[];
   sessions: WhatsAppSessionSummary[];
-  transportProviders: TransportProviderMetadata[];
   launcher: {
     host: string;
     port: number;
@@ -184,16 +183,6 @@ export interface ContainerRuntimeState {
     configured: number;
     running: number;
   };
-}
-
-export interface TransportProviderMetadata {
-  id: string;
-  label: string;
-  kind: 'socket' | 'web' | 'feature';
-  primaryEligible: boolean;
-  linkable: boolean;
-  defaultOrder: number;
-  capabilities?: string[] | undefined;
 }
 
 export interface RuntimeContextBot {
@@ -330,7 +319,6 @@ export interface AccountRuntimeState {
 export interface AccountRuntimeSettings {
   enableWhatsappRuntime: boolean;
   startOnOperatorConsoleBoot: boolean;
-  waPrimaryTransportProvider: string;
   waLinkMethod: 'pairing_code' | 'qr';
   waPairingPhoneNumber: string;
   waPairingCodeShowNotification: boolean;
@@ -382,27 +370,21 @@ export interface WhatsAppSessionLinkState {
   };
 }
 
+/** The account's one WhatsApp connection in a link state (whatsappLinkService.ts connectionView). */
 export interface WhatsAppSessionProviderLinkState {
-  providerId: LinkableTransportProviderId;
-  role: 'primary' | 'feature';
-  status: 'linked' | 'saved_credentials' | 'on_demand' | 'unlinked' | 'linking' | 'unlinking' | 'mismatched' | 'error' | 'logged_out';
+  providerId: string;
+  status: 'linked' | 'unlinked' | 'linking' | 'unlinking' | 'logged_out';
   linked: boolean;
   active: boolean;
   canLink: boolean;
   canRequestPairingCode: boolean;
   canUnlink: boolean;
-  capabilities?: string[] | undefined;
-  features?: string[] | undefined;
-  effectiveFeatures?: string[] | undefined;
-  coveredByHigherPriorityFeatures?: string[] | undefined;
   userWid?: string | undefined;
-  authPath?: string | undefined;
   message?: string | undefined;
 }
 
 export type TransportRuntimeMode = 'hybrid';
 export type TransportProviderRuntimeId = string;
-export type LinkableTransportProviderId = string;
 export type TransportProviderRole = 'primary' | 'fallback' | 'feature';
 export type TransportProviderState = 'ready' | 'starting' | 'idle' | 'unavailable' | 'disconnected';
 

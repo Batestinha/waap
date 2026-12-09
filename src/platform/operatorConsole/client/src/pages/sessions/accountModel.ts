@@ -302,9 +302,9 @@ export function accountConnectionLabel(input: { activeLink: boolean; needsLink: 
   return input.connected ? 'Connected' : 'Linked';
 }
 
-export function linkedPrimaryProviderDescription(account: WhatsAppAccountGroup, providerSetupActive: boolean): string {
-  if (providerSetupActive) {
-    return 'Provider setup is in progress. Finish or cancel it before starting the bot.';
+export function linkedConnectionDescription(account: WhatsAppAccountGroup, linkingActive: boolean): string {
+  if (linkingActive) {
+    return 'Linking is in progress. Finish or cancel it before starting the bot.';
   }
   const operationalState = whatsAppAccountOperationalState({
     sessionState: account.state,

@@ -5,9 +5,6 @@ import { formatWhen } from '../../components/modern';
 export const PRIMARY_DEVICE_API = '/api/v1/primary-device';
 export const ONBOARDING_BASE = `${PRIMARY_DEVICE_API}/onboarding`;
 
-/** The providers the primary device links (primaryDeviceOnboarding.ts ONBOARDING_PROVIDERS); others link by hand. */
-export const DEVICE_LINKED_PROVIDERS: readonly string[] = ['whatsmeow', 'baileys'];
-
 export type PrimaryDeviceApp = 'whatsapp' | 'business';
 export const APP_NAMES: Record<PrimaryDeviceApp, string> = { whatsapp: 'WhatsApp', business: 'WhatsApp Business' };
 
@@ -320,8 +317,7 @@ export function activityTone(kind: ActivityKind | undefined): Tone {
 }
 
 const PROVIDER_NAMES: Record<string, string> = {
-  whatsmeow: 'whatsmeow (main connection)',
-  baileys: 'Baileys',
+  whatsmeow: 'WhatsApp connection',
   web: 'WhatsApp Web',
   'console-workspace': 'WhatsApp Web in the console'
 };

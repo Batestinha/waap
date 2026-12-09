@@ -3593,7 +3593,7 @@ button.m-row-main { cursor:pointer; }
 .inline-form-fields { border:0; padding:0; gap:1rem; }
 .inline-form-fields fieldset { border:1px solid var(--ant-color-border, #85948b); border-radius:6px; padding:.75rem; }
 .inline-form-fields legend { width:auto; padding:0 .25rem; }
-/* Account connections: Transport Providers and WhatsApp Web. */
+/* Account connections: the WhatsApp connection and WhatsApp Web. */
 .account-settings-workspace { min-height:calc(100dvh - 190px); border:1px solid var(--m-border); border-radius:var(--m-radius); overflow:hidden; }
 .account-settings-workspace.whatsapp-web-workspace { display:flex; flex-direction:column; flex:1; min-height:0; border:0; border-radius:0; }
 .operator-account-rail { display:flex; flex-direction:column; gap:12px; padding:12px 10px; }
@@ -3884,7 +3884,7 @@ button.m-row-main { cursor:pointer; }
   .whatsapp-info-value { max-width: 112px; }
 }
 
-/* Primary device: its page (Operations) and the account's panel (Transport Providers). */
+/* Primary device: its page (Operations) and the account's panel (Connection tab). */
 .primary-device-page .m-row-meta { flex-wrap:wrap; justify-content:flex-end; }
 .primary-device-user + .primary-device-user { margin-top:16px; }
 .primary-device-user-title { display:block; margin-bottom:6px; }

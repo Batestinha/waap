@@ -299,9 +299,9 @@ function sameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
-/** Sentence case for labels that arrive in Title Case or as identifiers ("Primary Provider" → "Primary provider"). */
+/** Sentence case for labels that arrive in Title Case or as identifiers ("Primary Device" → "Primary device"). */
 export function sentenceCase(value: string): string {
-  const keep = /^(WhatsApp|WABP|WABS|API|QR|ID|IDs|URL|UTC|PIN|MFA|TOTP|GIF|JSON|CSV|HTML|Web|Baileys|OpenAI|Piwigo)$/;
+  const keep = /^(WhatsApp|WABP|WABS|API|QR|ID|IDs|URL|UTC|PIN|MFA|TOTP|GIF|JSON|CSV|HTML|Web|OpenAI|Piwigo)$/;
   const words = value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ').trim().split(/\s+/);
   return words.map((word, index) => {
     if (keep.test(word)) return word;

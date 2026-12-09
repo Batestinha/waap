@@ -24,7 +24,7 @@ const STATE_TEXT: Record<OnboardingState, { text: string; tone: Tone }> = {
   registering: { text: 'Registering the number on the primary device', tone: 'info' },
   'code-required': { text: 'Waiting for the code WhatsApp sent', tone: 'warning' },
   'pin-required': { text: 'Waiting for the two-step verification PIN', tone: 'warning' },
-  linking: { text: 'Linking the providers', tone: 'info' },
+  linking: { text: 'Linking the account', tone: 'info' },
   done: { text: 'Connected', tone: 'ok' },
   failed: { text: 'Not connected', tone: 'critical' },
   canceled: { text: 'Canceled', tone: 'neutral' }
@@ -229,7 +229,7 @@ export function OnboardingJobPanel(props: {
       }))} /> : null}
       {job.state === 'done' && job.providers.some((p) => p.state !== 'linked')
         ? <Alert type="warning" showIcon message="Some connections did not link."
-          description="Each one says why above. Link with the primary device again, or link one by hand on the account's Transport Providers tab." /> : null}
+          description="Each one says why above. Link with the primary device again, or link the WhatsApp connection by hand on the account's Connection tab." /> : null}
       {job.state === 'failed' && job.error ? <Alert type="error" showIcon message={job.error} /> : null}
       <Space wrap>
         {!finished(job.state)
