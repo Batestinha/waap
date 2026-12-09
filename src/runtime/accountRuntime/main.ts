@@ -374,11 +374,15 @@ async function main(): Promise<void> {
   let readArchivedGroupHistory: ReadArchivedGroupHistory | undefined;
   // 12-09: a person's phone number and @lid count as one person for "one message until they reply".
   const privateChatAliases = persistedPrivateChatAliases(identityAddresses);
+  // Set once the plugins are loaded (below): whether a loaded plugin declares queue priority (pluginQueuePriority.ts).
+  let declaresQueuePriority: ((pluginId: string) => boolean) | undefined;
   const runtimeTransport = createRuntimeTransport(config, {
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     isIngressOpen: () => inboundIngress.isOpen(),
     groupControlPolicy: () => runtimeConfig.cachedGroupControlGovernorPolicy(),
     privateMessagePolicy: () => runtimeConfig.cachedPrivateMessageSafetyPolicy(),
+    // Declared by the loaded plugin and granted on this account; until the plugins are loaded, nobody has it.
+    pluginQueuePriority: async (pluginId) => Boolean(declaresQueuePriority?.(pluginId)) && runtimeConfig.pluginHasQueuePriorityGrant(pluginId),
     isKnownPrivateContact: archivedPrivateContactLookup(prisma, config.RUNTIME_BINDING_ID, privateChatAliases),
     privateChatAliases,
     // Native history shares read the archive when this process's caches do not reach back far enough.
@@ -571,6 +575,7 @@ async function main(): Promise<void> {
       requestRuntimeActivation: createPluginRuntimeActivationRequester({ db: prisma })
     }
   );
+  declaresQueuePriority = (pluginId) => Boolean(pluginManager.getManifest(pluginId)?.queuePriority);
   await pluginManager.prepareSourceBackedDatabases();
   // Plugins name a unit (community or group); settings belong to the Bot Profile this bot uses there.
   const scopeSettings = new PluginScopeSettings(new UnitResolver(prisma, config.RUNTIME_BINDING_ID), pluginManager);

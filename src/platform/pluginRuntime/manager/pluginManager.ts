@@ -3249,6 +3249,7 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     ...(manifest.help ? { help: manifest.help } : {}),
     ...(manifest.dataVersion ? { dataVersion: manifest.dataVersion } : {}),
     ...(manifest.scopeClock ? { scopeClock: manifest.scopeClock } : {}),
+    ...(manifest.queuePriority ? { queuePriority: manifest.queuePriority } : {}),
     ...(manifest.configuration ? { configuration: manifest.configuration } : {})
   });
 }
@@ -3311,6 +3312,7 @@ function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unk
     ownedData: manifest.ownedData ?? [],
     dataVersion: manifest.dataVersion,
     scopeClock: manifest.scopeClock,
+    ...(manifest.queuePriority ? { queuePriority: manifest.queuePriority } : {}),
     configuration: manifest.configuration,
     assistant: manifest.assistant,
     help: manifest.help

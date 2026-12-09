@@ -33,6 +33,8 @@ export interface CreateRuntimeTransportOptions {
   groupControlPolicy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
   /** Account-wide message limits. Without them the transport refuses every message (pace gate: nothing goes unpaced). */
   privateMessagePolicy?: (() => PrivateMessageSafetyPolicy | Promise<PrivateMessageSafetyPolicy>) | undefined;
+  /** Whether a plugin has queue priority on this account (declared and granted): its work runs at the critical tier. */
+  pluginQueuePriority?: ((pluginId: string) => boolean | Promise<boolean>) | undefined;
   /** Whether the person has ever written to this account privately. */
   isKnownPrivateContact?: ((chatId: string) => Promise<boolean>) | undefined;
   /** A person's saved addresses (phone number and @lid), so "one message until they reply" counts per person. */
@@ -113,6 +115,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     budgetStore,
     policy: options.groupControlPolicy,
     snapshots,
+    pluginQueuePriority: options.pluginQueuePriority,
     currentBotWid: async () => whatsmeow.getCurrentBotWid(),
     logger
   });

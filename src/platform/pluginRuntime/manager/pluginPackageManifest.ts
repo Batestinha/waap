@@ -2,7 +2,7 @@ import { workspaceCapabilitySchema } from '../../../../packages/plugin-sdk/src/w
 import { pluginAiTasksSchema, validatePluginAiTasks } from '../../../../packages/plugin-sdk/src/ai';
 import { memberSubscriptionSchema, validateMemberSubscriptions } from '../../../../packages/plugin-sdk/src/member-subscriptions';
 import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperations } from '../../../../packages/plugin-sdk/src/console-operations';
-import { pluginOwnsRolePermission } from '../../../../packages/plugin-sdk/src/manifest';
+import { pluginOwnsRolePermission, pluginQueuePriorityDeclarationSchema } from '../../../../packages/plugin-sdk/src/manifest';
 import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
 import { pluginTextVariableSetSchema } from '../../../../packages/plugin-sdk/src/integration-text';
 import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
@@ -371,6 +371,7 @@ export const pluginPackageManifestSchema = z.object({
   dataVersion: z.string().min(1).optional(),
   aiTasks: pluginAiTasksSchema.optional(),
   scopeClock: scopeClockMetadataSchema.optional(),
+  queuePriority: pluginQueuePriorityDeclarationSchema.optional(),
   configuration: pluginConfigurationMetadataSchema.optional(),
   assistant: pluginAssistantMetadataSchema.optional(),
   help: pluginHelpMetadataSchema.optional(),
@@ -640,6 +641,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     dataVersion: packageManifest.dataVersion,
     ...(packageManifest.aiTasks && { aiTasks: packageManifest.aiTasks }),
     scopeClock: packageManifest.scopeClock,
+    ...(packageManifest.queuePriority ? { queuePriority: packageManifest.queuePriority } : {}),
     configuration: packageManifest.configuration,
     assistant: packageManifest.assistant,
     help: packageManifest.help,
@@ -736,6 +738,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareJson('roles', runtimeManifest.roles ?? [], packageManifest.roles);
   compareArray('requiredBotCapabilities', runtimeManifest.requiredBotCapabilities, packageManifest.requiredBotCapabilities);
   compareArray('dangerousActions', runtimeManifest.dangerousActions, packageManifest.dangerousActions);
+  compareJson('queuePriority', runtimeManifest.queuePriority ?? null, packageManifest.queuePriority ?? null);
   compareArray('backgroundJobs', runtimeManifest.backgroundJobs, packageManifest.backgroundJobs);
   compareField(
     'backgroundJobAvailability',

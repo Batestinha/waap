@@ -57,6 +57,7 @@ export function createTestPacedTransport(
     accountId?: string | undefined;
     snapshots?: GroupSnapshotCache | undefined;
     currentBotWid?: (() => Promise<string | undefined>) | undefined;
+    pluginQueuePriority?: ((pluginId: string) => boolean | Promise<boolean>) | undefined;
   } = {}
 ): TransportAdapter {
   const governor = options.governor ?? createTestGroupControlGovernorRuntime();
@@ -71,6 +72,7 @@ export function createTestPacedTransport(
     policy: () => policy,
     snapshots: options.snapshots,
     currentBotWid: options.currentBotWid,
+    pluginQueuePriority: options.pluginQueuePriority,
     now: options.now,
     sleep: options.sleep
   });
