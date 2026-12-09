@@ -1,3 +1,5 @@
+import { lstat, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { z } from 'zod';
 import { journalEvidence, releaseJournal } from './releaseJournal';
 import type { PrismaClient } from '@prisma/client';
@@ -5,6 +7,28 @@ import type { PluginReleaseCheckpoint, PluginReleaseContext, PluginReleaseEviden
 import { communitySetupFacts, type CommunitySetupSources } from './communitySetup';
 import { currentInvocationScopeId } from '../../governance/scopes/scopeClockContext';
 import type { PluginManager } from '../manager/pluginManager';
+import { MAX_PLUGIN_PACKAGE_MANIFEST_BYTES, PLUGIN_PACKAGE_MANIFEST_FILE } from '../manager/pluginPackageManifest';
+
+/**
+ * The name an installed package declares in its wa-plugin.json, as the console shows it (12-09: six plugins whose code
+ * manifest has no name showed their IDs in Bot News' sources). Read once per installed path; undefined when unreadable.
+ */
+const declaredNames = new Map<string, Promise<string | undefined>>();
+function declaredName(installedPath: string) {
+  let name = declaredNames.get(installedPath);
+  if (!name) {
+    name = (async () => {
+      const file = join(installedPath, PLUGIN_PACKAGE_MANIFEST_FILE);
+      const stat = await lstat(file);
+      if (!stat.isFile() || stat.size > MAX_PLUGIN_PACKAGE_MANIFEST_BYTES) return undefined;
+      const parsed = z.object({ name: z.string().trim().min(1).max(100) }).safeParse(JSON.parse(await readFile(file, 'utf8')));
+      return parsed.success ? parsed.data.name : undefined;
+    })().catch(() => undefined);
+    if (declaredNames.size >= 200) declaredNames.delete(declaredNames.keys().next().value!);
+    declaredNames.set(installedPath, name);
+  }
+  return name;
+}
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const commit = z.object({ sha, commit: z.object({ message: z.string() }) });
@@ -127,7 +151,9 @@ export function scopedReleaseContext(manager: Pick<PluginManager, 'listManifests
       const row = installed.find(r => r.pluginId === m.pluginId && r.version === m.version);
       if (row?.sourceKind === 'BUNDLED') continue;
       const source = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/releases\/download\/([\w.-]+)\//i.exec(row?.sourceUri ?? '');
-      components.push({ name: m.pluginId, ...(m.name && { title: m.name }), version: m.version, ...(row && { installedPath: row.installedPath }), ...(source && { repo: source[1]!, ref: source[2]!, tag: source[2]! }) });
+      // The installed package's own name first, as the console names plugins; then the loaded manifest's.
+      const title = (row?.installedPath ? await declaredName(row.installedPath) : undefined) ?? m.name;
+      components.push({ name: m.pluginId, ...(title && { title }), version: m.version, ...(row && { installedPath: row.installedPath }), ...(source && { repo: source[1]!, ref: source[2]!, tag: source[2]! }) });
     }
     const evidence: PluginReleaseEvidence[] = [];
     for (let i = 0; i < components.length; i += 3) {

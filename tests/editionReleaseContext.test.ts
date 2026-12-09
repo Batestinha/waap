@@ -65,6 +65,24 @@ describe('edition release evidence', () => {
     expect(manager.isEnabled).toHaveBeenCalledWith('other', 'room');
   });
 
+  it("names a source by its installed package's wa-plugin.json when its code manifest has none (12-09)", async () => {
+    const snapshot = JSON.parse(readFileSync(join(process.cwd(), 'docs/edition-sources/official.address-book-sync.json'), 'utf8')) as { version: string };
+    const dir = mkdtempSync(join(tmpdir(), 'edition-package-'));
+    writeFileSync(join(dir, 'wa-plugin.json'), JSON.stringify({ name: 'Address Book Sync', id: 'official.address-book-sync' }));
+    const broken = mkdtempSync(join(tmpdir(), 'edition-package-'));
+    writeFileSync(join(broken, 'wa-plugin.json'), '{');
+    const rows = async (installedPath: string | null, name?: string) => {
+      const manager = { listManifests: () => [{ pluginId: 'official.address-book-sync', ...(name && { name }), version: snapshot.version }], isEnabled: async () => true };
+      const db = { pluginInstallation: { findMany: async () => [{ pluginId: 'official.address-book-sync', version: snapshot.version, installedPath, sourceUri: 'file:///a.tgz' }] } };
+      return withScopeClockContext({ scopeId: 'room' }, () => scopedReleaseContext(manager as never, db as never, undefined).read({ ...before, checkpoints: {} }));
+    };
+    expect((await rows(dir)).map(r => r.name)).toEqual(['WABP', 'Address Book Sync']);
+    // The package's name first, as the console shows it; an unreadable package falls back to the manifest's, or none.
+    expect((await rows(dir, 'Old name'))[1]?.name).toBe('Address Book Sync');
+    expect((await rows(broken, 'Manifest name'))[1]?.name).toBe('Manifest name');
+    expect((await rows(null))[1]?.name).toBeUndefined();
+  });
+
   it('prefers the release operator snapshot for the exact version, then the archive journal', async () => {
     const snapshot = JSON.parse(readFileSync(join(process.cwd(), 'docs/edition-sources/official.event-manager.json'), 'utf8')) as { version: string; revision: string };
     const dir = mkdtempSync(join(tmpdir(), 'edition-archive-'));
