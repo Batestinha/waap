@@ -102,7 +102,7 @@ function chatOperationRule(args: readonly unknown[]): ResolvedPaceRule {
 
 /**
  * Every transport method's lane. Exhaustive on purpose: a new method doesn't compile until it is decided here, and
- * there is no default lane. Checked against each provider's endpoints on 12-09 (whatsmeow daemon handlers, Baileys).
+ * there is no default lane. Checked against the whatsmeow daemon's handlers on 12-09.
  */
 export const TRANSPORT_PACE_RULES = {
   // Group and community reads and changes, creations, contact and account changes: the governor.
@@ -229,13 +229,8 @@ export const TRANSPORT_PACE_RULES = {
  * nothing can call a provider around it.
  */
 export const ROUTER_CONTROL_PACE_RULES = {
-  getTransportStatus: LOCAL('the providers\' status'),
-  getPrimaryProviderId: LOCAL('the router\'s configuration'),
-  hasProviderFor: LOCAL('the router\'s configuration'),
-  setPrimaryProviderId: FLOW('session'),
-  requestProviderPairingCode: FLOW('session'),
-  requestProviderQrCode: FLOW('session'),
-  requestProviderUnpair: FLOW('session')
+  getTransportStatus: LOCAL('the provider\'s status'),
+  hasProviderFor: LOCAL('the router\'s configuration')
 } as const satisfies Record<string, TransportPaceRule>;
 
 type ControlName = keyof typeof ROUTER_CONTROL_PACE_RULES;
