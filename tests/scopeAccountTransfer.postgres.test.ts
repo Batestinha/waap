@@ -154,6 +154,6 @@ database('scope account transfer with PostgreSQL', () => {
     await removeScopeCopy(db, { copyScopeId: copy.id, intoScopeId: scope.id, actor: 'agent:test', reason: 'test' });
     expect(await db.botProfile.findUnique({ where: { id: copy.id } })).toBeNull();
     expect(await db.localePreference.count({ where: { subjectId: copy.id } })).toBe(0);
-    expect(await db.chatProfile.findMany({ where: { groupId: targetRoot.id } })).toEqual([expect.objectContaining({ scopeId: scope.id })]);
+    expect(await db.chatProfile.findMany({ where: { groupId: targetRoot.id } })).toEqual([expect.objectContaining({ botProfileId: scope.id })]);
   });
 });
