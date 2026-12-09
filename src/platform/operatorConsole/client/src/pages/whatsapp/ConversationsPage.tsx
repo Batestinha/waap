@@ -1,4 +1,5 @@
 import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
+import { CrewPersonProfiles } from './CrewPersonProfiles';
 import { ConversationAvatar, ConversationPreview, ConversationSplitPane, ConversationBranch, type LastMessagePreview } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -281,7 +282,9 @@ export function ConversationsPage(props: RoutedPageProps) {
           {panel === 'scope' ? <section className="conversation-settings" key={`${runtimeBindingId}:${chatId}:shared-settings`}>
             <Typography.Title level={4}>Bot Profile</Typography.Title>
             {groups.error ? <Alert type="error" message={groups.error} action={<Button onClick={groups.reload}>Retry</Button>} /> : null}
-            {groups.loading && !selectedGroup ? <Spin /> : linkedScopes.length ? <List dataSource={linkedScopes}
+            {selected.kind === 'personal' && runtimeBindingId
+              ? <CrewPersonProfiles chatId={chatId} runtimeBindingId={runtimeBindingId} profiles={scopeOptions} />
+              : groups.loading && !selectedGroup ? <Spin /> : linkedScopes.length ? <List dataSource={linkedScopes}
               renderItem={entry => <List.Item><Button type="link" onClick={() => openSharedSettings(entry.id)}>{entry.name}</Button></List.Item>} />
               : !groups.error ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="This conversation has no Bot Profile." /> : null}
             {selectedGroup ? <Collapse items={[{ key: 'coverage', label: 'Manage which Bot Profile covers this conversation',

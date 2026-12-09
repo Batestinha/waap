@@ -3922,3 +3922,5 @@ button.m-row-main { cursor:pointer; }
 }
 .crew-chat-bots { padding:8px 12px; border:1px solid var(--m-border); border-radius:8px; }
 .crew-chat-bots .crew-select { min-width:220px; }
+.crew-person-profiles .crew-person-bot { padding:8px 12px; border:1px solid var(--m-border); border-radius:8px; }
+.crew-person-profiles .crew-select { min-width:220px; }
