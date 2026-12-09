@@ -16,6 +16,7 @@ import {
 import { preserveLocalizedTextTree } from '../../../../../../packages/plugin-sdk/src/configured-text';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import { useOptionalPageData } from '../app/hooks';
+import { useOperatorDraftActivity } from '../app/editActivity';
 import { AsyncBoundary } from '../components/AsyncState';
 import { resolveSourceTextTree } from '../components/ConfiguredTextContext';
 import { BuilderTokenTemplateInput } from '../components/GuidedBuilder';
@@ -32,6 +33,8 @@ import type { OperatorControlBuilderProps } from './operatorControlBuilderRegist
  * the optional `capabilities` endpoint (as generic.configured-messages.v1); `permission` fields use the host's
  * permission editor for the plugin's own action; a section `panel` embeds the plugin's console view for a saved item.
  * The whole list saves through the ordinary configuration save, which validates it against the plugin's schema.
+ * 12-09: edits save on their own, as every console setting does. Only new entries wait for Save, because their IDs
+ * are fixed once saved. A draft that could not save yet survives leaving the page.
  */
 
 type Item = Record<string, unknown>;
@@ -109,6 +112,34 @@ export function rebaseItems(draft: Item[], before: Item[], after: Item[], idPath
   return [...kept, ...after.filter((row) => !before.some((old) => id(old) === id(row)) && !draft.some((item) => id(item) === id(row)))];
 }
 
+/** Drafts that have not saved yet outlive the editor, so leaving the page and coming back keeps them. */
+const keptDrafts = new Map<string, { draft: Item[]; saved: Item[] }>();
+
+export function keptListDraft(key: string, saved: Item[], idPath: string): Item[] {
+  const kept = keptDrafts.get(key);
+  return kept ? rebaseItems(kept.draft, kept.saved, saved, idPath) : saved;
+}
+
+export function keepListDraft(key: string, draft: Item[], saved: Item[]): void {
+  if (JSON.stringify(draft) === JSON.stringify(saved)) keptDrafts.delete(key);
+  else keptDrafts.set(key, { draft, saved });
+}
+
+/** New entries in the draft: a new item, or a new row in one of its lists. Their IDs are fixed once saved, so they wait for Save. */
+export function unsavedEntries(draft: Item[], saved: Item[], item: Pick<StructuredItem, 'idPath' | 'fields'>): number {
+  const id = (row: Item) => String(structuredGet(row, item.idPath) ?? '');
+  return draft.reduce((count, row) => {
+    const before = saved.find((old) => id(old) === id(row));
+    if (!before) return count + 1;
+    return count + item.fields.reduce((nested, field) => field.kind === 'list' && field.item
+      ? nested + unsavedEntries(asArray(structuredGet(row, field.path)).map(asRecord) as Item[],
+        asArray(structuredGet(before, field.path)).map(asRecord) as Item[], field.item)
+      : nested, 0);
+  }, 0);
+}
+
+const AUTOSAVE_DELAY_MS = 800;
+
 export function StructuredListEditor(props: OperatorControlBuilderProps): ReactElement {
   const endpoints = props.control.descriptor.ui.builderEndpoints ?? {};
   const layoutState = useOptionalPageData<unknown>(endpointUrl(endpoints.layout, props.context), props.refreshKey, props.onAuthLost);
@@ -133,61 +164,80 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
   capabilities: Map<string, TextEditorCapabilities & { path: Path }> }): ReactElement {
   const { message } = App.useApp();
   const configPath = controlConfigPath(props);
+  const idPath = props.layout.item.idPath;
+  const draftKey = `${stringValue(props.context.runtimeBindingId)}:${stringValue(props.context.scopeId)}:${props.control.descriptor.id}`;
   const source = useMemo(() => asArray(asRecord(resolveSourceTextTree(props.config))[configPath]).map(asRecord) as Item[], [props.config, configPath]);
-  const [draft, setDraft] = useState<Item[]>(source);
+  const [draft, setDraft] = useState<Item[]>(() => keptListDraft(draftKey, source, idPath));
   const [selected, setSelected] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const savedIds = useMemo(() => new Set(source.map((item) => String(structuredGet(item, props.layout.item.idPath) ?? ''))), [source, props.layout.item.idPath]);
+  const savedIds = useMemo(() => new Set(source.map((item) => String(structuredGet(item, idPath) ?? ''))), [source, idPath]);
+  const allFields = props.layout.sections.flatMap((section) => section.fields);
   const baseline = useRef(source);
-  const ownSave = useRef(false);
+  // The draft this editor last sent: after its own save, edits made while saving stay and the rest takes the saved value.
+  const sent = useRef<Item[] | undefined>(undefined);
   useEffect(() => {
-    const before = baseline.current;
+    const before = sent.current ?? baseline.current;
     baseline.current = source;
-    const own = ownSave.current;
-    ownSave.current = false;
-    const next = own ? source : rebaseItems(draft, before, source, props.layout.item.idPath);
+    sent.current = undefined;
+    const next = rebaseItems(draft, before, source, idPath);
     setDraft(next); setSelected((current) => Math.min(current, Math.max(0, next.length - 1)));
   }, [source]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(source);
+  const newEntries = unsavedEntries(draft, source, { idPath, fields: allFields });
   const item = draft[selected];
-  const itemId = item ? String(structuredGet(item, props.layout.item.idPath) ?? '') : '';
-  const allFields = props.layout.sections.flatMap((section) => section.fields);
-  const save = async (edited = draft): Promise<boolean> => {
+  const itemId = item ? String(structuredGet(item, idPath) ?? '') : '';
+  const save = async (edited = draft, explicit = false): Promise<boolean> => {
     const next = edited.map((row) => structuredPrune(row, allFields));
-    setSaving(true); ownSave.current = true;
+    setSaving(true); sent.current = edited;
     try {
-      await props.onConfigSaved(asRecord(preserveLocalizedTextTree({ ...props.config, [configPath]: next }, props.config)), `${props.layout.item.noun} saved.`,
-        { reloadControls: false, changedConfigPaths: [configPath] });
+      await props.onConfigSaved(asRecord(preserveLocalizedTextTree({ ...props.config, [configPath]: next }, props.config)),
+        explicit ? `${props.layout.item.noun} saved.` : '', { reloadControls: false, changedConfigPaths: [configPath] });
       setError(''); return true;
-    } catch (reason) { ownSave.current = false; setError(errorMessage(reason)); return false; }
+    } catch (reason) { sent.current = undefined; setError(errorMessage(reason)); return false; }
     finally { setSaving(false); }
   };
-  const update = (next: Item) => setDraft((current) => current.map((row, index) => index === selected ? next : row));
+  // Field edits save on their own once typing pauses; new entries and refused drafts wait for the operator.
+  useEffect(() => {
+    if (!dirty || saving || error || newEntries) return;
+    const timer = window.setTimeout(() => void save(), AUTOSAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [draft, dirty, saving, error, newEntries]);
+  useEffect(() => keepListDraft(draftKey, draft, source), [draftKey, draft, source]);
+  useOperatorDraftActivity({ dirty, saving });
+  // Leaving the page while an edit waits for its save still saves it.
+  const pending = useRef({ ready: false, save });
+  pending.current = { ready: dirty && !saving && !error && !newEntries, save };
+  useEffect(() => () => { if (pending.current.ready) void pending.current.save(); }, []);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  const edit = (change: (current: Item[]) => Item[]) => { setError(''); setDraft(change); };
+  const update = (next: Item) => edit((current) => current.map((row, index) => index === selected ? next : row));
   const add = () => {
-    const id = uniqueId(draft, props.layout.item.idPath, props.layout.item.noun.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
-    const row = structuredSet(structuredClone(props.layout.item.newItem) as Item, props.layout.item.idPath, id);
-    setDraft((current) => [...current, row]); setSelected(draft.length);
+    const id = uniqueId(draft, idPath, props.layout.item.noun.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+    const row = structuredSet(structuredClone(props.layout.item.newItem) as Item, idPath, id);
+    edit((current) => [...current, row]); setSelected(draft.length);
   };
   const remove = () => {
     if (draft.length <= (props.layout.item.minItems ?? 0)) { message.error(`Keep at least ${props.layout.item.minItems} ${props.layout.item.noun.toLowerCase()}.`); return; }
     const next = draft.filter((_row, index) => index !== selected);
-    setDraft(next); setSelected(Math.max(0, selected - 1));
+    edit(() => next); setSelected(Math.max(0, selected - 1));
   };
   const textPrefix: Path = [configPath, selected];
-  return <Space direction="vertical" size="middle" className="full-width structured-list-editor">
+  // The bar sits beside the list, not inside it, so it can stay at the bottom of the screen while the list scrolls.
+  return <div className="structured-list-frame"><Space direction="vertical" size="middle" className="full-width structured-list-editor">
     <Space wrap>
       <Select aria-label={props.layout.item.noun} style={{ minWidth: 280 }} {...(draft.length ? { value: selected } : {})} placeholder={`No ${props.layout.item.noun.toLowerCase()}`}
         options={draft.map((row, index) => ({ value: index, label: `${String(structuredGet(row, props.layout.item.labelPath) || structuredGet(row, props.layout.item.idPath) || `${props.layout.item.noun} ${index + 1}`)}${savedIds.has(String(structuredGet(row, props.layout.item.idPath) ?? '')) ? '' : ' (new)'}` }))}
         onChange={(value: number) => setSelected(value)} />
       <Button icon={<Plus size={15} />} onClick={add}>Add {props.layout.item.noun.toLowerCase()}</Button>
-      {item ? <Popconfirm title={`Remove this ${props.layout.item.noun.toLowerCase()}?`} description="It is removed when you save." onConfirm={remove}>
+      {item ? <Popconfirm title={`Remove this ${props.layout.item.noun.toLowerCase()}?`} description="Its settings are removed with it." onConfirm={remove}>
         <Button danger icon={<Trash2 size={15} />}>Remove</Button></Popconfirm> : null}
-      <Button type="primary" disabled={!dirty} loading={saving} onClick={() => void save()}>Save</Button>
-      {dirty ? <Button disabled={saving} onClick={() => setDraft(source)}>Discard changes</Button> : null}
     </Space>
-    {dirty ? <Alert type="info" showIcon message="Unsaved changes" description="Save to apply them; the plugin checks the whole list when saving." /> : null}
-    {error ? <Alert type="error" showIcon message="Not saved" description={error} /> : null}
     {!item ? <Empty description={`No ${props.layout.item.noun.toLowerCase()} yet.`} /> : <Collapse className="structured-list-sections"
       defaultActiveKey={props.layout.sections.flatMap((section, sectionIndex) => section.collapsed ? [] : [String(sectionIndex)])}
       items={props.layout.sections.map((section, sectionIndex) => ({ key: String(sectionIndex), label: section.title, children:
@@ -199,7 +249,19 @@ function StructuredListBody(props: OperatorControlBuilderProps & { layout: Struc
           {section.panel && savedIds.has(itemId) ? <SectionPanel {...props} panel={section.panel} item={item} /> : null}
           {section.panel && !savedIds.has(itemId) ? <Typography.Text type="secondary">Save this {props.layout.item.noun.toLowerCase()} first.</Typography.Text> : null}
         </Space> }))} />}
-  </Space>;
+  </Space>
+    {dirty || saving || error ? <div className="structured-list-savebar">
+      {error ? <Alert type="error" showIcon message="Not saved. Your changes are kept." description={error} /> : null}
+      <Space wrap>
+        {saving || newEntries || !error ? <Typography.Text role="status">{saving ? 'Saving…' : newEntries === 1
+          ? 'A new entry is not saved yet. Check its ID first: it cannot change once saved.'
+          : newEntries ? `${newEntries} new entries are not saved yet. Check their IDs first: they cannot change once saved.`
+          : 'Unsaved changes, saving…'}</Typography.Text> : null}
+        {newEntries || error ? <Button type="primary" loading={saving} onClick={() => void save(draft, true)}>{error ? 'Try again' : 'Save'}</Button> : null}
+        {dirty ? <Button disabled={saving} onClick={() => edit(() => source)}>Discard changes</Button> : null}
+      </Space>
+    </div> : null}
+  </div>;
 }
 
 function SectionPanel(props: OperatorControlBuilderProps & { panel: NonNullable<StructuredListLayout['sections'][number]['panel']>; endpoints: Record<string, string>; item: Item }): ReactElement {

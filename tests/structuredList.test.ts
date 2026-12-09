@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseStructuredListLayout, structuredGet, structuredPrune, structuredSet, structuredTemplate } from '../packages/plugin-sdk/src/structured-list';
-import { splitAdvanced } from '../src/platform/operatorConsole/client/src/builders/StructuredListEditor';
+import { keepListDraft, keptListDraft, rebaseItems, splitAdvanced, unsavedEntries } from '../src/platform/operatorConsole/client/src/builders/StructuredListEditor';
 
 const layout = {
   kind: 'structured-list.v1',
@@ -73,5 +73,47 @@ describe('structured-list.v1 layouts (Core API 0.3.52)', () => {
     const fields = parsed.layout.sections.flatMap((section) => section.fields);
     const item = { id: 'climb', questions: [{ key: 'a', type: 'text', choices: [{ id: 'x', label: 'X' }] }, { key: 'b', type: 'choice', choices: [{ id: 'y', label: 'Y' }] }] };
     expect(structuredPrune(item, fields)).toEqual({ id: 'climb', questions: [{ key: 'a', type: 'text' }, { key: 'b', type: 'choice', choices: [{ id: 'y', label: 'Y' }] }] });
+  });
+});
+
+// 12-09: the editor saves field edits on its own; new entries wait for Save, and a draft outlives leaving the page.
+describe('structured lists save on their own', () => {
+  const parsed = parseStructuredListLayout(layout, ['layout', 'capabilities', 'renameQuestion', 'calendarPanel']);
+  if (!parsed.ok) throw new Error(parsed.reason);
+  const item = { idPath: parsed.layout.item.idPath, fields: parsed.layout.sections.flatMap((section) => section.fields) };
+  const saved = [{ id: 'walk', label: 'Walk', group: { descriptionTemplate: 'Old', titleTemplate: 'Walk {date}' },
+    questions: [{ key: 'date', type: 'choice', choices: [{ id: 'sat', label: 'Saturday' }] }] }];
+
+  it('counts only new entries, at any depth, as waiting for Save', () => {
+    const edited = structuredClone(saved); edited[0]!.group.descriptionTemplate = 'New';
+    expect(unsavedEntries(edited, saved, item)).toBe(0);
+    expect(unsavedEntries([...saved, { id: 'climb', label: 'Climb', questions: [] }], saved, item)).toBe(1);
+    const question = structuredClone(saved); question[0]!.questions.push({ key: 'place', type: 'text', choices: [] });
+    expect(unsavedEntries(question, saved, item)).toBe(1);
+    const choice = structuredClone(saved); choice[0]!.questions[0]!.choices.push({ id: 'sun', label: 'Sunday' });
+    expect(unsavedEntries(choice, saved, item)).toBe(1);
+  });
+
+  it('keeps text typed while a save was running, and takes the saved value for the rest', () => {
+    const sent = structuredClone(saved); sent[0]!.group.descriptionTemplate = 'New';
+    const typing = structuredClone(sent); typing[0]!.label = 'Walks';
+    const after = structuredClone(sent); after[0]!.questions[0]!.choices[0]!.label = 'Sábado';
+    const next = rebaseItems(typing, sent, after, 'id');
+    expect(next[0]!.label).toBe('Walks');
+    expect(next[0]!.group).toEqual({ descriptionTemplate: 'New', titleTemplate: 'Walk {date}' });
+    expect(next[0]!.questions).toEqual(after[0]!.questions);
+    expect(rebaseItems(sent, sent, after, 'id')).toEqual(after);
+  });
+
+  it('keeps a draft that has not saved when the editor closes, rebased on what was saved since', () => {
+    const key = 'bot:scope:control';
+    const draft = structuredClone(saved); draft[0]!.group.descriptionTemplate = 'Draft';
+    keepListDraft(key, draft, saved);
+    const newer = structuredClone(saved); newer[0]!.group.titleTemplate = 'Hike {date}';
+    expect(keptListDraft(key, newer, 'id')[0]!.group).toEqual({ descriptionTemplate: 'Draft', titleTemplate: 'Walk {date}' });
+    expect(keptListDraft(key, newer, 'id')[0]!.label).toBe('Walk');
+    keepListDraft(key, newer, newer);
+    expect(keptListDraft(key, newer, 'id')).toBe(newer);
+    expect(keptListDraft('bot:other:control', saved, 'id')).toBe(saved);
   });
 });
