@@ -1,3 +1,4 @@
+import { ensureLegacyUnit } from '../units/legacyUnits';
 import { setTimeout as wait } from 'node:timers/promises';
 import { EnrollmentStatus, ManagementMode, Prisma, BotProfileKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
@@ -837,8 +838,12 @@ export class GroupManager {
     await ensureWhatsAppAccount(this.db, this.whatsAppAccountId);
     const actor = await this.identityAddresses.ensureIdentity(actorWid);
     const memberCollection = options.memberCollection === true;
-    const scope = await this.db.botProfile.create({
-      data: { whatsAppAccountId: this.whatsAppAccountId, kind, name, createdByIdentityId: actor.id, memberCollection }
+    const scope = await this.db.$transaction(async (tx) => {
+      const created = await tx.botProfile.create({
+        data: { whatsAppAccountId: this.whatsAppAccountId, kind, name, createdByIdentityId: actor.id, memberCollection }
+      });
+      await ensureLegacyUnit(tx, created);
+      return created;
     });
     await this.audit.record({
       actorIdentityId: actor.id,

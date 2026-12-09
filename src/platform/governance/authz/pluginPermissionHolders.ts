@@ -42,7 +42,7 @@ export function createPluginPermissionHolders(deps: PluginPermissionHoldersDeps)
       // The host denies an unknown permission to everyone, the owner included.
       if (!row) return [];
       const now = deps.now?.() ?? new Date();
-      const inScope = { scopeId, scope: { whatsAppAccountId: deps.whatsAppAccountId } };
+      const inScope = { scopeId, unit: { whatsAppAccountId: deps.whatsAppAccountId } };
       const [ownerIdentityId, subowners, exceptions, roles] = await Promise.all([
         deps.ownerIdentityId(),
         deps.db.subowner.findMany({

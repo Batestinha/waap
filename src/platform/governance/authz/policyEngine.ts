@@ -129,7 +129,7 @@ export class PolicyEngine {
             where: {
               identityId: actorIdentityId,
               scopeId: input.scopeId,
-              scope: { whatsAppAccountId: this.whatsAppAccountId },
+              unit: { whatsAppAccountId: this.whatsAppAccountId },
               permissionId: permission.id,
               OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
             }
@@ -140,7 +140,7 @@ export class PolicyEngine {
             where: {
               identityId: actorIdentityId,
               scopeId: input.scopeId,
-              scope: { whatsAppAccountId: this.whatsAppAccountId },
+              unit: { whatsAppAccountId: this.whatsAppAccountId },
               revokedAt: null,
               AND: [{ OR: [{ role: { humanOnly: false } }, { identity: { whatsAppAccount: null } }] }],
               OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
@@ -165,7 +165,7 @@ export class PolicyEngine {
               roleAssignments: {
                 where: {
                   scopeId: input.scopeId,
-                  scope: { whatsAppAccountId: this.whatsAppAccountId },
+                  unit: { whatsAppAccountId: this.whatsAppAccountId },
                   revokedAt: null,
                   AND: [{ OR: [{ role: { humanOnly: false } }, { identity: { whatsAppAccount: null } }] }],
                   OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]

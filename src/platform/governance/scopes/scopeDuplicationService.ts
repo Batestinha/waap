@@ -1,3 +1,4 @@
+import { ensureLegacyUnit } from '../units/legacyUnits';
 import {
   ConfigRestartRequirement,
   LocalePreferenceSubjectKind,
@@ -179,9 +180,11 @@ export class ScopeDuplicationService {
           parentScopeId: true,
           timezone: true,
           kind: true,
-          name: true
+          name: true,
+          memberCollection: true
         }
       });
+      await ensureLegacyUnit(tx, destination);
       const counts = emptyCounts();
 
       if (input.copyPlugins) {

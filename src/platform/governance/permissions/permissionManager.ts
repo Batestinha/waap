@@ -1,3 +1,4 @@
+import { ensureLegacyUnit } from '../units/legacyUnits';
 import { PermissionEffect, Prisma, BotProfileKind, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { DEFAULT_PERMISSION_ACTIONS } from '../authz/permissions';
@@ -507,7 +508,7 @@ export class PermissionManager {
       include: {
         identity: { select: { wid: true, displayName: true } },
         role: { select: { name: true } },
-        scope: { select: { id: true, name: true } },
+        unit: { select: { id: true, name: true } },
         grantedBy: { select: { wid: true, displayName: true } }
       }
     });
@@ -517,8 +518,8 @@ export class PermissionManager {
       principalWid: row.identity.wid,
       principalDisplayName: row.identity.displayName,
       roleName: row.role.name,
-      scopeId: row.scope.id,
-      scopeName: row.scope.name,
+      scopeId: row.unit.id,
+      scopeName: row.unit.name,
       grantedByWid: row.grantedBy?.wid,
       grantedByDisplayName: row.grantedBy?.displayName,
       expiresAt: row.expiresAt,
@@ -561,7 +562,7 @@ export class PermissionManager {
       include: {
         identity: { select: { id: true, wid: true, displayName: true } },
         permission: { select: { action: true } },
-        scope: { select: { id: true, name: true } }
+        unit: { select: { id: true, name: true } }
       }
     });
 
@@ -572,8 +573,8 @@ export class PermissionManager {
       principalDisplayName: row.identity.displayName,
       permissionAction: row.permission.action,
       effect: row.effect,
-      scopeId: row.scope.id,
-      scopeName: row.scope.name,
+      scopeId: row.unit.id,
+      scopeName: row.unit.name,
       expiresAt: row.expiresAt,
       createdAt: row.createdAt
     })).sort(comparePermissionOverrides);
@@ -613,7 +614,7 @@ export class PermissionManager {
         where: {
           identityId: identity.id,
           scopeId: scope.id,
-          scope: { whatsAppAccountId: this.whatsAppAccountId },
+          unit: { whatsAppAccountId: this.whatsAppAccountId },
           revokedAt: null,
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
         },
@@ -631,7 +632,7 @@ export class PermissionManager {
         where: {
           identityId: identity.id,
           scopeId: scope.id,
-          scope: { whatsAppAccountId: this.whatsAppAccountId },
+          unit: { whatsAppAccountId: this.whatsAppAccountId },
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
         },
         include: { permission: true }
@@ -753,8 +754,10 @@ export class PermissionManager {
       whatsAppAccountId: this.whatsAppAccountId,
       ...(createdBy ? { createdByIdentityId: createdBy.id } : {})
     };
-    const scope = await this.db.botProfile.create({
-      data
+    const scope = await this.db.$transaction(async (tx) => {
+      const created = await tx.botProfile.create({ data });
+      await ensureLegacyUnit(tx, created);
+      return created;
     });
     return scope.id;
   }

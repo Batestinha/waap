@@ -162,17 +162,17 @@ export class AccountManager {
             },
             accessRecords: {
               where: { runtimeBindingId: this.runtimeBindingId, sourceKind: { in: MANAGED_GROUP_SOURCES } },
-              include: { scope: true, group: true },
+              include: { unit: true, group: true },
               orderBy: [{ active: 'desc' }, { lastSeenAt: 'desc' }]
             },
             roleAssignments: {
-              where: { scope: { whatsAppAccountId: this.whatsAppAccountId } },
-              include: { role: true, scope: true },
+              where: { unit: { whatsAppAccountId: this.whatsAppAccountId } },
+              include: { role: true, unit: true },
               orderBy: { createdAt: 'desc' }
             },
             permissionOverrides: {
-              where: { scope: { whatsAppAccountId: this.whatsAppAccountId } },
-              include: { permission: true, scope: true },
+              where: { unit: { whatsAppAccountId: this.whatsAppAccountId } },
+              include: { permission: true, unit: true },
               orderBy: { createdAt: 'desc' }
             }
           }
@@ -200,7 +200,7 @@ export class AccountManager {
           fromDbPlane(record.plane),
           `via ${formatSourceKind(record.sourceKind)}`,
           record.sourceId ? `source=${record.sourceId}` : undefined,
-          record.scope ? `scope=${record.scope.name}(${record.scope.id})` : record.scopeId ? `scope=${record.scopeId}` : undefined,
+          record.unit ? `scope=${record.unit.name}(${record.unit.id})` : record.scopeId ? `scope=${record.scopeId}` : undefined,
           record.group ? `group=${record.group.displayName}(${record.group.chatId})` : record.groupId ? `group=${record.groupId}` : undefined,
           `lastSeen=${record.lastSeenAt.toISOString()}`
         ].filter(Boolean).join(' ')
@@ -214,7 +214,7 @@ export class AccountManager {
         [
           active ? 'active' : 'inactive',
           `role=${assignment.role.name}`,
-          `scope=${assignment.scope.name}(${assignment.scope.id})`,
+          `scope=${assignment.unit.name}(${assignment.unit.id})`,
           assignment.expiresAt ? `expires=${assignment.expiresAt.toISOString()}` : undefined
         ].filter(Boolean).join(' ')
       );
@@ -227,7 +227,7 @@ export class AccountManager {
           active ? 'active' : 'inactive',
           `override=${override.effect.toLowerCase()}`,
           `permission=${override.permission.action}`,
-          `scope=${override.scope.name}(${override.scope.id})`,
+          `scope=${override.unit.name}(${override.unit.id})`,
           override.expiresAt ? `expires=${override.expiresAt.toISOString()}` : undefined
         ].filter(Boolean).join(' ')
       );
@@ -583,12 +583,12 @@ export class AccountManager {
         where: {
           identityId,
           revokedAt: null,
-          scope: { whatsAppAccountId: this.whatsAppAccountId },
+          unit: { whatsAppAccountId: this.whatsAppAccountId },
           OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
         },
         include: {
           role: { select: { name: true } },
-          scope: { select: { id: true, name: true } }
+          unit: { select: { id: true, name: true } }
         },
         orderBy: { createdAt: 'desc' }
       })

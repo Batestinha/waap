@@ -307,6 +307,7 @@ model WhatsAppAccount {
   runtimeBinding            RuntimeBinding?
   runtimeSettings           RuntimeSetting[]
   botProfiles               BotProfile[]
+  units                     Unit[]
   ownerOtpSessions          OwnerOtpSession[]
   ownerOnboardingBlocks     OwnerOnboardingBlock[]
   subowners                 Subowner[]
@@ -441,6 +442,9 @@ model RuntimeBinding {
   whatsAppSession            WhatsAppSession                    @relation(fields: [whatsAppSessionId], references: [id], onDelete: Cascade)
   config                     RuntimeBindingConfig?
   groups                     GroupRegistry[]
+  privateChatProfiles        PrivateChatProfile[]
+  privateContextChoices      PrivateContextChoice[]
+  crewWorkClaims             CrewWorkClaim[]
   accessRecords              IdentityAccessRecord[]
   accessRestrictions         AccessRestriction[]
   permissionSuspensions      PermissionSuspension[]
@@ -624,6 +628,8 @@ model WaIdentity {
   accessRecords               IdentityAccessRecord[]
   accessRestrictions          AccessRestriction[]
   permissionSuspensions       PermissionSuspension[]
+  privateChatProfiles         PrivateChatProfile[]
+  privateContextChoices       PrivateContextChoice[]
   actionRateLimits            ActionRateLimit[]
   flowPromptsLocked           FlowPrompt[]                @relation("FlowPromptLockedBy")
   flowPromptVotes             FlowPromptVote[]
@@ -909,13 +915,10 @@ model BotProfile {
   pluginQuotaUsages       PluginQuotaUsage[]
   assistantThreads        AssistantThread[]
   assistantThreadMessages AssistantThreadMessage[]
-  roleAssignments         RoleAssignment[]
-  permissionOverrides     PermissionOverride[]
   flowSessions            FlowSession[]
   auditLogs               AuditLog[]
-  accessRecords           IdentityAccessRecord[]
-  accessRestrictions      AccessRestriction[]
-  permissionSuspensions   PermissionSuspension[]
+  privateChats            PrivateChatProfile[]
+  privateContextChoices   PrivateContextChoice[]
 
   @@index([whatsAppAccountId])
   @@index([whatsAppAccountId, parentScopeId])
@@ -934,6 +937,9 @@ model GroupRegistry {
   whatsAppDeparture      WhatsAppGroupDeparture?
   membershipObservedAt   DateTime?
   managementMode         ManagementMode              @default(OBSERVE)
+  /// The operator decided this bot does not act in this group: no Bot Profile applies, and neither Community
+  /// Governor nor a crew's starting default gives it one. Cleared when the operator picks a profile again.
+  standsAside            Boolean                     @default(false)
   participantsSyncedAt   DateTime?
   participantSyncStatus  String?
   participantSyncError   String?
@@ -1007,7 +1013,8 @@ model IdentityAccessRecord {
   lastSeenAt       DateTime              @default(now())
   binding          RuntimeBinding        @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
   identity         WaIdentity            @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  scope            BotProfile?           @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  /// The unit the access was seen in; scopeId is the stored name of the unit id.
+  unit             Unit?                 @relation(fields: [scopeId], references: [id], onDelete: SetNull, map: "IdentityAccessRecord_scopeId_fkey")
   group            GroupRegistry?        @relation(fields: [groupId], references: [id], onDelete: SetNull)
 
   @@index([runtimeBindingId])
@@ -1044,6 +1051,124 @@ model ChatProfile {
   @@index([inheritedFromCommunityGroupId])
   @@index([derivedByPluginId])
   @@map("ScopeGroup")
+}
+
+/// What a community or group owns, independent of which bot acts in it: plugin data (plugins see the unit id as
+/// scope_id), members, archive workspace, roles and permission overrides. A COMMUNITY is a WhatsApp community root
+/// plus the chats Community Governor makes it own; a GROUP is one standalone group; ACCOUNT is one bot's bot-wide
+/// level (the former Global profile's roles and overrides). Units made from a Bot Profile of release A keep its id,
+/// so every stored scope_id, archive link and workspace=scope: link stays valid.
+model Unit {
+  id                    String                 @id @default(cuid())
+  kind                  UnitKind
+  name                  String
+  /// The account whose bot made the unit (for ACCOUNT units: whose bot-wide level it is). Until Bot Profiles v2 is
+  /// on, account-scoped lookups of roles and access go through it.
+  whatsAppAccountId     String?
+  /// The WhatsApp chat id of a community's root group.
+  rootChatId            String?
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  account               WhatsAppAccount?       @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
+  chats                 UnitChat[]
+  roleAssignments       RoleAssignment[]
+  permissionOverrides   PermissionOverride[]
+  accessRecords         IdentityAccessRecord[]
+  accessRestrictions    AccessRestriction[]
+  permissionSuspensions PermissionSuspension[]
+  privateContextChoices PrivateContextChoice[]
+
+  @@index([whatsAppAccountId, kind])
+  @@index([rootChatId])
+}
+
+/// A chat's place in a unit. A chat belongs to at most one unit, whichever bots are in it.
+model UnitChat {
+  id                String         @id @default(cuid())
+  unitId            String
+  chatId            String         @unique
+  origin            UnitChatOrigin
+  /// The plugin (Community Governor) that made the community own this chat.
+  derivedByPluginId String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  unit              Unit           @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([unitId])
+}
+
+/// A Bot Profile a bot uses in its private chat with one person, besides the ones the person gets from their groups
+/// and communities. A row with no profile means the bot does not act in that private chat at all.
+model PrivateChatProfile {
+  id                  String          @id @default(cuid())
+  runtimeBindingId    String
+  identityId          String
+  botProfileId        String?
+  /// DIRECT (set by an operator) or CREW_DEFAULT (copied from the crew's starting default).
+  origin              String          @default("DIRECT")
+  createdByIdentityId String?
+  createdAt           DateTime        @default(now())
+  binding             RuntimeBinding  @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  identity            WaIdentity      @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  botProfile          BotProfile?     @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([runtimeBindingId, identityId, botProfileId])
+  @@index([botProfileId])
+  @@index([identityId])
+}
+
+/// The context a person picked when several of their profiles could handle a private message for one plugin; the
+/// bot asks once and keeps the answer until it is quiet for a while or the context goes away.
+model PrivateContextChoice {
+  id               String         @id @default(cuid())
+  runtimeBindingId String
+  identityId       String
+  /// The plugin the choice is for; "" for commands and the assistant.
+  pluginId         String         @default("")
+  unitId           String?
+  botProfileId     String
+  chosenAt         DateTime       @default(now())
+  expiresAt        DateTime
+  binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  identity         WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  unit             Unit?          @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  botProfile       BotProfile     @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([runtimeBindingId, identityId, pluginId])
+  @@index([expiresAt])
+}
+
+/// Which crew bot does one piece of work when several could (a message to answer, a scheduled post). The first
+/// claim wins; distribution decides how long each bot waits before claiming.
+model CrewWorkClaim {
+  id               String         @id @default(cuid())
+  crewId           String
+  workKey          String
+  runtimeBindingId String
+  /// The bot's place for this work (0 = first choice).
+  rank             Int
+  state            String         @default("CLAIMED")
+  claimedAt        DateTime       @default(now())
+  doneAt           DateTime?
+  expiresAt        DateTime
+  binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+
+  @@unique([crewId, workKey])
+  @@index([expiresAt])
+  @@index([runtimeBindingId, state])
+}
+
+enum UnitKind {
+  ACCOUNT
+  COMMUNITY
+  GROUP
+}
+
+enum UnitChatOrigin {
+  ROOT
+  GOVERNOR_DERIVED
+  GOVERNOR_ADOPTED
+  DIRECT
 }
 
 /// Operator authorization for one plugin to request derived scope links for
@@ -1115,7 +1240,8 @@ model AccessRestriction {
   active           Boolean        @default(true)
   updatedAt        DateTime       @updatedAt
   binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  scope            BotProfile     @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  /// The unit the restriction applies in; scopeId is the stored name of the unit id.
+  unit             Unit           @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "AccessRestriction_scopeId_fkey")
   identity         WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
 
   @@unique([runtimeBindingId, pluginId, capability, ref])
@@ -1142,7 +1268,8 @@ model PermissionSuspension {
   active           Boolean        @default(true)
   updatedAt        DateTime       @updatedAt
   binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  scope            BotProfile     @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  /// The community or group (unit) the suspension applies in; scopeId is the stored name of the unit id.
+  unit             Unit           @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "PermissionSuspension_scopeId_fkey")
   identity         WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
 
   @@unique([runtimeBindingId, pluginId, ref])
@@ -1708,7 +1835,8 @@ model RoleAssignment {
   revokedAt           DateTime?
   identity            WaIdentity  @relation("RoleAssignedTo", fields: [identityId], references: [id], onDelete: Cascade)
   role                Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  scope               BotProfile  @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  /// The community or group (unit) the role is held in; scopeId is the stored name of the unit id.
+  unit                Unit        @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "RoleAssignment_scopeId_fkey")
   grantedBy           WaIdentity? @relation("RoleGrantedBy", fields: [grantedByIdentityId], references: [id], onDelete: SetNull)
 
   @@index([identityId, scopeId])
@@ -1726,7 +1854,8 @@ model PermissionOverride {
   createdAt    DateTime         @default(now())
   identity     WaIdentity       @relation(fields: [identityId], references: [id], onDelete: Cascade)
   permission   Permission       @relation(fields: [permissionId], references: [id], onDelete: Cascade)
-  scope        BotProfile       @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  /// The unit the override applies in; scopeId is the stored name of the unit id.
+  unit         Unit             @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "PermissionOverride_scopeId_fkey")
 
   @@unique([identityId, permissionId, scopeId])
   @@index([scopeId, effect])
