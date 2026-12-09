@@ -924,8 +924,8 @@ describe('operator console container runtime catalog', () => {
       const result = await service.applyTrafficPreset({ ...SELECTED_RUNTIME, presetId: preset.id });
       expect(groupPacing()).toEqual(preset.values);
       expect(privateLimits()).toEqual(preset.privateValues);
-      // 8 group pacing controls and 11 private message controls.
-      expect(result.controls).toHaveLength(19);
+      // Every traffic control a preset sets (group pacing, private and group messages): 38 since the 12-09 rates.
+      expect(result.controls).toHaveLength(38);
     }
     // One transaction per preset, locking both settings.
     expect(db.$executeRaw).toHaveBeenCalledTimes(6);
