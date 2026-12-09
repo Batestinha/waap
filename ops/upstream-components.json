@@ -113,15 +113,15 @@
       "rollback": "Reactivate the previous sidecar image; without it the console shows pairing codes for a person to enter, as before. Without the viewport (bridge unit stopped, or the compositor started without the module) the console opens WhatsApp Web for every account."
     },
     {
-      "id": "telephony",
-      "title": "The bots' numbers in Dovecote, the telephony platform: WhatsApp's SMS codes for onboarding, and prepaid number retention by carrier rules",
+      "id": "dovecote",
+      "title": "The bots' numbers in Dovecote, the phone-number platform: WhatsApp's SMS codes for onboarding, and prepaid number retention by carrier rules",
       "upstreams": ["cellular-modem"],
-      "paths": ["packages/telephony-protocol/**", "src/platform/telephony/**", "tests/fixtures/telephony/**"],
-      "contract": "Dovecote, the telephony platform, lives in its own repository (Batestinha/dovecote); the console is an ordinary consumer (owner wabp) and sees only the numbers Dovecote's admin gave it. packages/telephony-protocol (protocol 2 over the console's socket, routes under /v2), the console's copy of Dovecote's protocol/; TelephonyClient; tests/fixtures/telephony holds the Dovecote the console is tested against. A registration lease names the code it waits for (WHATSAPP_CODE: WhatsApp's verification SMS, the same pattern Dovecote's consumers.json watches the console's numbers for) and makes the number's profile the active one before the primary device asks WhatsApp for a code; the code is handed out once (GET /v2/leases/:id/code). The console changes only a number's label, note and collection, and reports a number in a phone as used; carrier rules, numbers, USSD and deletes are Dovecote's admin's. The hello schema is not strict, so a newer Dovecote may add fields.",
+      "paths": ["packages/dovecote-protocol/**", "src/platform/dovecote/**", "tests/fixtures/dovecote/**"],
+      "contract": "Dovecote, the phone-number platform, lives in its own repository (Batestinha/dovecote); the console is an ordinary consumer (owner wabp) and sees only the numbers Dovecote's admin gave it. packages/dovecote-protocol (protocol 2 over the console's socket, routes under /v2), the console's copy of Dovecote's protocol/; DovecoteClient; tests/fixtures/dovecote holds the Dovecote the console is tested against. A registration lease names the code it waits for (WHATSAPP_CODE: WhatsApp's verification SMS, the same pattern Dovecote's consumers.json watches the console's numbers for) and makes the number's profile the active one before the primary device asks WhatsApp for a code; the code is handed out once (GET /v2/leases/:id/code). The console changes only a number's label, note and collection, and reports a number in a phone as used; carrier rules, numbers, USSD and deletes are Dovecote's admin's. The hello schema is not strict, so a newer Dovecote may add fields.",
       "offlineSuites": [],
       "liveTests": [],
       "release": "sidecar",
-      "rollback": "Reactivate the previous console release, or stop Dovecote's unit (topomare-dovecote): without Dovecote onboarding asks a person for WhatsApp's code, as before (the console's Telephony page says Dovecote does not answer). Dovecote keeps the numbers alive on its own."
+      "rollback": "Reactivate the previous console release, or stop Dovecote's unit (topomare-dovecote): without Dovecote onboarding asks a person for WhatsApp's code, as before (the console's Dovecote page says Dovecote does not answer). Dovecote keeps the numbers alive on its own."
     },
     {
       "id": "private-probes",

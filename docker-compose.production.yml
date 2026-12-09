@@ -230,10 +230,10 @@ services:
       # The primary-device sidecar (ops/primary-device) listens here. Until it runs, number-only
       # onboarding fails with a clear message and relinks wait; manual linking is unaffected.
       WABP_PRIMARY_DEVICE_SOCKET: /run/wabp-primary-device/primary-device.sock
-      # Dovecote, the telephony platform (Batestinha/dovecote), will listen on /run/wabp-telephony/telephony.sock.
+      # Dovecote, the phone-number platform (Batestinha/dovecote), will listen on /run/wabp-dovecote/dovecote.sock.
       # The console-only release that follows its install mounts Dovecote's topomare-dovecote-consumer-wabp volume
-      # there in place of telephony-ipc and sets WABP_TELEPHONY_SOCKET to that path; until then telephony stays off in
-      # the console (no Telephony page, onboarding asks a person for WhatsApp's code).
+      # there in place of dovecote-ipc and sets WABP_DOVECOTE_SOCKET to that path; until then Dovecote stays off in
+      # the console (no Dovecote page, onboarding asks a person for WhatsApp's code).
       START_ON_OPERATOR_CONSOLE_BOOT: "false"
       # The host source is selected by PIWIGO_WABP_CONFIG_DIR during Compose
       # interpolation, but the production process must use the fixed mounted
@@ -244,7 +244,7 @@ services:
     volumes: !override
       - { type: volume, source: whatsapp-web-ipc, target: /run/wabp-web, volume: { nocopy: true } }
       - { type: volume, source: primary-device-ipc, target: /run/wabp-primary-device, volume: { nocopy: true } }
-      - { type: volume, source: telephony-ipc, target: /run/wabp-telephony, volume: { nocopy: true } }
+      - { type: volume, source: dovecote-ipc, target: /run/wabp-dovecote, volume: { nocopy: true } }
       - { type: volume, source: whatsapp-auth, target: /app/data/wwebjs_auth, volume: { nocopy: true } }
       - { type: volume, source: baileys-auth, target: /app/data/baileys_auth, volume: { nocopy: true } }
       - { type: volume, source: operator-console-whatsapp-web, target: /app/data/operator-console-whatsapp-web, volume: { nocopy: true } }

@@ -3623,11 +3623,11 @@ button.m-row-main { cursor:pointer; }
   .primary-device-page .m-row-meta { justify-content:flex-start; }
 }
 
-/* Telephony (Operations): the eSIM card's profiles, carrier rules, SMS and calls. */
-.telephony-page .m-row-meta { flex-wrap:wrap; justify-content:flex-end; }
-.telephony-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
-.telephony-admin-note { margin-bottom:12px; }
+/* Dovecote (Operations): the eSIM card's profiles, carrier rules, SMS and calls. */
+.dovecote-page .m-row-meta { flex-wrap:wrap; justify-content:flex-end; }
+.dovecote-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.dovecote-admin-note { margin-bottom:12px; }
 @media (max-width: 767px) {
-  .telephony-page .m-row-heading { flex-direction:column; align-items:flex-start; gap:4px; }
-  .telephony-page .m-row-meta { justify-content:flex-start; }
+  .dovecote-page .m-row-heading { flex-direction:column; align-items:flex-start; gap:4px; }
+  .dovecote-page .m-row-meta { justify-content:flex-start; }
 }

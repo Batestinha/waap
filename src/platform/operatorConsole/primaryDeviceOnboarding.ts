@@ -4,8 +4,8 @@ import { z } from 'zod';
 import type { AuditLogger } from '../audit/auditLog';
 import { primaryDeviceNumber, PrimaryDeviceRequestError, type PrimaryDeviceClient } from '../primaryDevice/client';
 import { slotHolding, VERIFY_BY_SMS_FEATURE, type App, type Hello, type Registration, type Slot } from '../../../packages/primary-device-protocol/src';
-import type { Lease } from '../../../packages/telephony-protocol/src';
-import { TelephonyRequestError, WHATSAPP_CODE, type TelephonyClient } from '../telephony/client';
+import type { Lease } from '../../../packages/dovecote-protocol/src';
+import { DovecoteRequestError, WHATSAPP_CODE, type DovecoteClient } from '../dovecote/client';
 import { formattedPhoneNumber, normalizePhoneNumber } from '../whatsapp/accountService';
 import {
   DEFAULT_PRIMARY_DEVICE_LINK_TIMINGS,
@@ -63,7 +63,7 @@ export interface OnboardingView {
   phoneNumber: string;
   displayName: string;
   /**
-   * Where WhatsApp sent the 6-digit code, while one is needed. `source: 'sim'`: the number's SIM is in the telephony
+   * Where WhatsApp sent the 6-digit code, while one is needed. `source: 'sim'`: the number's SIM is in the Dovecote
    * modem and the console enters the code from its SMS itself; a person may still type it.
    */
   code?: { channel: Registration['channel']; destination: string | null; source?: 'sim' | undefined } | undefined;
@@ -143,10 +143,10 @@ export interface PrimaryDeviceOnboardingDeps {
   links: PrimaryDeviceLinks & Pick<OperatorConsoleWhatsAppLinkService, 'linkNewSession'>;
   device: Pick<PrimaryDeviceClient, 'hello' | 'inventory' | 'verifyInventory' | 'register' | 'registration' | 'submitCode' | 'submitPin' | 'cancelRegistration' | 'linkCode'>;
   /**
-   * Dovecote, the telephony platform that holds the bots' numbers (Batestinha/dovecote). With it, a number it gave
+   * Dovecote, the phone-number platform that holds the bots' numbers (Batestinha/dovecote). With it, a number it gave
    * the console registers without a person: its SIM is made reachable first, and WhatsApp's SMS code is entered from it.
    */
-  telephony?: Pick<TelephonyClient, 'requestLease' | 'lease' | 'leaseCode' | 'releaseLease'> | null | undefined;
+  dovecote?: Pick<DovecoteClient, 'requestLease' | 'lease' | 'leaseCode' | 'releaseLease'> | null | undefined;
   /** Links the account's console WhatsApp Web workspace; without it onboarding links bot providers only. */
   workspace?: WorkspaceLinker | undefined;
   runtimes: Pick<OperatorConsoleAccountRuntimeService, 'startBot'>;
@@ -643,14 +643,14 @@ export class PrimaryDeviceOnboardingService {
    * the console (or not on its card), or when the switch fails, a person enters the code as before.
    */
   private async takeSimLease(job: Job): Promise<void> {
-    const telephony = this.deps.telephony;
-    if (!telephony) return;
+    const dovecote = this.deps.dovecote;
+    if (!dovecote) return;
     let lease: Lease;
     try {
-      lease = await telephony.requestLease({ number: job.number, purpose: 'WhatsApp registration', expect: WHATSAPP_CODE, ttlMs: SIM_LEASE_MS });
+      lease = await dovecote.requestLease({ number: job.number, purpose: 'WhatsApp registration', expect: WHATSAPP_CODE, ttlMs: SIM_LEASE_MS });
     } catch (error) {
-      if (!(error instanceof TelephonyRequestError && error.code === 'not-on-card')) {
-        this.deps.log(`[telephony] ${job.displayName}'s SIM could not be made reachable (${redactedErrorMessage(error)}); WhatsApp's code is entered by hand.`);
+      if (!(error instanceof DovecoteRequestError && error.code === 'not-on-card')) {
+        this.deps.log(`[dovecote] ${job.displayName}'s SIM could not be made reachable (${redactedErrorMessage(error)}); WhatsApp's code is entered by hand.`);
       }
       return;
     }
@@ -663,20 +663,20 @@ export class PrimaryDeviceOnboardingService {
         return;
       }
       if (lease.state === 'failed' || lease.state === 'released' || lease.state === 'expired') {
-        this.deps.log(`[telephony] ${job.displayName}'s SIM did not come up (${lease.detail ?? lease.state}); WhatsApp's code is entered by hand.`);
+        this.deps.log(`[dovecote] ${job.displayName}'s SIM did not come up (${lease.detail ?? lease.state}); WhatsApp's code is entered by hand.`);
         await this.releaseSimLease(job);
         return;
       }
       if (this.clock.now() > deadline) {
-        this.deps.log(`[telephony] ${job.displayName}'s SIM was not reachable within ${Math.round(this.timings.simReadyMs / 60_000)} min; WhatsApp's code is entered by hand.`);
+        this.deps.log(`[dovecote] ${job.displayName}'s SIM was not reachable within ${Math.round(this.timings.simReadyMs / 60_000)} min; WhatsApp's code is entered by hand.`);
         await this.releaseSimLease(job);
         return;
       }
       await this.clock.sleep(this.timings.registrationPollMs);
       try {
-        lease = await telephony.lease(lease.id);
+        lease = await dovecote.lease(lease.id);
       } catch (error) {
-        this.deps.log(`[telephony] Lost the SIM lease of ${job.displayName} (${redactedErrorMessage(error)}); WhatsApp's code is entered by hand.`);
+        this.deps.log(`[dovecote] Lost the SIM lease of ${job.displayName} (${redactedErrorMessage(error)}); WhatsApp's code is entered by hand.`);
         await this.releaseSimLease(job);
         return;
       }
@@ -687,9 +687,9 @@ export class PrimaryDeviceOnboardingService {
     const id = job.simLeaseId;
     job.simLeaseId = undefined;
     job.simReady = false;
-    if (!id || !this.deps.telephony) return;
-    await this.deps.telephony.releaseLease(id).catch((error) => {
-      this.deps.log(`[telephony] Could not release the SIM lease of ${job.displayName}: ${redactedErrorMessage(error)}`);
+    if (!id || !this.deps.dovecote) return;
+    await this.deps.dovecote.releaseLease(id).catch((error) => {
+      this.deps.log(`[dovecote] Could not release the SIM lease of ${job.displayName}: ${redactedErrorMessage(error)}`);
     });
   }
 
@@ -700,23 +700,23 @@ export class PrimaryDeviceOnboardingService {
 
   /** Enters the code the number's SIM received, once it arrives; a person's code entered first wins. */
   private async enterSimCode(job: Job, registration: Registration): Promise<void> {
-    const telephony = this.deps.telephony;
+    const dovecote = this.deps.dovecote;
     const leaseId = job.simLeaseId;
-    if (!telephony || !leaseId) return;
+    if (!dovecote || !leaseId) return;
     let code: string | null;
     try {
-      code = (await telephony.leaseCode(leaseId)).code;
+      code = (await dovecote.leaseCode(leaseId)).code;
     } catch (error) {
-      if (!job.simCodeProblem) this.deps.log(`[telephony] Could not read ${job.displayName}'s code from its SIM (${redactedErrorMessage(error)}); it can be entered by hand.`);
+      if (!job.simCodeProblem) this.deps.log(`[dovecote] Could not read ${job.displayName}'s code from its SIM (${redactedErrorMessage(error)}); it can be entered by hand.`);
       job.simCodeProblem = true;
       return;
     }
     if (!code || job.submitting || job.state !== 'code-required' || job.cancel.signal.aborted) return;
     const simCode = code;
     this.submit(job, () => this.deps.device.submitCode(registration.id, simCode));
-    this.deps.log(`[telephony] Entered WhatsApp's code for ${job.displayName} from its SIM.`);
+    this.deps.log(`[dovecote] Entered WhatsApp's code for ${job.displayName} from its SIM.`);
     await this.deps.audit.record({
-      action: 'operator_console.telephony.code_entered',
+      action: 'operator_console.dovecote.code_entered',
       targetJson: { onboardingId: job.id },
       metadataJson: { via: 'sim', channel: registration.channel ?? 'unknown', ...(job.moveTo ? { moveTo: job.moveTo } : {}) }
     }).catch(() => undefined);

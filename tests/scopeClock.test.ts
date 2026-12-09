@@ -16,7 +16,7 @@ function harness() {
     { id: 'unset', parentScopeId: null, whatsAppAccountId: 'account', timezone: null },
     { id: 'foreign', parentScopeId: null, whatsAppAccountId: 'other', timezone: 'Asia/Tokyo' }
   ];
-  const instances = [{ pluginId: 'example.greenhouse', scopeId: 'child', enabled: true, configJson: { local: { zone: 'invalid legacy timezone' }, value: 7 } }];
+  const instances = [{ pluginId: 'example.glasshouse', scopeId: 'child', enabled: true, configJson: { local: { zone: 'invalid legacy timezone' }, value: 7 } }];
   const db = {
     scope: {
       findFirst: vi.fn(async ({ where }: any) => scopes.find((scope) => scope.id === where.id && scope.whatsAppAccountId === where.whatsAppAccountId) ?? null),
@@ -104,11 +104,11 @@ describe('scope clock', () => {
   it('uses a resource clock only in its scope and group, preserving scope and resource snapshots', async () => {
     const { db, scopes } = harness();
     const provider = vi.fn(async (scopeId: string, groupWid: string) => scopeId === 'child' && groupWid === 'tokyo@g.us'
-      ? { timezone: 'Asia/Tokyo', pluginId: 'example.greenhouse', resourceId: 'glasshouse-1' } : undefined);
+      ? { timezone: 'Asia/Tokyo', pluginId: 'example.glasshouse', resourceId: 'glasshouse-1' } : undefined);
     const service = new ScopeClockService(db, 'account', provider);
     const clock = await service.clockFor('child', { groupWid: 'tokyo@g.us' });
     expect(clock.timezone).toBe('Asia/Tokyo');
-    expect(clock.timezoneSource).toMatchObject({ kind: 'resource', pluginId: 'example.greenhouse', resourceId: 'glasshouse-1' });
+    expect(clock.timezoneSource).toMatchObject({ kind: 'resource', pluginId: 'example.glasshouse', resourceId: 'glasshouse-1' });
     scopes[0]!.timezone = 'America/New_York';
     expect((await service.clockFor('child', { groupWid: 'tokyo@g.us' })).timezone).toBe('Asia/Tokyo');
     expect((await service.clockFor('child', { groupWid: 'ordinary@g.us' })).timezone).toBe('America/New_York');
@@ -138,10 +138,10 @@ describe('scope clock', () => {
       resolveGroupTimezone: ({ scopeId, groupWid }) => scopeId === 'child' && groupWid === 'glasshouse@g.us'
         ? { timezone: 'Asia/Tokyo', resourceId: 'glasshouse-1' } : undefined
     });
-    const fixture = makePlugin('example.greenhouse');
+    const fixture = makePlugin('example.glasshouse');
     const enabled = vi.fn(async () => true);
     const resolver = createPluginGroupTimezoneResolver({ plugins: [fixture], isEnabled: enabled, databasesFor: () => undefined });
-    expect(await resolver('child', 'glasshouse@g.us')).toEqual({ timezone: 'Asia/Tokyo', pluginId: 'example.greenhouse', resourceId: 'glasshouse-1' });
+    expect(await resolver('child', 'glasshouse@g.us')).toEqual({ timezone: 'Asia/Tokyo', pluginId: 'example.glasshouse', resourceId: 'glasshouse-1' });
     expect(await resolver('child', 'elsewhere@g.us')).toBeUndefined();
     enabled.mockResolvedValue(false);
     expect(await resolver('child', 'glasshouse@g.us')).toBeUndefined();
@@ -153,10 +153,10 @@ describe('scope clock', () => {
   it('gives an unrelated fixture plugin identical individual and batched configuration', async () => {
     const { db, instances } = harness();
     const manifest = validatePluginManifest({
-      pluginId: 'example.greenhouse', kind: 'managed_group', version: '1.0.0', coreApiRange: '>=0.2.0',
-      messageNamespace: 'example.greenhouse', descriptionKey: 'example.greenhouse.description',
-      defaultMessages: { 'example.greenhouse.description': 'Greenhouse fixture' },
-      commands: ['/greenhouse'], requiredPermissions: [], requiredBotCapabilities: [], dangerousActions: [], backgroundJobs: [], cancellation: { workflows: [] },
+      pluginId: 'example.glasshouse', kind: 'managed_group', version: '1.0.0', coreApiRange: '>=0.2.0',
+      messageNamespace: 'example.glasshouse', descriptionKey: 'example.glasshouse.description',
+      defaultMessages: { 'example.glasshouse.description': 'Glasshouse fixture' },
+      commands: ['/glasshouse'], requiredPermissions: [], requiredBotCapabilities: [], dangerousActions: [], backgroundJobs: [], cancellation: { workflows: [] },
       scopeClock: { timezoneConfigPaths: ['local.zone'] },
       configSchema: z.object({ local: z.object({ zone: scopeTimezoneSchema.default('UTC') }).default({}), value: z.number() })
     });
@@ -167,7 +167,7 @@ describe('scope clock', () => {
     expect(batch).toMatchObject({ kind: 'enabled', config: single.config });
     expect(instances[0]!.configJson.local.zone).toBe('invalid legacy timezone');
     manager.setGroupTimezoneResolver(async (_scopeId, groupWid) => groupWid === 'tokyo@g.us'
-      ? { timezone: 'Asia/Tokyo', pluginId: 'example.greenhouse', resourceId: 'glasshouse-1' } : undefined);
+      ? { timezone: 'Asia/Tokyo', pluginId: 'example.glasshouse', resourceId: 'glasshouse-1' } : undefined);
     const clockContext = { scopeId: 'child', groupWid: 'tokyo@g.us' };
     const contextual = await withScopeClockContext(clockContext, () => manager.resolveConfig(manifest.pluginId, 'child'));
     const contextualBatch = (await manager.resolveDispatchConfigs({ pluginIds: [manifest.pluginId], scopeIds: ['child'], clockContexts: new Map([['child', clockContext]]) })).get('child')?.get(manifest.pluginId);

@@ -5,7 +5,7 @@ import {
   effectiveRule,
   LEASE_MAX_MS,
   redactNumbers,
-  TELEPHONY_PROTOCOL,
+  DOVECOTE_PROTOCOL,
   type profilePatchSchema,
   type Call,
   type CarrierRule,
@@ -23,7 +23,7 @@ import {
   type Profile,
   type RetentionTarget,
   type RuleOverrides,
-  type TelephonyEvent
+  type DovecoteEvent
 } from '../../protocol/src';
 import { AtChannel, type Port } from './at';
 import { CallerClient, sameNumber, type CallerEndpoint } from './callers';
@@ -177,7 +177,7 @@ export interface ModemPortOpener {
  * operator's check, a card change or download, a retention visit, and last bringing the home
  * profile back. A retention visit or the home switch yields to anything more urgent.
  */
-export class TelephonyService {
+export class DovecoteService {
   private modem: Modem | null = null;
   private modemInfo: ModemInfo = { model: null, firmware: null, vendor: 'unknown' };
   private simReady = false;
@@ -1583,7 +1583,7 @@ export class TelephonyService {
   hello(consumer: Consumer): Hello {
     const active = this.activeProfile();
     return {
-      protocols: [TELEPHONY_PROTOCOL],
+      protocols: [DOVECOTE_PROTOCOL],
       revision: this.config.revision,
       modem: {
         present: Boolean(this.modem),
@@ -1622,9 +1622,9 @@ export class TelephonyService {
   }
 
   /** A consumer sees events about its own numbers, and the modem's and card's. */
-  events(consumer: Consumer, since: number, limit: number): TelephonyEvent[] {
+  events(consumer: Consumer, since: number, limit: number): DovecoteEvent[] {
     // A code on a profile the service does not know is the admins' (only they watch for one there).
-    const shared = (e: TelephonyEvent) => e.profileId === null && (consumer.role === 'admin' || e.kind !== 'unsolicited-code');
+    const shared = (e: DovecoteEvent) => e.profileId === null && (consumer.role === 'admin' || e.kind !== 'unsolicited-code');
     return this.store.state.events.filter((e) => e.seq > since && (shared(e) || this.sees(consumer, e.profileId)))
       .slice(0, limit);
   }

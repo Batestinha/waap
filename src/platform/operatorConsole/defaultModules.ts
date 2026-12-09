@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { aiRoutingModule } from './aiRoutingModule';
 import { primaryDeviceModule } from './primaryDeviceModule';
-import { telephonyModule } from './telephonyModule';
+import { dovecoteModule } from './dovecoteModule';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { PluginInlineImage } from './pluginInlineImage';
 import type { OperatorConsoleModule } from './moduleRegistry';
@@ -160,8 +160,8 @@ function fallbackPagePath(id: string): string {
   return `/pages/${encodeURIComponent(id)}`;
 }
 
-/** `primaryDevice` / `telephony`: this install has a primary device / Dovecote (the telephony platform), so its page is listed. */
-export function createDefaultOperatorConsoleModules(options: { primaryDevice?: boolean; telephony?: boolean } = {}): OperatorConsoleModule[] {
+/** `primaryDevice` / `dovecote`: this install has a primary device / Dovecote (the phone-number platform), so its page is listed. */
+export function createDefaultOperatorConsoleModules(options: { primaryDevice?: boolean; dovecote?: boolean } = {}): OperatorConsoleModule[] {
   return [
     overviewModule(),
     platformSettingsModule(),
@@ -169,7 +169,7 @@ export function createDefaultOperatorConsoleModules(options: { primaryDevice?: b
     containerRuntimeModule(),
     whatsAppAccountsProvidersModule(),
     primaryDeviceModule(options),
-    telephonyModule(options),
+    dovecoteModule(options),
     whatsAppWebModule(),
     groupsModule(),
     scopesModule(),

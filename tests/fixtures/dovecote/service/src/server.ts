@@ -17,7 +17,7 @@ import {
   V2_PREFIX
 } from '../../protocol/src';
 import type { Consumer } from './consumers';
-import { ServiceError, type TelephonyService } from './service';
+import { ServiceError, type DovecoteService } from './service';
 
 const MAX_BODY = 32 * 1024;
 
@@ -70,11 +70,11 @@ interface Request {
  * The HTTP API on one consumer's socket: routes under /v2, which see what the consumer may see. A read-only socket
  * answers their GET routes only, as its consumer (`readSocket`).
  */
-export function createTelephonyServer(service: TelephonyService, consumer: Consumer, options: { readOnly?: boolean } = {}): Server {
+export function createDovecoteServer(service: DovecoteService, consumer: Consumer, options: { readOnly?: boolean } = {}): Server {
   const readOnly = options.readOnly ?? false;
   return createServer((request, response) => {
     void (async () => {
-      const url = new URL(request.url ?? '/', 'http://telephony');
+      const url = new URL(request.url ?? '/', 'http://dovecote');
       const method = request.method ?? 'GET';
       const v2 = url.pathname === V2_PREFIX || url.pathname.startsWith(`${V2_PREFIX}/`);
       const r: Request = { method, path: url.pathname.slice(V2_PREFIX.length) || '/', url, request, response };
@@ -90,7 +90,7 @@ export function createTelephonyServer(service: TelephonyService, consumer: Consu
       } catch (error) {
         if (error instanceof ServiceError) return send(response, error.status, { error: error.code, message: error.message });
         service.store.journal('request', 'error', `${method} ${url.pathname.replace(/\d{6,}/g, '<n>')}: ${(error as Error).message}`);
-        send(response, 500, { error: 'internal', message: 'The telephony service could not complete the request.' });
+        send(response, 500, { error: 'internal', message: 'The dovecote service could not complete the request.' });
       }
     })();
   });
@@ -106,7 +106,7 @@ const routes = {
 };
 
 /** The card, carrier rules, owners, USSD and retention runs. */
-async function admin(service: TelephonyService, r: Request): Promise<boolean> {
+async function admin(service: DovecoteService, r: Request): Promise<boolean> {
   const { method, path, response, request } = r;
   const carrier = routes.carrier.exec(path);
   const profile = routes.profile.exec(path);
@@ -173,7 +173,7 @@ function adminRoute(method: string, path: string): boolean {
   return routes.profile.test(path) && method !== 'GET';
 }
 
-async function protocol2(service: TelephonyService, consumer: Consumer, r: Request): Promise<boolean> {
+async function protocol2(service: DovecoteService, consumer: Consumer, r: Request): Promise<boolean> {
   const { method, path, url, response, request } = r;
   const lease = routes.lease.exec(path);
   const outbox = routes.outbox.exec(path);

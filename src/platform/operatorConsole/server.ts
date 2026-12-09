@@ -65,7 +65,7 @@ import { composerCapabilities, nativeCapabilityCatalog } from '../whatsappContro
 import { registerCloudFlowRoutes, cloudFlowWebhookPath } from './cloudFlowRoutes';
 import type { PrimaryDeviceOnboardingService } from './primaryDeviceOnboarding';
 import type { PrimaryDeviceManagementService } from './primaryDeviceManagement';
-import type { TelephonyManagementService } from './telephonyManagement';
+import type { DovecoteManagementService } from './dovecoteManagement';
 
 export interface OperatorConsoleServerDeps {
   config: OperatorConsoleConfig;
@@ -80,7 +80,7 @@ export interface OperatorConsoleServerDeps {
   notifications?: OperatorConsoleNotificationCenterProvider | undefined;
   primaryDeviceOnboarding?: PrimaryDeviceOnboardingService | null | undefined;
   primaryDevice?: PrimaryDeviceManagementService | null | undefined;
-  telephony?: TelephonyManagementService | null | undefined;
+  dovecote?: DovecoteManagementService | null | undefined;
 }
 
 export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): FastifyInstance {
@@ -408,7 +408,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     notifications,
     primaryDeviceOnboarding: deps.primaryDeviceOnboarding ?? null,
     primaryDevice: deps.primaryDevice ?? null,
-    telephony: deps.telephony ?? null
+    dovecote: deps.dovecote ?? null
   });
 
   server.get('/', (_request, reply) => sendStatic(reply, staticRoot, 'index.html', { spaFallback: false }));

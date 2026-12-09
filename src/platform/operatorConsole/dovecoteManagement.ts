@@ -13,39 +13,39 @@ import {
   type Hello,
   type Message,
   type Profile,
-  type TelephonyEvent
-} from '../../../packages/telephony-protocol/src';
-import { TelephonyRequestError, TelephonyUnavailableError, type TelephonyClient } from '../telephony/client';
+  type DovecoteEvent
+} from '../../../packages/dovecote-protocol/src';
+import { DovecoteRequestError, DovecoteUnavailableError, type DovecoteClient } from '../dovecote/client';
 
 /** What Dovecote is told made a change: console actions are audited here, without an operator identity. */
 const UPDATED_BY = 'operator console';
-const EVENT_CURSOR_KEY = 'operatorConsole.telephony.eventCursor';
+const EVENT_CURSOR_KEY = 'operatorConsole.dovecote.eventCursor';
 const EVENT_POLL_MS = 60_000;
 const RECENT = 30;
 
 /** One of the console's numbers, with the console's account for it. */
-export interface TelephonyProfileView extends Profile {
+export interface DovecoteProfileView extends Profile {
   /** The number as the console shows numbers (+351…). */
   phoneNumber: string | null;
   account: { whatsAppAccountId: string; displayName: string | null } | null;
 }
 
-export interface TelephonyStatusView {
+export interface DovecoteStatusView {
   /** This install has Dovecote. */
   available: boolean;
   /** Dovecote answered. */
   reachable?: boolean | undefined;
   problem?: string | undefined;
   hello?: Hello | undefined;
-  profiles?: TelephonyProfileView[] | undefined;
+  profiles?: DovecoteProfileView[] | undefined;
   carriers?: CarrierRule[] | undefined;
   /** Newest first. */
   messages?: Message[] | undefined;
   calls?: Call[] | undefined;
-  events?: TelephonyEvent[] | undefined;
+  events?: DovecoteEvent[] | undefined;
 }
 
-export class TelephonyConsoleError extends Error {
+export class DovecoteConsoleError extends Error {
   constructor(readonly statusCode: number, message: string) {
     super(message);
   }
@@ -58,42 +58,42 @@ const profilePatchInput = z.object({
   collectEveryHours: z.number().int().min(1).max(168).nullable().optional()
 }).strict();
 
-export interface TelephonyManagementDeps {
-  telephony: Pick<TelephonyClient, 'hello' | 'profiles' | 'patchProfile' | 'reportActivity' | 'carriers' | 'messages' | 'calls' | 'events'>;
+export interface DovecoteManagementDeps {
+  dovecote: Pick<DovecoteClient, 'hello' | 'profiles' | 'patchProfile' | 'reportActivity' | 'carriers' | 'messages' | 'calls' | 'events'>;
   db: Pick<PrismaClient, 'whatsAppAccount' | 'botSetting'>;
   audit: AuditLogger;
   log: (line: string) => void;
 }
 
 /**
- * The console's view of its numbers in Dovecote, the telephony platform (Batestinha/dovecote), where the console
+ * The console's view of its numbers in Dovecote, the phone-number platform (Batestinha/dovecote), where the console
  * is an ordinary consumer: the modem, the numbers Dovecote's admin gave it with the console's account for each,
  * recent SMS (codes masked), calls and events. It changes only what an owner may: a number's label, note and
  * collection, and reports a number in a phone as used. Adding numbers, carrier rules, USSD, deletes and moving numbers
  * to and from phones are Dovecote's admin's (`dovecote` on the host).
  * Every change is audited. Dovecote's warnings reach the notification center as audit rows
- * (`telephony.event.<kind>`).
+ * (`dovecote.event.<kind>`).
  */
-export class TelephonyManagementService {
+export class DovecoteManagementService {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running = false;
 
-  constructor(private readonly deps: TelephonyManagementDeps) {}
+  constructor(private readonly deps: DovecoteManagementDeps) {}
 
-  async status(): Promise<TelephonyStatusView> {
+  async status(): Promise<DovecoteStatusView> {
     let hello: Hello;
     try {
-      hello = await this.deps.telephony.hello();
+      hello = await this.deps.dovecote.hello();
     } catch (error) {
       return { available: true, reachable: false, problem: problemText(error) };
     }
     try {
       const [profiles, carriers, messages, calls, events] = await Promise.all([
-        this.deps.telephony.profiles(),
-        this.deps.telephony.carriers(),
-        this.deps.telephony.messages(undefined, RECENT),
-        this.deps.telephony.calls(undefined, RECENT),
-        this.deps.telephony.events(Math.max(0, (hello.lastEventSeq ?? 0) - RECENT), RECENT)
+        this.deps.dovecote.profiles(),
+        this.deps.dovecote.carriers(),
+        this.deps.dovecote.messages(undefined, RECENT),
+        this.deps.dovecote.calls(undefined, RECENT),
+        this.deps.dovecote.events(Math.max(0, (hello.lastEventSeq ?? 0) - RECENT), RECENT)
       ]);
       return {
         available: true,
@@ -110,19 +110,19 @@ export class TelephonyManagementService {
     }
   }
 
-  async patchProfile(id: string, raw: unknown): Promise<TelephonyProfileView> {
+  async patchProfile(id: string, raw: unknown): Promise<DovecoteProfileView> {
     const profileId = parse(profileIdSchema, id, 'Unknown number.');
     const input = parse(profilePatchInput, raw ?? {});
-    const profile = await this.call(() => this.deps.telephony.patchProfile(profileId, { ...input, updatedBy: UPDATED_BY }));
-    await this.record('operator_console.telephony.profile_updated', { profileId }, { fields: Object.keys(input) });
+    const profile = await this.call(() => this.deps.dovecote.patchProfile(profileId, { ...input, updatedBy: UPDATED_BY }));
+    await this.record('operator_console.dovecote.profile_updated', { profileId }, { fields: Object.keys(input) });
     return (await this.withAccounts([profile]))[0]!;
   }
 
   /** The number is in a phone and was used there, which counts as its carrier activity (Dovecote's reminder asks for it). */
-  async reportActivity(id: string): Promise<TelephonyProfileView> {
+  async reportActivity(id: string): Promise<DovecoteProfileView> {
     const profileId = parse(profileIdSchema, id, 'Unknown number.');
-    const profile = await this.call(() => this.deps.telephony.reportActivity(profileId, UPDATED_BY));
-    await this.record('operator_console.telephony.activity_reported', { profileId }, {});
+    const profile = await this.call(() => this.deps.dovecote.reportActivity(profileId, UPDATED_BY));
+    await this.record('operator_console.dovecote.activity_reported', { profileId }, {});
     return (await this.withAccounts([profile]))[0]!;
   }
 
@@ -151,7 +151,7 @@ export class TelephonyManagementService {
    * again: its events are read from the start, skipping any not newer than the last one audited.
    */
   async collectEvents(): Promise<number> {
-    const hello = await this.deps.telephony.hello();
+    const hello = await this.deps.dovecote.hello();
     const stored = cursorSchema.safeParse((await this.deps.db.botSetting.findUnique({ where: { key: EVENT_CURSOR_KEY } }))?.valueJson);
     const stateId = hello.stateId ?? null;
     let cursor: EventCursor = stored.success ? stored.data : { stateId, seq: 0, at: null };
@@ -161,14 +161,14 @@ export class TelephonyManagementService {
     if (replaced) cursor = { stateId, seq: 0, at: cursor.at };
     let audited = 0;
     for (;;) {
-      const events = await this.deps.telephony.events(cursor.seq, 200);
+      const events = await this.deps.dovecote.events(cursor.seq, 200);
       if (!events.length) break;
-      const profiles = new Map((await this.withAccounts(await this.deps.telephony.profiles())).map((profile) => [profile.id, profile]));
+      const profiles = new Map((await this.withAccounts(await this.deps.dovecote.profiles())).map((profile) => [profile.id, profile]));
       for (const event of events) {
         if ((auditedUntil === null || event.at > auditedUntil) && event.severity !== 'info') {
           const profile = event.profileId ? profiles.get(event.profileId) : undefined;
-          await this.record(`telephony.event.${event.kind}`,
-            { profileId: event.profileId, label: profile ? profile.account?.displayName ?? profileLabel(profile) : 'Telephony' },
+          await this.record(`dovecote.event.${event.kind}`,
+            { profileId: event.profileId, label: profile ? profile.account?.displayName ?? profileLabel(profile) : 'Dovecote' },
             { severity: event.severity, message: event.message, seq: event.seq });
           audited += 1;
         }
@@ -181,11 +181,11 @@ export class TelephonyManagementService {
       });
       if (events.length < 200) break;
     }
-    if (audited) this.deps.log(`[telephony] ${audited} telephony warning${audited === 1 ? '' : 's'} sent to notifications.`);
+    if (audited) this.deps.log(`[dovecote] ${audited} Dovecote warning${audited === 1 ? '' : 's'} sent to notifications.`);
     return audited;
   }
 
-  private async withAccounts(profiles: Profile[]): Promise<TelephonyProfileView[]> {
+  private async withAccounts(profiles: Profile[]): Promise<DovecoteProfileView[]> {
     const accounts = await this.deps.db.whatsAppAccount.findMany({
       where: { phoneNumber: { not: null } },
       select: { id: true, phoneNumber: true, displayName: true }
@@ -205,15 +205,15 @@ export class TelephonyManagementService {
     try {
       return await run();
     } catch (error) {
-      if (error instanceof TelephonyRequestError) throw new TelephonyConsoleError(error.status >= 500 ? 502 : error.status, error.message);
-      if (error instanceof TelephonyUnavailableError) throw new TelephonyConsoleError(503, error.message);
+      if (error instanceof DovecoteRequestError) throw new DovecoteConsoleError(error.status >= 500 ? 502 : error.status, error.message);
+      if (error instanceof DovecoteUnavailableError) throw new DovecoteConsoleError(503, error.message);
       throw error;
     }
   }
 
   private async record(action: string, targetJson: Record<string, unknown>, metadataJson: Record<string, unknown>): Promise<void> {
     await this.deps.audit.record({ action, targetJson, metadataJson }).catch((error: unknown) => {
-      this.deps.log(`[telephony] Could not audit ${action}: ${error instanceof Error ? error.message : String(error)}`);
+      this.deps.log(`[dovecote] Could not audit ${action}: ${error instanceof Error ? error.message : String(error)}`);
     });
   }
 }
@@ -229,10 +229,10 @@ export function profileLabel(profile: Pick<Profile, 'label' | 'nickname' | 'numb
 function parse<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown, message?: string): T {
   const result = schema.safeParse(value);
   if (result.success) return result.data;
-  throw new TelephonyConsoleError(400, message ?? result.error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; '));
+  throw new DovecoteConsoleError(400, message ?? result.error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; '));
 }
 
 function problemText(error: unknown): string {
-  if (error instanceof TelephonyUnavailableError) return `Dovecote does not answer (${error.message.replace(/^Dovecote /, '')})`;
+  if (error instanceof DovecoteUnavailableError) return `Dovecote does not answer (${error.message.replace(/^Dovecote /, '')})`;
   return error instanceof Error ? error.message : String(error);
 }

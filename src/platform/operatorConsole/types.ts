@@ -921,7 +921,7 @@ export type OperatorConsolePageRenderer =
   | 'activity'
   | 'statistics'
   | 'primaryDevice'
-  | 'telephony';
+  | 'dovecote';
 
 
 export interface PluginUpdateResult {

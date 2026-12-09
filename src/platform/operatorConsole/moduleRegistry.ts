@@ -13,7 +13,7 @@ import type { OperatorConsoleWhatsAppWebSessionService } from './whatsappWebSess
 import type { OperatorConsoleNotificationCenterProvider } from './notificationCenterService';
 import type { PrimaryDeviceOnboardingService } from './primaryDeviceOnboarding';
 import type { PrimaryDeviceManagementService } from './primaryDeviceManagement';
-import type { TelephonyManagementService } from './telephonyManagement';
+import type { DovecoteManagementService } from './dovecoteManagement';
 
 export interface OperatorConsoleModuleRouteDeps {
   config: OperatorConsoleConfig;
@@ -26,8 +26,8 @@ export interface OperatorConsoleModuleRouteDeps {
   primaryDeviceOnboarding?: PrimaryDeviceOnboardingService | null | undefined;
   /** The device's own page and the steps an operator asks of it; null when this install has no primary device. */
   primaryDevice?: PrimaryDeviceManagementService | null | undefined;
-  /** The bots' numbers in Dovecote, the telephony platform; null when this install has no Dovecote. */
-  telephony?: TelephonyManagementService | null | undefined;
+  /** The bots' numbers in Dovecote, the phone-number platform; null when this install has no Dovecote. */
+  dovecote?: DovecoteManagementService | null | undefined;
 }
 
 export interface OperatorConsoleModule {

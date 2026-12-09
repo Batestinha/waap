@@ -17,8 +17,8 @@ import { IdentityChannel } from './primaryDeviceIdentities';
 import { PrimaryDeviceExits } from './primaryDeviceExits';
 import type { WorkspaceLinker } from './primaryDeviceLinking';
 import { PrimaryDeviceClient } from '../primaryDevice/client';
-import { TelephonyClient } from '../telephony/client';
-import { TelephonyManagementService } from './telephonyManagement';
+import { DovecoteClient } from '../dovecote/client';
+import { DovecoteManagementService } from './dovecoteManagement';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
 import { installPrivateProbeBundles } from '../transport/privateProbeBundles';
@@ -58,10 +58,10 @@ async function main(): Promise<void> {
   }, accountRuntimes);
   // The accounts' primary device (Waydroid) types pairing codes, connects accounts from their number and relinks them.
   const primaryDevice = PrimaryDeviceClient.fromEnv();
-  // Dovecote, the telephony platform that holds the bots' numbers (Batestinha/dovecote), when this install has it.
-  const telephonyClient = TelephonyClient.fromEnv();
+  // Dovecote, the phone-number platform that holds the bots' numbers (Batestinha/dovecote), when this install has it.
+  const dovecoteClient = DovecoteClient.fromEnv();
   const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({
-    primaryDevice: Boolean(primaryDevice), telephony: Boolean(telephonyClient)
+    primaryDevice: Boolean(primaryDevice), dovecote: Boolean(dovecoteClient)
   }));
   const notifications = new OperatorConsoleNotificationCenterService({ accountRuntimes, operations });
   // The device also links the accounts' console WhatsApp Web workspaces: operators have no device to scan a QR with.
@@ -74,7 +74,7 @@ async function main(): Promise<void> {
       links: whatsappLinks,
       device: primaryDevice,
       // With the number's SIM on the card, WhatsApp's SMS code needs no person.
-      telephony: telephonyClient,
+      dovecote: dovecoteClient,
       workspace: linkWorkspace,
       runtimes: accountRuntimes,
       // Separate identities (opt-in): requests to silver-rabbit-net on the host, beside the device socket.
@@ -95,9 +95,9 @@ async function main(): Promise<void> {
       log: (line) => accountRuntimes.appendLauncherLog(line)
     })
     : null;
-  const telephony = telephonyClient
-    ? new TelephonyManagementService({
-      telephony: telephonyClient,
+  const dovecote = dovecoteClient
+    ? new DovecoteManagementService({
+      dovecote: dovecoteClient,
       db: prisma,
       audit: new PrismaAuditLogger(prisma),
       log: (line) => accountRuntimes.appendLauncherLog(line)
@@ -105,7 +105,7 @@ async function main(): Promise<void> {
     : null;
   const server = createOperatorConsoleServer({
     config, auth, accountRuntimes, operations, registry, whatsappLinks, whatsappWeb, notifications, primaryDeviceOnboarding,
-    primaryDevice: primaryDeviceManagement, telephony
+    primaryDevice: primaryDeviceManagement, dovecote
   });
 
   await server.listen({ host: config.host, port: config.port });
@@ -152,7 +152,7 @@ async function main(): Promise<void> {
     : null;
   relinks?.start();
   // The sidecar's warnings (a WhatsApp code nobody here asked for, a number about to lapse) become audit rows: the bell.
-  telephony?.start();
+  dovecote?.start();
   const recoveredNativeControlOperations = await operations.recoverNativeControlOperations();
   if (recoveredNativeControlOperations) {
     accountRuntimes.appendLauncherLog(
@@ -167,7 +167,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     clearInterval(catalogTimer);
     await relinks?.stop();
-    telephony?.stop();
+    dovecote?.stop();
     await compatibility.stop();
     await whatsappLinks.shutdown();
     await whatsappWeb.shutdown();
