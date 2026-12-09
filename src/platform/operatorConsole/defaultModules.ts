@@ -46,12 +46,6 @@ const transportUnpairBodySchema = z.object({
   confirm: z.boolean().optional()
 });
 
-const providerMethodWorkItemBodySchema = z.object({
-  providerId: z.string().trim().min(1),
-  upstreamMethod: z.string().trim().min(1),
-  whatsAppAccountId: z.string().trim().min(1).optional()
-});
-
 const runtimeContextBindingIdsSchema = z.object({
   runtimeBindingIds: z.array(z.string().trim().min(1)).min(1).max(50)
 });
@@ -526,18 +520,6 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
       ]
     },
     registerRoutes(server, deps) {
-      server.get('/api/v1/providers/method-catalog', async () => deps.operations.providerMethodCatalog());
-      server.post('/api/v1/providers/work-items', async (request) =>
-        deps.operations.createProviderMethodWorkItem(providerMethodWorkItemBodySchema.parse(request.body ?? {}))
-      );
-      server.get('/api/v1/whatsapp-accounts/:whatsAppAccountId/provider-method-policy', async (request) => {
-        const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
-        return deps.operations.providerMethodPolicy(whatsAppAccountId);
-      });
-      server.patch('/api/v1/whatsapp-accounts/:whatsAppAccountId/provider-method-policy', async (request) => {
-        const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);
-        return deps.operations.saveProviderMethodPolicy(whatsAppAccountId, request.body ?? {});
-      });
       server.get('/api/v1/accounts', async () => deps.accountRuntimes.launcherState());
       server.get('/api/v1/whatsapp-accounts/:whatsAppAccountId/profile-picture', async (request, reply) => {
         const { whatsAppAccountId } = whatsAppAccountIdParamsSchema.parse(request.params);

@@ -3614,24 +3614,27 @@ describe('operator console', () => {
 
   it('routes generic account labels through readable display-name helpers', () => {
     const valueHelper = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/value.tsx'), 'utf8');
-    const providersPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/platform/ProvidersPage.tsx'), 'utf8');
     const scopesPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/groups/ScopesPage.tsx'), 'utf8');
     const builderHost = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'), 'utf8');
 
     expect(valueHelper).toContain('export function readableDisplayNameForRecord');
     expect(valueHelper).toContain('normalizeLabelPlaceholderCandidates');
     expect(valueHelper).toContain('record.principalDisplayName');
-    expect(providersPage).toContain('displayNameForRecord(account');
     expect(scopesPage).toContain('scopeRoleIdentityLabel(assignment)');
     expect(builderHost).toContain('readableDisplayNameForRecord(account)');
   });
 
-  it('renders fixed provider ownership metadata instead of policy controls', () => {
-    const providersPage = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/platform/ProvidersPage.tsx'), 'utf8');
+  it('has no provider method catalog or policy page, client types or API', () => {
+    const app = operatorClientSource();
+    const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
-    expect(providersPage).toContain('props.policy.ownership');
-    expect(providersPage).toContain('function FixedMethodOwner');
-    expect(providersPage).toContain('Owned by ${props.ownerProviderId}');
+    expect(() => readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/platform/ProvidersPage.tsx'), 'utf8')).toThrow();
+    expect(() => readFileSync(path.resolve('src/platform/operatorConsole/providerMethodService.ts'), 'utf8')).toThrow();
+    expect(app).not.toContain('ProviderMethod');
+    expect(app).not.toContain('/api/v1/providers/method-catalog');
+    expect(modules).not.toContain('/api/v1/providers/method-catalog');
+    expect(modules).not.toContain('/api/v1/providers/work-items');
+    expect(modules).not.toContain('provider-method-policy');
   });
 
   it('does not keep legacy browser-launch wrapper paths', () => {
